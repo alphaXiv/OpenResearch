@@ -2565,5 +2565,19 @@
   "activity_rendered_videos_one": "동영상 {count}개 생성 완료",
   "activity_rendered_videos_other": "동영상 {count}개 생성 완료",
   "chat_receipt_videos_one": "동영상 {count}개",
-  "chat_receipt_videos_other": "동영상 {count}개"
+  "chat_receipt_videos_other": "동영상 {count}개",
+  "plugins_title": "플러그인",
+  "plugins_description": "교차 에이전트 번들(스킬, MCP 서버, 규칙, LaTeX 템플릿)과 샌드박스 산출물 뷰어를 설치하고 관리합니다.",
+  "plugins_source_placeholder": "로컬 폴더 경로, .zip 경로 또는 GitHub owner/repo…",
+  "plugins_install_action": "설치",
+  "plugins_drop_zip": "또는 플러그인 .zip 파일을 여기에 놓기(최대 25 MB)",
+  "plugins_builtin": "내장",
+  "plugins_badge_skills": "스킬: {count}",
+  "plugins_badge_mcp": "MCP: {count}",
+  "plugins_badge_rules": "규칙: {count}",
+  "plugins_badge_templates": "템플릿: {count}",
+  "plugins_toggle_label": "{name} 활성화",
+  "plugins_remove_title": "플러그인 제거",
+  "plugins_remove_confirm": "OpenResearch에서 \"{name}\" 플러그인을 제거할까요?",
+  "plugins_prompts_copy": "예시 프롬프트 복사"
 }

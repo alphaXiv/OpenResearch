@@ -2565,5 +2565,19 @@
   "activity_rendered_videos_one": "Rendered {count} video",
   "activity_rendered_videos_other": "Rendered {count} videos",
   "chat_receipt_videos_one": "{count} video",
-  "chat_receipt_videos_other": "{count} videos"
+  "chat_receipt_videos_other": "{count} videos",
+  "plugins_title": "Plugins",
+  "plugins_description": "Install cross-agent bundles (skills, MCP servers, session rules, LaTeX templates) and sandboxed artifact viewers. Compatible with OpenResearch, Codex, Claude Code, and Antigravity plugin manifests.",
+  "plugins_source_placeholder": "Local folder path, .zip path, or GitHub owner/repo…",
+  "plugins_install_action": "Install",
+  "plugins_drop_zip": "Or drop a plugin .zip archive here (up to 25 MB)",
+  "plugins_builtin": "Built-in",
+  "plugins_badge_skills": "Skills: {count}",
+  "plugins_badge_mcp": "MCP: {count}",
+  "plugins_badge_rules": "Rules: {count}",
+  "plugins_badge_templates": "Templates: {count}",
+  "plugins_toggle_label": "Enable {name}",
+  "plugins_remove_title": "Remove plugin",
+  "plugins_remove_confirm": "Remove plugin \"{name}\" from OpenResearch?",
+  "plugins_prompts_copy": "Copy example prompt"
 }

@@ -2565,5 +2565,19 @@
   "activity_rendered_videos_one": "مقاطع الفيديو المُنشأة: {count}",
   "activity_rendered_videos_other": "مقاطع الفيديو المُنشأة: {count}",
   "chat_receipt_videos_one": "مقاطع الفيديو: {count}",
-  "chat_receipt_videos_other": "مقاطع الفيديو: {count}"
+  "chat_receipt_videos_other": "مقاطع الفيديو: {count}",
+  "plugins_title": "الإضافات",
+  "plugins_description": "تثبيت حزم متعددة الوكلاء (المهارات، خوادم MCP، القواعد، قوالب LaTeX) وعارضات المُخرَجات المعزولة.",
+  "plugins_source_placeholder": "مسار مجلد محلي أو ملف .zip أو GitHub owner/repo…",
+  "plugins_install_action": "تثبيت",
+  "plugins_drop_zip": "أو أفلِت أرشيف .zip للإضافة هنا (حتى 25 ميجابايت)",
+  "plugins_builtin": "مُدمَجة",
+  "plugins_badge_skills": "المهارات: {count}",
+  "plugins_badge_mcp": "MCP: {count}",
+  "plugins_badge_rules": "القواعد: {count}",
+  "plugins_badge_templates": "القوالب: {count}",
+  "plugins_toggle_label": "تفعيل {name}",
+  "plugins_remove_title": "إزالة الإضافة",
+  "plugins_remove_confirm": "هل تريد إزالة الإضافة \"{name}\" من OpenResearch؟",
+  "plugins_prompts_copy": "نسخ أمر مثالي"
 }

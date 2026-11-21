@@ -125,6 +125,9 @@ enum Command {
     /// Add reusable LaTeX templates to the local OpenResearch library.
     Templates(LibraryArgs),
 
+    /// Manage cross-agent and UI plugins (skills, MCP servers, rules, templates, and viewers).
+    Plugins(PluginsArgs),
+
     /// Install the OpenResearch skill into local coding agents (Claude Code, Codex, OpenCode, Cursor, Antigravity).
     #[command(name = "install-skills")]
     InstallSkills(InstallSkillsArgs),
@@ -411,6 +414,15 @@ pub struct ComputeArgs {
 pub struct AgentsArgs {
     #[command(subcommand)]
     pub command: Option<commands::agents::AgentsCommand>,
+    /// Machine-readable output.
+    #[arg(long, global = true)]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct PluginsArgs {
+    #[command(subcommand)]
+    pub command: Option<commands::plugins::PluginsCommand>,
     /// Machine-readable output.
     #[arg(long, global = true)]
     pub json: bool,
@@ -1641,6 +1653,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Skill(_) => "skill",
         Command::Skills(_) => "skills",
         Command::Templates(_) => "templates",
+        Command::Plugins(_) => "plugins",
         Command::InstallSkills(_) => "install-skills",
         Command::Discover(_) => "discover",
         Command::Paper(_) => "paper",
@@ -1698,6 +1711,7 @@ async fn dispatch(command: Command) -> error::Result<()> {
         Command::Skill(args) => commands::skill::run(args).await,
         Command::Skills(args) => commands::library::skills(args),
         Command::Templates(args) => commands::library::templates(args),
+        Command::Plugins(args) => commands::plugins::run(args).await,
         Command::InstallSkills(args) => commands::install_skills::run(args).await,
         Command::Discover(args) => commands::discover::run(args).await,
         Command::Paper(args) => commands::paper::run(args).await,
@@ -1737,6 +1751,7 @@ fn command_uses_lifecycle_lock(command: &Command) -> bool {
             | Command::Logout
             | Command::Alphaxiv(_)
             | Command::Agents(_)
+            | Command::Plugins(_)
             | Command::InstallSkills(_)
             | Command::Discover(_)
             | Command::Paper(_)

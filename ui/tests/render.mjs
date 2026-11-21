@@ -88,6 +88,7 @@ const emptyBackend = [
   [/^POST \/api\/(settings|projects\/[^/]+)\/ui-state$/, (init) => JSON.parse(init.body)],
   [/^GET \/api\/projects\/[^/]+\/experiments$/, () => ({ experiments: [] })],
   [/^GET \/api\/projects\/[^/]+\/runs$/, () => ({ runs: [] })],
+  [/^GET \/api\/plugins$/, () => ({ plugins: [] })],
 ];
 
 /** Serves a local backend with no work in it; `routes` ("GET /api/path": reply) answer first. */

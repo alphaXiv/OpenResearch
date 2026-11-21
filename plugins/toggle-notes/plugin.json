@@ -1,0 +1,21 @@
+{
+  "name": "toggle-notes",
+  "displayName": "Toggle Notes",
+  "version": "1.0.0",
+  "description": "Collapsible toggle-block research notebook: interactive outliner viewer for .notes.md, .toggle.md, and .tnotes files with depth controls, instant search, subtree zoom, and cross-agent toggle-note writing rules and skills.",
+  "skills": "skills",
+  "rules": "rules",
+  "suggestedPrompts": [
+    "Summarize this project's experiments and key findings into artifacts/project-overview.notes.md as nested toggle blocks",
+    "Organize our literature findings and method comparisons into artifacts/literature.notes.md using toggle blocks",
+    "Turn the latest run analysis into a concise toggle-block note in artifacts/run-diagnosis.notes.md"
+  ],
+  "viewers": [
+    {
+      "id": "outliner",
+      "name": "Toggle Notes Outliner",
+      "extensions": [".notes.md", ".toggle.md", ".tnotes"],
+      "entry": "viewers/toggle-notes.html"
+    }
+  ]
+}

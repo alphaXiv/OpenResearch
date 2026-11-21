@@ -1543,6 +1543,35 @@ export interface LatexTemplate {
   updatedAt: number;
 }
 
+export interface PluginViewerInfo {
+  id: string;
+  name: string;
+  extensions: string[];
+}
+
+export interface PluginInfo {
+  id: string;
+  name: string;
+  displayName: string;
+  version?: string;
+  description: string;
+  enabled: boolean;
+  builtin: boolean;
+  source: string;
+  skills: string[];
+  mcpServers: string[];
+  rulesCount: number;
+  templates: string[];
+  suggestedPrompts: string[];
+  viewers: PluginViewerInfo[];
+  bytes: number;
+  updatedAt: number;
+}
+
+export interface PluginViewerBundle extends PluginViewerInfo {
+  html: string;
+}
+
 /** A skill the agent gets in every session: a SKILL.md folder uploaded in the
  * Customize tab, or one mirrored from an installed coding agent or its plugins. */
 export interface UserSkill {
@@ -3182,6 +3211,30 @@ export function createApi(
       json<{ ok: boolean }>(r),
     );
 
+  const listPlugins = (signal?: AbortSignal) =>
+    get<{ plugins: PluginInfo[] }>("/api/plugins", signal).then((r) => r.plugins);
+
+  const installPlugin = (body: { filename?: string; contentBase64?: string; source?: string }) =>
+    post<{ plugin: PluginInfo; replaced: boolean }>("/api/plugins", body).then((r) => r.plugin);
+
+  const setPluginEnabled = (id: string, enabled: boolean) =>
+    writeResponse(`/api/plugins/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled }),
+    }).then((r) => json<{ plugin: PluginInfo }>(r)).then((r) => r.plugin);
+
+  const deletePlugin = (id: string) =>
+    writeResponse(`/api/plugins/${encodeURIComponent(id)}`, { method: "DELETE" }).then((r) =>
+      json<{ ok: boolean }>(r),
+    );
+
+  const getPluginViewer = (id: string, viewerId: string, signal?: AbortSignal) =>
+    get<PluginViewerBundle>(
+      `/api/plugins/${encodeURIComponent(id)}/viewers/${encodeURIComponent(viewerId)}`,
+      signal,
+    );
+
   const listUserSkills = (signal?: AbortSignal) =>
     get<{ skills: UserSkill[]; discovery?: SkillDiscovery[] }>("/api/user-skills", signal);
 
@@ -3626,6 +3679,11 @@ export function createApi(
     listLatexTemplates,
     uploadLatexTemplate,
     deleteLatexTemplate,
+    listPlugins,
+    installPlugin,
+    setPluginEnabled,
+    deletePlugin,
+    getPluginViewer,
     listUserSkills,
     uploadUserSkill,
     deleteUserSkill,

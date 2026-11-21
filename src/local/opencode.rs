@@ -138,6 +138,24 @@ fn opencode_config_json(
         });
         cfg["permission"]["task"] = json!("deny");
     }
+    for plugin_srv in super::plugins::enabled_mcp_servers() {
+        if cfg["mcp"].get(&plugin_srv.key).is_some() {
+            continue;
+        }
+        let mut cmd = vec![plugin_srv.command];
+        cmd.extend(plugin_srv.args);
+        let environment: serde_json::Map<String, Value> = plugin_srv
+            .env
+            .into_iter()
+            .map(|(k, v)| (k, Value::String(v)))
+            .collect();
+        cfg["mcp"][plugin_srv.key] = json!({
+            "type": "local",
+            "command": cmd,
+            "environment": environment,
+            "enabled": true,
+        });
+    }
     Ok(serde_json::to_string_pretty(&cfg)?)
 }
 
@@ -278,7 +296,7 @@ pub(super) fn playbook_md(project: &LocalProject, state: &ProjectState) -> Strin
         .split_once("-->\n\n")
         .map(|(_, rest)| rest)
         .unwrap_or(SYSTEM_PROMPT);
-    template
+    let mut rendered = template
         .replace("{name}", name)
         .replace("{id}", id)
         .replace("{folder_line}", &folder_line)
@@ -286,7 +304,9 @@ pub(super) fn playbook_md(project: &LocalProject, state: &ProjectState) -> Strin
         .replace("{paper_line}", &paper_line)
         .replace("{compute_bullet}", &compute_bullet)
         .replace("{artifacts}", &artifacts)
-        .replace("{project_state}", &project_state)
+        .replace("{project_state}", &project_state);
+    rendered.push_str(&super::plugins::enabled_rules_markdown());
+    rendered
 }
 
 /// Keep the files we drop into the checkout out of `git status` / accidental
@@ -363,10 +383,12 @@ pub fn ensure_playbook(
         super::agent_skills::ensure_session_skills(&workdir, dir)?;
         // Explicit uploads land beside the built-ins; discovered skills stay native.
         super::user_skills::write_into_session(&workdir, dir)?;
+        super::plugins::write_skills_into_session(&workdir, dir)?;
     }
     // LaTeX templates the agent copies from, written fresh for the same reason —
     // and independent of the skills dir, since no harness owns them.
     super::latex_templates::write_into_session(&workdir)?;
+    super::plugins::write_templates_into_session(&workdir)?;
     // One shared exclude covers every worktree.
     exclude_agent_files(Path::new(&project.repo_path));
     // The playbook points the agent at the artifacts dir — make sure it exists.

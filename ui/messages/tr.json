@@ -2565,5 +2565,19 @@
   "activity_rendered_videos_one": "{count} video oluşturdu",
   "activity_rendered_videos_other": "{count} video oluşturdu",
   "chat_receipt_videos_one": "{count} video",
-  "chat_receipt_videos_other": "{count} video"
+  "chat_receipt_videos_other": "{count} video",
+  "plugins_title": "Eklentiler",
+  "plugins_description": "Ajanlar arası paketleri (beceriler, MCP sunucuları, kurallar, LaTeX şablonları) ve korumalı çıktı görüntüleyicilerini yönetin.",
+  "plugins_source_placeholder": "Yerel klasör yolu, .zip yolu veya GitHub owner/repo…",
+  "plugins_install_action": "Yükle",
+  "plugins_drop_zip": "Veya eklenti .zip arşivini buraya bırakın (en fazla 25 MB)",
+  "plugins_builtin": "Yerleşik",
+  "plugins_badge_skills": "Beceriler: {count}",
+  "plugins_badge_mcp": "MCP: {count}",
+  "plugins_badge_rules": "Kurallar: {count}",
+  "plugins_badge_templates": "Şablonlar: {count}",
+  "plugins_toggle_label": "{name} eklentisini etkinleştir",
+  "plugins_remove_title": "Eklentiyi kaldır",
+  "plugins_remove_confirm": "\"{name}\" eklentisi OpenResearch içinden kaldırılsın mı?",
+  "plugins_prompts_copy": "Örnek istemi kopyala"
 }

@@ -1065,6 +1065,15 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>, reach: up_remote::Re
                 .post(upload_latex_template)
                 .delete(delete_latex_template),
         )
+        .route("/api/plugins", get(list_plugins).post(install_plugin))
+        .route(
+            "/api/plugins/{id}",
+            axum::routing::patch(update_plugin).delete(delete_plugin),
+        )
+        .route(
+            "/api/plugins/{id}/viewers/{viewer_id}",
+            get(get_plugin_viewer),
+        )
         .route(
             "/api/chat/sessions",
             get(list_chat_sessions).post(create_chat_session),
@@ -1674,7 +1683,12 @@ async fn list_skills(Query(q): Query<SkillsQ>) -> ApiResult {
                 })
             })
             .collect();
+        let mut listed_names: HashSet<String> = skills
+            .iter()
+            .filter_map(|v| v["name"].as_str().map(str::to_string))
+            .collect();
         for s in crate::local::user_skills::list_for_harness(q.harness.as_deref()) {
+            listed_names.insert(s.name.clone());
             skills.push(json!({
                 "name": if project_names.contains(&s.name) { format!("{}@u", s.name) } else { s.name },
                 "description": s.description,
@@ -1682,6 +1696,17 @@ async fn list_skills(Query(q): Query<SkillsQ>) -> ApiResult {
                 "plugin": s.plugin,
                 "harness": q.harness,
             }));
+        }
+        for s in crate::local::plugins::enabled_skills() {
+            if listed_names.insert(s.name.clone()) {
+                skills.push(json!({
+                    "name": if project_names.contains(&s.name) { format!("{}@u", s.name) } else { s.name },
+                    "description": s.description,
+                    "source": "user",
+                    "plugin": s.plugin_id,
+                    "harness": q.harness,
+                }));
+            }
         }
         for s in project_skills {
             skills.push(json!({
@@ -1724,6 +1749,7 @@ async fn get_skill(Path(name): Path<String>, Query(q): Query<SkillsQ>) -> ApiRes
             q.harness.as_deref(),
             project_repo.as_deref().map(std::path::Path::new),
         )
+        .or_else(|| crate::local::plugins::skill_content(&skill_name))
     })
     .await
     .map_err(|e| ApiError::from(anyhow!(e)))?
@@ -1843,6 +1869,96 @@ async fn upload_latex_template(Json(req): Json<UploadSkillReq>) -> ApiResult {
 async fn delete_latex_template(Query(q): Query<DeleteByNameQ>) -> ApiResult {
     crate::local::latex_templates::delete(&q.name).map_err(bad_request)?;
     Ok(Json(json!({ "ok": true })))
+}
+
+// --- plugins ------------------------------------------------------------------
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InstallPluginReq {
+    filename: Option<String>,
+    content_base64: Option<String>,
+    source: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdatePluginReq {
+    enabled: bool,
+}
+
+async fn list_plugins() -> ApiResult {
+    let plugins = tokio::task::spawn_blocking(crate::local::plugins::list)
+        .await
+        .map_err(|e| ApiError::from(anyhow!(e)))?;
+    let rows: Vec<Value> = plugins
+        .iter()
+        .map(crate::local::plugins::plugin_json)
+        .collect();
+    Ok(Json(json!({ "plugins": rows })))
+}
+
+async fn install_plugin(Json(req): Json<InstallPluginReq>) -> ApiResult {
+    let (saved, replaced) = tokio::task::spawn_blocking(move || {
+        if let Some(b64) = req
+            .content_base64
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(b64.trim())
+                .map_err(|e| anyhow!("invalid file data: {e}"))?;
+            let filename = req.filename.as_deref().unwrap_or("plugin.zip");
+            crate::local::plugins::install_zip(filename, &bytes)
+        } else if let Some(source) = req.source.as_deref() {
+            crate::local::plugins::install_source(source)
+        } else {
+            Err(anyhow!(
+                "provide either a plugin .zip upload or a local/GitHub source"
+            ))
+        }
+    })
+    .await
+    .map_err(|e| ApiError::from(anyhow!(e)))?
+    .map_err(bad_request)?;
+
+    Ok(Json(json!({
+        "plugin": crate::local::plugins::plugin_json(&saved),
+        "replaced": replaced,
+    })))
+}
+
+async fn update_plugin(Path(id): Path<String>, Json(req): Json<UpdatePluginReq>) -> ApiResult {
+    let updated =
+        tokio::task::spawn_blocking(move || crate::local::plugins::set_enabled(&id, req.enabled))
+            .await
+            .map_err(|e| ApiError::from(anyhow!(e)))?
+            .map_err(bad_request)?;
+    Ok(Json(json!({
+        "plugin": crate::local::plugins::plugin_json(&updated),
+    })))
+}
+
+async fn delete_plugin(Path(id): Path<String>) -> ApiResult {
+    tokio::task::spawn_blocking(move || crate::local::plugins::remove(&id))
+        .await
+        .map_err(|e| ApiError::from(anyhow!(e)))?
+        .map_err(bad_request)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn get_plugin_viewer(Path((id, viewer_id)): Path<(String, String)>) -> ApiResult {
+    let viewer =
+        tokio::task::spawn_blocking(move || crate::local::plugins::viewer_html(&id, &viewer_id))
+            .await
+            .map_err(|e| ApiError::from(anyhow!(e)))??
+            .ok_or_else(|| not_found("plugin viewer"))?;
+    Ok(Json(json!({
+        "id": viewer.0.id,
+        "name": viewer.0.name,
+        "extensions": viewer.0.extensions,
+        "html": viewer.1,
+    })))
 }
 
 /// Serialize a project for the UI, injecting the absolute artifacts directory

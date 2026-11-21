@@ -21,7 +21,7 @@ export function isImmutableQuery(query: Query) {
 const fileBodies = ["resolvedFile", "getProjectFile", "getArtifactFileText", "getArtifactFileMetadata"];
 
 export const artifactFamilies = ["getArtifacts", "getArtifactFileText", "getArtifactFileMetadata"];
-export const liveFamilies = ["getSessionExperiments", "getSubagentTranscript", "listChatShownRuns", "getRunMonitor", "listProjects", "listProjectActivity", "listSidebarChatSessions", "listExperiments", "listRuns", "listChatSessions", "getChatMessages", "getHarnesses", "getUpdateStatus", "getUsage", ...artifactFamilies, ...fileBodies, "getAbsoluteFile", "fileVersion", "getCodeTree", "getSessionWorktree", "getRunDiff", "getExperimentDiff", "listEngineHosts"];
+export const liveFamilies = ["getSessionExperiments", "getSubagentTranscript", "listChatShownRuns", "getRunMonitor", "listProjects", "listProjectActivity", "listSidebarChatSessions", "listExperiments", "listRuns", "listChatSessions", "getChatMessages", "getHarnesses", "listPlugins", "getUpdateStatus", "getUsage", ...artifactFamilies, ...fileBodies, "getAbsoluteFile", "fileVersion", "getCodeTree", "getSessionWorktree", "getRunDiff", "getExperimentDiff", "listEngineHosts"];
 
 const settingsFamilies: Record<string, readonly string[]> = {
   hf: ["getHfSettings", "getComputeSettings", "getEnvVars", "getTrackioRuns"],
@@ -146,6 +146,7 @@ export function createInvalidation(client: WorkspaceClient) {
     if (path.startsWith("/api/agent-profiles")) { invalidate(["getHarnesses"], scope); return; }
     if (path === "/api/user-skills" || /^\/api\/user-skills\/[^/]+$/.test(path)) { invalidate(["listUserSkills", "getSkills", "getSkillContent"], scope); return; }
     if (path === "/api/latex-templates") { invalidate(["listLatexTemplates"], scope); return; }
+    if (path === "/api/plugins" || /^\/api\/plugins\/[^/]+$/.test(path)) { invalidate(["listPlugins", "pluginViewer", "getSkills", "getSkillContent", "getHarnesses"], scope); return; }
     if (path === "/api/overleaf/token") { invalidate(["getOverleafSettings", "getOverleafState", "getOverleafStatus"], scope); return; }
     if (path.startsWith("/api/update/")) { invalidate(["getUpdateStatus", "getLocalMachine"], scope); return; }
     if (path.startsWith("/api/remote/") || path.startsWith("/_orx/")) {

@@ -58,6 +58,7 @@ import { HtmlPreview } from "./HtmlPreview";
 import { OverleafButton } from "./OverleafPanel";
 import { MediaPreview, mediaPreviewKind } from "./MediaPreview";
 import { MediaToolbarSlot } from "./mediaToolbar";
+import { matchPluginViewer, PluginViewerFrame } from "./PluginViewerFrame";
 import { Md } from "./Md";
 import { Button, IconButton, IconButtonLink, Spinner, showAlert } from "./ui";
 
@@ -230,7 +231,9 @@ export function FileViewer({
   const isHtml = isHtmlFile(path);
   // .csv/.tsv render as a sortable table, source behind the same toggle.
   const isCsv = isCsvFile(path);
-  const rendersByDefault = isMarkdown || isHtml || isCsv;
+  const plugins = useQuery(useWorkspace().queries.listPluginsQuery()).data;
+  const pluginViewer = matchPluginViewer(plugins, path);
+  const rendersByDefault = isMarkdown || isHtml || isCsv || pluginViewer != null;
   const [activated, setActivated] = useState(false);
   const autoRun = !restored || activated;
   const activate = () => {
@@ -893,6 +896,14 @@ export function FileViewer({
           <div className="file-view-note py-2.5 px-4 text-sm text-muted">
             {loaded ? notFoundCopy(loaded) : m.file_viewer_not_found()}
           </div>
+        ) : pluginViewer && !showSource ? (
+          <PluginViewerFrame
+            pluginId={pluginViewer.pluginId}
+            viewer={pluginViewer.viewer}
+            fileUrl={rawUrl}
+            fileName={path.split("/").pop() ?? path}
+            textContent={!data.binary ? data.content : undefined}
+          />
         ) : mediaKind ? (
           <MediaToolbarSlot.Provider value={mediaToolbarSlot}>
             <MediaPreview

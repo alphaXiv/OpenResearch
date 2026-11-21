@@ -2565,5 +2565,19 @@
   "activity_rendered_videos_one": "動画を {count} 本生成しました",
   "activity_rendered_videos_other": "動画を {count} 本生成しました",
   "chat_receipt_videos_one": "動画 {count} 本",
-  "chat_receipt_videos_other": "動画 {count} 本"
+  "chat_receipt_videos_other": "動画 {count} 本",
+  "plugins_title": "プラグイン",
+  "plugins_description": "エージェント横断バンドル（スキル、MCP サーバー、ルール、LaTeX テンプレート）とサンドボックス成果物ビューアを管理します。",
+  "plugins_source_placeholder": "ローカルフォルダ、.zip パス、または GitHub owner/repo…",
+  "plugins_install_action": "インストール",
+  "plugins_drop_zip": "またはプラグインの .zip をここにドロップ（最大 25 MB）",
+  "plugins_builtin": "組み込み",
+  "plugins_badge_skills": "スキル: {count}",
+  "plugins_badge_mcp": "MCP: {count}",
+  "plugins_badge_rules": "ルール: {count}",
+  "plugins_badge_templates": "テンプレート: {count}",
+  "plugins_toggle_label": "{name} を有効化",
+  "plugins_remove_title": "プラグインを削除",
+  "plugins_remove_confirm": "OpenResearch からプラグイン「{name}」を削除しますか？",
+  "plugins_prompts_copy": "サンプルプロンプトをコピー"
 }

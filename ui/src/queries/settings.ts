@@ -310,6 +310,19 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, events:
     staleTime: 300_000,
   });
 
+  const listPluginsQuery = () => queryOptions({
+    queryKey: workspaceKey("listPlugins"),
+    queryFn: ({ signal }) => api.listPlugins(signal),
+    refetchInterval: 30_000,
+    staleTime: 300_000,
+  });
+
+  const getPluginViewerQuery = (pluginId: string, viewerId: string) => queryOptions({
+    queryKey: workspaceKey("pluginViewer", pluginId, viewerId),
+    queryFn: ({ signal }) => api.getPluginViewer(pluginId, viewerId, signal),
+    staleTime: 300_000,
+  });
+
   const listUserSkillsQuery = () => queryOptions({
     queryKey: workspaceKey("listUserSkills"),
     queryFn: ({ signal }) => api.listUserSkills(signal),
@@ -411,6 +424,8 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, events:
     getSkillContentQuery,
     listAcpHarnessesQuery,
     listLatexTemplatesQuery,
+    listPluginsQuery,
+    getPluginViewerQuery,
     listUserSkillsQuery,
     refreshHarnesses,
     refreshHarness,
@@ -992,6 +1007,42 @@ export const mutDeleteLatexTemplate = mutations.define({
     helpers(ws.queryClient).arrayRemove(ws.queries.listLatexTemplatesQuery(), (template) => template.name === name);
   },
   describe: "delete the template",
+  describeResult: null,
+  refetchOnSuccess: false,
+});
+
+export const mutInstallPlugin = mutations.define({
+  id: "plugins/install",
+  mutate: (ws: Workspace, body: Parameters<Api["installPlugin"]>[0]) => ws.api.installPlugin(body),
+  optimistic({ args: [ws], onSuccess }) {
+    onSuccess((plugin) => ws.setScopedQueryData(ws.queries.listPluginsQuery().queryKey, (plugins) =>
+      plugins && [...plugins.filter((item) => item.id !== plugin.id), plugin]));
+  },
+  describe: "install the plugin",
+  describeResult: null,
+});
+
+export const mutTogglePlugin = mutations.define({
+  id: "plugins/toggle",
+  mutate: (ws: Workspace, id: string, enabled: boolean) => ws.api.setPluginEnabled(id, enabled),
+  optimistic({ helpers, args: [ws, id, enabled] }) {
+    helpers(ws.queryClient).updateExisting(ws.queries.listPluginsQuery(), (plugins) =>
+      plugins.map((plugin) => (plugin.id === id ? { ...plugin, enabled } : plugin)));
+  },
+  key: ({ args: [ws, id] }) => [ws.identity, "plugin", id],
+  describe: "update the plugin",
+  describeResult: null,
+  refetchOnSuccess: false,
+});
+
+export const mutDeletePlugin = mutations.define({
+  id: "plugins/delete",
+  mutate: (ws: Workspace, id: string) => ws.api.deletePlugin(id),
+  optimistic({ helpers, args: [ws, id] }) {
+    helpers(ws.queryClient).arrayRemove(ws.queries.listPluginsQuery(), (plugin) => plugin.id === id);
+  },
+  key: ({ args: [ws, id] }) => [ws.identity, "plugin", id],
+  describe: "remove the plugin",
   describeResult: null,
   refetchOnSuccess: false,
 });

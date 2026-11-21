@@ -1,11 +1,25 @@
 ---
 name: orx-customize
-description: "Save reusable skills and LaTeX templates with `orx skills add` and `orx templates add`, and add or present agents and model providers with `orx agents`. Use when the user asks to create, import, or add a skill or template to OpenResearch for use across projects, or to add, name or fix how an agent, provider or model endpoint shows in OpenResearch."
+description: "Manage plugins with `orx plugins`, save reusable skills and LaTeX templates with `orx skills add` and `orx templates add`, and add or present agents and model providers with `orx agents`. Use when the user asks to install, enable, disable, or create a plugin, skill, or template across projects, or to add, name or fix how an agent, provider or model endpoint shows in OpenResearch."
 ---
 
 # Customize OpenResearch
 
-When the user asks to save a reusable skill or LaTeX template, create or prepare
+## Plugins
+
+A plugin bundles skills (`skills/`), session rules (`rules/`), MCP servers (`.mcp.json`), LaTeX templates (`templates/`), and custom artifact viewers (`viewers/`) behind one `plugin.json` manifest (compatible with `.openresearch-plugin/plugin.json`, `plugin.json`, `.codex-plugin/plugin.json`, and `.claude-plugin/plugin.json`).
+
+| Command | Does |
+|---|---|
+| `orx plugins` | Lists installed and built-in plugins and whether each is enabled. Pass `--json` for full metadata. |
+| `orx plugins add <source>` | Installs or updates a plugin from a local folder, a `.zip` file, or a GitHub `owner/repo` / HTTPS git URL (`#subdir` selects a subfolder). |
+| `orx plugins enable <id>` | Enables a plugin across agents and artifact previews. |
+| `orx plugins disable <id>` | Disables a plugin without deleting its files. |
+| `orx plugins remove <id>` | Uninstalls a user-installed plugin. |
+
+## Skills and LaTeX templates
+
+When the user asks to save a standalone skill or LaTeX template, create or prepare
 its files in the working directory, then add them to OpenResearch:
 
 | Command | Input |

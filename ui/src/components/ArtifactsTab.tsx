@@ -37,6 +37,7 @@ import { remarkFigures } from "../remarkFigures";
 import { useFileVersion } from "../useFileVersion";
 import { mdCodeComponents, remarkMathOptions, stableComponents } from "./Md";
 import { ImageMenu, VideoMenu } from "./ImageMenu";
+import { matchPluginViewer, PluginViewerFrame } from "./PluginViewerFrame";
 import { fileNameOf } from "../download";
 import { filterArtifactEntries, sortArtifactEntries, type ArtifactOrder } from "./artifactTreeModel";
 import { OptionPicker } from "./ModelPicker";
@@ -258,9 +259,11 @@ function PreviewPane({
   onDelete: (path: string) => Promise<void>;
   artifactEntries: ArtifactEntry[];
 }) {
-  const { showConfirmDialog } = useWorkspace().dialogs;
-
-  const { artifactUrl } = useWorkspace().api;
+  const workspace = useWorkspace();
+  const { showConfirmDialog } = workspace.dialogs;
+  const { artifactUrl } = workspace.api;
+  const plugins = useQuery(workspace.queries.listPluginsQuery()).data;
+  const pluginViewer = matchPluginViewer(plugins, entry.name);
 
   const kind = previewKind(entry);
   const version = useFileVersion(artifactUrl(projectId, entry.path));
@@ -268,11 +271,30 @@ function PreviewPane({
   const [showSource, setShowSource] = useState(false);
   const [mediaToolbarSlot, setMediaToolbarSlot] = useState<HTMLDivElement | null>(null);
   const isDoc = kind === "markdown";
+  const canToggleSource = isDoc || (pluginViewer != null && wantsText && !binary);
   const mdFolder = entry.path.split("/").slice(0, -1).join("/");
   const rawUrl = `${artifactUrl(projectId, entry.path)}&v=${encodeURIComponent(version ?? `${entry.modifiedAt}:${entry.size}`)}`;
 
   let body: ReactNode;
-  if (kind === "image" || kind === "audio" || kind === "video" || kind === "pdf") {
+  if (pluginViewer && !showSource && (!wantsText || binary || text !== null || error != null)) {
+    body = error && wantsText && !binary ? (
+      <div className="file-view-note py-2.5 px-4 text-sm text-muted">{m.artifacts_tab_failed_to_load()} {ltr(error)}</div>
+    ) : (
+      <PluginViewerFrame
+        pluginId={pluginViewer.pluginId}
+        viewer={pluginViewer.viewer}
+        fileUrl={rawUrl}
+        fileName={entry.name}
+        textContent={wantsText && !binary ? text : undefined}
+      />
+    );
+  } else if (pluginViewer && !showSource) {
+    body = (
+      <LoadingRow>
+        <Spinner /> {m.artifacts_tab_loading()}
+      </LoadingRow>
+    );
+  } else if (kind === "image" || kind === "audio" || kind === "video" || kind === "pdf") {
     body = (
       <MediaToolbarSlot.Provider value={mediaToolbarSlot}>
         <MediaPreview kind={kind} url={rawUrl} name={entry.name} />
@@ -327,7 +349,7 @@ function PreviewPane({
         {(kind === "text" || kind === "download") && (
           <span className="fpreview-size text-xs text-muted whitespace-nowrap shrink-0">{fmtBytes(entry.size)}</span>
         )}
-        {isDoc && (
+        {canToggleSource && (
           <IconButton
             size="small"
             active={showSource}
@@ -369,7 +391,7 @@ function PreviewPane({
           <Trash2 size={14} />
         </IconButton>
       </div>
-      <div className={`fpreview-body flex-1 min-h-0 overflow-auto [&.doc]:pt-4.5 [&.doc]:px-7 [&.doc]:pb-12 [&.doc_.artifact-md]:max-w-readable [&.doc_.artifact-md]:my-0 [&.doc_.artifact-md]:mx-auto ${isDoc && !showSource ? "doc" : ""}`}>
+      <div className={`fpreview-body flex-1 min-h-0 overflow-auto [&.doc]:pt-4.5 [&.doc]:px-7 [&.doc]:pb-12 [&.doc_.artifact-md]:max-w-readable [&.doc_.artifact-md]:my-0 [&.doc_.artifact-md]:mx-auto ${isDoc && !showSource && !pluginViewer ? "doc" : ""}`}>
         {body}
         {truncated && (
           <div className="file-view-note py-2.5 px-4 text-sm text-muted">

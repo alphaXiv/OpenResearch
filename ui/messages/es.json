@@ -2565,5 +2565,19 @@
   "activity_rendered_videos_one": "Generó {count} video",
   "activity_rendered_videos_other": "Generó {count} videos",
   "chat_receipt_videos_one": "{count} video",
-  "chat_receipt_videos_other": "{count} videos"
+  "chat_receipt_videos_other": "{count} videos",
+  "plugins_title": "Complementos",
+  "plugins_description": "Instala paquetes multiagente (habilidades, servidores MCP, reglas, plantillas LaTeX) y visores de artefactos en sandbox.",
+  "plugins_source_placeholder": "Ruta local, archivo .zip o GitHub owner/repo…",
+  "plugins_install_action": "Instalar",
+  "plugins_drop_zip": "O suelta aquí un archivo .zip de complemento (hasta 25 MB)",
+  "plugins_builtin": "Integrado",
+  "plugins_badge_skills": "Habilidades: {count}",
+  "plugins_badge_mcp": "MCP: {count}",
+  "plugins_badge_rules": "Reglas: {count}",
+  "plugins_badge_templates": "Plantillas: {count}",
+  "plugins_toggle_label": "Activar {name}",
+  "plugins_remove_title": "Eliminar complemento",
+  "plugins_remove_confirm": "¿Eliminar el complemento \"{name}\" de OpenResearch?",
+  "plugins_prompts_copy": "Copiar instrucción de ejemplo"
 }

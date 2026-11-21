@@ -43,6 +43,7 @@ pub mod opencode_signin;
 pub mod openresearch;
 pub mod overleaf;
 pub mod overleaf_live;
+pub mod plugins;
 pub mod portable_git;
 pub mod prices;
 pub mod projects;

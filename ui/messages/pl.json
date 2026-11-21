@@ -2565,5 +2565,19 @@
   "activity_rendered_videos_one": "Utworzone wideo: {count}",
   "activity_rendered_videos_other": "Utworzone wideo: {count}",
   "chat_receipt_videos_one": "Wideo: {count}",
-  "chat_receipt_videos_other": "Wideo: {count}"
+  "chat_receipt_videos_other": "Wideo: {count}",
+  "plugins_title": "Wtyczki",
+  "plugins_description": "Instaluj pakiety międzyagentowe (umiejętności, serwery MCP, reguły, szablony LaTeX) oraz podglądy artefaktów w piaskownicy.",
+  "plugins_source_placeholder": "Ścieżka folderu, pliku .zip lub GitHub owner/repo…",
+  "plugins_install_action": "Zainstaluj",
+  "plugins_drop_zip": "Lub upuść tutaj archiwum .zip wtyczki (do 25 MB)",
+  "plugins_builtin": "Wbudowana",
+  "plugins_badge_skills": "Umiejętności: {count}",
+  "plugins_badge_mcp": "MCP: {count}",
+  "plugins_badge_rules": "Reguły: {count}",
+  "plugins_badge_templates": "Szablony: {count}",
+  "plugins_toggle_label": "Włącz {name}",
+  "plugins_remove_title": "Usuń wtyczkę",
+  "plugins_remove_confirm": "Usunąć wtyczkę „{name}” z OpenResearch?",
+  "plugins_prompts_copy": "Kopiuj przykładowe polecenie"
 }

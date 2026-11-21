@@ -2565,5 +2565,19 @@
   "activity_rendered_videos_one": "Создано видео: {count}",
   "activity_rendered_videos_other": "Создано видео: {count}",
   "chat_receipt_videos_one": "Видео: {count}",
-  "chat_receipt_videos_other": "Видео: {count}"
+  "chat_receipt_videos_other": "Видео: {count}",
+  "plugins_title": "Плагины",
+  "plugins_description": "Устанавливайте кросс-агентные пакеты (навыки, MCP-серверы, правила, шаблоны LaTeX) и изолированные просмотрщики артефактов.",
+  "plugins_source_placeholder": "Локальная папка, путь к .zip или GitHub owner/repo…",
+  "plugins_install_action": "Установить",
+  "plugins_drop_zip": "Или перетащите .zip-архив плагина сюда (до 25 МБ)",
+  "plugins_builtin": "Встроенный",
+  "plugins_badge_skills": "Навыки: {count}",
+  "plugins_badge_mcp": "MCP: {count}",
+  "plugins_badge_rules": "Правила: {count}",
+  "plugins_badge_templates": "Шаблоны: {count}",
+  "plugins_toggle_label": "Включить {name}",
+  "plugins_remove_title": "Удалить плагин",
+  "plugins_remove_confirm": "Удалить плагин «{name}» из OpenResearch?",
+  "plugins_prompts_copy": "Скопировать пример запроса"
 }

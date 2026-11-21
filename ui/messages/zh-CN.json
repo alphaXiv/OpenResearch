@@ -2565,5 +2565,19 @@
   "activity_rendered_videos_one": "已生成 {count} 个视频",
   "activity_rendered_videos_other": "已生成 {count} 个视频",
   "chat_receipt_videos_one": "{count} 个视频",
-  "chat_receipt_videos_other": "{count} 个视频"
+  "chat_receipt_videos_other": "{count} 个视频",
+  "plugins_title": "插件",
+  "plugins_description": "一键管理跨智能体插件包（Skills 技能、MCP 服务、会话规则、LaTeX 模板）与沙箱产物预览器，原生兼容 OpenResearch、Codex、Claude Code 与 Antigravity 插件清单。",
+  "plugins_source_placeholder": "输入本地文件夹路径、.zip 路径或 GitHub owner/repo…",
+  "plugins_install_action": "安装",
+  "plugins_drop_zip": "或将插件 .zip 压缩包拖放到此处（最大 25 MB）",
+  "plugins_builtin": "内置",
+  "plugins_badge_skills": "技能: {count}",
+  "plugins_badge_mcp": "MCP: {count}",
+  "plugins_badge_rules": "规则: {count}",
+  "plugins_badge_templates": "模板: {count}",
+  "plugins_toggle_label": "启用 {name}",
+  "plugins_remove_title": "移除插件",
+  "plugins_remove_confirm": "从 OpenResearch 移除插件“{name}”？",
+  "plugins_prompts_copy": "复制示例指令"
 }

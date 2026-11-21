@@ -333,6 +333,13 @@ fn is_readonly_orx(tokens: &[&str], stage: &str) -> bool {
                 ..
             })))
         ),
+        "plugins" => matches!(
+            <crate::Cli as clap::Parser>::try_parse_from(tokens).map(|cli| cli.command),
+            Ok(Some(crate::Command::Plugins(crate::PluginsArgs {
+                command: None | Some(crate::commands::plugins::PluginsCommand::List),
+                ..
+            })))
+        ),
         // Verbs with a write subcommand: allow only the read-only subcommand(s).
         "project" => matches!(subcommand(&mut rest), Some("view")),
         "exp" => match subcommand(&mut rest) {

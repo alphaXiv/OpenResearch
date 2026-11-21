@@ -3,15 +3,25 @@ import { type DialogContentProps } from "../dialog";
 import { useQuery } from "@tanstack/react-query";
 
 import { m } from "../paraglide/messages.js";
-import { mutDeleteLatexTemplate, mutDeleteUserSkill, mutUpdateUserSkill, mutUploadLatexTemplate, mutUploadUserSkill } from "../queries/settings";
+import {
+  mutDeleteLatexTemplate,
+  mutDeletePlugin,
+  mutDeleteUserSkill,
+  mutInstallPlugin,
+  mutTogglePlugin,
+  mutUpdateUserSkill,
+  mutUploadLatexTemplate,
+  mutUploadUserSkill,
+} from "../queries/settings";
 import { fmtBytes, ltr } from "../i18n";
-import { Pencil, RefreshCw, Trash2, Upload, X } from "lucide-react";
+import { Copy, Pencil, Puzzle, RefreshCw, Trash2, Upload, X } from "lucide-react";
 import { useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { fmtNumber, timeAgo, type LatexTemplate, type UserSkill, type SkillDiscovery } from "../api";
-import { Badge, Button, DialogContent, DialogTitle, IconButton, Spinner, Textarea, showAlert } from "./ui";
+import { fmtNumber, timeAgo, type LatexTemplate, type PluginInfo, type UserSkill, type SkillDiscovery } from "../api";
+import { Badge, Button, DialogContent, DialogTitle, IconButton, Input, Spinner, Switch, Textarea, Tooltip, showAlert } from "./ui";
 import { copyToClipboard } from "../clipboard";
 
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
+const MAX_PLUGIN_UPLOAD_BYTES = 25 * 1024 * 1024;
 
 const CARD_CLASS_NAME =
   "bg-background border border-border rounded-lg py-4 px-4.5 mb-4 [&_h3]:mt-0 [&_h3]:mx-0 [&_h3]:mb-2.5 [&_h3]:text-base [&_h3]:font-semibold [&_h3]:text-text";
@@ -365,7 +375,10 @@ function SkillsCard() {
   const loadError = skillsQuery.error?.message;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const refresh = () => { void skillsQuery.refetch(); };
+  const refresh = () => {
+    void skillsQuery.refetch();
+    void workspace.queryClient.refetchQueries({ queryKey: ["plugins"], type: "active" });
+  };
 
   const busyRef = useRef(false);
   const upload = useCallback(
@@ -539,9 +552,208 @@ function LatexTemplatesCard() {
   );
 }
 
-/** What the agent brings to every session: the skills it can invoke (uploaded
- * here or mirrored from the user's coding agents) and the LaTeX templates it
- * writes papers into. Everything applies to every project. */
+function PluginRow({ plugin }: { plugin: PluginInfo }) {
+  const workspace = useWorkspace();
+  const { showConfirmDialog } = workspace.dialogs;
+  const viewerExtensions = plugin.viewers.flatMap((v) => v.extensions);
+
+  return (
+    <div className={SKILL_ROW_CLASS_NAME}>
+      <div className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md border border-border-variant bg-surface text-subtext">
+        <Puzzle size={15} />
+      </div>
+      <div className="flex-1 min-w-0">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-base font-medium text-text">{plugin.displayName}</span>
+          {plugin.version && <span className="text-xs text-muted">v{plugin.version}</span>}
+          <Badge size="small">{plugin.builtin ? m.plugins_builtin() : plugin.source}</Badge>
+          {plugin.skills.length > 0 && (
+            <Badge size="small">{m.plugins_badge_skills({ count: fmtNumber(plugin.skills.length) })}</Badge>
+          )}
+          {plugin.rulesCount > 0 && (
+            <Badge size="small">{m.plugins_badge_rules({ count: fmtNumber(plugin.rulesCount) })}</Badge>
+          )}
+          {plugin.mcpServers.length > 0 && (
+            <Badge size="small">{m.plugins_badge_mcp({ count: fmtNumber(plugin.mcpServers.length) })}</Badge>
+          )}
+          {plugin.templates.length > 0 && (
+            <Badge size="small">{m.plugins_badge_templates({ count: fmtNumber(plugin.templates.length) })}</Badge>
+          )}
+          {viewerExtensions.length > 0 && (
+            <Badge size="small">{viewerExtensions.join(" · ")}</Badge>
+          )}
+        </div>
+        {plugin.description && <p className={ROW_DETAIL_CLASS_NAME}>{plugin.description}</p>}
+        {plugin.suggestedPrompts.length > 0 && plugin.enabled && (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {plugin.suggestedPrompts.map((prompt) => (
+              <Tooltip key={prompt} interactive content={m.plugins_prompts_copy()}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void copyToClipboard(prompt);
+                    showAlert(m.common_copied(), "info");
+                  }}
+                  className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md border border-border-variant bg-surface px-2 py-0.5 text-xs text-subtext hover:border-border hover:text-text"
+                >
+                  <Copy size={11} className="shrink-0" />
+                  <span className="truncate">{prompt}</span>
+                </button>
+              </Tooltip>
+            ))}
+          </div>
+        )}
+      </div>
+      <div className="flex shrink-0 items-center gap-2 pt-0.5">
+        <Switch
+          checked={plugin.enabled}
+          aria-label={m.plugins_toggle_label({ name: ltr(plugin.displayName) })}
+          onClick={() => mutTogglePlugin.run(workspace, plugin.id, !plugin.enabled)}
+        />
+        {!plugin.builtin && (
+          <IconButton
+            size="small"
+            data-tip={m.plugins_remove_title()}
+            data-tip-align="end"
+            aria-label={m.plugins_remove_title()}
+            onClick={() => {
+              showConfirmDialog({
+                title: m.plugins_remove_title(),
+                description: m.plugins_remove_confirm({ name: ltr(plugin.displayName) }),
+                destructive: true,
+                confirmLabel: m.chat_panel_remove(),
+                onConfirm: () => mutDeletePlugin.run(workspace, plugin.id),
+                onCancel: "close",
+              });
+            }}
+          >
+            <Trash2 size={14} />
+          </IconButton>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function PluginsCard() {
+  const workspace = useWorkspace();
+  const { listPluginsQuery } = workspace.queries;
+  const pluginsQuery = useQuery(listPluginsQuery());
+  const plugins = pluginsQuery.data;
+  const loadError = pluginsQuery.error?.message;
+  const [source, setSource] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const busyRef = useRef(false);
+
+  const installFromSource = async () => {
+    const trimmed = source.trim();
+    if (!trimmed || busyRef.current) return;
+    setError(null);
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      await mutInstallPlugin.runAsHeadlessPromise(workspace, { source: trimmed }, {});
+      setSource("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  };
+
+  const uploadZip = useCallback(async (file: File) => {
+    if (busyRef.current) return;
+    setError(null);
+    if (!file.name.toLowerCase().endsWith(".zip")) {
+      setError("Upload a .zip plugin archive containing plugin.json.");
+      return;
+    }
+    if (file.size > MAX_PLUGIN_UPLOAD_BYTES) {
+      setError(m.skills_file_too_large({ size: fmtBytes(MAX_PLUGIN_UPLOAD_BYTES) }));
+      return;
+    }
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      await mutInstallPlugin.runAsHeadlessPromise(
+        workspace,
+        { filename: file.name, contentBase64: await fileToBase64(file) },
+        {},
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }, []);
+
+  return (
+    <section className={CARD_CLASS_NAME}>
+      <h3>{m.plugins_title()}</h3>
+      <p className={CARD_SUB_CLASS_NAME}>{m.plugins_description()}</p>
+
+      <form
+        className="mb-2.5 flex items-center gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void installFromSource();
+        }}
+      >
+        <Input
+          value={source}
+          disabled={busy}
+          placeholder={m.plugins_source_placeholder()}
+          aria-label={m.plugins_source_placeholder()}
+          onChange={(event) => setSource(event.target.value)}
+          className="flex-1 text-sm"
+        />
+        <Button type="submit" variant="primary" disabled={busy || !source.trim()}>
+          {busy && <Spinner />}
+          {m.plugins_install_action()}
+        </Button>
+      </form>
+
+      <DropZone
+        accept=".zip"
+        busy={busy}
+        prompt={m.plugins_drop_zip()}
+        onFile={(file) => void uploadZip(file)}
+      />
+
+      {error && (
+        <div role="alert" className="mt-2.5 text-sm text-accent-red whitespace-pre-wrap">
+          {error}
+        </div>
+      )}
+
+      {loadError && (
+        <div role="alert" className="pt-3 text-sm text-accent-red">
+          {loadError}
+        </div>
+      )}
+
+      {plugins === undefined ? (
+        loadError ? null : (
+          <div className="flex items-center gap-2 pt-3 text-sm text-subtext">
+            <Spinner /> {m.skills_tab_loading_skills()}
+          </div>
+        )
+      ) : (
+        <div className="mt-2 flex flex-col">
+          {plugins.map((plugin) => (
+            <PluginRow key={plugin.id} plugin={plugin} />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** What the agent brings to every session: plugins (skills, MCP servers, rules,
+ * templates, and custom artifact viewers), standalone skills, and LaTeX templates. */
 export function SkillsTab() {
-  return <><SkillsCard /><LatexTemplatesCard /></>;
+  return <><PluginsCard /><SkillsCard /><LatexTemplatesCard /></>;
 }

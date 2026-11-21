@@ -38,6 +38,7 @@ pub mod metrics;
 pub mod orgs;
 pub mod paper;
 pub mod plan_gate;
+pub mod plugins;
 pub mod project;
 pub mod projects;
 pub mod remote_host;

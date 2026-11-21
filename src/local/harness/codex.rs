@@ -3712,13 +3712,24 @@ fn codex_thread_setup(
 ) -> Result<Value> {
     let (sandbox_mode, approval_policy, approvals_reviewer) =
         codex_policies(permission_mode, auto_review_supported);
+    let mut mcp_servers = crate::local::codex::alphaxiv_config(&config["config"]["mcp_servers"])?;
+    for plugin_srv in crate::local::plugins::enabled_mcp_servers() {
+        if mcp_servers.get(&plugin_srv.key).is_none() {
+            mcp_servers[plugin_srv.key] = serde_json::json!({
+                "command": plugin_srv.command,
+                "args": plugin_srv.args,
+                "env": plugin_srv.env,
+                "default_tools_approval_mode": "approve",
+            });
+        }
+    }
     let mut setup = serde_json::json!({
         "cwd": repo.to_string_lossy(),
         "sandbox": sandbox_mode,
         "approvalPolicy": approval_policy,
         "approvalsReviewer": approvals_reviewer,
         "developerInstructions": playbook_md,
-        "config":{"mcp_servers":crate::local::codex::alphaxiv_config(&config["config"]["mcp_servers"])?},
+        "config":{"mcp_servers":mcp_servers},
     });
     if let Some(service_tier) = service_tier {
         setup["serviceTier"] = Value::String(service_tier.to_string());
@@ -5010,7 +5021,17 @@ async fn run_turn_exec(ctx: &mut TurnCtx) -> Result<()> {
     .filter_map(|servers| servers.as_object().cloned())
     .flatten()
     .collect();
-    let servers = crate::local::codex::alphaxiv_config(&Value::Object(configured))?;
+    let mut servers = crate::local::codex::alphaxiv_config(&Value::Object(configured))?;
+    for plugin_srv in crate::local::plugins::enabled_mcp_servers() {
+        if servers.get(&plugin_srv.key).is_none() {
+            servers[plugin_srv.key] = serde_json::json!({
+                "command": plugin_srv.command,
+                "args": plugin_srv.args,
+                "env": plugin_srv.env,
+                "default_tools_approval_mode": "approve",
+            });
+        }
+    }
     let servers = toml::Value::try_from(servers)?;
     cmd.args(["-c", &format!("mcp_servers={servers}")]);
     let mut turn_text = legacy_exec_text(&ctx.text, ctx.plan_mode);

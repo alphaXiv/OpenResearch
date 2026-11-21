@@ -1,0 +1,726 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Toggle Notes Outliner</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --surface: #f7f7f8;
+    --panel: #f0f1f3;
+    --border: #e2e4e9;
+    --border-muted: #eceef2;
+    --text: #18191c;
+    --subtext: #525866;
+    --muted: #868c98;
+    --accent: #2563eb;
+    --accent-soft: rgba(37, 99, 235, 0.1);
+    --hl: rgba(245, 158, 11, 0.28);
+    --tip-bg: rgba(16, 185, 129, 0.08);
+    --tip-bd: #10b981;
+    --imp-bg: rgba(139, 92, 246, 0.08);
+    --imp-bd: #8b5cf6;
+    --warn-bg: rgba(245, 158, 11, 0.1);
+    --warn-bd: #f59e0b;
+    --caut-bg: rgba(239, 68, 68, 0.08);
+    --caut-bd: #ef4444;
+  }
+  html[data-theme="dark"] {
+    --bg: #111215;
+    --surface: #181a1f;
+    --panel: #20232a;
+    --border: #2c303a;
+    --border-muted: #232730;
+    --text: #eceef2;
+    --subtext: #a2a8b4;
+    --muted: #6e7582;
+    --accent: #60a5fa;
+    --accent-soft: rgba(96, 165, 250, 0.14);
+    --hl: rgba(251, 191, 36, 0.3);
+    --tip-bg: rgba(16, 185, 129, 0.12);
+    --imp-bg: rgba(167, 139, 250, 0.12);
+    --warn-bg: rgba(245, 158, 11, 0.14);
+    --caut-bg: rgba(239, 68, 68, 0.12);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+    font-size: 14.5px;
+    line-height: 1.6;
+  }
+  .shell {
+    max-width: 860px;
+    margin: 0 auto;
+    padding: 16px 24px 64px;
+  }
+  .toolbar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 0;
+    margin-bottom: 12px;
+    background: var(--bg);
+    border-bottom: 1px solid var(--border-muted);
+  }
+  .search-wrap {
+    position: relative;
+    flex: 1 1 200px;
+    min-width: 160px;
+  }
+  .search-input {
+    width: 100%;
+    height: 30px;
+    padding: 0 28px 0 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font-size: 13px;
+    outline: none;
+  }
+  .search-input:focus { border-color: var(--accent); }
+  .search-clear {
+    position: absolute;
+    right: 6px;
+    top: 50%;
+    transform: translateY(-50%);
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    font-size: 14px;
+    padding: 2px 4px;
+    display: none;
+  }
+  .btn-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .btn {
+    height: 28px;
+    padding: 0 9px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--subtext);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.12s, color 0.12s, border-color 0.12s;
+  }
+  .btn:hover { background: var(--panel); color: var(--text); }
+  .btn.active {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .stats {
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    margin-left: 2px;
+  }
+  .crumbs {
+    display: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 10px;
+    margin-bottom: 12px;
+    border-radius: 7px;
+    background: var(--surface);
+    border: 1px solid var(--border-muted);
+    font-size: 12.5px;
+    color: var(--subtext);
+  }
+  .crumbs.visible { display: flex; }
+  .crumb-btn {
+    border: 0;
+    background: transparent;
+    color: var(--accent);
+    cursor: pointer;
+    padding: 0;
+    font-size: 12.5px;
+  }
+  .crumb-btn:hover { text-decoration: underline; }
+  .doc-title {
+    font-size: 24px;
+    font-weight: 650;
+    line-height: 1.3;
+    margin: 4px 0 8px;
+    letter-spacing: -0.01em;
+  }
+  .doc-lead {
+    color: var(--subtext);
+    margin: 0 0 16px;
+  }
+  .node {
+    margin: 6px 0;
+    border-radius: 8px;
+  }
+  .node-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 5px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+    user-select: none;
+    transition: background 0.1s;
+  }
+  .node-head:hover { background: var(--surface); }
+  .caret {
+    width: 18px;
+    height: 22px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    color: var(--muted);
+    transition: transform 0.14s ease;
+    font-size: 11px;
+  }
+  .node.open > .node-head > .caret { transform: rotate(90deg); color: var(--subtext); }
+  .caret.leaf { visibility: hidden; }
+  .node-title {
+    flex: 1;
+    min-width: 0;
+    font-weight: 560;
+    color: var(--text);
+    word-break: break-word;
+  }
+  .node-count {
+    font-size: 11px;
+    color: var(--muted);
+    background: var(--surface);
+    border: 1px solid var(--border-muted);
+    border-radius: 999px;
+    padding: 1px 7px;
+    margin-top: 2px;
+    flex-shrink: 0;
+  }
+  .zoom-btn {
+    opacity: 0;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    padding: 2px 5px;
+    border-radius: 4px;
+    font-size: 12px;
+    line-height: 1;
+    margin-top: 2px;
+  }
+  .node-head:hover .zoom-btn, .zoom-btn:focus-visible { opacity: 1; }
+  .zoom-btn:hover { background: var(--panel); color: var(--text); }
+  .node-body {
+    display: none;
+    margin-left: 16px;
+    padding-left: 14px;
+    border-left: 1.5px solid var(--border);
+  }
+  .node.open > .node-body { display: block; }
+  .prose p { margin: 6px 0; color: var(--text); }
+  .prose code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12.5px;
+    background: var(--surface);
+    border: 1px solid var(--border-muted);
+    border-radius: 4px;
+    padding: 1px 5px;
+  }
+  .prose pre {
+    margin: 8px 0;
+    padding: 10px 12px;
+    border-radius: 6px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    overflow-x: auto;
+  }
+  .prose pre code {
+    background: transparent;
+    border: 0;
+    padding: 0;
+  }
+  .callout {
+    margin: 8px 0;
+    padding: 8px 12px;
+    border-radius: 6px;
+    border-left: 3px solid var(--accent);
+    background: var(--surface);
+    font-size: 13.5px;
+  }
+  .callout.tip { background: var(--tip-bg); border-left-color: var(--tip-bd); }
+  .callout.important { background: var(--imp-bg); border-left-color: var(--imp-bd); }
+  .callout.warning { background: var(--warn-bg); border-left-color: var(--warn-bd); }
+  .callout.caution { background: var(--caut-bg); border-left-color: var(--caut-bd); }
+  .callout-label {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    margin-bottom: 2px;
+    opacity: 0.85;
+  }
+  table {
+    border-collapse: collapse;
+    margin: 8px 0;
+    font-size: 13px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  th, td {
+    padding: 6px 11px;
+    border-bottom: 1px solid var(--border-muted);
+    text-align: left;
+  }
+  th { background: var(--surface); font-weight: 600; border-bottom-color: var(--border); }
+  tr:last-child td { border-bottom: 0; }
+  mark { background: var(--hl); color: inherit; border-radius: 2px; padding: 0 1px; }
+  .empty {
+    padding: 32px 12px;
+    text-align: center;
+    color: var(--muted);
+    font-size: 13.5px;
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="toolbar">
+    <div class="search-wrap">
+      <input id="search" class="search-input" type="search" placeholder="Filter toggle blocks…" aria-label="Filter toggle blocks" />
+      <button id="clearSearch" class="search-clear" type="button" aria-label="Clear filter">×</button>
+    </div>
+    <div class="btn-group" role="group" aria-label="Depth presets">
+      <button class="btn" data-depth="1" type="button" title="Show top-level conclusions only">L1</button>
+      <button class="btn" data-depth="2" type="button" title="Expand 2 levels">L2</button>
+      <button class="btn" data-depth="99" type="button" title="Expand all blocks">All</button>
+      <button class="btn" data-depth="0" type="button" title="Collapse all blocks">Fold</button>
+    </div>
+    <span id="stats" class="stats"></span>
+  </div>
+  <nav id="crumbs" class="crumbs" aria-label="Focused path"></nav>
+  <div id="header"></div>
+  <main id="tree"></main>
+</div>
+<script>
+(() => {
+  let rootDoc = { title: "", lead: [], nodes: [] };
+  let openIds = new Set();
+  let focusPath = [];
+  let filterQuery = "";
+  let nextId = 1;
+
+  const esc = (s) => String(s)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+
+  function highlightInline(escaped) {
+    if (!filterQuery) return escaped;
+    const pattern = filterQuery.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return escaped.replace(new RegExp(`(${pattern})`, "gi"), "<mark>$1</mark>");
+  }
+
+  function formatInline(raw) {
+    const tokens = [];
+    let text = String(raw).replace(/`([^`]+)`/g, (_, code) => {
+      tokens.push(`<code>${highlightInline(esc(code))}</code>`);
+      return `\x00TOK${tokens.length - 1}\x00`;
+    });
+    text = highlightInline(esc(text));
+    text = text
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/\*([^*]+)\*/g, "<em>$1</em>")
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+    return text.replace(/\x00TOK(\d+)\x00/g, (_, idx) => tokens[Number(idx)] || "");
+  }
+
+  function cleanSummary(raw) {
+    return raw
+      .replace(/<[^>]+>/g, "")
+      .replace(/^\s*(?:[├└]─\s*)/, "")
+      .trim();
+  }
+
+  function stripOneQuoteLayer(lines) {
+    return lines.map((line) => line.replace(/^\s*>\s?/, ""));
+  }
+
+  function parseProseBlocks(lines) {
+    const out = [];
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      if (!line.trim()) { i++; continue; }
+      const fence = line.match(/^\s*```(\w*)/);
+      if (fence) {
+        const buf = [];
+        i++;
+        while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) {
+          buf.push(lines[i]);
+          i++;
+        }
+        i++;
+        out.push(`<pre><code>${esc(buf.join("\n"))}</code></pre>`);
+        continue;
+      }
+      const alertMatch = line.match(/^\s*>\s*\[!(TIP|IMPORTANT|WARNING|CAUTION|NOTE)\]\s*(.*)$/i);
+      if (alertMatch) {
+        const kind = alertMatch[1].toLowerCase();
+        const body = [];
+        if (alertMatch[2].trim()) body.push(alertMatch[2].trim());
+        i++;
+        while (i < lines.length && /^\s*>\s*/.test(lines[i]) && !/^\s*>\s*<(?:details|toggle)\b/i.test(lines[i])) {
+          body.push(lines[i].replace(/^\s*>\s?/, ""));
+          i++;
+        }
+        out.push(`<div class="callout ${kind}"><div class="callout-label">${esc(kind)}</div><div>${formatInline(body.join(" "))}</div></div>`);
+        continue;
+      }
+      if (/^\s*\|.+\|\s*$/.test(line) && i + 1 < lines.length && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1])) {
+        const parseRow = (r) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+        const headers = parseRow(line);
+        i += 2;
+        const rows = [];
+        while (i < lines.length && /^\s*\|.+\|\s*$/.test(lines[i])) {
+          rows.push(parseRow(lines[i]));
+          i++;
+        }
+        out.push(`<table><thead><tr>${headers.map((h) => `<th>${formatInline(h)}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${formatInline(c)}</td>`).join("")}</tr>`).join("")}</tbody></table>`);
+        continue;
+      }
+      const para = [line.trim()];
+      i++;
+      while (
+        i < lines.length &&
+        lines[i].trim() &&
+        !/^\s*```/.test(lines[i]) &&
+        !/^\s*>\s*\[!/.test(lines[i]) &&
+        !/^\s*\|.+\|\s*$/.test(lines[i])
+      ) {
+        para.push(lines[i].trim());
+        i++;
+      }
+      out.push(`<p>${formatInline(para.join(" "))}</p>`);
+    }
+    return out;
+  }
+
+  function hasDetailsOrToggle(lines) {
+    return lines.some((l) => /^\s*(?:>\s*)*<(?:details|toggle)\b/i.test(l));
+  }
+
+  function parseDetailsLayer(lines) {
+    const proseLines = [];
+    const nodes = [];
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      const openMatch = line.match(/^(\s*(?:>\s*)*)<(details|toggle)\b([^>]*)>(.*)$/i);
+      if (!openMatch) {
+        proseLines.push(line);
+        i++;
+        continue;
+      }
+      const quoteDepth = (openMatch[1].match(/>/g) || []).length;
+      const tag = openMatch[2].toLowerCase();
+      const attrs = openMatch[3] || "";
+      const defaultOpen = /\bopen\b/i.test(attrs);
+      const attrSummary = (attrs.match(/summary=(["'])(.*?)\1/i) || [])[2] || "";
+      let summary = attrSummary;
+      const inlineSummary = openMatch[4].match(/<summary[^>]*>([\s\S]*?)<\/summary>/i);
+      const inner = [];
+      if (inlineSummary) {
+        summary = inlineSummary[1];
+        const rest = openMatch[4].slice(inlineSummary.index + inlineSummary[0].length);
+        if (rest.trim()) inner.push(rest);
+      } else if (openMatch[4].trim()) {
+        inner.push(openMatch[4]);
+      }
+      i++;
+      let depth = 1;
+      const openRe = new RegExp(`<${tag}\\b`, "i");
+      const closeRe = new RegExp(`</${tag}\\s*>`, "i");
+      while (i < lines.length && depth > 0) {
+        let cur = lines[i];
+        for (let q = 0; q < quoteDepth; q++) cur = cur.replace(/^\s*>\s?/, "");
+        if (openRe.test(cur)) depth++;
+        if (closeRe.test(cur)) {
+          depth--;
+          if (depth === 0) { i++; break; }
+        }
+        if (!summary) {
+          const sumMatch = cur.match(/<summary[^>]*>([\s\S]*?)<\/summary>/i);
+          if (sumMatch) {
+            summary = sumMatch[1];
+            i++;
+            continue;
+          }
+        }
+        inner.push(cur);
+        i++;
+      }
+      const childParsed = parseDetailsLayer(inner);
+      const id = `n${nextId++}`;
+      if (defaultOpen) openIds.add(id);
+      nodes.push({
+        id,
+        title: cleanSummary(summary || "Untitled toggle"),
+        prose: childParsed.prose,
+        children: childParsed.nodes,
+        rawText: `${summary} ${inner.join(" ")}`.toLowerCase(),
+      });
+    }
+    return { prose: parseProseBlocks(stripOneQuoteLayer(proseLines).length ? proseLines : []), nodes };
+  }
+
+  function parseOutlineFallback(lines) {
+    const lead = [];
+    const rootNodes = [];
+    const stack = [];
+    let currentProse = lead;
+    let inFence = false;
+    const flushProse = (target, buf) => {
+      if (!buf.length) return;
+      target.push(...parseProseBlocks(buf.splice(0, buf.length)));
+    };
+    const buf = [];
+    for (const line of lines) {
+      if (/^\s*```/.test(line)) inFence = !inFence;
+      if (!inFence) {
+        const heading = line.match(/^(#{2,5})\s+(.+)$/);
+        const bullet = line.match(/^(\s*)[-*]\s+(.+)$/);
+        if (heading) {
+          flushProse(currentProse, buf);
+          const level = heading[1].length - 1;
+          const node = { id: `n${nextId++}`, title: cleanSummary(heading[2]), prose: [], children: [], level, rawText: heading[2].toLowerCase() };
+          while (stack.length && stack[stack.length - 1].level >= level) stack.pop();
+          (stack.length ? stack[stack.length - 1].children : rootNodes).push(node);
+          stack.push(node);
+          currentProse = node.prose;
+          continue;
+        }
+        if (bullet) {
+          flushProse(currentProse, buf);
+          const level = 10 + Math.floor(bullet[1].replace(/\t/g, "  ").length / 2);
+          const node = { id: `n${nextId++}`, title: cleanSummary(bullet[2]), prose: [], children: [], level, rawText: bullet[2].toLowerCase() };
+          while (stack.length && stack[stack.length - 1].level >= level) stack.pop();
+          (stack.length ? stack[stack.length - 1].children : rootNodes).push(node);
+          stack.push(node);
+          currentProse = node.prose;
+          continue;
+        }
+      }
+      buf.push(line);
+    }
+    flushProse(currentProse, buf);
+    const enrich = (n) => {
+      n.children.forEach(enrich);
+      n.rawText = `${n.title} ${n.prose.join(" ")} ${n.children.map((c) => c.rawText).join(" ")}`.toLowerCase();
+    };
+    rootNodes.forEach(enrich);
+    return { prose: lead, nodes: rootNodes };
+  }
+
+  function parseDocument(markdown) {
+    nextId = 1;
+    openIds = new Set();
+    focusPath = [];
+    let body = String(markdown || "").replace(/\r\n/g, "\n");
+    if (body.startsWith("---\n")) {
+      const end = body.indexOf("\n---", 3);
+      if (end !== -1) body = body.slice(end + 4).replace(/^\n/, "");
+    }
+    const lines = body.split("\n");
+    let title = "";
+    let start = 0;
+    while (start < lines.length && !lines[start].trim()) start++;
+    if (start < lines.length && /^#\s+/.test(lines[start])) {
+      title = lines[start].replace(/^#\s+/, "").trim();
+      start++;
+    }
+    const rest = lines.slice(start);
+    const parsed = hasDetailsOrToggle(rest) ? parseDetailsLayer(rest) : parseOutlineFallback(rest);
+    rootDoc = { title, lead: parsed.prose, nodes: parsed.nodes };
+    applyDepth(1);
+  }
+
+  function countNodes(nodes) {
+    let total = 0;
+    for (const n of nodes) total += 1 + countNodes(n.children);
+    return total;
+  }
+
+  function applyDepth(maxDepth) {
+    openIds.clear();
+    const walk = (nodes, depth) => {
+      for (const n of nodes) {
+        if (depth <= maxDepth && (n.children.length > 0 || n.prose.length > 0)) openIds.add(n.id);
+        walk(n.children, depth + 1);
+      }
+    };
+    if (maxDepth > 0) walk(activeNodes(), 1);
+    document.querySelectorAll("[data-depth]").forEach((b) => {
+      b.classList.toggle("active", Number(b.dataset.depth) === maxDepth);
+    });
+    render();
+  }
+
+  function activeNodes() {
+    let cur = rootDoc.nodes;
+    for (const id of focusPath) {
+      const hit = cur.find((n) => n.id === id);
+      if (!hit) break;
+      cur = hit.children;
+    }
+    return cur;
+  }
+
+  function matchesFilter(node) {
+    if (!filterQuery) return true;
+    const q = filterQuery.toLowerCase();
+    if (node.title.toLowerCase().includes(q) || node.prose.join(" ").toLowerCase().includes(q)) return true;
+    return node.children.some(matchesFilter);
+  }
+
+  function renderNode(node, pathIds) {
+    if (!matchesFilter(node)) return "";
+    const hasBody = node.prose.length > 0 || node.children.length > 0;
+    const isOpen = filterQuery ? true : openIds.has(node.id);
+    const childHtml = node.children.map((c) => renderNode(c, [...pathIds, node.id])).join("");
+    const countBadge = node.children.length > 0 ? `<span class="node-count">${node.children.length}</span>` : "";
+    const zoomBtn = node.children.length > 0
+      ? `<button class="zoom-btn" type="button" data-zoom="${[...pathIds, node.id].join(",")}" title="Focus on this subtree">⌖</button>`
+      : "";
+    return `
+      <div class="node ${isOpen && hasBody ? "open" : ""}" data-id="${node.id}">
+        <div class="node-head" data-toggle="${hasBody ? node.id : ""}">
+          <span class="caret ${hasBody ? "" : "leaf"}">▶</span>
+          <span class="node-title">${formatInline(node.title)}</span>
+          ${countBadge}
+          ${zoomBtn}
+        </div>
+        ${hasBody ? `<div class="node-body"><div class="prose">${node.prose.join("")}</div>${childHtml}</div>` : ""}
+      </div>
+    `;
+  }
+
+  function render() {
+    const crumbsEl = document.getElementById("crumbs");
+    if (focusPath.length > 0) {
+      let cur = rootDoc.nodes;
+      const parts = [`<button class="crumb-btn" type="button" data-crumb="-1">${esc(rootDoc.title || "Root")}</button>`];
+      focusPath.forEach((id, idx) => {
+        const hit = cur.find((n) => n.id === id);
+        if (!hit) return;
+        parts.push(`<span>›</span><button class="crumb-btn" type="button" data-crumb="${idx}">${esc(hit.title)}</button>`);
+        cur = hit.children;
+      });
+      crumbsEl.innerHTML = parts.join(" ");
+      crumbsEl.classList.add("visible");
+    } else {
+      crumbsEl.classList.remove("visible");
+      crumbsEl.innerHTML = "";
+    }
+
+    const headerEl = document.getElementById("header");
+    if (focusPath.length === 0 && (rootDoc.title || rootDoc.lead.length)) {
+      headerEl.innerHTML = `
+        ${rootDoc.title ? `<h1 class="doc-title">${formatInline(rootDoc.title)}</h1>` : ""}
+        ${rootDoc.lead.length ? `<div class="doc-lead prose">${rootDoc.lead.join("")}</div>` : ""}
+      `;
+    } else if (focusPath.length > 0) {
+      let cur = rootDoc.nodes;
+      let focused = null;
+      for (const id of focusPath) {
+        focused = cur.find((n) => n.id === id);
+        if (!focused) break;
+        cur = focused.children;
+      }
+      headerEl.innerHTML = focused
+        ? `<h1 class="doc-title">${formatInline(focused.title)}</h1>${focused.prose.length ? `<div class="doc-lead prose">${focused.prose.join("")}</div>` : ""}`
+        : "";
+    } else {
+      headerEl.innerHTML = "";
+    }
+
+    const nodes = activeNodes();
+    const html = nodes.map((n) => renderNode(n, focusPath)).join("");
+    const treeEl = document.getElementById("tree");
+    treeEl.innerHTML = html || `<div class="empty">${filterQuery ? "No matching toggle blocks." : "No toggle blocks in this note yet."}</div>`;
+    document.getElementById("stats").textContent = `${countNodes(nodes)} blocks`;
+  }
+
+  document.getElementById("tree").addEventListener("click", (ev) => {
+    const zoom = ev.target.closest("[data-zoom]");
+    if (zoom) {
+      ev.stopPropagation();
+      focusPath = zoom.dataset.zoom.split(",").filter(Boolean);
+      applyDepth(2);
+      return;
+    }
+    const head = ev.target.closest("[data-toggle]");
+    if (!head || !head.dataset.toggle || ev.target.closest("a")) return;
+    const id = head.dataset.toggle;
+    if (openIds.has(id)) openIds.delete(id);
+    else openIds.add(id);
+    document.querySelectorAll("[data-depth]").forEach((b) => b.classList.remove("active"));
+    render();
+  });
+
+  document.getElementById("crumbs").addEventListener("click", (ev) => {
+    const btn = ev.target.closest("[data-crumb]");
+    if (!btn) return;
+    const idx = Number(btn.dataset.crumb);
+    focusPath = idx < 0 ? [] : focusPath.slice(0, idx + 1);
+    render();
+  });
+
+  document.querySelectorAll("[data-depth]").forEach((btn) => {
+    btn.addEventListener("click", () => applyDepth(Number(btn.dataset.depth)));
+  });
+
+  const searchEl = document.getElementById("search");
+  const clearEl = document.getElementById("clearSearch");
+  searchEl.addEventListener("input", () => {
+    filterQuery = searchEl.value.trim();
+    clearEl.style.display = filterQuery ? "block" : "none";
+    render();
+  });
+  clearEl.addEventListener("click", () => {
+    searchEl.value = "";
+    filterQuery = "";
+    clearEl.style.display = "none";
+    render();
+  });
+
+  window.addEventListener("message", (event) => {
+    const data = event.data;
+    if (!data || typeof data !== "object") return;
+    if (data.theme === "dark" || data.theme === "light") {
+      document.documentElement.dataset.theme = data.theme;
+    }
+    if (data.type === "orx:file" && typeof data.text === "string") {
+      parseDocument(data.text);
+    }
+  });
+
+  window.parent.postMessage({ type: "orx:viewer-ready" }, "*");
+})();
+</script>
+</body>
+</html>

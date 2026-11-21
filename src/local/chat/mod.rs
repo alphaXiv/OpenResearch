@@ -3791,7 +3791,9 @@ fn selected_slash_skills(
                 .map(|id| crate::local::git::existing_session_worktree_path(project, id))
                 .as_deref(),
             Some(std::path::Path::new(&project.repo_path)),
-        ) {
+        )
+        .or_else(|| crate::local::plugins::skill_instructions(&name))
+        {
             seen.insert(name);
             selected.push(SelectedSlashSkill::User { instructions });
         }

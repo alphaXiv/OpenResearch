@@ -2564,5 +2564,19 @@
   "activity_rendered_videos_one": "Đã tạo {count} video",
   "activity_rendered_videos_other": "Đã tạo {count} video",
   "chat_receipt_videos_one": "{count} video",
-  "chat_receipt_videos_other": "{count} video"
+  "chat_receipt_videos_other": "{count} video",
+  "plugins_title": "Plugin",
+  "plugins_description": "Cài đặt gói đa tác tử (kỹ năng, máy chủ MCP, quy tắc, mẫu LaTeX) và trình xem tệp đầu ra trong sandbox.",
+  "plugins_source_placeholder": "Đường dẫn thư mục, tệp .zip hoặc GitHub owner/repo…",
+  "plugins_install_action": "Cài đặt",
+  "plugins_drop_zip": "Hoặc kéo thả tệp .zip của plugin vào đây (tối đa 25 MB)",
+  "plugins_builtin": "Tích hợp sẵn",
+  "plugins_badge_skills": "Kỹ năng: {count}",
+  "plugins_badge_mcp": "MCP: {count}",
+  "plugins_badge_rules": "Quy tắc: {count}",
+  "plugins_badge_templates": "Mẫu: {count}",
+  "plugins_toggle_label": "Bật {name}",
+  "plugins_remove_title": "Gỡ plugin",
+  "plugins_remove_confirm": "Gỡ plugin \"{name}\" khỏi OpenResearch?",
+  "plugins_prompts_copy": "Sao chép câu lệnh mẫu"
 }

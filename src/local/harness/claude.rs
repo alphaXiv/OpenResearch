@@ -2091,6 +2091,17 @@ pub(crate) fn write_mcp_config(
             },
         });
     }
+    for plugin_srv in crate::local::plugins::enabled_mcp_servers() {
+        if config["mcpServers"].get(&plugin_srv.key).is_some() {
+            continue;
+        }
+        config["mcpServers"][plugin_srv.key] = serde_json::json!({
+            "type": "stdio",
+            "command": plugin_srv.command,
+            "args": plugin_srv.args,
+            "env": plugin_srv.env,
+        });
+    }
     let path = repo
         .join(MCP_CONFIG_DIR_REL)
         .join(format!("claude-mcp-{session_id}.json"));

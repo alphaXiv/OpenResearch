@@ -2565,5 +2565,19 @@
   "activity_rendered_videos_one": "{count} ویدیو ساخته شد",
   "activity_rendered_videos_other": "{count} ویدیو ساخته شد",
   "chat_receipt_videos_one": "{count} ویدیو",
-  "chat_receipt_videos_other": "{count} ویدیو"
+  "chat_receipt_videos_other": "{count} ویدیو",
+  "plugins_title": "افزونه‌ها",
+  "plugins_description": "بسته‌های چندعاملی (مهارت‌ها، سرورهای MCP، قواعد، قالب‌های LaTeX) و نمایشگرهای ایزوله خروجی را مدیریت کنید.",
+  "plugins_source_placeholder": "مسیر پوشه محلی، فایل .zip یا GitHub owner/repo…",
+  "plugins_install_action": "نصب",
+  "plugins_drop_zip": "یا فایل .zip افزونه را اینجا رها کنید (حداکثر ۲۵ مگابایت)",
+  "plugins_builtin": "داخلی",
+  "plugins_badge_skills": "مهارت‌ها: {count}",
+  "plugins_badge_mcp": "MCP: {count}",
+  "plugins_badge_rules": "قواعد: {count}",
+  "plugins_badge_templates": "قالب‌ها: {count}",
+  "plugins_toggle_label": "فعال‌سازی {name}",
+  "plugins_remove_title": "حذف افزونه",
+  "plugins_remove_confirm": "افزونه «{name}» از OpenResearch حذف شود؟",
+  "plugins_prompts_copy": "کپی نمونه دستور"
 }

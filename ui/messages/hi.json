@@ -2565,5 +2565,19 @@
   "activity_rendered_videos_one": "{count} वीडियो बनाया",
   "activity_rendered_videos_other": "{count} वीडियो बनाए",
   "chat_receipt_videos_one": "{count} वीडियो",
-  "chat_receipt_videos_other": "{count} वीडियो"
+  "chat_receipt_videos_other": "{count} वीडियो",
+  "plugins_title": "प्लगइन्स",
+  "plugins_description": "क्रॉस-एजेंट बंडल (स्किल्स, MCP सर्वर, नियम, LaTeX टेम्पलेट) और सैंडबॉक्स आर्टिफ़ैक्ट व्यूअर इंस्टॉल और प्रबंधित करें।",
+  "plugins_source_placeholder": "लोकल फ़ोल्डर पथ, .zip पथ या GitHub owner/repo…",
+  "plugins_install_action": "इंस्टॉल करें",
+  "plugins_drop_zip": "या प्लगइन .zip फ़ाइल यहाँ छोड़ें (अधिकतम 25 MB)",
+  "plugins_builtin": "इन-बिल्ट",
+  "plugins_badge_skills": "स्किल्स: {count}",
+  "plugins_badge_mcp": "MCP: {count}",
+  "plugins_badge_rules": "नियम: {count}",
+  "plugins_badge_templates": "टेम्पलेट: {count}",
+  "plugins_toggle_label": "{name} सक्षम करें",
+  "plugins_remove_title": "प्लगइन हटाएँ",
+  "plugins_remove_confirm": "OpenResearch से \"{name}\" प्लगइन हटाएँ?",
+  "plugins_prompts_copy": "उदाहरण प्रॉम्प्ट कॉपी करें"
 }

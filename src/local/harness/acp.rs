@@ -314,22 +314,33 @@ pub(crate) fn orx_mcp_servers(
     up_port: Option<u16>,
 ) -> crate::error::Result<Vec<McpServer>> {
     let mut servers = crate::local::acp::alphaxiv_mcp_servers()?;
-    let Some(server) =
+    if let Some(server) =
         up_port.and_then(|port| crate::local::chat::delegation::mcp_server(session_id, port).ok())
-    else {
-        return Ok(servers);
-    };
-    let env = server
-        .env
-        .iter()
-        .map(|(name, value)| EnvVariable::new(*name, value.clone()))
-        .collect();
-    let args = server.args.iter().map(|arg| arg.to_string()).collect();
-    servers.push(McpServer::Stdio(
-        McpServerStdio::new("orx", server.command)
-            .args(args)
-            .env(env),
-    ));
+    {
+        let env = server
+            .env
+            .iter()
+            .map(|(name, value)| EnvVariable::new(*name, value.clone()))
+            .collect();
+        let args = server.args.iter().map(|arg| arg.to_string()).collect();
+        servers.push(McpServer::Stdio(
+            McpServerStdio::new("orx", server.command)
+                .args(args)
+                .env(env),
+        ));
+    }
+    for plugin_srv in crate::local::plugins::enabled_mcp_servers() {
+        let env = plugin_srv
+            .env
+            .into_iter()
+            .map(|(name, value)| EnvVariable::new(name, value))
+            .collect();
+        servers.push(McpServer::Stdio(
+            McpServerStdio::new(plugin_srv.key, plugin_srv.command)
+                .args(plugin_srv.args)
+                .env(env),
+        ));
+    }
     Ok(servers)
 }
 
