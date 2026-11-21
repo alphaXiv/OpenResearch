@@ -5,9 +5,14 @@ const LATEX_RE = /\.tex$/i;
 const HTML_RE = /\.html?$/i;
 const CSV_RE = /\.[ct]sv$/i;
 const IMAGE_RE = /\.(apng|avif|bmp|gif|heic|heif|ico|jpe?g|jfif|jxl|pbm|pgm|png|pnm|ppm|svg|tiff?|webp)$/i;
+const VIDEO_RE = /\.(3gp|avi|m4v|mkv|mov|mp4|mpe?g|ogv|webm)$/i;
 
 export function isImageFile(name: string): boolean {
   return IMAGE_RE.test(name);
+}
+
+export function isVideoFile(name: string): boolean {
+  return VIDEO_RE.test(name.split(/[?#]/, 1)[0] ?? "");
 }
 
 export function isMarkdownFile(name: string): boolean {
@@ -28,7 +33,7 @@ export function isCsvFile(name: string): boolean {
 
 type Glyph =
   | "python" | "notebook" | "markdown" | "json" | "config" | "lock" | "git" | "shell"
-  | "ts" | "js" | "react" | "rust" | "css" | "code" | "yaml" | "image" | "spreadsheet"
+  | "ts" | "js" | "react" | "rust" | "css" | "code" | "yaml" | "image" | "video" | "spreadsheet"
   | "data" | "archive" | "pdf" | "document";
 
 type Tone = "blue" | "amber" | "orange" | "red" | "green" | "purple" | "teal" | "subtext" | "muted";
@@ -58,6 +63,7 @@ const RULES: [RegExp, Glyph, Tone][] = [
   [/\.(c|h|cc|cpp|hpp|cu|cuh)$/i, "code", "purple"],
   [/\.(go|swift|kt|java|scala|rb|php|lua|jl|r|sql|proto)$/i, "code", "teal"],
   [IMAGE_RE, "image", "purple"],
+  [VIDEO_RE, "video", "red"],
   [/\.(csv|tsv|xlsx?|ods)$/i, "spreadsheet", "green"],
   [/\.(parquet|arrow|feather|h5|hdf5|npy|npz|pkl|pickle|pt|pth|ckpt|safetensors|gguf|bin|onnx|db|sqlite3?)$/i, "data", "teal"],
   [/\.(7z|bz2|gz|rar|tar|tgz|xz|zip|zst)$/i, "archive", "amber"],
@@ -186,6 +192,13 @@ function glyphFor(glyph: Glyph): ReactElement {
           <rect x="1.5" y="2" width="13" height="12" rx="2" fill="currentColor" opacity=".18" />
           <circle cx="5" cy="5.5" r="1.4" fill="currentColor" />
           <path d="m2.8 12 3.3-3.5 2.2 2 2.1-2.5 2.8 4H2.8Z" fill="currentColor" />
+        </>
+      );
+    case "video":
+      return (
+        <>
+          <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="currentColor" opacity=".18" />
+          <path d="M6.4 5.3 11.2 8l-4.8 2.7V5.3Z" fill="currentColor" />
         </>
       );
     case "spreadsheet":

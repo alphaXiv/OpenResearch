@@ -2559,5 +2559,11 @@
   "lit_sources_save_project": "이 프로젝트에 저장",
   "lit_sources_save_all": "모든 프로젝트에 저장",
   "lit_sources_revert": "프로젝트의 소스 사용",
-  "project_settings_autonomy_title": "새 채팅의 자율성"
+  "project_settings_autonomy_title": "새 채팅의 자율성",
+  "video_menu": "동영상 작업",
+  "video_save": "동영상 저장",
+  "activity_rendered_videos_one": "동영상 {count}개 생성 완료",
+  "activity_rendered_videos_other": "동영상 {count}개 생성 완료",
+  "chat_receipt_videos_one": "동영상 {count}개",
+  "chat_receipt_videos_other": "동영상 {count}개"
 }

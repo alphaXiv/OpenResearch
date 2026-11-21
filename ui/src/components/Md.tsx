@@ -29,8 +29,10 @@ import { RunFigure } from "./RunFigure";
 import { InlineHtmlFigure } from "./InlineHtmlFigure";
 import { ImageCarousel, ImageCarouselContext } from "./ImageCarousel";
 import { FileChip, FileReference, FileScopeContext, type OpenFile } from "./FileReference";
+import { isVideoFile } from "./FileTypeIcon";
 import { ImageModal } from "./ImageModal";
-import { ImageMenu } from "./ImageMenu";
+import { ImageMenu, VideoMenu } from "./ImageMenu";
+import { mediaUnavailable } from "./MediaUnavailable";
 import { fileNameOf } from "../download";
 import { CITED_ID } from "../agentMessages";
 import { CitedRef } from "./ChatLinks";
@@ -80,6 +82,40 @@ function MarkdownImage({ sources, downloadName, alt = "", ...props }: ImgHTMLAtt
       onError={attempt + 1 < sources.length ? () => setAttempt(attempt + 1) : undefined} /></ImageMenu>
     {(carousel?.expanded ?? expanded) && displayedSrc && <ImageModal key={displayedSrc} src={displayedSrc} alt={alt} name={downloadName} onClose={() => changeExpanded(false)} />}
   </>;
+}
+
+function MarkdownVideo({ sources, downloadName, alt = "", className = "" }: {
+  sources: string[];
+  downloadName: string;
+  alt?: string;
+  className?: string;
+}) {
+  const [attempt, setAttempt] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const displayedSrc = sources[attempt];
+  const disabled = mediaUnavailable();
+  if (!displayedSrc) return null;
+  if (disabled || failed) {
+    return (
+      <span className="my-2 block rounded-sm border border-border-variant bg-surface px-3 py-2 text-sm text-subtext">
+        {disabled ? m.media_preview_install_runtime() : m.media_preview_this_browser_can_t_preview_this_media_format()}{" "}
+        <a href={sources[0]} download={downloadName}>{m.media_preview_download()} {ltr(downloadName)}</a>
+      </span>
+    );
+  }
+  return (
+    <VideoMenu src={displayedSrc} name={downloadName}>
+      <video
+        src={displayedSrc}
+        aria-label={alt || downloadName}
+        controls
+        playsInline
+        preload="metadata"
+        className={className}
+        onError={attempt + 1 < sources.length ? () => setAttempt(attempt + 1) : () => setFailed(true)}
+      />
+    </VideoMenu>
+  );
 }
 
 // Chat blocks are short; cap tokenizing well below the file viewer's limit.
@@ -373,10 +409,10 @@ export const mdCodeComponents: Record<string, (props: any) => ReactNode> = {
 };
 
 function PaperFigure({ children }: { children: ReactNode }) {
-  return <figure className="my-6 mx-auto max-w-full text-left [&_img]:mx-auto [&_img]:my-0 [&_img]:w-auto [&_img]:h-auto [&_img]:max-h-[min(480px,60vh)] [&_img]:object-contain [&_img]:border-0 [&_img]:rounded-none">{children}</figure>;
+  return <figure className="my-6 mx-auto max-w-full text-left [&_img]:mx-auto [&_img]:my-0 [&_img]:w-auto [&_img]:h-auto [&_img]:max-h-[min(480px,60vh)] [&_img]:object-contain [&_img]:border-0 [&_img]:rounded-none [&_video]:mx-auto [&_video]:my-0 [&_video]:w-auto [&_video]:h-auto [&_video]:max-h-[min(480px,60vh)] [&_video]:max-w-full">{children}</figure>;
 }
 
-const stableComponents: Record<string, (props: any) => ReactNode> = {
+export const stableComponents: Record<string, (props: any) => ReactNode> = {
   "image-carousel": ({ children }) => <ImageCarousel>{children}</ImageCarousel>,
   figure: ({ children }) => <PaperFigure>{children}</PaperFigure>,
   figcaption: ({ children }) => <figcaption className="mt-3 text-sm italic leading-relaxed text-text">{children}</figcaption>,
@@ -415,6 +451,17 @@ export const Md = memo(function Md({
     if (!resolved) return null;
     if (imageSrc && chatImageTarget(src)?.path.match(/\.html?$/i)) {
       return <InlineHtmlFigure key={resolved} candidates={sources} name={alt || src} />;
+    }
+    if (isVideoFile(src)) {
+      return (
+        <MarkdownVideo
+          key={resolved}
+          downloadName={fileNameOf(src)}
+          sources={sources.map((source) => source.url)}
+          alt={alt ?? ""}
+          className={`block max-w-full max-h-[min(480px,60vh)] h-auto my-3 rounded-sm border border-border focus-visible:outline-2 focus-visible:outline-focus ${className ?? ""}`}
+        />
+      );
     }
     return (
       <MarkdownImage

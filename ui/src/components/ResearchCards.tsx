@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ChartSpline, ChevronRight, FlaskConical, NotebookText } from "lucide-react";
+import { ChartSpline, ChevronRight, Film, FlaskConical, NotebookText } from "lucide-react";
 import { useContext, useId, useState } from "react";
 import { fmtDuration, fmtNumber, type TrackioMetric } from "../api";
 import { autoDir, ltr } from "../i18n";
@@ -10,7 +10,9 @@ import { runActive, runDisplay } from "../runDisplay";
 import { tabOpenGestureHandlers, type TabOpenIntent } from "../tabPreview";
 import { useWorkspace } from "../workspace";
 import { FileScopeContext } from "./FileReference";
-import { ImageMenu } from "./ImageMenu";
+import { FileTypeIcon } from "./FileTypeIcon";
+import { ImageMenu, VideoMenu } from "./ImageMenu";
+import { mediaUnavailable } from "./MediaUnavailable";
 import { fileNameOf } from "../download";
 import { LitSourceLogo, paperUrl, type LitSource } from "./LitSourceLogo";
 import { StatusBadge } from "./StatusBadge";
@@ -277,6 +279,62 @@ export function FigureReveal({ figures, src, onOpen, expansionState, expansionKe
               >
                 <img className="block aspect-[4/3] w-full object-contain" src={src(path)} alt={fileNameOf(path)} loading="lazy" />
               </button></ImageMenu>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Videos the turn rendered into the artifacts directory. */
+export function VideoReveal({ videos, src, onOpen, expansionState, expansionKey }: {
+  videos: string[];
+  src: (path: string) => string;
+  onOpen?: (path: string, intent: TabOpenIntent) => void;
+  expansionState?: Map<string, boolean>;
+  expansionKey: string;
+}) {
+  const [open, setOpen] = useState(() => expansionState?.get(expansionKey) ?? false);
+  const regionId = useId();
+  const disabled = mediaUnavailable();
+  const toggle = () => {
+    expansionState?.set(expansionKey, !open);
+    setOpen(!open);
+  };
+  return (
+    <div className="video-reveal">
+      <button
+        type="button"
+        className="tool-group-summary flex w-fit max-w-full cursor-pointer items-start gap-2 px-1 py-1 text-start text-base leading-6 text-subtext hover:text-text"
+        aria-expanded={open}
+        aria-controls={regionId}
+        onClick={toggle}
+      >
+        <span className="flex h-6 shrink-0 items-center text-muted"><Film size={16} strokeWidth={1.75} aria-hidden="true" /></span>
+        <span className="min-w-0">{pluralMessage(videos.length, m.activity_rendered_videos_one, m.activity_rendered_videos_other)({ count: videos.length })}</span>
+        <ChevronRight size={16} aria-hidden="true" className={`mt-1 shrink-0 text-muted transition-transform duration-120 ease-standard motion-reduce:transition-none ${open ? "rotate-90" : ""}`} />
+      </button>
+      <div id={regionId} className={`tool-group-disclosure ${open ? "open" : ""}`} aria-hidden={!open} inert={!open}>
+        <div className="tool-group-disclosure-inner">
+          <div className="mt-1 mb-2 ms-7 grid grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] gap-1.5">
+            {open && videos.map((path) => (
+              <VideoMenu key={path} src={src(path)} name={fileNameOf(path)}><button
+                type="button"
+                className="overflow-hidden rounded-md border border-border-variant bg-surface enabled:cursor-pointer focus-visible:outline-2 focus-visible:outline-focus"
+                title={path}
+                disabled={!onOpen}
+                {...tabOpenGestureHandlers<HTMLButtonElement>((intent) => onOpen?.(path, intent))}
+              >
+                {disabled ? (
+                  <span className="flex aspect-[4/3] w-full flex-col items-center justify-center gap-1.5 p-2 text-xs text-subtext">
+                    <FileTypeIcon name={path} />
+                    <span className="max-w-full truncate">{fileNameOf(path)}</span>
+                  </span>
+                ) : (
+                  <video className="block aspect-[4/3] w-full object-contain pointer-events-none" src={src(path)} aria-label={fileNameOf(path)} muted playsInline preload="metadata" />
+                )}
+              </button></VideoMenu>
             ))}
           </div>
         </div>

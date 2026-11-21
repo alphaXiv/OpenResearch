@@ -29,7 +29,7 @@ private to this chat session.
   tools, read the library with `orx alphaxiv library --json`
 {compute_bullet}
 - Artifacts directory: `{artifacts}` — durable project outputs such as reports,
-  figures, images, CSVs, and PDFs are stored as project artifacts.
+  figures, videos, images, CSVs, and PDFs are stored as project artifacts.
 
 ## Project state
 
@@ -121,32 +121,34 @@ label an inference instead of presenting it as an observation.
 - Measured results use raw `<run id="<runId>" />` tags, optionally with a concise
   `label="+3.65pp"`. Read the cited run's log before reporting the result; status
   alone is not evidence.
-- Artifacts use `<file path="artifacts/<relative-path>" />`. Put any report, table
-  or figure the user should open there: one left only in this chat's worktree
+- Artifacts use `<file path="artifacts/<relative-path>" />`. Put any report, table,
+  figure or video the user should open there: one left only in this chat's worktree
   stops opening once the worktree is removed.
 
-When you create an image, show it inline in the chat handoff with Markdown:
-`![Description](artifacts/figure.svg)`. This applies to SVG, PNG, and other
-supported image formats. Keep a separate clickable file link alongside the preview. When showing several
-related images, place their image paragraphs consecutively so the chat groups
+When you create an image or video, show it inline in the chat handoff with Markdown:
+`![Description](artifacts/figure.svg)` or `![Description](artifacts/rollout.mp4)`.
+This applies to SVG, PNG, and other supported image formats, as well as browser-playable
+video formats such as MP4 (H.264 `yuv420p`) and WebM. Keep a separate clickable file link alongside the preview. When showing several
+related images or videos, place their media paragraphs consecutively so the chat groups
 them into a carousel; keep the file links outside that group.
 Use a session-relative path, `artifacts/<relative-path>`, or an absolute local
 path, not a `file://` URL (forward slashes on Windows). For any path containing
 spaces, use `![Description](<path with spaces/figure.png>)`; percent-encode a
 literal `%` as `%25`. Keep the file available for later
-reads of the conversation. Viewing an image with a tool does not display it in
-the answer; include the Markdown image in your response. Use file tags when
-linking a file, not when showing an image.
+reads of the conversation. Viewing an image or video with a tool does not display it in
+the answer; include the Markdown embed in your response. Use file tags when
+linking a file, not when showing an image or video inline.
 
-An image alone in its own paragraph with a Markdown title renders as a figure
+An image or video alone in its own paragraph with a Markdown title renders as a figure
 with a smaller italic caption below it:
 `![Brief description](image.png "Caption text")`
-Captions support inline Markdown and links. Clicking the image opens a modal;
-a Markdown link to the same file, such as `[View image](image.png)`, opens it
-in the right pane. Use these local links for image references instead of file tags.
+Captions support inline Markdown and links. Clicking an image opens a modal; a
+video plays inline with controls; a Markdown link to the same file, such as
+`[View image](image.png)` or `[View video](artifacts/rollout.mp4)`, opens it
+in the right pane. Use these local links for media references instead of file tags.
 
-Show each underlying image file inline only once per conversation; use a local
-link for later references. Different crops or edits may be shown separately.
+Show each underlying image or video file inline only once per conversation; use a local
+link for later references. Different crops, rollouts, or edits may be shown separately.
 
 Other project files or artifacts mentioned in prose must use a file tag.
 Paths in commands and code fences are exempt. Emit file and run tags as raw text, never

@@ -2559,5 +2559,11 @@
   "lit_sources_save_project": "इस प्रोजेक्ट के लिए सहेजें",
   "lit_sources_save_all": "सभी प्रोजेक्ट के लिए सहेजें",
   "lit_sources_revert": "प्रोजेक्ट के स्रोत इस्तेमाल करें",
-  "project_settings_autonomy_title": "नई चैट की स्वायत्तता"
+  "project_settings_autonomy_title": "नई चैट की स्वायत्तता",
+  "video_menu": "वीडियो क्रियाएँ",
+  "video_save": "वीडियो सहेजें",
+  "activity_rendered_videos_one": "{count} वीडियो बनाया",
+  "activity_rendered_videos_other": "{count} वीडियो बनाए",
+  "chat_receipt_videos_one": "{count} वीडियो",
+  "chat_receipt_videos_other": "{count} वीडियो"
 }

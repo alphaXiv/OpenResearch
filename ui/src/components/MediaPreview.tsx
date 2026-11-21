@@ -3,7 +3,7 @@ import { ltr } from "../i18n";
 import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { FilePresentation } from "../api";
-import { ImageMenu } from "./ImageMenu";
+import { ImageMenu, VideoMenu } from "./ImageMenu";
 import { MediaCopyButton, MediaDownloadButton, MediaToolbarSlot } from "./mediaToolbar";
 import { MediaUnavailable, mediaUnavailable } from "./MediaUnavailable";
 import { Spinner } from "./ui";
@@ -89,14 +89,15 @@ export function MediaPreview({
   } else if (kind === "video") {
     preview = (
       <div className="flex min-h-0 flex-1 items-center justify-center p-6">
-        <video
+        <VideoMenu src={url} name={name}><video
           className="max-h-full max-w-full rounded-sm border border-border"
           controls
+          playsInline
           preload="metadata"
           src={url}
           aria-label={name}
           onError={() => setFailed(true)}
-       />
+       /></VideoMenu>
       </div>
     );
   } else {

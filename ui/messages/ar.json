@@ -2559,5 +2559,11 @@
   "lit_sources_save_project": "حفظ لهذا المشروع",
   "lit_sources_save_all": "حفظ لكل المشاريع",
   "lit_sources_revert": "استخدام مصادر المشروع",
-  "project_settings_autonomy_title": "الاستقلالية للمحادثات الجديدة"
+  "project_settings_autonomy_title": "الاستقلالية للمحادثات الجديدة",
+  "video_menu": "إجراءات الفيديو",
+  "video_save": "حفظ الفيديو",
+  "activity_rendered_videos_one": "مقاطع الفيديو المُنشأة: {count}",
+  "activity_rendered_videos_other": "مقاطع الفيديو المُنشأة: {count}",
+  "chat_receipt_videos_one": "مقاطع الفيديو: {count}",
+  "chat_receipt_videos_other": "مقاطع الفيديو: {count}"
 }

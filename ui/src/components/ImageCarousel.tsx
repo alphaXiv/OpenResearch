@@ -30,7 +30,7 @@ export function ImageCarousel({ children }: { children: ReactNode }) {
         if (!expanded) event.currentTarget.focus();
       }
     }}>
-    <div className="flex h-100 items-center justify-center overflow-auto [&>p]:m-0 [&>figure]:m-0 [&_img]:max-h-100 [&_img]:mx-auto [&_img]:my-0 [&_img]:object-contain">{images[index]}</div>
+    <div className="flex h-100 items-center justify-center overflow-auto [&>p]:m-0 [&>figure]:m-0 [&_img]:max-h-100 [&_img]:mx-auto [&_img]:my-0 [&_img]:object-contain [&_video]:max-h-100 [&_video]:max-w-full [&_video]:mx-auto [&_video]:my-0 [&_video]:object-contain">{images[index]}</div>
     <div className="flex items-center justify-center gap-3 mt-6">
       <IconButton size="small" disabled={index === 0} aria-label={m.media_preview_previous_image()}
         onClick={() => setSelected(index - 1)}><ChevronLeft size={16} /></IconButton>

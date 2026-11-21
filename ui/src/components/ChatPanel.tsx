@@ -107,6 +107,7 @@ import {
   Link,
   FileCode,
   FileText,
+  Film,
   FlaskConical,
   FolderPlus,
   Plus,
@@ -239,7 +240,7 @@ import {
 import { LitSourceLogo, parseOrxLit, paperUrl } from "./LitSourceLogo";
 import { FileScopeContext } from "./FileReference";
 import { FILE_CARD_CLASS, FileCardContent } from "./FileTypeIcon";
-import { FigureReveal, PaperShelf, pluralMessage, ReportCard, RunCard, SourceStrip, type ShelfPaper } from "./ResearchCards";
+import { FigureReveal, PaperShelf, pluralMessage, ReportCard, RunCard, SourceStrip, VideoReveal, type ShelfPaper } from "./ResearchCards";
 import { discoveredPapers, linkedPapers, paperKey, type CitedPaper, type PaperMeta } from "../researchActivity";
 import { ChatLitSources, useChatLitSources } from "./LitSourcesPicker";
 import type { LitSource } from "./LitSourceLogo";
@@ -4102,8 +4103,8 @@ interface ReceiptItem {
 }
 
 /** What a finished turn produced, for its fold line: papers it read (or the
- * searches, when it read none), runs, reports and figures. */
-function turnReceipt(parts: ChatPart[], figures: number, runExperimentName?: (runId: string) => string): ReceiptItem[] {
+ * searches, when it read none), runs, reports, figures and videos. */
+function turnReceipt(parts: ChatPart[], figures: number, videos: number, runExperimentName?: (runId: string) => string): ReceiptItem[] {
   const papers = new Map<string, ShelfPaper>();
   const runs = new Set<string>();
   const reports = new Set<string>();
@@ -4131,6 +4132,7 @@ function turnReceipt(parts: ChatPart[], figures: number, runExperimentName?: (ru
   if (runs.size > 0) items.push({ icon: icon(FlaskConical), label: count(runs.size, m.chat_receipt_runs_one, m.chat_receipt_runs_other) });
   if (reports.size > 0) items.push({ icon: icon(NotebookText), label: count(reports.size, m.chat_receipt_reports_one, m.chat_receipt_reports_other) });
   if (figures > 0) items.push({ icon: icon(ChartSpline), label: count(figures, m.chat_receipt_figures_one, m.chat_receipt_figures_other) });
+  if (videos > 0) items.push({ icon: icon(Film), label: count(videos, m.chat_receipt_videos_one, m.chat_receipt_videos_other) });
   return items;
 }
 
@@ -4148,11 +4150,11 @@ function answerSources(answer: ChatPart[], turnParts: ChatPart[]): CitedPaper[] 
   });
 }
 
-const TURN_FIGURE_PATH = /\bartifacts\/[^\s"'`)<>]+\.(?:svg|png|jpe?g|gif|webp)\b/i;
+const TURN_MEDIA_PATH = /\bartifacts\/[^\s"'`)<>]+\.(?:svg|png|jpe?g|gif|webp|3gp|avi|m4v|mkv|mov|mp4|mpe?g|ogv|webm)\b/i;
 
-/** Images in the artifacts directory a finished turn wrote and named: written
- * while it ran, and mentioned in its calls or its answer. */
-function useTurnFigures(messages: ChatMessage[], finished: boolean): string[] {
+/** Images and videos in the artifacts directory a finished turn wrote and named:
+ * written while it ran, and mentioned in its calls or its answer. */
+function useTurnMedia(messages: ChatMessage[], finished: boolean): { figures: string[]; videos: string[] } {
   const projectId = useContext(FileScopeContext)?.projectId ?? "";
   const text = useMemo(() => finished
     ? messages.flatMap((message) => message.parts).map((part) => [
@@ -4161,22 +4163,25 @@ function useTurnFigures(messages: ChatMessage[], finished: boolean): string[] {
       JSON.stringify(part.state?.input ?? ""),
     ].join("\n")).join("\n")
     : "", [messages, finished]);
-  const mentioned = TURN_FIGURE_PATH.test(text);
+  const mentioned = TURN_MEDIA_PATH.test(text);
   const { getArtifactsQuery } = useWorkspace().queries;
   const artifacts = useQuery({ ...getArtifactsQuery(projectId), enabled: Boolean(projectId) && mentioned }).data;
   return useMemo(() => {
-    if (!artifacts || !mentioned) return [];
+    if (!artifacts || !mentioned) return { figures: [], videos: [] };
     const start = messages[0].createdAt - 1_000;
     const end = (messages.at(-1)?.completedAt ?? Date.now()) + 5_000;
-    const files: string[] = [];
+    const figures: string[] = [];
+    const videos: string[] = [];
     const visit = (entries: ArtifactEntry[]) => {
       for (const entry of entries) {
         if (entry.children) visit(entry.children);
-        if (!entry.isDir && entry.presentation === "image" && entry.modifiedAt >= start && entry.modifiedAt <= end && text.includes(entry.path)) files.push(entry.path);
+        if (entry.isDir || entry.modifiedAt < start || entry.modifiedAt > end || !text.includes(entry.path)) continue;
+        if (entry.presentation === "image") figures.push(entry.path);
+        else if (entry.presentation === "video") videos.push(entry.path);
       }
     };
     visit(artifacts.entries);
-    return files;
+    return { figures, videos };
   }, [artifacts, mentioned, messages, text]);
 }
 
@@ -4200,7 +4205,7 @@ function AssistantTurn({ messages, response, options }: {
   }, [options.revealNonce, options.expansionState, key]);
   const [, tick] = useState(0);
   const finished = !streaming || message.completedAt != null;
-  const figures = useTurnFigures(messages, finished && work.length > 0);
+  const { figures, videos } = useTurnMedia(messages, finished && work.length > 0);
   const { artifactUrl } = useWorkspace().api;
   const projectId = useContext(FileScopeContext)?.projectId;
   useEffect(() => {
@@ -4217,7 +4222,7 @@ function AssistantTurn({ messages, response, options }: {
     ? fmtDuration(elapsed)
     : m.chat_work_duration({ minutes: fmtNumber(Math.floor(elapsed / 60_000)), seconds: fmtNumber(Math.floor(elapsed / 1000) % 60) });
   const turnParts = [...work.flatMap((turn) => turn.parts), ...answer];
-  const receipt = turnReceipt(work.flatMap((turn) => turn.parts), figures.length, options.runExperimentName);
+  const receipt = turnReceipt(work.flatMap((turn) => turn.parts), figures.length, videos.length, options.runExperimentName);
   const sources = finished ? answerSources(answer, turnParts) : [];
   const openFigure = (path: string, intent: TabOpenIntent) => options.onOpenFile?.(`artifacts/${path}`, undefined, undefined, undefined, intent);
   return (
@@ -4257,6 +4262,15 @@ function AssistantTurn({ messages, response, options }: {
                   onOpen={options.onOpenFile && openFigure}
                   expansionState={options.expansionState}
                   expansionKey={`figures:${key}`}
+                />
+              )}
+              {hasOpened && projectId && videos.length > 0 && (
+                <VideoReveal
+                  videos={videos}
+                  src={(path) => artifactUrl(projectId, path)}
+                  onOpen={options.onOpenFile && openFigure}
+                  expansionState={options.expansionState}
+                  expansionKey={`videos:${key}`}
                 />
               )}
             </div>

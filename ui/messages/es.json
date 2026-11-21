@@ -2559,5 +2559,11 @@
   "lit_sources_save_project": "Guardar para este proyecto",
   "lit_sources_save_all": "Guardar para todos los proyectos",
   "lit_sources_revert": "Usar las fuentes del proyecto",
-  "project_settings_autonomy_title": "Autonomía de los chats nuevos"
+  "project_settings_autonomy_title": "Autonomía de los chats nuevos",
+  "video_menu": "Acciones de video",
+  "video_save": "Guardar video",
+  "activity_rendered_videos_one": "Generó {count} video",
+  "activity_rendered_videos_other": "Generó {count} videos",
+  "chat_receipt_videos_one": "{count} video",
+  "chat_receipt_videos_other": "{count} videos"
 }

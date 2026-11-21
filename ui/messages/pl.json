@@ -2559,5 +2559,11 @@
   "lit_sources_save_project": "Zapisz dla tego projektu",
   "lit_sources_save_all": "Zapisz dla wszystkich projektów",
   "lit_sources_revert": "Użyj źródeł projektu",
-  "project_settings_autonomy_title": "Autonomia nowych czatów"
+  "project_settings_autonomy_title": "Autonomia nowych czatów",
+  "video_menu": "Akcje wideo",
+  "video_save": "Zapisz wideo",
+  "activity_rendered_videos_one": "Utworzone wideo: {count}",
+  "activity_rendered_videos_other": "Utworzone wideo: {count}",
+  "chat_receipt_videos_one": "Wideo: {count}",
+  "chat_receipt_videos_other": "Wideo: {count}"
 }

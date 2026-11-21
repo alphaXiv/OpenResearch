@@ -38,7 +38,7 @@
   "artifacts_tab_modified": "Modified",
   "artifacts_tab_no_artifacts_yet": "No artifacts yet",
   "artifacts_tab_open_raw_in_new_tab": "Open raw in new tab",
-  "artifacts_tab_this_is_the_project_s_durable_output_space": "This is the project's durable output space for reports, figures, images, CSVs, PDFs, and other research artifacts. Ask the agent for a write-up or add your own files.",
+  "artifacts_tab_this_is_the_project_s_durable_output_space": "This is the project's durable output space for reports, figures, videos, images, CSVs, PDFs, and other research artifacts. Ask the agent for a write-up or add your own files.",
   "file_tree_delete_confirm": "Delete “{path}”? This cannot be undone.",
   "file_tree_duplicate": "Duplicate",
   "file_tree_file_actions": "File actions for {path}",
@@ -2559,5 +2559,11 @@
   "lit_sources_save_project": "Save for this project",
   "lit_sources_save_all": "Save for all projects",
   "lit_sources_revert": "Use the project's sources",
-  "project_settings_autonomy_title": "Autonomy for new chats"
+  "project_settings_autonomy_title": "Autonomy for new chats",
+  "video_menu": "Video actions",
+  "video_save": "Save video",
+  "activity_rendered_videos_one": "Rendered {count} video",
+  "activity_rendered_videos_other": "Rendered {count} videos",
+  "chat_receipt_videos_one": "{count} video",
+  "chat_receipt_videos_other": "{count} videos"
 }

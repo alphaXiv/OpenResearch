@@ -38,7 +38,7 @@
   "artifacts_tab_modified": "修改时间",
   "artifacts_tab_no_artifacts_yet": "尚无产物",
   "artifacts_tab_open_raw_in_new_tab": "在新标签页中打开原始文件",
-  "artifacts_tab_this_is_the_project_s_durable_output_space": "这里是项目的持久输出空间，用于保存报告、图表、图片、CSV、PDF 和其他研究产物。你可以让智能体撰写报告，也可以自行添加文件。",
+  "artifacts_tab_this_is_the_project_s_durable_output_space": "这里是项目的持久输出空间，用于保存报告、图表、视频、图片、CSV、PDF 和其他研究产物。你可以让智能体撰写报告，也可以自行添加文件。",
   "file_tree_delete_confirm": "删除“{path}”？此操作无法撤销。",
   "file_tree_duplicate": "创建副本",
   "file_tree_file_actions": "{path} 的文件操作",
@@ -2559,5 +2559,11 @@
   "lit_sources_save_project": "为此项目保存",
   "lit_sources_save_all": "为所有项目保存",
   "lit_sources_revert": "使用项目的来源",
-  "project_settings_autonomy_title": "新对话的自主程度"
+  "project_settings_autonomy_title": "新对话的自主程度",
+  "video_menu": "视频操作",
+  "video_save": "保存视频",
+  "activity_rendered_videos_one": "已生成 {count} 个视频",
+  "activity_rendered_videos_other": "已生成 {count} 个视频",
+  "chat_receipt_videos_one": "{count} 个视频",
+  "chat_receipt_videos_other": "{count} 个视频"
 }

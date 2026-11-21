@@ -2559,5 +2559,11 @@
   "lit_sources_save_project": "このプロジェクトに保存",
   "lit_sources_save_all": "すべてのプロジェクトに保存",
   "lit_sources_revert": "プロジェクトのソースを使う",
-  "project_settings_autonomy_title": "新しいチャットの自律性"
+  "project_settings_autonomy_title": "新しいチャットの自律性",
+  "video_menu": "動画の操作",
+  "video_save": "動画を保存",
+  "activity_rendered_videos_one": "動画を {count} 本生成しました",
+  "activity_rendered_videos_other": "動画を {count} 本生成しました",
+  "chat_receipt_videos_one": "動画 {count} 本",
+  "chat_receipt_videos_other": "動画 {count} 本"
 }

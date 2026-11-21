@@ -2559,5 +2559,11 @@
   "lit_sources_save_project": "ذخیره برای این پروژه",
   "lit_sources_save_all": "ذخیره برای همه پروژه‌ها",
   "lit_sources_revert": "استفاده از منابع پروژه",
-  "project_settings_autonomy_title": "خودمختاری گفت‌وگوهای جدید"
+  "project_settings_autonomy_title": "خودمختاری گفت‌وگوهای جدید",
+  "video_menu": "عملیات ویدیو",
+  "video_save": "ذخیره ویدیو",
+  "activity_rendered_videos_one": "{count} ویدیو ساخته شد",
+  "activity_rendered_videos_other": "{count} ویدیو ساخته شد",
+  "chat_receipt_videos_one": "{count} ویدیو",
+  "chat_receipt_videos_other": "{count} ویدیو"
 }

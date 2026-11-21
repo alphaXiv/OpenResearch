@@ -35,3 +35,24 @@ export function ImageMenu({ src, name, children }: { src: string; name: string; 
     </ContextMenu.Root>
   );
 }
+
+/** Replaces the webview's media menu on `children`, a video or the control wrapping one. */
+export function VideoMenu({ src, name, children }: { src: string; name: string; children: ReactElement }) {
+  const { portalContainer } = useContext(WorkspaceDomContext);
+  const trigger = useRef<HTMLElement>(null);
+  return (
+    <ContextMenu.Root>
+      <ContextMenu.Trigger render={children} ref={(element: HTMLElement | null) => { trigger.current = element; }}
+        onKeyDown={openContextMenuFromKeyboard} aria-keyshortcuts="Shift+F10 ContextMenu" />
+      <ContextMenu.Portal container={portalContainer}>
+        <ContextMenu.Positioner className="z-210" collisionPadding={8}>
+          <ContextMenu.Popup finalFocus={trigger} aria-label={m.video_menu()} className={`${MENU_POPUP} min-w-44 max-h-(--available-height)`}
+            onContextMenu={(event) => event.preventDefault()}>
+            <ContextMenu.Item nativeButton render={<MenuItem size="compact" className="data-highlighted:bg-surface" />}
+              onClick={() => downloadUrl(name, src)}>{m.video_save()}</ContextMenu.Item>
+          </ContextMenu.Popup>
+        </ContextMenu.Positioner>
+      </ContextMenu.Portal>
+    </ContextMenu.Root>
+  );
+}

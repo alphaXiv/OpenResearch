@@ -2558,5 +2558,11 @@
   "lit_sources_save_project": "Lưu cho dự án này",
   "lit_sources_save_all": "Lưu cho mọi dự án",
   "lit_sources_revert": "Dùng nguồn của dự án",
-  "project_settings_autonomy_title": "Mức tự chủ cho cuộc trò chuyện mới"
+  "project_settings_autonomy_title": "Mức tự chủ cho cuộc trò chuyện mới",
+  "video_menu": "Tác vụ video",
+  "video_save": "Lưu video",
+  "activity_rendered_videos_one": "Đã tạo {count} video",
+  "activity_rendered_videos_other": "Đã tạo {count} video",
+  "chat_receipt_videos_one": "{count} video",
+  "chat_receipt_videos_other": "{count} video"
 }

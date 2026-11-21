@@ -2559,5 +2559,11 @@
   "lit_sources_save_project": "Сохранить для этого проекта",
   "lit_sources_save_all": "Сохранить для всех проектов",
   "lit_sources_revert": "Использовать источники проекта",
-  "project_settings_autonomy_title": "Автономность новых чатов"
+  "project_settings_autonomy_title": "Автономность новых чатов",
+  "video_menu": "Действия с видео",
+  "video_save": "Сохранить видео",
+  "activity_rendered_videos_one": "Создано видео: {count}",
+  "activity_rendered_videos_other": "Создано видео: {count}",
+  "chat_receipt_videos_one": "Видео: {count}",
+  "chat_receipt_videos_other": "Видео: {count}"
 }

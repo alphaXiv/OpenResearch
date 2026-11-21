@@ -15,8 +15,11 @@ interface FigureNode {
 const captionParser = unified().use(remarkParse);
 
 function figureKey(text: string): string | undefined {
-  const match = text.trim().match(/^(?:original\s+)?(figure|fig\.?|table)\s+(\d+(?:\.\d+)*[a-z]?)(?=$|[\s:.,])/i);
-  return match ? `${match[1].toLowerCase().startsWith("fig") ? "figure" : "table"} ${match[2].toLowerCase()}` : undefined;
+  const match = text.trim().match(/^(?:original\s+)?(figure|fig\.?|table|video|vid\.?)\s+(\d+(?:\.\d+)*[a-z]?)(?=$|[\s:.,])/i);
+  if (!match) return undefined;
+  const prefix = match[1].toLowerCase();
+  const kind = prefix.startsWith("fig") ? "figure" : prefix.startsWith("vid") ? "video" : "table";
+  return `${kind} ${match[2].toLowerCase()}`;
 }
 
 function nodeText(node: FigureNode): string {
