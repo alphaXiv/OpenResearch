@@ -1,0 +1,57 @@
+import { composer, expect, send, test } from '../src/test.ts'
+
+test('the sidebar filters its chats to one project', async ({ page, project, agent, orx }) => {
+  const otherName = `loader-${test.info().testId.slice(-8)}-${test.info().repeatEachIndex}`
+  const other = await orx.createProject(otherName)
+  agent.script('Tune the learning rate.', [{ say: 'Tuning the learning rate.' }])
+  agent.script('Profile the data loader.', [{ say: 'Profiling the loader.' }])
+  await page.addInitScript(() => localStorage.setItem('sidebar-grouping', 'inbox'))
+
+  const sidebar = page.getByRole('complementary')
+  const tune = sidebar.getByRole('button', { name: /^Tune the learning rate\./ })
+  const profile = sidebar.getByRole('button', { name: /^Profile the data loader\./ })
+  const filter = page.getByRole('dialog', { name: 'Filter by project' })
+
+  await project.open(page)
+  await send(page, 'Tune the learning rate.')
+  await expect(page.getByText('Tuning the learning rate.', { exact: true })).toBeVisible()
+  await other.open(page)
+  await send(page, 'Profile the data loader.')
+  await expect(page.getByText('Profiling the loader.', { exact: true })).toBeVisible()
+  await expect(tune).toBeVisible()
+  await expect(profile).toBeVisible()
+
+  await test.step('choosing a project hides every other project\'s chats', async () => {
+    await sidebar.getByRole('button', { name: 'Filter by project' }).click()
+    await filter.getByRole('textbox', { name: 'Search projects…' }).fill(otherName)
+    await filter.getByRole('textbox', { name: 'Search projects…' }).press('Enter')
+    await expect(filter).toBeHidden()
+    await expect(sidebar.getByRole('button', { name: new RegExp(`^Filtered to ⁨${otherName}⁩$`) })).toBeVisible()
+    await expect(profile).toBeVisible()
+    await expect(tune).toBeHidden()
+  })
+
+  await test.step('the filter holds across a reload, and New Chat starts in its project', async () => {
+    await project.open(page)
+    await expect(profile).toBeVisible()
+    await expect(tune).toBeHidden()
+    await sidebar.getByRole('button', { name: 'New Chat' }).click()
+    await expect(page.getByRole('button', { name: new RegExp(`^${otherName}`), expanded: false })).toBeVisible()
+    await expect(composer(page)).toBeFocused()
+  })
+
+  await test.step('grouped by project, only the chosen project shows', async () => {
+    await sidebar.getByRole('button', { name: 'Customize view' }).click()
+    await sidebar.getByRole('button', { name: 'Projects', exact: true }).click()
+    await expect(profile).toBeVisible()
+    await expect(tune).toBeHidden()
+  })
+
+  await test.step('All projects brings the other chats back', async () => {
+    await sidebar.getByRole('button', { name: /^Filtered to / }).click()
+    await filter.getByRole('button', { name: 'All projects' }).click()
+    await expect(sidebar.getByRole('button', { name: 'Filter by project' })).toBeVisible()
+    await expect(tune).toBeVisible()
+    await expect(profile).toBeVisible()
+  })
+})

@@ -47,6 +47,7 @@ import { InstructionsProposalCard } from "./InstructionsProposalCard";
 import { delegateAncestors, delegateModelLabel, delegateStatus, delegatesOf, type DelegateStatus } from "../delegates";
 import { taskLocation } from "../workspaceState";
 import { DONE_PREVIEW_HEIGHT, UNNAMED_GROUP, fitSidebarRows, sidebarGroup, sidebarRowHeight, type RailSection, type SidebarMachine, type SidebarRow } from "../sidebarLayout";
+import { SidebarProjectFilter } from "./SidebarProjectFilter";
 import { useVirtualizer, defaultRangeExtractor, elementScroll, measureElement as measureVirtualElement, type Range as VirtualRange } from "@tanstack/react-virtual";
 import { markLiveUpdate } from "../queries/live";
 import {
@@ -4508,6 +4509,11 @@ export function ChatPanel({
   const machineSuffix = runtime.kind === "ssh" ? `:${encodeURIComponent(runtime.session.host)}` : "";
   const pinnedProjectsKey = `sidebar-pinned-projects${machineSuffix}`;
   const collapsedProjectsKey = `sidebar-collapsed-projects${machineSuffix}`;
+  const filteredProjectKey = `sidebar-project-filter${machineSuffix}`;
+  const [filteredProjectId, setFilteredProjectId] = useState<string | null>(() => {
+    try { return localStorage.getItem(filteredProjectKey) || null; }
+    catch { return null; }
+  });
   const [pinnedProjects, setPinnedProjects] = useState<string[]>(() => {
     try {
       const stored: unknown = JSON.parse(localStorage.getItem(pinnedProjectsKey) ?? "[]");
@@ -4544,29 +4550,40 @@ export function ChatPanel({
   const unnamedProjects = sidebarProjects.filter((project) => project.unnamed && (project.id === projectId || chatCounts.get(project.id))).sort(byRecency);
   const sortedProjects = sidebarProjects.filter((project) => !project.unnamed)
     .sort((a, b) => Number(pinnedProjects.includes(b.id)) - Number(pinnedProjects.includes(a.id)) || byRecency(a, b));
+  const filteredProject = sortedProjects.find((project) => project.id === filteredProjectId) ?? null;
+  const selectProjectFilter = useCallback((next: string | null) => {
+    setFilteredProjectId(next);
+    try {
+      if (next) localStorage.setItem(filteredProjectKey, next);
+      else localStorage.removeItem(filteredProjectKey);
+    } catch {}
+    setSidebarExpandedAll(false);
+    setChatLimits({});
+    if (railBodyRef.current) railBodyRef.current.scrollTop = 0;
+  }, [filteredProjectKey]);
   const candidateLimit = sidebarGrouping !== "projects" || sidebarExpanded ? sortedProjects.length : Math.max(1, Math.ceil(railHeight / 36));
-  let shownProjects = sortedProjects.slice(0, candidateLimit);
-  if (currentProject && !currentProject.unnamed && !shownProjects.includes(currentProject)) {
+  let shownProjects = filteredProject ? [filteredProject] : sortedProjects.slice(0, candidateLimit);
+  if (!filteredProject && currentProject && !currentProject.unnamed && !shownProjects.includes(currentProject)) {
     shownProjects = [...shownProjects.slice(0, candidateLimit - 1), currentProject];
   }
   const unnamedLimit = chatLimits[UNNAMED_GROUP] ?? 6;
   const shownUnnamed = unnamedProjects.slice(0, unnamedLimit);
   if (currentProject?.unnamed && !shownUnnamed.includes(currentProject)) shownUnnamed.push(currentProject);
-  const queriedProjects = sidebarGrouping === "projects" ? [...shownUnnamed, ...shownProjects] : [];
+  const queriedProjects = filteredProject ? [filteredProject] : sidebarGrouping === "projects" ? [...shownUnnamed, ...shownProjects] : [];
   const projectSessionsQueries = useQueries({
     queries: queriedProjects.map((project) => ({
       ...listChatSessionsQuery(project.id),
       enabled: !embedded,
     })),
   });
-  const otherMachines = !embedded && sidebarGrouping === "inbox"
+  const otherMachines = !embedded && sidebarGrouping === "inbox" && !filteredProject
     ? machineSelection.machines.filter((machine) => machine.workspace !== workspace) : [];
   const reachable = otherMachines.map((machine) => !machine.session || usable(machine.session.status));
   const listReachable = (index: number) => index === 0 || reachable[index - 1];
   const otherProjects = useQueries({ queries: otherMachines.map((machine, index) => ({ ...machine.workspace.queries.listProjectsQuery(), enabled: reachable[index] })) });
   const otherShownRuns = useQueries({ queries: otherMachines.map((machine, index) => ({ ...machine.workspace.queries.listChatShownRunsQuery(), enabled: reachable[index] })) });
   const openLists = useSidebarLists([
-    { workspace, enabled: !embedded && sidebarGrouping !== "projects" },
+    { workspace, enabled: !embedded && sidebarGrouping !== "projects" && !filteredProject },
     ...otherMachines.map((machine, index) => ({ workspace: machine.workspace, enabled: reachable[index] })),
   ], "active");
   const flatSessions = openLists[0];
@@ -4596,7 +4613,7 @@ export function ChatPanel({
   }, [doneExpanded, closeDone]);
   const doneLists = useSidebarLists([workspace, ...otherMachines.map((machine) => machine.workspace)].map((listed, index) => ({
     workspace: listed,
-    enabled: !embedded && sidebarGrouping === "inbox" && listReachable(index) && (doneExpanded || openLists[index].isSuccess && !openLists[index].data.pages.at(0)?.totals),
+    enabled: !embedded && sidebarGrouping === "inbox" && !filteredProject && listReachable(index) && (doneExpanded || openLists[index].isSuccess && !openLists[index].data.pages.at(0)?.totals),
   })), "archived");
   const sidebarMachines = otherMachines.map((machine, index): SidebarMachine => {
     const list = openLists[index + 1];
@@ -4618,6 +4635,7 @@ export function ChatPanel({
     };
   });
   const prefetchDone = () => {
+    if (filteredProject) return;
     [workspace, ...otherMachines.map((machine) => machine.workspace)].forEach((listed, index) => {
       if (listReachable(index)) void queryClient.prefetchInfiniteQuery(listed.queries.listSidebarChatSessionsQuery("archived"));
     });
@@ -6716,6 +6734,10 @@ export function ChatPanel({
     onActiveSessionChange(null, { projectId: target });
   }, [onActiveSessionChange, sidebarProjects, startScratchChat, requestNewChatFocus]);
   const startNewTask = useCallback(async () => {
+    if (filteredProject) {
+      startChatIn(filteredProject.id);
+      return;
+    }
     try {
       const activity = await queryClient.fetchQuery({ ...listProjectActivityQuery(), staleTime: 0 });
       const latest = activity.reduce<(typeof activity)[number] | undefined>((current, item) =>
@@ -6724,7 +6746,7 @@ export function ChatPanel({
     } catch (error) {
       showAlert(error instanceof Error ? error.message : String(error), "error");
     }
-  }, [projectId, startChatIn, queryClient, listProjectActivityQuery]);
+  }, [filteredProject, projectId, startChatIn, queryClient, listProjectActivityQuery]);
 
   const openSpawnedSession = useCallback(
     async (sessionId: string) => {
@@ -6763,10 +6785,11 @@ export function ChatPanel({
     : row.kind === "status" ? `status:${row.project.id}:${row.empty ?? ""}` : `${row.kind}:${sidebarGroup(row.project)}`;
   const sidebarRows: SidebarRow[] = [];
   const projectSessions = (project: Project) => project.id === projectId ? sessions : projectSessionsQueries[queriedProjects.indexOf(project)].data ?? EMPTY_SESSIONS;
-  if (sidebarGrouping === "projects") {
+  const sidebarListed = (session: ChatSession) => !session.sideParentSessionId && !session.delegate;
+  if (sidebarGrouping === "projects" && !filteredProject) {
     shownUnnamed
       .flatMap((project) => projectSessions(project).map((session) => ({ project, session })))
-      .filter(({ session }) => !session.sideParentSessionId && !session.delegate && (matchesFilter(sessionFilter, session.archived) || session.id === activeId))
+      .filter(({ session }) => sidebarListed(session) && (matchesFilter(sessionFilter, session.archived) || session.id === activeId))
       .sort((a, b) => b.session.updatedAt - a.session.updatedAt)
       .forEach(({ project, session }) => sidebarRows.push({ kind: "chat", project, session }));
     if (unnamedProjects.length > 6) sidebarRows.push({ kind: "more", project: unnamedProjects[0] });
@@ -6779,9 +6802,9 @@ export function ChatPanel({
     const group = sidebarGroup(project);
     const query = projectSessionsQueries[queriedProjects.indexOf(project)];
     const matching = projectSessions(project)
-      .filter((session) => !session.sideParentSessionId && !session.delegate && (matchesFilter(sessionFilter, session.archived) || session.id === activeId))
+      .filter((session) => sidebarListed(session) && (matchesFilter(sessionFilter, session.archived) || session.id === activeId))
       .sort((a, b) => b.updatedAt - a.updatedAt);
-    const chatLimit = chatLimits[group] ?? 6;
+    const chatLimit = filteredProject ? Infinity : (chatLimits[group] ?? 6);
     let visible = matching.slice(0, chatLimit);
     const selected = matching.find((session) => session.id === activeId);
     if (selected && !visible.some((session) => session.id === activeId)) visible = [...visible.slice(0, chatLimit - 1), selected];
@@ -6789,7 +6812,7 @@ export function ChatPanel({
     sidebarRows.push({ kind: "project", project, collapsed, busy: collapsed && matching.some((session) => sessionBusy(project, session) && !sessionWaiting(session)) });
     if (collapsed) return;
     visible.forEach((session) => sidebarRows.push({ kind: "chat", project, session }));
-    if (matching.length > 6) sidebarRows.push({ kind: "more", project });
+    if (!filteredProject && matching.length > 6) sidebarRows.push({ kind: "more", project });
     if (!visible.length) sidebarRows.push({ kind: "status", project, pending: query.isPending, error: Boolean(query.error), retry: () => void query.refetch() });
   });
   const chatBusy = ({ machine, project, session }: InboxChat) => machine ? session.busy : sessionBusy(project, session);
@@ -6797,6 +6820,11 @@ export function ChatPanel({
   const chatRuns = ({ machine, session }: InboxChat) => (machine?.runsBySession ?? runsBySession).get(session.id) ?? EMPTY_RUNS;
   const atWork = (chat: InboxChat) => chatStatusWorking(chatStatus(chat.session, chatBusy(chat), chatWaiting(chat), chatRuns(chat)));
   const inboxChats = async () => {
+    if (filteredProject) {
+      const read = (await queryClient.fetchQuery({ ...listChatSessionsQuery(filteredProject.id), staleTime: 0 })).filter(sidebarListed);
+      const fetched = new Set(read.map((session) => session.id));
+      return listedChats(read.filter((session) => !session.archived), false).filter((chat) => fetched.has(chat.session.id) && !atWork(chat));
+    }
     const lists = await Promise.all([null, ...sidebarMachines.filter((_, index) => reachable[index])].map(async (machine) => {
       const read: ChatSession[] = [];
       let next: SidebarChatCursor | null = null;
@@ -6850,7 +6878,8 @@ export function ChatPanel({
     if (selected && !selected.delegate && !byId.has(selected.id) && (archived === null || selected.archived === archived)) byId.set(selected.id, selected);
     const deleted = (machine?.workspace ?? workspace).deletedSessionIds;
     const projects = machine?.projects ?? sidebarProjects;
-    return [...byId.values()].filter((session) => !deleted.has(session.id)).sort((a, b) => b.updatedAt - a.updatedAt).flatMap((session) => {
+    const shown = (session: ChatSession) => !deleted.has(session.id) && (!filteredProject || session.projectId === filteredProject.id);
+    return [...byId.values()].filter(shown).sort((a, b) => b.updatedAt - a.updatedAt).flatMap((session) => {
       const project = projects.find((project) => project.id === session.projectId);
       return project ? [{ machine, project, session }] : [];
     });
@@ -6863,17 +6892,20 @@ export function ChatPanel({
     const shown = frontier ? chats.filter((chat) => (!chat.machine && chat.session.id === activeId) || chat.session.busy || atWork(chat) || !sortsAfter(chat.session, frontier)) : chats;
     return shown.sort((a, b) => b.session.updatedAt - a.session.updatedAt);
   };
-  const statusProject = currentProject ?? sidebarProjects.at(0);
-  const pushListStatus = (query: typeof flatSessions, empty: boolean, emptyText?: string) => {
-    if (statusProject && (empty || query.isFetchingNextPage || query.isError)) {
-      sidebarRows.push({ kind: "status", project: statusProject, pending: query.isPending || query.isFetchingNextPage, error: query.isError, empty: emptyText,
-        retry: () => retryList(query) });
+  const statusProject = filteredProject ?? currentProject ?? sidebarProjects.at(0);
+  const pushListStatus = (list: typeof flatSessions, empty: boolean, emptyText?: string) => {
+    const query = filteredProject ? projectSessionsQueries[0] : list;
+    const fetchingMore = !filteredProject && list.isFetchingNextPage;
+    if (statusProject && (empty || fetchingMore || query.isError)) {
+      sidebarRows.push({ kind: "status", project: statusProject, pending: query.isPending || fetchingMore, error: query.isError, empty: emptyText,
+        retry: () => filteredProject ? void query.refetch() : retryList(list) });
     }
   };
   let inboxEnd = 0;
   let openEnd = 0;
   if (sidebarGrouping === "inbox") {
-    const open = machinesChats(openLists, false);
+    const scoped = filteredProject ? projectSessions(filteredProject).filter(sidebarListed) : null;
+    const open = scoped ? listedChats(scoped.filter((session) => !session.archived), false) : machinesChats(openLists, false);
     const working = open.filter(atWork);
     working.sort((a, b) => b.session.createdAt - a.session.createdAt);
     const waiting = open.filter((chat) => !working.includes(chat));
@@ -6887,7 +6919,7 @@ export function ChatPanel({
     const pushWorking = () => { if (working.length) pushSection("working", working); };
     const pushWaiting = () => {
       const totals = openLists.map((list) => list.data?.pages[0]?.total);
-      const openTotal = totals.every((total) => total !== undefined) ? totals.reduce((sum, total) => sum + total, 0) : undefined;
+      const openTotal = !scoped && totals.every((total) => total !== undefined) ? totals.reduce((sum, total) => sum + total, 0) : undefined;
       const count = openTotal === undefined ? waiting.length : Math.max(waiting.length, openTotal - working.length);
       if (!pushSection("inbox", waiting, count)) pushListStatus(flatSessions, !open.length);
       openEnd = sidebarRows.length;
@@ -6901,14 +6933,15 @@ export function ChatPanel({
     if (workingPlace === "below") pushWorking();
     inboxEnd = sidebarRows.length;
     if (workingPlace === "bottom") pushWorking();
-    const doneCount = doneLists.reduce((sum, list, index) => {
+    const scopedDone = scoped ? listedChats(scoped.filter((session) => session.archived), true) : null;
+    const doneCount = scopedDone ? scopedDone.length : doneLists.reduce((sum, list, index) => {
       const archived = list.data?.pages;
       return sum + (openLists[index].data?.pages[0]?.totals?.archived ?? archived?.[0]?.total ?? archived?.flatMap((page) => page.sessions).length ?? 0);
     }, 0);
     sidebarRows.push({ kind: "section", section: "done", collapsed: !doneExpanded, count: doneCount });
     const doneStart = sidebarRows.length;
     if (doneExpanded) {
-      const done = machinesChats(doneLists, true);
+      const done = scopedDone ?? machinesChats(doneLists, true);
       done.forEach((chat) => sidebarRows.push({ kind: "done", ...chat }));
       pushListStatus(doneLists[0], !done.length, m.chat_inbox_done_empty());
     }
@@ -6921,10 +6954,10 @@ export function ChatPanel({
     const height = heightOf(sidebarRows.slice(0, doneStart)) + Math.min(heightOf(sidebarRows.slice(doneStart)), DONE_PREVIEW_HEIGHT);
     if (height < railHeight) sidebarRows.splice(inboxEnd, 0, { kind: "spacer", height: railHeight - height });
   }
-  const sidebarScrollable = sidebarGrouping !== "projects" || sidebarExpanded;
+  const sidebarScrollable = sidebarGrouping !== "projects" || sidebarExpanded || Boolean(filteredProject);
   const inboxPinned = sidebarScrollable && sidebarRows[inboxEnd]?.kind === "spacer";
   const initialRows = fitSidebarRows(sidebarRows, railHeight, activeId);
-  const hasHiddenProjects = initialRows.length < sidebarRows.length || shownProjects.length < sortedProjects.length;
+  const hasHiddenProjects = !filteredProject && (initialRows.length < sidebarRows.length || shownProjects.length < sortedProjects.length);
   const defaultRows = sidebarGrouping === "projects" && hasHiddenProjects
     ? fitSidebarRows(sidebarRows, Math.max(0, railHeight - 38), activeId) : initialRows;
   const showProjectMore = sidebarGrouping === "projects" && !sidebarExpanded && hasHiddenProjects;
@@ -6948,11 +6981,12 @@ export function ChatPanel({
   let railTop = 0;
   const railTops = sidebarRows.map((row) => (railTop += sidebarRowHeight(row)) - sidebarRowHeight(row));
   const railLayout = new Map(sidebarRows.map((row, index) => [sidebarRowKey(row), { row, top: railTops[index] }]));
-  const railCommitted = useRef<{ grouping: SidebarGrouping; layout: typeof railLayout; scrollTop: number } | null>(null);
+  const railCommitted = useRef<{ grouping: SidebarGrouping; filter: string | null; layout: typeof railLayout; scrollTop: number } | null>(null);
   const railGhosts = useRef(new Map<string, { row: SidebarRow; top: number }>());
   const [, setRailGhostsSettled] = useState(0);
   const railReducedMotion = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const railSameList = railCommitted.current?.grouping === sidebarGrouping && sidebarScrollable && !railReducedMotion;
+  const railFilter = filteredProject?.id ?? null;
+  const railSameList = railCommitted.current?.grouping === sidebarGrouping && railCommitted.current.filter === railFilter && sidebarScrollable && !railReducedMotion;
   if (!railSameList) railGhosts.current.clear();
   const railFlight = useRef(new Map<string, number>());
   const railReturns = useRef(new Map<string, number>());
@@ -6982,7 +7016,7 @@ export function ChatPanel({
   useLayoutEffect(() => {
     const previous = railCommitted.current;
     const body = railBodyRef.current;
-    railCommitted.current = { grouping: sidebarGrouping, layout: railLayout, scrollTop: body?.scrollTop ?? 0 };
+    railCommitted.current = { grouping: sidebarGrouping, filter: railFilter, layout: railLayout, scrollTop: body?.scrollTop ?? 0 };
     if (!body) return;
 
     const reveal = railReveal.current;
@@ -7012,7 +7046,7 @@ export function ChatPanel({
     const before = railRest.current;
     railRest.current = new Map(rows.map(({ key, at }) => [key, at]));
 
-    if (!previous || previous.grouping !== sidebarGrouping || previous.layout === railLayout || !railSettled(previous.layout)) return;
+    if (!previous || previous.grouping !== sidebarGrouping || previous.filter !== railFilter || previous.layout === railLayout || !railSettled(previous.layout)) return;
     const changed = previous.layout.size !== railLayout.size || [...railLayout].some(([key, { top }]) => previous.layout.get(key)?.top !== top);
     if (!changed) return;
     if (railReducedMotion) return;
@@ -7092,13 +7126,13 @@ export function ChatPanel({
   const listReachableRef = useRef(listReachable);
   listReachableRef.current = listReachable;
   useEffect(() => {
-    if (!railOpen || embedded || sidebarGrouping === "projects") return;
+    if (!railOpen || embedded || sidebarGrouping === "projects" || filteredProject) return;
     const page = (query: typeof flatSessions, end: number) => {
       if (lastVisibleIndex >= end - 6 && query.hasNextPage && !query.isFetching && !query.isError) void query.fetchNextPage();
     };
     if (!collapsedInbox.includes("inbox")) openLists.forEach((list, index) => { if (listReachableRef.current(index)) page(list, openEnd); });
     if (doneExpanded) doneLists.forEach((list, index) => { if (listReachableRef.current(index)) page(list, sidebarRows.length); });
-  }, [sidebarGrouping, railOpen, embedded, lastVisibleIndex, openEnd, openLists, collapsedInbox, doneExpanded, doneLists, sidebarRows.length]);
+  }, [sidebarGrouping, filteredProject, railOpen, embedded, lastVisibleIndex, openEnd, openLists, collapsedInbox, doneExpanded, doneLists, sidebarRows.length]);
   const sidebarMachine = (id: string | null) => sidebarMachines.find((machine) => machine.id === id) ?? null;
   const showOn = (machine: string, href: string) => {
     machineSelection.open(machine, href).catch((error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error"));
@@ -7366,8 +7400,14 @@ export function ChatPanel({
           <Button variant="ghost" size="small" className="px-2 font-normal text-subtext hover:text-text" aria-label={m.chat_panel_new_chat()} onClick={() => { void startNewTask(); }}>
             <SquarePen size={14} aria-hidden="true" />
             {/* Beside the new project button, a rail at its narrowest has room for the icon only. */}
-            <span className={sidebarGrouping === "projects" ? "@max-[14.5rem]:hidden" : undefined}>{m.chat_panel_new_chat()}</span>
+            <span className={sidebarGrouping === "projects" ? "@max-[16.5rem]:hidden" : "@max-[14.5rem]:hidden"}>{m.chat_panel_new_chat()}</span>
           </Button>
+          <SidebarProjectFilter
+            projects={sortedProjects}
+            activity={projectActivity}
+            selected={filteredProject}
+            onSelect={selectProjectFilter}
+          />
           <SidebarViewMenu value={sessionFilter} onChange={setSessionFilter} grouping={sidebarGrouping} onGroupingChange={(grouping) => {
             setSidebarGrouping(grouping);
             if (grouping === "inbox") void offerInboxCleanup();

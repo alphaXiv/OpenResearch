@@ -2883,5 +2883,11 @@
   "chat_instructions_approve": "Phê duyệt",
   "chat_instructions_decline": "Từ chối",
   "chat_instructions_approved": "Đã phê duyệt thay đổi hướng dẫn",
-  "chat_instructions_declined": "Đã từ chối thay đổi hướng dẫn"
+  "chat_instructions_declined": "Đã từ chối thay đổi hướng dẫn",
+  "sidebar_filter_by_project": "Lọc theo dự án",
+  "sidebar_filtered_by_project": "Đang lọc theo {name}",
+  "sidebar_project_active_chats_one": "{count} cuộc trò chuyện đang hoạt động",
+  "sidebar_project_active_chats_other": "{count} cuộc trò chuyện đang hoạt động",
+  "sidebar_project_running_experiments_one": "{count} thí nghiệm đang chạy",
+  "sidebar_project_running_experiments_other": "{count} thí nghiệm đang chạy"
 }

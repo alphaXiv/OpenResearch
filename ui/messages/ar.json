@@ -2827,7 +2827,6 @@
   "chat_status_background_task": "مهمة تعمل في الخلفية",
   "chat_status_background_tasks": "{count} مهام تعمل في الخلفية",
   "chat_status_done": "تم",
-  "sidebar_project_settings": "إعدادات المشروع",
   "chat_inbox_done_action": "تم",
   "chat_inbox_mark_done": "وضع علامة كمنتهية",
   "chat_takeover_needs_update": "أوقف الجولة لتبديل الوكيل. حدّث OpenResearch على هذا الجهاز لتتمكن من التبديل أثناء تشغيل جولة.",
@@ -2884,5 +2883,11 @@
   "chat_instructions_approve": "موافقة",
   "chat_instructions_decline": "رفض",
   "chat_instructions_approved": "تمت الموافقة على تغيير تعليماتك",
-  "chat_instructions_declined": "تم رفض تغيير تعليماتك"
+  "chat_instructions_declined": "تم رفض تغيير تعليماتك",
+  "sidebar_filter_by_project": "تصفية حسب المشروع",
+  "sidebar_filtered_by_project": "مصفّى حسب {name}",
+  "sidebar_project_active_chats_one": "محادثات نشطة: {count}",
+  "sidebar_project_active_chats_other": "محادثات نشطة: {count}",
+  "sidebar_project_running_experiments_one": "تجارب قيد التشغيل: {count}",
+  "sidebar_project_running_experiments_other": "تجارب قيد التشغيل: {count}"
 }

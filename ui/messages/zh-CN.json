@@ -2827,7 +2827,6 @@
   "chat_status_background_task": "后台任务运行中",
   "chat_status_background_tasks": "{count} 个后台任务运行中",
   "chat_status_done": "完成",
-  "sidebar_project_settings": "项目设置",
   "chat_inbox_done_action": "完成",
   "chat_inbox_mark_done": "标记为完成",
   "chat_takeover_needs_update": "请先停止本轮再切换智能体。在这台机器上更新 OpenResearch 后，即可在本轮运行时切换。",
@@ -2884,5 +2883,11 @@
   "chat_instructions_approve": "批准",
   "chat_instructions_decline": "拒绝",
   "chat_instructions_approved": "已批准指令修改",
-  "chat_instructions_declined": "已拒绝指令修改"
+  "chat_instructions_declined": "已拒绝指令修改",
+  "sidebar_filter_by_project": "按项目筛选",
+  "sidebar_filtered_by_project": "已筛选至 {name}",
+  "sidebar_project_active_chats_one": "{count} 个活跃对话",
+  "sidebar_project_active_chats_other": "{count} 个活跃对话",
+  "sidebar_project_running_experiments_one": "{count} 个运行中实验",
+  "sidebar_project_running_experiments_other": "{count} 个运行中实验"
 }

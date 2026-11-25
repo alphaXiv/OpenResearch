@@ -2827,7 +2827,6 @@
   "chat_status_background_task": "Background task running",
   "chat_status_background_tasks": "{count} background tasks running",
   "chat_status_done": "Done",
-  "sidebar_project_settings": "Project settings",
   "chat_inbox_done_action": "Done",
   "chat_inbox_mark_done": "Mark as done",
   "chat_takeover_needs_update": "Stop the turn to switch agents. Update OpenResearch on this machine to switch while a turn runs.",
@@ -2884,5 +2883,11 @@
   "chat_instructions_approve": "Approve",
   "chat_instructions_decline": "Decline",
   "chat_instructions_approved": "Approved the change to your instructions",
-  "chat_instructions_declined": "Declined the change to your instructions"
+  "chat_instructions_declined": "Declined the change to your instructions",
+  "sidebar_filter_by_project": "Filter by project",
+  "sidebar_filtered_by_project": "Filtered to {name}",
+  "sidebar_project_active_chats_one": "{count} active chat",
+  "sidebar_project_active_chats_other": "{count} active chats",
+  "sidebar_project_running_experiments_one": "{count} running experiment",
+  "sidebar_project_running_experiments_other": "{count} running experiments"
 }

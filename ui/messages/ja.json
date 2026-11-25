@@ -2827,7 +2827,6 @@
   "chat_status_background_task": "バックグラウンドタスク実行中",
   "chat_status_background_tasks": "{count} 件のバックグラウンドタスク実行中",
   "chat_status_done": "完了",
-  "sidebar_project_settings": "プロジェクト設定",
   "chat_inbox_done_action": "完了",
   "chat_inbox_mark_done": "完了にする",
   "chat_takeover_needs_update": "エージェントを切り替えるにはターンを停止してください。ターンの実行中に切り替えるには、このマシンの OpenResearch を更新してください。",
@@ -2884,5 +2883,11 @@
   "chat_instructions_approve": "承認",
   "chat_instructions_decline": "却下",
   "chat_instructions_approved": "指示の変更を承認しました",
-  "chat_instructions_declined": "指示の変更を却下しました"
+  "chat_instructions_declined": "指示の変更を却下しました",
+  "sidebar_filter_by_project": "プロジェクトで絞り込み",
+  "sidebar_filtered_by_project": "{name} で絞り込み中",
+  "sidebar_project_active_chats_one": "実行中のチャット {count} 件",
+  "sidebar_project_active_chats_other": "実行中のチャット {count} 件",
+  "sidebar_project_running_experiments_one": "実行中の実験 {count} 件",
+  "sidebar_project_running_experiments_other": "実行中の実験 {count} 件"
 }
