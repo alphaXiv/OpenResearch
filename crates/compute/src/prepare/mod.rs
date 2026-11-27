@@ -1,3 +1,4 @@
+pub mod boxd;
 pub mod hf;
 pub mod k8s;
 pub mod localrun;

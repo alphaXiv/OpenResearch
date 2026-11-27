@@ -115,7 +115,7 @@ pub const REDIRECT_VARS: [&str; 12] = [
 ];
 
 #[cfg(feature = "test-hooks")]
-pub const PROVIDER_VARS: [&str; 42] = [
+pub const PROVIDER_VARS: [&str; 43] = [
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "CLAUDE_CODE_OAUTH_TOKEN",
@@ -150,6 +150,7 @@ pub const PROVIDER_VARS: [&str; 42] = [
     "TINKER_API_KEY",
     "VERCEL_TOKEN",
     "VERCEL_OIDC_TOKEN",
+    "BOXD_API_KEY",
     "CLAUDECODE",
     "CLAUDE_CODE_ENTRYPOINT",
     "CODEX_THREAD_ID",

@@ -26,9 +26,9 @@ pub struct ChatCompute {
     pub unpriced: u32,
 }
 
-pub const BILLED: [&str; 3] = ["openresearch_job", "hf_job", "modal_job"];
+pub const BILLED: [&str; 4] = ["openresearch_job", "hf_job", "modal_job", "boxd_job"];
 
-pub const LIST_PRICED: [&str; 2] = ["hf_job", "modal_job"];
+pub const LIST_PRICED: [&str; 3] = ["hf_job", "modal_job", "boxd_job"];
 
 const HOUR: i64 = 3_600_000;
 const BILL_SETTLE: i64 = HOUR;

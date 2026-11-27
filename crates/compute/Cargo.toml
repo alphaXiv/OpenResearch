@@ -21,6 +21,7 @@ futures.workspace = true
 glob = "0.3"
 orx-host-proto = { path = "../orx-host-proto" }
 orx-signals = { path = "../orx-signals" }
+prost = "0.14"
 remote = { path = "../remote" }
 reqwest.workspace = true
 schemars.workspace = true
@@ -30,6 +31,8 @@ sha2.workspace = true
 system = { path = "../system" }
 tokio.workspace = true
 tokio-util = { version = "0.7", features = ["io"] }
+tonic = { version = "0.14", default-features = false, features = ["channel", "codegen", "tls-ring", "tls-webpki-roots", "tls-native-roots"] }
+tonic-prost = "0.14"
 toml = "0.8"
 uuid.workspace = true
 

@@ -36,10 +36,19 @@ pub const BACKENDS: &[&str] = &[
     "slurm",
     "ray",
     "vercel",
+    "boxd",
     "openresearch",
 ];
 
-pub const FLAVORED_BACKENDS: &[&str] = &["hf", "modal", "slurm", "ray", "vercel", "openresearch"];
+pub const FLAVORED_BACKENDS: &[&str] = &[
+    "hf",
+    "modal",
+    "slurm",
+    "ray",
+    "vercel",
+    "boxd",
+    "openresearch",
+];
 
 pub fn validate_compute_default(backend: &str, flavor: Option<&str>) -> Result<()> {
     if !BACKENDS.contains(&backend) {
@@ -482,6 +491,40 @@ backend_adapter!(
 );
 
 backend_adapter!(
+    BoxdCompute,
+    "boxd",
+    "boxd",
+    true,
+    true,
+    false,
+    "upload to the machine",
+    false,
+    preflight | spec | {
+        use crate::jobs::boxd;
+        let setup = boxd::resolve_flavor(spec.flavor.as_deref()).and_then(|vcpus| {
+            Ok((
+                vcpus,
+                boxd::configured_region()?,
+                boxd::Account::from_env()?,
+            ))
+        });
+        let (vcpus, _, account) = match setup {
+            Ok(setup) => setup,
+            Err(error) => return Ok(not_ready(error.to_string())),
+        };
+        let defaults = account.client("")?.org_defaults().await?;
+        match boxd::check_size(vcpus, &defaults) {
+            Ok(()) => ready(),
+            Err(error) => Ok(not_ready(error.to_string())),
+        }
+    },
+    prepare | spec,
+    source,
+    run_id,
+    command | prepare::boxd::launch_spec(spec, source, run_id, command).await
+);
+
+backend_adapter!(
     KubernetesCompute,
     "k8s",
     "Kubernetes",
@@ -623,6 +666,7 @@ pub fn backend(id: &str) -> Result<Box<dyn ComputeBackend>> {
         "slurm" => Ok(Box::new(SlurmCompute)),
         "ray" => Ok(Box::new(RayCompute)),
         "vercel" => Ok(Box::new(VercelCompute)),
+        "boxd" => Ok(Box::new(BoxdCompute)),
         "openresearch" => Ok(Box::new(OpenResearchCompute)),
         _ => Err(anyhow!("Unknown compute backend '{id}'.")),
     }
@@ -744,7 +788,7 @@ pub fn validate_run_args(spec: &RunSpec) -> Result<()> {
                 "Unknown --backend '{backend}'. Local experiments support: hf (Hugging Face Jobs), \
                  modal (Modal serverless GPUs), k8s (your Kubernetes cluster), ssh (your own box), \
                  slurm (your Slurm cluster), ray (a Ray Jobs cluster), \
-                 vercel (Vercel Sandbox microVMs), \
+                 vercel (Vercel Sandbox microVMs), boxd (an isolated boxd machine), \
                  openresearch (an ephemeral OpenResearch box), tinker (local controller with remote model compute), \
                  local (this machine)."
             ));

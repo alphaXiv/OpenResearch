@@ -4343,6 +4343,27 @@
       }
     },
     {
+      "name": "settings.boxd",
+      "method": "GET",
+      "path": "/api/settings/boxd",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/BoxdSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "settings.bugReports.get",
       "method": "GET",
       "path": "/api/settings/bug-reports",
@@ -5030,6 +5051,27 @@
       },
       "output": {
         "$ref": "#/$defs/OkReply"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.setBoxd",
+      "method": "POST",
+      "path": "/api/settings/boxd",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/SetBoxdKeyReq"
+      },
+      "output": {
+        "$ref": "#/$defs/BoxdSettings"
       },
       "error": {
         "$ref": "#/$defs/ApiError"
@@ -7353,6 +7395,43 @@
         "task"
       ]
     },
+    "BoxdKeyStatus": {
+      "type": "string",
+      "enum": [
+        "missing",
+        "valid",
+        "invalid",
+        "unknown"
+      ]
+    },
+    "BoxdSettings": {
+      "type": "object",
+      "properties": {
+        "validationStatus": {
+          "$ref": "#/$defs/BoxdKeyStatus"
+        },
+        "processEnv": {
+          "type": "boolean"
+        },
+        "maskedKey": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "validationStatus",
+        "processEnv",
+        "maskedKey"
+      ]
+    },
     "BugReportSettings": {
       "type": "object",
       "properties": {
@@ -8656,6 +8735,7 @@
         "slurm",
         "ray",
         "vercel",
+        "boxd",
         "openresearch"
       ]
     },
@@ -8690,6 +8770,9 @@
         },
         {
           "$ref": "#/$defs/TinkerSettings"
+        },
+        {
+          "$ref": "#/$defs/BoxdSettings"
         },
         {
           "type": "object",
@@ -10070,14 +10153,14 @@
             "string",
             "null"
           ],
-          "description": "orx-supervised executor: `hf` (Hugging Face Jobs,\nbilled to your HF account), `modal` (a Modal Sandbox on your own Modal\naccount, billed per second), `k8s` (a Job on your own Kubernetes\ncluster), `ssh` (a detached process on one of your own boxes), `slurm`\n(a batch job on your Slurm cluster, submitted via its login node),\n`ray` (a job on your Ray cluster, via the Ray Jobs API), `vercel` (a\nCPU-only Vercel Sandbox microVM on your own Vercel project), `openresearch`\n(an ephemeral OpenResearch GPU/CPU box billed to your org; needs\n`orx login`), `tinker` (a local controller using remote Tinker model\ncompute), or `local` (a detached process on this machine). k8s,\nssh, slurm, ray, openresearch, tinker, and local are local\nexperiments only. The run engine in the OpenResearch server submits\nthe job and records its status and logs locally. Omitted on a local experiment: launches on\nthe configured default compute target, if set."
+          "description": "orx-supervised executor: `hf` (Hugging Face Jobs,\nbilled to your HF account), `modal` (a Modal Sandbox on your own Modal\naccount, billed per second), `k8s` (a Job on your own Kubernetes\ncluster), `ssh` (a detached process on one of your own boxes), `slurm`\n(a batch job on your Slurm cluster, submitted via its login node),\n`ray` (a job on your Ray cluster, via the Ray Jobs API), `vercel` (a\nCPU-only Vercel Sandbox microVM on your own Vercel project), `boxd` (a\nCPU-only boxd machine, deleted when the run ends), `openresearch`\n(an ephemeral OpenResearch GPU/CPU box billed to your org; needs\n`orx login`), `tinker` (a local controller using remote Tinker model\ncompute), or `local` (a detached process on this machine). k8s,\nssh, slurm, ray, openresearch, tinker, and local are local\nexperiments only. The run engine in the OpenResearch server submits\nthe job and records its status and logs locally. Omitted on a local experiment: launches on\nthe configured default compute target, if set."
         },
         "flavor": {
           "type": [
             "string",
             "null"
           ],
-          "description": "Hardware flavor. With `--backend hf`: t4-small, a10g-small, a100-large,\nh200, … With `--backend modal`: a Modal GPU (t4, l4, a10g, a100,\na100-80gb, l40s, h100, h200, or e.g. h100:2) or cpu/cpu-large. With\n`--backend slurm`: a GPU request as a GRES spec (h100:2 → --gres=gpu:h100:2;\nplain `gpu` → one GPU; `cpu` → none; omitted uses the default flavor, if\nthe default backend is slurm, else none). With `--backend ray`: optional\nentrypoint resources (`cpu:2`, `gpu:1`, `gpu:1,mem:8GiB`; omit to reserve\nnothing). With `--backend vercel`: optional vCPUs (cpu = 2, cpu-<n> or\n<n>: 1 or an even number up to 32; 2 GB memory each; plans cap this at\n4 on Hobby, 8 on Pro, and 32 on Enterprise). With `--backend openresearch`: a GPU id from `orx compute`\n(h100_sxm, or h100_sxm:2 for two) or a CPU flavor (cpu5c/cpu5g/cpu5m, or\ncpu5c:32 for the vCPU tier). Not used by k8s (see --manifest) or ssh\n(see --host)."
+          "description": "Hardware flavor. With `--backend hf`: t4-small, a10g-small, a100-large,\nh200, … With `--backend modal`: a Modal GPU (t4, l4, a10g, a100,\na100-80gb, l40s, h100, h200, or e.g. h100:2) or cpu/cpu-large. With\n`--backend slurm`: a GPU request as a GRES spec (h100:2 → --gres=gpu:h100:2;\nplain `gpu` → one GPU; `cpu` → none; omitted uses the default flavor, if\nthe default backend is slurm, else none). With `--backend ray`: optional\nentrypoint resources (`cpu:2`, `gpu:1`, `gpu:1,mem:8GiB`; omit to reserve\nnothing). With `--backend vercel`: optional vCPUs (cpu = 2, cpu-<n> or\n<n>: 1 or an even number up to 32; 2 GB memory each; plans cap this at\n4 on Hobby, 8 on Pro, and 32 on Enterprise). With `--backend boxd`: cpu (the org's\ndefault size), or 1, 2, 4 or 8 vCPUs with 4 GiB each. With `--backend openresearch`: a GPU id from `orx compute`\n(h100_sxm, or h100_sxm:2 for two) or a CPU flavor (cpu5c/cpu5g/cpu5m, or\ncpu5c:32 for the vCPU tier). Not used by k8s (see --manifest) or ssh\n(see --host)."
         },
         "org": {
           "type": [
@@ -10117,14 +10200,14 @@
             "string",
             "null"
           ],
-          "description": "Docker image for the job (with `--backend hf/modal`). Defaults to\npython:3.12 on CPU flavors, a CUDA pytorch image otherwise. With\n`--backend vercel`, a Vercel Container Registry image (default\nvercel/sandbox/python:3.14). With\n`--backend k8s`, set the image in the manifest instead."
+          "description": "Docker image for the job (with `--backend hf/modal`). Defaults to\npython:3.12 on CPU flavors, a CUDA pytorch image otherwise. With\n`--backend vercel`, a Vercel Container Registry image (default\nvercel/sandbox/python:3.14). Refused by `--backend boxd`. With\n`--backend k8s`, set the image in the manifest instead."
         },
         "timeout": {
           "type": [
             "string",
             "null"
           ],
-          "description": "Job timeout (with `--backend hf/modal/vercel/k8s/slurm/openresearch`): 90s,\n30m, 4h, 1d. Default 4h (HF's own default is only 30 minutes; Vercel\ndefaults to 40m on Hobby so a 45-minute session still includes 5 minutes\nto read logs and the exit status, and caps a session at 24h otherwise). With\n`--backend k8s` it counts from the run's start, excluding the wait for a\nnode or image, unless the manifest sets activeDeadlineSeconds. With `--backend slurm` it becomes `#SBATCH --time=` and\nhas no 4h default — unset falls back to the slurm settings, then the\ncluster's own limit. With `--backend openresearch` it bounds the run's\nwall clock on the box (the box itself is deleted when the run ends).\nNot supported with `--backend ray` (Ray Jobs have no time limit)."
+          "description": "Job timeout (with `--backend hf/modal/vercel/boxd/k8s/slurm/openresearch`): 90s,\n30m, 4h, 1d. Default 4h (HF's own default is only 30 minutes; Vercel\ndefaults to 40m on Hobby so a 45-minute session still includes 5 minutes\nto read logs and the exit status, and caps a session at 24h otherwise). With\n`--backend k8s` it counts from the run's start, excluding the wait for a\nnode or image, unless the manifest sets activeDeadlineSeconds. With `--backend slurm` it becomes `#SBATCH --time=` and\nhas no 4h default — unset falls back to the slurm settings, then the\ncluster's own limit. With `--backend openresearch` it bounds the run's\nwall clock on the box (the box itself is deleted when the run ends).\nNot supported with `--backend ray` (Ray Jobs have no time limit)."
         },
         "cpus": {
           "type": [
@@ -17502,6 +17585,17 @@
       },
       "required": [
         "enabled"
+      ]
+    },
+    "SetBoxdKeyReq": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
       ]
     },
     "SetComputeDefaultReq": {

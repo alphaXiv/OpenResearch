@@ -26,4 +26,5 @@ providers! {
     )),
     ray => ("ray_job", |account, _ledger| ray::RayAccount { address: account.target()?.into() }),
     vercel => ("vercel_job", |_account, _ledger| vercel::VercelAccount),
+    boxd => ("boxd_job", |_account, _ledger| boxd::BoxdAccount),
 }
