@@ -134,6 +134,11 @@ async fn price(backend: &str, args: &crate::ExpRunArgs) -> Result<Option<Quote>>
     };
     let quote = match backend {
         "hf" => hf::hardware_price(&hf::endpoint(), flavor()?).await?,
+        "boxd" => crate::jobs::boxd::hourly_price(
+            crate::jobs::boxd::resolve_flavor(Some(flavor()?))?.ok_or_else(|| {
+                anyhow!("pass the --flavor the run will use as cpu-<n>: boxd's default size is set per org")
+            })?,
+        ),
         "modal" => modal::hourly_price(&modal::resolve_flavor(flavor()?)).await?,
         "openresearch" => {
             let creds = crate::config::load_credentials()

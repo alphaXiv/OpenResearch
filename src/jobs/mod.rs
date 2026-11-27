@@ -1,3 +1,4 @@
+pub mod boxd;
 pub mod huggingface;
 pub mod kubernetes;
 pub mod localbox;

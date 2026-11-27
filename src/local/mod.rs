@@ -4,6 +4,7 @@ pub mod agent_profiles;
 pub mod agent_skills;
 pub(crate) mod agent_surface;
 pub mod bash;
+pub mod boxd;
 pub mod browser_cookies;
 pub mod chat;
 pub mod claude;
@@ -91,10 +92,19 @@ pub const BACKENDS: &[&str] = &[
     "slurm",
     "ray",
     "vercel",
+    "boxd",
     "openresearch",
 ];
 
-pub const FLAVORED_BACKENDS: &[&str] = &["hf", "modal", "slurm", "ray", "vercel", "openresearch"];
+pub const FLAVORED_BACKENDS: &[&str] = &[
+    "hf",
+    "modal",
+    "slurm",
+    "ray",
+    "vercel",
+    "boxd",
+    "openresearch",
+];
 
 pub const FLAVOR_REQUIRED_BACKENDS: &[&str] = &["hf", "modal", "openresearch"];
 
