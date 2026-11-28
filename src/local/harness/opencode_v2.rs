@@ -2598,7 +2598,7 @@ mod restart_tests {
             let (_, keeper) = ctx.host.opencode.server_for(&ctx.session_id).await.unwrap();
             // What the previous server had streamed and committed before it restarted.
             ctx.native_session_id = Some("native".into());
-            ctx.upsert_part(WirePart::text("msg_reply:0", "the ans"));
+            ctx.upsert_part(WirePart::text("msg_reply:0", "the ans")); // codespell:ignore ans
             ctx.upsert_part(WirePart::prompt(
                 "per_before",
                 permission_card(&permission("per_before"), "per_before"),

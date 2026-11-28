@@ -362,7 +362,7 @@ pub(super) fn family(line: &str) -> Option<String> {
         "killed",
         "deprecat",
         "corrupt",
-        "skipp",
+        "skipp", // codespell:ignore skipp
         "invalid",
     ];
     if line.trim_start().starts_with("::orx::")

@@ -3969,13 +3969,13 @@ def fail(message):
     sys.exit(1)
 if '--dry-run=client' in a:
     if mode == 'invalid':
-        fail('error: error validating "STDIN": error validating data: ValidationError(Job.spec): unknown field "templat" in io.k8s.api.batch.v1.JobSpec')
+        fail('error: error validating "STDIN": error validating data: ValidationError(Job.spec): unknown field "templat" in io.k8s.api.batch.v1.JobSpec')  # codespell:ignore templat
     if mode == 'unparsable':
         fail('error: error parsing STDIN: error converting YAML to JSON: yaml: line 3: mapping values are not allowed in this context')
     if mode == 'unrecognized':
         fail('error: Get "https://k8s:6443/api?timeout=32s": net/http: TLS handshake timeout')
     if mode == 'offline':
-        fail('E1111 memcache.go:265] couldn\'t get current server API group list: Get "https://k8s:6443/api": dial tcp: i/o timeout\nUnable to connect to the server: dial tcp: i/o timeout')
+        fail('E1111 memcache.go:265] couldn\'t get current server API group list: Get "https://k8s:6443/api": dial tcp: i/o timeout\nUnable to connect to the server: dial tcp: i/o timeout')  # codespell:ignore couldn
     print(sys.stdin.read())
 elif a[0] == 'apply':
     sys.stdin.read()

@@ -2166,7 +2166,7 @@ mod tests {
         // Every diff round-trips.
         for (old, new) in [
             ("", "x"),
-            ("abc", "abd"),
+            ("abc", "abd"), // codespell:ignore abd
             ("aaa", "aa"),
             ("xyz", "zyx"),
             ("a😀", "a😀😀"),

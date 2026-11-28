@@ -1,6 +1,23 @@
 [codespell]
 # Ref: https://github.com/codespell-project/codespell#using-a-config-file
-skip = .git,.gitignore,.gitattributes,*.svg,*-lock.yaml,*.lock,*.css,.codespellrc
+# ui/messages/* other than en.json and README.*.md are translations;
+# demo/nanochat is a snapshot of karpathy/nanochat and its recorded run
+skip = .git,.git-meta,.gitignore,.gitattributes,.*cache,.npm,node_modules,target,dist,*.svg,*-lock.yaml,*.lock,*.css,*.min.*,.codespellrc,./ui/messages/[!e]*.json,./ui/messages/es.json,README.*.md,./demo/nanochat
 check-hidden = true
-# ignore-regex = 
-# ignore-words-list =
+# Ignore camelCase and PascalCase identifiers (common in code)
+ignore-regex = \b[a-z]+[A-Z]\w*\b|\b[A-Z][a-z]+[A-Z]\w*\b
+ignore-words-list =
+  # Telugu locale code
+  te,
+  # accepted spelling, used throughout
+  unparseable,
+  # first streamed delta of "Hello" in harness tests
+  hel,
+  # serde::ser module
+  ser,
+  # operational transform (Overleaf)
+  ot,
+  # start of "café" in non-UTF-8 test data
+  caf,
+  # plural noun, as in HTTP keep-alives
+  keep-alives

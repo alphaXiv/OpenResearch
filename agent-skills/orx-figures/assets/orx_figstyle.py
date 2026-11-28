@@ -70,7 +70,7 @@ _T95 = {
 # renders on a bare box.
 SANS = [
     "Helvetica Neue", "Helvetica", "Arial",
-    "TeX Gyre Heros", "Nimbus Sans", "Liberation Sans",
+    "TeX Gyre Heros", "Nimbus Sans", "Liberation Sans",  # codespell:ignore heros
     "DejaVu Sans",
 ]
 # STIXGeneral leads the serif stack over Times New Roman deliberately: it has

@@ -265,7 +265,7 @@ mod tests {
 
     #[test]
     fn the_diff_marks_only_changed_lines() {
-        let changed = diff("a\nb\nc\n", "a\nB\nc\nd\n").unwrap();
+        let changed = diff("a\nb\nc\n", "a\nB\nc\nd\n").unwrap(); // codespell:ignore nd
         assert!(
             changed.ends_with("@@ -1,3 +1,4 @@\n a\n-b\n+B\n c\n+d\n"),
             "{changed}"

@@ -29,7 +29,7 @@ mod up_sign_in;
 fn unknown_commands_show_real_commands_and_scoped_help() {
     for (args, help, real) in [
         (vec!["exp", "list"], " exp --help`", "status"),
-        (vec!["exp", "veiw"], " exp --help`", "view"),
+        (vec!["exp", "veiw"], " exp --help`", "view"), // codespell:ignore veiw
         (vec!["exp", "view", "missing"], " exp view --help`", "check"),
         (vec!["missing"], " --help`", "projects"),
     ] {

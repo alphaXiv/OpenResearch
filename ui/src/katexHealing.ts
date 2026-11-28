@@ -17,7 +17,7 @@ const DOUBLE_ESCAPED_BRACE_MACROS = [
 const DOUBLE_ESCAPED_BARE_MACROS = [
   "alpha", "approx", "beta", "cdot", "cos", "delta", "det", "dim", "epsilon", "eta", "exp", "gamma", "geq",
   "infty", "iint", "iiint", "int", "iota", "kappa", "lambda", "ldots", "leq", "ln", "log", "mapsto", "max",
-  "min", "mu", "nabla", "neq", "nu", "oint", "omega", "partial", "phi", "pi", "pm", "prod", "propto", "psi",
+  "min", "mu", "nabla", "neq", "nu", "oint", "omega", "partial", "phi", "pi", "pm", "prod", "propto", "psi", // codespell:ignore oint
   "rho", "sigma", "sim", "sin", "sum", "tan", "tau", "theta", "times", "to", "triangleq", "upsilon",
   "varepsilon", "varphi", "vartheta", "xi", "zeta",
 ].join("|");
