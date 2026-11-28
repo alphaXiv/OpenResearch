@@ -1188,7 +1188,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
 
   // Open a proposed plan as a right-panel tab (the chat plan strip's "View
   // plan"). One tab per plan card; re-opening the same card refreshes its
-  // text (a revised plan re-uses the strip but is a new promptId → new tab).
+  // text (a revised plan reuses the strip but is a new promptId → new tab).
   const openPlanTab = useCallback((
     plan: string,
     sessionId: string,

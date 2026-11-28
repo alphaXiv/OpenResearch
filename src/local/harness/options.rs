@@ -172,7 +172,7 @@ pub fn resolve_reasoning<'a>(level: Option<&'a str>, allowed: &[&str]) -> Option
 }
 
 /// The toggle vocabulary a harness supports, sent to the UI so it can render
-/// only valid choices and pre-select the harness's defaults. An empty list for
+/// only valid choices and preselect the harness's defaults. An empty list for
 /// an axis means "this harness has no such control" and the UI hides it.
 ///
 /// The reasoning axis here is the harness-wide *fallback*: the choices shown
