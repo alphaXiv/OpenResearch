@@ -2876,5 +2876,7 @@
   "chat_instructions_approve": "Phê duyệt",
   "chat_instructions_decline": "Từ chối",
   "chat_instructions_approved": "Đã phê duyệt thay đổi hướng dẫn",
-  "chat_instructions_declined": "Đã từ chối thay đổi hướng dẫn"
+  "chat_instructions_declined": "Đã từ chối thay đổi hướng dẫn",
+  "media_preview_playback_speed": "Tốc độ phát {rate}x",
+  "media_preview_playback_speed_hint": "Nhấp để đổi tốc độ phát ([ / ] để chỉnh)"
 }

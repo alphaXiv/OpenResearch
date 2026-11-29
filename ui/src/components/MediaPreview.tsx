@@ -4,7 +4,7 @@ import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { FilePresentation } from "../api";
 import { ImageMenu } from "./ImageMenu";
-import { PlaybackRatePill, usePlaybackRate } from "./InlineVideo";
+import { activateVideo, PlaybackRatePill, releaseVideo, usePlaybackRate } from "./InlineVideo";
 import { MediaCopyButton, MediaDownloadButton, MediaToolbarSlot } from "./mediaToolbar";
 import { MediaUnavailable, mediaUnavailable } from "./MediaUnavailable";
 import { Spinner } from "./ui";
@@ -59,9 +59,13 @@ export function MediaPreview({
   const toolbarSlot = useContext(MediaToolbarSlot);
   const image = useRef<HTMLImageElement>(null);
   const video = useRef<HTMLVideoElement>(null);
-  const { rate, stepRate, syncRate } = usePlaybackRate(video);
+  const { rate, stepRate, syncRate, handleRateChange } = usePlaybackRate(video);
 
-  useEffect(() => setFailed(false), [kind, url]);
+  useEffect(() => {
+    setFailed(false);
+  }, [kind, url]);
+
+  useEffect(() => () => releaseVideo(video.current), [kind, url]);
 
   if ((kind === "video" || kind === "audio") && mediaUnavailable()) return <div>
     <MediaUnavailable /><DownloadFallback url={url} name={name} explain={false} />
@@ -113,7 +117,13 @@ export function MediaPreview({
             src={url}
             aria-label={name}
             onLoadedMetadata={syncRate}
-            onPlay={syncRate}
+            onRateChange={handleRateChange}
+            onPlay={() => {
+              activateVideo(video.current);
+              syncRate();
+            }}
+            onPause={() => releaseVideo(video.current)}
+            onEnded={() => releaseVideo(video.current)}
             onError={() => setFailed(true)}
           />
           <PlaybackRatePill rate={rate} onStep={stepRate} />

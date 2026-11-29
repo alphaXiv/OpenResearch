@@ -2876,5 +2876,7 @@
   "chat_instructions_approve": "ఆమోదించు",
   "chat_instructions_decline": "తిరస్కరించు",
   "chat_instructions_approved": "సూచనల మార్పును ఆమోదించారు",
-  "chat_instructions_declined": "సూచనల మార్పును తిరస్కరించారు"
+  "chat_instructions_declined": "సూచనల మార్పును తిరస్కరించారు",
+  "media_preview_playback_speed": "ప్లేబ్యాక్ వేగం {rate}x",
+  "media_preview_playback_speed_hint": "వేగం మార్చడానికి క్లిక్ చేయండి ([ / ] తో మార్చండి)"
 }

@@ -2820,7 +2820,6 @@
   "chat_status_background_task": "백그라운드 작업 실행 중",
   "chat_status_background_tasks": "백그라운드 작업 {count}개 실행 중",
   "chat_status_done": "완료",
-  "sidebar_project_settings": "프로젝트 설정",
   "chat_inbox_done_action": "완료",
   "chat_inbox_mark_done": "완료로 표시",
   "chat_takeover_needs_update": "에이전트를 전환하려면 턴을 중지하세요. 턴이 실행되는 동안 전환하려면 이 머신의 OpenResearch를 업데이트하세요.",
@@ -2877,5 +2876,7 @@
   "chat_instructions_approve": "승인",
   "chat_instructions_decline": "거절",
   "chat_instructions_approved": "지침 변경을 승인함",
-  "chat_instructions_declined": "지침 변경을 거절함"
+  "chat_instructions_declined": "지침 변경을 거절함",
+  "media_preview_playback_speed": "재생 속도 {rate}x",
+  "media_preview_playback_speed_hint": "클릭하여 재생 속도 전환([ / ]로 조절)"
 }

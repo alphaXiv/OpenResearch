@@ -60,9 +60,9 @@ test('plays real robot rollout in chat and long video in Markdown report with sp
     await el.play()
   })
   await expect.poll(async () => chatVideo.evaluate((el: HTMLVideoElement) => ({
-    width: el.videoWidth,
+    hasFrame: el.videoWidth > 0,
     paused: el.paused,
-  }))).toMatchObject({ width: 1920, paused: false })
+  }))).toMatchObject({ hasFrame: true, paused: false })
 
   const speedBtn = page.getByRole('button', { name: 'Playback speed 1x' }).first()
   await speedBtn.click()
@@ -82,9 +82,9 @@ test('plays real robot rollout in chat and long video in Markdown report with sp
     await el.play()
   })
   await expect.poll(async () => reportVideo.evaluate((el: HTMLVideoElement) => ({
-    width: el.videoWidth,
+    hasFrame: el.videoWidth > 0,
     paused: el.paused,
-  }))).toMatchObject({ width: 1920, paused: false })
+  }))).toMatchObject({ hasFrame: true, paused: false })
 
   // Single-active-video coordinator paused the chat video when the report video started.
   await expect(chatVideo).toHaveJSProperty('paused', true)

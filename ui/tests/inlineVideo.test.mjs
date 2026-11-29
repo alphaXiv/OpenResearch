@@ -60,4 +60,21 @@ test("inline video warms metadata on hover and cycles playback speed", async () 
   assert.equal(videos[0].playbackRate, 1.5);
   await act(() => videos[0].parentElement.dispatchEvent(new KeyboardEvent("keydown", { key: "[", bubbles: true })));
   assert.equal(videos[0].playbackRate, 1.25);
+
+  // Native ratechange syncs the pill and saved rate.
+  videos[0].playbackRate = 2;
+  await act(() => videos[0].dispatchEvent(new Event("ratechange")));
+  assert.ok(container.querySelector('button[aria-label="Playback speed 2x"]'));
+});
+
+test("download fallback skips a failed primary source when a later source exists", async () => {
+  const { container } = await render(createElement(ChatImageScope, { projectId: "p", sessionId: "s" },
+    createElement(Md, { text: "![Clip](artifacts/clip.mp4)" })));
+  const sources = [...container.querySelectorAll("source")];
+  assert.ok(sources.length >= 2);
+  // Simulate first candidate 404, then video element error (e.g. unsupported codec).
+  await act(() => sources[0].dispatchEvent(new Event("error")));
+  await act(() => container.querySelector("video").dispatchEvent(new Event("error")));
+  const fallback = container.querySelector('[role="status"] a[download="clip.mp4"]');
+  assert.equal(fallback.href, sources[1].src);
 });

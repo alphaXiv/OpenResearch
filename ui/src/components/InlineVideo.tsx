@@ -8,6 +8,16 @@ export const PLAYBACK_RATES = [0.5, 1, 1.25, 1.5, 2, 3] as const;
 let activeVideo: HTMLVideoElement | null = null;
 let preferredRate = 1;
 
+export function activateVideo(el: HTMLVideoElement | null) {
+  if (!el) return;
+  if (activeVideo && activeVideo !== el && !activeVideo.paused) activeVideo.pause();
+  activeVideo = el;
+}
+
+export function releaseVideo(el: HTMLVideoElement | null) {
+  if (el && activeVideo === el) activeVideo = null;
+}
+
 function readPreferredRate(): number {
   try {
     const raw = window.sessionStorage?.getItem("orx:video-rate");
@@ -44,13 +54,13 @@ export function PlaybackRatePill({
   return (
     <button
       type="button"
-      aria-label={`Playback speed ${rate}x`}
-      title="Click to cycle playback speed (Shift+Click or [ / ] to step)"
+      aria-label={m.media_preview_playback_speed({ rate: String(rate) })}
+      title={m.media_preview_playback_speed_hint()}
       onClick={(event) => {
         event.stopPropagation();
         onStep(event.shiftKey ? -1 : 1);
       }}
-      className={`absolute top-2 right-2 z-10 rounded-sm bg-black/65 px-1.5 py-0.5 font-mono text-[11px] font-medium text-white backdrop-blur-xs transition-opacity hover:bg-black/85 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-white ${
+      className={`absolute top-2 right-2 z-10 rounded-sm border border-border bg-surface/90 px-1.5 py-0.5 font-mono text-xs font-medium text-text backdrop-blur-xs transition-opacity hover:bg-surface focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-accent ${
         rate === 1 ? "opacity-0 group-hover/video:opacity-100 group-focus-within/video:opacity-100" : "opacity-100"
       }`}
     >
@@ -80,14 +90,26 @@ export function usePlaybackRate(videoRef: React.RefObject<HTMLVideoElement | nul
     if (el && el.playbackRate !== rate) el.playbackRate = rate;
   }, [rate, videoRef]);
 
-  return { rate, stepRate, syncRate };
+  const handleRateChange = useCallback(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    const actual = el.playbackRate;
+    if (actual > 0 && actual !== rate) {
+      writePreferredRate(actual);
+      setRate(actual);
+    }
+  }, [rate, videoRef]);
+
+  return { rate, stepRate, syncRate, handleRateChange };
 }
 
 export function InlineVideo({ urls, name, label }: { urls: string[]; name: string; label: string }) {
   const [failed, setFailed] = useState(false);
   const [preload, setPreload] = useState<"none" | "metadata">("none");
+  const [candidateIndex, setCandidateIndex] = useState(0);
+  const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const { rate, stepRate, syncRate } = usePlaybackRate(videoRef);
+  const { rate, stepRate, syncRate, handleRateChange } = usePlaybackRate(videoRef);
 
   const warmMetadata = useCallback(() => {
     setPreload((current) => (current === "none" ? "metadata" : current));
@@ -106,15 +128,17 @@ export function InlineVideo({ urls, name, label }: { urls: string[]; name: strin
     observer.observe(el);
     return () => {
       observer.disconnect();
-      if (activeVideo === el) activeVideo = null;
+      releaseVideo(el);
       if (!el.paused) el.pause();
     };
   }, [failed]);
 
+  const fallbackUrl = loadedUrl ?? urls[Math.min(candidateIndex, urls.length - 1)] ?? urls[0];
+
   if (failed || mediaUnavailable()) return (
     <span className="my-3 block text-sm text-subtext" role="status">
       {m.media_preview_this_browser_can_t_preview_this_media_format()}{" "}
-      <a href={urls[0]} download={name}>{m.media_preview_download()} {ltr(name)}</a>
+      <a href={fallbackUrl} download={name}>{m.media_preview_download()} {ltr(name)}</a>
     </span>
   );
 
@@ -141,27 +165,33 @@ export function InlineVideo({ urls, name, label }: { urls: string[]; name: strin
         controls
         playsInline
         preload={preload}
-        onLoadedMetadata={syncRate}
-        onPlay={() => {
+        onLoadedMetadata={() => {
           const el = videoRef.current;
-          if (!el) return;
-          if (activeVideo && activeVideo !== el && !activeVideo.paused) activeVideo.pause();
-          activeVideo = el;
+          if (el?.currentSrc) setLoadedUrl(el.currentSrc);
           syncRate();
         }}
-        onPause={() => {
-          if (activeVideo === videoRef.current) activeVideo = null;
+        onRateChange={handleRateChange}
+        onPlay={() => {
+          const el = videoRef.current;
+          activateVideo(el);
+          syncRate();
         }}
-        onEnded={() => {
-          if (activeVideo === videoRef.current) activeVideo = null;
-        }}
+        onPause={() => releaseVideo(videoRef.current)}
+        onEnded={() => releaseVideo(videoRef.current)}
         onError={(event) => {
           // React bubbles source errors while the browser is still trying the next source.
           if (event.target === event.currentTarget) setFailed(true);
         }}
       >
         {urls.map((url, index) => (
-          <source key={url} src={url} onError={index === urls.length - 1 ? () => setFailed(true) : undefined} />
+          <source
+            key={url}
+            src={url}
+            onError={() => {
+              setCandidateIndex((current) => Math.max(current, index + 1));
+              if (index === urls.length - 1) setFailed(true);
+            }}
+          />
         ))}
       </video>
       <PlaybackRatePill rate={rate} onStep={stepRate} />

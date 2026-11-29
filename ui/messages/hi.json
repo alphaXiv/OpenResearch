@@ -2820,7 +2820,6 @@
   "chat_status_background_task": "बैकग्राउंड कार्य चल रहा है",
   "chat_status_background_tasks": "{count} बैकग्राउंड कार्य चल रहे हैं",
   "chat_status_done": "हो गया",
-  "sidebar_project_settings": "प्रोजेक्ट सेटिंग्स",
   "chat_inbox_done_action": "हो गया",
   "chat_inbox_mark_done": "पूरा हुआ चिह्नित करें",
   "chat_takeover_needs_update": "एजेंट बदलने के लिए टर्न रोकें। टर्न चलते समय बदलने के लिए इस मशीन पर OpenResearch अपडेट करें।",
@@ -2877,5 +2876,7 @@
   "chat_instructions_approve": "मंज़ूर करें",
   "chat_instructions_decline": "अस्वीकार करें",
   "chat_instructions_approved": "निर्देशों में बदलाव मंज़ूर किया",
-  "chat_instructions_declined": "निर्देशों में बदलाव अस्वीकार किया"
+  "chat_instructions_declined": "निर्देशों में बदलाव अस्वीकार किया",
+  "media_preview_playback_speed": "प्लेबैक गति {rate}x",
+  "media_preview_playback_speed_hint": "प्लेबैक गति बदलने के लिए क्लिक करें ([ / ] से बदलें)"
 }

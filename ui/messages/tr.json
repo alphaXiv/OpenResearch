@@ -2820,7 +2820,6 @@
   "chat_status_background_task": "Arka plan görevi çalışıyor",
   "chat_status_background_tasks": "{count} arka plan görevi çalışıyor",
   "chat_status_done": "Bitti",
-  "sidebar_project_settings": "Proje ayarları",
   "chat_inbox_done_action": "Bitti",
   "chat_inbox_mark_done": "Bitti olarak işaretle",
   "chat_takeover_needs_update": "Ajanı değiştirmek için turu durdurun. Tur sürerken değiştirebilmek için bu makinedeki OpenResearch'ü güncelleyin.",
@@ -2877,5 +2876,7 @@
   "chat_instructions_approve": "Onayla",
   "chat_instructions_decline": "Reddet",
   "chat_instructions_approved": "Talimat değişikliği onaylandı",
-  "chat_instructions_declined": "Talimat değişikliği reddedildi"
+  "chat_instructions_declined": "Talimat değişikliği reddedildi",
+  "media_preview_playback_speed": "Oynatma hızı {rate}x",
+  "media_preview_playback_speed_hint": "Hızı değiştirmek için tıklayın (adım için [ / ])"
 }
