@@ -28,6 +28,7 @@ import { IconButton, Tooltip } from "./ui";
 
 import { InStatus, RunFigure, StatusRunLink } from "./RunFigure";
 import { InlineHtmlFigure } from "./InlineHtmlFigure";
+import { InlineVideo } from "./InlineVideo";
 import { ImageCarousel, ImageCarouselContext } from "./ImageCarousel";
 import { FileChip, FileReference, FileScopeContext, type OpenFile } from "./FileReference";
 import { ImageModal } from "./ImageModal";
@@ -35,7 +36,7 @@ import { ImageMenu } from "./ImageMenu";
 import { fileNameOf } from "../download";
 import { CITED_ID } from "../agentMessages";
 import { CitedRef } from "./ChatLinks";
-import { chatImageTarget, chatImageTargets, citedFilePath, documentAssetTarget, encodeMarkdownPath, firstCitedLine, nativeMarkdownPath, rehypeNetworkImages, rehypeSafeUrls, splitLineSuffix, type ImageCandidate } from "../markdownTarget";
+import { chatImageTarget, chatImageTargets, citedFilePath, documentAssetTarget, encodeMarkdownPath, firstCitedLine, localVideoTarget, nativeMarkdownPath, rehypeNetworkImages, rehypeSafeUrls, splitLineSuffix, type ImageCandidate } from "../markdownTarget";
 
 const ImageResolverContext = createContext<((src: string) => ImageCandidate[]) | undefined>(undefined);
 
@@ -412,8 +413,13 @@ export const Md = memo(function Md({
   const imageSrc = resolveImageSrc ?? chatImageSrc;
   // Callers pass fresh callbacks; a new `img` type would remount every image.
   const img = useMemo(() => function MarkdownImg({ node: _node, src, alt, className, ...rest }: any) {
-    const sources = useMemo(() => typeof src === "string" && src ? imageSrc?.(src) ?? [{ url: src, resolveAsset: () => null }] : [], [src, imageSrc]);
+    const video = typeof src === "string" ? localVideoTarget(src) : null;
+    const sources = useMemo(() => typeof src === "string" && src ? imageSrc?.(video ?? src) ?? [{ url: src, resolveAsset: () => null }] : [], [src, video, imageSrc]);
     const resolved = sources[0]?.url;
+    if (video && imageSrc) {
+      const urls = [...new Set(sources.map((source) => source.url))];
+      return urls.length ? <InlineVideo key={JSON.stringify(urls)} urls={urls} name={fileNameOf(video)} label={alt} /> : <span>{alt || fileNameOf(video)}</span>;
+    }
     if (!resolved) return null;
     if (imageSrc && chatImageTarget(src)?.path.match(/\.html?$/i)) {
       return <InlineHtmlFigure key={resolved} candidates={sources} name={alt || src} />;

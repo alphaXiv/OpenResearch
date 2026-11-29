@@ -31,10 +31,11 @@ import { FileTypeIcon, isMarkdownFile } from "./FileTypeIcon";
 import { MediaPreview, mediaPreviewKind, type MediaPreviewKind } from "./MediaPreview";
 import { MediaToolbarSlot } from "./mediaToolbar";
 import { normalizeMarkdownForRendering } from "../markdownNormalization";
-import { isExternalMarkdownTarget, rehypeNetworkImages, resolveMarkdownTarget } from "../markdownTarget";
+import { isExternalMarkdownTarget, localVideoTarget, rehypeNetworkImages, resolveMarkdownTarget } from "../markdownTarget";
 import { useFileVersion } from "../useFileVersion";
 import { mdCodeComponents, remarkMathOptions } from "./Md";
 import { ImageMenu } from "./ImageMenu";
+import { InlineVideo } from "./InlineVideo";
 import { fileNameOf } from "../download";
 import { filterArtifactEntries, sortArtifactEntries, type ArtifactOrder } from "./artifactTreeModel";
 import { OptionPicker } from "./ModelPicker";
@@ -146,7 +147,12 @@ export function ArtifactMarkdown({
       },
       img: ({ src, alt }) => {
         if (!src || typeof src !== "string") return null;
-        const url = resolve(src);
+        const video = isExternalMarkdownTarget(src) ? null : localVideoTarget(src);
+        const url = resolve(video ?? src);
+        if (video) {
+          const name = fileNameOf(video);
+          return url ? <InlineVideo key={url} urls={[url]} name={name} label={alt ?? ""} /> : <span>{alt || name}</span>;
+        }
         if (!url) return null;
         return (
           <ImageMenu src={url} name={fileNameOf(src)}>

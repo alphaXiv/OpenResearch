@@ -1,0 +1,39 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { act, createElement } from "react";
+import { ArtifactMarkdown } from "../src/components/ArtifactsTab.tsx";
+import { ChatImageScope, Md } from "../src/components/Md.tsx";
+import { render } from "./render.mjs";
+
+test("chat renders a named, non-preloading player with scoped local candidates", async () => {
+  const { container } = await render(createElement(ChatImageScope, { projectId: "p", sessionId: "s" },
+    createElement(Md, { text: "![Robot rollout](artifacts/robot%20run.MP4?sessionId=wrong)" })));
+  const video = container.querySelector('video[aria-label="Robot rollout"]');
+  assert.ok(video);
+  assert.equal(video.getAttribute("preload"), "none");
+  assert.ok(video.hasAttribute("controls"));
+  assert.ok(!video.hasAttribute("autoplay"));
+  const urls = [...video.querySelectorAll("source")].map(source => new URL(source.src));
+  assert.equal(urls[0].searchParams.get("path"), "robot run.MP4");
+  assert.equal(urls[1].searchParams.get("sessionId"), "s");
+  assert.ok(urls.every(url => url.origin === window.location.origin));
+  await act(() => video.querySelector("source").dispatchEvent(new Event("error")));
+  assert.equal(container.querySelector("video"), video);
+});
+
+test("artifact Markdown resolves playback beside the report and offers download on failure", async () => {
+  const { container } = await render(createElement(ArtifactMarkdown, {
+    projectId: "p", folder: "reports/eval", entries: [],
+    markdown: "![Robot rollout](../rollout.mp4)\n\n![Remote](https://example.com/unsafe.mp4)",
+  }));
+  const videos = container.querySelectorAll("video");
+  assert.equal(videos.length, 1);
+  const source = videos[0].querySelector("source");
+  const url = new URL(source.src);
+  assert.equal(url.searchParams.get("path"), "reports/rollout.mp4");
+  assert.equal(container.querySelector('a[href="https://example.com/unsafe.mp4"]').textContent, "Remote");
+  await act(() => source.dispatchEvent(new Event("error")));
+  assert.equal(container.querySelector("video"), null);
+  const fallback = container.querySelector('[role="status"] a[download="rollout.mp4"]');
+  assert.equal(fallback.href, source.src);
+});
