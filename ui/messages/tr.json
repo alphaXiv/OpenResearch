@@ -2878,5 +2878,20 @@
   "chat_instructions_approved": "Talimat değişikliği onaylandı",
   "chat_instructions_declined": "Talimat değişikliği reddedildi",
   "media_preview_playback_speed": "Oynatma hızı {rate}x",
-  "media_preview_playback_speed_hint": "Hızı değiştirmek için tıklayın (adım için [ / ])"
+  "media_preview_playback_speed_hint": "Hızı değiştirmek için tıklayın (adım için [ / ])",
+  "media_preview_play": "Oynat",
+  "media_preview_pause": "Duraklat",
+  "media_preview_mute": "Sessize al",
+  "media_preview_unmute": "Sesi aç",
+  "media_preview_loop": "Döngü",
+  "media_preview_pip": "Resim içinde resim",
+  "media_preview_fullscreen": "Tam ekran",
+  "media_preview_exit_fullscreen": "Tam ekrandan çık",
+  "media_preview_prev_frame": "Önceki kare",
+  "media_preview_next_frame": "Sonraki kare",
+  "media_preview_seek": "İlerleme",
+  "media_preview_shortcuts": "Kısayollar",
+  "media_preview_skip_5s": "±5sn atla",
+  "media_preview_skip_10s": "±10sn atla",
+  "media_preview_speed": "Hız"
 }

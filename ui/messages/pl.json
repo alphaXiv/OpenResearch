@@ -2878,5 +2878,20 @@
   "chat_instructions_approved": "Zatwierdzono zmianę instrukcji",
   "chat_instructions_declined": "Odrzucono zmianę instrukcji",
   "media_preview_playback_speed": "Prędkość odtwarzania {rate}x",
-  "media_preview_playback_speed_hint": "Kliknij, aby zmienić prędkość ([ / ] aby dostosować)"
+  "media_preview_playback_speed_hint": "Kliknij, aby zmienić prędkość ([ / ] aby dostosować)",
+  "media_preview_play": "Odtwórz",
+  "media_preview_pause": "Wstrzymaj",
+  "media_preview_mute": "Wycisz",
+  "media_preview_unmute": "Wyłącz wyciszenie",
+  "media_preview_loop": "Zapętl",
+  "media_preview_pip": "Obraz w obrazie",
+  "media_preview_fullscreen": "Pełny ekran",
+  "media_preview_exit_fullscreen": "Zamknij pełny ekran",
+  "media_preview_prev_frame": "Poprzednia klatka",
+  "media_preview_next_frame": "Następna klatka",
+  "media_preview_seek": "Przewijanie",
+  "media_preview_shortcuts": "Skróty",
+  "media_preview_skip_5s": "Przewiń ±5s",
+  "media_preview_skip_10s": "Przewiń ±10s",
+  "media_preview_speed": "Prędkość"
 }

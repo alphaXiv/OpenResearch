@@ -51,8 +51,13 @@ test('plays real robot rollout in chat and long video in Markdown report with sp
   expect(mediaRequests).toEqual([])
 
   // Hover warms metadata without playing.
-  await chatVideo.hover()
+  await chatVideo.hover({ position: { x: 24, y: 24 } })
   await expect(chatVideo).toHaveAttribute('preload', 'metadata')
+
+  // Shortcuts help popover opens and closes via button.
+  await page.getByRole('button', { name: 'Shortcuts' }).first().click()
+  await expect(page.getByRole('dialog', { name: 'Shortcuts' }).first()).toBeVisible()
+  await page.getByRole('button', { name: 'Shortcuts' }).first().click()
 
   // Play real frames and test playback speed cycling.
   await chatVideo.evaluate(async (el: HTMLVideoElement) => {
@@ -66,8 +71,10 @@ test('plays real robot rollout in chat and long video in Markdown report with sp
 
   const speedBtn = page.getByRole('button', { name: 'Playback speed 1x' }).first()
   await speedBtn.click()
+  await page.getByRole('button', { name: '1.25×' }).first().click()
   await expect(chatVideo).toHaveJSProperty('playbackRate', 1.25)
   await page.getByRole('button', { name: 'Playback speed 1.25x' }).first().click()
+  await page.getByRole('button', { name: '1.5×' }).first().click()
   await expect(chatVideo).toHaveJSProperty('playbackRate', 1.5)
 
   // Open Markdown report and play + seek the long video.

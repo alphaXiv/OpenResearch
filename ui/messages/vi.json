@@ -2878,5 +2878,20 @@
   "chat_instructions_approved": "Đã phê duyệt thay đổi hướng dẫn",
   "chat_instructions_declined": "Đã từ chối thay đổi hướng dẫn",
   "media_preview_playback_speed": "Tốc độ phát {rate}x",
-  "media_preview_playback_speed_hint": "Nhấp để đổi tốc độ phát ([ / ] để chỉnh)"
+  "media_preview_playback_speed_hint": "Nhấp để đổi tốc độ phát ([ / ] để chỉnh)",
+  "media_preview_play": "Phát",
+  "media_preview_pause": "Tạm dừng",
+  "media_preview_mute": "Tắt tiếng",
+  "media_preview_unmute": "Bật tiếng",
+  "media_preview_loop": "Lặp lại",
+  "media_preview_pip": "Hình trong hình",
+  "media_preview_fullscreen": "Toàn màn hình",
+  "media_preview_exit_fullscreen": "Thoát toàn màn hình",
+  "media_preview_prev_frame": "Khung hình trước",
+  "media_preview_next_frame": "Khung hình tiếp",
+  "media_preview_seek": "Tua",
+  "media_preview_shortcuts": "Phím tắt",
+  "media_preview_skip_5s": "Tua ±5s",
+  "media_preview_skip_10s": "Tua ±10s",
+  "media_preview_speed": "Tốc độ"
 }

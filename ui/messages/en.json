@@ -2878,5 +2878,20 @@
   "chat_instructions_approved": "Approved the change to your instructions",
   "chat_instructions_declined": "Declined the change to your instructions",
   "media_preview_playback_speed": "Playback speed {rate}x",
-  "media_preview_playback_speed_hint": "Click to cycle playback speed ([ / ] to step)"
+  "media_preview_playback_speed_hint": "Click to cycle playback speed ([ / ] to step)",
+  "media_preview_play": "Play",
+  "media_preview_pause": "Pause",
+  "media_preview_mute": "Mute",
+  "media_preview_unmute": "Unmute",
+  "media_preview_loop": "Loop",
+  "media_preview_pip": "Picture in picture",
+  "media_preview_fullscreen": "Fullscreen",
+  "media_preview_exit_fullscreen": "Exit fullscreen",
+  "media_preview_prev_frame": "Previous frame",
+  "media_preview_next_frame": "Next frame",
+  "media_preview_seek": "Seek",
+  "media_preview_shortcuts": "Shortcuts",
+  "media_preview_skip_5s": "Skip ±5s",
+  "media_preview_skip_10s": "Skip ±10s",
+  "media_preview_speed": "Speed"
 }

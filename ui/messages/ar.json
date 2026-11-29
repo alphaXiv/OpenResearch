@@ -2878,5 +2878,20 @@
   "chat_instructions_approved": "تمت الموافقة على تغيير تعليماتك",
   "chat_instructions_declined": "تم رفض تغيير تعليماتك",
   "media_preview_playback_speed": "سرعة التشغيل {rate}x",
-  "media_preview_playback_speed_hint": "انقر لتبديل سرعة التشغيل (أو [ / ] للتعديل)"
+  "media_preview_playback_speed_hint": "انقر لتبديل سرعة التشغيل (أو [ / ] للتعديل)",
+  "media_preview_play": "تشغيل",
+  "media_preview_pause": "إيقاف مؤقت",
+  "media_preview_mute": "كتم الصوت",
+  "media_preview_unmute": "إلغاء كتم الصوت",
+  "media_preview_loop": "تكرار",
+  "media_preview_pip": "صورة داخل صورة",
+  "media_preview_fullscreen": "ملء الشاشة",
+  "media_preview_exit_fullscreen": "إنهاء ملء الشاشة",
+  "media_preview_prev_frame": "الإطار السابق",
+  "media_preview_next_frame": "الإطار التالي",
+  "media_preview_seek": "شريط التمرير",
+  "media_preview_shortcuts": "الاختصارات",
+  "media_preview_skip_5s": "تخطي ±5ث",
+  "media_preview_skip_10s": "تخطي ±10ث",
+  "media_preview_speed": "السرعة"
 }

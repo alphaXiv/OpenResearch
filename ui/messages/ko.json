@@ -2878,5 +2878,20 @@
   "chat_instructions_approved": "지침 변경을 승인함",
   "chat_instructions_declined": "지침 변경을 거절함",
   "media_preview_playback_speed": "재생 속도 {rate}x",
-  "media_preview_playback_speed_hint": "클릭하여 재생 속도 전환([ / ]로 조절)"
+  "media_preview_playback_speed_hint": "클릭하여 재생 속도 전환([ / ]로 조절)",
+  "media_preview_play": "재생",
+  "media_preview_pause": "일시정지",
+  "media_preview_mute": "음소거",
+  "media_preview_unmute": "음소거 해제",
+  "media_preview_loop": "반복 재생",
+  "media_preview_pip": "화면 속 화면",
+  "media_preview_fullscreen": "전체 화면",
+  "media_preview_exit_fullscreen": "전체 화면 종료",
+  "media_preview_prev_frame": "이전 프레임",
+  "media_preview_next_frame": "다음 프레임",
+  "media_preview_seek": "탐색",
+  "media_preview_shortcuts": "단축키",
+  "media_preview_skip_5s": "±5초 이동",
+  "media_preview_skip_10s": "±10초 이동",
+  "media_preview_speed": "재생 속도"
 }

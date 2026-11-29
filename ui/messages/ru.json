@@ -2878,5 +2878,20 @@
   "chat_instructions_approved": "Изменение инструкций одобрено",
   "chat_instructions_declined": "Изменение инструкций отклонено",
   "media_preview_playback_speed": "Скорость воспроизведения {rate}x",
-  "media_preview_playback_speed_hint": "Нажмите, чтобы переключить скорость ([ / ] для шага)"
+  "media_preview_playback_speed_hint": "Нажмите, чтобы переключить скорость ([ / ] для шага)",
+  "media_preview_play": "Воспроизвести",
+  "media_preview_pause": "Пауза",
+  "media_preview_mute": "Без звука",
+  "media_preview_unmute": "Включить звук",
+  "media_preview_loop": "Повтор",
+  "media_preview_pip": "Картинка в картинке",
+  "media_preview_fullscreen": "На весь экран",
+  "media_preview_exit_fullscreen": "Выйти из полноэкранного режима",
+  "media_preview_prev_frame": "Предыдущий кадр",
+  "media_preview_next_frame": "Следующий кадр",
+  "media_preview_seek": "Перемотка",
+  "media_preview_shortcuts": "Горячие клавиши",
+  "media_preview_skip_5s": "Перемотка ±5с",
+  "media_preview_skip_10s": "Перемотка ±10с",
+  "media_preview_speed": "Скорость"
 }

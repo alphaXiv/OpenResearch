@@ -2878,5 +2878,20 @@
   "chat_instructions_approved": "تغییر دستورالعمل‌ها تأیید شد",
   "chat_instructions_declined": "تغییر دستورالعمل‌ها رد شد",
   "media_preview_playback_speed": "سرعت پخش {rate}x",
-  "media_preview_playback_speed_hint": "برای تغییر سرعت پخش کلیک کنید ([ / ] برای تنظیم)"
+  "media_preview_playback_speed_hint": "برای تغییر سرعت پخش کلیک کنید ([ / ] برای تنظیم)",
+  "media_preview_play": "پخش",
+  "media_preview_pause": "توقف",
+  "media_preview_mute": "بی‌صدا",
+  "media_preview_unmute": "صدادار",
+  "media_preview_loop": "تکرار",
+  "media_preview_pip": "تصویر در تصویر",
+  "media_preview_fullscreen": "تمام‌صفحه",
+  "media_preview_exit_fullscreen": "خروج از تمام‌صفحه",
+  "media_preview_prev_frame": "فریم قبلی",
+  "media_preview_next_frame": "فریم بعدی",
+  "media_preview_seek": "نوار زمان",
+  "media_preview_shortcuts": "میانبرها",
+  "media_preview_skip_5s": "پرش ±۵ث",
+  "media_preview_skip_10s": "پرش ±۱۰ث",
+  "media_preview_speed": "سرعت"
 }

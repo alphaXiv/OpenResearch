@@ -11,7 +11,8 @@ test("chat renders a named, non-preloading player with scoped local candidates",
   const video = container.querySelector('video[aria-label="Robot rollout"]');
   assert.ok(video);
   assert.equal(video.getAttribute("preload"), "none");
-  assert.ok(video.hasAttribute("controls"));
+  assert.ok(container.querySelector('[role="group"][aria-label="Robot rollout"]'));
+  assert.ok(container.querySelector('button[aria-label="Play"]'));
   assert.ok(!video.hasAttribute("autoplay"));
   const urls = [...video.querySelectorAll("source")].map(source => new URL(source.src));
   assert.equal(urls[0].searchParams.get("path"), "robot run.MP4");
@@ -51,15 +52,31 @@ test("inline video warms metadata on hover and cycles playback speed", async () 
   assert.equal(videos[0].getAttribute("preload"), "metadata");
   assert.equal(videos[1].getAttribute("preload"), "none");
 
-  // Clicking the speed pill updates playbackRate and persists for subsequent clicks.
+  // Opening the speed menu and selecting 1.25x / 1.5x updates playbackRate.
   const speedBtn = container.querySelector('button[aria-label="Playback speed 1x"]');
   assert.ok(speedBtn);
   await act(() => speedBtn.click());
+  const option125 = [...container.querySelectorAll("button")].find((b) => b.textContent === "1.25×");
+  assert.ok(option125);
+  await act(() => option125.click());
   assert.equal(videos[0].playbackRate, 1.25);
-  await act(() => speedBtn.click());
+
+  await act(() => videos[0].parentElement.dispatchEvent(new KeyboardEvent("keydown", { key: "]", bubbles: true })));
   assert.equal(videos[0].playbackRate, 1.5);
   await act(() => videos[0].parentElement.dispatchEvent(new KeyboardEvent("keydown", { key: "[", bubbles: true })));
   assert.equal(videos[0].playbackRate, 1.25);
+
+  // Loop toggle sets the video loop attribute.
+  const loopBtn = container.querySelector('button[aria-label="Loop"]');
+  assert.ok(loopBtn);
+  await act(() => loopBtn.click());
+  assert.equal(videos[0].loop, true);
+
+  // Shortcuts popover opens on click and shows keybindings.
+  const shortcutsBtn = container.querySelector('button[aria-label="Shortcuts"]');
+  assert.ok(shortcutsBtn);
+  await act(() => shortcutsBtn.click());
+  assert.ok(container.querySelector('[role="dialog"][aria-label="Shortcuts"]'));
 
   // Native ratechange syncs the pill and saved rate.
   videos[0].playbackRate = 2;

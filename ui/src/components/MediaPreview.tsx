@@ -4,7 +4,7 @@ import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { FilePresentation } from "../api";
 import { ImageMenu } from "./ImageMenu";
-import { activateVideo, PlaybackRatePill, releaseVideo, usePlaybackRate } from "./InlineVideo";
+import { VideoPlayer } from "./InlineVideo";
 import { MediaCopyButton, MediaDownloadButton, MediaToolbarSlot } from "./mediaToolbar";
 import { MediaUnavailable, mediaUnavailable } from "./MediaUnavailable";
 import { Spinner } from "./ui";
@@ -58,14 +58,10 @@ export function MediaPreview({
   const [failed, setFailed] = useState(false);
   const toolbarSlot = useContext(MediaToolbarSlot);
   const image = useRef<HTMLImageElement>(null);
-  const video = useRef<HTMLVideoElement>(null);
-  const { rate, stepRate, syncRate, handleRateChange } = usePlaybackRate(video);
 
   useEffect(() => {
     setFailed(false);
   }, [kind, url]);
-
-  useEffect(() => () => releaseVideo(video.current), [kind, url]);
 
   if ((kind === "video" || kind === "audio") && mediaUnavailable()) return <div>
     <MediaUnavailable /><DownloadFallback url={url} name={name} explain={false} />
@@ -96,38 +92,15 @@ export function MediaPreview({
   } else if (kind === "video") {
     preview = (
       <div className="flex min-h-0 flex-1 items-center justify-center p-6">
-        <div
-          className="group/video relative flex max-h-full max-w-full items-center justify-center"
-          onKeyDown={(event) => {
-            if (event.key === "[") {
-              event.preventDefault();
-              stepRate(-1);
-            } else if (event.key === "]") {
-              event.preventDefault();
-              stepRate(1);
-            }
-          }}
-        >
-          <video
-            ref={video}
-            className="max-h-full max-w-full rounded-sm border border-border"
-            controls
-            playsInline
-            preload="metadata"
-            src={url}
-            aria-label={name}
-            onLoadedMetadata={syncRate}
-            onRateChange={handleRateChange}
-            onPlay={() => {
-              activateVideo(video.current);
-              syncRate();
-            }}
-            onPause={() => releaseVideo(video.current)}
-            onEnded={() => releaseVideo(video.current)}
-            onError={() => setFailed(true)}
-          />
-          <PlaybackRatePill rate={rate} onStep={stepRate} />
-        </div>
+        <VideoPlayer
+          urls={[url]}
+          name={name}
+          label={name}
+          initialPreload="metadata"
+          className="group/video relative flex max-h-full max-w-full items-center justify-center overflow-hidden rounded-sm border border-border bg-surface focus-visible:outline-2 focus-visible:outline-accent"
+          videoClassName="max-h-full max-w-full object-contain"
+          onAllFailed={() => setFailed(true)}
+        />
       </div>
     );
   } else {

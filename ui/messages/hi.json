@@ -2878,5 +2878,20 @@
   "chat_instructions_approved": "निर्देशों में बदलाव मंज़ूर किया",
   "chat_instructions_declined": "निर्देशों में बदलाव अस्वीकार किया",
   "media_preview_playback_speed": "प्लेबैक गति {rate}x",
-  "media_preview_playback_speed_hint": "प्लेबैक गति बदलने के लिए क्लिक करें ([ / ] से बदलें)"
+  "media_preview_playback_speed_hint": "प्लेबैक गति बदलने के लिए क्लिक करें ([ / ] से बदलें)",
+  "media_preview_play": "चलाएं",
+  "media_preview_pause": "रोकें",
+  "media_preview_mute": "म्यूट करें",
+  "media_preview_unmute": "अनम्यूट करें",
+  "media_preview_loop": "लूप",
+  "media_preview_pip": "पिक्चर-इन-पिक्चर",
+  "media_preview_fullscreen": "फ़ुलस्क्रीन",
+  "media_preview_exit_fullscreen": "फ़ुलस्क्रीन से बाहर निकलें",
+  "media_preview_prev_frame": "पिछला फ़्रेम",
+  "media_preview_next_frame": "अगला फ़्रेम",
+  "media_preview_seek": "सीक",
+  "media_preview_shortcuts": "शॉर्टकट",
+  "media_preview_skip_5s": "±5से आगे/पीछे",
+  "media_preview_skip_10s": "±10से आगे/पीछे",
+  "media_preview_speed": "गति"
 }
