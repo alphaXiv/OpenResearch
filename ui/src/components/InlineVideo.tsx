@@ -170,21 +170,30 @@ export function VideoPlayer({
   const [jlStep, setJlStep] = useState<number>(() => readStep("orx:video-jl-step", JL_SKIP_STEPS, 10));
   const [hoverRatio, setHoverRatio] = useState<number | null>(null);
   const [scrubbing, setScrubbing] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const containerRef = useRef<HTMLSpanElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const scrubRef = useRef<HTMLSpanElement | null>(null);
+  const mountedUrlsRef = useRef<string | null>(null);
   const { rate, setExactRate, stepRate, syncRate, handleRateChange } = usePlaybackRate(videoRef);
 
   const warmMetadata = useCallback(() => {
     setPreload((current) => (current === "none" ? "metadata" : current));
   }, []);
 
+  const urlsKey = urls.join("\0");
   useEffect(() => {
     setFailed(false);
     setCandidateIndex(0);
     setLoadedUrl(null);
-  }, [urls]);
+    setActionError(null);
+    if (mountedUrlsRef.current !== null && mountedUrlsRef.current !== urlsKey) {
+      const el = videoRef.current;
+      if (el && el.networkState !== 0) el.load();
+    }
+    mountedUrlsRef.current = urlsKey;
+  }, [urlsKey]);
 
   // Pause offscreen playing videos to free hardware decode slots on long reports.
   useEffect(() => {
@@ -227,13 +236,19 @@ export function VideoPlayer({
 
   const fallbackUrl = loadedUrl ?? urls[Math.min(candidateIndex, urls.length - 1)] ?? urls[0];
 
+  const reportActionError = useCallback((error: unknown) => {
+    const message = error instanceof Error && error.message ? error.message : String(error);
+    setActionError(message);
+  }, []);
+
   const togglePlay = useCallback(() => {
     const el = videoRef.current;
     if (!el) return;
     warmMetadata();
-    if (el.paused) void el.play().catch(() => {});
+    setActionError(null);
+    if (el.paused) void el.play().catch(reportActionError);
     else el.pause();
-  }, [warmMetadata]);
+  }, [warmMetadata, reportActionError]);
 
   const seekBy = useCallback((deltaSeconds: number) => {
     const el = videoRef.current;
@@ -268,19 +283,21 @@ export function VideoPlayer({
   const togglePip = useCallback(() => {
     const el = videoRef.current;
     if (!el || typeof document === "undefined") return;
+    setActionError(null);
     if (document.pictureInPictureElement === el) {
-      void document.exitPictureInPicture?.().catch(() => {});
+      void document.exitPictureInPicture?.().catch(reportActionError);
     } else if (document.pictureInPictureEnabled && typeof el.requestPictureInPicture === "function") {
-      void el.requestPictureInPicture().catch(() => {});
+      void el.requestPictureInPicture().catch(reportActionError);
     }
-  }, []);
+  }, [reportActionError]);
 
   const toggleFullscreen = useCallback(async () => {
     const container = containerRef.current;
     const el = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
     if (!container || typeof document === "undefined") return;
+    setActionError(null);
     if (document.fullscreenElement) {
-      await document.exitFullscreen?.().catch(() => {});
+      await document.exitFullscreen?.().catch(reportActionError);
       setFullscreen(false);
       return;
     }
@@ -311,7 +328,7 @@ export function VideoPlayer({
       return;
     }
     setFullscreen(true);
-  }, [fullscreen]);
+  }, [fullscreen, reportActionError]);
 
   const ratioFromPointer = useCallback((clientX: number) => {
     const bar = scrubRef.current;
@@ -356,12 +373,17 @@ export function VideoPlayer({
         fullscreen
           ? "group/video fixed inset-0 z-50 flex h-screen w-screen items-center justify-center bg-surface focus-visible:outline-2 focus-visible:outline-accent"
           : (className ??
-            "group/video relative my-3 block overflow-hidden rounded-sm border border-border bg-surface focus-visible:outline-2 focus-visible:outline-accent")
+            "group/video relative my-3 block rounded-sm border border-border bg-surface focus-visible:outline-2 focus-visible:outline-accent")
       }
       onMouseEnter={warmMetadata}
       onPointerEnter={warmMetadata}
       onFocus={warmMetadata}
       onKeyDown={(event) => {
+        const target = event.target as HTMLElement | null;
+        const isInteractive = Boolean(target?.closest("button, a, input, select, textarea"));
+        const isInput = target?.tagName === "INPUT" || target?.tagName === "SELECT" || target?.tagName === "TEXTAREA";
+        if (event.key === " " && isInteractive) return;
+        if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && isInput) return;
         if (event.key === " " || event.key === "k" || event.key === "K") {
           event.preventDefault();
           togglePlay();
@@ -422,7 +444,7 @@ export function VideoPlayer({
         className={
           fullscreen
             ? "block h-full w-full bg-surface object-contain"
-            : (videoClassName ?? "block aspect-video max-h-120 w-full bg-surface object-contain")
+            : (videoClassName ?? "block aspect-video max-h-120 w-full rounded-sm bg-surface object-contain")
         }
         aria-label={label || name}
         playsInline
@@ -484,6 +506,15 @@ export function VideoPlayer({
           />
         ))}
       </video>
+
+      {actionError && (
+        <span
+          role="alert"
+          className="absolute top-2 left-2 z-20 rounded-sm border border-border bg-surface/95 px-2 py-1 text-xs text-text shadow-sm"
+        >
+          {actionError}
+        </span>
+      )}
 
       {!playing && (
         <button

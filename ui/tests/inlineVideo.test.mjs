@@ -82,6 +82,15 @@ test("inline video warms metadata on hover and cycles playback speed", async () 
   await act(() => arrowStepBtn.click());
   assert.ok(container.querySelector('button[aria-label="← / → Skip ±10s"]'));
 
+  // Space on a focused button does not hijack activation to toggle playback.
+  let playCalls = 0;
+  videos[0].play = () => {
+    playCalls += 1;
+    return Promise.resolve();
+  };
+  await act(() => loopBtn.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true })));
+  assert.equal(playCalls, 0);
+
   // Native ratechange syncs the pill and saved rate.
   videos[0].playbackRate = 2;
   await act(() => videos[0].dispatchEvent(new Event("ratechange")));

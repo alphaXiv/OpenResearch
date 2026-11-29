@@ -93,11 +93,12 @@ export function MediaPreview({
     preview = (
       <div className="flex min-h-0 flex-1 items-center justify-center p-6">
         <VideoPlayer
+          key={url}
           urls={[url]}
           name={name}
           label={name}
           initialPreload="metadata"
-          className="group/video relative flex max-h-full max-w-full items-center justify-center overflow-hidden rounded-sm border border-border bg-surface focus-visible:outline-2 focus-visible:outline-accent"
+          className="group/video relative flex max-h-full max-w-full items-center justify-center rounded-sm border border-border bg-surface focus-visible:outline-2 focus-visible:outline-accent"
           videoClassName="max-h-full max-w-full object-contain"
           onAllFailed={() => setFailed(true)}
         />
