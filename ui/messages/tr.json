@@ -2893,5 +2893,6 @@
   "media_preview_shortcuts": "Kısayollar",
   "media_preview_skip_5s": "±5sn atla",
   "media_preview_skip_10s": "±10sn atla",
-  "media_preview_speed": "Hız"
+  "media_preview_speed": "Hız",
+  "media_preview_skip_step": "±{sec}sn atla"
 }

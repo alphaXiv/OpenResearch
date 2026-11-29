@@ -2893,5 +2893,6 @@
   "media_preview_shortcuts": "ショートカット",
   "media_preview_skip_5s": "±5秒スキップ",
   "media_preview_skip_10s": "±10秒スキップ",
-  "media_preview_speed": "再生速度"
+  "media_preview_speed": "再生速度",
+  "media_preview_skip_step": "±{sec}秒スキップ"
 }

@@ -2893,5 +2893,6 @@
   "media_preview_shortcuts": "میانبرها",
   "media_preview_skip_5s": "پرش ±۵ث",
   "media_preview_skip_10s": "پرش ±۱۰ث",
-  "media_preview_speed": "سرعت"
+  "media_preview_speed": "سرعت",
+  "media_preview_skip_step": "پرش ±{sec}ث"
 }

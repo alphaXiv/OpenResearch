@@ -2893,5 +2893,6 @@
   "media_preview_shortcuts": "Skróty",
   "media_preview_skip_5s": "Przewiń ±5s",
   "media_preview_skip_10s": "Przewiń ±10s",
-  "media_preview_speed": "Prędkość"
+  "media_preview_speed": "Prędkość",
+  "media_preview_skip_step": "Przewiń ±{sec}s"
 }

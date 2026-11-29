@@ -2893,5 +2893,6 @@
   "media_preview_shortcuts": "Atajos",
   "media_preview_skip_5s": "Saltar ±5s",
   "media_preview_skip_10s": "Saltar ±10s",
-  "media_preview_speed": "Velocidad"
+  "media_preview_speed": "Velocidad",
+  "media_preview_skip_step": "Saltar ±{sec}s"
 }

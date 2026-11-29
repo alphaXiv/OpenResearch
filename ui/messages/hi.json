@@ -2893,5 +2893,6 @@
   "media_preview_shortcuts": "शॉर्टकट",
   "media_preview_skip_5s": "±5से आगे/पीछे",
   "media_preview_skip_10s": "±10से आगे/पीछे",
-  "media_preview_speed": "गति"
+  "media_preview_speed": "गति",
+  "media_preview_skip_step": "±{sec}से आगे/पीछे"
 }

@@ -72,11 +72,15 @@ test("inline video warms metadata on hover and cycles playback speed", async () 
   await act(() => loopBtn.click());
   assert.equal(videos[0].loop, true);
 
-  // Shortcuts popover opens on click and shows keybindings.
+  // Shortcuts popover opens on click and allows customizing skip step.
   const shortcutsBtn = container.querySelector('button[aria-label="Shortcuts"]');
   assert.ok(shortcutsBtn);
   await act(() => shortcutsBtn.click());
   assert.ok(container.querySelector('[role="dialog"][aria-label="Shortcuts"]'));
+  const arrowStepBtn = container.querySelector('button[aria-label="← / → Skip ±5s"]');
+  assert.ok(arrowStepBtn);
+  await act(() => arrowStepBtn.click());
+  assert.ok(container.querySelector('button[aria-label="← / → Skip ±10s"]'));
 
   // Native ratechange syncs the pill and saved rate.
   videos[0].playbackRate = 2;

@@ -2893,5 +2893,6 @@
   "media_preview_shortcuts": "快捷键",
   "media_preview_skip_5s": "快退/快进 5 秒",
   "media_preview_skip_10s": "快退/快进 10 秒",
-  "media_preview_speed": "倍速"
+  "media_preview_speed": "倍速",
+  "media_preview_skip_step": "快退/快进 {sec} 秒"
 }

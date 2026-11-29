@@ -2893,5 +2893,6 @@
   "media_preview_shortcuts": "Phím tắt",
   "media_preview_skip_5s": "Tua ±5s",
   "media_preview_skip_10s": "Tua ±10s",
-  "media_preview_speed": "Tốc độ"
+  "media_preview_speed": "Tốc độ",
+  "media_preview_skip_step": "Tua ±{sec}s"
 }

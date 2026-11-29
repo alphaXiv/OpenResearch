@@ -2893,5 +2893,6 @@
   "media_preview_shortcuts": "Горячие клавиши",
   "media_preview_skip_5s": "Перемотка ±5с",
   "media_preview_skip_10s": "Перемотка ±10с",
-  "media_preview_speed": "Скорость"
+  "media_preview_speed": "Скорость",
+  "media_preview_skip_step": "Перемотка ±{sec}с"
 }

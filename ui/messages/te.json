@@ -2893,5 +2893,6 @@
   "media_preview_shortcuts": "షార్ట్‌కట్‌లు",
   "media_preview_skip_5s": "±5సె దాటవేయి",
   "media_preview_skip_10s": "±10సె దాటవేయి",
-  "media_preview_speed": "వేగం"
+  "media_preview_speed": "వేగం",
+  "media_preview_skip_step": "±{sec}సె దాటవేయి"
 }

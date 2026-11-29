@@ -18,7 +18,33 @@ import { m } from "../paraglide/messages.js";
 import { mediaUnavailable } from "./MediaUnavailable";
 
 export const PLAYBACK_RATES = [0.25, 0.5, 1, 1.25, 1.5, 2, 3] as const;
+export const ARROW_SKIP_STEPS = [1, 2, 5, 10, 15, 30] as const;
+export const JL_SKIP_STEPS = [5, 10, 15, 30, 60] as const;
 const FRAME_STEP_SEC = 1 / 30;
+
+function readStep(key: string, options: readonly number[], fallback: number): number {
+  try {
+    const raw = window.sessionStorage?.getItem(key);
+    const parsed = raw ? Number(raw) : NaN;
+    if (options.includes(parsed)) return parsed;
+  } catch {
+    // Ignore storage access errors in restricted contexts.
+  }
+  return fallback;
+}
+
+function writeStep(key: string, value: number) {
+  try {
+    window.sessionStorage?.setItem(key, String(value));
+  } catch {
+    // Ignore storage access errors in restricted contexts.
+  }
+}
+
+function nextInList(options: readonly number[], current: number): number {
+  const index = options.indexOf(current);
+  return options[(index + 1) % options.length];
+}
 
 let activeVideo: HTMLVideoElement | null = null;
 let preferredRate = 1;
@@ -140,6 +166,8 @@ export function VideoPlayer({
   const [fullscreen, setFullscreen] = useState(false);
   const [speedOpen, setSpeedOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [arrowStep, setArrowStep] = useState<number>(() => readStep("orx:video-arrow-step", ARROW_SKIP_STEPS, 5));
+  const [jlStep, setJlStep] = useState<number>(() => readStep("orx:video-jl-step", JL_SKIP_STEPS, 10));
   const [hoverRatio, setHoverRatio] = useState<number | null>(null);
   const [scrubbing, setScrubbing] = useState(false);
 
@@ -178,11 +206,24 @@ export function VideoPlayer({
 
   useEffect(() => {
     const onFsChange = () => {
-      setFullscreen(Boolean(containerRef.current && document.fullscreenElement === containerRef.current));
+      const active = document.fullscreenElement;
+      setFullscreen(Boolean(active && (active === containerRef.current || active === videoRef.current)));
     };
     document.addEventListener("fullscreenchange", onFsChange);
     return () => document.removeEventListener("fullscreenchange", onFsChange);
   }, []);
+
+  useEffect(() => {
+    if (!speedOpen && !shortcutsOpen) return;
+    const onOutside = (event: PointerEvent) => {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+        setSpeedOpen(false);
+        setShortcutsOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onOutside);
+    return () => document.removeEventListener("pointerdown", onOutside);
+  }, [speedOpen, shortcutsOpen]);
 
   const fallbackUrl = loadedUrl ?? urls[Math.min(candidateIndex, urls.length - 1)] ?? urls[0];
 
@@ -234,15 +275,43 @@ export function VideoPlayer({
     }
   }, []);
 
-  const toggleFullscreen = useCallback(() => {
+  const toggleFullscreen = useCallback(async () => {
     const container = containerRef.current;
+    const el = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
     if (!container || typeof document === "undefined") return;
-    if (document.fullscreenElement === container) {
-      void document.exitFullscreen?.().catch(() => {});
-    } else if (typeof container.requestFullscreen === "function") {
-      void container.requestFullscreen().catch(() => {});
+    if (document.fullscreenElement) {
+      await document.exitFullscreen?.().catch(() => {});
+      setFullscreen(false);
+      return;
     }
-  }, []);
+    if (fullscreen) {
+      setFullscreen(false);
+      return;
+    }
+    if (typeof container.requestFullscreen === "function") {
+      try {
+        await container.requestFullscreen();
+        setFullscreen(true);
+        return;
+      } catch {
+        // Fall through to video element or viewport fullscreen.
+      }
+    }
+    if (el && typeof el.requestFullscreen === "function") {
+      try {
+        await el.requestFullscreen();
+        setFullscreen(true);
+        return;
+      } catch {
+        // Fall through to webkit/viewport fullscreen.
+      }
+    }
+    if (el && typeof el.webkitEnterFullscreen === "function") {
+      el.webkitEnterFullscreen();
+      return;
+    }
+    setFullscreen(true);
+  }, [fullscreen]);
 
   const ratioFromPointer = useCallback((clientX: number) => {
     const bar = scrubRef.current;
@@ -284,8 +353,10 @@ export function VideoPlayer({
       ref={containerRef}
       tabIndex={0}
       className={
-        className ??
-        "group/video relative my-3 block overflow-hidden rounded-sm border border-border bg-surface focus-visible:outline-2 focus-visible:outline-accent"
+        fullscreen
+          ? "group/video fixed inset-0 z-50 flex h-screen w-screen items-center justify-center bg-surface focus-visible:outline-2 focus-visible:outline-accent"
+          : (className ??
+            "group/video relative my-3 block overflow-hidden rounded-sm border border-border bg-surface focus-visible:outline-2 focus-visible:outline-accent")
       }
       onMouseEnter={warmMetadata}
       onPointerEnter={warmMetadata}
@@ -296,16 +367,16 @@ export function VideoPlayer({
           togglePlay();
         } else if (event.key === "ArrowLeft") {
           event.preventDefault();
-          seekBy(-5);
+          seekBy(-arrowStep);
         } else if (event.key === "ArrowRight") {
           event.preventDefault();
-          seekBy(5);
+          seekBy(arrowStep);
         } else if (event.key === "j" || event.key === "J") {
           event.preventDefault();
-          seekBy(-10);
+          seekBy(-jlStep);
         } else if (event.key === "l" || event.key === "L") {
           event.preventDefault();
-          seekBy(10);
+          seekBy(jlStep);
         } else if (event.key === ",") {
           event.preventDefault();
           stepFrame(-1);
@@ -329,30 +400,36 @@ export function VideoPlayer({
           togglePip();
         } else if (event.key === "f" || event.key === "F") {
           event.preventDefault();
-          toggleFullscreen();
+          void toggleFullscreen();
         } else if (event.key === "?") {
           event.preventDefault();
           setShortcutsOpen((open) => !open);
           setSpeedOpen(false);
-        } else if (event.key === "Escape" && (shortcutsOpen || speedOpen)) {
-          event.preventDefault();
-          setShortcutsOpen(false);
-          setSpeedOpen(false);
+        } else if (event.key === "Escape") {
+          if (shortcutsOpen || speedOpen) {
+            event.preventDefault();
+            setShortcutsOpen(false);
+            setSpeedOpen(false);
+          } else if (fullscreen && !document.fullscreenElement) {
+            event.preventDefault();
+            setFullscreen(false);
+          }
         }
       }}
     >
       <video
         ref={videoRef}
         className={
-          videoClassName ??
-          `block w-full bg-surface object-contain ${fullscreen ? "h-full max-h-none" : "aspect-video max-h-120"}`
+          fullscreen
+            ? "block h-full w-full bg-surface object-contain"
+            : (videoClassName ?? "block aspect-video max-h-120 w-full bg-surface object-contain")
         }
         aria-label={label || name}
         playsInline
         preload={preload}
         loop={loop}
         onClick={togglePlay}
-        onDoubleClick={toggleFullscreen}
+        onDoubleClick={() => void toggleFullscreen()}
         onLoadedMetadata={() => {
           const el = videoRef.current;
           if (!el) return;
@@ -543,15 +620,39 @@ export function VideoPlayer({
               <span
                 role="dialog"
                 aria-label={m.media_preview_shortcuts()}
-                className="absolute right-0 bottom-8 z-20 w-56 rounded-sm border border-border bg-surface p-2.5 text-xs text-text shadow-md"
+                className="absolute right-0 bottom-8 z-20 w-64 rounded-sm border border-border bg-surface p-2.5 text-xs text-text shadow-md"
               >
                 <span className="mb-1.5 block font-medium text-text">{m.media_preview_shortcuts()}</span>
-                <span className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 text-subtext">
+                <span className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1.5 text-subtext">
                   <span>{m.media_preview_play()} / {m.media_preview_pause()}</span>
                   <kbd className="rounded-sm border border-border bg-background px-1 font-mono text-text">Space / K</kbd>
-                  <span>{m.media_preview_skip_5s()}</span>
+                  <button
+                    type="button"
+                    aria-label={`← / → ${m.media_preview_skip_step({ sec: String(arrowStep) })}`}
+                    onClick={() => {
+                      const next = nextInList(ARROW_SKIP_STEPS, arrowStep);
+                      setArrowStep(next);
+                      writeStep("orx:video-arrow-step", next);
+                    }}
+                    className="flex items-center gap-1 text-left text-subtext hover:text-text"
+                  >
+                    <span>{m.media_preview_skip_step({ sec: String(arrowStep) })}</span>
+                    <span className="rounded-sm border border-border bg-background px-1 font-mono text-accent">{arrowStep}s</span>
+                  </button>
                   <kbd className="rounded-sm border border-border bg-background px-1 font-mono text-text">← / →</kbd>
-                  <span>{m.media_preview_skip_10s()}</span>
+                  <button
+                    type="button"
+                    aria-label={`J / L ${m.media_preview_skip_step({ sec: String(jlStep) })}`}
+                    onClick={() => {
+                      const next = nextInList(JL_SKIP_STEPS, jlStep);
+                      setJlStep(next);
+                      writeStep("orx:video-jl-step", next);
+                    }}
+                    className="flex items-center gap-1 text-left text-subtext hover:text-text"
+                  >
+                    <span>{m.media_preview_skip_step({ sec: String(jlStep) })}</span>
+                    <span className="rounded-sm border border-border bg-background px-1 font-mono text-accent">{jlStep}s</span>
+                  </button>
                   <kbd className="rounded-sm border border-border bg-background px-1 font-mono text-text">J / L</kbd>
                   <span>{m.media_preview_prev_frame()} / {m.media_preview_next_frame()}</span>
                   <kbd className="rounded-sm border border-border bg-background px-1 font-mono text-text">, / .</kbd>
@@ -566,43 +667,45 @@ export function VideoPlayer({
                 </span>
               </span>
             )}
-            {speedOpen && (
-              <span className="absolute right-0 bottom-8 z-20 flex flex-col rounded-sm border border-border bg-surface py-1 shadow-md">
-                {PLAYBACK_RATES.map((option) => (
-                  <button
-                    key={option}
-                    type="button"
-                    onClick={() => {
-                      setExactRate(option);
-                      setSpeedOpen(false);
-                    }}
-                    className={`px-2.5 py-1 text-left font-mono text-xs hover:bg-background/80 ${
-                      option === rate ? "font-semibold text-accent" : "text-text"
-                    }`}
-                  >
-                    {option}×
-                  </button>
-                ))}
-              </span>
-            )}
-            <button
-              type="button"
-              aria-label={m.media_preview_playback_speed({ rate: String(rate) })}
-              title={m.media_preview_playback_speed_hint()}
-              onClick={(event) => {
-                if (event.shiftKey) {
-                  stepRate(-1);
-                } else {
-                  setShortcutsOpen(false);
-                  setSpeedOpen((open) => !open);
-                }
-              }}
-              className={`rounded-sm border border-border px-1.5 py-0.5 font-mono text-xs font-medium hover:bg-background/80 ${
-                rate === 1 ? "text-subtext" : "text-accent"
-              }`}
-            >
-              {rate}×
-            </button>
+            <span className="relative">
+              {speedOpen && (
+                <span className="absolute bottom-8 left-1/2 z-20 flex -translate-x-1/2 flex-col rounded-sm border border-border bg-surface py-1 shadow-md">
+                  {PLAYBACK_RATES.map((option) => (
+                    <button
+                      key={option}
+                      type="button"
+                      onClick={() => {
+                        setExactRate(option);
+                        setSpeedOpen(false);
+                      }}
+                      className={`px-2.5 py-1 text-left font-mono text-xs hover:bg-background/80 ${
+                        option === rate ? "font-semibold text-accent" : "text-text"
+                      }`}
+                    >
+                      {option}×
+                    </button>
+                  ))}
+                </span>
+              )}
+              <button
+                type="button"
+                aria-label={m.media_preview_playback_speed({ rate: String(rate) })}
+                title={m.media_preview_playback_speed_hint()}
+                onClick={(event) => {
+                  if (event.shiftKey) {
+                    stepRate(-1);
+                  } else {
+                    setShortcutsOpen(false);
+                    setSpeedOpen((open) => !open);
+                  }
+                }}
+                className={`rounded-sm border border-border px-1.5 py-0.5 font-mono text-xs font-medium hover:bg-background/80 ${
+                  rate === 1 ? "text-subtext" : "text-accent"
+                }`}
+              >
+                {rate}×
+              </button>
+            </span>
             <button
               type="button"
               aria-label={m.media_preview_loop()}

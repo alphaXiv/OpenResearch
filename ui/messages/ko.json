@@ -2893,5 +2893,6 @@
   "media_preview_shortcuts": "단축키",
   "media_preview_skip_5s": "±5초 이동",
   "media_preview_skip_10s": "±10초 이동",
-  "media_preview_speed": "재생 속도"
+  "media_preview_speed": "재생 속도",
+  "media_preview_skip_step": "±{sec}초 이동"
 }
