@@ -37,3 +37,27 @@ test("artifact Markdown resolves playback beside the report and offers download 
   const fallback = container.querySelector('[role="status"] a[download="rollout.mp4"]');
   assert.equal(fallback.href, source.src);
 });
+
+test("inline video warms metadata on hover and cycles playback speed", async () => {
+  window.sessionStorage?.clear();
+  const { container } = await render(createElement(ChatImageScope, { projectId: "p", sessionId: "s" },
+    createElement(Md, { text: "![First](a.mp4)\n\nNext clip:\n\n![Second](b.mp4)" })));
+  const videos = [...container.querySelectorAll("video")];
+  assert.equal(videos.length, 2);
+  assert.equal(videos[0].getAttribute("preload"), "none");
+
+  // Hovering warms metadata without touching the sibling video.
+  await act(() => videos[0].parentElement.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+  assert.equal(videos[0].getAttribute("preload"), "metadata");
+  assert.equal(videos[1].getAttribute("preload"), "none");
+
+  // Clicking the speed pill updates playbackRate and persists for subsequent clicks.
+  const speedBtn = container.querySelector('button[aria-label="Playback speed 1x"]');
+  assert.ok(speedBtn);
+  await act(() => speedBtn.click());
+  assert.equal(videos[0].playbackRate, 1.25);
+  await act(() => speedBtn.click());
+  assert.equal(videos[0].playbackRate, 1.5);
+  await act(() => videos[0].parentElement.dispatchEvent(new KeyboardEvent("keydown", { key: "[", bubbles: true })));
+  assert.equal(videos[0].playbackRate, 1.25);
+});

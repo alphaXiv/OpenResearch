@@ -1,5 +1,6 @@
 // Run with: node e2e/bench-inline-video.mjs /path/to/clip.mp4
-// This isolates Chrome's native media loading from transcript rendering and backend latency.
+// Measures idle network cost, click-to-first-frame latency, and 50%-duration seek latency
+// across preload="metadata", preload="none", and hover-warmed preload.
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -32,31 +33,46 @@ const server = createServer((req, res) => {
     stream.on("error", error => res.destroy(error)).pipe(res);
     return;
   }
-  const preload = url.searchParams.get("preload") === "metadata" ? "metadata" : "none";
+  const mode = url.searchParams.get("mode") ?? "none";
+  const preload = mode === "metadata" ? "metadata" : "none";
   res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(`
     <!doctype html><meta charset="utf-8"><title>Inline video preload benchmark</title>
-    <button>Play first clip</button>
+    <button id="play">Play first clip</button>
+    <button id="seek">Seek 50%</button>
     ${Array.from({ length: count }, (_, i) =>
       `<video muted controls playsinline width="320" height="180" preload="${preload}"><source src="/clip.mp4?i=${i}"></video>`).join("")}
     <script>
-      document.querySelector("button").onclick = () => {
-        const video = document.querySelector("video");
+      const video = document.querySelector("video");
+      if (${JSON.stringify(mode)} === "hover") {
+        video.addEventListener("pointerenter", () => { video.preload = "metadata"; }, { once: true });
+      }
+      document.getElementById("play").onclick = () => {
         const start = performance.now();
         window.firstFrame = new Promise((resolve, reject) => {
           video.requestVideoFrameCallback(() => resolve(performance.now() - start));
           video.play().catch(reject);
         });
       };
+      document.getElementById("seek").onclick = () => {
+        const start = performance.now();
+        window.seekDone = new Promise((resolve, reject) => {
+          video.addEventListener("seeked", () => resolve(performance.now() - start), { once: true });
+          video.addEventListener("error", reject, { once: true });
+          video.currentTime = (video.duration || 10) * 0.5;
+        });
+      };
     </script>`);
 });
 await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
 
+const modes = ["metadata", "none", "hover"];
 let browser;
 try {
   browser = await chromium.launch({ channel: "chrome" });
-  const results = { metadata: [], none: [] };
+  const results = Object.fromEntries(modes.map(m => [m, []]));
   for (let round = 0; round < rounds; round++) {
-    for (const preload of round % 2 ? ["none", "metadata"] : ["metadata", "none"]) {
+    for (let offset = 0; offset < modes.length; offset++) {
+      const mode = modes[(round + offset) % modes.length];
       const page = await browser.newPage();
       try {
         const session = await page.context().newCDPSession(page);
@@ -70,22 +86,44 @@ try {
         });
         await session.send("Network.enable");
         await session.send("Network.setCacheDisabled", { cacheDisabled: true });
-        await page.goto(`http://127.0.0.1:${server.address().port}/?preload=${preload}`, { waitUntil: "domcontentloaded" });
-        // Fixed observation window for pre-click requests, not a readiness wait.
+        await page.goto(`http://127.0.0.1:${server.address().port}/?mode=${mode}`, { waitUntil: "domcontentloaded" });
         await new Promise(resolve => setTimeout(resolve, 1_500));
         const idle = { requests: ids.size, bytes };
-        await page.getByRole("button", { name: "Play first clip" }).click();
+        if (mode === "hover") {
+          await page.locator("video").first().dispatchEvent("pointerenter");
+          await new Promise(resolve => setTimeout(resolve, 150));
+        }
+        await page.locator("#play").click();
         const firstFrameMs = await page.evaluate(() => Promise.race([
           window.firstFrame,
           new Promise((_, reject) => setTimeout(() => reject(new Error("No video frame in five seconds")), 5_000)),
         ]));
-        results[preload].push({ ...idle, firstFrameMs: Math.round(firstFrameMs * 10) / 10 });
+        await page.locator("#seek").click();
+        const seekMs = await page.evaluate(() => Promise.race([
+          window.seekDone,
+          new Promise((_, reject) => setTimeout(() => reject(new Error("Seek timed out")), 5_000)),
+        ]));
+        results[mode].push({
+          ...idle,
+          firstFrameMs: Math.round(firstFrameMs * 10) / 10,
+          seekMs: Math.round(seekMs * 10) / 10,
+        });
       } finally {
         await page.close();
       }
     }
   }
-  console.log(JSON.stringify({ browser: browser.version(), clipBytes: size, videos: count, rounds, idleMs: 1500, results }, null, 2));
+  const median = (arr, key) => {
+    const sorted = [...arr].map(x => x[key]).sort((a, b) => a - b);
+    return sorted[Math.floor(sorted.length / 2)];
+  };
+  const summary = Object.fromEntries(modes.map(m => [m, {
+    medianIdleRequests: median(results[m], "requests"),
+    medianIdleBytes: median(results[m], "bytes"),
+    medianFirstFrameMs: median(results[m], "firstFrameMs"),
+    medianSeekMs: median(results[m], "seekMs"),
+  }]));
+  console.log(JSON.stringify({ browser: browser.version(), clipBytes: size, videos: count, rounds, idleMs: 1500, summary, results }, null, 2));
 } finally {
   await browser?.close();
   server.close();

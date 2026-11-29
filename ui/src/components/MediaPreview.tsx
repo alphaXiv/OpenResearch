@@ -4,6 +4,7 @@ import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { FilePresentation } from "../api";
 import { ImageMenu } from "./ImageMenu";
+import { PlaybackRatePill, usePlaybackRate } from "./InlineVideo";
 import { MediaCopyButton, MediaDownloadButton, MediaToolbarSlot } from "./mediaToolbar";
 import { MediaUnavailable, mediaUnavailable } from "./MediaUnavailable";
 import { Spinner } from "./ui";
@@ -57,6 +58,8 @@ export function MediaPreview({
   const [failed, setFailed] = useState(false);
   const toolbarSlot = useContext(MediaToolbarSlot);
   const image = useRef<HTMLImageElement>(null);
+  const video = useRef<HTMLVideoElement>(null);
+  const { rate, stepRate, syncRate } = usePlaybackRate(video);
 
   useEffect(() => setFailed(false), [kind, url]);
 
@@ -89,14 +92,32 @@ export function MediaPreview({
   } else if (kind === "video") {
     preview = (
       <div className="flex min-h-0 flex-1 items-center justify-center p-6">
-        <video
-          className="max-h-full max-w-full rounded-sm border border-border"
-          controls
-          preload="metadata"
-          src={url}
-          aria-label={name}
-          onError={() => setFailed(true)}
-       />
+        <div
+          className="group/video relative flex max-h-full max-w-full items-center justify-center"
+          onKeyDown={(event) => {
+            if (event.key === "[") {
+              event.preventDefault();
+              stepRate(-1);
+            } else if (event.key === "]") {
+              event.preventDefault();
+              stepRate(1);
+            }
+          }}
+        >
+          <video
+            ref={video}
+            className="max-h-full max-w-full rounded-sm border border-border"
+            controls
+            playsInline
+            preload="metadata"
+            src={url}
+            aria-label={name}
+            onLoadedMetadata={syncRate}
+            onPlay={syncRate}
+            onError={() => setFailed(true)}
+          />
+          <PlaybackRatePill rate={rate} onStep={stepRate} />
+        </div>
       </div>
     );
   } else {
