@@ -2519,7 +2519,6 @@
   "chat_status_background_task": "Zadanie w tle trwa",
   "chat_status_background_tasks": "Zadania w tle: {count}",
   "chat_status_done": "Gotowe",
-  "sidebar_project_settings": "Ustawienia projektu",
   "chat_inbox_done_action": "Gotowe",
   "chat_inbox_mark_done": "Oznacz jako gotowe",
   "chat_inbox_stop_done_title": "Zatrzymać i oznaczyć jako gotowe?",
@@ -2579,5 +2578,18 @@
   "plugins_toggle_label": "Włącz {name}",
   "plugins_remove_title": "Usuń wtyczkę",
   "plugins_remove_confirm": "Usunąć wtyczkę „{name}” z OpenResearch?",
-  "plugins_prompts_copy": "Kopiuj przykładowe polecenie"
+  "plugins_prompts_copy": "Kopiuj przykładowe polecenie",
+  "sidebar_tab_groups": "Tab groups",
+  "sidebar_tab_group_new": "New group",
+  "sidebar_tab_group_untitled": "Group",
+  "sidebar_tab_group_ungrouped": "Ungrouped",
+  "sidebar_tab_group_add_to_new": "Add to new group",
+  "sidebar_tab_group_move_to": "Move to {name}",
+  "sidebar_tab_group_remove": "Remove from group",
+  "sidebar_tab_group_rename": "Rename group",
+  "sidebar_tab_group_ungroup": "Ungroup",
+  "sidebar_tab_group_new_chat": "New chat in group",
+  "sidebar_tab_group_empty": "Drag chats here or use the menu to add",
+  "settings_side_chat_rail_heading": "Side chat groups rail",
+  "settings_side_chat_rail_description": "Show a minimal vertical sidebar to organize side chats into collapsible groups."
 }

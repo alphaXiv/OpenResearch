@@ -108,7 +108,21 @@ import { CodeTab, type CodeView } from "./components/CodeTab";
 import { WorktreeTab, type WorktreeView } from "./components/WorktreeTab";
 import { ArtifactsTab, findArtifactEntry } from "./components/ArtifactsTab";
 import { ClosableTab } from "./components/ClosableTab";
+import { SideChatTabRail, type SideChatRailItem } from "./components/SideChatTabRail";
 import { TabStrip } from "./components/TabStrip";
+import {
+  assignTabToGroup,
+  createTabGroup,
+  loadTabGroups,
+  removeTabFromGroup,
+  renameTabGroup,
+  replaceTabKeyInGroups,
+  saveTabGroups,
+  toggleTabGroupCollapsed,
+  ungroupTabGroup,
+  useSideChatRailEnabled,
+  type ChatTabGroup,
+} from "./tabGroups";
 import type { LogSeek } from "./logWindow";
 import { DetailDrawer, type ExperimentView } from "./components/DetailDrawer";
 import { FileViewer, type FileScrollPosition } from "./components/FileViewer";
@@ -469,6 +483,19 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     return state;
   };
   const [sideTabs, setSideTabs] = useState<SideChatViewDef[]>([]);
+  const [sideChatRailEnabled] = useSideChatRailEnabled();
+  const [sideChatRailCollapsed, setSideChatRailCollapsed] = useState<boolean>(() => {
+    try { return localStorage.getItem("side-chat-rail-collapsed") === "true"; }
+    catch { return false; }
+  });
+  const [sideChatGroups, setSideChatGroups] = useState<ChatTabGroup[]>(() => loadTabGroups("side-chat-tab-groups"));
+  const updateSideChatGroups = useCallback((updater: (current: ChatTabGroup[]) => ChatTabGroup[]) => {
+    setSideChatGroups((current) => {
+      const next = updater(current);
+      saveTabGroups("side-chat-tab-groups", next);
+      return next;
+    });
+  }, []);
   const [codeTabs, setCodeTabs] = useState<CodeTabDef[]>([]);
   const [contentTabOrder, setContentTabOrderState] = useState<string[]>([]);
   const [previewTab, setPreviewTabState] = useState<RightTab | null>(null);
@@ -2444,6 +2471,67 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
               <TabBody>
                 {sideSession || sideTab.sessionId === null ? (
                   <div className="flex min-h-0 flex-1">
+                    {(() => {
+                      const railMap = new Map<string, SideChatRailItem>();
+                      sideTabs.forEach((tab) => {
+                        const key = tab.sessionId ?? "__draft__";
+                        const session = tab.sessionId ? sessionsQuery.data?.find((item) => item.id === tab.sessionId) : undefined;
+                        railMap.set(key, {
+                          key,
+                          sessionId: tab.sessionId,
+                          title: session?.title?.trim() || m.side_chat_open(),
+                          busy: session?.busy ?? false,
+                          active: sideTab.sessionId === tab.sessionId,
+                        });
+                      });
+                      (sessionsQuery.data ?? [])
+                        .filter((session) => !session.archived && session.sideParentSessionId === activeSessionId)
+                        .forEach((session) => {
+                          if (!railMap.has(session.id)) {
+                            railMap.set(session.id, {
+                              key: session.id,
+                              sessionId: session.id,
+                              title: session.title?.trim() || m.side_chat_open(),
+                              busy: session.busy ?? false,
+                              active: sideTab.sessionId === session.id,
+                            });
+                          }
+                        });
+                      const railItems = [...railMap.values()];
+                      return sideChatRailEnabled ? (
+                        <SideChatTabRail
+                          items={railItems}
+                          groups={sideChatGroups}
+                          collapsed={sideChatRailCollapsed}
+                          onToggleRail={() => setSideChatRailCollapsed((value) => {
+                            const next = !value;
+                            try { localStorage.setItem("side-chat-rail-collapsed", String(next)); } catch {}
+                            return next;
+                          })}
+                          onSelect={(sessionId) => openSideTab(sessionId)}
+                          onClose={(sessionId) => {
+                            const target = sideTabs.find((tab) => tab.sessionId === sessionId);
+                            if (target) closeSideTab(target);
+                            updateSideChatGroups((current) => removeTabFromGroup(current, sessionId ?? "__draft__"));
+                          }}
+                          onNewSideChat={(groupId) => {
+                            if (groupId) {
+                              updateSideChatGroups((current) => assignTabToGroup(current, "__draft__", groupId));
+                            }
+                            if (activeSessionId) void startSideChat(activeSessionId, "");
+                          }}
+                          onCreateGroup={(tabKey) => updateSideChatGroups((current) => {
+                            const name = `${m.sidebar_tab_group_untitled()} ${current.length + 1}`;
+                            return createTabGroup(current, { name, tabKey }).groups;
+                          })}
+                          onToggleGroupCollapse={(groupId) => updateSideChatGroups((current) => toggleTabGroupCollapsed(current, groupId))}
+                          onRenameGroup={(groupId, name) => updateSideChatGroups((current) => renameTabGroup(current, groupId, name))}
+                          onUngroup={(groupId) => updateSideChatGroups((current) => ungroupTabGroup(current, groupId))}
+                          onAssignToGroup={(tabKey, groupId) => updateSideChatGroups((current) => assignTabToGroup(current, tabKey, groupId))}
+                          onRemoveFromGroup={(tabKey) => updateSideChatGroups((current) => removeTabFromGroup(current, tabKey))}
+                        />
+                      ) : null;
+                    })()}
                     <ChatPanel
                       embedded
                       composerFocusNonce={sideComposerFocusNonce}
@@ -2490,6 +2578,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                           const navigation = navigationRef.current;
                           if (navigation.activeSessionId !== activeSessionId || navigation.pane?.kind !== "side" || navigation.pane.sessionId !== null) return;
                           setSideTabs((current) => current.filter((tab) => tab.sessionId !== null));
+                          updateSideChatGroups((current) => replaceTabKeyInGroups(current, "__draft__", sessionId));
                           forgetRightTab(sideTab, false);
                           openSideTab(sessionId);
                           return;

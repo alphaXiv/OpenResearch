@@ -2519,7 +2519,6 @@
   "chat_status_background_task": "后台任务运行中",
   "chat_status_background_tasks": "{count} 个后台任务运行中",
   "chat_status_done": "完成",
-  "sidebar_project_settings": "项目设置",
   "chat_inbox_done_action": "完成",
   "chat_inbox_mark_done": "标记为完成",
   "chat_inbox_stop_done_title": "停止并标记为完成？",
@@ -2579,5 +2578,18 @@
   "plugins_toggle_label": "启用 {name}",
   "plugins_remove_title": "移除插件",
   "plugins_remove_confirm": "从 OpenResearch 移除插件“{name}”？",
-  "plugins_prompts_copy": "复制示例指令"
+  "plugins_prompts_copy": "复制示例指令",
+  "sidebar_tab_groups": "标签组",
+  "sidebar_tab_group_new": "新建分组",
+  "sidebar_tab_group_untitled": "未命名分组",
+  "sidebar_tab_group_ungrouped": "未分组",
+  "sidebar_tab_group_add_to_new": "添加到新分组",
+  "sidebar_tab_group_move_to": "移至 {name}",
+  "sidebar_tab_group_remove": "从分组移出",
+  "sidebar_tab_group_rename": "重命名分组",
+  "sidebar_tab_group_ungroup": "解散分组",
+  "sidebar_tab_group_new_chat": "在分组中新建对话",
+  "sidebar_tab_group_empty": "将对话拖到此处或通过菜单加入",
+  "settings_side_chat_rail_heading": "侧边对话分组栏",
+  "settings_side_chat_rail_description": "在侧边对话左侧显示极简竖向侧边栏，用于按折叠分组整理侧边对话。"
 }

@@ -2519,7 +2519,6 @@
   "chat_status_background_task": "مهمة تعمل في الخلفية",
   "chat_status_background_tasks": "{count} مهام تعمل في الخلفية",
   "chat_status_done": "تم",
-  "sidebar_project_settings": "إعدادات المشروع",
   "chat_inbox_done_action": "تم",
   "chat_inbox_mark_done": "وضع علامة كمنتهية",
   "chat_inbox_stop_done_title": "هل تريد الإيقاف ووضع علامة «تم»؟",
@@ -2579,5 +2578,18 @@
   "plugins_toggle_label": "تفعيل {name}",
   "plugins_remove_title": "إزالة الإضافة",
   "plugins_remove_confirm": "هل تريد إزالة الإضافة \"{name}\" من OpenResearch؟",
-  "plugins_prompts_copy": "نسخ أمر مثالي"
+  "plugins_prompts_copy": "نسخ أمر مثالي",
+  "sidebar_tab_groups": "Tab groups",
+  "sidebar_tab_group_new": "New group",
+  "sidebar_tab_group_untitled": "Group",
+  "sidebar_tab_group_ungrouped": "Ungrouped",
+  "sidebar_tab_group_add_to_new": "Add to new group",
+  "sidebar_tab_group_move_to": "Move to {name}",
+  "sidebar_tab_group_remove": "Remove from group",
+  "sidebar_tab_group_rename": "Rename group",
+  "sidebar_tab_group_ungroup": "Ungroup",
+  "sidebar_tab_group_new_chat": "New chat in group",
+  "sidebar_tab_group_empty": "Drag chats here or use the menu to add",
+  "settings_side_chat_rail_heading": "Side chat groups rail",
+  "settings_side_chat_rail_description": "Show a minimal vertical sidebar to organize side chats into collapsible groups."
 }

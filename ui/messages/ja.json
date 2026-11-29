@@ -2519,7 +2519,6 @@
   "chat_status_background_task": "バックグラウンドタスク実行中",
   "chat_status_background_tasks": "{count} 件のバックグラウンドタスク実行中",
   "chat_status_done": "完了",
-  "sidebar_project_settings": "プロジェクト設定",
   "chat_inbox_done_action": "完了",
   "chat_inbox_mark_done": "完了にする",
   "chat_inbox_stop_done_title": "停止して完了にしますか？",
@@ -2579,5 +2578,18 @@
   "plugins_toggle_label": "{name} を有効化",
   "plugins_remove_title": "プラグインを削除",
   "plugins_remove_confirm": "OpenResearch からプラグイン「{name}」を削除しますか？",
-  "plugins_prompts_copy": "サンプルプロンプトをコピー"
+  "plugins_prompts_copy": "サンプルプロンプトをコピー",
+  "sidebar_tab_groups": "Tab groups",
+  "sidebar_tab_group_new": "New group",
+  "sidebar_tab_group_untitled": "Group",
+  "sidebar_tab_group_ungrouped": "Ungrouped",
+  "sidebar_tab_group_add_to_new": "Add to new group",
+  "sidebar_tab_group_move_to": "Move to {name}",
+  "sidebar_tab_group_remove": "Remove from group",
+  "sidebar_tab_group_rename": "Rename group",
+  "sidebar_tab_group_ungroup": "Ungroup",
+  "sidebar_tab_group_new_chat": "New chat in group",
+  "sidebar_tab_group_empty": "Drag chats here or use the menu to add",
+  "settings_side_chat_rail_heading": "Side chat groups rail",
+  "settings_side_chat_rail_description": "Show a minimal vertical sidebar to organize side chats into collapsible groups."
 }

@@ -229,6 +229,46 @@
   --mark-green: color-mix(in srgb, var(--accent-green) 80%, var(--text));
   --mark-blue: color-mix(in srgb, var(--accent-blue) 95%, var(--text));
 
+  --tab-group-blue-accent: var(--accent-blue);
+  --tab-group-blue-bg: color-mix(in srgb, var(--accent-blue) 14%, transparent);
+  --tab-group-blue-text: color-mix(in srgb, var(--accent-blue) 82%, var(--text));
+  --tab-group-blue-border: color-mix(in srgb, var(--accent-blue) 32%, transparent);
+
+  --tab-group-green-accent: var(--accent-green);
+  --tab-group-green-bg: color-mix(in srgb, var(--accent-green) 14%, transparent);
+  --tab-group-green-text: color-mix(in srgb, var(--accent-green) 82%, var(--text));
+  --tab-group-green-border: color-mix(in srgb, var(--accent-green) 32%, transparent);
+
+  --tab-group-amber-accent: var(--accent-amber);
+  --tab-group-amber-bg: color-mix(in srgb, var(--accent-amber) 14%, transparent);
+  --tab-group-amber-text: color-mix(in srgb, var(--accent-amber) 82%, var(--text));
+  --tab-group-amber-border: color-mix(in srgb, var(--accent-amber) 32%, transparent);
+
+  --tab-group-purple-accent: var(--accent-purple);
+  --tab-group-purple-bg: color-mix(in srgb, var(--accent-purple) 14%, transparent);
+  --tab-group-purple-text: color-mix(in srgb, var(--accent-purple) 82%, var(--text));
+  --tab-group-purple-border: color-mix(in srgb, var(--accent-purple) 32%, transparent);
+
+  --tab-group-rose-accent: var(--accent-red);
+  --tab-group-rose-bg: color-mix(in srgb, var(--accent-red) 14%, transparent);
+  --tab-group-rose-text: color-mix(in srgb, var(--accent-red) 82%, var(--text));
+  --tab-group-rose-border: color-mix(in srgb, var(--accent-red) 32%, transparent);
+
+  --tab-group-cyan-accent: var(--accent-teal);
+  --tab-group-cyan-bg: color-mix(in srgb, var(--accent-teal) 14%, transparent);
+  --tab-group-cyan-text: color-mix(in srgb, var(--accent-teal) 82%, var(--text));
+  --tab-group-cyan-border: color-mix(in srgb, var(--accent-teal) 32%, transparent);
+
+  --tab-group-orange-accent: var(--accent-orange);
+  --tab-group-orange-bg: color-mix(in srgb, var(--accent-orange) 14%, transparent);
+  --tab-group-orange-text: color-mix(in srgb, var(--accent-orange) 82%, var(--text));
+  --tab-group-orange-border: color-mix(in srgb, var(--accent-orange) 32%, transparent);
+
+  --tab-group-gray-accent: var(--subtext);
+  --tab-group-gray-bg: color-mix(in srgb, var(--subtext) 14%, transparent);
+  --tab-group-gray-text: color-mix(in srgb, var(--subtext) 82%, var(--text));
+  --tab-group-gray-border: color-mix(in srgb, var(--subtext) 32%, transparent);
+
   --dots-muted: #e3e3e3;
   --dots-strong: #bdbdbd;
 

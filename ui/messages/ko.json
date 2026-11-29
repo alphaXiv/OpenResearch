@@ -2519,7 +2519,6 @@
   "chat_status_background_task": "백그라운드 작업 실행 중",
   "chat_status_background_tasks": "백그라운드 작업 {count}개 실행 중",
   "chat_status_done": "완료",
-  "sidebar_project_settings": "프로젝트 설정",
   "chat_inbox_done_action": "완료",
   "chat_inbox_mark_done": "완료로 표시",
   "chat_inbox_stop_done_title": "중지하고 완료로 표시할까요?",
@@ -2579,5 +2578,18 @@
   "plugins_toggle_label": "{name} 활성화",
   "plugins_remove_title": "플러그인 제거",
   "plugins_remove_confirm": "OpenResearch에서 \"{name}\" 플러그인을 제거할까요?",
-  "plugins_prompts_copy": "예시 프롬프트 복사"
+  "plugins_prompts_copy": "예시 프롬프트 복사",
+  "sidebar_tab_groups": "Tab groups",
+  "sidebar_tab_group_new": "New group",
+  "sidebar_tab_group_untitled": "Group",
+  "sidebar_tab_group_ungrouped": "Ungrouped",
+  "sidebar_tab_group_add_to_new": "Add to new group",
+  "sidebar_tab_group_move_to": "Move to {name}",
+  "sidebar_tab_group_remove": "Remove from group",
+  "sidebar_tab_group_rename": "Rename group",
+  "sidebar_tab_group_ungroup": "Ungroup",
+  "sidebar_tab_group_new_chat": "New chat in group",
+  "sidebar_tab_group_empty": "Drag chats here or use the menu to add",
+  "settings_side_chat_rail_heading": "Side chat groups rail",
+  "settings_side_chat_rail_description": "Show a minimal vertical sidebar to organize side chats into collapsible groups."
 }
