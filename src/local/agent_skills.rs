@@ -224,14 +224,14 @@ pub(crate) fn check_orx_run_calls(repo: &Path, revision: &str) -> Result<()> {
     let from = regex::Regex::new(r"^\s*from\s+orx_run\s+import\s+\(?([^)]*)")?;
     let mut wrong = Vec::new();
     for (path, source) in files.iter().filter(|(path, _)| !is_helper(path)) {
-        let lines: Vec<&str> = source
-            .lines()
-            .map(|line| line.split('#').next().unwrap_or(""))
-            .collect();
+        let code = python_code(source);
+        let lines: Vec<&str> = code.lines().collect();
         let mut aliases = std::collections::BTreeSet::new();
+        let mut imports = std::collections::BTreeSet::new();
         for (number, line) in lines.iter().enumerate() {
             if let Some(found) = import.captures(line) {
                 aliases.insert(found.get(1).map_or("orx_run", |alias| alias.as_str()));
+                imports.insert(number);
             } else if let Some(found) = from.captures(line) {
                 for name in found[1]
                     .split(',')
@@ -246,14 +246,26 @@ pub(crate) fn check_orx_run_calls(repo: &Path, revision: &str) -> Result<()> {
                 }
             }
         }
-        if aliases.is_empty() {
+        // A name the file binds again (a parameter, a loop variable, an assignment) may not be
+        // the module where it is used, so its calls are left to the helper's warning.
+        let mut certain = Vec::new();
+        for alias in aliases {
+            let alias = regex::escape(alias);
+            let binds = regex::Regex::new(&format!(
+                r"(?:^|[^\w.]){alias}\s*(?::[^=]*)?=(?:[^=]|$)|\b(?:as|for|global|nonlocal|class|def|import)\s+(?:[\w.]+\s+as\s+)?{alias}\b|\b(?:def\s+\w+\s*\(|lambda\b)[^:]*\b{alias}\b"
+            ))?;
+            let rebound = lines
+                .iter()
+                .enumerate()
+                .any(|(number, line)| !imports.contains(&number) && binds.is_match(line));
+            if !rebound {
+                certain.push(alias);
+            }
+        }
+        if certain.is_empty() {
             continue;
         }
-        let alternatives = aliases
-            .iter()
-            .map(|alias| regex::escape(alias))
-            .collect::<Vec<_>>()
-            .join("|");
+        let alternatives = certain.join("|");
         let call = regex::Regex::new(&format!(r"(?:^|[^\w.])({alternatives})\.(\w+)"))?;
         for (number, line) in lines.iter().enumerate() {
             for found in call.captures_iter(line) {
@@ -276,6 +288,61 @@ pub(crate) fn check_orx_run_calls(repo: &Path, revision: &str) -> Result<()> {
         wrong.join("\n"),
         public.into_iter().collect::<Vec<_>>().join(", ")
     ))
+}
+
+/// `source` with its comments and string literals blanked, keeping every line where it was.
+fn python_code(source: &str) -> String {
+    let mut code = String::with_capacity(source.len());
+    let mut chars = source.chars().peekable();
+    let blank = |c: char| if c == '\n' { '\n' } else { ' ' };
+    while let Some(c) = chars.next() {
+        match c {
+            '#' => {
+                code.push(' ');
+                while let Some(&next) = chars.peek() {
+                    if next == '\n' {
+                        break;
+                    }
+                    chars.next();
+                    code.push(' ');
+                }
+            }
+            '\'' | '"' => {
+                let triple = chars.peek() == Some(&c) && {
+                    let mut ahead = chars.clone();
+                    ahead.next();
+                    ahead.peek() == Some(&c)
+                };
+                code.push(' ');
+                if triple {
+                    chars.next();
+                    chars.next();
+                    code.push_str("  ");
+                }
+                let mut run = 0;
+                while let Some(next) = chars.next() {
+                    code.push(blank(next));
+                    if next == '\\' {
+                        if let Some(escaped) = chars.next() {
+                            code.push(blank(escaped));
+                        }
+                        run = 0;
+                    } else if next == c {
+                        run += 1;
+                        if !triple || run == 3 {
+                            break;
+                        }
+                    } else if next == '\n' && !triple {
+                        break;
+                    } else {
+                        run = 0;
+                    }
+                }
+            }
+            _ => code.push(c),
+        }
+    }
+    code
 }
 
 #[cfg(test)]
@@ -897,7 +964,12 @@ print('after eval', flush=True)
         std::fs::write(repo.join("orx_run.py"), helper.content).unwrap();
         std::fs::write(
             repo.join("train.py"),
-            "import orx_run as orx\nfrom orx_run import plan, step\nrun = orx.progress(total=3)\n# orx.ignored in a comment\norx.phase('eval')\nrun.phase('eval')\n",
+            "try:\n    import orx_run as orx\nexcept Exception:\n    import sys\n    sys.modules[\"orx_run\"] = object()\n    import orx_run as orx\nfrom orx_run import plan, step\nrun = orx.progress(total=3)\n# orx.ignored in a comment\norx.phase('eval')\nrun.phase('eval')\nprint(\"orx.quoted is not a call\", 'orx.single')\n\"\"\"\norx.docstring\n\"\"\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            repo.join("eval.py"),
+            "import orx_run as orx\ndef score(orx):\n    return orx.accuracy\n",
         )
         .unwrap();
         git(&["add", "-A"]);
@@ -907,15 +979,21 @@ print('after eval', flush=True)
             .unwrap_err()
             .to_string();
 
-        assert!(refused.contains("train.py:5: orx.phase"), "{refused}");
+        assert!(refused.contains("train.py:10: orx.phase"), "{refused}");
         assert!(
-            refused.contains("train.py:2: from orx_run import step"),
+            refused.contains("train.py:7: from orx_run import step"),
             "{refused}"
         );
-        assert!(
-            !refused.contains("ignored") && !refused.contains("import plan"),
-            "{refused}"
-        );
+        for not_a_call in [
+            "ignored",
+            "import plan",
+            "quoted",
+            "single",
+            "docstring",
+            "eval.py",
+        ] {
+            assert!(!refused.contains(not_a_call), "{not_a_call}: {refused}");
+        }
         assert!(refused.contains("plan, progress"), "{refused}");
         std::fs::write(
             repo.join("train.py"),

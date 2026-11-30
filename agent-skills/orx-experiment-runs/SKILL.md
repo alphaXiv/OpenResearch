@@ -80,7 +80,8 @@ except Exception:  # no helper: the run goes on and reports nothing
         def __call__(self, *args, **kwargs): return self
         def __enter__(self): return self
         def __exit__(self, *exc): return False
-    orx = _Off()
+    sys.modules["orx_run"] = _Off()
+    import orx_run as orx
 ```
 
 It has two functions, `plan` and `progress`. Everything else is a method of the
