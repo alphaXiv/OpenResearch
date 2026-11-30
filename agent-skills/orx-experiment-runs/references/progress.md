@@ -19,6 +19,11 @@ ignore something it printed (a boolean, a list, a name like `val/loss`), and
 never marks a run finished. Resume from a checkpoint with
 `progress(total=5000, start=3000)`.
 
+`run.phase(...)` starts the next stage on a reporter. With none in hand,
+`orx_run.phase("eval", total=22, unit="tasks")` is
+`orx_run.progress(total=22, unit="tasks", phase="eval")`; either is a reporter
+and works in a `with`.
+
 ## Stages run by a shell script
 
 A shell script names the stages and relays the progress of tools it can't

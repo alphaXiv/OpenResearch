@@ -147,6 +147,13 @@ class progress:
                 self._write(self._pending)
                 self._pending = None
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.flush()
+        return False
+
     def step(self, step, **metrics):
         with self._lock:
             metrics = self._metrics(metrics)
@@ -185,3 +192,8 @@ class progress:
         with self._lock:
             self.flush()
             self._write({"spend": cumulative_usd})
+
+
+def phase(name, total=None, unit=None, **options):
+    """Starts a stage with no reporter in hand: progress(phase=name), as a statement or a `with`."""
+    return progress(total=total, unit=unit, phase=name, **options)

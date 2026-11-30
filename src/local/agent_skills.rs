@@ -663,6 +663,49 @@ orx.progress(rank=0)
     }
 
     #[test]
+    fn python_module_level_phase_starts_a_stage() {
+        use crate::process::command;
+        if command("python3").arg("--version").output().is_err() {
+            crate::config::skip_without_tool("python3 is unavailable");
+            return;
+        }
+        let dir = crate::local::git::TemporaryDirectory::new("orx-python-phase").unwrap();
+        let (_, resource) = find_resource("compute/assets/orx_run.py", SkillSet::Local).unwrap();
+        std::fs::write(dir.path().join("orx_run.py"), resource.content).unwrap();
+        let code = r#"import orx_run
+with orx_run.phase('eval', total=2, unit='tasks') as p:
+    p.step(1, score=0.5)
+with orx_run.progress(total=4, phase='train') as r:
+    r.step(4, loss=1)
+orx_run.phase('report')
+"#;
+        let output = command("python3")
+            .args(["-c", code])
+            .current_dir(dir.path())
+            .env("RANK", "0")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let lines: Vec<serde_json::Value> = String::from_utf8(output.stdout.clone())
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line.strip_prefix("::orx:: ").unwrap()).unwrap())
+            .collect();
+        let stages: Vec<_> = lines.iter().filter_map(|v| v["phase"].as_str()).collect();
+        assert_eq!(stages, ["eval", "train", "report"]);
+        assert_eq!(lines[0]["of"], 2);
+        assert_eq!(lines[0]["unit"], "tasks");
+        let mut fold = orx_signals::Snapshot::new("test", "1-2", "g1");
+        fold.feed(&output.stdout, true, 1000, false).unwrap();
+        assert_eq!(fold.latest["score"], 0.5);
+        assert_eq!(fold.latest["loss"], 1);
+    }
+
+    #[test]
     fn find_resolves_prefixed_and_bare() {
         for set in [SkillSet::Local, SkillSet::Full] {
             assert_eq!(
