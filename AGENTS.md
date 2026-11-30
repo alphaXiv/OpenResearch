@@ -81,6 +81,8 @@ Test a UI change the way a user meets it: from its entry point (a tile, a menu, 
 
 CI runs what the changed files need: `cargo fmt --all`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`; in `ui/`, `pnpm typecheck`, `pnpm lint`, `pnpm lint:i18n`, `pnpm lint:styles`, `pnpm test`; `node --test scripts/*.test.mjs`, `node --test 'src/**/*.test.mjs'` and `node --test scripts/dev.test.ts`; `node e2e/run.ts` when `src/` or `ui/` change ([e2e/README.md](e2e/README.md)). `cargo fmt` is the only formatter: never run another, such as Prettier, and never reformat lines you didn't change. Release builds embed `ui/dist`: run `pnpm build` in `ui/` before `cargo build --release`.
 
+Lint rules have no exceptions. Never add a comment or attribute that silences one (`oxlint-disable`, `eslint-disable`, `#[allow]`, `#[expect]`, `cfg_attr(…, allow(…))`), and never loosen, skip or turn off a rule to get a change through: fix the code so it passes.
+
 ## Tests
 
 - Test through a module's interface or the running app. Never parse, regex or evaluate source text (`createSourceFile`, `new Function`, YAML splitting); if logic is buried in a component, render the component or move the logic out.
