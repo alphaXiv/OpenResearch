@@ -3215,6 +3215,7 @@ export function createApi(
   /** Product events raised by the UI. Fire-and-forget: analytics must never
    * surface an error or block the interaction that triggered it. */
   const captureUiEvent = (event: UiEvent): void => {
+    // eslint-disable-next-line no-restricted-syntax -- telemetry is best-effort
     void post<{ ok: boolean }>("/api/telemetry/event", event).catch(() => {});
   };
 

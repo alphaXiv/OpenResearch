@@ -79,7 +79,7 @@ Test a UI change the way a user meets it: from its entry point (a tile, a menu, 
 
 ## Checks
 
-CI runs what the changed files need: `cargo fmt --all`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`; in `ui/`, `pnpm typecheck`, `pnpm lint:i18n`, `pnpm lint:styles`, `pnpm test`; `node --test scripts/*.test.mjs`, `node --test 'src/**/*.test.mjs'` and `node --test scripts/dev.test.ts`; `node e2e/run.ts` when `src/` or `ui/` change ([e2e/README.md](e2e/README.md)). `cargo fmt` is the only formatter: never run another, such as Prettier, and never reformat lines you didn't change. Release builds embed `ui/dist`: run `pnpm build` in `ui/` before `cargo build --release`.
+CI runs what the changed files need: `cargo fmt --all`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`; in `ui/`, `pnpm typecheck`, `pnpm lint`, `pnpm lint:i18n`, `pnpm lint:styles`, `pnpm test`; `node --test scripts/*.test.mjs`, `node --test 'src/**/*.test.mjs'` and `node --test scripts/dev.test.ts`; `node e2e/run.ts` when `src/` or `ui/` change ([e2e/README.md](e2e/README.md)). `cargo fmt` is the only formatter: never run another, such as Prettier, and never reformat lines you didn't change. Release builds embed `ui/dist`: run `pnpm build` in `ui/` before `cargo build --release`.
 
 ## Tests
 

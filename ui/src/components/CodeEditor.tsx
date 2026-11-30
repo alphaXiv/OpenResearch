@@ -110,7 +110,6 @@ export function CodeEditor({
     if (row) ta.scrollTop = Math.max(0, row.offsetTop - ta.clientHeight / 2);
     syncScroll();
     onScrollRequestHandled?.();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, scrollRequest]);
 
   useHotkey("Mod+S", onSave, { target: taRef, enabled: !readOnly });

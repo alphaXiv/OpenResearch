@@ -110,6 +110,7 @@ export function createChatQueries(
     const options = { ...getChatMessagesQuery(sessionId), staleTime: 0 };
     // A reconnect seed needs a new read without rejecting callers of a pre-gap cold read.
     if (client.queryClient.isFetching({ queryKey: options.queryKey, exact: true })) {
+      // eslint-disable-next-line no-restricted-syntax -- waits out the pre-gap read; its failure belongs to its own caller
       await client.queryClient.fetchQuery(options).catch(() => {});
     }
     return client.queryClient.fetchQuery(options).catch((error: unknown) => {

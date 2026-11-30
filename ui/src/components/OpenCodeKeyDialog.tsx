@@ -6,6 +6,7 @@ import { m } from "../paraglide/messages.js";
 import { KeyField, providerTile, TileMark } from "./AddAgentDialog";
 import { AgentIconTile, BRAND_ICON } from "./AgentIcon";
 import { Button, DialogContent, DialogTitle, Spinner } from "./ui";
+import { logged } from "../logged";
 
 /** Replaces the key OpenResearch keeps for a provider. */
 export function OpenCodeKeyDialog({ provider, confirm, cancel, isDisabled, isPending, errorMessage }: DialogContentProps<() => Promise<void>> & {
@@ -26,7 +27,7 @@ export function OpenCodeKeyDialog({ provider, confirm, cancel, isDisabled, isPen
       render={<form onSubmit={(event) => {
         event.preventDefault();
         // The row shows the re-check; the dialog only waits on the save.
-        if (ready) confirm(async () => { await replaceOpenCodeProviderKey(provider.id, key.trim()); void refreshHarness("opencode").catch(() => {}); });
+        if (ready) confirm(async () => { await replaceOpenCodeProviderKey(provider.id, key.trim()); void refreshHarness("opencode").catch(logged("agent refresh")); });
       }} />}
     >
       <div className="flex items-center gap-3">

@@ -8,6 +8,7 @@ import { useEffect, useMemo } from "react";
 
 import { artifactFamilies, streamsSidebarRows } from "./invalidation";
 import { applySidebarCards, editSidebarLists } from "./chat";
+import { logged } from "../logged";
 
 /** The cached monitor with `event` applied, or null when the event can't be applied to it and the run must be read again. */
 export function applyMonitorEvent(cached: RunMonitor, event: RunMonitorEvent): RunMonitor | null {
@@ -216,12 +217,12 @@ export function QueryEvents() {
     const offAuth = onHarnessAuth(({ harness }) => {
       if (!isCurrentScope(scope)) return;
       // Re-probe only the harness whose sign-in changed; a full sweep waits on the slowest CLI.
-      void (harness === "*" ? refreshHarnesses(true) : refreshHarness(harness)).catch(() => {});
+      void (harness === "*" ? refreshHarnesses(true) : refreshHarness(harness)).catch(logged("agent refresh"));
     });
     // The catalog fill already ran server-side; a plain read serves the
     // updated cache — forcing a refresh here would spawn a second sweep. The
     // query's 5-minute staleTime would swallow a bare fetchQuery, so bypass it.
-    const offCatalog = onHarnessCatalog(() => { if (isCurrentScope(scope)) void queryClient.fetchQuery({ ...getHarnessesQuery(), staleTime: 0 }).catch(() => {}); });
+    const offCatalog = onHarnessCatalog(() => { if (isCurrentScope(scope)) void queryClient.fetchQuery({ ...getHarnessesQuery(), staleTime: 0 }).catch(logged("agent list read")); });
     const offUpdate = onUpdateStatus((status) => {
       if (!isCurrentScope(scope)) return;
       markLiveUpdate(queryClient, getUpdateStatusQuery().queryKey);

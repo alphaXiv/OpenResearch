@@ -23,7 +23,6 @@ export function useTourBounds(selectors: string[]): Bounds {
     instance.setTracked(selectors);
     setTracker(instance);
     return () => instance.dispose();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   return tracker?.bounds ?? null;
 }

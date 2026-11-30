@@ -21,11 +21,12 @@ export function createChatStore(
   function reserve() {
     let fill!: (write: (() => Promise<unknown>) | null) => void;
     const slot = new Promise<(() => Promise<unknown>) | null>((resolve) => { fill = resolve; });
-    const result = writeTail.catch(() => {}).then(() => slot).then((write) => {
+    const result = writeTail.then(() => slot).then((write) => {
       if (!write) return;
       if (!isCurrentScope(workspaceScope())) throw new DOMException("Workspace changed", "AbortError");
       return write();
     });
+    // eslint-disable-next-line no-restricted-syntax -- the tail only orders writes; each write's caller gets its failure
     writeTail = result.catch(() => {});
     return {
       run<T>(write: () => Promise<T>) {

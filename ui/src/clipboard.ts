@@ -1,14 +1,20 @@
 import { m } from "./paraglide/messages.js";
 import { showAlert } from "./components/ui/Toast";
 
-export async function copyToClipboard(text: string) {
+/** Resolves whether the text was copied; a failure is shown here. */
+export async function writeClipboard(text: string) {
   try {
     if (!navigator.clipboard) throw new Error(m.file_tree_clipboard_unavailable());
     await navigator.clipboard.writeText(text);
-    showAlert(m.common_copied(), "success");
+    return true;
   } catch (error) {
     showAlert(error instanceof Error ? error.message : String(error), "error");
+    return false;
   }
+}
+
+export async function copyToClipboard(text: string) {
+  if (await writeClipboard(text)) showAlert(m.common_copied(), "success");
 }
 
 async function pngOf(image: HTMLImageElement): Promise<Blob> {
@@ -39,6 +45,7 @@ export async function copyImageToClipboard(image: HTMLImageElement) {
     cause = error instanceof Error ? error.message : String(error);
     throw error;
   });
+  // eslint-disable-next-line no-restricted-syntax -- only marks the rejection handled; the write below reports it
   png.catch(() => {});
   try {
     // WebKit needs the write started inside the click, with a pending blob, and accepts only image/png.

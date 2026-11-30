@@ -133,6 +133,7 @@ import { CodeTabBody, TabBody } from "./components/layout/TabBody";
 import { WorkspaceConnection } from "./components/WorkspaceConnection";
 import { delegateModelLabel } from "./delegates";
 import { useModelName } from "./components/pickerAgents";
+import { logged } from "./logged";
 
 const EMPTY_STATE_CLASS_NAME = [
   "empty-state absolute inset-0 flex flex-col items-center",
@@ -886,7 +887,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     if (sessions && rememberedSessionRef.current && !sessions.includes(rememberedSessionRef.current)) rememberedSessionRef.current = null;
   }, [sessions]);
 
-  const persistPreferredAgent = useCallback(async (selection: AgentSelection) => {
+  const persistPreferredAgent = useCallback((selection: AgentSelection) => {
     mutUpdateUiState.run(workspace, { preferredAgent: selection });
   }, []);
 
@@ -1457,7 +1458,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
             if (live && gen === seedGen)
               apply(messages, subagentTabs.filter((t) => t.sessionId === sid), true);
           })
-          .catch(() => {});
+          .catch(logged("subagent transcript read"));
       }
     };
     seed();
@@ -1601,7 +1602,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       if (rightTab.kind === "plan") closePlanTab(rightTab);
       else if (rightTab.kind === "side") closeSideTab(rightTab);
       else closeSubagentTab(rightTab);
-    } else if ("path" in rightTab) closeFileTab(rightTab);
+    } else if ("path" in rightTab) void closeFileTab(rightTab);
     else closeExperimentTab(rightTab);
   }, { enabled: focusedRegion === "right" ? panelOpen && mainView === "chat" : focusedRegion === "left" && (mainView !== "chat" || activeSessionId !== null) });
 
@@ -2625,7 +2626,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                   label={setupRun.command}
                   className="flex min-h-0 flex-1 flex-col"
                   heightClass="min-h-0 flex-1"
-                  onComplete={() => void readHarnesses().catch(() => {})}
+                  onComplete={() => void readHarnesses().catch(logged("agent list read"))}
                   onError={(error) => showAlert(error, "error")}
                   onClose={() => setSetupRun(null)}
                 />

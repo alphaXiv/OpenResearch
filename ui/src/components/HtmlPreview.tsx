@@ -6,6 +6,7 @@ import { MediaUnavailable, mediaUnavailable } from "./MediaUnavailable";
 import { Spinner } from "./ui";
 import { OptionPicker } from "./ModelPicker";
 import { inlineHtmlHeight } from "../htmlPreviewSizing";
+import { logged } from "../logged";
 
 /** What WebKit refuses to play once the desktop app disables media. */
 const MEDIA_MARKUP = /<(video|audio)\b|\bnew Audio\b|createElement\(\s*["'`](video|audio)\b|AudioContext|MediaSource/i;
@@ -71,6 +72,7 @@ async function inlineAssets(assets: Asset[], signal: AbortSignal) {
       !typePrefixes.some((prefix) => type.startsWith(prefix)) ||
       !(Number.isFinite(size) && size > 0 && size <= budget)
     ) {
+      // eslint-disable-next-line no-restricted-syntax -- dropping a download the page will not inline
       await response.body?.cancel().catch(() => {});
       continue;
     }
@@ -247,7 +249,8 @@ export function HtmlPreview({
       }))
       .then((next) => {
         if (!cancelled) { prepared.page = next; setPage(next); }
-      });
+      })
+      .catch(logged("HTML preview"));
     return () => {
       cancelled = true;
       controller.abort();

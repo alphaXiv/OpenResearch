@@ -314,6 +314,7 @@ export function NewProjectForm({
         path: prewarmPath ?? undefined,
         locale: getLocale(),
         starterAgent,
+        // eslint-disable-next-line no-restricted-syntax -- a cache warm-up; the project's chat asks again on a miss
       }).catch(() => {});
     }, 1200);
     return () => window.clearTimeout(timer);

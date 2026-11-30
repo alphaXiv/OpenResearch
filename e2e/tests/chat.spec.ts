@@ -124,3 +124,16 @@ test("a chat's hover card holds for a pointer crossing the rows below on its way
   await page.mouse.move(box.x + box.width + 120, box.y + box.height / 2, { steps: 4 })
   await expect(card).toBeHidden()
 })
+
+test('a code block that cannot be copied says why', async ({ page, project, agent }) => {
+  await page.addInitScript(() => {
+    navigator.clipboard.writeText = () => Promise.reject(new DOMException('Write permission denied.', 'NotAllowedError'))
+  })
+  agent.script('How do I install it?', [{ say: 'Run this:\n\n```sh\nuv sync --extra cpu\n```\n' }])
+  await project.open(page)
+  await send(page, 'How do I install it?')
+
+  await page.getByText('uv sync --extra cpu').hover()
+  await page.getByRole('button', { name: 'Copy code' }).click()
+  await expect(page.getByText('Write permission denied.')).toBeVisible()
+})
