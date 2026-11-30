@@ -1,7 +1,6 @@
 """Advisory run signals. Vendor with `orx skill compute/assets/orx_run.py`.
 
-Nothing here can stop the run it reports on: a wrong call or a failure inside the helper is said
-once on stderr and the run goes on. ORX_RUN_STRICT=1 raises instead.
+Nothing here stops the run: a wrong call or a failure inside the helper is said once on stderr.
 """
 
 import atexit
@@ -20,15 +19,13 @@ _lock = threading.RLock()
 _origin = None
 _warned = set()
 _NAMED = "a name is letters, digits and _, at most 64, not starting with a digit"
-_STRICT = os.environ.get("ORX_RUN_STRICT", "").strip() not in ("", "0")
 
 
-def _say(message, key=None):
+def _say(message):
     """Says `message` once on stderr. It never raises: it runs inside the user's training."""
     try:
-        key = message if key is None else key
-        if key not in _warned:
-            _warned.add(key)
+        if message not in _warned:
+            _warned.add(message)
             sys.stderr.write(f"orx_run: {message}\n")
             sys.stderr.flush()
     except Exception:
@@ -42,13 +39,6 @@ def _warn(problems):
             _say(f"orx ignores {problem}")
     except Exception:
         pass
-
-
-def _refuse(error):
-    """Drops a call orx_run can't honour, saying why; under ORX_RUN_STRICT it raises `error`."""
-    if _STRICT:
-        raise error
-    _say(f"{error}. The run goes on without it.")
 
 
 class _Off:
@@ -80,34 +70,25 @@ def _guarded(function):
         try:
             return function(*args, **kwargs)
         except Exception as error:
-            if _STRICT:
-                raise
-            _say(f"{function.__qualname__}() failed, so it reported nothing: "
-                 f"{type(error).__name__}: {error}",
-                 key=(function.__qualname__, type(error).__name__))
+            _say(f"{function.__qualname__}() reported nothing: {type(error).__name__}: {error}")
             return None if function.__name__ == "__init__" else _OFF
 
     return call
 
 
 def _missing(owner, name, hint):
-    if name.startswith("__"):
+    # Private and dunder names stay real misses, so copy, pickle and a half-built reporter behave.
+    if name.startswith("_"):
         raise AttributeError(name)
-    message = f"{owner}.{name} does not exist; {hint}"
-    if _STRICT:
-        raise AttributeError(message)
-    _say(f"{message}. This call does nothing.")
+    _say(f"{owner}.{name} does not exist, so this call does nothing; {hint}")
     return _OFF
 
 
 def __getattr__(name):
     if name == "phase":
-        hint = "start a stage with orx_run.progress(phase=...), or run.phase(...) on a reporter"
-    elif name in _METHODS:
-        hint = f"it is a reporter's: run = orx_run.progress(...), then run.{name}(...)"
-    else:
-        hint = "orx_run has plan(...) and progress(...)"
-    return _missing("orx_run", name, hint)
+        return _missing("orx_run", name, "use orx_run.progress(phase=...) or run.phase(...)")
+    return _missing("orx_run", name, "it has plan() and progress(); step, phase, row and spend "
+                                     "are methods of the reporter progress() returns")
 
 
 def _shown(value):
@@ -159,19 +140,15 @@ def plan(stages, rank=None):
     plan(["install", {"phase": "train", "of": 5000, "unit": "steps"}, "eval"]).
     A stage that runs again is listed again where it recurs, never twice in a row.
     """
-    if isinstance(stages, str):
-        return _refuse(ValueError(f"plan() dropped its plan: it takes a list of stages, "
-                                  f"got the text {_shown(stages)}"))
     listed = []
     for stage in stages:
         stage = {"phase": stage} if isinstance(stage, str) else dict(stage)
         name = stage.get("phase")
         if not isinstance(name, str) or not name:
-            return _refuse(ValueError(f"plan() dropped its plan: each stage needs a phase name, "
-                                      f"got {_shown(stage)}"))
+            return _say(f"plan() dropped its plan: each stage needs a phase name, got {_shown(stage)}")
         if listed and listed[-1]["phase"] == name:
-            return _refuse(ValueError(f"plan() dropped its plan: {name!r} is listed twice in a row; "
-                                      "list it again only after another stage"))
+            return _say(f"plan() dropped its plan: {name!r} is listed twice in a row; "
+                        "list it again only after another stage")
         listed.append(stage)
 
     def problems():
@@ -191,19 +168,14 @@ def plan(stages, rank=None):
 
 
 class progress:
-    # A reporter whose construction failed still answers every call, by reporting nothing.
-    _enabled = False
-    _interval = 1.0
-    _pending = None
-    _last = 0.0
-    _lock = _lock
-
     @_guarded
     def __init__(self, total=None, unit=None, rank=None, interval=1.0, start=0, phase=None):
         if rank is None:
             rank = int(os.environ.get("RANK") or os.environ.get("SLURM_PROCID") or "0")
         self._enabled = rank == 0
         self._interval = max(0.0, float(interval))
+        self._pending = None
+        self._lock = _lock
         with self._lock:
             global _origin
             if _origin is None:
@@ -234,8 +206,7 @@ class progress:
                     value = value.item()
                 json.dumps(value, allow_nan=True)
             except Exception:
-                _refuse(TypeError(f"the measure {key}, a {type(value).__name__}, was dropped: "
-                                  "report a number or text"))
+                _say(f"the measure {key}, a {type(value).__name__}, was dropped: report a number or text")
                 continue
             result[key] = value
         return result
@@ -251,8 +222,8 @@ class progress:
     def flush(self):
         with self._lock:
             if self._pending is not None:
-                pending, self._pending = self._pending, None
-                self._write(pending)
+                self._write(self._pending)
+                self._pending = None
 
     @_guarded
     def step(self, step, **metrics):
@@ -271,7 +242,6 @@ class progress:
 
     @_guarded
     def phase(self, name, total=None, unit=None):
-        """Starts the next stage now; `with run.phase(...) as p:` also flushes when it ends."""
         with self._lock:
             self.flush()
             if self._enabled:
@@ -293,6 +263,3 @@ class progress:
         with self._lock:
             self.flush()
             self._write({"spend": cumulative_usd})
-
-
-_METHODS = {name for name in vars(progress) if not name.startswith("_")}

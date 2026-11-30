@@ -63,11 +63,12 @@ fn probe_setup(config: &Value) -> String {
 const PROBE_TRAIN: &str = "printf '::orx:: %s\\n' '{\"phase\":\"train\"}' && python -m scripts.base_train --depth=6 --head-dim=64 --window-pattern=L --max-seq-len=512 --device-batch-size=32 --total-batch-size=16384 --eval-every=50 --eval-tokens=524288 --core-metric-every=-1 --sample-every=-1 --num-iterations=200 --warmdown-ratio=0";
 const PROBE_TOK_TRAIN: &str = "printf '::orx:: %s\\n' '{\"phase\":\"tokenizer\",\"step\":0,\"of\":1,\"unit\":\"commands\"}' && python -m scripts.tok_train --max-chars=2000000000";
 const BASELINE_SHA: &str = "96098ad3f3708748f693c28194520ae13afb9c69";
-const EXPERIMENT_SHA: &str = "5e0c18c03d8cb22cac659e770bfa90dc157e472e";
-// Earlier baseline trees, newest first: before it reported its stages, and before
-// `runs/runcpu.sh` learned Windows. An install seeded at one keeps it, since every session
-// worktree it has was cut from it.
-const EARLIER_EXPERIMENT_SHAS: [&str; 2] = [
+const EXPERIMENT_SHA: &str = "12f2d51f1164472171f0c1684a9702c00db00944";
+// Earlier baseline trees, newest first: before its orx_run.py stopped raising, before it
+// reported its stages, and before `runs/runcpu.sh` learned Windows. An install seeded at one
+// keeps it, since every session worktree it has was cut from it.
+const EARLIER_EXPERIMENT_SHAS: [&str; 3] = [
+    "5e0c18c03d8cb22cac659e770bfa90dc157e472e",
     "dae919e9b6f6edd3bdb14a514dd1e451781682f8",
     "b302007b336e47028e321b0d920f030445c4db67",
 ];
@@ -1657,8 +1658,11 @@ fn build_worktree(root: &Path) -> Result<()> {
     git(root, &["update-index", "--chmod=+x", "runs/runcpu.sh"])?;
     commit(root, "Import nanochat demo baseline")?;
     git(root, &["checkout", "-b", BRANCH])?;
-    // Its own vendored orx_run.py, as a project keeps one; refreshing it moves EXPERIMENT_SHA.
     write_assets::<ExperimentAssets>(root)?;
+    std::fs::write(
+        root.join("orx_run.py"),
+        include_str!("../../agent-skills/orx-compute/assets/orx_run.py"),
+    )?;
     set_executable(root.join("runs/runcpu.sh"))?;
     git(root, &["add", "-A"])?;
     git(root, &["update-index", "--chmod=+x", "runs/runcpu.sh"])?;
@@ -2050,7 +2054,7 @@ mod tests {
             include_str!("demo_fixtures/runcpu-before-reports.sh"),
             include_str!("demo_fixtures/runcpu-before-windows.sh"),
         ];
-        for (sha, runcpu) in EARLIER_EXPERIMENT_SHAS.into_iter().zip(earlier) {
+        for (&sha, runcpu) in EARLIER_EXPERIMENT_SHAS[1..].iter().zip(earlier) {
             let root = std::env::temp_dir().join(format!("orx-demo-test-{}", uuid::Uuid::new_v4()));
             let repo = root.join("repo");
             std::fs::create_dir_all(&repo).unwrap();

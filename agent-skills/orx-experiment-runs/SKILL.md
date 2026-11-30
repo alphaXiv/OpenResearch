@@ -103,12 +103,9 @@ run.spend(cumulative_usd)                       # cumulative paid-service USD
 | `orx.phase("eval")` | `orx.progress(phase="eval")`, or `run.phase("eval")` on a reporter |
 | `orx.step(…)`, `orx.row(…)`, `orx.spend(…)` | `run.step(…)`, `run.row(…)`, `run.spend(…)` |
 | `orx.log(…)`, `run.log(…)`, `run.log_metrics(…)` | `run.step(step, loss=loss)` |
-| `orx.plan("train")` | `orx.plan(["train"])`, a list of stages |
 
 A wrong call warns once on stderr and does nothing, so the run goes on but
-reports less. `orx exp run` refuses a commit that calls `orx.<name>` for a name
-its `orx_run.py` lacks; `ORX_RUN_STRICT=1` makes the helper raise instead, for
-a quick local check.
+reports less: read the run's stderr after its first minute.
 
 - `references/progress.md` — to print `::orx::` lines without the helper (each field's meaning, shell scripts), before a multi-process launch (torchrun, mpirun), to resume from a checkpoint, or when the helper warns on stderr
 - `references/patterns.md` — when the measuring code is frozen (a shared harness, a vendored tool) and only its log can be read
