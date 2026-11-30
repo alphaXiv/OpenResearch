@@ -154,3 +154,16 @@ test("returning to a hidden workspace removes dialogs dismissed while it was hid
   await settle();
   assert.deepEqual(dialogs().map((dialog) => dialog.textContent.includes("Keep open")), [true]);
 });
+
+test("a dialog shown for a workspace that has never been on screen opens once it is", async () => {
+  const manager = createDialogs();
+  const page = (mode) => createElement(Activity, { mode }, createElement(manager.DialogManager));
+  const { rerender } = await render(page("hidden"));
+  await act(async () => manager.showConfirmDialog({ title: "Move chat", onConfirm: () => {}, onCancel: "close" }));
+  await settle();
+  assert.equal(dialogs().length, 0);
+
+  await rerender(page("visible"));
+  await settle();
+  assert.deepEqual(dialogs().map((dialog) => dialog.textContent.includes("Move chat")), [true]);
+});

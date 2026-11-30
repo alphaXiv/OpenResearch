@@ -228,6 +228,8 @@ export interface UiState {
   seenNudges?: string[];
   /** When this copy first opened its store, in ms; null for one older than the field, absent from a server too old to say. */
   createdAt?: number | null;
+  /** The icon the user gave this machine; null for none, absent from a server too old to keep one. */
+  machineIcon?: AgentIcon | null;
 }
 
 /** What openresearch.sh features in the model picker, as `orx up` last fetched it. */
@@ -2393,9 +2395,9 @@ export function createApi(
   const runImageUrl = (runId: string, path: string, version: string) =>
     url(`/api/runs/${encodeURIComponent(runId)}/media?path=${encodeURIComponent(path)}&v=${encodeURIComponent(version)}`);
 
-  /** Image parts store a server-minted file name; this is where it's served. */
+  /** Image parts store a server-minted `<id>/<name>` (older ones a bare name); this is where it's served. */
   const chatAttachmentUrl = (name: string) =>
-    url(`/api/chat/attachments/${encodeURIComponent(name)}`);
+    url(`/api/chat/attachments/${name.split("/").map(encodeURIComponent).join("/")}`);
 
   const listProjects = (signal?: AbortSignal) =>
     get<{ projects: Project[] }>("/api/projects", signal).then((r) => r.projects);
@@ -2432,6 +2434,8 @@ export function createApi(
     runWatching?: boolean;
     statusForNewChats?: boolean;
     seenNudges?: string[];
+    /** Null clears it. */
+    machineIcon?: AgentIcon | null;
   }) => post<UiState>("/api/settings/ui-state", body);
 
   const completeOnboarding = (selection: OnboardingSelection) =>

@@ -12,6 +12,8 @@ import { m } from "../paraglide/messages.js";
 import { mutAddRemoteHost, mutRemoveRemoteHost } from "../queries/settings";
 
 import { ProgressBar } from "./ProgressBar";
+import { MachineIconButton } from "./RemoteIcon";
+import { usable } from "../RemoteRuntime";
 import { Button, DialogContent, DialogDescription, DialogTitle, IconButton, Input, Spinner, Tooltip } from "./ui";
 
 export function showRemoteHostDialog(dialogs: ReturnType<typeof createDialogs>) {
@@ -68,6 +70,7 @@ function RemoteHostDialog({
   const [command, setCommand] = useState("");
   const [openingHost, setOpeningHost] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const serverTile = <span className="grid size-8 place-items-center text-subtext"><Server size={16} aria-hidden="true" /></span>;
 
   function open(target: (() => Promise<string>) | string) {
     confirm(async () => {
@@ -144,16 +147,22 @@ function RemoteHostDialog({
           <ul className="m-0 list-none p-0">
             {hosts.map((host) => {
               const session = sessionByHost.get(host.host);
+              const machine = machines.machines.find((entry) => entry.id === session?.id);
               const address = sshAddress(host);
               return (
-                <li key={host.host} className="group flex items-center gap-1">
+                <li key={host.host} className="group flex items-center gap-1 ps-1">
+                  {session && machine && usable(session.status) ? (
+                    // An update remounts it, so it reads again whether the host keeps an icon.
+                    <MachineIconButton key={`${session.version} ${session.buildId}`} workspace={machine.workspace} owner={owner} session={session} size="md" fallback={serverTile} />
+                  ) : (
+                    <Tooltip content={m.remote_icon_connect_first()} className="shrink-0">{serverTile}</Tooltip>
+                  )}
                   <Button
                     variant="ghost"
                     className="h-auto min-w-0 flex-1 justify-start py-2 text-base font-normal"
                     disabled={isDisabled}
                     onClick={() => open(host.host)}
                   >
-                    <Server size={16} className="flex-none text-subtext" />
                     <span className="min-w-0 flex-1 text-start">
                       <span className="block truncate">{host.host}</span>
                       {address && <span className="block truncate text-sm text-subtext" dir="ltr">{address}</span>}

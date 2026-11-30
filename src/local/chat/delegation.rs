@@ -8,8 +8,8 @@ use sha2::{Digest as _, Sha256};
 use std::sync::OnceLock;
 
 use super::{
-    attachments_dir, stored_to_wire, MessagePhase, OrxKind, OrxSource, WirePart, WirePrompt,
-    ORX_MESSAGE_PREFIX,
+    attachment_path, attachments_dir, stored_to_wire, MessagePhase, OrxKind, OrxSource, WirePart,
+    WirePrompt, ORX_MESSAGE_PREFIX,
 };
 use crate::error::{anyhow, Result};
 use crate::local::harness::{self, PermissionMode};
@@ -339,7 +339,7 @@ fn quote(message: &StoredChatMessage) -> Result<String> {
         let dir = attachments_dir()?;
         body.push_str("\n\nAttached files, saved on disk at:");
         for name in images {
-            body.push_str(&format!("\n- {}", dir.join(name).display()));
+            body.push_str(&format!("\n- {}", attachment_path(&dir, &name).display()));
         }
     }
     let quoted: Vec<String> = body

@@ -1613,7 +1613,7 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>, reach: up_remote::Re
         // Internal: the orchestration tools `orx mcp` relays for an agent,
         // authenticated in the handler by that chat's agent token.
         .route("/api/internal/mcp", post(agent_tools::agent_tools))
-        .route("/api/chat/attachments/{name}", get(chat_attachment))
+        .route("/api/chat/attachments/{*name}", get(chat_attachment))
         .route("/api/agent/status", get(agent_status));
     // The window's control API, a contract with every window shipped (src/commands/app/FROZEN.md).
     let app = if state.app_window {
@@ -6184,7 +6184,11 @@ fn spawn_background_tasks(check_updates: bool) {
         tokio::spawn(async {
             loop {
                 updates::periodic_update_pass().await;
-                tokio::time::sleep(updates::PERIODIC_CHECK_INTERVAL).await;
+                // Re-read each minute, so flipping the channel or the Linear switch takes effect now.
+                let checked = tokio::time::Instant::now();
+                while checked.elapsed() < updates::periodic_check_interval() {
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                }
             }
         });
     }
@@ -7838,6 +7842,8 @@ struct SetUiStateReq {
     run_watching: Option<bool>,
     status_for_new_chats: Option<bool>,
     seen_nudges: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    machine_icon: Option<Option<Value>>,
 }
 
 #[derive(Deserialize)]
@@ -7908,6 +7914,9 @@ async fn set_ui_state(
     }
     if let Some(workspace) = &req.workspace {
         workspace.validate().map_err(bad_request)?;
+    }
+    if let Some(Some(icon)) = &req.machine_icon {
+        local::agent_profiles::validate_icon(icon).map_err(bad_request)?;
     }
     let review_model = req
         .opencode_review_model
@@ -8032,6 +8041,9 @@ async fn set_ui_state(
         }
         if let Some(on) = req.status_for_new_chats {
             store.set_status_for_new_chats(on)?;
+        }
+        if let Some(icon) = &req.machine_icon {
+            store.set_machine_icon(icon.as_ref())?;
         }
         Ok(Json(json!(store.ui_state()?)))
     })
@@ -12374,7 +12386,7 @@ async fn select_chat_branch(
     Ok(Json(json!({ "ok": true })))
 }
 
-/// Raw bytes of a chat attachment, by bare file name.
+/// Raw bytes of a chat attachment, by its server-minted file name.
 #[expect(
     clippy::map_err_ignore,
     reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
@@ -12384,16 +12396,11 @@ async fn chat_attachment(
     method: Method,
     headers: HeaderMap,
 ) -> std::result::Result<Response, ApiError> {
-    // Names are server-minted (att-<uuid>__<name>[.<ext>]); anything else is rejected.
-    if !name
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
-        || name.contains("..")
-    {
+    if !local::chat::stays_in_attachments_dir(&name) {
         return Err(bad_request("invalid attachment name"));
     }
     let (type_path, file) = tokio::task::spawn_blocking(move || {
-        let path = local::chat::attachments_dir()?.join(&name);
+        let path = local::chat::attachment_path(&local::chat::attachments_dir()?, &name);
         let file = std::fs::File::open(&path).map_err(|_| not_found("attachment"))?;
         let metadata = file.metadata().map_err(|_| not_found("attachment"))?;
         if !metadata.is_file() {
@@ -13204,6 +13211,7 @@ mod tests {
             return;
         }
         let store = Store::open().unwrap();
+        crate::store::tests::set_up_by_another_build(store.data_dir());
         let writer = store.begin_immediate().unwrap();
         let start = std::time::Instant::now();
         let request = chat_shown_runs(Query(ChatShownRunsQuery::default()));
@@ -13739,6 +13747,7 @@ mod tests {
             seen_nudges: Vec::new(),
             created_at: None,
             status_for_new_chats: true,
+            machine_icon: None,
             preferred_agent: Some(StoredAgentSelection {
                 profile: None,
                 harness: "codex".into(),
@@ -13782,6 +13791,7 @@ mod tests {
             seen_nudges: Vec::new(),
             created_at: None,
             status_for_new_chats: true,
+            machine_icon: None,
         };
         let catalog = json!({"harnesses": [{"id":"claude-code", "agentReady":true,"defaultModel":"opus",
             "models":[{"id":"opus"}], "options":{"defaultPermissionMode":"plan", "reasoningLevels":[{"id":"default"}]}}]});
@@ -13841,6 +13851,7 @@ mod tests {
             seen_nudges: Vec::new(),
             created_at: None,
             status_for_new_chats: true,
+            machine_icon: None,
         };
         let catalog = json!({"harnesses":[
             {"id":"codex", "agentReady":true, "models":[], "options":{}},
@@ -14147,6 +14158,7 @@ mod tests {
                 run_banner: None,
                 run_watching: None,
                 status_for_new_chats: None,
+                machine_icon: None,
                 seen_nudges: None,
             }),
         )
@@ -15264,6 +15276,50 @@ mod tests {
         .unwrap();
         assert_eq!(saved.0["statusForNewChats"], false);
         assert!(!store.ui_state().unwrap().status_for_new_chats);
+    }
+
+    #[tokio::test]
+    async fn a_machine_keeps_the_icon_the_user_gives_it() {
+        if !crate::config::in_test_child(&[]) {
+            return;
+        }
+        let state = test_state();
+        let set = |body: Value| {
+            set_ui_state(
+                State(state.clone()),
+                Json(serde_json::from_value(body).unwrap()),
+            )
+        };
+        assert_eq!(
+            ui_state(State(state.clone())).await.unwrap().0["machineIcon"],
+            Value::Null,
+            "an icon-less machine says so"
+        );
+
+        let icon = json!({"emoji": "🛰️", "color": "blue"});
+        assert_eq!(
+            set(json!({"machineIcon": icon})).await.unwrap().0["machineIcon"],
+            icon
+        );
+        assert_eq!(
+            set(json!({"runWatching": true})).await.unwrap().0["machineIcon"],
+            icon,
+            "other settings leave it"
+        );
+
+        let refused = set(json!({"machineIcon": {"emoji": "🛰️", "color": "plaid"}}))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.0, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            ui_state(State(state.clone())).await.unwrap().0["machineIcon"],
+            icon
+        );
+
+        assert_eq!(
+            set(json!({"machineIcon": null})).await.unwrap().0["machineIcon"],
+            Value::Null
+        );
     }
 
     #[tokio::test]

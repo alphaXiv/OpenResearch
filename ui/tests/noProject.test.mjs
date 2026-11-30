@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { act, createElement } from "react";
-import { ProjectProposalCard, projectLabel, projectProposal, useCreateProject } from "../src/components/NoProject.tsx";
+import { ProjectProposalCard, projectLabel, projectProposal, showCreateProject } from "../src/components/NoProject.tsx";
 import { orxArgv } from "../src/orxCommand.ts";
 import { fitSidebarRows } from "../src/sidebarLayout.ts";
 import { m } from "../src/paraglide/messages.js";
+import { useWorkspace } from "../src/workspace.tsx";
 import { find, render, serve, settle, type } from "./render.mjs";
 
 test("an agent's orx project create proposes its name and folder", () => {
@@ -95,8 +96,8 @@ test("creating a project without a proposal says so", async () => {
   });
   const project = { id: "p8", name: "No project", scratch: true, unnamed: true, createdAt: 1 };
   function TitleBar() {
-    const createProject = useCreateProject();
-    return createElement("button", { onClick: () => createProject(project, { id: "chat_8" }) }, m.create_project_button());
+    const workspace = useWorkspace();
+    return createElement("button", { onClick: () => showCreateProject(workspace, project, { id: "chat_8" }) }, m.create_project_button());
   }
   await render(createElement(TitleBar));
   await act(async () => find("button", m.create_project_button()).click());
