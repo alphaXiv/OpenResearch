@@ -1,3 +1,8 @@
+#![expect(
+    clippy::await_holding_invalid_type,
+    reason = "tokio guards held across awaits, not yet reworked (ORX-872)"
+)]
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -591,7 +596,7 @@ pub(super) fn observations(run: String, summary: &Summary) -> Vec<(String, Obser
                 RunState::Lost { .. } | RunState::Cancelled { .. }
             )
         },
-        |processes| processes.is_empty(),
+        std::vec::Vec::is_empty,
     );
     if let (Some(processes), RunState::Exited { receipt }) = (processes, &summary.state) {
         if receipt.reason == ExitReason::Exited && !processes.is_empty() {

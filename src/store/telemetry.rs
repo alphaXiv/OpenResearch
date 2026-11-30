@@ -668,9 +668,7 @@ impl Store {
                         if measured.is_empty() {
                             return None;
                         }
-                        measured
-                            .into_iter()
-                            .try_fold(0u64, |total, value| total.checked_add(value))
+                        measured.into_iter().try_fold(0u64, u64::checked_add)
                     };
                     let usage = TokenUsage {
                         input_tokens: sum(|u| u.input_tokens),

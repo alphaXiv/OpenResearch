@@ -376,7 +376,7 @@ mod tests {
                 "run",
                 &Cost {
                     micros: 1,
-                    ..billed.clone()
+                    ..billed
                 }
             )
             .unwrap());

@@ -266,7 +266,7 @@ mod tests {
             asked.push(question);
             let answer = answers
                 .get(asked.len() - 1)
-                .map(|answer| answer.to_string());
+                .map(std::string::ToString::to_string);
             Box::pin(async move { Ok(answer) })
         });
         (prompt, asked)

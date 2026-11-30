@@ -66,7 +66,7 @@ impl LocalPlane {
             .as_deref()
             .filter(|c| !c.trim().is_empty())
         {
-            Some(cmd) => println!("  command: {}", cmd),
+            Some(cmd) => println!("  command: {cmd}"),
             None => println!(
                 "  command: — (not set — `orx project edit {} --run-command '<cmd>'`)",
                 project.id
@@ -126,7 +126,7 @@ impl LocalPlane {
         println!("  id:      {}", project.id);
         println!("  name:    {}", project.name);
         match project.run_command.as_deref() {
-            Some(cmd) => println!("  command: {}", cmd),
+            Some(cmd) => println!("  command: {cmd}"),
             None => println!("  command: — (empty)"),
         }
         Ok(())
@@ -223,7 +223,7 @@ impl LocalPlane {
                 Some(parent) => {
                     println!("  parent:   {} (branch {})", parent_id, parent.branch_name)
                 }
-                None => println!("  parent:   {}", parent_id),
+                None => println!("  parent:   {parent_id}"),
             },
             None => println!("  parent:   — (root experiment)"),
         }
@@ -310,7 +310,7 @@ impl LocalPlane {
                     println!("  {detail}");
                 }
                 if let Some(sha) = &run.commit_sha {
-                    println!("  commit:   {}", sha);
+                    println!("  commit:   {sha}");
                 }
             }
             None => println!("  last run: — (never run)"),
@@ -494,7 +494,7 @@ impl LocalPlane {
             }
         }
 
-        println!("\u{2713} Created local {} experiment", kind);
+        println!("\u{2713} Created local {kind} experiment");
         if defaulted_to_root {
             let root = parent_exp.as_ref().unwrap();
             println!("  parent:  {} (project root, defaulted)", root.id);

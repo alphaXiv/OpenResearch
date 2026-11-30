@@ -592,7 +592,6 @@ mod tests {
         let (attempting, attempted) = std::sync::mpsc::channel();
         let writer = std::thread::spawn({
             let ssh_dir = ssh_dir.clone();
-            let default_dir = default_dir.clone();
             move || {
                 attempting.send(()).unwrap();
                 update(&ssh_dir, &default_dir, |entries| {

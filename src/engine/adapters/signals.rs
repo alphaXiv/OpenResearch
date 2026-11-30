@@ -1,3 +1,8 @@
+#![expect(
+    clippy::await_holding_invalid_type,
+    reason = "tokio guards held across awaits, not yet reworked (ORX-872)"
+)]
+
 use super::local::signals::{
     configure, load, note_replaced, publish as publish_snapshot, validate_run,
 };
@@ -1323,6 +1328,7 @@ mod collection_tests {
             (true, &gone, Ok(Some(&silent)), &some, Next::FoldKept),
             (true, &gone, Ok(Some(&silent)), &emptied, Next::FoldKept),
         ];
+        #[expect(clippy::redundant_clone, reason = "`table` still borrows `silent`")]
         let mut quiet = silent.clone();
         quiet.feed(&[], true, 0, false).unwrap();
         quiet.coverage.add_reason("missing_middle");

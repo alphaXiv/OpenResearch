@@ -1,3 +1,8 @@
+#![expect(
+    clippy::await_holding_invalid_type,
+    reason = "tokio guards held across awaits, not yet reworked (ORX-872)"
+)]
+
 use crate::engine::clock::Clock;
 use crate::engine::handle::ApiAccount;
 use crate::engine::*;
@@ -224,7 +229,7 @@ impl<C> Drop for Log<C> {
 fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 pub struct Adapter<A: Api> {

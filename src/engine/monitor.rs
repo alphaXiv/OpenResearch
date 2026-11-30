@@ -5801,7 +5801,7 @@ mod tests {
         assert_eq!(error.to_string(), SIGNALS_UNREADABLE);
         assert!(format!("{error:#}").contains("r1.json"), "{error:#}");
 
-        let mut other = snapshot.clone();
+        let mut other = snapshot;
         other.generation = "g2".into();
         let elsewhere = f.dir.path().join("other.json");
         super::super::adapters::local::signals::publish(&elsewhere, &other).unwrap();
@@ -9836,8 +9836,7 @@ mod tests {
     #[test]
     fn a_large_monitor_keeps_the_newest_points_in_each_series() {
         let points: Vec<Value> = (0..500_000).map(|i| json!([i, 1.5])).collect();
-        let monitor =
-            json!({"rev": 1, "series": {"a": points.clone(), "b": points[..10].to_vec()}});
+        let monitor = json!({"rev": 1, "series": {"a": points, "b": points[..10].to_vec()}});
         let first = bounded(monitor);
         assert!(first.to_string().len() <= MAX_BODY);
         assert_eq!(

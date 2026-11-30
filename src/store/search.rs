@@ -860,7 +860,7 @@ mod tests {
                     .upsert_chat_message(&message(&format!("message-{i}"), "chat", "older history"))
                     .unwrap();
             }
-            let store = Store::open_at(store.data_dir.clone()).unwrap();
+            let store = Store::open_at(store.data_dir).unwrap();
             assert!(store.backfill_chat_search().unwrap());
             let through: i64 = store
                 .conn
@@ -909,7 +909,7 @@ mod tests {
                     .unwrap(),
                 249
             );
-            let reopened = Store::open_at(reopened.data_dir.clone()).unwrap();
+            let reopened = Store::open_at(reopened.data_dir).unwrap();
             assert!(!reopened.backfill_chat_search().unwrap());
             assert_eq!(
                 reopened
@@ -996,7 +996,7 @@ mod tests {
                 .conn
                 .execute("UPDATE chat_messages SET parts_json = 'not json'", [])
                 .unwrap();
-            let store = Store::open_at(store.data_dir.clone()).unwrap();
+            let store = Store::open_at(store.data_dir).unwrap();
             for (id, parts) in [
                 ("string", "[\"abc\"]"),
                 ("children", "[{\"type\":\"tool\",\"children\":\"x\"}]"),

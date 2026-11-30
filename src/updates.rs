@@ -254,7 +254,7 @@ fn parse_manifest(body: &str) -> Result<LatestRelease> {
         .releases
         .iter()
         .find(|r| r.app_name == APP_NAME)
-        .ok_or_else(|| anyhow!("Release manifest has no entry for {}", APP_NAME))?;
+        .ok_or_else(|| anyhow!("Release manifest has no entry for {APP_NAME}"))?;
     let version = Version::parse(&release.app_version)
         .map_err(|e| anyhow!("Could not parse version {:?}: {}", release.app_version, e))?;
     Ok(LatestRelease {
@@ -268,20 +268,14 @@ fn parse_manifest(body: &str) -> Result<LatestRelease> {
 
 /// Fetches the latest released version from GitHub (rate-limit-free permalink).
 pub async fn fetch_latest(timeout: Duration) -> Result<LatestRelease> {
-    let url = format!("{}/releases/latest/download/dist-manifest.json", REPO_URL);
+    let url = format!("{REPO_URL}/releases/latest/download/dist-manifest.json");
     let res = http()
         .get(&url)
         .header("user-agent", UA)
         .timeout(timeout)
         .send()
         .await
-        .map_err(|e| {
-            anyhow!(
-                "Could not fetch the release manifest from {}: {}",
-                REPO_URL,
-                e
-            )
-        })?;
+        .map_err(|e| anyhow!("Could not fetch the release manifest from {REPO_URL}: {e}"))?;
     let status = res.status();
     if !status.is_success() {
         let reason = status.canonical_reason().unwrap_or("");
@@ -304,7 +298,7 @@ pub async fn fetch_release_asset(tag: &str, asset: &str, timeout: Duration) -> R
         .timeout(timeout)
         .send()
         .await
-        .map_err(|e| anyhow!("Could not download {}: {}", url, e))?;
+        .map_err(|e| anyhow!("Could not download {url}: {e}"))?;
     let status = res.status();
     if !status.is_success() {
         let reason = status.canonical_reason().unwrap_or("");
@@ -390,8 +384,7 @@ pub fn receipt_path() -> PathBuf {
             .unwrap_or_else(|| PathBuf::from("."))
             .join(".config")
     });
-    base.join(APP_NAME)
-        .join(format!("{}-receipt.json", APP_NAME))
+    base.join(APP_NAME).join(format!("{APP_NAME}-receipt.json"))
 }
 
 /// Reads the install receipt. `Ok(None)` when it does not exist (i.e. the
@@ -699,7 +692,7 @@ pub fn record_receipt_version(version: &str) -> Result<()> {
 /// before its `Contents/MacOS` parent can be recognized.
 fn current_exe() -> Result<PathBuf> {
     crate::paths::canonicalize(std::env::current_exe()?)
-        .map_err(|e| anyhow!("Could not resolve the running executable: {}", e))
+        .map_err(|e| anyhow!("Could not resolve the running executable: {e}"))
 }
 
 /// Classify the running binary. Successes are memoized: classification
@@ -728,7 +721,7 @@ pub fn auto_update_eligible() -> bool {
     !opted_out()
         && crate::config::auto_update_enabled()
         && current_channel()
-            .map(|channel| channel.self_updates())
+            .map(InstallChannel::self_updates)
             .unwrap_or(false)
 }
 
@@ -1550,7 +1543,7 @@ pub async fn updated_exe_on_disk() -> bool {
     let Ok(exe) = crate::paths::spawnable_exe() else {
         return false;
     };
-    if current_channel().is_ok_and(|channel| channel.has_release_channels()) {
+    if current_channel().is_ok_and(InstallChannel::has_release_channels) {
         let Ok(out) = crate::process::tokio_command(exe)
             .args(["--no-telemetry", "version", "--build-id"])
             .output()
@@ -1885,7 +1878,7 @@ pub async fn apply_now() -> Result<()> {
                 APPLY_NOW_TIMEOUT.as_secs() / 60
             )
         })?
-        .map_err(|e| anyhow!("Could not start the updater: {}", e))?;
+        .map_err(|e| anyhow!("Could not start the updater: {e}"))?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         let detail = stderr.trim();
@@ -2029,7 +2022,7 @@ pub(crate) fn is_outdated(current: &Version, latest: &Version) -> bool {
 }
 
 pub(crate) fn release_available(current: &Version, latest: &Version, tag: &str) -> bool {
-    if current_channel().is_ok_and(|channel| channel.has_release_channels()) {
+    if current_channel().is_ok_and(InstallChannel::has_release_channels) {
         desktop_release_available(current, latest, option_env!("ORX_DESKTOP_CANARY_TAG"), tag)
     } else {
         is_outdated(current, latest)
@@ -3066,9 +3059,7 @@ mod tests {
             assert_eq!(
                 exe_matches_prefix(Path::new(exe), Path::new(prefix)),
                 want,
-                "exe={} prefix={}",
-                exe,
-                prefix
+                "exe={exe} prefix={prefix}"
             );
         }
     }

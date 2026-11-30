@@ -1297,7 +1297,7 @@ fn numbers(text: &str) -> Vec<Number> {
                 .next()
                 .is_some_and(|before| before.trim().is_empty())
             && matches!(bytes.get(end), Some(b'.' | b')'))
-            && bytes.get(end + 1).is_none_or(|b| b.is_ascii_whitespace());
+            && bytes.get(end + 1).is_none_or(u8::is_ascii_whitespace);
         let end = end + usize::from(percent);
         found.push(Number {
             text: text[at..end].to_owned(),

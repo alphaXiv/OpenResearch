@@ -734,7 +734,7 @@ mod plan_tests {
             })
         );
 
-        let mut off = usage.clone();
+        let mut off = usage;
         off["rate_limits"]["extra_usage"]["is_enabled"] = json!(false);
         let Read::Plan(snapshot) = parse_plan(&off, true) else {
             panic!()
@@ -2921,9 +2921,9 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
                     if let Some(state) = part.state.as_mut() {
                         state.status = if is_error { "error" } else { "completed" }.into();
                         if is_error {
-                            state.error = Some(text.clone());
+                            state.error = Some(text);
                         } else {
-                            state.output = Some(text.clone());
+                            state.output = Some(text);
                         }
                     }
                 }
@@ -4727,7 +4727,10 @@ mod tests {
             prompt_id: "p".into(),
             approve,
             resume_mode: resume_mode.map(str::to_string),
-            answers: answers.iter().map(|s| s.to_string()).collect(),
+            answers: answers
+                .iter()
+                .map(std::string::ToString::to_string)
+                .collect(),
             note: note.map(str::to_string),
             annotations: Vec::new(),
             from: None,
@@ -4793,7 +4796,7 @@ mod tests {
         }
         TEST_RUNS_AS_ROOT.store(true, std::sync::atomic::Ordering::Relaxed);
         let ctx = ResumeCtx {
-            host: TurnCtx::test_stub().host.clone(),
+            host: TurnCtx::test_stub().host,
             session_id: "s".into(),
             native_session_id: None,
         };

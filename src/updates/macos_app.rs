@@ -163,7 +163,7 @@ pub async fn update(
         .filter(|(manifest, latest)| super::release_available(current, latest, &manifest.tag))
     else {
         if !background {
-            println!("OpenResearch {} is up to date.", current);
+            println!("OpenResearch {current} is up to date.");
         }
         return Ok(Outcome::Done);
     };
@@ -172,8 +172,7 @@ pub async fn update(
         // Deliberately before the replaceability checks: reporting that a
         // release exists shouldn't require a writable, signed install.
         println!(
-            "OpenResearch {} → {} is available. Re-run without --dry-run to update.",
-            current, latest
+            "OpenResearch {current} → {latest} is available. Re-run without --dry-run to update."
         );
         return Ok(Outcome::Done);
     }
@@ -187,7 +186,7 @@ pub async fn update(
         super::staged_release(&staged, current).is_some_and(|(_, tag)| tag == manifest.tag);
     if !staged_already {
         if !background {
-            eprintln!("Updating OpenResearch {} → {} ...", current, latest);
+            eprintln!("Updating OpenResearch {current} → {latest} ...");
         }
         stage_release(&manifest, &latest, parent, &staged).await?;
     }
@@ -196,8 +195,7 @@ pub async fn update(
         super::record_deferred(&latest.to_string(), &manifest.tag);
         if !background {
             println!(
-                "OpenResearch {} is ready. The running app installs it when it restarts.",
-                latest
+                "OpenResearch {latest} is ready. The running app installs it when it restarts."
             );
         }
         return Ok(Outcome::Deferred);
@@ -220,7 +218,7 @@ fn install(
 
     super::record_installed(&version.to_string(), tag);
     if !background {
-        println!("✓ Updated OpenResearch {} → {}.", current, version);
+        println!("✓ Updated OpenResearch {current} → {version}.");
         println!("Restart the app to run the new version.");
     }
     Ok(Outcome::Done)
@@ -404,7 +402,7 @@ async fn copy_verified_app(mount: &Path, staging: &Path) -> Result<PathBuf> {
         .arg(&source)
         .output()
         .await
-        .map_err(|e| anyhow!("Could not run spctl: {}", e))?;
+        .map_err(|e| anyhow!("Could not run spctl: {e}"))?;
     let verdict = String::from_utf8_lossy(&assess.stderr);
     if !assess.status.success() || !verdict.contains("source=Notarized Developer ID") {
         return Err(anyhow!(
@@ -518,7 +516,7 @@ async fn attach(dmg: &Path) -> Result<PathBuf> {
         .arg(dmg)
         .output()
         .await
-        .map_err(|e| anyhow!("Could not run hdiutil: {}", e))?;
+        .map_err(|e| anyhow!("Could not run hdiutil: {e}"))?;
     if !out.status.success() {
         return Err(anyhow!(
             "Could not mount the downloaded disk image: {}",

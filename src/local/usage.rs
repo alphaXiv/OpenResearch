@@ -518,7 +518,7 @@ impl Plans {
         let mut state = self
             .0
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(slot) = state
             .slots
             .iter_mut()
@@ -601,7 +601,7 @@ impl Drop for Sweep<'_> {
             .0
              .0
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.sweeping = false;
         state.settled = true;
     }
@@ -849,7 +849,7 @@ mod tests {
 
         // A forced read that started before detection had the email still lands.
         assert_eq!(plans.claim(None, now, true), vec![unread.clone()]);
-        plans.sync(vec![known.clone()]);
+        plans.sync(vec![known]);
         plans.finish(&unread, plan(30.0), now, "t2".into());
         assert_eq!(plans.report().unwrap()[0].windows, vec![window(30.0)]);
     }

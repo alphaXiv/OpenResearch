@@ -5,6 +5,11 @@
 //! another model call. A blank project is briefed from the researcher's
 //! onboarding profile instead, and falls back to the UI's pre-written prompts.
 
+#![expect(
+    clippy::await_holding_invalid_type,
+    reason = "tokio guards held across awaits, not yet reworked (ORX-872)"
+)]
+
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -384,7 +389,8 @@ fn cache() -> &'static Cache {
 
 /// These maps hold plain data with no invariant a panic could break.
 fn lock_map<T>(map: &Mutex<T>) -> MutexGuard<'_, T> {
-    map.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    map.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn brief_lock(key: &str) -> Arc<tokio::sync::Mutex<()>> {

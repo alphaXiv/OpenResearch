@@ -897,7 +897,7 @@ fn relocate_opencode_sessions(from: &Path, to: &Path) {
                 .map(|rest| to.join(rest))
                 .unwrap_or_else(|_| path.to_path_buf())
         })
-        .and_then(|changes| changes.map_or(Ok(()), |changes| changes.apply()));
+        .and_then(|changes| changes.map_or(Ok(()), super::native_store::OpenCodeRelocation::apply));
         if let Err(error) = relocated {
             eprintln!(
                 "orx: {} still names {} for this chat: {error}",

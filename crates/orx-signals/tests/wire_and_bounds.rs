@@ -550,7 +550,13 @@ fn independent_row_columns_and_sorted_coverage_are_bounded() {
         record(&mut s, json!({"row":"eval","m":{format!("c{col}"):col}}));
     }
     assert_eq!(s.row_columns["eval"].len(), 64);
-    assert_eq!(s.rows["eval"].iter().map(|r| r.len()).sum::<usize>(), 64);
+    assert_eq!(
+        s.rows["eval"]
+            .iter()
+            .map(std::collections::BTreeMap::len)
+            .sum::<usize>(),
+        64
+    );
     s.coverage.add_reason("z");
     s.coverage.add_reason("a");
     assert!(s.coverage.reasons.windows(2).all(|w| w[0] < w[1]));

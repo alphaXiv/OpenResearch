@@ -1,3 +1,8 @@
+#![expect(
+    clippy::await_holding_invalid_type,
+    reason = "tokio guards held across awaits, not yet reworked (ORX-872)"
+)]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, RwLock};

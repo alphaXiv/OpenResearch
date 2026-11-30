@@ -329,7 +329,7 @@ fn support_files(root: &Path) -> Vec<String> {
         return Vec::new();
     };
     entries
-        .filter_map(|e| e.ok())
+        .filter_map(std::result::Result::ok)
         .filter(|e| e.path().is_file())
         .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
         .filter(|e| {
@@ -1184,7 +1184,7 @@ pub fn upload_form_html(payload: &Payload) -> Result<String> {
         .and_then(|source| crate::local::latex::program_from_source(&source))
         // Overleaf names its engines after the binaries, so the document's
         // `% !TeX program` line carries straight over.
-        .map(|program| program.binary());
+        .map(super::latex::Program::binary);
     let mut fields = String::new();
     for (rel, path) in &payload.files {
         let bytes = std::fs::read(path)?;

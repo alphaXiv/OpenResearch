@@ -1406,7 +1406,9 @@ mod tests {
         let hidden = |ids: &[&str]| {
             models(
                 &catalog,
-                &ids.iter().map(|id| id.to_string()).collect::<Vec<_>>(),
+                &ids.iter()
+                    .map(std::string::ToString::to_string)
+                    .collect::<Vec<_>>(),
             )
         };
         let routes = |models: &[Model]| -> Vec<(String, String)> {

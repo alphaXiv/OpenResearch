@@ -265,7 +265,7 @@ pub(crate) fn transport_error(base: &str, err: reqwest::Error) -> crate::error::
         }
         source = std::error::Error::source(cause);
     }
-    anyhow!("Could not reach alphaXiv at {}: {}", base, detail)
+    anyhow!("Could not reach alphaXiv at {base}: {detail}")
 }
 
 pub(crate) fn http() -> &'static Client {
@@ -358,7 +358,7 @@ async fn send_request(
         let suffix = if detail.is_empty() {
             String::new()
         } else {
-            format!(": {}", detail)
+            format!(": {detail}")
         };
         return Err(ApiResponseError(
             status.as_u16(),
@@ -554,7 +554,7 @@ pub async fn create_sandbox(
 /// One box's provisioning state / SSH target — `GET /sandboxes/{id}`. The
 /// openresearch backend polls this while its box goes provisioning → online.
 pub async fn get_sandbox(creds: &Credentials, sandbox_id: &str) -> Result<SandboxEnvelope> {
-    api_get(creds, &format!("/sandboxes/{}", sandbox_id)).await
+    api_get(creds, &format!("/sandboxes/{sandbox_id}")).await
 }
 
 /// Tear a box down (destroys the provider instance) — `DELETE /sandboxes/{id}`.
@@ -562,7 +562,7 @@ pub async fn delete_sandbox(creds: &Credentials, sandbox_id: &str) -> Result<()>
     request_no_content(
         creds,
         Method::DELETE,
-        &format!("/sandboxes/{}", sandbox_id),
+        &format!("/sandboxes/{sandbox_id}"),
         None,
     )
     .await
@@ -570,7 +570,7 @@ pub async fn delete_sandbox(creds: &Credentials, sandbox_id: &str) -> Result<()>
 
 /// Every sandbox in an org (project-scoped + standalone) — `GET /sandboxes`.
 pub async fn list_sandboxes(creds: &Credentials, org_id: &str) -> Result<ListSandboxes> {
-    api_get(creds, &format!("/sandboxes?organizationId={}", org_id)).await
+    api_get(creds, &format!("/sandboxes?organizationId={org_id}")).await
 }
 
 /// The user's registered SSH public keys — `GET /ssh-keys`. Boxes authorize
@@ -1340,7 +1340,7 @@ pub async fn fetch_paper_pdf(paper_id: &str) -> Result<Vec<u8>> {
         .split('/')
         .any(|segment| segment == "." || segment == "..")
     {
-        return Err(anyhow!("{} is not a paper id", paper_id));
+        return Err(anyhow!("{paper_id} is not a paper id"));
     }
     let url = paper_pdf_url(paper_id);
     let host = if is_arxiv_id(versionless_id(paper_id)) {
@@ -1351,7 +1351,7 @@ pub async fn fetch_paper_pdf(paper_id: &str) -> Result<Vec<u8>> {
     let res = public_get(
         || paper_pdf_http().get(&url),
         host,
-        |e| anyhow!("Could not reach {} at {}: {}", host, url, e),
+        |e| anyhow!("Could not reach {host} at {url}: {e}"),
     )
     .await?;
     let status = res.status();
@@ -1371,13 +1371,13 @@ pub async fn fetch_paper_pdf(paper_id: &str) -> Result<Vec<u8>> {
         .and_then(|value| value.to_str().ok())
         .is_some_and(|value| value.starts_with("application/pdf"));
     if !is_pdf {
-        return Err(anyhow!("{} did not return a PDF", url));
+        return Err(anyhow!("{url} did not return a PDF"));
     }
     if res
         .content_length()
         .is_some_and(|len| len > MAX_PAPER_PDF_BYTES)
     {
-        return Err(anyhow!("{} is too large to download", url));
+        return Err(anyhow!("{url} is too large to download"));
     }
     capped_body(res, MAX_PAPER_PDF_BYTES, &url).await
 }
@@ -1391,11 +1391,10 @@ async fn capped_body(res: reqwest::Response, max: u64, url: &str) -> Result<Vec<
     let mut body = Vec::new();
     let mut stream = res.bytes_stream();
     while let Some(chunk) = stream.next().await {
-        let chunk =
-            chunk.map_err(|e| anyhow!("PDF download from {} was interrupted: {}", url, e))?;
+        let chunk = chunk.map_err(|e| anyhow!("PDF download from {url} was interrupted: {e}"))?;
         body.extend_from_slice(&chunk);
         if body.len() as u64 > max {
-            return Err(anyhow!("{} is too large to download", url));
+            return Err(anyhow!("{url} is too large to download"));
         }
     }
     Ok(body)
@@ -1447,7 +1446,7 @@ pub async fn fetch_paper_github(paper_id: &str) -> Result<Option<String>> {
 /// Returns `Ok(None)` on 404 — i.e. that document hasn't been generated yet.
 pub async fn fetch_paper_markdown(kind: &str, paper_id: &str) -> Result<Option<String>> {
     let base = crate::config::alphaxiv_web_url();
-    let url = format!("{}/{}/{}.md", base, kind, paper_id);
+    let url = format!("{base}/{kind}/{paper_id}.md");
     let res = public_get(
         || http().get(&url),
         "alphaXiv",
@@ -1747,7 +1746,7 @@ pub async fn discover_openalex(
     let res = public_get(
         || openalex_request(url.clone()),
         "OpenAlex",
-        |e| anyhow!("Could not reach OpenAlex at {}: {}", base, e),
+        |e| anyhow!("Could not reach OpenAlex at {base}: {e}"),
     )
     .await?;
     let status = res.status();
@@ -1782,7 +1781,7 @@ pub async fn discover_openalex(
 fn openalex_selector(input: &str) -> String {
     let bare = strip_doi_prefix(input.trim());
     if bare.starts_with("10.") {
-        return format!("doi:{}", bare);
+        return format!("doi:{bare}");
     }
     strip_openalex_prefix(bare).to_string()
 }
@@ -1798,7 +1797,7 @@ pub async fn fetch_openalex_work(id_or_doi: &str) -> Result<Option<OpenAlexWork>
     let res = public_get(
         || openalex_request(&url),
         "OpenAlex",
-        |e| anyhow!("Could not reach OpenAlex at {}: {}", base, e),
+        |e| anyhow!("Could not reach OpenAlex at {base}: {e}"),
     )
     .await?;
     let status = res.status();
@@ -1848,7 +1847,7 @@ pub async fn fetch_biorxiv(doi: &str) -> Result<Option<BiorxivDetail>> {
     let res = public_get(
         || http().get(&url),
         "bioRxiv",
-        |e| anyhow!("Could not reach bioRxiv at {}: {}", base, e),
+        |e| anyhow!("Could not reach bioRxiv at {base}: {e}"),
     )
     .await?;
     let status = res.status();
@@ -1966,7 +1965,7 @@ async fn pubmed_get(base: &str, url: reqwest::Url, action: &str) -> Result<reqwe
     let res = public_get(
         || http().get(url.clone()),
         "PubMed",
-        |e| anyhow!("Could not reach PubMed at {}: {}", base, e),
+        |e| anyhow!("Could not reach PubMed at {base}: {e}"),
     )
     .await?;
     let status = res.status();
@@ -2112,7 +2111,7 @@ fn xml_path<'a, 'i>(
 /// All text under a node, so inline markup (`<i>`, `<sup>`) in titles and abstracts is kept as text.
 fn xml_text(node: roxmltree::Node<'_, '_>) -> String {
     node.descendants()
-        .filter(|n| n.is_text())
+        .filter(roxmltree::Node::is_text)
         .filter_map(|n| n.text())
         .collect::<String>()
         .trim()
@@ -2511,19 +2510,23 @@ mod tests {
 
         assert_eq!(url.path(), "/search/v2/paper/discover/keyword");
         assert_eq!(
-            params.get("q").map(|value| value.as_ref()),
+            params.get("q").map(std::convert::AsRef::as_ref),
             Some("attention & memory")
         );
         assert_eq!(
-            params.get("publishedAfter").map(|value| value.as_ref()),
+            params
+                .get("publishedAfter")
+                .map(std::convert::AsRef::as_ref),
             Some("2024-01-01")
         );
         assert_eq!(
-            params.get("publishedBefore").map(|value| value.as_ref()),
+            params
+                .get("publishedBefore")
+                .map(std::convert::AsRef::as_ref),
             Some("2025-12-31")
         );
         assert_eq!(
-            params.get("prioritize").map(|value| value.as_ref()),
+            params.get("prioritize").map(std::convert::AsRef::as_ref),
             Some("historical")
         );
     }
@@ -2548,16 +2551,16 @@ mod tests {
             .collect::<std::collections::HashMap<_, _>>();
 
         assert_eq!(
-            params.get("search").map(|value| value.as_ref()),
+            params.get("search").map(std::convert::AsRef::as_ref),
             Some("protein folding & agents")
         );
         assert_eq!(
-            params.get("per_page").map(|value| value.as_ref()),
+            params.get("per_page").map(std::convert::AsRef::as_ref),
             Some("60")
         );
         assert_eq!(params.get("sort"), None);
         assert_eq!(
-            params.get("filter").map(|value| value.as_ref()),
+            params.get("filter").map(std::convert::AsRef::as_ref),
             Some("primary_location.source.id:S4306402567,from_publication_date:2024-01-01,to_publication_date:2026-01-31")
         );
     }

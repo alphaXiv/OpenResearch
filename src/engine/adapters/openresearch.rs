@@ -1565,7 +1565,7 @@ mod tests {
         ));
         let after_recovery = HostState {
             last_live_ms: Some(200 + 13 * 60_000),
-            ..after_connect.clone()
+            ..after_connect
         };
         assert!(!rejected_key_expired(
             created_at,
@@ -1615,7 +1615,7 @@ mod tests {
                         ..unreached.clone()
                     },
                 ),
-                (Contact::Live, unreached.clone()),
+                (Contact::Live, unreached),
             ] {
                 assert!(refusal(&launched, &contact, &host, 200).is_none());
             }

@@ -9,6 +9,11 @@
 //! Each server is kept (`crate::keep`): a restart hands it to the next `orx up`, which adopts it;
 //! a quit stops it.
 
+#![expect(
+    clippy::await_holding_invalid_type,
+    reason = "tokio guards held across awaits, not yet reworked (ORX-872)"
+)]
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -93,7 +98,7 @@ pub fn find_opencode() -> Result<PathBuf> {
 /// Ask the OS for a free loopback port (bind :0, read it back, release).
 pub(crate) fn free_port() -> Result<u16> {
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0))
-        .map_err(|e| anyhow!("Could not pick a free port: {}", e))?;
+        .map_err(|e| anyhow!("Could not pick a free port: {e}"))?;
     Ok(listener.local_addr()?.port())
 }
 
@@ -445,7 +450,7 @@ fn write_agent_files(
             repo.join("opencode.json"),
             opencode_config_json(model, PLAYBOOK_REL, mcp.as_ref())?,
         )
-        .map_err(|e| anyhow!("Could not write opencode.json: {}", e))?;
+        .map_err(|e| anyhow!("Could not write opencode.json: {e}"))?;
         None
     };
     Ok((repo, config_override))

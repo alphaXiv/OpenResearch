@@ -1,5 +1,9 @@
 //! Persistent SSH remote host and its private same-user control channel.
 
+#![expect(
+    clippy::await_holding_invalid_type,
+    reason = "tokio guards held across awaits, not yet reworked (ORX-872)"
+)]
 // Windows compiles out the Unix-socket half; what only it reaches stays ungated, since the
 // half returns intact once the channel has a Windows transport.
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
@@ -287,7 +291,7 @@ pub(crate) async fn start_control_server(
     let descriptor_path = descriptor_path(&data_dir)?;
     write_descriptor(&descriptor_path, &descriptor)?;
     let instance_id = descriptor.instance_id.clone();
-    let task_descriptor = descriptor.clone();
+    let task_descriptor = descriptor;
     let control_gate = Arc::new(tokio::sync::Mutex::new(()));
     let task = tokio::spawn(async move {
         loop {

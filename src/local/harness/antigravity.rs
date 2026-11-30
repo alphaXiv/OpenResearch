@@ -1345,7 +1345,7 @@ mod tests {
         assert_eq!(usage.input_tokens, Some(15997));
         assert_eq!(usage.reasoning_tokens, Some(86));
         assert_eq!(usage.total(), Some(16242));
-        let mut inconsistent = result.clone();
+        let mut inconsistent = result;
         inconsistent["usage"]["totalTokens"] = json!(1);
         assert!(turn_usage(&inconsistent).is_none());
         assert!(turn_usage(&json!({"stopReason": "end_turn"})).is_none());

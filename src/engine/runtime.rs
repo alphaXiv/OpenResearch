@@ -183,7 +183,7 @@ fn missing_file(error: &crate::error::Error) -> bool {
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 type HostCell = Arc<OnceCell<HostConn>>;
@@ -1774,7 +1774,12 @@ impl Commands for Runtime {
             .filter(|((host, _), _)| host == alias)
             .filter_map(|(_, cell)| cell.get().cloned())
             .collect();
-        futures::future::join_all(connections.iter().map(|conn| conn.retry_key())).await;
+        futures::future::join_all(
+            connections
+                .iter()
+                .map(super::transport::HostConn::retry_key),
+        )
+        .await;
     }
 
     fn host_target(&self, host: &str, slurm: bool) -> Result<SshTarget> {

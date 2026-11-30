@@ -81,7 +81,7 @@ pub async fn launch_spec(
     // DNS-safe, run-unique token for {{ORX_RUN}} in resource names.
     let run_token = run_id
         .chars()
-        .filter(|c| c.is_ascii_hexdigit())
+        .filter(char::is_ascii_hexdigit)
         .take(10)
         .collect::<String>();
     let spec = k8s::ManifestSpec {

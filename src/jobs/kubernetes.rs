@@ -143,7 +143,7 @@ async fn kubectl_fenced(
         if e.kind() == std::io::ErrorKind::NotFound {
             anyhow!("kubectl not found on PATH — install it to use --backend k8s.")
         } else {
-            anyhow!("Could not run kubectl: {}", e)
+            anyhow!("Could not run kubectl: {e}")
         }
     })?;
     if let Some(fence) = fence {
@@ -723,9 +723,8 @@ fn prepare_docs(
     let parallelism = job["spec"]["parallelism"].as_u64().unwrap_or(1);
     if completions > 1 || parallelism > 1 || job["spec"]["completionMode"] == "Indexed" {
         return Err(anyhow!(
-            "Job '{}' must run a single pod; parallel and Indexed Jobs cannot receive a \
-             pod-local source snapshot safely",
-            job_name
+            "Job '{job_name}' must run a single pod; parallel and Indexed Jobs cannot receive a \
+             pod-local source snapshot safely"
         ));
     }
     label_map(&mut job["spec"]["template"]["metadata"]["labels"]);
@@ -815,17 +814,14 @@ fn prepare_docs(
     }
     let Some(script_container) = script_container else {
         return Err(anyhow!(
-            "no container in Job '{}' runs the experiment: reference the injected script, \
+            "no container in Job '{job_name}' runs the experiment: reference the injected script, \
              e.g. command: [\"bash\", \"-c\", \"eval \\\"$ORX_SCRIPT\\\"\"] — it extracts the source snapshot \
-             and runs the experiment's fixed run command",
-            job_name
+             and runs the experiment's fixed run command"
         ));
     };
     if script_container_count != 1 {
         return Err(anyhow!(
-            "Job '{}' must have exactly one container that references ORX_SCRIPT; found {}",
-            job_name,
-            script_container_count
+            "Job '{job_name}' must have exactly one container that references ORX_SCRIPT; found {script_container_count}"
         ));
     }
     job["spec"]["template"]["metadata"]["annotations"]["kubectl.kubernetes.io/default-container"] =
@@ -1176,7 +1172,7 @@ pub(crate) async fn leader_pod(
         names.push(name);
     }
     names.sort_unstable();
-    Ok(names.first().map(|n| n.to_string()))
+    Ok(names.first().map(std::string::ToString::to_string))
 }
 
 /// RFC3339Nano with trailing zeros trimmed doesn't sort as text; pad the
@@ -1293,7 +1289,7 @@ pub async fn stream_logs(
         .stdout(Stdio::piped())
         .stderr(Stdio::null()) // "waiting to start" noise; state comes from inspect
         .spawn()
-        .map_err(|e| anyhow!("Could not run kubectl logs: {}", e))?;
+        .map_err(|e| anyhow!("Could not run kubectl logs: {e}"))?;
 
     let stdout = child.stdout.take().expect("piped stdout");
     let mut lines = BufReader::new(stdout).lines();
@@ -1305,11 +1301,11 @@ pub async fn stream_logs(
         };
         match next {
             Err(_) => return Ok(false), // idle — let the caller re-check state
-            Ok(Err(e)) => return Err(anyhow!("Could not read kubectl logs output: {}", e)),
+            Ok(Err(e)) => return Err(anyhow!("Could not read kubectl logs output: {e}")),
             Ok(Ok(None)) => {
                 let status = child.wait().await?;
                 if !status.success() {
-                    return Err(anyhow!("kubectl logs exited with {}", status));
+                    return Err(anyhow!("kubectl logs exited with {status}"));
                 }
                 return Ok(true);
             }

@@ -64,10 +64,10 @@ async fn run_alphaxiv(args: &crate::PaperArgs) -> Result<()> {
             println!("alphaXiv: {paper_url}");
             // Best-effort: the GitHub link is useful context, never a reason to fail.
             if let Ok(Some(url)) = github {
-                println!("GitHub: {}", url);
+                println!("GitHub: {url}");
             }
             println!();
-            println!("{}", md);
+            println!("{md}");
             Ok(())
         }
         None if args.full => Err(anyhow!(

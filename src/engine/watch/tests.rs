@@ -288,7 +288,7 @@ fn a_flag_follows_the_turn_that_carries_it() {
         let flag = super::super::flags::new_flag(&store, &row, body, true).unwrap();
         store.raise_flags(&[flag], 1).unwrap()[0]
     };
-    assert_eq!(raise(body.clone()), crate::store::Raise::Raised);
+    assert_eq!(raise(body), crate::store::Raise::Raised);
     let state = || super::super::flags::read(&store, &row).unwrap()[0]["state"].clone();
     assert_eq!(state(), "raised");
     let batch = store.run_notice_batch("chat").unwrap();

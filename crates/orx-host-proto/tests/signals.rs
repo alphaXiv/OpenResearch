@@ -4,7 +4,7 @@ use serde_json::json;
 #[test]
 fn old_summaries_are_accepted_and_new_signals_stay_advisory() {
     let raw = json!({"state":{"phase":"running"},"log_len":4,"notify_len":0,"cleanup":null});
-    let mut summary: Summary = serde_json::from_value(raw.clone()).unwrap();
+    let mut summary: Summary = serde_json::from_value(raw).unwrap();
     assert_eq!(summary.signals, None);
     summary.signals = Some(SignalsSummary {
         generation: "g1".into(),

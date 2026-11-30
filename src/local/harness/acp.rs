@@ -339,7 +339,11 @@ pub(crate) fn orx_mcp_servers(
         .iter()
         .map(|(name, value)| EnvVariable::new(*name, value.clone()))
         .collect();
-    let args = server.args.iter().map(|arg| arg.to_string()).collect();
+    let args = server
+        .args
+        .iter()
+        .map(std::string::ToString::to_string)
+        .collect();
     servers.push(McpServer::Stdio(
         McpServerStdio::new("orx", server.command)
             .args(args)

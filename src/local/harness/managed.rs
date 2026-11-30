@@ -1139,6 +1139,10 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "the held guard is the active turn the install waits for"
+    )]
     async fn opencode_install_waits_for_active_turns() {
         use axum::{routing::get, Router};
 

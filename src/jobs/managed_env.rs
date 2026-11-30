@@ -1,5 +1,10 @@
 //! orx-managed Python venvs for backends driven through a Python SDK (Hugging Face, Modal).
 
+#![expect(
+    clippy::await_holding_invalid_type,
+    reason = "tokio guards held across awaits, not yet reworked (ORX-872)"
+)]
+
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::OnceLock;

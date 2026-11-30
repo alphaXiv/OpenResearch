@@ -210,7 +210,9 @@ pub(crate) async fn add_provider(
     let mut models = None;
     loop {
         {
-            let _lock = WRITE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+            let _lock = WRITE_LOCK
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let mut records = providers()?;
             let duplicate = records.contains_key(&req.provider);
             if !duplicate || models.is_some() {
@@ -246,7 +248,9 @@ pub(crate) async fn add_provider(
 
 pub fn replace_key(id: &str, key: &str) -> Result<()> {
     validate_key(key)?;
-    let _lock = WRITE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let _lock = WRITE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut records = providers()?;
     let Some(Provider {
         credential: ProviderCredential::Key { key: current, .. },
@@ -263,7 +267,9 @@ pub fn replace_key(id: &str, key: &str) -> Result<()> {
 
 /// Renames or re-icons a provider or an endpoint; true when OpenCode's model names carry the name.
 pub fn edit(id: &str, edit: &Edit) -> Result<bool> {
-    let _lock = WRITE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let _lock = WRITE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut records = providers()?;
     if let Some(record) = records.get_mut(id) {
         let renamed = edit.apply(&mut record.name, &mut record.icon)?;
@@ -289,7 +295,9 @@ pub fn edit(id: &str, edit: &Edit) -> Result<bool> {
 
 pub fn record_oauth(path: &Path, id: &str, name: String, icon: Option<Value>) -> Result<()> {
     validate_identity(&name, icon.as_ref())?;
-    let _lock = WRITE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let _lock = WRITE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut records = read_providers(path)?;
     if records
         .get(id)
@@ -312,7 +320,9 @@ pub fn record_oauth(path: &Path, id: &str, name: String, icon: Option<Value>) ->
 
 pub fn remove_provider(id: &str) -> Result<()> {
     {
-        let _lock = WRITE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let _lock = WRITE_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut records = providers()?;
         records.remove(id);
         save_providers(&records)?;
@@ -349,7 +359,9 @@ pub(crate) async fn refresh_alias_models(
             continue;
         };
         let refreshed = crate::local::opencode_signin::provider_models(binary, base, key).await?;
-        let _lock = WRITE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let _lock = WRITE_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut records = providers()?;
         if let Some(Provider {
             credential:
@@ -552,7 +564,9 @@ pub async fn connect(req: Connect) -> Result<(String, bool)> {
             "That model is no longer available. Check the connection again."
         ));
     }
-    let _lock = WRITE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let _lock = WRITE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut connections = read()?;
     let base = req.probe.base_url.trim_end_matches('/').to_owned();
     let id = connections
@@ -589,7 +603,9 @@ fn save(connections: &BTreeMap<String, Connection>) -> Result<()> {
 /// a connection left without models goes too.
 pub fn remove(id: &str, model: Option<&str>) -> Result<()> {
     {
-        let _lock = WRITE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let _lock = WRITE_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut connections = read()?;
         if let (Some(model), Some(connection)) = (model, connections.get_mut(id)) {
             connection.models.remove(model);

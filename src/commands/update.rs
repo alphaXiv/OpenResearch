@@ -144,7 +144,7 @@ async fn apply(args: crate::UpdateArgs) -> Result<Outcome> {
     let latest = if desktop {
         let Some(latest) = updates::fetch_latest_for_channel(Duration::from_secs(10)).await? else {
             if !args.background {
-                println!("orx {} is up to date.", current);
+                println!("orx {current} is up to date.");
             }
             return Ok(Outcome::Done);
         };
@@ -158,7 +158,7 @@ async fn apply(args: crate::UpdateArgs) -> Result<Outcome> {
     updates::record_checked_release(&latest);
     if !updates::release_available(&current, &latest.version, &latest.tag) {
         if !args.background {
-            println!("orx {} is up to date.", current);
+            println!("orx {current} is up to date.");
         }
         return Ok(Outcome::Done);
     }
@@ -245,7 +245,7 @@ fn finish(
         }
     }
     if !background {
-        println!("✓ Updated orx {} → {}.", current, version);
+        println!("✓ Updated orx {current} → {version}.");
     }
     Ok(Outcome::Done)
 }
@@ -257,9 +257,8 @@ fn deferred(version: &semver::Version, tag: &str, background: bool) -> Outcome {
     updates::record_deferred(&version.to_string(), tag);
     if !background {
         println!(
-            "orx {} is ready. The running OpenResearch dashboard installs it when it restarts \
-             (automatically once idle, or with Restart in the dashboard).",
-            version
+            "orx {version} is ready. The running OpenResearch dashboard installs it when it restarts \
+             (automatically once idle, or with Restart in the dashboard)."
         );
     }
     Outcome::Deferred
@@ -280,7 +279,7 @@ async fn defer(current: &semver::Version, background: bool) -> Result<Outcome> {
         latest.filter(|latest| updates::release_available(current, &latest.version, &latest.tag))
     else {
         if !background {
-            println!("orx {} is up to date.", current);
+            println!("orx {current} is up to date.");
         }
         return Ok(Outcome::Done);
     };
@@ -312,11 +311,10 @@ fn run_installer(target: &UpdateTarget, installer: &[u8], quiet: bool) -> Result
     }
     let status = cmd.status();
     let _ = std::fs::remove_file(&script);
-    let status = status.map_err(|e| anyhow!("Could not run the installer: {}", e))?;
+    let status = status.map_err(|e| anyhow!("Could not run the installer: {e}"))?;
     if !status.success() {
         return Err(anyhow!(
-            "The installer exited with {}. The previous orx is untouched.",
-            status
+            "The installer exited with {status}. The previous orx is untouched."
         ));
     }
     Ok(())

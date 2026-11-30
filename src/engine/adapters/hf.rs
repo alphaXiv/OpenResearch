@@ -1,3 +1,8 @@
+#![expect(
+    clippy::await_holding_invalid_type,
+    reason = "tokio guards held across awaits, not yet reworked (ORX-872)"
+)]
+
 use super::api::{self, Api};
 use crate::engine::*;
 use crate::error::{anyhow, Result};

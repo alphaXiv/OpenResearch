@@ -4,6 +4,9 @@ version = "0.0.0"
 edition = "2021"
 publish = false
 
+[lints]
+workspace = true
+
 [target.'cfg(unix)'.dependencies]
 anyhow = "1"
 libc = "0.2"

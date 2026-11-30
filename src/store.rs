@@ -1108,7 +1108,7 @@ fn check_reader_floor(conn: &Connection) -> Result<()> {
             )
             .optional()?;
         if let Some(floor) = floor.filter(|floor| *floor > 1) {
-            return Err(anyhow!("This database requires a newer OpenResearch reader (min_reader_version {}). Update orx before opening it.", floor));
+            return Err(anyhow!("This database requires a newer OpenResearch reader (min_reader_version {floor}). Update orx before opening it."));
         }
     }
     Ok(())
@@ -3277,7 +3277,7 @@ impl Store {
                 project.paper_id,
                 project.created_at,
                 project.updated_at,
-                project.icon.as_ref().map(|icon| icon.to_string()),
+                project.icon.as_ref().map(std::string::ToString::to_string),
                 project.proposal,
             ],
         )?;
@@ -4461,7 +4461,7 @@ impl Store {
                 run_command.is_some(),
                 run_command.flatten(),
                 icon.is_some(),
-                icon.flatten().map(|icon| icon.to_string()),
+                icon.flatten().map(std::string::ToString::to_string),
                 now_ms(),
             ],
         )?;
@@ -7527,7 +7527,7 @@ impl Store {
         let mut lock = stop
             .map(|_| open_lifecycle_lock_at(&self.run_lock_path(CANCEL_LOCK, run_id)?))
             .transpose()?;
-        let _guard = lock.as_mut().map(|lock| lock.write()).transpose()?;
+        let _guard = lock.as_mut().map(fd_lock::RwLock::write).transpose()?;
         let tx = self.begin_immediate()?;
         let contact = tx
             .query_row(
@@ -8490,7 +8490,7 @@ fn insert_local_project(conn: &rusqlite::Connection, p: &LocalProject) -> Result
         params![
             p.id, p.name, p.slug, p.github_owner, p.github_repo,
             p.github_sync_enabled, p.baseline_branch, p.repo_path, p.run_command, p.paper_id,
-            p.created_at, p.updated_at, p.icon.as_ref().map(|icon| icon.to_string()), p.proposal,
+            p.created_at, p.updated_at, p.icon.as_ref().map(std::string::ToString::to_string), p.proposal,
         ],
     )?;
     Ok(())
@@ -13911,7 +13911,7 @@ pub(crate) mod tests {
                 p.run_command,
                 p.paper_id,
                 now_ms(),
-                p.icon.as_ref().map(|icon| icon.to_string()),
+                p.icon.as_ref().map(std::string::ToString::to_string),
             ],
         )
     }
@@ -14002,7 +14002,7 @@ pub(crate) mod tests {
 
             let edit = LocalProject {
                 run_command: Some("python fib.py".into()),
-                ..stale.clone()
+                ..stale
             };
             let refused = write_whole_project_row(&store, &edit).unwrap_err();
             assert!(
@@ -14139,7 +14139,7 @@ pub(crate) mod tests {
         store.promote_local_project(&promoted).unwrap();
         let edit = LocalProject {
             name: "Renamed".into(),
-            ..promoted.clone()
+            ..promoted
         };
         write_whole_project_row(&store, &edit).unwrap();
         let read = store.get_local_project("old").unwrap().unwrap();
@@ -14471,7 +14471,7 @@ pub(crate) mod tests {
             Some(user.id.as_str())
         );
 
-        let mut conflict = turn.clone();
+        let mut conflict = turn;
         conflict.id = "two".into();
         conflict.request_hash = "hash-b".into();
         assert_eq!(
@@ -14874,7 +14874,7 @@ pub(crate) mod tests {
                 id: turn.assistant_message_id.clone(),
                 role: "assistant".into(),
                 completed_at: Some(2000),
-                ..user.clone()
+                ..user
             })
             .unwrap();
         assert!(store.reset_chat_turn_for_retry("turn_1", 3000).unwrap());
@@ -14944,7 +14944,7 @@ pub(crate) mod tests {
         turn.recovery_action = Some("continue".into());
         store.admit_chat_turn(None, &turn).unwrap();
         let assistant = StoredChatMessage {
-            id: turn.assistant_message_id.clone(),
+            id: turn.assistant_message_id,
             session_id: "chat_1".into(),
             role: "assistant".into(),
             parts_json: "[]".into(),
@@ -15129,7 +15129,7 @@ pub(crate) mod tests {
             let steer_barrier = barrier.clone();
             let id = format!("client-{i}");
             let steer_id = id.clone();
-            let turn_id = id.clone();
+            let turn_id = id;
             let steer = std::thread::spawn(move || {
                 let store = Store::open_at(steer_dir).unwrap();
                 steer_barrier.wait();
@@ -15526,7 +15526,7 @@ pub(crate) mod tests {
         ).unwrap();
         let mut side = chat_session_fixture("side");
         side.harness = launch.id.clone();
-        side.side_parent_session_id = Some(parent.id.clone());
+        side.side_parent_session_id = Some(parent.id);
         store.create_chat_session(&side).unwrap();
         assert_eq!(
             store.acp_session_state("side").unwrap().unwrap().launch,

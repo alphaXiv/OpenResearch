@@ -22,6 +22,11 @@
 //! providers are its account line, and the served API supplies the model list
 //! and each model's reasoning `variants`.
 
+#![expect(
+    clippy::await_holding_invalid_type,
+    reason = "tokio guards held across awaits, not yet reworked (ORX-872)"
+)]
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -600,7 +605,9 @@ fn add_source<'a>(
 /// check: only a served OpenCode names them.
 pub(crate) fn delete_found_provider(id: &str) -> Result<()> {
     static REWRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _lock = REWRITE.lock().unwrap_or_else(|error| error.into_inner());
+    let _lock = REWRITE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let (layers, unread) = user_configs();
     if let Some(problem) = unread.into_iter().next() {
         return Err(anyhow!("{problem}"));

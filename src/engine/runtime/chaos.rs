@@ -406,13 +406,12 @@ fn assert_step(
         assert_eq!(
             notices,
             usize::from(phase.is_terminal()),
-            "terminal notices: {}",
-            id
+            "terminal notices: {id}"
         );
         let remote = server.home().join("chaos-root/runs").join(&id);
         if let Ok(metadata) = fs::metadata(remote.join("started")) {
             if let Some(inode) = starts.insert(id.clone(), metadata.ino()) {
-                assert_eq!(inode, metadata.ino(), "started replaced: {}", id);
+                assert_eq!(inode, metadata.ino(), "started replaced: {id}");
             }
         }
         let settled = |path: PathBuf| {
@@ -456,7 +455,7 @@ fn assert_step(
             .unwrap_or_default()
             .lines()
             .count();
-        assert!(launch_count <= 1, "duplicate payload: {}", id);
+        assert!(launch_count <= 1, "duplicate payload: {id}");
         if phase == Phase::Cancelled {
             let started = remote.join("started").exists();
             let (had_started, had_launched) =
@@ -469,7 +468,7 @@ fn assert_step(
         let manifest = server
             .directory()
             .join("store/run-logs")
-            .join(format!("{}.ranges.json", id));
+            .join(format!("{id}.ranges.json"));
         if let Ok(bytes) = fs::read(manifest) {
             let kept: Vec<KeptRange> = serde_json::from_slice(&bytes).unwrap();
             for range in kept {

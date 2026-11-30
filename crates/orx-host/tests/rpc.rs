@@ -273,7 +273,6 @@ fn change_feed_follows_signals_without_log_subscription_and_obeys_wait() {
     );
     assert!(start.elapsed() >= Duration::from_millis(35));
     let feed = {
-        let host = host.clone();
         std::thread::spawn(move || {
             host.handle(Request::Changes {
                 watch: runs,

@@ -29,7 +29,7 @@ pub async fn run(args: crate::ServeArgs) -> Result<()> {
     let port = args.port.unwrap_or(4790);
     let listener = TcpListener::bind(("127.0.0.1", port))
         .await
-        .map_err(|e| anyhow!("Could not bind 127.0.0.1:{}: {}", port, e))?;
+        .map_err(|e| anyhow!("Could not bind 127.0.0.1:{port}: {e}"))?;
     eprintln!("orx serve: listening on http://127.0.0.1:{port}");
 
     loop {

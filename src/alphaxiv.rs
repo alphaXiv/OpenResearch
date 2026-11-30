@@ -742,7 +742,7 @@ pub async fn research_profile() -> Result<crate::telemetry::ResearchProfile> {
     let id = user_id().await?;
     let cached = MEMO
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .as_ref()
         .filter(|(user, at, _)| *user == id && at.elapsed() < PROFILE_TTL)
         .map(|(_, _, profile)| profile.clone());
@@ -812,7 +812,9 @@ pub async fn research_profile() -> Result<crate::telemetry::ResearchProfile> {
     };
     // A partial answer is used once but not remembered, so a blip doesn't stick.
     if complete {
-        *MEMO.lock().unwrap_or_else(|e| e.into_inner()) =
+        *MEMO
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
             Some((id, std::time::Instant::now(), profile.clone()));
     }
     Ok(profile)

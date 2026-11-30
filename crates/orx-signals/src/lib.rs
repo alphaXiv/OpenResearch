@@ -1982,7 +1982,7 @@ mod framing_cost {
         Snapshot::new("r1", "1-100", "g1")
             .feed(&input, false, 0, false)
             .unwrap();
-        assert!(PARSED_BYTES.with(|n| n.get()) < input.len() * 4);
+        assert!(PARSED_BYTES.with(std::cell::Cell::get) < input.len() * 4);
         WORK_LIMIT.with(|limit| limit.set(usize::MAX));
     }
 }

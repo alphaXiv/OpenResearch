@@ -8,6 +8,11 @@
 //! normalized parts into the per-turn assistant message; every flush persists
 //! the message and broadcasts it as a `chat.message` SSE event.
 
+#![expect(
+    clippy::await_holding_invalid_type,
+    reason = "tokio guards held across awaits, not yet reworked (ORX-872)"
+)]
+
 mod adoption;
 pub mod delegation;
 pub mod env_request;
@@ -417,7 +422,7 @@ pub fn record_chat_target(resource: &str, target: &str) {
             .map(|path| path.to_string_lossy().into_owned())
             .unwrap_or_default();
         let event = json!({
-            "scope": scope.to_string(),
+            "scope": scope,
             "command": command,
             "cwd": cwd,
             "resource": resource,
@@ -1406,7 +1411,7 @@ pub fn import_native_chat(
     let session = StoredChatSession {
         profile_id: None,
         id: format!("chat_{}", uuid::Uuid::new_v4()),
-        project_id: project.id.clone(),
+        project_id: project.id,
         harness: harness.to_string(),
         native_session_id: Some(native_id.to_string()),
         native_fork_at: None,
@@ -5585,7 +5590,7 @@ impl ChatHost {
             id,
             session_id: session_id.to_string(),
             client_turn_id,
-            request_hash: queued.request_hash.clone(),
+            request_hash: queued.request_hash,
             payload_json,
             created_at: message.sent_at,
         })?;
@@ -11478,7 +11483,7 @@ fn run_notice_request(
         )?);
         request.messages[0].text = bodies
             .iter()
-            .map(|body| body.as_ref())
+            .map(std::convert::AsRef::as_ref)
             .collect::<Vec<_>>()
             .join("\n\n");
     }
@@ -12257,7 +12262,7 @@ mod session_env_tests {
                 .get_envs()
                 .filter(|(name, _)| *name == key)
                 .last()
-                .and_then(|(_, value)| value.map(|value| value.to_owned()))
+                .and_then(|(_, value)| value.map(std::borrow::ToOwned::to_owned))
         };
         assert_eq!(
             env(&cmd, "ORX_TEST_PROJECT").as_deref(),
@@ -13965,7 +13970,10 @@ mod bridge_tests {
             prompt_id: "p".into(),
             approve,
             resume_mode: None,
-            answers: answers.iter().map(|s| s.to_string()).collect(),
+            answers: answers
+                .iter()
+                .map(std::string::ToString::to_string)
+                .collect(),
             note: note.map(str::to_string),
             annotations: Vec::new(),
             from: None,
@@ -14613,7 +14621,7 @@ mod bridge_tests {
                                 result_native_session_id: unprimed.native_session_id.clone(),
                                 result_native_message_id: None,
                                 parts_json: serde_json::to_string(&[WirePart::tool("failure", "error", "error", Some("Unconfirmed delivery".into()))]).unwrap(),
-                                ..first.clone()
+                                ..first
                             };
                             store.upsert_chat_message_on_branch(&failure).unwrap();
                             let unprimed = store.get_chat_session(&unprimed.id).unwrap().unwrap();
@@ -18563,7 +18571,7 @@ mod transcript_tree_tests {
             .set_chat_session_active_leaf(&parent.id, Some("a2"))
             .unwrap();
         let mut later = said("later", "user", Some("a3"), "do not inherit this");
-        later.session_id = parent.id.clone();
+        later.session_id = parent.id;
         store.upsert_chat_message(&later).unwrap();
         drop(store);
         let store = Store::open_at(dir.clone()).unwrap();
@@ -18606,7 +18614,7 @@ mod transcript_tree_tests {
         let side = side_chat_session(&parent, &[]);
         store.create_chat_session(&side).unwrap();
         let mut later = said("later", "user", None, "new parent context");
-        later.session_id = parent.id.clone();
+        later.session_id = parent.id;
         store.upsert_chat_message(&later).unwrap();
         assert_eq!(effective_bootstrap_context(&store, &side).unwrap(), None);
         drop(store);

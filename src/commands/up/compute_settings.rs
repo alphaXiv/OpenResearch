@@ -376,7 +376,7 @@ pub(super) async fn vercel_settings_json() -> Value {
         "maskedToken": token.as_ref().map(|(token, _)| mask_token(token)),
         "projectId": vercel::credential(vercel::PROJECT_ID).map(|(id, _)| id),
         "scopes": scopes.as_ref().and_then(|scopes| scopes.as_ref().ok()),
-        "error": scopes.and_then(|scopes| scopes.err()).map(|error| error.to_string()),
+        "error": scopes.and_then(std::result::Result::err).map(|error| error.to_string()),
     })
 }
 

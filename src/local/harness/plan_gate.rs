@@ -853,7 +853,7 @@ mod tests {
         use clap::CommandFactory;
         let cmd = crate::Cli::command();
         let real: std::collections::HashSet<&str> =
-            cmd.get_subcommands().map(|s| s.get_name()).collect();
+            cmd.get_subcommands().map(clap::Command::get_name).collect();
         for verb in WHOLE_VERB_READS {
             assert!(
                 real.contains(verb),

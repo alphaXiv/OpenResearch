@@ -13,6 +13,11 @@
 //! are plain UUIDs persisted as rollout files under the selected `CODEX_HOME`,
 //! so `thread/resume {threadId}` survives an `orx up` restart.
 
+#![expect(
+    clippy::await_holding_invalid_type,
+    reason = "tokio guards held across awaits, not yet reworked (ORX-872)"
+)]
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};

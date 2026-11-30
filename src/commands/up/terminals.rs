@@ -1,6 +1,11 @@
 //! Project terminals: each a shell in a keeper, attached to by this server for as long as it
 //! runs, so a page that reloads or comes back after a restart returns to the same shell.
 
+#![expect(
+    clippy::await_holding_invalid_type,
+    reason = "tokio guards held across awaits, not yet reworked (ORX-872)"
+)]
+
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};

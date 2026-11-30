@@ -158,15 +158,14 @@ pub async fn update(
         .filter(|(manifest, latest)| super::release_available(current, latest, &manifest.tag))
     else {
         if !background {
-            println!("OpenResearch {} is up to date.", current);
+            println!("OpenResearch {current} is up to date.");
         }
         return Ok(Outcome::Done);
     };
 
     if dry_run {
         println!(
-            "OpenResearch {} → {} is available. Re-run without --dry-run to update.",
-            current, latest
+            "OpenResearch {current} → {latest} is available. Re-run without --dry-run to update."
         );
         return Ok(Outcome::Done);
     }
@@ -184,7 +183,7 @@ pub async fn update(
             )
         })?;
         if !background {
-            eprintln!("Updating OpenResearch {} → {} ...", current, latest);
+            eprintln!("Updating OpenResearch {current} → {latest} ...");
         }
 
         let bytes = super::fetch_release_asset(
@@ -212,8 +211,7 @@ pub async fn update(
         super::record_deferred(&latest.to_string(), &manifest.tag);
         if !background {
             println!(
-                "OpenResearch {} is ready. The running app installs it when it restarts.",
-                latest
+                "OpenResearch {latest} is ready. The running app installs it when it restarts."
             );
         }
         return Ok(Outcome::Deferred);
@@ -297,7 +295,7 @@ fn install(
 
     super::record_installed(&version.to_string(), tag);
     if !background {
-        println!("✓ Updated OpenResearch {} → {}.", current, version);
+        println!("✓ Updated OpenResearch {current} → {version}.");
         println!("Restart the app to run the new version.");
     }
     Ok(Outcome::Done)

@@ -149,7 +149,7 @@ pub struct BackendDescriptor {
 
 impl BackendDescriptor {
     pub fn parse(json: &str) -> Result<Self> {
-        serde_json::from_str(json).map_err(|e| anyhow!("Unreadable backend descriptor: {}", e))
+        serde_json::from_str(json).map_err(|e| anyhow!("Unreadable backend descriptor: {e}"))
     }
 
     /// Writes a 0.2.x row for tests; orx no longer writes descriptors.
