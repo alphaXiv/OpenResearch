@@ -72,7 +72,7 @@ async function inlineAssets(assets: Asset[], signal: AbortSignal) {
       !typePrefixes.some((prefix) => type.startsWith(prefix)) ||
       !(Number.isFinite(size) && size > 0 && size <= budget)
     ) {
-      // eslint-disable-next-line no-restricted-syntax -- dropping a download the page will not inline
+      // oxlint-disable-next-line local/no-empty-catch-callback -- dropping a download the page will not inline
       await response.body?.cancel().catch(() => {});
       continue;
     }

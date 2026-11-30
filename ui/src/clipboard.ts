@@ -45,7 +45,7 @@ export async function copyImageToClipboard(image: HTMLImageElement) {
     cause = error instanceof Error ? error.message : String(error);
     throw error;
   });
-  // eslint-disable-next-line no-restricted-syntax -- only marks the rejection handled; the write below reports it
+  // oxlint-disable-next-line local/no-empty-catch-callback -- only marks the rejection handled; the write below reports it
   png.catch(() => {});
   try {
     // WebKit needs the write started inside the click, with a pending blob, and accepts only image/png.

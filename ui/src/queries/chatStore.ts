@@ -26,7 +26,7 @@ export function createChatStore(
       if (!isCurrentScope(workspaceScope())) throw new DOMException("Workspace changed", "AbortError");
       return write();
     });
-    // eslint-disable-next-line no-restricted-syntax -- the tail only orders writes; each write's caller gets its failure
+    // oxlint-disable-next-line local/no-empty-catch-callback -- the tail only orders writes; each write's caller gets its failure
     writeTail = result.catch(() => {});
     return {
       run<T>(write: () => Promise<T>) {

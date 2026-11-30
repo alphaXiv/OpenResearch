@@ -7425,6 +7425,7 @@ export function ChatPanel({
       el.animate([{ opacity: 1, transform: held }, { opacity: 0, transform: held }], { duration: RAIL_FADE_MS / 2, easing: "ease-out", fill: "forwards" }).finished.then(() => {
         railGhosts.current.delete(key);
         setRailGhostsSettled((settled) => settled + 1);
+        // oxlint-disable-next-line local/no-empty-catch-callback -- only a cancelled fade rejects, and the ghost's next fade settles it
       }, () => {});
     }
 

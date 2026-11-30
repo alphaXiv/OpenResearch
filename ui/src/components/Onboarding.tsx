@@ -226,7 +226,7 @@ export function Onboarding(props: OnboardingProps) {
     // Wait out a pending snapshot: an install detection still in flight must
     // not read as "not installed" and trigger an unattended setup.
     if (remote || installStarted.current || anyPending || !opencodeMissing) return;
-    // eslint-disable-next-line no-restricted-syntax -- installFreeModels puts its failure on the free models tile
+    // oxlint-disable-next-line local/no-empty-catch-callback -- installFreeModels puts its failure on the free models tile
     void installFreeModels().catch(() => {});
   }, [harnesses, remote]);
 
@@ -341,7 +341,7 @@ export function Onboarding(props: OnboardingProps) {
               onboarding={{
                 host: props.remote ? props.host : undefined,
                 onAdded,
-                // eslint-disable-next-line no-restricted-syntax -- installFreeModels puts its failure on the free models tile
+                // oxlint-disable-next-line local/no-empty-catch-callback -- installFreeModels puts its failure on the free models tile
                 freeModels: { ...freeModels, onInstall: () => void installFreeModels().catch(() => {}) },
               }}
             />
