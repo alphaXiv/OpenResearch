@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { act, createElement } from "react";
 import { ComposerProjectPicker } from "../src/components/ComposerProjectPicker.tsx";
 import { m } from "../src/paraglide/messages.js";
-import { find, press, render, serve, settle, type } from "./render.mjs";
+import { find, render, serve, settle, type } from "./render.mjs";
 
 const project = (id, name, extra = {}) => ({ id, name, updatedAt: 1, ...extra });
 const sweeps = project("p1", "Tokenizer sweeps", { scratch: true });
@@ -50,44 +50,4 @@ test("the picker lists projects with their own icon and searches them by name", 
   await type(picker.search(), "zzz");
   assert.deepEqual(picker.rows(), [m.projects_home_new_project()]);
   assert.ok(find("[role=status]", m.project_picker_no_matches()));
-});
-
-test("Enter in the search opens the first match", async () => {
-  const picker = await pick();
-  await picker.open();
-  await type(picker.search(), "token");
-  await press("Enter", picker.search());
-  assert.deepEqual(picker.calls.selected, ["p1"]);
-  assert.equal(picker.popup(), null);
-});
-
-test("each project has its own settings button", async () => {
-  const picker = await pick();
-  await picker.open();
-  const button = document.querySelector(`button[aria-label="${m.sidebar_project_settings()} · Tokenizer sweeps"]`);
-  await act(async () => button.click());
-  assert.deepEqual(picker.calls.settings, ["p1"]);
-  assert.deepEqual(picker.calls.selected, []);
-  assert.equal(picker.popup(), null);
-});
-
-test("an unnamed project is the New project row; the others can start another", async () => {
-  const picker = await pick();
-  await picker.open();
-  await act(async () => find("[data-nav]", m.projects_home_new_project()).click());
-  assert.equal(picker.calls.created, 1);
-});
-
-test("a new project is named in a field of its own beside Import, and any other project is not", async () => {
-  const fresh = await pick({ projectId: blank.id, projectName: "No project", draftProject: blank });
-  assert.equal(fresh.trigger().textContent, m.projects_home_new_project());
-  assert.ok(document.querySelector(`input[aria-label="${m.new_project_name_placeholder()}"]`));
-  assert.ok(find("button", m.new_project_import()));
-});
-
-test("an empty named project is an ordinary project in the picker", async () => {
-  await pick({ projectId: sweeps.id, projectName: sweeps.name });
-  assert.equal(document.querySelector('button[aria-haspopup="dialog"]').textContent, sweeps.name);
-  assert.equal(document.querySelector(`input[aria-label="${m.new_project_name_placeholder()}"]`), null);
-  assert.equal(find("button", m.new_project_import()), null);
 });

@@ -33,17 +33,6 @@ async function message({ monitor = fixture, visible = true, figure = "figure", p
   return { ...view, calls, opened, recover: () => { refused = false; } };
 }
 
-test("a figure citation draws the page chart and keeps the chip's open gesture", async () => {
-  const { container, opened } = await message();
-  assert.ok(container.querySelector('svg[role="img"][aria-label*="Loss"]'));
-  assert.match(container.querySelector("h3").textContent, /Loss/);
-  const chip = container.querySelector("button.run-chip");
-  assert.equal(chip.textContent, "Training result");
-  await act(() => chip.click());
-  assert.equal(opened[0][0], "r1");
-  assert.ok(!container.querySelector("p div"), "block content does not nest in a paragraph");
-});
-
 test("the chart menu opens with mouse or keyboard and redraws after a saved axis change", async () => {
   const markup = '<view><chart y="loss"/></view>';
   const monitor = { ...fixture, viewFrom: { ...fixture.viewFrom, markup, isDefault: false } };

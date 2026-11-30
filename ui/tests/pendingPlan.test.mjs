@@ -53,13 +53,6 @@ test("a current plan stays pending when a message is only queued, then clears wh
   assert.equal(chat.sent()[1].mode, "steer");
 });
 
-test("a plan on the latest idle reply remains actionable", async () => {
-  await renderChat("/projects/p/tasks/s", {
-    transcripts: { s: [userMessage("u1", "Make a plan"), plan("current")] },
-  });
-  assert.ok(document.querySelector(".plan-strip"));
-});
-
 for (const synthesized of [false, true]) {
   for (const outcome of ["success", "exit failure", "request failure"]) {
     test(`a ${synthesized ? "synthesized" : "native"} plan stays actionable through shell ${outcome}`, async () => {

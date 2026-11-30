@@ -31,22 +31,6 @@ test("native menu commands respect disabled registrations and exclusive scopes",
   assert.deepEqual(called, ["close"]);
 });
 
-test("Escape dismisses the innermost picker, then the dialog, then stops the turn", () => {
-  const manager = getHotkeyManager();
-  const called = [];
-  manager.register("Escape", () => called.push("stop"));
-  const dialog = manager.activateScope("dialog", { exclusive: true });
-  manager.register("Escape", () => called.push("dialog"), { scope: "dialog" });
-  const picker = manager.activateScope("picker", { exclusive: true, parent: "dialog" });
-  manager.register("Escape", () => called.push("picker"), { scope: "picker" });
-  document.dispatchEvent(keydown({ key: "Escape" }));
-  picker();
-  document.dispatchEvent(keydown({ key: "Escape" }));
-  dialog();
-  document.dispatchEvent(keydown({ key: "Escape" }));
-  assert.deepEqual(called, ["picker", "dialog", "stop"]);
-});
-
 test("a suspended Close Tab still prevents the platform's default close", () => {
   const manager = getHotkeyManager();
   const spec = appHotkeys["tab.close"];

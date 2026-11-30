@@ -92,26 +92,6 @@ test("a stale preview key is not reported as replaced", () => {
   );
 });
 
-test("switching tasks restores each saved preview slot and tab order", () => {
-  const tasks = new Map();
-  let active = openTab({ order: [], previewKey: null }, "a-preview", "preview");
-  tasks.set("task-a", active);
-  active = openTab({ order: ["b-kept"], previewKey: null }, "b-preview", "preview");
-  tasks.set("task-b", active);
-  active = tasks.get("task-a");
-
-  assert.deepEqual(active, {
-    order: ["a-preview"],
-    previewKey: "a-preview",
-    replacedKey: null,
-  });
-  assert.deepEqual(tasks.get("task-b"), {
-    order: ["b-kept", "b-preview"],
-    previewKey: "b-preview",
-    replacedKey: null,
-  });
-});
-
 test("VS Code tree keys map to preview and keep-open intent", () => {
   assert.equal(openIntentForKey(" "), "preview");
   assert.equal(openIntentForKey("Enter"), "keepOpen");

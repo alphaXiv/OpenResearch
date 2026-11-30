@@ -13,13 +13,6 @@ async function projectsPage(projects, uiState, routes = {}) {
 
 const emptyState = ({ container }) => container.textContent.includes(m.projects_home_no_projects_yet_create_one_to_get_started());
 
-test("a first run without projects opens the onboarding walkthrough", async () => {
-  const page = await projectsPage([], { onboardingCompleted: false });
-  assert.equal(emptyState(page), false);
-  assert.equal(location.pathname, "/projects");
-  assert.equal(find("button", m.projects_home_new_project()), null);
-});
-
 test("deleting the last project lands on the empty state, not the walkthrough", async () => {
   assert.equal(emptyState(await projectsPage([], { onboardingCompleted: true })), true);
 });

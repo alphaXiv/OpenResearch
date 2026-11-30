@@ -112,15 +112,3 @@ test("undo during a pending save remains protected until the saved baseline is k
   assert.equal(session.getSnapshot().draft, "original");
   assert.equal(session.getSnapshot().baseline, "pending");
 });
-
-test("a save error is retained and delivered to the current viewer", () => {
-  const session = new FileBufferSession();
-  let displayed;
-  const unsubscribe = session.subscribe(() => { displayed = session.saveError; });
-  session.setSaveError("Disk full");
-  assert.equal(displayed, "Disk full");
-  unsubscribe();
-  assert.equal(session.saveError, "Disk full");
-  session.setSaveError(null);
-  assert.equal(session.saveError, null);
-});

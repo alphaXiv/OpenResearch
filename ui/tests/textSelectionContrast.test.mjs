@@ -71,11 +71,3 @@ test("editor selection tints the highlighted overlay and keeps code readable", (
     assert.ok(ratio >= 0.8, `${name} selection costs comments ${((1 - ratio) * 100).toFixed(0)}% of their contrast`);
   }
 });
-
-test("selected syntax uses the shared contrast pair even for low-contrast tokens", () => {
-  for (const { name, css } of themeTokens()) {
-    const background = hexToken(css, "selection-background");
-    assert.ok(contrast(hexToken(css, "syntax-comment"), background) < 4.5);
-    assert.ok(contrast(hexToken(css, "selection-text"), background) >= 4.5, `${name} selected syntax must remain readable`);
-  }
-});

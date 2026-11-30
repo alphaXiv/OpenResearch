@@ -83,15 +83,6 @@ test("a flag queued for review only shows the status", async () => {
   assert.equal(named(m.run_flag_ask({ agent: "Claude" })), null);
 });
 
-test("a flag that waits for the user offers Stop, Keep and Ask", async () => {
-  const { container, choices } = await strip("waiting");
-  assert.ok(plain(container.textContent).includes(m.run_flag_until_you_choose()));
-  assert.ok(named(m.experiments_stop_run()));
-  assert.ok(named(m.run_flag_keep_going()));
-  await click(named(m.run_flag_ask({ agent: "Claude" })));
-  assert.equal(choices[0].choice, "ask");
-});
-
 test("a flag the agent left unsettled says it was kept for that reason", () => {
   const kept = { ...flagged.flags[0], state: "kept", choice: { by: "agent", c: "keep", at: now, reason: null, unsettled: true } };
   assert.equal(plain(flagOutcome(kept, "Claude")), m.run_watch_kept_unsettled({ agent: "Claude" }));

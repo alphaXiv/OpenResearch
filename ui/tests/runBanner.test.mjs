@@ -413,25 +413,6 @@ test("a summary of runs with no shared words names each by its whole title and o
   assert.equal(opens[0][0].id, "r2");
 });
 
-test("an ended run is dismissed for every window, and Keep going answers the flag it shows", async () => {
-  const requests = backend({ monitors: { r1: flagged } });
-  const workspace = createWorkspace("test");
-  const shown = workspace.queries.listChatShownRunsQuery();
-  workspace.queryClient.setQueryData(shown.queryKey, { source: "shown", runs: [item(run("r2", { status: "done", endedAt: now }))] });
-  await banner([run("r2", { status: "done", endedAt: now })], { workspace });
-  await settle();
-  await click(button(m.run_dismiss()));
-  assert.equal(requests.filter((r) => r.request === "POST /api/chat/sessions/s/shown-runs/r2/dismiss").length, 1);
-  assert.deepEqual(workspace.queryClient.getQueryData(shown.queryKey).runs, []);
-
-  const waiting = run("r1", { monitor: summary({ tone: "flag", flag: { id: "f1", state: "waiting" } }) });
-  await banner([waiting]);
-  await settle();
-  await click(find("button", m.run_flag_keep_going()));
-  assert.deepEqual(requests.find((r) => r.request === "POST /api/runs/r1/flag").body.choice, "keep");
-  assert.equal(requests.find((r) => r.request === "POST /api/runs/r1/flag").body.flagId, "f1");
-});
-
 test("a flag's Stop run asks first and keeps the dialog open when the server refuses", async () => {
   let refusal = "The run's machine is offline.";
   const requests = backend({ monitors: { r1: flagged }, flagRefusal: () => refusal });

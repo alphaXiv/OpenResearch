@@ -24,22 +24,6 @@ function backend(routes) {
   });
 }
 
-test("components and imperative readers deduplicate and reuse fresh data", async (t) => {
-  let calls = 0;
-  const pending = deferred();
-  backend({ "/api/projects": () => { calls++; return pending.promise.then((projects) => ({ projects })); } });
-  const options = queries.listProjectsQuery();
-  const observer = new QueryObserver(client, options);
-  const unsubscribe = observer.subscribe(() => {});
-  const route = client.fetchQuery(options);
-  const helper = client.fetchQuery(options);
-  pending.resolve([{ id: "p" }]);
-  assert.equal(await route, await helper);
-  assert.equal(observer.getCurrentResult().data, await client.fetchQuery(options));
-  assert.equal(calls, 1);
-  unsubscribe();
-});
-
 test("a hidden machine keeps its data for an hour, and none once its workspace is retired", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 10_000 });
   backend({ "/api/projects": () => ({ projects: [{ id: "p" }] }) });

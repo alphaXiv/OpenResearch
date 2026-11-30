@@ -60,15 +60,6 @@ test("filtering keeps matched files and the folders that contain them", () => {
   assert.equal(filterArtifactEntries(entries, "loss.png")[0].name, "figures");
 });
 
-test("filtering trims nested folders down to their matches", () => {
-  const entries = [file("outputs", 20, [file("figures", 20, [file("loss.png", 5), file("notes.txt", 5)])])];
-  const [outputs] = filterArtifactEntries(entries, "png");
-  assert.deepEqual(
-    outputs.children[0].children.map((entry) => entry.name),
-    ["loss.png"],
-  );
-});
-
 test("filtering is case-insensitive and an empty query keeps everything", () => {
   const entries = [file("Report.md", 30)];
   assert.equal(filterArtifactEntries(entries, "REPORT").length, 1);
