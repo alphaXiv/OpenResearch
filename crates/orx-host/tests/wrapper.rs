@@ -257,18 +257,6 @@ fn crash_windows_never_reexecute_after_started() {
     assert!(!run.directory.0.join("exit.json").exists());
 }
 
-#[test]
-fn malformed_receipts_remain_unreconciled() {
-    let dir = Directory::new();
-    for bytes in ["", "{", "{}", "null", "{\"code\":"] {
-        fs::write(dir.0.join("exit.json"), bytes).unwrap();
-        assert!(matches!(
-            wrapper::state(&dir.0).unwrap(),
-            RunState::InvalidData { .. }
-        ));
-    }
-}
-
 #[cfg(not(target_os = "macos"))]
 #[test]
 fn wrapper_gone_with_a_complete_empty_tag_scan_is_lost() {

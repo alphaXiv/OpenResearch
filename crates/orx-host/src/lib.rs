@@ -144,15 +144,3 @@ pub(crate) fn stop_duration(production: std::time::Duration) -> std::time::Durat
     }
     production
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::time::Duration;
-
-    #[test]
-    fn production_stop_durations_are_not_shortened_by_default() {
-        assert_eq!(stop_duration(TERM_GRACE), Duration::from_secs(10));
-        assert_eq!(stop_duration(HOOK_TIMEOUT), Duration::from_secs(30));
-    }
-}

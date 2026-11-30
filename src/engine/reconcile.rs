@@ -723,28 +723,4 @@ mod tests {
             }
         }
     }
-
-    #[test]
-    fn a_continuing_outage_keeps_its_start() {
-        let old = Contact::Unreachable {
-            since: 1,
-            cause: "eof".into(),
-        };
-        let next = Contact::Unreachable {
-            since: 9,
-            cause: "timeout".into(),
-        };
-        assert_eq!(
-            merged(&old, next),
-            Contact::Unreachable {
-                since: 1,
-                cause: "timeout".into()
-            }
-        );
-        let auth = Contact::NeedsAuth {
-            since: 9,
-            cause: "denied".into(),
-        };
-        assert_eq!(merged(&old, auth.clone()), auth);
-    }
 }

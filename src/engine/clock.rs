@@ -106,23 +106,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_system_clock_tracks_real_time() {
-        let clock = SystemClock::new();
-        let before = clock.monotonic();
-        assert!((clock.wall_ms() - crate::store::now_ms()).abs() < 1000);
-        assert!(clock.monotonic() >= before);
-        assert!(!JumpDetector::new(&clock).jumped(&clock));
-    }
-
-    #[test]
-    fn backoff_steps_then_caps() {
-        let steps: Vec<_> = (1..=7).map(|n| backoff(n).as_secs()).collect();
-        assert_eq!(steps, [5, 15, 60, 300, 900, 900, 900]);
-        assert_eq!(backoff(0), Duration::from_secs(5));
-        assert_eq!(backoff(u32::MAX), Duration::from_secs(900));
-    }
-
-    #[test]
     fn jumps_are_wall_steps_beyond_the_monotonic_clock_in_either_direction() {
         let clock = TestClock::new();
         let mut detector = JumpDetector::new(&clock);

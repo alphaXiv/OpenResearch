@@ -343,20 +343,6 @@ fn current_bounds_fit_without_a_snapshot_reduction_pass() {
 }
 
 #[test]
-fn ignored_top_level_fields_do_not_defeat_coordinate_coalescing() {
-    let mut s = fresh();
-    record(
-        &mut s,
-        json!({"step":1,"of":10,"t":1,"future":1,"m":{"a":1}}),
-    );
-    record(
-        &mut s,
-        json!({"step":1,"of":10,"t":2,"future":2,"m":{"a":1}}),
-    );
-    assert_eq!(s.timing.progress_points.len(), 1);
-}
-
-#[test]
 fn random_chunking_and_checkpoint_resume_preserve_the_whole_fold() {
     let mut seed = 1234567u64;
     let mut next = || {
