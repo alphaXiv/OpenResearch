@@ -1815,9 +1815,7 @@ fn git(dir: &Path, args: &[&str]) -> Result<String> {
     // The prewarm's children yield to the catalog fill and to foreground work;
     // a click landing mid-build flips the rest back to normal priority.
     #[cfg(windows)]
-    if BACKGROUND_BUILD.with(|flag| flag.get())
-        && !FOREGROUND_WANTED.load(std::sync::atomic::Ordering::Relaxed)
-    {
+    if BACKGROUND_BUILD.get() && !FOREGROUND_WANTED.load(std::sync::atomic::Ordering::Relaxed) {
         use std::os::windows::process::CommandExt;
         command.creation_flags(
             windows_sys::Win32::System::Threading::IDLE_PRIORITY_CLASS

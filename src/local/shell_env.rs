@@ -541,10 +541,10 @@ mod tests {
         }
 
         let paths = std::env::join_paths([
-            PathBuf::new(),
-            PathBuf::from("bin"),
-            early.clone(),
-            late.clone(),
+            std::path::Path::new(""),
+            std::path::Path::new("bin"),
+            &early,
+            &late,
         ])
         .expect("join");
         assert_eq!(search_in(&paths, "tool"), Some(early.join(TOOL)));

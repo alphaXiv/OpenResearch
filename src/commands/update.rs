@@ -119,7 +119,7 @@ async fn apply(args: crate::UpdateArgs) -> Result<Outcome> {
 
     #[cfg(windows)]
     let desktop = matches!(target, UpdateTarget::Portable(_))
-        && updates::current_channel().is_ok_and(|channel| channel.has_release_channels());
+        && updates::current_channel().is_ok_and(updates::InstallChannel::has_release_channels);
     #[cfg(not(windows))]
     let desktop = false;
 

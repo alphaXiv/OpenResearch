@@ -3053,8 +3053,8 @@ mod tests {
         std::fs::create_dir_all(outbox_dir()).unwrap();
         std::fs::write(&snapshot, serde_json::to_vec(&payload).unwrap()).unwrap();
         assert_eq!(
-            read_queued_payload(&snapshot).unwrap(),
-            Some(payload.clone())
+            read_queued_payload(&snapshot).unwrap().as_ref(),
+            Some(&payload)
         );
 
         #[cfg(unix)]
