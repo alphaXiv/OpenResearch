@@ -1,0 +1,5 @@
+# ast-grep lints: `ast-grep scan` checks the tree, `ast-grep test` checks the rules.
+ruleDirs:
+  - .ast-grep/rules
+testConfigs:
+  - testDir: .ast-grep/tests

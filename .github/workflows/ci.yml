@@ -178,6 +178,24 @@ jobs:
           cargo fmt --manifest-path windows/launcher/Cargo.toml --check
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Cache ast-grep
+        if: ${{ !cancelled() }}
+        id: ast-grep
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/.cache/ast-grep
+          key: ast-grep-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.ast-grep/requirements.txt') }}
+      - name: Install ast-grep
+        if: ${{ !cancelled() && steps.ast-grep.outputs.cache-hit != 'true' }}
+        run: |
+          python3 -m venv ~/.cache/ast-grep
+          ~/.cache/ast-grep/bin/pip install --disable-pip-version-check --only-binary=:all: --require-hashes -r .ast-grep/requirements.txt
+      # The files it covers are listed in .ast-grep/rules/no-untyped-json-indexing.yml.
+      - name: Untyped JSON indexing
+        if: ${{ !cancelled() }}
+        run: |
+          ~/.cache/ast-grep/bin/ast-grep test --skip-snapshot-tests
+          ~/.cache/ast-grep/bin/ast-grep scan
 
   rust:
     name: Rust (${{ matrix.name }})

@@ -1,0 +1,61 @@
+id: no-untyped-json-indexing
+language: rust
+severity: error
+message: Read this JSON through a typed struct, not by a string key.
+note: |
+  A misspelled or renamed key in `value["key"]` reads as `Null`, which then passes for absent.
+  Deserialize the value into a struct that names each field once and read the field.
+  `src/engine/monitor/typed.rs` shows how. Writing `value["key"] = …` is allowed.
+url: https://linear.app/alphaxiv/issue/ORX-870/lint-no-untyped-json-indexing
+# The files converted so far, one glob per line. Convert a file, then add it here.
+files:
+  - src/engine/monitor.rs
+  - src/engine/monitor/**
+ignores:
+  - '**/tests.rs'
+  - '**/tests/**'
+rule:
+  any:
+    - kind: index_expression
+      has:
+        kind: string_literal
+        nthChild: 2
+      not:
+        inside:
+          kind: assignment_expression
+          field: left
+          stopBy:
+            not:
+              kind: index_expression
+    # A macro's body, such as `json!`'s, is parsed as tokens.
+    - kind: token_tree
+      regex: '^\[\s*"[^"]*"\s*\]$'
+      inside:
+        kind: token_tree
+      follows:
+        any:
+          - kind: identifier
+          - kind: token_tree
+      not:
+        precedes:
+          regex: '^=$'
+          stopBy:
+            not:
+              kind: token_tree
+              regex: '^\[\s*"[^"]*"\s*\]$'
+  # Test code may index.
+  not:
+    inside:
+      stopBy: end
+      any:
+        - kind: mod_item
+        - kind: function_item
+      follows:
+        kind: attribute_item
+        regex: '^#\[(cfg\(test\)|test)\]$'
+        stopBy:
+          not:
+            any:
+              - kind: attribute_item
+              - kind: line_comment
+              - kind: block_comment

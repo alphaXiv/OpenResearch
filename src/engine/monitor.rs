@@ -9,11 +9,14 @@ use crate::error::{anyhow, Context, Result};
 use crate::local::share::find_secret;
 use crate::store::{Contact, Store, StoredRun};
 use orx_signals::Snapshot;
-use serde_json::{json, Value};
+use serde_json::{json, Number, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
+use typed::{read, Status};
+
+mod typed;
 
 /// Collection rewrites its time at most once a minute while nothing changes, so only a longer
 /// silence means the laptop has not watched the run.
@@ -40,7 +43,7 @@ struct Fold {
     error: Option<String>,
     /// Only what the projection reads of the status, so a rewrite that changes none of it is
     /// no change.
-    status: Value,
+    status: Status,
 }
 
 type FileStamp = (u64, i128, u64);
@@ -146,15 +149,12 @@ fn fold_at(data: &Path, run: &str, stamp: Option<FileStamp>, held: Option<&Entry
 }
 
 /// What the projection reads of the run's collection status.
-fn fold_status(data: &Path, run: &str, present: bool, error: Option<String>) -> Value {
-    let status = cached_status(data, run, present, error);
-    json!({
-        "state": status["state"],
-        "reason": status["reason"],
-        "lastCollectedAt": status["lastCollectedAt"],
-        "clock": status["clock"],
-        "sample": status["sample"],
-    })
+fn fold_status(data: &Path, run: &str, present: bool, error: Option<String>) -> Status {
+    Status {
+        // When collection retries is the store's to say.
+        retry_at: None,
+        ..read(&cached_status(data, run, present, error))
+    }
 }
 
 /// What the store says of a run besides its signals, on the laptop's clock.
@@ -196,6 +196,7 @@ impl Lifecycle {
             .filter(|_| super::is_engine_row(row));
         let launch = state.as_ref().and_then(|state| state.launch.as_ref());
         let backend = crate::store::public_backend(&row.backend_json, launch).unwrap_or_default();
+        let backend: typed::Backend = read(&backend);
         let run = crate::plane::Run::from_store(store, row)?;
         let state_word = run.display_status().into_owned();
         let experiment = store.get_local_experiment(&row.experiment_id)?;
@@ -219,23 +220,25 @@ impl Lifecycle {
             .rev()
             .find(|flag| !super::flags::settled(flag))
         {
-            let look = flag["lookId"].as_str().and_then(|id| id.parse().ok());
+            let look = read::<typed::Flag>(flag)
+                .look_id
+                .and_then(|id| id.parse().ok());
             let rows = look
                 .map(|id| store.watch_look_runs(id))
                 .transpose()?
                 .unwrap_or_default();
             if let Some(look) = rows.into_iter().find(|look| look.run_id == row.id) {
-                flag["bindings"] = look.basis["bindings"].clone();
+                flag["bindings"] = read::<typed::LookBasis>(&look.basis).bindings;
             }
         }
         Ok(Self {
             phase: Phase::parse(&row.status),
             contact: run.contact.clone(),
             started_at: state.as_ref().and_then(|state| state.started_at),
-            timeout_ms: backend["timeoutSecs"]
-                .as_i64()
+            timeout_ms: backend
+                .timeout_secs
                 .map(|secs| secs.saturating_mul(1000)),
-            kind: backend["kind"].as_str().unwrap_or_default().to_owned(),
+            kind: backend.kind.unwrap_or_default(),
             state: state_word,
             retry_at: store.signal_collection_retry_at(&row.id)?,
             slug,
@@ -329,10 +332,10 @@ fn parent_run(store: &Store, experiment: &str) -> Result<Option<StoredRun>> {
     {
         let published = store
             .run_monitor_state(&run.id)?
-            .and_then(|state| Published::read(&state["published"]));
+            .and_then(|state| Published::read(&state));
         let bound = match published {
-            Some(p) => p.summary["bindings"]
-                .as_object()
+            Some(p) => read::<typed::Summary>(&p.summary)
+                .bindings
                 .is_some_and(|b| b.values().any(|v| !v.is_null())),
             None => checkpoint(store, &run.id)?.is_some_and(|s| s.has_signals()),
         };
@@ -361,12 +364,12 @@ fn tone(phase: Option<Phase>) -> &'static str {
 /// How fresh what the projection shows is, with the reason when it is not.
 fn availability(fold: &Fold, life: &Lifecycle, now: i64) -> (&'static str, Option<String>) {
     let status = &fold.status;
-    let reason = status["reason"].as_str().map(str::to_owned);
+    let reason = status.reason.clone();
     let rebuilding = fold
         .snapshot
         .as_ref()
         .is_some_and(|s| s.coverage.reasons.iter().any(|r| r == "rebuilding"));
-    match status["state"].as_str() {
+    match status.state.as_deref() {
         Some("unavailable") => ("unavailable", reason),
         Some(REFOLD_FAILED) => ("stale", reason),
         _ if rebuilding => (
@@ -379,7 +382,7 @@ fn availability(fold: &Fold, life: &Lifecycle, now: i64) -> (&'static str, Optio
             "stale",
             life.final_log_warning_due(now).then(|| READING_FINAL_LOG.into()),
         ),
-        _ => match status["lastCollectedAt"].as_i64() {
+        _ => match status.last_collected_at {
             Some(at) if life.live() && now - at > STALE_AFTER_MS => (
                 "stale",
                 Some(format!("No update from the run since {}.", clock_text(at))),
@@ -392,9 +395,9 @@ fn availability(fold: &Fold, life: &Lifecycle, now: i64) -> (&'static str, Optio
 /// The result notice checks collection when its chat is ready to receive it.
 pub(crate) fn terminal_signal_note(store: &Store, run: &str) -> Result<Option<String>> {
     let status = super::adapters::signals::read_availability(store.data_dir(), run)?;
-    if let Some(reason) = status.as_ref().and_then(|value| value["reason"].as_str()) {
+    if let Some(reason) = status.and_then(|value| read::<Status>(&value).reason) {
         return Ok(Some(crate::store::RunNotice::terminal_signal_details(
-            run, reason,
+            run, &reason,
         )));
     }
     Ok(store
@@ -519,7 +522,7 @@ enum Compare {
 
 /// Compare each directed signal at its latest reported step in the matching stage, or at the end.
 fn versus(
-    view: &Value,
+    view: &typed::View,
     snapshot: Option<&Snapshot>,
     parent: Option<(&Snapshot, bool)>,
     by: Compare,
@@ -534,10 +537,11 @@ fn versus(
     let mut versus = serde_json::Map::new();
     // A table's column holds its last row, which is no result to compare.
     let columns: BTreeSet<&String> = snapshot.row_columns.values().flatten().collect();
-    for (name, spec) in view["signals"].as_object().into_iter().flatten() {
-        let Some(better) = spec["better"].as_str().filter(|_| !columns.contains(name)) else {
+    for (name, spec) in view.specs() {
+        let directed = spec.better.as_ref().is_some_and(Value::is_string);
+        if !directed || columns.contains(name) {
             continue;
-        };
+        }
         let Some(value) = finite(snapshot.latest.get(name)) else {
             continue;
         };
@@ -580,15 +584,19 @@ fn versus(
             continue;
         }
         let d = value - theirs;
-        let size = (d * spec["scale"].as_f64().unwrap_or(1.0)).abs();
-        let mag = match spec["digits"].as_i64() {
+        let size = (d * spec.scale.unwrap_or(1.0)).abs();
+        let mag = match spec.digits.as_ref().and_then(Number::as_i64) {
             Some(digits) => {
                 let unit = 10f64.powi(digits as i32);
                 (size * unit).round() / unit
             }
             None => size,
         };
-        let good = if better == "lower" { d < 0.0 } else { d > 0.0 };
+        let good = if spec.lower_is_better() {
+            d < 0.0
+        } else {
+            d > 0.0
+        };
         let mut compared =
             json!({"d": d, "good": good, "flat": mag == 0.0, "mag": mag, "parent": theirs});
         if let Some(step) = step {
@@ -670,22 +678,12 @@ pub(super) fn parent_at(points: &[orx_signals::Point], x: f64) -> Option<f64> {
 /// the view's headline and then its other signals. Otherwise the first headline with a number,
 /// else the first.
 fn headline<'a>(
-    view: &'a Value,
+    view: &'a typed::View,
     latest: &BTreeMap<String, Value>,
     versus: &serde_json::Map<String, Value>,
 ) -> Option<&'a str> {
-    let named: Vec<&str> = view["headline"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect();
-    let others = view["signals"]
-        .as_object()
-        .into_iter()
-        .flat_map(|signals| signals.keys())
-        .map(String::as_str)
-        .filter(|name| !named.contains(name));
+    let named: Vec<&str> = view.headline().collect();
+    let others = view.names().filter(|name| !named.contains(name));
     let candidates: Vec<&str> = named.iter().copied().chain(others).collect();
     let non_finite = |name: &&str| {
         latest
@@ -697,7 +695,7 @@ fn headline<'a>(
         latest.get(*name).and_then(Value::as_f64) == Some(0.0)
             && versus
                 .get(*name)
-                .and_then(|vs| vs["parent"].as_f64())
+                .and_then(|vs| read::<typed::Compared>(vs).parent)
                 .is_some_and(|parent| parent != 0.0)
     };
     candidates
@@ -777,7 +775,7 @@ fn estimate_input(
     stages: &[estimate::Stage],
     now: i64,
 ) -> (estimate::Input, i64) {
-    let clock: Option<(i64, i64)> = serde_json::from_value(fold.status["clock"].clone()).ok();
+    let clock = fold.status.clock;
     let offset = clock.map_or(0, |(host, laptop)| host - laptop);
     let snapshot = fold.snapshot.as_deref();
     let run = estimate::Run {
@@ -827,7 +825,7 @@ fn evaluate(
 ) -> Evaluated {
     let snapshot = fold.snapshot.as_deref();
     let (state, reason) = availability(fold, life, now);
-    let last_collected = fold.status["lastCollectedAt"].as_i64();
+    let last_collected = fold.status.last_collected_at;
     // Time the laptop did not watch is unknown: nothing advances past the last collection.
     let at = if !life.live() {
         life.end()
@@ -952,6 +950,10 @@ fn evaluate(
             current.and(snapshot.and_then(|s| s.phases.last()?.done)),
         ))
     };
+    let stall_ms = output
+        .as_ref()
+        .and_then(|o| o.stall_ms)
+        .map(|ms| ms.round() as i64);
     let progress = progress.map(|(index, done)| {
         let last_at = input
             .points
@@ -964,7 +966,7 @@ fn evaluate(
             "segments": segments,
             "whole": finished(output.as_ref().and_then(|o| o.whole)),
             "lastAt": last_at,
-            "stallMs": output.as_ref().and_then(|o| o.stall_ms).map(|ms| ms.round() as i64),
+            "stallMs": stall_ms,
         })
     });
     let whole = finished(output.as_ref().and_then(|o| o.whole)).filter(|_| started);
@@ -1082,25 +1084,24 @@ fn evaluate(
         })
     };
     let (view, view_from, view_problem) = view_of(life, snapshot);
+    let shown: typed::View = read(&view);
     let parent_ended = life
         .parent
         .as_ref()
         .is_some_and(|p| Phase::parse(&p.status).is_some_and(Phase::is_terminal));
     let compared = parent.map(|parent| (parent, parent_ended));
-    let at_step = versus(&view, snapshot, compared, Compare::Step);
+    let at_step = versus(&shown, snapshot, compared, Compare::Step);
     let at_end = if life.live() {
         serde_json::Map::new()
     } else {
-        versus(&view, snapshot, compared, Compare::Final)
+        versus(&shown, snapshot, compared, Compare::Final)
     };
     // Each signal compares its own way, else at the same step while the run goes and with what the
     // parent ended with once it ended.
-    let versus: serde_json::Map<String, Value> = view["signals"]
-        .as_object()
-        .into_iter()
-        .flatten()
+    let versus: serde_json::Map<String, Value> = shown
+        .specs()
         .filter_map(|(name, spec)| {
-            let step = match spec["vs"].as_str() {
+            let step = match spec.vs.as_deref() {
                 Some(vs) => vs == "step",
                 None => life.live(),
             };
@@ -1116,17 +1117,12 @@ fn evaluate(
         .or(current.and_then(|index| stages[index].of))
         .filter(|_| stepped);
     let latest = snapshot.map_or_else(BTreeMap::new, |s| s.latest.clone());
-    let blocks = view["blocks"].as_array().map_or(&[][..], Vec::as_slice);
-    let tables = |snapshot: Option<&Snapshot>, wanted: &dyn Fn(&Value) -> bool| {
+    let blocks = &shown.blocks[..];
+    let tables = |snapshot: Option<&Snapshot>, wanted: &dyn Fn(&typed::Block) -> bool| {
         blocks
             .iter()
             .filter(|block| wanted(block))
-            .filter_map(|block| {
-                block["table"]
-                    .as_str()
-                    .or(block["from"].as_str())
-                    .or(block["cells"].as_str())
-            })
+            .filter_map(typed::Block::rows)
             .filter_map(|name| snapshot.and_then(|s| s.rows.get_key_value(name)))
             .map(|(name, rows)| (name.clone(), json!(rows)))
             .collect::<serde_json::Map<String, Value>>()
@@ -1134,7 +1130,7 @@ fn evaluate(
     let rows = tables(snapshot, &|_| true);
     let mut groups = BTreeMap::<&str, BTreeMap<&str, Value>>::new();
     for block in blocks {
-        if let (Some(table), Some(by)) = (block["bars"].as_str(), block["by"].as_str()) {
+        if let (Some(table), Some(by)) = (block.bars.as_deref(), block.by.as_deref()) {
             groups
                 .entry(table)
                 .or_default()
@@ -1154,9 +1150,8 @@ fn evaluate(
             .filter(|name| !name.is_empty() && parent.phases.iter().any(|p| p.name == *name));
         let ghosts: Vec<&str> = blocks
             .iter()
-            .filter(|block| block["ghost"] == "parent" && block.get("from").is_none())
-            .flat_map(|block| block["chart"].as_array().into_iter().flatten())
-            .filter_map(Value::as_str)
+            .filter(|block| block.ghosts_parent() && block.from.is_none())
+            .flat_map(typed::Block::chart)
             .collect();
         // On the step axis a line is one stage's: the parent's goes under the child's of the same
         // stage, and under any while either has none to say.
@@ -1169,16 +1164,14 @@ fn evaluate(
             .map(|(name, points)| (name.clone(), json!(points)))
             .collect();
         let rows = tables(Some(parent), &|block| {
-            block.get("table").is_some() && block.get("vs").is_some()
-                || block["ghost"] == "parent" && block.get("from").is_some()
+            block.table.is_some() && block.vs.is_some()
+                || block.ghosts_parent() && block.from.is_some()
         });
         json!({"runId": run.id, "phase": phase, "series": series, "rows": rows})
     });
-    let best: serde_json::Map<String, Value> = view["signals"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter(|(_, spec)| spec["pick"] == "best")
+    let best: serde_json::Map<String, Value> = shown
+        .specs()
+        .filter(|(_, spec)| spec.pick.as_deref() == Some("best"))
         .filter_map(|(name, spec)| {
             let snapshot = snapshot?;
             let values = snapshot
@@ -1189,7 +1182,7 @@ fn evaluate(
                 .filter_map(|point| point.1)
                 .chain(snapshot.latest.get(name).and_then(Value::as_f64))
                 .filter(|value| value.is_finite());
-            let best = if spec["better"] == "lower" {
+            let best = if spec.lower_is_better() {
                 values.min_by(f64::total_cmp)
             } else {
                 values.max_by(f64::total_cmp)
@@ -1204,46 +1197,28 @@ fn evaluate(
             .or_else(|| (!s.latest.is_empty()).then(|| "declared".to_owned()))
     });
     let generation = snapshot.map_or("", |s| s.generation.as_str());
-    let prior_view = (view_from["isDefault"] == true && blocks.is_empty())
-        .then(|| default_view(earlier.or(parent)));
-    let timing_view = prior_view.as_ref().unwrap_or(&view);
+    let is_default = read::<typed::ViewFrom>(&view_from).is_default == Some(true);
+    let prior_view = (is_default && blocks.is_empty())
+        .then(|| read::<typed::View>(&default_view(earlier.or(parent))));
+    let timing_view = prior_view.as_ref().unwrap_or(&shown);
     let planned_signal_blocks = blocks.iter().filter_map(|block| {
-        let phase = block["phase"].as_str()?;
-        let chart = block["chart"].is_array() && block.get("from").is_none();
-        let stats = block["stats"].is_array();
+        let phase = block.phase.as_deref()?;
+        let chart = block.chart.is_some() && block.from.is_none();
+        let stats = block.stats.is_some();
         (chart || stats).then_some((phase, block))
     });
-    let displayed: Vec<&str> = timing_view["headline"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .chain(
-            timing_view["blocks"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .flat_map(|block| {
-                    block["chart"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Value::as_str)
-                        .chain(
-                            block["series"]
-                                .as_array()
-                                .into_iter()
-                                .flatten()
-                                .filter_map(|series| series["y"].as_str()),
-                        )
-                }),
-        )
+    let displayed: Vec<&str> = timing_view
+        .headline()
+        .chain(timing_view.blocks.iter().flat_map(|block| {
+            block
+                .chart()
+                .chain(block.series.iter().filter_map(|series| series.y.as_deref()))
+        }))
         .chain(
             planned_signal_blocks
                 .clone()
                 .filter(|(phase, _)| plan.iter().any(|stage| stage.phase == *phase))
-                .flat_map(|(_, block)| block["stats"].as_array().into_iter().flatten())
-                .filter_map(Value::as_str),
+                .flat_map(|(_, block)| block.stats()),
         )
         .collect();
     let first_work = snapshot.and_then(|snapshot| first_work_stage(snapshot, &displayed, planned));
@@ -1376,30 +1351,31 @@ fn evaluate(
         "first": first_data,
     });
 
-    let headline_name = headline(&view, &latest, &versus);
+    let headline_name = headline(&shown, &latest, &versus);
     let headline = headline_name.map(|name| {
+        let label = shown.spec(name).label;
         json!({
             "name": name,
-            "label": view["signals"][name]["label"].as_str().unwrap_or(name),
+            "label": label.as_deref().unwrap_or(name),
             "value": latest.get(name),
         })
     });
-    let mut referenced: serde_json::Map<String, Value> = view["signals"]
-        .as_object()
-        .into_iter()
-        .flat_map(|signals| signals.keys())
-        .filter_map(|name| latest.get(name).map(|value| (name.clone(), value.clone())))
+    let mut referenced: serde_json::Map<String, Value> = shown
+        .names()
+        .filter_map(|name| {
+            latest
+                .get(name)
+                .map(|value| (name.to_owned(), value.clone()))
+        })
         .collect();
-    for (name, spec) in view["signals"].as_object().into_iter().flatten() {
-        if spec.get("better").is_some() {
+    for (name, spec) in shown.specs() {
+        if spec.better.is_some() {
             let comparison = versus.get(name).cloned().unwrap_or(Value::Null);
             referenced.insert(format!("{name}.vs"), comparison);
         }
     }
-    let counts = life.watch["counts"]
-        .as_object()
-        .cloned()
-        .unwrap_or_default();
+    let said: typed::Watch = read(&life.watch);
+    let counts = said.counts.unwrap_or_default();
     for (pattern, count) in &counts {
         referenced.insert(
             format!("count:{}", Value::from(pattern.as_str())),
@@ -1407,15 +1383,23 @@ fn evaluate(
         );
     }
     let open = super::flags::open(&life.flags);
+    let open_flag = open.map(read::<typed::Flag>);
     let mut watch = life.watch.clone();
-    let flag_look = open.and_then(|flag| flag["lookId"].as_str());
-    let sentence_look = watch["sentence"]["lookId"].as_str();
-    if has_work && watch["sentence"]["setup"] == true
-        || flag_look.is_some() && flag_look == sentence_look
+    let flag_look = open_flag.as_ref().and_then(|flag| flag.look_id.as_deref());
+    let said_sentence: typed::Sentence = read(&said.sentence);
+    let sentence = if has_work && said_sentence.setup == Some(true)
+        || flag_look.is_some() && flag_look == said_sentence.look_id.as_deref()
     {
         watch["sentence"] = Value::Null;
-    }
-    let sentence = watch["sentence"].clone();
+        Value::Null
+    } else {
+        said.sentence
+    };
+    let stage = json!(current.map(|index| {
+        let stage = &stages[index];
+        json!({"name": stage.name, "done": progressed.and_then(|phase| phase.done), "of": stage.of, "unit": stage.unit})
+    }));
+    let bindings = Value::Object(referenced);
     let summary_estimate = estimate
         .as_ref()
         .and_then(Value::as_object)
@@ -1434,21 +1418,18 @@ fn evaluate(
         },
         "whole": whole,
         "stageOrder": stage_order,
-        "stage": current.map(|index| {
-            let stage = &stages[index];
-            json!({"name": stage.name, "done": progressed.and_then(|phase| phase.done), "of": stage.of, "unit": stage.unit})
-        }),
+        "stage": stage,
         "headline": headline,
         "logError": life.log_error,
         "sentence": sentence,
-        "bindings": referenced,
-        "signals": view["signals"],
+        "bindings": bindings,
+        "signals": shown.signals,
         "estimate": summary_estimate,
         "limitEndsAt": life.ends_at(),
-        "flag": open.map(|flag| {
+        "flag": open.zip(open_flag.as_ref()).map(|(flag, fields)| {
             let mut summary = json!({
-                "id": flag["id"], "state": flag["state"], "template": flag["template"],
-                "text": super::flags::sentence(flag), "bindings": flag["bindings"],
+                "id": fields.id, "state": fields.state, "template": fields.template,
+                "text": super::flags::sentence(flag), "bindings": fields.bindings,
             });
             if let Some(handback) = flag.get("handback") {
                 summary["handback"] = handback.clone();
@@ -1472,36 +1453,33 @@ fn evaluate(
     }
     // A plan's stages, so a line's underline is segmented without the full monitor.
     if started && (planned && stages.len() > 1 || whole.is_none()) {
-        summary["segments"] = segments
-            .iter()
-            .map(|s| json!({"weight": s["weight"], "fill": s["fill"]}))
-            .collect();
+        summary["segments"] = json!(segments);
     }
     let text = status_text(
         life,
         fold,
         &watch,
         &StatusFacts {
-            signals: &view["signals"],
+            signals: &shown.signals,
             whole,
             estimate: estimate.as_ref(),
             estimate_reasons: &reasons,
             cost: cost.as_ref(),
-            stall_ms: progress.as_ref().and_then(|p| p["stallMs"].as_i64()),
+            stall_ms: stall_ms.filter(|_| progress.is_some()),
             degraded: state != "live",
             at,
             versus: &versus,
             view_problem: view_problem.as_deref().or(plan_problem.as_deref()),
             disagrees: disagrees.as_ref(),
             stages: planned.then(|| (&phases[..], current)),
-            stage: &summary["stage"],
+            stage: &stage,
             stage_position: current
                 .zip(first_observed)
                 .filter(|(index, first)| planned && life.live() && index >= first)
                 .map(|(index, first)| (index - first + 2, phases.len() - first + 1)),
             pace: pace.as_ref(),
             setup: setup.as_ref(),
-            bindings: &summary["bindings"],
+            bindings: &bindings,
         },
     );
     let mut body = json!({
@@ -1534,7 +1512,7 @@ fn evaluate(
         "cost": cost,
         "watch": watch_body(&watch),
         "sentence": sentence,
-        "flagId": open.map(|flag| &flag["id"]),
+        "flagId": open_flag.as_ref().map(|flag| &flag.id),
         "flags": life.flags,
         "setup": setup,
         "disagrees": disagrees,
@@ -1543,11 +1521,13 @@ fn evaluate(
         "rules": rules.iter().map(super::rules::Rule::shown).collect::<Vec<_>>(),
         "statusText": text,
     });
-    if !life.live() && fold.status["state"] == "incomplete" {
+    if !life.live() && fold.status.state.as_deref() == Some("incomplete") {
         body["availability"]["collectionIncomplete"] = json!(true);
     }
     if !snapshot.is_some_and(|s| s.phases.iter().any(|p| !p.name.is_empty())) {
-        if let Some(blocks) = body["view"]["blocks"].as_array_mut() {
+        let view = body.get_mut("view");
+        let blocks = view.and_then(|view| view.get_mut("blocks"));
+        if let Some(blocks) = blocks.and_then(Value::as_array_mut) {
             for block in blocks.iter_mut().filter_map(Value::as_object_mut) {
                 block.remove("phase");
             }
@@ -1568,10 +1548,11 @@ fn brief(settings: Option<&str>) -> Value {
     let settings: Value = settings
         .and_then(|raw| serde_json::from_str(raw).ok())
         .unwrap_or(Value::Null);
+    let brief = read::<typed::Settings>(&settings).brief;
     super::view::BRIEF_LABELS
         .iter()
         .filter_map(|label| {
-            let text = settings["brief"][label].as_str()?.trim();
+            let text = brief.get(label).and_then(Value::as_str)?.trim();
             (!text.is_empty()).then(|| json!({"label": label, "text": text}))
         })
         .collect()
@@ -1602,20 +1583,22 @@ struct Published {
 }
 
 impl Published {
-    /// Whatever of a pointer can be read; the counters only grow from what was stored.
-    fn read(value: &Value) -> Option<Self> {
-        let summary = &value["summary"];
-        value.is_object().then(|| Self {
-            generation: summary["generation"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned(),
-            phase: value["phase"].as_str().and_then(Phase::parse),
-            fold_rev: value["foldRev"].as_u64().unwrap_or_default(),
-            rev: summary["rev"].as_u64().unwrap_or_default(),
-            series_rev: value["seriesRev"].as_u64().unwrap_or_default(),
-            hash: value["hash"].as_str().unwrap_or_default().to_owned(),
-            summary: summary.clone(),
+    /// Whatever of the pointer in a run's monitor `state` can be read; the counters only grow from
+    /// what was stored.
+    fn read(state: &Value) -> Option<Self> {
+        let published = read::<typed::MonitorState>(state).published;
+        published.is_object().then(|| {
+            let stored: typed::StoredPublished = read(&published);
+            let summary: typed::Summary = read(&stored.summary);
+            Self {
+                generation: summary.generation.unwrap_or_default(),
+                phase: stored.phase.as_deref().and_then(Phase::parse),
+                fold_rev: stored.fold_rev.unwrap_or_default(),
+                rev: summary.rev.unwrap_or_default(),
+                series_rev: stored.series_rev.unwrap_or_default(),
+                hash: stored.hash.unwrap_or_default(),
+                summary: stored.summary,
+            }
         })
     }
 
@@ -1683,7 +1666,8 @@ fn rows_after(body: &Value, snapshot: Option<&Snapshot>, from: &BTreeMap<String,
     let Some(snapshot) = snapshot else {
         return json!({});
     };
-    let rows: serde_json::Map<String, Value> = body["rows"]
+    let rows: serde_json::Map<String, Value> = typed::Body::of(body)
+        .rows
         .as_object()
         .into_iter()
         .flat_map(|rows| rows.keys())
@@ -1994,25 +1978,31 @@ pub(crate) fn current(store: &Store, run: &StoredRun) -> Result<Option<Arc<Proje
         if published.phase != ended {
             return false;
         }
+        let summary: typed::Summary = read(&published.summary);
         // Projection reports any errors reading the state behind a flag or revision.
-        match published.summary["tone"].as_str() {
+        match summary.tone.as_deref() {
             Some("revising") => store.run_revising(run).is_ok_and(|revising| revising),
             Some("flag") => super::flags::read(store, run).is_ok_and(|flags| {
-                let saved = &published.summary["flag"];
+                let saved: typed::Flag = read(&summary.flag);
                 super::flags::open(&flags).is_some_and(|flag| {
-                    flag["id"] == saved["id"]
-                        && flag["state"] == saved["state"]
-                        && flag["handback"] == saved["handback"]
+                    let flag: typed::Flag = read(flag);
+                    flag.id == saved.id
+                        && flag.state == saved.state
+                        && flag.handback == saved.handback
                 })
             }),
-            _ => published.summary["tone"] == tone(ended),
+            said => said == Some(tone(ended)),
         }
     };
     let slot = cache()?.slots.get(&key(store, &run.id)).cloned();
     if let Some(held) = slot.map(|slot| slot.held()).transpose()?.flatten() {
         let reusable = if held.failed.is_some() {
             now - held.evaluated_at < interval(1)
-                && (ended.is_none() || held.projection.summary()["tone"] == tone(ended))
+                && (ended.is_none()
+                    || read::<typed::Summary>(held.projection.summary())
+                        .tone
+                        .as_deref()
+                        == Some(tone(ended)))
         } else {
             settled(&held.projection.published)
         };
@@ -2026,7 +2016,7 @@ pub(crate) fn current(store: &Store, run: &StoredRun) -> Result<Option<Arc<Proje
     }
     let published = store
         .run_monitor_state(&run.id)?
-        .and_then(|state| Published::read(&state["published"]))
+        .and_then(|state| Published::read(&state))
         .filter(|published| published.summary.is_object());
     let Some(published) = published else {
         return Ok(None);
@@ -2158,9 +2148,10 @@ fn watch(
         let ended = Phase::parse(&run.status).is_some_and(Phase::is_terminal);
         // A finished run can still change when the agent's turn ends.
         let agent_work = advanced.as_ref().is_ok_and(|projection| {
-            projection.summary["tone"] == "revising"
+            let summary: typed::Summary = read(&projection.summary);
+            summary.tone.as_deref() == Some("revising")
                 || matches!(
-                    projection.summary["flag"]["state"].as_str(),
+                    read::<typed::Flag>(&summary.flag).state.as_str(),
                     Some("raised" | "asking" | "waking" | "agent_looking")
                 )
         });
@@ -2191,12 +2182,16 @@ fn check_rules(
 ) -> Result<()> {
     use super::rules::{Does, Facts};
     let body = &projection.body;
+    let parts = typed::Body::of(body);
     let Some(snapshot) = projection.snapshot.as_deref() else {
         return Ok(());
     };
     if Phase::parse(&run.status) != Some(Phase::Running)
         || run.cancel_requested
-        || body["availability"]["state"] != "live"
+        || read::<typed::Availability>(parts.availability)
+            .state
+            .as_deref()
+            != Some("live")
     {
         return Ok(());
     }
@@ -2210,13 +2205,14 @@ fn check_rules(
     else {
         return Ok(());
     };
-    let sample = &held.fold.status["sample"];
-    let Some(sample_at) = sample["at"].as_i64() else {
+    let status = &held.fold.status;
+    let Some(sample_at) = status.sample.at else {
         return Ok(());
     };
-    if held.fold.status["state"] != "cached"
-        || sample["checkpoint"][0].as_str() != Some(snapshot.generation.as_str())
-        || sample["checkpoint"][1].as_u64() != Some(snapshot.rev)
+    let folded = status.sample.checkpoint.as_deref().unwrap_or_default();
+    if status.state.as_deref() != Some("cached")
+        || folded.first().and_then(Value::as_str) != Some(snapshot.generation.as_str())
+        || folded.get(1).and_then(Value::as_u64) != Some(snapshot.rev)
         || snapshot
             .coverage
             .reasons
@@ -2244,8 +2240,8 @@ fn check_rules(
     else {
         return Ok(());
     };
-    let parent = match body["parent"]["runId"].as_str() {
-        Some(parent) => checkpoint(store, parent)?,
+    let parent = match read::<typed::Parent>(parts.parent).run_id {
+        Some(parent) => checkpoint(store, &parent)?,
         None => None,
     };
     let facts = Facts {
@@ -2269,7 +2265,8 @@ fn check_rules(
     let mut flags = Vec::new();
     if stop.is_none() {
         for trip in &checked.trips {
-            let flag = super::rules::flag(trip, projection.summary["whole"].clone(), now);
+            let whole = read::<typed::Summary>(&projection.summary).whole;
+            let flag = super::rules::flag(trip, whole, now);
             flags.push(super::flags::new_flag(store, run, flag, false)?);
         }
     }
@@ -2368,7 +2365,7 @@ fn publish(
             .run_monitor_state(&run.id)
             .ok()
             .flatten()
-            .and_then(|state| Published::read(&state["published"])),
+            .and_then(|state| Published::read(&state)),
     };
     let mut summary = published
         .as_ref()
@@ -2424,7 +2421,7 @@ fn publish(
             fold: Fold {
                 snapshot: None,
                 error: None,
-                status: Value::Null,
+                status: Status::default(),
             },
             live: false,
             life_key: String::new(),
@@ -2471,15 +2468,19 @@ fn project(
             && held.life_key == life_key
             && life.final_log_warning_due(held.evaluated_at) == life.final_log_warning_due(now)
     });
-    let media = same_life
-        .map(|held| super::media::project(store, run, &life.kind, &held.projection.body["view"]));
-    let same_media = same_life.filter(|held| media.as_ref() == held.projection.body.get("media"));
+    let media = same_life.map(|held| {
+        let view = typed::Body::of(&held.projection.body).view;
+        super::media::project(store, run, &life.kind, view)
+    });
+    let same_media =
+        same_life.filter(|held| media.as_ref() == typed::Body::of(&held.projection.body).media);
     if let Some(held) = same_media {
         let recent = now - held.evaluated_at < interval(1);
         let idle = !life.live() || now - held.evaluated_at < interval(10);
         // New points wait for the next second; losing or recovering a checkpoint does not.
-        let throttle =
-            life.live() && stamps[0].is_some() && held.fold.status["state"] != "unavailable";
+        let throttle = life.live()
+            && stamps[0].is_some()
+            && held.fold.status.state.as_deref() != Some("unavailable");
         if (recent || idle) && held.stamps == stamps || recent && throttle {
             return Ok(Some((held.projection.clone(), None)));
         }
@@ -2504,15 +2505,18 @@ fn project(
     let fold = fold_at(store.data_dir(), &run.id, stamps[0], held.as_deref());
     let [parent, earlier] = related_checkpoints(store, &life);
     let mut evaluated = evaluate(&fold, &life, parent.as_deref(), earlier.as_deref(), now);
-    evaluated.body["media"] = media
-        .unwrap_or_else(|| super::media::project(store, run, &life.kind, &evaluated.body["view"]));
+    let media = media.unwrap_or_else(|| {
+        let view = typed::Body::of(&evaluated.body).view;
+        super::media::project(store, run, &life.kind, view)
+    });
+    evaluated.body["media"] = media;
     let snapshot = fold.snapshot.as_deref();
     let hash = hash(&evaluated, snapshot);
     let previous = match held.as_ref() {
         Some(held) => Some(held.projection.published.clone()),
         None => store
             .run_monitor_state(&run.id)?
-            .and_then(|state| Published::read(&state["published"])),
+            .and_then(|state| Published::read(&state)),
     };
     let generation = snapshot.map_or("", |s| s.generation.as_str()).to_owned();
     let fold_rev = snapshot.map_or(0, |s| s.rev);
@@ -2540,12 +2544,14 @@ fn project(
                 hash: String::new(),
                 summary: Value::Null,
             });
+            let parts = typed::Body::of(&body);
             // Points and rows extend what this process published only on the same basis.
             let basis = held.as_ref().and_then(|held| {
+                let was = typed::Body::of(&held.projection.body);
                 let same = held.projection.published.generation == generation
                     && held.fold_series_rev == fold_series_rev
-                    && held.projection.body["view"] == body["view"]
-                    && held.projection.body["parent"] == body["parent"];
+                    && was.view == parts.view
+                    && was.parent == parts.parent;
                 let slid = held
                     .lengths
                     .slid(&lengths, held.fold.snapshot.as_deref(), snapshot);
@@ -2566,7 +2572,7 @@ fn project(
             let drop_rows: serde_json::Map<String, Value> = basis
                 .iter()
                 .flat_map(|(_, slid)| slid)
-                .filter(|(name, _)| body["rows"].get(name.as_str()).is_some())
+                .filter(|(name, _)| parts.rows.get(name.as_str()).is_some())
                 .map(|(name, left)| (name.clone(), json!(left)))
                 .collect();
             let added = |value: &Option<Value>| {
@@ -2687,9 +2693,10 @@ pub(crate) fn offline(store: &Store, run: &StoredRun, now: i64) -> Result<Value>
     let evaluated = evaluate(&fold, &life, parent.as_deref(), earlier.as_deref(), now);
     let published = store
         .run_monitor_state(&run.id)?
-        .and_then(|state| Published::read(&state["published"]));
+        .and_then(|state| Published::read(&state));
     let mut monitor = evaluated.body;
-    monitor["media"] = super::media::project(store, run, &life.kind, &monitor["view"]);
+    let media = super::media::project(store, run, &life.kind, typed::Body::of(&monitor).view);
+    monitor["media"] = media;
     monitor["rev"] = json!(published.as_ref().map_or(0, |p| p.rev));
     monitor["seriesRev"] = json!(published.as_ref().map_or(0, |p| p.series_rev));
     monitor["series"] = series_json(fold.snapshot.as_deref(), None);
@@ -2702,8 +2709,7 @@ pub(crate) fn bounded(mut monitor: Value) -> Value {
     if size <= MAX_BODY {
         return monitor;
     }
-    let series = monitor["series"].take();
-    let Value::Object(mut series) = series else {
+    let Some(Value::Object(mut series)) = monitor.get_mut("series").map(Value::take) else {
         return monitor;
     };
     let fixed = monitor.to_string().len();
@@ -2727,16 +2733,17 @@ pub(crate) fn series_page(
     after: Option<f64>,
     limit: usize,
 ) -> Option<Value> {
-    let points = monitor["series"][name].as_array()?;
+    let monitor = typed::Body::of(monitor);
+    let points = monitor.series.get(name)?.as_array()?;
     let start = after.map_or(0, |after| {
         points.partition_point(|p| p[0].as_f64().is_some_and(|x| x <= after))
     });
     let page: Vec<&Value> = points[start..].iter().take(limit.min(2048)).collect();
     Some(json!({
-        "runId": monitor["runId"],
-        "rev": monitor["rev"],
-        "generation": monitor["generation"],
-        "seriesRev": monitor["seriesRev"],
+        "runId": monitor.run_id,
+        "rev": monitor.rev,
+        "generation": monitor.generation,
+        "seriesRev": monitor.series_rev,
         "name": name,
         "points": page,
     }))
@@ -2777,11 +2784,10 @@ fn status_text(life: &Lifecycle, fold: &Fold, watch: &Value, facts: &StatusFacts
     if let Some(whole) = facts.whole.filter(|_| life.started()) {
         first.push_str(&format!("  {:.0}%", (whole * 100.0).clamp(0.0, 100.0)));
     }
-    if let Some(name) = facts.stage["name"].as_str() {
-        let unit = facts.stage["unit"].as_str().unwrap_or_default();
-        let count = facts.stage["done"]
-            .as_f64()
-            .map(|done| count_words(done, facts.stage["of"].as_f64(), unit));
+    let stage: typed::Stage = read(facts.stage);
+    if let Some(name) = stage.name.as_deref() {
+        let unit = stage.unit.as_deref().unwrap_or_default();
+        let count = stage.done.map(|done| count_words(done, stage.of, unit));
         let stage = match facts.stage_position {
             Some((position, total)) if !name.is_empty() => {
                 format!("{name} ({position}/{total})")
@@ -2847,27 +2853,29 @@ fn status_text(life: &Lifecycle, fold: &Fold, watch: &Value, facts: &StatusFacts
             .signal_order
             .iter()
             .filter_map(|name| {
-                let spec = &facts.signals[name];
+                let spec: typed::Spec = facts.signals.get(name).map(read).unwrap_or_default();
                 let value = snapshot.latest.get(name)?;
-                let label = spec["label"].as_str().unwrap_or(name);
-                let mut text = format!("{label} {}", value_text(value, spec));
-                if let Some(unit) = spec["unit"].as_str().filter(|unit| *unit != "%") {
+                let label = spec.label.as_deref().unwrap_or(name);
+                let mut text = format!("{label} {}", value_as(value, &spec));
+                if let Some(unit) = spec.unit.as_deref().filter(|unit| *unit != "%") {
                     text.push_str(&format!(" {unit}"));
                 }
                 if let Some(vs) = facts.versus.get(name) {
-                    let parent = match vs["step"].as_f64() {
+                    let vs: typed::Compared = read(vs);
+                    let unsigned = typed::Spec::default();
+                    let parent = match vs.step {
                         Some(step) => format!("parent at step {}", number(step)),
                         None => "parent's final value".to_owned(),
                     };
-                    text.push_str(&if vs["flat"] == true {
+                    text.push_str(&if vs.flat == Some(true) {
                         format!(" (level with {parent})")
                     } else {
-                        let mag = vs["mag"].as_f64().unwrap_or_default();
-                        let mag = match spec["digits"].as_u64() {
-                            Some(digits) => fixed(mag, digits as usize, &json!({})),
-                            None => measure(mag, &json!({})),
+                        let mag = vs.mag.unwrap_or_default();
+                        let mag = match spec.digits.as_ref().and_then(Number::as_u64) {
+                            Some(digits) => fixed_as(mag, digits as usize, &unsigned),
+                            None => measure_as(mag, &unsigned),
                         };
-                        let word = if vs["good"] == true {
+                        let word = if vs.good == Some(true) {
                             "better"
                         } else {
                             "worse"
@@ -2888,10 +2896,10 @@ fn status_text(life: &Lifecycle, fold: &Fold, watch: &Value, facts: &StatusFacts
         lines.push(format!("plan     {}", disagreement(disagrees)));
     }
     let reading = life.retry_at.is_some() || life.live();
-    let mut status = fold.status.clone();
-    if let Some(at) = life.retry_at {
-        status["retryAt"] = json!(at.max(facts.at));
-    }
+    let status = Status {
+        retry_at: life.retry_at.map(|at| at.max(facts.at)),
+        ..fold.status.clone()
+    };
     if life.started() {
         for note in signal_notes(&life.run.id, reading, &status, snapshot) {
             lines.push(format!("signals  {note}"));
@@ -2928,7 +2936,8 @@ fn stop_text(life: &Lifecycle) -> Option<String> {
         (StopBy::Agent, true) => because("Auto-stopped by the agent"),
         (StopBy::Agent, false) => because("The agent asked to stop it"),
         (StopBy::Rule, _) => {
-            let name = stop.rule.as_ref().and_then(|rule| rule["name"].as_str());
+            let rule = stop.rule.as_ref().map(read::<typed::StopRule>);
+            let name = rule.as_ref().and_then(|rule| rule.name.as_deref());
             let lead = if ended {
                 "Auto-stopped by rule"
             } else {
@@ -2944,13 +2953,14 @@ fn stop_text(life: &Lifecycle) -> Option<String> {
 
 /// Where the plan and the run disagree, and how to make them agree, as `orx` says it.
 pub(crate) fn disagreement(disagrees: &Value) -> String {
-    let unit = disagrees["unit"].as_str().unwrap_or("steps");
+    let disagrees: typed::Disagrees = read(disagrees);
+    let unit = disagrees.unit.as_deref().unwrap_or("steps");
     format!(
         "the plan counts {} {unit} in {}, but the run reported {} rows in {} and no step, so its bar cannot move: report each finished one as a step (`\"step\": n`, or `p.step(n)` after `p.row(…)`), or declare the stage the run has",
-        disagrees["of"],
-        disagrees["stage"].as_str().unwrap_or_default(),
-        disagrees["rows"],
-        disagrees["table"].as_str().unwrap_or_default(),
+        disagrees.of,
+        disagrees.stage.as_deref().unwrap_or_default(),
+        disagrees.rows,
+        disagrees.table.as_deref().unwrap_or_default(),
     )
 }
 
@@ -2960,21 +2970,22 @@ fn stages_text(life: &Lifecycle, stages: &[Value], current: Option<usize>) -> St
         .iter()
         .enumerate()
         .map(|(index, stage)| {
-            let name = stage["name"].as_str().unwrap_or_default();
-            let unplanned = if stage["planned"] == false {
+            let stage: typed::PlanStage = read(stage);
+            let name = stage.name.as_deref().unwrap_or_default();
+            let unplanned = if stage.planned == Some(false) {
                 " (unplanned)"
             } else {
                 ""
             };
-            if stage["skipped"] == true {
+            if stage.skipped == Some(true) {
                 return format!("\u{2013} {name} skipped");
             }
             let reached = current.is_some_and(|current| index <= current);
             let here = current == Some(index);
             if reached && !(here && life.live()) && (!here || life.phase == Some(Phase::Done)) {
-                let took = stage["startedAt"]
-                    .as_i64()
-                    .zip(stage["endedAt"].as_i64())
+                let took = stage
+                    .started_at
+                    .zip(stage.ended_at)
                     .map(|(from, to)| format!(" {}", short(to - from)))
                     .unwrap_or_default();
                 return format!("\u{2713} {name}{took}{unplanned}");
@@ -2983,7 +2994,7 @@ fn stages_text(life: &Lifecycle, stages: &[Value], current: Option<usize>) -> St
                 let mark = if life.live() { '\u{25cf}' } else { '\u{2717}' };
                 return format!("{mark} {name}{unplanned}");
             }
-            match stage["priorMs"].as_i64().filter(|_| life.live()) {
+            match stage.prior_ms.filter(|_| life.live()) {
                 Some(prior) => format!("\u{25cb} {name} about {}", short(prior)),
                 None => format!("\u{25cb} {name}"),
             }
@@ -3012,8 +3023,8 @@ fn eta_text(life: &Lifecycle, snapshot: Option<&Snapshot>, facts: &StatusFacts) 
         return Some(with_cost(seen, facts.cost, true));
     }
     let now = facts.at;
-    let text = match facts.estimate {
-        Some(estimate) if estimate["pending"] == true => {
+    let text = match facts.estimate.map(read::<typed::Estimate>) {
+        Some(estimate) if estimate.pending == Some(true) => {
             // Only bad timing keeps an estimate pending; a cost input degrades the cost alone.
             let timing = [
                 "now",
@@ -3031,21 +3042,21 @@ fn eta_text(life: &Lifecycle, snapshot: Option<&Snapshot>, facts: &StatusFacts) 
             format!("Estimating… ({})", why.unwrap_or("needs timed progress"))
         }
         Some(estimate) => {
-            let gone = now - estimate["at"].as_i64().unwrap_or(now);
-            let left = |key: &str| short((estimate[key].as_i64().unwrap_or(0) - gone).max(0));
-            let (lo, hi) = (left("loMs"), left("hiMs"));
-            let floor = estimate["floor"] == true;
-            let untimed: Vec<&str> = estimate["untimed"]
-                .as_array()
-                .into_iter()
+            let gone = now - estimate.at.unwrap_or(now);
+            let left = |ms: Option<i64>| short((ms.unwrap_or(0) - gone).max(0));
+            let (lo, hi) = (left(estimate.lo_ms), left(estimate.hi_ms));
+            let floor = estimate.floor == Some(true);
+            let untimed: Vec<&str> = estimate
+                .untimed
+                .iter()
                 .flatten()
                 .filter_map(Value::as_str)
                 .collect();
             // A run that reports in chunks can pass its midpoint between reports.
-            let mid = estimate["midMs"].as_i64().unwrap_or(0);
+            let mid = estimate.mid_ms.unwrap_or(0);
             let mid_left = mid - gone;
             if !floor && mid > 0 && mid <= gone {
-                let hi = estimate["hiMs"].as_i64().unwrap_or(mid);
+                let hi = estimate.hi_ms.unwrap_or(mid);
                 if facts.stall_ms.is_none_or(|ms| ms <= 0) && hi > gone {
                     return Some(with_cost("Almost done".into(), facts.cost, false));
                 }
@@ -3084,18 +3095,18 @@ fn eta_text(life: &Lifecycle, snapshot: Option<&Snapshot>, facts: &StatusFacts) 
                     .into_iter()
                     .collect()
             };
-            if let Some(pace) = facts.pace {
-                let than = if pace["than"] == "earlier" {
+            if let Some(pace) = facts.pace.map(read::<typed::Pace>) {
+                let than = if pace.than.as_deref() == Some("earlier") {
                     "this experiment's last run"
                 } else {
                     "the parent"
                 };
                 detail.push(format!(
                     "{}\u{d7} slower than {than} at this stage",
-                    number(pace["times"].as_f64().unwrap_or_default())
+                    number(pace.times.unwrap_or_default())
                 ));
             }
-            if let Some(past) = estimate["pastLimitMs"].as_i64().filter(|ms| *ms > 0) {
+            if let Some(past) = estimate.past_limit_ms.filter(|ms| *ms > 0) {
                 detail.push(format!("up to {} past the limit", short(past)));
             }
             if let Some(stall) = facts.stall_ms.filter(|ms| *ms > 0) {
@@ -3107,11 +3118,12 @@ fn eta_text(life: &Lifecycle, snapshot: Option<&Snapshot>, facts: &StatusFacts) 
             // A floor that every later stage is missing from counts only the stage the run is in.
             let stage = facts.stages.and_then(|(stages, current)| {
                 let current = current?;
-                let name = stages.get(current)?["name"]
-                    .as_str()
+                let name = read::<typed::PlanStage>(stages.get(current)?)
+                    .name
                     .filter(|name| !name.is_empty())?;
                 let later = stages.len() - current - 1;
-                (later > 0 && untimed.len() == later && !untimed.contains(&name)).then_some(name)
+                (later > 0 && untimed.len() == later && !untimed.contains(&name.as_str()))
+                    .then_some(name)
             });
             let duration = short(mid_left.max(1_000));
             let left = match stage {
@@ -3135,12 +3147,12 @@ fn eta_text(life: &Lifecycle, snapshot: Option<&Snapshot>, facts: &StatusFacts) 
                 .and_then(Snapshot::progress)
                 .filter(|p| p.done.is_some())
             {
-                None if let Some(setup) = facts.setup => {
-                    let state = setup["stage"].as_str().map_or_else(
+                None if let Some(setup) = facts.setup.map(read::<typed::Setup>) => {
+                    let state = setup.stage.as_deref().map_or_else(
                         || "Setting up".to_owned(),
                         |stage| format!("{stage} started"),
                     );
-                    match setup["line"].as_str() {
+                    match setup.line.as_deref() {
                         Some(line) => format!("{state} · {line}"),
                         None => state,
                     }
@@ -3162,11 +3174,12 @@ fn with_cost(text: String, cost: Option<&Value>, last_seen: bool) -> String {
     let Some(cost) = cost else {
         return text;
     };
-    let usd = |key: &str| cost[key].as_f64().map(|usd| format!("${usd:.2}"));
+    let cost: typed::Cost = read(cost);
+    let usd = |usd: Option<f64>| usd.map(|usd| format!("${usd:.2}"));
     let detail = if last_seen {
-        usd("soFar").map(|so_far| format!("{so_far} when last seen"))
+        usd(cost.so_far).map(|so_far| format!("{so_far} when last seen"))
     } else {
-        usd("soFar").map(|so_far| match usd("projected") {
+        usd(cost.so_far).map(|so_far| match usd(cost.projected) {
             Some(total) => format!("{so_far} so far, about {total} in all"),
             None => format!("{so_far} so far"),
         })
@@ -3198,27 +3211,32 @@ pub(crate) fn clock_text(ms: i64) -> String {
 /// One measurement the way its view declared it, as the page's `fmtSignal` writes it: the word
 /// `labels` gives its raw value, else as a duration, compactly, or scaled and rounded to `digits`.
 pub(crate) fn value_text(value: &Value, spec: &Value) -> String {
+    value_as(value, &read(spec))
+}
+
+fn value_as(value: &Value, spec: &typed::Spec) -> String {
     let raw = match value {
         Value::Number(n) => n.as_f64().map(|n| n.to_string()),
         Value::String(text) => Some(text.clone()),
         _ => None,
     };
-    if let Some(word) = raw.and_then(|raw| spec["labels"][raw].as_str().map(str::to_owned)) {
-        return word;
+    let word = |raw: String| spec.labels.get(raw).and_then(Value::as_str);
+    if let Some(word) = raw.and_then(word) {
+        return word.to_owned();
     }
     match value {
         Value::String(text) => text.clone(),
         Value::Number(n) => n.as_f64().map_or_else(
             || number(value),
-            |value| match spec["as"].as_str() {
+            |value| match spec.shown_as.as_deref() {
                 Some("duration") => short((value * 1000.0) as i64),
                 Some("compact") => compact(value),
                 _ => {
-                    let scaled = value * spec["scale"].as_f64().unwrap_or(1.0);
-                    match spec["digits"].as_u64() {
-                        Some(_) if scaled.abs() >= 1000.0 => fixed(scaled, 0, spec),
-                        Some(digits) => fixed(scaled, digits as usize, spec),
-                        None => measure(scaled, spec),
+                    let scaled = value * spec.scale.unwrap_or(1.0);
+                    match spec.digits.as_ref().and_then(Number::as_u64) {
+                        Some(_) if scaled.abs() >= 1000.0 => fixed_as(scaled, 0, spec),
+                        Some(digits) => fixed_as(scaled, digits as usize, spec),
+                        None => measure_as(scaled, spec),
                     }
                 }
             },
@@ -3231,6 +3249,10 @@ pub(crate) fn value_text(value: &Value, spec: &Value) -> String {
 /// `value` to exactly `digits` places, rounded half away from zero on its shortest decimal, with
 /// grouping and the sign and `%` its view declares, as `Intl.NumberFormat` writes it.
 pub(crate) fn fixed(value: f64, digits: usize, spec: &Value) -> String {
+    fixed_as(value, digits, &read(spec))
+}
+
+fn fixed_as(value: f64, digits: usize, spec: &typed::Spec) -> String {
     let shortest = value.abs().to_string();
     let (whole, fraction) = shortest.split_once('.').unwrap_or((&shortest, ""));
     let mut kept: Vec<u8> = whole
@@ -3259,7 +3281,7 @@ pub(crate) fn fixed(value: f64, digits: usize, spec: &Value) -> String {
         text.push_str(fraction);
     }
     let zero = text.bytes().all(|b| matches!(b, b'0' | b'.' | b','));
-    let sign = if spec["sign"] == true {
+    let sign = if spec.sign == Some(true) {
         match () {
             _ if zero => "",
             _ if value < 0.0 => "-",
@@ -3270,7 +3292,7 @@ pub(crate) fn fixed(value: f64, digits: usize, spec: &Value) -> String {
     } else {
         ""
     };
-    let unit = if spec["unit"] == "%" { "%" } else { "" };
+    let unit = if spec.percent() { "%" } else { "" };
     format!("{sign}{text}{unit}")
 }
 
@@ -3334,29 +3356,29 @@ fn counted(text: &str) -> String {
 fn signal_notes(
     run: &str,
     reading: bool,
-    availability: &Value,
+    availability: &Status,
     snapshot: Option<&Snapshot>,
 ) -> Vec<String> {
     let mut notes = Vec::new();
     let reported = snapshot.is_some_and(Snapshot::has_signals);
-    if let Some(reason) = availability["reason"].as_str() {
-        if availability["state"] == REFOLD_FAILED {
+    if let Some(reason) = availability.reason.as_deref() {
+        if availability.state.as_deref() == Some(REFOLD_FAILED) {
             notes.push(reason.to_owned());
-            if let Some(at) = availability["retryAt"].as_i64() {
+            if let Some(at) = availability.retry_at {
                 notes.push(format!(
                     "Reading the saved log again at {}.",
                     crate::telemetry::iso8601_utc(at)
                 ));
             }
         } else {
-            notes.push(match availability["state"].as_str() {
+            notes.push(match availability.state.as_deref() {
                 Some("incomplete") => format!(
                 "Signal collection could not finish. Read any saved output with `orx logs {run}`."
             ),
                 Some("unavailable") => format!(
                     "Signal data could not be read. Read any saved output with `orx logs {run}`."
                 ),
-                _ => match availability["retryAt"].as_i64() {
+                _ => match availability.retry_at {
                     Some(at) => format!(
                         "Final signal collection is retrying; next attempt at {}.",
                         crate::telemetry::iso8601_utc(at)
@@ -3366,7 +3388,7 @@ fn signal_notes(
             });
             notes.push(format!("Error details: {reason}"));
         }
-    } else if availability["retryAt"].is_i64() {
+    } else if availability.retry_at.is_some() {
         notes.push(READING_FINAL_LOG.to_owned());
     } else if !reported && reading {
         notes.push("No metrics found in the log yet.".to_owned());
@@ -3374,7 +3396,7 @@ fn signal_notes(
     if !reported {
         return notes;
     }
-    if let Some(collected) = availability["lastCollectedAt"].as_i64() {
+    if let Some(collected) = availability.last_collected_at {
         notes.push(format!(
             "Last collected at {}.",
             crate::telemetry::iso8601_utc(collected)
@@ -3388,7 +3410,7 @@ fn signal_notes(
         crate::telemetry::iso8601_utc(snapshot.updated_at)
     ));
     // A settled collection marks the checkpoint too, unless a collection held it then.
-    let settled = (availability["state"] == "incomplete")
+    let settled = (availability.state.as_deref() == Some("incomplete"))
         .then_some("collection_incomplete")
         .filter(|settled| !snapshot.coverage.reasons.iter().any(|r| r == settled));
     let reasons = snapshot.coverage.reasons.iter().map(String::as_str);
@@ -3413,6 +3435,10 @@ fn signal_notes(
 /// figures and never fewer than its whole part, and one too small or too large for that as
 /// `3e-4`, with the sign and the `%` its view declares. A nonzero value never reads as zero.
 pub(crate) fn measure(value: f64, spec: &Value) -> String {
+    measure_as(value, &read(spec))
+}
+
+fn measure_as(value: f64, spec: &typed::Spec) -> String {
     let size = value.abs();
     let text = if size == 0.0 {
         "0".to_owned()
@@ -3432,12 +3458,12 @@ pub(crate) fn measure(value: f64, spec: &Value) -> String {
     };
     let sign = if value < 0.0 {
         "-"
-    } else if value > 0.0 && spec["sign"] == true {
+    } else if value > 0.0 && spec.sign == Some(true) {
         "+"
     } else {
         ""
     };
-    let unit = if spec["unit"] == "%" { "%" } else { "" };
+    let unit = if spec.percent() { "%" } else { "" };
     format!("{sign}{text}{unit}")
 }
 
@@ -4748,7 +4774,7 @@ mod tests {
             (true, &cached, Some(&folding), &["history", "being read"]),
         ];
         for (reading, availability, snapshot, facts) in table {
-            let notes = signal_notes("r1", reading, availability, snapshot);
+            let notes = signal_notes("r1", reading, &read(availability), snapshot);
             assert!(
                 notes
                     .iter()
@@ -4756,7 +4782,7 @@ mod tests {
                 "{facts:?} in {notes:?}"
             );
         }
-        let notes = signal_notes("r1", false, &cached, Some(&folding));
+        let notes = signal_notes("r1", false, &read(&cached), Some(&folding));
         assert!(!notes.iter().any(|note| note.contains("still being read")));
     }
 
@@ -4767,15 +4793,15 @@ mod tests {
         let silent = Snapshot::new("r1", "1-1", "g1");
         let cached = json!({"state":"cached","reason":null,"lastCollectedAt":5});
         assert_eq!(
-            signal_notes("r1", true, &empty, None),
+            signal_notes("r1", true, &read(&empty), None),
             ["No metrics found in the log yet."]
         );
         assert_eq!(
-            signal_notes("r1", true, &cached, Some(&silent)),
+            signal_notes("r1", true, &read(&cached), Some(&silent)),
             ["No metrics found in the log yet."]
         );
-        assert!(signal_notes("r1", false, &empty, None).is_empty());
-        assert!(signal_notes("r1", false, &cached, Some(&silent)).is_empty());
+        assert!(signal_notes("r1", false, &read(&empty), None).is_empty());
+        assert!(signal_notes("r1", false, &read(&cached), Some(&silent)).is_empty());
     }
 
     /// `bars` finished tqdm bars of `of` items, then one at `next`, a second an item.

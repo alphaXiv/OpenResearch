@@ -79,7 +79,7 @@ Test a UI change the way a user meets it: from its entry point (a tile, a menu, 
 
 ## Checks
 
-CI runs what the changed files need: `cargo fmt --all`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`; in `ui/`, `pnpm typecheck`, `pnpm lint:i18n`, `pnpm lint:styles`, `pnpm test`; `node --test scripts/*.test.mjs`, `node --test 'src/**/*.test.mjs'` and `node --test scripts/dev.test.ts`; `node e2e/run.ts` when `src/` or `ui/` change ([e2e/README.md](e2e/README.md)). `cargo fmt` is the only formatter: never run another, such as Prettier, and never reformat lines you didn't change. Release builds embed `ui/dist`: run `pnpm build` in `ui/` before `cargo build --release`.
+CI runs what the changed files need: `cargo fmt --all`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`; in `ui/`, `pnpm typecheck`, `pnpm lint:i18n`, `pnpm lint:styles`, `pnpm test`; `node --test scripts/*.test.mjs`, `node --test 'src/**/*.test.mjs'` and `node --test scripts/dev.test.ts`; `node e2e/run.ts` when `src/` or `ui/` change ([e2e/README.md](e2e/README.md)). `ast-grep scan` and `ast-grep test --skip-snapshot-tests` run when Rust changes, with the ast-grep that `.ast-grep/requirements.txt` pins. `cargo fmt` is the only formatter: never run another, such as Prettier, and never reformat lines you didn't change. Release builds embed `ui/dist`: run `pnpm build` in `ui/` before `cargo build --release`.
 
 ## Tests
 
@@ -94,6 +94,7 @@ CI runs what the changed files need: `cargo fmt --all`, `cargo clippy --all-targ
 
 - Fewer moving parts. Add a helper, field, type or abstraction only when it removes real duplication or encodes an invariant; inline one-caller helpers; derive values instead of storing copies; delete dead code on the way.
 - Use what exists before adding: the platform API before a native bridge, `createDialogs` in `ui/src/dialog.tsx` before any other dialog, the primitives in `ui/src/components/ui/` before new ones, a sibling's flow before a new one. A new dependency, or a diff that only adds, needs its reason in the PR.
+- Read JSON through a type, never by a string key. A misspelled or renamed key in `value["key"]` reads as `Null`, which then passes for absent, so deserialize the value into a struct that names each field once, as `src/engine/monitor/typed.rs` does. `ast-grep scan` fails on such an index in the files `.ast-grep/rules/no-untyped-json-indexing.yml` lists, test code and `value["key"] = …` writes aside; a file joins that list when it is converted, and new code is written as if it were on it.
 - UI work follows the skills in `.agents/skills/`: `orx-flows`, `orx-copy`, `orx-look`, `orx-testing`, `orx-accessibility`. `pnpm install` in `ui/` links them for Claude Code; a harness without skills reads them as files.
 - UI text goes through Paraglide, with each new key in every catalog in `ui/messages/`. Style with theme tokens (`bg-background`, `text-subtext`), never raw colors.
 - Default to no comment. Write one for a non-obvious why, an invariant the local code can't show, or a trap: one line, timeless, impersonal. History belongs in the commit. A comment about behavior that no longer exists is false; delete it with the behavior. Don't take this as an excuse to delete a comment that was already fine.
