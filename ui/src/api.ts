@@ -10,6 +10,7 @@ import { getLocale } from "./paraglide/runtime.js";
 import { fmtNumber } from "./i18n";
 import type { ChartEdit, ChatShownRun, Flag, RunMonitor, RunMonitorSummary, RunOutcome } from "./runMonitor/types";
 import type { LitSource } from "./orxCommand";
+import { logged } from "./logged";
 export type { LitSource };
 
 export { fmtNumber } from "./i18n";
@@ -3219,8 +3220,7 @@ export function createApi(
   /** Product events raised by the UI. Fire-and-forget: analytics must never
    * surface an error or block the interaction that triggered it. */
   const captureUiEvent = (event: UiEvent): void => {
-    // oxlint-disable-next-line local/no-empty-catch-callback -- telemetry is best-effort
-    void post<{ ok: boolean }>("/api/telemetry/event", event).catch(() => {});
+    void post<{ ok: boolean }>("/api/telemetry/event", event).catch(logged("telemetry event"));
   };
 
   const reportLocale = (locale: string, signal?: AbortSignal) =>

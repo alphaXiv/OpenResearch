@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { markLiveUpdate } from "./live";
 import { reducer, type Action, type ChatState } from "./chatState";
+import { settle } from "../logged";
 
 type Snapshot = Awaited<ReturnType<import("../api").Api["getChatMessages"]>>;
 
@@ -26,8 +27,8 @@ export function createChatStore(
       if (!isCurrentScope(workspaceScope())) throw new DOMException("Workspace changed", "AbortError");
       return write();
     });
-    // oxlint-disable-next-line local/no-empty-catch-callback -- the tail only orders writes; each write's caller gets its failure
-    writeTail = result.catch(() => {});
+    // The tail only orders writes; each write's caller gets its failure.
+    writeTail = result.then(settle, settle);
     return {
       run<T>(write: () => Promise<T>) {
         fill(write);

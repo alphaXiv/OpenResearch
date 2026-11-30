@@ -1,5 +1,6 @@
 import { m } from "./paraglide/messages.js";
 import { showAlert } from "./components/ui/Toast";
+import { logged } from "./logged";
 
 /** Resolves whether the text was copied; a failure is shown here. */
 export async function writeClipboard(text: string) {
@@ -45,8 +46,8 @@ export async function copyImageToClipboard(image: HTMLImageElement) {
     cause = error instanceof Error ? error.message : String(error);
     throw error;
   });
-  // oxlint-disable-next-line local/no-empty-catch-callback -- only marks the rejection handled; the write below reports it
-  png.catch(() => {});
+  // The write below reports the failure; this only marks the rejection handled.
+  png.catch(logged("image encode", "debug"));
   try {
     // WebKit needs the write started inside the click, with a pending blob, and accepts only image/png.
     await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);

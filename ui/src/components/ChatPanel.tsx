@@ -314,7 +314,7 @@ import { Button, IconButton, LoadingRow, MENU_LABEL, MENU_SEPARATOR, MenuItem, s
 import { Boundary } from "./ui/Boundary";
 import { QuestionDock, useQuestions } from "./QuestionDock";
 import { PaperTitle } from "./PaperTitle";
-import { logged } from "../logged";
+import { logged, settle } from "../logged";
 
 const TOOL_LINE_CLASS_NAME = "tool-line flex-1 min-w-0 line-clamp-2 break-words text-base leading-6";
 const TOOL_OUTPUT_CLASS_NAME = "tool-output py-1.5 px-2.5 font-mono text-xs text-subtext whitespace-pre-wrap wrap-anywhere max-h-65 overflow-y-auto bg-background border border-border-variant rounded-sm";
@@ -7537,8 +7537,7 @@ export function ChatPanel({
       el.animate([{ opacity: 1, transform: held }, { opacity: 0, transform: held }], { duration: RAIL_FADE_MS / 2, easing: "ease-out", fill: "forwards" }).finished.then(() => {
         railGhosts.current.delete(key);
         setRailGhostsSettled((settled) => settled + 1);
-        // oxlint-disable-next-line local/no-empty-catch-callback -- only a cancelled fade rejects, and the ghost's next fade settles it
-      }, () => {});
+      }, settle);
     }
 
     if (railFlight.current.size) {
