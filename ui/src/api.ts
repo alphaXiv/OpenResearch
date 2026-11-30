@@ -2393,9 +2393,9 @@ export function createApi(
   const runImageUrl = (runId: string, path: string, version: string) =>
     url(`/api/runs/${encodeURIComponent(runId)}/media?path=${encodeURIComponent(path)}&v=${encodeURIComponent(version)}`);
 
-  /** Image parts store a server-minted file name; this is where it's served. */
+  /** Image parts store a server-minted `<id>/<name>` (older ones a bare name); this is where it's served. */
   const chatAttachmentUrl = (name: string) =>
-    url(`/api/chat/attachments/${encodeURIComponent(name)}`);
+    url(`/api/chat/attachments/${name.split("/").map(encodeURIComponent).join("/")}`);
 
   const listProjects = (signal?: AbortSignal) =>
     get<{ projects: Project[] }>("/api/projects", signal).then((r) => r.projects);
