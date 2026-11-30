@@ -35,7 +35,7 @@ function upsert<T extends { id: string; updatedAt: number }>(rows: T[] | undefin
 }
 
 export function QueryEvents() {
-  const { workspaceScope, isCurrentScope, queryClient, deletedSessionIds } = useWorkspace();
+  const { workspaceScope, isCurrentScope, queryClient, deletedSessionIds, unread } = useWorkspace();
   const { invalidateFamilies, repairLiveQueries, removeSession } = useWorkspace().invalidation;
   const {
     useOrxEventStream,
@@ -76,6 +76,19 @@ export function QueryEvents() {
     };
   }, [scope[1]]);
   useEffect(() => () => sessionExperiments.dispose(), [sessionExperiments]);
+  // Events are not replayed after a gap, so a turn that ended while the stream was down shows only in the lists read after it.
+  useEffect(() => {
+    const busyByList = new Map<string, Set<string>>();
+    return queryClient.getQueryCache().subscribe((event) => {
+      const key = event.query.queryKey;
+      if (event.type !== "updated" || !isCurrentScope(key) || key[2] !== "listSidebarChatSessions") return;
+      const data = event.query.state.data as { pages: { sessions: ChatSession[] }[] } | undefined;
+      const sessions = data?.pages.flatMap((page) => page.sessions) ?? [];
+      const wasBusy = busyByList.get(event.query.queryHash);
+      for (const session of sessions) if (!session.busy && wasBusy?.has(session.id)) unread.finished(session.id);
+      busyByList.set(event.query.queryHash, new Set(sessions.filter((session) => session.busy).map((session) => session.id)));
+    });
+  }, [scope[1]]);
   useOrxEventStream({
     onRun(run) {
       if (!isCurrentScope(scope)) return;
@@ -173,9 +186,11 @@ export function QueryEvents() {
     const offChat = onChatEvent((event) => {
       if (!isCurrentScope(scope)) return;
       if (event.type === "sidebar") applySidebarCards(queryClient, scope, event);
+      if (event.type === "busy" && !event.busy) unread.finished(event.sessionId);
       if (inputSummaryChanged(event, promptStates)) refreshSidebar();
       else if (event.type === "busy" && !streamsSidebarRows(queryClient, scope)) invalidateFamilies(["listSidebarChatSessions"], scope);
       if (event.type === "background") invalidateFamilies(chatLists(), scope);
+      if (event.type === "runsChanged") void queryClient.invalidateQueries({ queryKey: listChatShownRunsQuery().queryKey });
       if (event.type === "branch" || event.type === "sessionDeleted" || event.type === "busy" && !event.busy) invalidateFamilies(["chatSearch"], scope);
       if (event.type === "session") markLiveUpdate(queryClient, listChatSessionsQuery(event.session.projectId).queryKey, event.session.id);
       else if (event.type === "busy" || event.type === "usage") markLiveUpdate(queryClient, [...scope, "listChatSessions"], event.sessionId);
@@ -205,6 +220,7 @@ export function QueryEvents() {
         });
       } else if (event.type === "sessionDeleted") {
         removeSession(event.sessionId);
+        unread.forget(event.sessionId);
       } else if (event.type === "busy" || event.type === "usage") {
         const update = (row: ChatSession) => row.id !== event.sessionId ? row : event.type === "busy" ? { ...row, busy: event.busy } : { ...row, contextUsage: event.usage ?? undefined };
         queryClient.setQueriesData<ChatSession[]>({ queryKey: [...scope, "listChatSessions"] }, (rows) => rows?.map(update));

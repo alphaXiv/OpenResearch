@@ -7781,6 +7781,8 @@ struct SetUiStateReq {
     run_watching: Option<bool>,
     status_for_new_chats: Option<bool>,
     seen_nudges: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    machine_icon: Option<Option<Value>>,
 }
 
 #[derive(Deserialize)]
@@ -7851,6 +7853,9 @@ async fn set_ui_state(
     }
     if let Some(workspace) = &req.workspace {
         workspace.validate().map_err(bad_request)?;
+    }
+    if let Some(Some(icon)) = &req.machine_icon {
+        local::agent_profiles::validate_icon(icon).map_err(bad_request)?;
     }
     let review_model = req
         .opencode_review_model
@@ -7975,6 +7980,9 @@ async fn set_ui_state(
         }
         if let Some(on) = req.status_for_new_chats {
             store.set_status_for_new_chats(on)?;
+        }
+        if let Some(icon) = &req.machine_icon {
+            store.set_machine_icon(icon.as_ref())?;
         }
         Ok(Json(json!(store.ui_state()?)))
     })
@@ -13626,6 +13634,7 @@ mod tests {
             seen_nudges: Vec::new(),
             created_at: None,
             status_for_new_chats: true,
+            machine_icon: None,
             preferred_agent: Some(StoredAgentSelection {
                 profile: None,
                 harness: "codex".into(),
@@ -13669,6 +13678,7 @@ mod tests {
             seen_nudges: Vec::new(),
             created_at: None,
             status_for_new_chats: true,
+            machine_icon: None,
         };
         let catalog = json!({"harnesses": [{"id":"claude-code", "agentReady":true,"defaultModel":"opus",
             "models":[{"id":"opus"}], "options":{"defaultPermissionMode":"plan", "reasoningLevels":[{"id":"default"}]}}]});
@@ -13728,6 +13738,7 @@ mod tests {
             seen_nudges: Vec::new(),
             created_at: None,
             status_for_new_chats: true,
+            machine_icon: None,
         };
         let catalog = json!({"harnesses":[
             {"id":"codex", "agentReady":true, "models":[], "options":{}},
@@ -14034,6 +14045,7 @@ mod tests {
                 run_banner: None,
                 run_watching: None,
                 status_for_new_chats: None,
+                machine_icon: None,
                 seen_nudges: None,
             }),
         )
@@ -15151,6 +15163,50 @@ mod tests {
         .unwrap();
         assert_eq!(saved.0["statusForNewChats"], false);
         assert!(!store.ui_state().unwrap().status_for_new_chats);
+    }
+
+    #[tokio::test]
+    async fn a_machine_keeps_the_icon_the_user_gives_it() {
+        if !crate::config::in_test_child(&[]) {
+            return;
+        }
+        let state = test_state();
+        let set = |body: Value| {
+            set_ui_state(
+                State(state.clone()),
+                Json(serde_json::from_value(body).unwrap()),
+            )
+        };
+        assert_eq!(
+            ui_state(State(state.clone())).await.unwrap().0["machineIcon"],
+            Value::Null,
+            "an icon-less machine says so"
+        );
+
+        let icon = json!({"emoji": "🛰️", "color": "blue"});
+        assert_eq!(
+            set(json!({"machineIcon": icon})).await.unwrap().0["machineIcon"],
+            icon
+        );
+        assert_eq!(
+            set(json!({"runWatching": true})).await.unwrap().0["machineIcon"],
+            icon,
+            "other settings leave it"
+        );
+
+        let refused = set(json!({"machineIcon": {"emoji": "🛰️", "color": "plaid"}}))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.0, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            ui_state(State(state.clone())).await.unwrap().0["machineIcon"],
+            icon
+        );
+
+        assert_eq!(
+            set(json!({"machineIcon": null})).await.unwrap().0["machineIcon"],
+            Value::Null
+        );
     }
 
     #[tokio::test]
