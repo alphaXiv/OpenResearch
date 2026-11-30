@@ -920,6 +920,15 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn multiplexing_is_on_and_persistent() {
+        let opts = multiplexing_opts(&SshTarget::alias("cluster"));
+        assert_eq!(opts[0..2], ["-o", "ControlMaster=auto"]);
+        assert!(opts[3].starts_with("ControlPath="));
+        assert_eq!(opts[4..6], ["-o", "ControlPersist=86400"]);
+    }
+
     /// Present and off, not absent: a user's own ssh_config would otherwise
     /// re-enable a ControlPath that fails the connection.
     #[cfg(not(unix))]
@@ -983,5 +992,12 @@ mod tests {
         };
 
         assert_eq!(option(true), option(false));
+    }
+
+    #[test]
+    fn batch_mode_follows_the_mode_flag() {
+        let target = SshTarget::alias("cluster");
+        assert!(ssh_opts(&target, true).contains(&"BatchMode=yes".to_string()));
+        assert!(ssh_opts(&target, false).contains(&"BatchMode=no".to_string()));
     }
 }

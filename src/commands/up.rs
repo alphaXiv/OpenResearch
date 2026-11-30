@@ -14749,6 +14749,18 @@ mod tests {
     }
 
     #[test]
+    fn project_deletion_preserves_artifacts_unless_explicitly_requested() {
+        for (uri, delete_artifacts) in [
+            ("/api/projects/p1", false),
+            ("/api/projects/p1?deleteArtifacts=true", true),
+        ] {
+            let Query(query) =
+                Query::<DeleteProjectQuery>::try_from_uri(&uri.parse().unwrap()).unwrap();
+            assert_eq!(query.delete_artifacts, delete_artifacts);
+        }
+    }
+
+    #[test]
     fn project_deletion_excludes_artifact_requests_and_project_creation() {
         let lifecycle = ProjectLifecycle::default();
         let artifact_request = lifecycle.admit("p1").unwrap();

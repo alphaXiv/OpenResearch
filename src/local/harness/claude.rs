@@ -4679,6 +4679,16 @@ mod tests {
     }
 
     #[test]
+    fn bearer_token_counts_as_a_credential_alongside_the_api_key() {
+        // Both names are checked through the same `detect::api_key` lookup, so
+        // a gateway that only sets ANTHROPIC_AUTH_TOKEN still reads as signed
+        // in. (Asserted on the name list rather than by setting env vars, which
+        // would race with the other tests in this process.)
+        assert!(CLAUDE_CREDENTIAL_VARS.contains(&"ANTHROPIC_API_KEY"));
+        assert!(CLAUDE_CREDENTIAL_VARS.contains(&"ANTHROPIC_AUTH_TOKEN"));
+    }
+
+    #[test]
     fn plan_card_synthesized_only_for_cardless_texty_plan_turns() {
         // The one case that needs it: plan mode, no card fired, no error, text.
         assert!(should_synthesize_plan(

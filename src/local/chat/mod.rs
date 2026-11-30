@@ -15089,6 +15089,17 @@ mod bridge_tests {
     }
 
     #[test]
+    fn session_json_carries_title_source() {
+        // The UI keys its title-reveal animation off this field, so it has to
+        // survive to the wire — null on a legacy row, verbatim otherwise.
+        assert!(session_json(&bare_session(), false)["titleSource"].is_null());
+
+        let mut generated = bare_session();
+        generated.title_source = Some("generated".into());
+        assert_eq!(session_json(&generated, false)["titleSource"], "generated");
+    }
+
+    #[test]
     fn session_json_exposes_plan_and_normalizes_invalid_permissions() {
         let mut session = bare_session();
         session.harness = "codex".into();
@@ -15169,6 +15180,19 @@ mod bridge_tests {
         assert_eq!(
             resolve_permission_change(&changes, "session", "auto".into(), Some(1)),
             (2, "plan".to_string())
+        );
+    }
+    #[test]
+    fn context_usage_serde_camel_cases_and_skips_none() {
+        let usage = ContextUsage {
+            used_tokens: 100,
+            context_window: None,
+            ..Default::default()
+        };
+        // Only usedTokens survives; the None window is skipped.
+        assert_eq!(
+            serde_json::to_value(&usage).unwrap(),
+            json!({ "usedTokens": 100 })
         );
     }
 }

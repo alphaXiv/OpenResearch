@@ -2257,7 +2257,8 @@ mod tests {
         parse_manifest, portable_dir, portable_outside_prefix, precedence, relaunch_args,
         release_asset_url, render, restart_target, retired_path, staged_release_in,
         target_lock_path, warning_for, write_staged_release, BackendLock, Changes, CheckCache,
-        InstallChannel, ReleaseChannel, UpdateTarget, ATTEMPT_BACKOFF_MAX, ATTEMPT_BACKOFF_MIN,
+        DistManifest, InstallChannel, ReleaseChannel, UpdateTarget, ATTEMPT_BACKOFF_MAX,
+        ATTEMPT_BACKOFF_MIN,
     };
     use semver::Version;
     use std::ffi::OsString;
@@ -2332,6 +2333,24 @@ mod tests {
             Some(total(2, 0, 5))
         );
         assert_eq!(total(12, 30, 9).since(total(13, 30, 4)), None);
+    }
+
+    #[test]
+    fn dist_manifest_publishes_changes_only_when_marked() {
+        let marked =
+            r#"{"announcement_tag":"v1.0.0","orx_changes":{"features":3,"fixes":2,"other":1}}"#;
+        let manifest: DistManifest = serde_json::from_str(marked).unwrap();
+        assert_eq!(
+            manifest.orx_changes,
+            Some(Changes {
+                features: 3,
+                fixes: 2,
+                other: 1
+            })
+        );
+        let manifest: DistManifest =
+            serde_json::from_str(r#"{"announcement_tag":"v0.1.0"}"#).unwrap();
+        assert_eq!(manifest.orx_changes, None);
     }
 
     #[test]
@@ -2560,6 +2579,20 @@ mod tests {
             100
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn canary_manifest_describes_all_desktop_assets() {
+        let manifest: super::CanaryManifest = serde_json::from_str(
+            r#"{"version":"0.2.21","tag":"canary-20261027.2","commit":"abc","ancestors":["abc"],"assets":{"macos":{"asset":"OpenResearch.dmg","sha256":"1"},"windows":{"asset":"OpenResearch-Canary-orx.exe","sha256":"2"},"linux-x86_64":{"asset":"OpenResearch-x86_64.AppImage","sha256":"3"}}}"#,
+        ).unwrap();
+        assert_eq!(manifest.tag, "canary-20261027.2");
+        assert_eq!(manifest.assets["macos"].asset, "OpenResearch.dmg");
+        assert_eq!(manifest.assets["windows"].sha256, "2");
+        assert_eq!(
+            manifest.assets["linux-x86_64"].asset,
+            "OpenResearch-x86_64.AppImage"
+        );
     }
 
     // Every outdated case shows the same message; assert its stable markers

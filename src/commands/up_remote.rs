@@ -3584,6 +3584,18 @@ mod tests {
     }
 
     #[test]
+    fn forward_and_remote_attach_use_the_daemon_port() {
+        assert_eq!(forward_spec(4899, 4900), "127.0.0.1:4899:127.0.0.1:4900");
+        let command =
+            remote_attach_cmd("/home/me/.cargo/bin/orx", "instance-1", &sample_paths()).unwrap();
+        assert!(command.contains("/home/me/.cargo/bin/orx"));
+        assert!(command.contains("remote-host attach --expected-instance"));
+        assert!(command.contains("instance-1"));
+        assert!(command.contains("ORX_DATA_DIR="));
+        assert!(command.contains("ORX_CACHE_DIR="));
+    }
+
+    #[test]
     fn reconnect_retries_transport_but_not_authentication_failures() {
         assert!(retryable_ssh_transport_error(
             "ssh ini failed (exit 255): Connection timed out"
@@ -3752,6 +3764,16 @@ mod tests {
         assert!(wrapped.contains("${CARGO_HOME:-$HOME/.cargo}/bin"));
         assert!(wrapped.contains("$HOME/.local/bin"));
         assert!(wrapped.contains("orx up"));
+    }
+
+    #[test]
+    fn discovery_probe_is_also_wrapped() {
+        let probe = remote_login_orx_cmd("command -v orx");
+        assert!(probe.starts_with("sh -c "));
+        assert!(probe.contains("${SHELL:-/bin/sh}"));
+        assert!(probe.contains("-ilc"));
+        assert!(probe.contains("${CARGO_HOME:-$HOME/.cargo}/bin"));
+        assert!(probe.contains("command -v orx"));
     }
 
     #[test]

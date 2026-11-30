@@ -2274,12 +2274,14 @@ mod tests {
     };
     use super::{
         openalex_discovery_url, openalex_selector, paper_discovery_url, reconstruct_abstract,
-        rerank_openalex_works, ListCatalog, LitHit, OpenAlexDiscoveryOptions, OpenAlexWork,
-        PaperDiscoveryOptions, PaperHit, SandboxEnvelope, SandboxTarget, BIORXIV_SOURCE_ID,
+        rerank_openalex_works, CreateSandboxBody, ListCatalog, ListCpuCatalog, LitHit,
+        OpenAlexDiscoveryOptions, OpenAlexWork, PaperDiscoveryOptions, PaperHit, SandboxEnvelope,
+        SandboxTarget, BIORXIV_SOURCE_ID,
     };
     use super::{
-        parse_pubmed_articles, public_get, pubmed_discovery_url, rerank_pubmed_articles,
-        retry_after_secs, retry_delay, PubmedArticle, PubmedDiscoveryOptions,
+        parse_pubmed_articles, public_get, pubmed_discovery_url, pubmed_fetch_url,
+        rerank_pubmed_articles, retry_after_secs, retry_delay, PubmedArticle,
+        PubmedDiscoveryOptions,
     };
     use serde_json::json;
 
@@ -2341,6 +2343,14 @@ mod tests {
         let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
         assert_eq!(params["retmax"], "10");
         assert!(!params.contains_key("mindate"));
+    }
+
+    #[test]
+    fn pubmed_fetch_url_joins_pmids() {
+        let url =
+            pubmed_fetch_url("https://eutils.example", &["1".into(), "2".into()], "e").unwrap();
+        assert_eq!(url.path(), "/efetch.fcgi");
+        assert!(url.query().unwrap().contains("id=1%2C2"));
     }
 
     /// Trimmed from a real efetch response: DTD header, inline markup, structured
@@ -2658,6 +2668,44 @@ mod tests {
         assert_eq!(fixed.disk.per_gb_hour, None);
     }
 
+    /// CPU offers share the same `disk` union; pin that the CPU catalog decodes too.
+    #[test]
+    fn deserializes_cpu_catalog_with_disk_union() {
+        let json = r#"{
+            "offers": [
+                {
+                    "provider": "runpod",
+                    "offerId": "c",
+                    "cpuFlavor": "cpu5c",
+                    "vcpus": 4,
+                    "ramGb": 16,
+                    "pricePerHour": 0.1,
+                    "disk": { "sizable": true, "perGbHour": 0.0001 }
+                }
+            ]
+        }"#;
+
+        let parsed: ListCpuCatalog = serde_json::from_str(json).expect("should deserialize");
+        assert_eq!(parsed.offers.len(), 1);
+        assert!(parsed.offers[0].disk.sizable);
+        assert_eq!(parsed.offers[0].disk.per_gb_hour, Some(0.0001));
+    }
+
+    /// The standalone GPU sandbox target mirrors the run target's wire shape.
+    #[test]
+    fn serializes_sandbox_target_new() {
+        let target = SandboxTarget::New {
+            gpu: "H100_SXM".into(),
+            gpu_count: 2,
+            disk_gb: 100,
+            provider: Some("vast".into()),
+        };
+        assert_eq!(
+            serde_json::to_value(&target).unwrap(),
+            json!({"type": "new", "gpu": "H100_SXM", "gpuCount": 2, "diskGb": 100, "provider": "vast"}),
+        );
+    }
+
     /// Omitting the provider must drop the key entirely — that's what lets the
     /// server pick the cheapest offer across providers for `instance create`.
     #[test]
@@ -2687,6 +2735,23 @@ mod tests {
             serde_json::to_value(&target).unwrap(),
             json!({"type": "new-cpu", "cpuFlavor": "cpu5g", "vcpuCount": 8}),
         );
+    }
+
+    /// The create-sandbox body sends `organizationId` and never a `projectId`
+    /// (the server rejects a project-scoped `new`/`new-cpu`).
+    #[test]
+    fn serializes_create_sandbox_body_without_project() {
+        let body = CreateSandboxBody {
+            organization_id: "org_123".into(),
+            rental_lease: None,
+            target: SandboxTarget::NewCpu {
+                cpu_flavor: "cpu5c".into(),
+                vcpu_count: 2,
+            },
+        };
+        let value = serde_json::to_value(&body).unwrap();
+        assert_eq!(value.get("organizationId"), Some(&json!("org_123")));
+        assert!(value.get("projectId").is_none());
     }
 
     /// `POST /sandboxes` returns a freshly-provisioning box: ssh fields are still
@@ -2727,6 +2792,42 @@ mod tests {
         assert_eq!(sb.gpu_count, Some(1));
         assert_eq!(sb.vcpu_count, None);
         assert_eq!(sb.price_per_hour, Some(2.5));
+    }
+
+    /// `GET /sandboxes/{id}` on an online box: ssh fields populated — this is
+    /// the shape the openresearch backend's provisioning wait consumes. Extra
+    /// keys (the list endpoint adds `connections`) must be tolerated.
+    #[test]
+    fn deserializes_sandbox_envelope_when_online() {
+        let json = r#"{
+            "sandbox": {
+                "id": "sb_1",
+                "organizationId": "org_1",
+                "projectId": null,
+                "sshHostname": "203.0.113.7",
+                "sshPort": 22022,
+                "sshUsername": "root",
+                "status": "online",
+                "machineType": "persistent",
+                "createdBy": "user_1",
+                "updatedAt": "2026-06-18T00:00:00Z",
+                "provisionWarnings": null,
+                "providerName": "runpod",
+                "providerInstanceId": "pod-abc",
+                "pricePerHour": 2.5,
+                "gpu": "H100_SXM",
+                "gpuCount": 1,
+                "vcpuCount": null,
+                "connections": []
+            }
+        }"#;
+
+        let parsed: SandboxEnvelope = serde_json::from_str(json).expect("should deserialize");
+        let sb = parsed.sandbox;
+        assert_eq!(sb.status, "online");
+        assert_eq!(sb.ssh_hostname.as_deref(), Some("203.0.113.7"));
+        assert_eq!(sb.ssh_port, Some(22022));
+        assert_eq!(sb.ssh_username.as_deref(), Some("root"));
     }
 
     #[test]
@@ -2904,6 +3005,35 @@ mod tests {
         assert_eq!(value.get("citations"), Some(&json!(5)));
         assert!(value.get("votes").is_none());
         assert!(value.get("snippets").is_none());
+    }
+
+    /// The bioRxiv details API wraps versions in a `collection`; we take the last
+    /// (latest) and tolerate the extra top-level `messages` block.
+    #[test]
+    fn parses_biorxiv_latest_version() {
+        #[derive(serde::Deserialize)]
+        struct DetailsResponse {
+            #[serde(default)]
+            collection: Vec<super::BiorxivDetail>,
+        }
+        let body: DetailsResponse = serde_json::from_str(
+            r#"{
+                "messages": [{ "status": "ok" }],
+                "collection": [
+                    { "doi": "10.1101/2020.09.09.20191205", "title": "T", "version": "1",
+                      "authors": "A; B", "abstract": "old", "date": "2020-09-09",
+                      "category": "cell_biology", "published": "NA" },
+                    { "doi": "10.1101/2020.09.09.20191205", "title": "T", "version": "2",
+                      "authors": "A; B", "abstract": "new", "date": "2020-09-15",
+                      "category": "cell_biology", "published": "10.1000/j.x" }
+                ]
+            }"#,
+        )
+        .expect("should deserialize");
+        let latest = body.collection.into_iter().last().expect("has a version");
+        assert_eq!(latest.version, "2");
+        assert_eq!(latest.abstract_, "new");
+        assert_eq!(latest.published, "10.1000/j.x");
     }
 
     const LIMITED: &str = "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";

@@ -1032,6 +1032,33 @@ mod tests {
     }
 
     #[test]
+    fn creates_local_only_project_without_a_remote() {
+        let root = root();
+        let store = Store::open_at(root.join("data")).unwrap();
+        let project_path = root.join("project");
+        let project = create_project(
+            &store,
+            "Local project",
+            project_path.to_str().unwrap(),
+            CreateProjectOptions {
+                create_folder: true,
+                initialize_git: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(project.github_owner.is_empty());
+        assert!(project.github_repo.is_empty());
+        assert_eq!(project.baseline_branch, "main");
+        assert_eq!(
+            Path::new(&project.repo_path),
+            crate::paths::canonicalize(&project_path).unwrap()
+        );
+        assert!(git::remotes(&project_path).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn rejects_an_existing_folder_for_a_blank_project() {
         let root = root();
         let store = Store::open_at(root.join("data")).unwrap();
@@ -1772,6 +1799,34 @@ mod tests {
                 "remote",
                 "add",
                 "origin",
+                "git@github.com:example/research.git",
+            ],
+        );
+        let store = Store::open_at(root.join("data")).unwrap();
+        let project = create_project(
+            &store,
+            "Existing",
+            project_path.to_str().unwrap(),
+            CreateProjectOptions::default(),
+        )
+        .unwrap();
+        assert!(!project.github_enabled());
+        assert_eq!(project.github_owner, "example");
+        assert_eq!(project.github_repo, "research");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn dedicated_github_remote_is_recognized_but_remains_opt_in() {
+        let root = root();
+        let project_path = root.join("project");
+        initialized(&project_path);
+        run_git(
+            &project_path,
+            &[
+                "remote",
+                "add",
+                "github",
                 "git@github.com:example/research.git",
             ],
         );

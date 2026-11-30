@@ -7465,6 +7465,14 @@ requires_openai_auth = false
         assert_eq!(parse_configured_effort("not toml ==="), None);
     }
 
+    /// `Default` must send no `model_reasoning_effort` at all — otherwise a
+    /// user's configured `max` in `~/.codex/config.toml` is silently overridden
+    /// by the composer (the concrete bug in issue #123).
+    #[test]
+    fn reasoning_default_sends_no_override() {
+        assert_eq!(codex_reasoning(Some(REASONING_DEFAULT_ID)), None);
+    }
+
     fn answer(
         approve: bool,
         resume_mode: Option<&str>,
