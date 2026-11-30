@@ -695,8 +695,15 @@ orx_run.phase('report')
             .lines()
             .map(|line| serde_json::from_str(line.strip_prefix("::orx:: ").unwrap()).unwrap())
             .collect();
-        let stages: Vec<_> = lines.iter().filter_map(|v| v["phase"].as_str()).collect();
-        assert_eq!(stages, ["eval", "train", "report"]);
+        // Each stage's last step is out before the next stage starts, not at interpreter exit.
+        let order: Vec<_> = lines
+            .iter()
+            .map(|v| match v["phase"].as_str() {
+                Some(stage) => stage.to_string(),
+                None => format!("step {}", v["step"]),
+            })
+            .collect();
+        assert_eq!(order, ["eval", "step 1", "train", "step 4", "report"]);
         assert_eq!(lines[0]["of"], 2);
         assert_eq!(lines[0]["unit"], "tasks");
         let mut fold = orx_signals::Snapshot::new("test", "1-2", "g1");
