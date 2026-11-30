@@ -108,6 +108,63 @@ test("with no agent signed in, Continue waits and says why", async () => {
   assert.ok(button("OpenAI Codex"), "Codex is one click from its sign-in");
 });
 
+test("with only the free models, Continue installs OpenCode and starts on them", async () => {
+  let harnesses = [claude(), opencode([], { installed: false, agentReady: false, version: undefined, defaultModel: undefined })];
+  const setup = await remoteSetup({ harnesses, routes: { "GET /api/harnesses": () => ({ harnesses }) } });
+  const proceed = button(m.onboarding_continue());
+  assert.ok(!proceed.disabled);
+
+  await click(proceed);
+  const install = sockets.at(-1);
+  assert.equal(new URL(install.url).searchParams.get("harness"), "opencode");
+  assert.deepEqual(preferredAgentWrites(setup), [], "the first chat waits for OpenCode");
+
+  harnesses = [claude(), opencode(["opencode/big-pickle"])];
+  await act(async () => install.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "complete" }) })));
+  await settle();
+  const writes = preferredAgentWrites(setup);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].preferredAgent.model, "opencode/big-pickle");
+});
+
+test("a failed OpenCode install says why once and installs again on Retry", async () => {
+  const missing = opencode([], { installed: false, agentReady: false, version: undefined, defaultModel: undefined });
+  const setup = await remoteSetup({ harnesses: [claude(), missing] });
+  await click(button(m.onboarding_continue()));
+  await act(async () => sockets.at(-1).dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "error", error: "npm is unreachable" }) })));
+  await settle();
+  assert.deepEqual(preferredAgentWrites(setup), []);
+  assert.equal(document.body.textContent.split("npm is unreachable").length - 1, 1);
+  assert.ok(!button(m.onboarding_continue()).disabled, "Continue can try again");
+
+  const installs = sockets.length;
+  await click(button(m.app_retry()));
+  assert.equal(sockets.length, installs + 1);
+  assert.ok(!document.body.textContent.includes("npm is unreachable"), "the old failure clears once the install runs again");
+});
+
+test("an agent signed in while OpenCode installs is what the first chat starts on", async () => {
+  const signedOut = { ...codex, authenticated: false, authState: "needsLogin", agentReady: false, models: [] };
+  const missing = opencode([], { installed: false, agentReady: false, version: undefined, defaultModel: undefined });
+  let harnesses = [signedOut, missing];
+  const setup = await remoteSetup({ harnesses, network: () => ({ ip: "192.0.2.1", isDatacenter: false }), routes: { "GET /api/harnesses": () => ({ harnesses }) } });
+  await click(button(m.onboarding_continue()));
+  const install = sockets.at(-1);
+
+  await click(button("OpenAI Codex"));
+  harnesses = [codex, missing];
+  await act(async () => sockets.at(-1).dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "complete" }) })));
+  await settle();
+  await click(wizardButton(m.add_agent_finish({ name: "Codex" })));
+
+  harnesses = [codex, opencode(["opencode/big-pickle"])];
+  await act(async () => install.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "complete" }) })));
+  await settle();
+  const writes = preferredAgentWrites(setup);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].preferredAgent.harness, "codex");
+});
+
 test("a provider added in the wizard is what the first chat starts on", async () => {
   const providers = [];
   const setup = await remoteSetup({
