@@ -348,8 +348,8 @@ test("two moves in flight shown in one card batch are counted once", { timeout: 
 
 const gateway = "/_orx/workspaces/s1";
 
-/** Serves this computer with chat "a" and one connected machine, gpu-box, with chat "r"; `remoteUi` is gpu-box's settings. */
-function serveTwoMachines({ remoteUi = {}, session: sessionFields = {} } = {}) {
+/** Serves this computer with chat "a" and one connected machine, gpu-box, with chat "r"; `remoteUi` is gpu-box's settings and `remoteChat` what it says of "r". */
+function serveTwoMachines({ remoteUi = {}, session: sessionFields = {}, remoteChat = { busy: true } } = {}) {
   const session = {
     id: "s1", host: "gpu-box", user: null, status: "connected", version: "test", buildId: null, dashboardProtocol: 9, gatewayUrl: gateway,
     error: null, repairCommand: null, installPaths: null, uiPreferences: { theme: null, locale: null }, canStartNewHost: false, updateAvailable: false,
@@ -367,7 +367,7 @@ function serveTwoMachines({ remoteUi = {}, session: sessionFields = {} } = {}) {
     [`GET ${gateway}/api/projects`]: () => ({ projects: [{ id: "rp", name: "Sweep", createdAt: Date.now() }] }),
     [`GET ${gateway}/api/chat/sessions`]: (init, url) => {
       reads.push(url);
-      return sidebar([{ ...chat("r", 2), projectId: "rp", busy: true }])(init, url);
+      return sidebar([{ ...chat("r", 2), projectId: "rp", ...remoteChat }])(init, url);
     },
     [`GET ${gateway}/api/chat/shown-runs`]: () => ({ runs: [], failedSessions: [] }),
     [`GET ${gateway}/api/settings/ui-state`]: () => ({ onboardingCompleted: true, ...remoteUi }),
@@ -401,6 +401,23 @@ test("a connected machine's chats list in this computer's inbox, stay live, and 
     await settle();
     assert.equal(document.querySelector('[data-machine="s1"]').hidden, false);
     assert.equal(document.querySelector('[data-machine="local"]').hidden, true);
+  } finally {
+    localStorage.clear();
+  }
+});
+
+test("a reply that finished while a machine's events were cut off reads as unread once its lists are read again", { timeout: 20_000 }, async () => {
+  const remoteChat = { busy: true };
+  serveTwoMachines({ remoteChat });
+  try {
+    await openInbox();
+    assert.ok(!remoteRow().querySelector(".text-title-unread"));
+
+    remoteChat.busy = false;
+    const remoteStream = streams.find((stream) => stream.url.startsWith(gateway));
+    await act(async () => remoteStream.dispatchEvent(new MessageEvent("resync.required", { data: "{}" })));
+    await settle();
+    assert.ok(remoteRow().querySelector(".text-title-unread"));
   } finally {
     localStorage.clear();
   }

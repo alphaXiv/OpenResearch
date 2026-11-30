@@ -76,6 +76,19 @@ export function QueryEvents() {
     };
   }, [scope[1]]);
   useEffect(() => () => sessionExperiments.dispose(), [sessionExperiments]);
+  // Events are not replayed after a gap, so a turn that ended while the stream was down shows only in the lists read after it.
+  useEffect(() => {
+    const busyByList = new Map<string, Set<string>>();
+    return queryClient.getQueryCache().subscribe((event) => {
+      const key = event.query.queryKey;
+      if (event.type !== "updated" || !isCurrentScope(key) || key[2] !== "listSidebarChatSessions") return;
+      const data = event.query.state.data as { pages: { sessions: ChatSession[] }[] } | undefined;
+      const sessions = data?.pages.flatMap((page) => page.sessions) ?? [];
+      const wasBusy = busyByList.get(event.query.queryHash);
+      for (const session of sessions) if (!session.busy && wasBusy?.has(session.id)) unread.finished(session.id);
+      busyByList.set(event.query.queryHash, new Set(sessions.filter((session) => session.busy).map((session) => session.id)));
+    });
+  }, [scope[1]]);
   useOrxEventStream({
     onRun(run) {
       if (!isCurrentScope(scope)) return;

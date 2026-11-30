@@ -4,17 +4,25 @@ import { useMutate } from "@clo/react-mutation";
 import { Monitor } from "lucide-react";
 import type { RemoteSessionInfo } from "../api";
 import { autoDir } from "../i18n";
+import { useMachines } from "../machineSelection";
 import { m } from "../paraglide/messages.js";
 import { mutUpdateRemote, mutUpdateUiState } from "../queries/settings";
 import type { Workspace } from "../workspace";
 import { AgentIconTile, IconPicker, IconPickerButton, TILE_SIZES } from "./AgentIcon";
 import { initialsMark } from "./ProjectIcon";
 import { Button } from "./ui";
+import { usable } from "../RemoteRuntime";
 
 const MACHINE_TABS = ["icons", "emoji", "image"] as const;
 
 export function RemoteIcon({ size = 16, className }: { size?: number; className?: string }) {
   return <Monitor size={size} className={className} aria-hidden="true" />;
+}
+
+/** A machine's settings, read only while it can answer; the last read stays while it can't. */
+export function useMachineUiState(workspace: Workspace) {
+  const session = useMachines().machines.find((machine) => machine.workspace === workspace)?.session;
+  return useQuery({ ...workspace.queries.getUiStateQuery(), enabled: !session || usable(session.status) }).data;
 }
 
 /** The icon the user gave the machine, kept in its own settings; `fallback` until it has one. */
@@ -24,7 +32,7 @@ export function MachineIcon({ workspace, host, size = "xs", fallback }: {
   size?: keyof typeof TILE_SIZES;
   fallback: ReactNode;
 }) {
-  const icon = useQuery(workspace.queries.getUiStateQuery()).data?.machineIcon;
+  const icon = useMachineUiState(workspace)?.machineIcon;
   return icon ? <AgentIconTile icon={icon} brand={initialsMark(host)} size={size} fill /> : fallback;
 }
 

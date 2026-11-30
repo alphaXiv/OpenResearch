@@ -36,7 +36,7 @@ import { PendingProjectMove, ProjectProposalCard, projectLabel, showCreateProjec
 import { mutCreateScratchProject } from "../queries/projects";
 import { mutReconnectRemote, mutSetChatLitSources } from "../queries/settings";
 import { remoteConnection } from "./WorkspaceConnection";
-import { MachineIcon } from "./RemoteIcon";
+import { MachineIcon, useMachineUiState } from "./RemoteIcon";
 import { ProjectIconTile, initialsMark } from "./ProjectIcon";
 import { AgentIconTile } from "./AgentIcon";
 import { CARD_FADE_MS, SessionHoverCard } from "./SessionHoverCard";
@@ -3907,7 +3907,7 @@ function SessionRow({
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   const open = menuAt !== null;
   const report = useQuery({ ...workspace.queries.getChatReportQuery(session.id), enabled: open, subscribed: open });
-  const uiState = useQuery(workspace.queries.getUiStateQuery()).data;
+  const uiState = useMachineUiState(workspace);
   const runWatching = uiState?.runWatching;
   // The server keeps no status for a delegate or side chat.
   const statusOff = (report.data === null || report.data && !report.data.enabled)
