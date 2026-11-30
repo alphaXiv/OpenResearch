@@ -3,6 +3,12 @@
 // Windows compiles out the Unix-socket half; what only it reaches stays ungated, since the
 // half returns intact once the channel has a Windows transport.
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
+#![expect(
+    clippy::let_underscore_must_use,
+    clippy::map_err_ignore,
+    clippy::unused_result_ok,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 
 use std::collections::HashSet;
 use std::fs::{File, OpenOptions};

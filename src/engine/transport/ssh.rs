@@ -26,6 +26,10 @@ pub(super) struct Session {
 }
 
 impl Drop for Session {
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )]
     fn drop(&mut self) {
         if let Some(child) = &mut self.child {
             let _ = child.start_kill();
@@ -449,6 +453,13 @@ pub(super) struct Binary {
 }
 
 #[cfg(unix)]
+#[cfg_attr(
+    unix,
+    expect(
+        clippy::let_underscore_must_use,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )
+)]
 pub(crate) fn local_binary(root: &Path) -> Result<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
 
@@ -570,6 +581,10 @@ pub(super) fn binary(directory: Option<&Path>, os: &str, arch: &str) -> Result<B
 }
 
 impl Session {
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )]
     pub async fn close(&mut self) {
         if let Some(child) = &mut self.child {
             let _ = child.start_kill();
@@ -703,6 +718,10 @@ impl Session {
         }
     }
 
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )]
     pub async fn failure(&mut self, error: anyhow::Error, retry_closure: bool) -> Failure {
         let mut code = None;
         if let Some(child) = &mut self.child {

@@ -13,6 +13,11 @@
 //! that ourselves; where nothing but `tectonic` exists we use it and say so,
 //! since it is XeTeX and cannot honour a document that wants LuaLaTeX.
 
+#![expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -370,6 +375,10 @@ fn run_command(command: Command, label: &str) -> Result<Run> {
 
 /// The runner proper. The timeout is a parameter so the kill path can be tested
 /// without waiting out a real pass budget.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 fn run_with_timeout(mut command: Command, label: &str, timeout: Duration) -> Result<Run> {
     command
         .stdin(Stdio::null())

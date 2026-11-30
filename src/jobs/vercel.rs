@@ -17,6 +17,12 @@
 //! `VERCEL_TEAM_ID` + `VERCEL_PROJECT_ID`, from the process env or the synced
 //! `~/.openresearch/env`.
 
+#![expect(
+    clippy::let_underscore_must_use,
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -1631,6 +1637,13 @@ def get_sandbox(**kw): return Box()
     /// Runs the launcher's real wrapper in bash, with the sandbox's `/tmp` mapped to a temp dir.
     #[cfg(not(windows))]
     #[tokio::test]
+    #[cfg_attr(
+        unix,
+        expect(
+            clippy::disallowed_methods,
+            reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+        )
+    )]
     async fn a_script_that_does_not_parse_fails_the_run_with_bash_error_in_the_log() {
         let Ok(python) =
             crate::jobs::managed_env::base_python(VERCEL_ENV.min_python, VERCEL_ENV.label).await

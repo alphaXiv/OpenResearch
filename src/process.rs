@@ -4,6 +4,11 @@
 //! so a child left to the process environment misses Homebrew tools and agents
 //! a terminal finds, and reads a different store than the app.
 
+#![expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 

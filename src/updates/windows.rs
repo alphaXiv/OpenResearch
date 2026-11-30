@@ -16,6 +16,14 @@
 //! There is no `exec`, so a restarting `orx up` spawns the new binary and exits; the
 //! child waits on the parent's process handle before binding the port.
 
+#![cfg_attr(
+    windows,
+    expect(
+        clippy::let_underscore_must_use,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )
+)]
+
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 

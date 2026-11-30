@@ -1,6 +1,14 @@
 //! Identity of a local submitter subprocess (§2 fence): pid plus the OS start stamp, so a
 //! reused pid never passes for the process that was recorded.
 
+#![cfg_attr(
+    windows,
+    expect(
+        clippy::let_underscore_must_use,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )
+)]
+
 use std::io;
 use std::time::Duration;
 

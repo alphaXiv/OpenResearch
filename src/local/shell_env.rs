@@ -17,6 +17,14 @@
 //! Scope is orx's own resolution, every child it spawns ([`crate::process`]),
 //! and the dashboard's PTY terminals.
 
+#![cfg_attr(
+    any(all(target_os = "linux", feature = "desktop"), target_os = "macos"),
+    expect(
+        clippy::let_underscore_must_use,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )
+)]
+
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
@@ -295,6 +303,13 @@ fn candidate_names(binary: &str) -> Vec<String> {
 
 /// Windows executables carry a PATHEXT extension and npm CLIs ship `.cmd` shims, so try those.
 #[cfg(windows)]
+#[cfg_attr(
+    windows,
+    expect(
+        clippy::disallowed_methods,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )
+)]
 fn candidate_names(binary: &str) -> Vec<String> {
     // Already extended (`bash.exe`): taken as written, the way cmd.exe does.
     if std::path::Path::new(binary).extension().is_some() {

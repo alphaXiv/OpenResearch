@@ -1,6 +1,11 @@
 //! The run view an agent writes: markup orx parses, checks and serves as a tree. The markup is
 //! stored as written and the tree is derived from it on every read, never stored beside it.
 
+#![expect(
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 

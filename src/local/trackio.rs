@@ -1,6 +1,11 @@
 //! Trackio for orx: where runs log, the Settings check, which runs logged and their metrics,
 //! and the local dashboard when no Space or server is saved.
 
+#![expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -502,6 +507,10 @@ async fn space_write_access(repo: &str, token: &str) -> Option<bool> {
 }
 
 /// One of Trackio's dashboard API calls (`POST /api/<name>`), returning its `data`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn call(base: &str, bearer: Option<&str>, name: &str, body: Value) -> Result<Value, String> {
     let mut req = client(base)?.post(format!("{base}/api/{name}")).json(&body);
     if let Some(token) = bearer {

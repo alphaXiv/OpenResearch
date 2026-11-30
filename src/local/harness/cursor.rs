@@ -14,6 +14,12 @@
 //! Detection: `cursor-agent` / `agent` on PATH; `agent status --format json` plus
 //! `CURSOR_API_KEY` for login; `agent models` for the catalog.
 
+#![expect(
+    clippy::let_underscore_must_use,
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -1289,6 +1295,10 @@ fn tool_result_text(result: &Value) -> (bool, String) {
     (true, compact_json(result))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 fn compact_json(value: &Value) -> String {
     serde_json::to_string(value).unwrap_or_default()
 }

@@ -1,5 +1,11 @@
 //! The keeper process: one child, its retained output, and at most one attached server.
 
+#![expect(
+    clippy::let_underscore_must_use,
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use crate::platform;
 use crate::wire::{
     self, kind, Control, Endpoint, Exit, Hello, Refused, Retain, Signal, Spec, Welcome,

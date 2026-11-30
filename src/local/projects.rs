@@ -5,6 +5,11 @@
 //! created without a parent via `orx create-experiment` becomes the baseline
 //! root — the control every variant is measured against.
 
+#![expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 

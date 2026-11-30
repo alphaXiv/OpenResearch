@@ -1,5 +1,11 @@
 //! V2 admits prompts before execution finishes. Its export holds finished steps; the event
 //! stream carries the step in flight.
+#![expect(
+    clippy::let_underscore_must_use,
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use std::pin::Pin;
 
 use futures::stream::BoxStream;
@@ -1387,6 +1393,10 @@ fn image_input(model: &Value) -> Option<bool> {
     (!input.is_empty()).then(|| input.iter().any(|modality| modality == "image"))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 pub(super) async fn detect(
     binary: crate::local::opencode::ResolvedBinary,
     mut info: HarnessInfo,
@@ -1592,6 +1602,10 @@ async fn discover_models_within(
     })
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 pub(super) async fn generate(
     binary: crate::local::opencode::ResolvedBinary,
     model: Option<String>,

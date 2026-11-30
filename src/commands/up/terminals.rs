@@ -1,6 +1,11 @@
 //! Project terminals: each a shell in a keeper, attached to by this server for as long as it
 //! runs, so a page that reloads or comes back after a restart returns to the same shell.
 
+#![expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};

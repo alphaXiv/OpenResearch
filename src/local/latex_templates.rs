@@ -10,6 +10,12 @@
 //! the agent read one *and* lets the compiler find its class files once the
 //! agent copies them next to the paper (see the `orx-paper` skill).
 
+#![expect(
+    clippy::let_underscore_must_use,
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -260,6 +266,10 @@ fn read_template_at(dir: &Path) -> Result<LatexTemplate> {
 }
 
 /// Relative paths of every file under `dir`, with `.tex` contents attached.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 fn collect(base: &Path, dir: &Path, out: &mut Vec<(String, Vec<u8>)>) -> Result<()> {
     for entry in fs::read_dir(dir).map_err(|e| anyhow!("could not read {}: {e}", dir.display()))? {
         let entry = entry.map_err(|e| anyhow!("could not read dir entry: {e}"))?;

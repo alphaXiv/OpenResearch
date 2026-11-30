@@ -1,5 +1,10 @@
 //! The keeper's frozen surfaces (FROZEN.md): its spec, its files and its frames.
 
+#![expect(
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
 

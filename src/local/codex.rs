@@ -13,6 +13,12 @@
 //! are plain UUIDs persisted as rollout files under the selected `CODEX_HOME`,
 //! so `thread/resume {threadId}` survives an `orx up` restart.
 
+#![expect(
+    clippy::let_underscore_must_use,
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};

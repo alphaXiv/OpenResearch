@@ -3,6 +3,14 @@
 //! no PATH change. [`super::shell_env::search_path`] appends its `cmd` directory,
 //! which is also how [`super::bash`] finds the bash it ships.
 
+#![cfg_attr(
+    windows,
+    expect(
+        clippy::let_underscore_must_use,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )
+)]
+
 #[cfg(windows)]
 use crate::error::{anyhow, Context};
 use crate::error::{bail, Result};

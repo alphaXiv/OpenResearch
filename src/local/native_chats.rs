@@ -407,6 +407,10 @@ fn claude_sources() -> Vec<(i64, ChatSource)> {
     sources
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 fn codex_sources() -> Vec<(i64, ChatSource)> {
     let db = native_store::codex_home(NativeStore::Legacy).join("state_5.sqlite");
     codex_threads(&db)

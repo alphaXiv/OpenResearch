@@ -1,3 +1,12 @@
+#![cfg_attr(
+    unix,
+    expect(
+        clippy::let_underscore_must_use,
+        clippy::map_err_ignore,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )
+)]
+
 use crate::{crash_point, lock, nonce, platform, publish, read_json};
 use orx_host_proto::{
     CancelAck, CancelOutcome, CleanupAck, ExitReason, ExitReceipt, LaunchIntent, ProcessIdentity,

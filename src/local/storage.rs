@@ -1,5 +1,10 @@
 //! Move legacy repository storage once, using existing paths rather than a migration marker.
 
+#![expect(
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -280,6 +285,10 @@ fn references(data: &Path, mappings: &[(PathBuf, PathBuf)]) -> Result<References
 }
 
 /// The per-command check skips cloud-only files of unrelated repositories; migration reads them.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 fn scan(
     data: &Path,
     mappings: &[(PathBuf, PathBuf)],

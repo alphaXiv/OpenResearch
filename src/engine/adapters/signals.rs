@@ -1,3 +1,8 @@
+#![expect(
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use super::local::signals::{
     configure, load, note_replaced, publish as publish_snapshot, validate_run,
 };

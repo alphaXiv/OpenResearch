@@ -11,6 +11,14 @@
 //! macOS only: the Keychain and these paths are Apple's. Elsewhere the import
 //! is unavailable and the paste remains.
 
+#![cfg_attr(
+    target_os = "macos",
+    expect(
+        clippy::let_underscore_must_use,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )
+)]
+
 #[cfg(target_os = "macos")]
 mod imp {
     use std::path::{Path, PathBuf};

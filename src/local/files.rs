@@ -9,6 +9,11 @@
 //! followed (`resolve_contained`), so nothing outside can be listed, read,
 //! or deleted through the API.
 
+#![expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};

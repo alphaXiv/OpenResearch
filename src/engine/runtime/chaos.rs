@@ -355,6 +355,13 @@ impl Drop for Payloads {
 
 /// `stopped` holds, per run first seen cancelled, whether it had started and how many payload
 /// starts it had then.
+#[cfg_attr(
+    unix,
+    expect(
+        clippy::disallowed_methods,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )
+)]
 fn assert_step(
     server: &Sshd,
     worker: &Process,
@@ -626,6 +633,13 @@ async fn chaos_seeded_soak() {
     }
 }
 
+#[cfg_attr(
+    unix,
+    expect(
+        clippy::disallowed_methods,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )
+)]
 async fn schedule() {
     let replay = std::env::var("CHAOS_SEED").unwrap_or_else(|_| "8030613221891662191".into());
     let parts: Vec<_> = replay.split(':').collect();

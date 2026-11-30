@@ -287,6 +287,10 @@ impl Fence<'_> {
 
     /// [`Self::record_submitter`] for a launcher held at its stdin, which is killed when it
     /// can't be recorded.
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )]
     pub async fn record_child(&self, child: &mut tokio::process::Child) -> Result<()> {
         let recorded = match child.id() {
             Some(pid) => self.record_submitter(pid),

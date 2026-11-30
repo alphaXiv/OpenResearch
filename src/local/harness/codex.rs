@@ -25,6 +25,12 @@
 //! `auth.json` holds either an `OPENAI_API_KEY` or an OAuth `id_token` JWT we
 //! decode (unverified) for the account email and plan.
 
+#![expect(
+    clippy::let_underscore_must_use,
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -3719,6 +3725,10 @@ async fn ensure_codex_pre_accept(
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn codex_playbook(
     project: &crate::local::model::LocalProject,
     session_id: &str,
@@ -5047,6 +5057,10 @@ struct ExecState {
     open_reasoning: Option<String>,
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn run_turn_exec(ctx: &mut TurnCtx) -> Result<()> {
     let (mut child, mut state, mut offset) = if let Some(resume) = &ctx.resume {
         (

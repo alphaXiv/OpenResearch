@@ -2,6 +2,11 @@
 //! is given relays `tools/list` and `tools/call` here, authenticated as the
 //! chat that harness runs.
 
+#![expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use std::collections::{HashMap, HashSet};
 
 use axum::extract::State;

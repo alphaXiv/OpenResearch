@@ -1451,6 +1451,13 @@ async fn openresearch_rejected_key_auto_cancel_checks_rental_and_survives_restar
 }
 
 #[tokio::test]
+#[cfg_attr(
+    unix,
+    expect(
+        clippy::disallowed_methods,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )
+)]
 async fn round_one_bootstrap_heartbeat_precedes_wrapper_activation() {
     use super::openresearch::{LegacyTransport, OpenResearch};
     use super::ssh::Ssh;
@@ -1625,6 +1632,13 @@ async fn round_one_bootstrap_heartbeat_precedes_wrapper_activation() {
     assert_eq!(receipt.code, Some(7));
 }
 
+#[cfg_attr(
+    unix,
+    expect(
+        clippy::disallowed_methods,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )
+)]
 async fn legacy_box(root: PathBuf, initial_stage: &str) {
     use super::openresearch::{LegacyTransport, OpenResearch};
     use super::ssh::Ssh;
@@ -4226,6 +4240,13 @@ async fn hf_logs_reopen_a_stream_sending_only_keep_alives_and_survive_a_failed_r
 }
 
 #[tokio::test]
+#[cfg_attr(
+    unix,
+    expect(
+        clippy::disallowed_methods,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )
+)]
 async fn hf_logs_stream_while_running_unread_so_a_capped_final_replay_loses_nothing() {
     let Some(root) = isolated().await else {
         return;

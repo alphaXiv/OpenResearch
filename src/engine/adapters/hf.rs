@@ -1,3 +1,5 @@
+#![expect(clippy::map_err_ignore, reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up")]
+
 use super::api::{self, Api};
 use crate::engine::*;
 use crate::error::{anyhow, Result};

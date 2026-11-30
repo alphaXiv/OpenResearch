@@ -641,6 +641,13 @@ mod link_file {
         std::fs::rename(staged, dir.join(NAME))
     }
 
+    #[cfg_attr(
+        windows,
+        expect(
+            clippy::let_underscore_must_use,
+            reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+        )
+    )]
     pub(super) fn take(dir: &Path) -> Option<String> {
         // Renamed away first, so a link left meanwhile waits for its own event.
         let taken = dir.join(format!("{NAME}.taken"));
@@ -809,6 +816,13 @@ mod instance {
         claim_at(&dir, &name, Duration::from_secs(5), link)
     }
 
+    #[cfg_attr(
+        all(target_os = "linux", feature = "desktop"),
+        expect(
+            clippy::let_underscore_must_use,
+            reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+        )
+    )]
     fn claim_at(
         dir: &Path,
         name: &str,
@@ -896,6 +910,13 @@ mod instance {
 
     /// The running app takes the connection itself as the request, and what is
     /// written on it as the link to open.
+    #[cfg_attr(
+        all(target_os = "linux", feature = "desktop"),
+        expect(
+            clippy::let_underscore_must_use,
+            reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+        )
+    )]
     fn hand_over(socket: &Path, link: Option<&str>) -> bool {
         let Ok(mut stream) = UnixStream::connect(socket) else {
             return false;
@@ -907,6 +928,13 @@ mod instance {
         true
     }
 
+    #[cfg_attr(
+        all(target_os = "linux", feature = "desktop"),
+        expect(
+            clippy::let_underscore_must_use,
+            reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+        )
+    )]
     fn read_link(stream: UnixStream) -> Option<String> {
         // A launch that never closes its end must not hold up the next one.
         let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
@@ -1109,6 +1137,17 @@ mod imp {
         OnLoad(Instant),
     }
 
+    #[cfg_attr(
+        any(
+            all(target_os = "linux", feature = "desktop"),
+            target_os = "macos",
+            windows
+        ),
+        expect(
+            clippy::let_underscore_must_use,
+            reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+        )
+    )]
     pub(super) fn run_event_loop(
         port: u16,
         server: Option<std::io::Result<std::process::Child>>,
@@ -1864,6 +1903,17 @@ mod imp {
             }
         }
 
+        #[cfg_attr(
+            any(
+                all(target_os = "linux", feature = "desktop"),
+                target_os = "macos",
+                windows
+            ),
+            expect(
+                clippy::let_underscore_must_use,
+                reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+            )
+        )]
         fn reopen(&mut self, webview: &WebView, origin: &str, path: Option<String>) {
             self.page_ready.set(false);
             if let Some(path) = path {
@@ -1875,6 +1925,17 @@ mod imp {
             }
         }
 
+        #[cfg_attr(
+            any(
+                all(target_os = "linux", feature = "desktop"),
+                target_os = "macos",
+                windows
+            ),
+            expect(
+                clippy::let_underscore_must_use,
+                reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+            )
+        )]
         fn open(&mut self, path: String, webview: &WebView, origin: &str) {
             if self.page_ready.get() {
                 open_in_page(webview, &path);
@@ -1893,6 +1954,17 @@ mod imp {
     }
 
     /// In-page navigation keeps the page's unsaved-work guards; a reload would skip them.
+    #[cfg_attr(
+        any(
+            all(target_os = "linux", feature = "desktop"),
+            target_os = "macos",
+            windows
+        ),
+        expect(
+            clippy::let_underscore_must_use,
+            reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+        )
+    )]
     fn open_in_page(webview: &WebView, path: &str) {
         let _ = webview.evaluate_script(&format!(
             "window.dispatchEvent(new CustomEvent('orx:open-path', {{ detail: {} }}));",
@@ -1970,6 +2042,17 @@ mod imp {
     }
 
     /// Passes the server's stderr on to the window's own, keeping its last lines.
+    #[cfg_attr(
+        any(
+            all(target_os = "linux", feature = "desktop"),
+            target_os = "macos",
+            windows
+        ),
+        expect(
+            clippy::let_underscore_must_use,
+            reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+        )
+    )]
     fn read_stderr(
         stderr: std::process::ChildStderr,
     ) -> std::sync::Arc<(std::sync::Mutex<StderrTail>, std::sync::Condvar)> {
@@ -2007,6 +2090,17 @@ mod imp {
 
     /// Waits on the window's server and, on Windows, on each successor it restarts into,
     /// which inherits the lease and stderr, until the last one exits.
+    #[cfg_attr(
+        any(
+            all(target_os = "linux", feature = "desktop"),
+            target_os = "macos",
+            windows
+        ),
+        expect(
+            clippy::let_underscore_must_use,
+            reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+        )
+    )]
     fn watch_server(
         mut server: std::process::Child,
         proxy: tao::event_loop::EventLoopProxy<UserEvent>,
@@ -2323,6 +2417,17 @@ mod imp {
     }
 
     /// Quits when nothing is pending; otherwise the user chooses, in the page when `page_ready` says it can ask.
+    #[cfg_attr(
+        any(
+            all(target_os = "linux", feature = "desktop"),
+            target_os = "macos",
+            windows
+        ),
+        expect(
+            clippy::let_underscore_must_use,
+            reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+        )
+    )]
     fn close_window(
         external_server: bool,
         page_ready: bool,
@@ -2372,6 +2477,13 @@ mod imp {
         *control_flow = ControlFlow::WaitUntil(deadline);
     }
 
+    #[cfg_attr(
+        target_os = "macos",
+        expect(
+            clippy::let_underscore_must_use,
+            reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+        )
+    )]
     fn answer_close(
         answer: super::CloseAnswer,
         quit: &mut Quit,
@@ -2414,6 +2526,17 @@ mod imp {
     }
 
     /// Asks in an alert, answering with [`UserEvent::CloseAnswer`].
+    #[cfg_attr(
+        any(
+            all(target_os = "linux", feature = "desktop"),
+            target_os = "macos",
+            windows
+        ),
+        expect(
+            clippy::disallowed_methods,
+            reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+        )
+    )]
     fn ask_natively(window: &Window, pending: &serde_json::Value) {
         let title = "Work is still running";
         // A newer server may list work this build cannot read; the page it serves still can.
@@ -2634,6 +2757,17 @@ mod imp {
         unsafe { NSRunLoop::mainRunLoop().performBlock(&open) };
     }
 
+    #[cfg_attr(
+        any(
+            all(target_os = "linux", feature = "desktop"),
+            target_os = "macos",
+            windows
+        ),
+        expect(
+            clippy::let_underscore_must_use,
+            reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+        )
+    )]
     fn begin_quit(
         quit: &mut Quit,
         window: &Window,
@@ -2693,6 +2827,13 @@ mod imp {
     /// Windows swaps its maximize and restore buttons on `data-maximized`; macOS drops the
     /// traffic lights' inset on `data-fullscreen`, where the lights hide.
     #[cfg(any(windows, target_os = "macos"))]
+    #[cfg_attr(
+        any(target_os = "macos", windows),
+        expect(
+            clippy::let_underscore_must_use,
+            reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+        )
+    )]
     fn sync_root_flag(webview: &WebView, attribute: &str, on: bool) {
         let script = format!("document.documentElement.toggleAttribute('{attribute}', {on});");
         let _ = webview.evaluate_script(&script);
@@ -2955,6 +3096,17 @@ mod imp {
 
     /// Keyed by URL: wry reports no path on a finished macOS download, nor on
     /// a failed Linux one.
+    #[cfg_attr(
+        any(
+            all(target_os = "linux", feature = "desktop"),
+            target_os = "macos",
+            windows
+        ),
+        expect(
+            clippy::let_underscore_must_use,
+            reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+        )
+    )]
     fn finish_replacing(url: &str, success: bool, replaced: &RefCell<HashMap<String, PathBuf>>) {
         let Some(path) = replaced.borrow_mut().remove(url) else {
             return;
@@ -3075,6 +3227,13 @@ mod imp {
 
     /// Puts a PNG of the page on the clipboard, then sends [`UserEvent::ScreenshotCopied`].
     #[cfg(target_os = "macos")]
+    #[cfg_attr(
+        target_os = "macos",
+        expect(
+            clippy::let_underscore_must_use,
+            reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+        )
+    )]
     fn copy_screenshot(webview: &WebView, proxy: tao::event_loop::EventLoopProxy<UserEvent>) {
         use objc2_app_kit::{
             NSBitmapImageFileType, NSBitmapImageRep, NSImage, NSPasteboard, NSPasteboardTypePNG,

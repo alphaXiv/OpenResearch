@@ -361,6 +361,10 @@ async fn view(command: ViewCommand) -> Result<()> {
 }
 
 /// The body `orx up` answered, or its error in the words it gave.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn answer(request: reqwest::RequestBuilder) -> Result<serde_json::Value> {
     let response = request.send().await?;
     let status = response.status();

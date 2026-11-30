@@ -9,6 +9,11 @@
 //! All endpoint fns are `async` and take `&Credentials` as the first argument,
 //! matching how commands call them.
 
+#![expect(
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -325,6 +330,10 @@ impl std::error::Error for AlphaXivUnavailable {}
 ///
 /// `body` is `None` for GET requests (no `content-type` header sent), or
 /// `Some(json)` for a JSON request body, matching the TS `init` shape.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn send_request(
     creds: &Credentials,
     method: Method,
@@ -400,6 +409,10 @@ async fn request_no_content(
 }
 
 /// `POST /feedback`. Accepted without a login; a token only attributes it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 pub async fn submit_feedback(creds: Option<&Credentials>, body: &impl Serialize) -> Result<()> {
     let base = creds.map_or_else(crate::config::default_api_url, |c| c.api_url.clone());
     let mut req = http()
@@ -454,6 +467,10 @@ pub async fn current_user(creds: &Credentials) -> Result<CurrentUserResponse> {
 
 /// Posts an alphaXiv id_token issued to the desktop app to `path`, as the
 /// account behind `token` if any, and maps the refusals both routes share.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn post_alphaxiv_id_token(
     api_url: &str,
     path: &str,

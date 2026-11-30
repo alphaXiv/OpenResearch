@@ -1,6 +1,11 @@
 //! `orx agents`: the rows of Settings → Agents, read and labelled through the dashboard that
 //! started this chat, which owns them.
 
+#![expect(
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use clap::Subcommand;
 use serde_json::{json, Value};
 

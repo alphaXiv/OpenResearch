@@ -324,6 +324,10 @@ impl HostConn {
         self.signals_advertised.load(Ordering::Relaxed)
     }
 
+    #[expect(
+        clippy::map_err_ignore,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )]
     pub async fn request(&self, body: Request) -> Result<Response> {
         match &body {
             Request::PutBlob { bytes, .. } if bytes.len() > CHUNK => {
@@ -363,6 +367,10 @@ impl HostConn {
         self.action(Some(prompt), false, keep_master).await
     }
 
+    #[expect(
+        clippy::map_err_ignore,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )]
     async fn action(
         &self,
         prompt: Option<Prompt>,
@@ -527,6 +535,10 @@ impl Actor {
         result
     }
 
+    #[expect(
+        clippy::map_err_ignore,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )]
     async fn login(
         &mut self,
         prompt: Option<Prompt>,
@@ -778,6 +790,10 @@ impl Actor {
         }
     }
 
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )]
     async fn run(mut self, mut actions: mpsc::Receiver<Action>) {
         let mut auth = self.auth.state.subscribe();
         auth.borrow_and_update();

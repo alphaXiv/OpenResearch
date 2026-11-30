@@ -609,6 +609,10 @@ fn install_failure(step: &'static str, error: crate::error::Error) -> CommandFai
 
 /// Download and place `release`, drawing its progress in the terminal. `None`
 /// when the client went away, which abandons the download.
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn install_with_progress(
     socket: &mut WebSocket,
     harness: &str,
@@ -752,6 +756,10 @@ const UPDATE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10 * 
 /// is updated once it falls behind, and orx's copy stands in when that fails or
 /// the install doesn't run. An agent the user never installed is left alone.
 /// Returns whether the binary in use changed.
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 pub(super) async fn keep_current(
     harness: &'static str,
     opencode_host: &crate::local::opencode::AgentHost,

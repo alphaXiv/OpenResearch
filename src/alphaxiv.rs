@@ -4,6 +4,12 @@
 //! config directory. A host without its own reads with the access token an
 //! attached laptop forwards.
 
+#![expect(
+    clippy::let_underscore_must_use,
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -587,6 +593,10 @@ async fn fresh_tokens(rejected: Option<String>, min_life_ms: i64) -> Result<Toke
     .await?
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 pub async fn send(request: impl Fn(&str) -> reqwest::RequestBuilder) -> Result<reqwest::Response> {
     let attempt = |access: &Access| {
         let api_url = access.api_url.clone();

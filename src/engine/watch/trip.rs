@@ -333,6 +333,10 @@ async fn tail(run: &str) -> Option<(String, Vec<digest::Line>)> {
 }
 
 /// Raises each condition the run meets that it has not raised yet, while it has no open flag.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 pub(super) async fn check(store: &std::sync::Mutex<Store>, seen: &mut Seen, run: &Now, now: i64) {
     // What orx cannot see now flags nothing: lost contact says so on the run already.
     if !run.live() || run.body["availability"]["state"] != "live" {

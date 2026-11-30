@@ -1,4 +1,5 @@
 disallowed-methods = [
+  { path = "core::result::Result::unwrap_or_default", reason = "unknown is not absent: handle or report the error" },
   { path = "dirs::home_dir", reason = "use crate::config::home_dir(), which tests keep out of the user's home" },
   { path = "dirs::cache_dir", reason = "use crate::config::cache_dir(), which tests keep out of the user's home" },
   { path = "dirs::config_dir", reason = "use crate::config::roaming_config_dir(), which tests keep out of the user's home" },

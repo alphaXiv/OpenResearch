@@ -394,11 +394,19 @@ impl Directory {
 }
 
 impl Drop for Directory {
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )]
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
+#[expect(
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 pub async fn discover_models(definition: &Definition) -> Result<serde_json::Value> {
     let id = format!("acp-catalog-{}", uuid::Uuid::new_v4());
     let directory = Directory::create(&id)?;
@@ -452,6 +460,10 @@ fn running_one_shots<R>(update: impl FnOnce(&mut Vec<RunningOneShot>) -> R) -> R
 
 /// Stops the one-shots still answering or cleaning up, and waits for their cleanup, so
 /// that their children and directories do not outlive `orx up`.
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 pub(crate) async fn stop_one_shots() {
     for (client, finished) in running_one_shots(std::mem::take) {
         if let Some(client) = client.upgrade() {
@@ -480,6 +492,10 @@ pub async fn one_shot(
 
 /// Runs [`one_shot`] in a task that answers as soon as it can, then cleans up: deletes
 /// the session, stops the child and removes its directory. The task ends after cleanup.
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 fn spawn_one_shot(
     definition: &Definition,
     request: crate::local::harness::OneShot<'_>,
@@ -862,6 +878,10 @@ mod tests {
     }
 
     /// Reads and removes the peer's record, asserting that its working directory is gone.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )]
     fn received(record: std::path::PathBuf) -> Vec<(String, serde_json::Value)> {
         let lines: Vec<serde_json::Value> = std::fs::read_to_string(&record)
             .unwrap_or_default()
@@ -1036,6 +1056,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )]
     async fn one_shot_cancels_the_prompt_of_a_caller_that_gave_up() {
         let record =
             std::env::temp_dir().join(format!("acp-oneshot-record-{}", uuid::Uuid::new_v4()));

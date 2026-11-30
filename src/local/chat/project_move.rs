@@ -145,7 +145,11 @@ impl ChatHost {
             let (source, sessions) = match scope(&store, &session_id) {
                 Ok((source, _, sessions)) => (source, sessions),
                 Err(_) if matches!(store.get_chat_session(&session_id), Ok(None)) => {
-                    let _ = store.take_chat_project_move(&session_id, None);
+                    if let Err(error) = store.take_chat_project_move(&session_id, None) {
+                        eprintln!(
+                            "orx up: could not drop the project move of deleted chat {session_id}: {error:#}"
+                        );
+                    }
                     continue;
                 }
                 Err(error) => {

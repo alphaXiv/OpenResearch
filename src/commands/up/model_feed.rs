@@ -268,6 +268,10 @@ pub(super) fn annotate_models(payload: &mut Value) {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 fn annotate(payload: &mut Value, feed: &ModelFeed) {
     let harnesses = payload["harnesses"].as_array_mut().into_iter().flatten();
     for harness in harnesses {

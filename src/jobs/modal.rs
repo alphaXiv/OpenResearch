@@ -13,6 +13,12 @@
 //! Modal's own: MODAL_TOKEN_ID / MODAL_TOKEN_SECRET (process env or the synced
 //! `~/.openresearch/env`) or `~/.modal.toml`.
 
+#![expect(
+    clippy::let_underscore_must_use,
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -639,6 +645,10 @@ impl LogResume {
 
 /// Follows the sandbox's log stream from `resume`, handing `sink` its bytes as Modal sent
 /// them. True when the stream reached the sandbox's end; false after `idle` without output.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 pub async fn stream_logs(
     sandbox_id: &str,
     resume: &mut LogResume,

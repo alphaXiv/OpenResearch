@@ -152,6 +152,7 @@ impl ChatHost {
                 Err(error) => eprintln!("orx up: env request {} could not be marked resolved: {error:#}", req.prompt_id),
             }
             // The agent can disconnect after the user commits the save.
+            #[expect(clippy::let_underscore_must_use, reason = "the agent can disconnect after the user commits the save")]
             let _ = tx.send(decision);
             result.map(|_| ())
         })

@@ -5,6 +5,11 @@
 //! user asks: this command, `orx compute connect openresearch`, or the dashboard's
 //! OpenResearch compute settings, never at sign-in.
 
+#![expect(
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use crate::client::{create_ssh_key, list_ssh_keys};
 use crate::config::Credentials;
 use crate::error::{anyhow, Result};

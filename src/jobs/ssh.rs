@@ -484,6 +484,13 @@ async fn lock_master(path: &std::path::Path) -> Result<crate::file_lock::FileLoc
 }
 
 #[cfg(unix)]
+#[cfg_attr(
+    unix,
+    expect(
+        clippy::map_err_ignore,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )
+)]
 async fn control_master(
     target: &SshTarget,
     path: &std::path::Path,
@@ -510,6 +517,13 @@ async fn control_master(
 }
 
 #[cfg(unix)]
+#[cfg_attr(
+    unix,
+    expect(
+        clippy::map_err_ignore,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )
+)]
 async fn master_accepts_sessions(
     target: &SshTarget,
     path: &std::path::Path,
@@ -596,6 +610,10 @@ pub(crate) async fn direct_run(
     direct_run_bytes(target, command, input.map(str::as_bytes)).await
 }
 
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 pub(crate) async fn direct_run_bytes(
     target: &SshTarget,
     remote_cmd: &str,

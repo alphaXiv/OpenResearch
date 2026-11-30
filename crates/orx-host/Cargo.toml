@@ -29,3 +29,6 @@ orx-test-support = { path = "../../tests/support" }
 
 [build-dependencies]
 cc = "1"
+
+[lints]
+workspace = true

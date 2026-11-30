@@ -1,6 +1,14 @@
 //! Whether the webview can play media, checked in a disposable child so a broken GStreamer
 //! install turns media off instead of taking the app down.
 
+#![cfg_attr(
+    all(target_os = "linux", feature = "desktop"),
+    expect(
+        clippy::let_underscore_must_use,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )
+)]
+
 use crate::error::{anyhow, Result};
 use std::process::Stdio;
 use std::time::Duration;

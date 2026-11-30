@@ -1,3 +1,11 @@
+#![cfg_attr(
+    unix,
+    expect(
+        clippy::map_err_ignore,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )
+)]
+
 use super::prepared::{probe_args, Publication};
 use super::ROUTE_FIELDS;
 use sha2::{Digest, Sha256};

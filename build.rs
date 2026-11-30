@@ -1,5 +1,9 @@
 use sha2::{Digest, Sha256};
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 fn main() {
     if std::path::Path::new("ui/dist").exists() {
         println!("cargo:rerun-if-changed=ui/dist");

@@ -542,6 +542,10 @@ pub(crate) fn load_settings() -> Option<Settings> {
 /// processes can write `settings.json` concurrently (the in-process
 /// `SETTINGS_LOCK` doesn't guard across PIDs), and a bare `fs::write` can leave
 /// a torn file that then parses as corrupt.
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 fn write_settings(settings: &Settings) -> std::io::Result<()> {
     let path = settings_path();
     let Some(parent) = path.parent() else {
@@ -694,6 +698,13 @@ fn latest_click_id(text: &str) -> Option<uuid::Uuid> {
 /// The pages Spotlight recorded downloads as coming from, read from its index so
 /// the Downloads folder is never opened.
 #[cfg(target_os = "macos")]
+#[cfg_attr(
+    target_os = "macos",
+    expect(
+        clippy::let_underscore_must_use,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )
+)]
 fn spotlight_download_pages() -> Option<String> {
     use std::io::Read;
     use std::process::Stdio;
@@ -843,6 +854,10 @@ fn is_enabled(cli_flag: bool) -> bool {
 /// `telemetry_disabled = Some(true)`; `false` clears it. Goes through the same
 /// lock as every other mutation so a concurrent install-id write can't clobber
 /// it. Returns the io result so the command can report a write failure.
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 pub(crate) fn set_persisted_disabled(disabled: bool) -> std::io::Result<()> {
     let result = mutate_settings(|s| {
         s.telemetry_disabled = if disabled { Some(true) } else { None };
@@ -863,6 +878,10 @@ pub(crate) fn set_persisted_disabled(disabled: bool) -> std::io::Result<()> {
 static NO_TELEMETRY_FLAG: OnceLock<bool> = OnceLock::new();
 
 /// Record the parsed `--no-telemetry` flag. Called once from `main`.
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 pub(crate) fn set_flag(no_telemetry: bool) {
     let _ = NO_TELEMETRY_FLAG.set(no_telemetry);
 }
@@ -1020,6 +1039,10 @@ async fn deliver_payload(path: Option<PathBuf>, payload: serde_json::Value) {
     deliver_queued_payload(path, payload).await;
 }
 
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn deliver_queued_payload(path: Option<PathBuf>, payload: serde_json::Value) {
     if post_payload(&payload).await != DeliveryOutcome::Retryable {
         if let Some(path) = path {
@@ -1047,6 +1070,10 @@ fn is_consent_payload(payload: &serde_json::Value) -> bool {
     payload["events"][0]["name"] == "cli_telemetry_consent"
 }
 
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 fn remove_queued_product_events() {
     for path in queued_payload_paths() {
         let Ok(payload) = read_queued_payload(&path) else {
@@ -1093,6 +1120,10 @@ pub(crate) fn pending_event_payload(
     Some((event_id.to_string(), payload))
 }
 
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 fn transfer_pending_events() {
     if !is_enabled(flag()) {
         return;
@@ -1122,6 +1153,10 @@ fn sort_oldest_first(
     paths.sort_by_cached_key(mtime);
 }
 
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 pub(crate) fn retry_outbox() {
     if environment_disabled_reason().is_some() || crate::local::chat::in_local_session() {
         return;
@@ -1282,6 +1317,10 @@ fn consent_payload(agreed: bool, distinct_id: &str, event_id: uuid::Uuid) -> ser
 /// Awaited with a bounded timeout so a caller (the `orx up` settings handler or
 /// the `orx telemetry on/off` command) can fire-and-confirm without hanging.
 /// Errors are swallowed — recording consent must never fail the action.
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 pub(crate) async fn record_consent(agreed: bool) {
     if environment_disabled_reason().is_some() {
         return;
@@ -1386,6 +1425,10 @@ pub(crate) fn capture_skill_invoked(skill: &str, source: &str, harness: Option<&
 /// events fired during the command) within ONE shared window — the sends run
 /// concurrently, so total tail latency is bounded by a single `FLUSH_GRACE`, not
 /// N×. Called once from `TelemetrySession::finish`.
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn flush_pending() {
     let handles: Vec<_> = match pending().lock() {
         Ok(mut v) => std::mem::take(&mut *v),
@@ -1619,6 +1662,10 @@ pub(crate) fn capture_first_action(surface: &str, action: &str) {
 }
 
 /// Claim `surface`'s single first-action slot; true only for the winning caller.
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 fn claim_first_action_surface(surface: &str) -> bool {
     let mut claimed = false;
     let _ = mutate_settings(|settings| {

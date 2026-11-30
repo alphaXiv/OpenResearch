@@ -313,6 +313,10 @@ struct ActiveTurn {
     session_id: String,
 }
 impl Drop for ActiveTurn {
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )]
     fn drop(&mut self) {
         if crate::keep::handing_off() {
             return;

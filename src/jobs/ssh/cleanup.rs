@@ -1,5 +1,10 @@
 //! Removing finished runs' remote dirs and unused cached source tars on SSH and Slurm hosts.
 
+#![expect(
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 

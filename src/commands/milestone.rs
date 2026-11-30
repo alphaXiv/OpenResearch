@@ -1,5 +1,10 @@
 //! `orx milestone`: the chat's agent tells the status report orx keeps for the user what changed.
 
+#![expect(
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use reqwest::StatusCode;
 
 use crate::error::{anyhow, Context, Result};

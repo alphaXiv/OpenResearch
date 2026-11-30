@@ -720,6 +720,10 @@ impl OneShots {
 
     /// For a restart: waits up to [`Self::GRACE`] for the one-shots in flight, then ends the
     /// rest and every one asked after, and stops their children.
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )]
     pub async fn finish(&self) {
         let mut running = self.running.subscribe();
         let _ = tokio::time::timeout(Self::GRACE, running.wait_for(|running| *running == 0)).await;

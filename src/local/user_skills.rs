@@ -15,6 +15,12 @@
 //! Both sources appear in the composer menu. Only explicit uploads are written
 //! into sessions; discovered skills remain owned by their native harness.
 
+#![expect(
+    clippy::let_underscore_must_use,
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};

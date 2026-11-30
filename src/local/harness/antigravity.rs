@@ -20,6 +20,12 @@
 //! Detection: `agy` on PATH or in `~/.local/bin`, `~/.gemini/bin`, or `~/.gemini/antigravity-cli/bin`;
 //! `agy models` for catalog and authentication verification.
 
+#![expect(
+    clippy::let_underscore_must_use,
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;

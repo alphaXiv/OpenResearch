@@ -608,6 +608,10 @@ impl Runtime {
     }
 
     /// One loop per adapter. A changed watch set interrupts a pending long poll.
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )]
     async fn observe(self: Arc<Self>, key: Key, mut runs: watch::Receiver<Vec<WatchedRun>>) {
         let mut first_signal = 0;
         let mut overrunning = false;
@@ -1549,6 +1553,10 @@ impl Runtime {
 
 #[async_trait]
 impl Commands for Runtime {
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )]
     async fn run(&self, args: crate::ExpRunArgs, admission: Box<dyn Send>) -> Result<String> {
         let chat_session = args.launching_chat_session();
         let (durable, inserted) = tokio::sync::oneshot::channel::<()>();
@@ -1799,6 +1807,13 @@ impl Commands for Runtime {
 }
 
 #[cfg(any(windows, test))]
+#[cfg_attr(
+    windows,
+    expect(
+        clippy::let_underscore_must_use,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )
+)]
 async fn connect_supervised<F, Fut>(
     connected: Result<()>,
     prompt: Option<&Prompt>,

@@ -10,3 +10,6 @@ libc = "0.2"
 sha2 = "0.10"
 socket2 = "0.6"
 tempfile = "3"
+
+[lints]
+workspace = true

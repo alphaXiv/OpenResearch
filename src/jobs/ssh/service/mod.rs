@@ -102,6 +102,10 @@ struct Broker {
     held: hold::Registry,
 }
 
+#[expect(
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 fn private_directory(path: &Path) -> Result<()> {
     static VERIFIED: std::sync::LazyLock<
         std::sync::Mutex<std::collections::HashSet<std::path::PathBuf>>,
@@ -272,6 +276,10 @@ async fn open(
     Ok((stream, value))
 }
 
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn ensure() -> Result<Endpoint> {
     let _storage_guard = crate::store::acquire_data_dir_read_lock()?;
     private_directory(&state::root())?;
@@ -447,6 +455,10 @@ fn output(value: Value) -> Result<String> {
     Ok(String::from_utf8_lossy(&stdout).into_owned())
 }
 
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn upload_reader(
     endpoint: &Endpoint,
     target: &SshTarget,
@@ -558,6 +570,10 @@ impl Broker {
         }
     }
 
+    #[expect(
+        clippy::map_err_ignore,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )]
     async fn dispatch(
         self: &Arc<Self>,
         target: Option<SshTarget>,
@@ -769,6 +785,10 @@ impl Broker {
     }
 }
 
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 pub(crate) async fn run() -> Result<()> {
     let _storage_guard = crate::store::acquire_data_dir_read_lock()?;
     private_directory(&state::root())?;

@@ -7,6 +7,11 @@
 //! uncommitted manifest edits never run. See `jobs/kubernetes.rs` for the contract orx
 //! enforces on it.
 
+#![expect(
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use std::collections::HashMap;
 
 use crate::compute::SourceSnapshot;

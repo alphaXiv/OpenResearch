@@ -908,6 +908,10 @@ pub fn write_synced_env_var(key: &str, value: &str) -> Result<()> {
     write_synced_env_vars(&[(key, value)])
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 pub fn write_synced_env_vars(values: &[(&str, &str)]) -> Result<()> {
     use anyhow::anyhow;
     let dir = home_dir()

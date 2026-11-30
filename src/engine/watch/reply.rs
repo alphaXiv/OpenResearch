@@ -1,5 +1,10 @@
 //! What a look's model may answer, and the checks every sentence passes before anyone reads it.
 
+#![expect(
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
@@ -69,6 +74,10 @@ pub(super) struct Read {
 }
 
 impl Read {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )]
     pub(super) fn limit_counts(&mut self, runs: &[Bindable]) {
         let mut accepted = BTreeSet::new();
         let mut reserve = |template: Option<&str>, own: Option<&str>| {
@@ -238,6 +247,10 @@ pub(super) fn pattern(text: &str) -> Result<regex::Regex, String> {
 
 /// Checks `reply` against the runs it was asked about. A run's valid answer is kept even when
 /// another's is not; each mistake is said so the model can correct it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 pub(super) fn read(
     reply: &str,
     runs: &[Bindable],

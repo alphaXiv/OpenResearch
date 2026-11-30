@@ -43,6 +43,10 @@ fn tool_counts(parts: &[WirePart]) -> usize {
 }
 
 /// Budget user words before answers; tool output stays behind message refs.
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "writing to a String cannot fail"
+)]
 pub(crate) fn snapshot<'a>(
     messages: impl IntoIterator<Item = &'a StoredChatMessage>,
     bytes: usize,
@@ -277,6 +281,10 @@ pub(crate) fn position_for(store: &Store, session: &StoredChatSession) -> Result
     ))
 }
 
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "writing to a String cannot fail"
+)]
 pub(crate) fn context(
     store: &Store,
     session: &StoredChatSession,

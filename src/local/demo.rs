@@ -1,6 +1,11 @@
 //! The first-run nanochat project: embedded source, deterministic local Git
 //! history, and three curated harness-native conversations.
 
+#![expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use std::path::{Path, PathBuf};
 
 use rust_embed::RustEmbed;

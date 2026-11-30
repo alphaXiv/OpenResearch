@@ -1,6 +1,16 @@
 //! The signal fold: a run's log read into a bounded checkpoint of progress, measures and tables.
 //! The host and the laptop run the same fold, so either can continue the other's checkpoint.
 
+#![cfg_attr(
+    test,
+    allow(
+        clippy::let_underscore_must_use,
+        clippy::unused_result_ok,
+        clippy::map_err_ignore,
+        reason = "test code: a discarded error fails the assertion after it, and no user data is at stake"
+    )
+)]
+
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{
     de::{self, MapAccess, SeqAccess, Visitor},

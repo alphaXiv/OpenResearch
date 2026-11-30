@@ -326,6 +326,11 @@ pub(super) fn playbook_md(project: &LocalProject, state: &ProjectState) -> Strin
 /// files or the repo's own `.gitignore`). Takes the **hub clone** path — its
 /// `.git/info/exclude` is shared by every session worktree (a worktree's own
 /// `.git` is just a pointer file). Best-effort.
+#[expect(
+    clippy::disallowed_methods,
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 fn exclude_agent_files(hub: &Path) {
     let Ok(git_dir) = git::common_git_dir(hub) else {
         return;
@@ -375,6 +380,10 @@ fn exclude_agent_files(hub: &Path) {
 /// (`.claude/skills`, `.opencode/skills`, `.agents/skills`, `.cursor/skills`); when `Some`, the
 /// modular `orx` skills are written there too, fresh alongside the playbook, so
 /// the session's own agent auto-loads them with zero drift.
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 pub fn ensure_playbook(
     project: &LocalProject,
     session_id: &str,
@@ -537,6 +546,10 @@ impl AgentChild {
 }
 
 /// Whether any session on the server is working, by OpenCode's own account.
+#[expect(
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn sessions_at_work(endpoint: &AgentEndpoint) -> std::result::Result<bool, ()> {
     let active: Value = endpoint
         .client
@@ -696,6 +709,10 @@ pub(crate) async fn verify_generation_models(endpoint: &AgentEndpoint, model: &s
     verify_generation_models_with_timeout(endpoint, model, Duration::from_secs(30)).await
 }
 
+#[expect(
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn verify_generation_models_with_timeout(
     endpoint: &AgentEndpoint,
     model: &str,
@@ -737,6 +754,10 @@ async fn verify_generation_models_with_timeout(
     })?
 }
 
+#[expect(
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn compact_v2(
     endpoint: &AgentEndpoint,
     native_id: &str,
@@ -852,6 +873,10 @@ impl AgentHost {
         }
     }
 
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )]
     pub fn set_up_port(&self, port: u16) {
         let _ = self.up_port.set(port);
     }
@@ -1179,6 +1204,10 @@ impl AgentHost {
 
     /// Spawn (or reuse) the opencode server for this session. Idempotent when
     /// the session's server is already alive; a dead child is replaced.
+    #[expect(
+        clippy::map_err_ignore,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )]
     pub async fn ensure(
         &self,
         project: &LocalProject,
@@ -1369,6 +1398,10 @@ impl AgentHost {
 
     /// Kill and reap one session's child (on session delete). No-op when the
     /// session has none.
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )]
     pub async fn kill_session(&self, session_id: &str) {
         if let Ok(mut starting) = self.starting.lock() {
             if let Some(cancel) = starting.remove(session_id) {
@@ -1383,6 +1416,10 @@ impl AgentHost {
     }
 
     /// Stops every server, except while this server hands them to the next.
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )]
     pub async fn shutdown(&self) {
         self.stopping
             .store(true, std::sync::atomic::Ordering::SeqCst);

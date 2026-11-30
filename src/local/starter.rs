@@ -579,6 +579,10 @@ fn brief_parts(
 
 /// The researcher's alphaXiv profile when they linked one that says something,
 /// else the profile saved from an earlier onboarding.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn researcher_profile() -> crate::telemetry::ResearchProfile {
     if crate::alphaxiv::signed_in() {
         let fetched = tokio::time::timeout(

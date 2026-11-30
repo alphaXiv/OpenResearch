@@ -1,3 +1,13 @@
+#![cfg_attr(
+    test,
+    allow(
+        clippy::let_underscore_must_use,
+        clippy::unused_result_ok,
+        clippy::map_err_ignore,
+        reason = "test code: a discarded error fails the assertion after it, and no user data is at stake"
+    )
+)]
+
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
@@ -234,6 +244,10 @@ impl From<FileIdent> for String {
 
 impl TryFrom<String> for FileIdent {
     type Error = String;
+    #[expect(
+        clippy::map_err_ignore,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )]
     fn try_from(text: String) -> Result<Self, String> {
         let (dev, ino) = text.split_once('-').ok_or("invalid log identity")?;
         Ok(Self {
@@ -508,6 +522,10 @@ mod bytes {
         STANDARD.encode(value).serialize(serializer)
     }
 
+    #[expect(
+        clippy::map_err_ignore,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )]
     pub fn deserialize<'de, D: Deserializer<'de>, T: TryFrom<Vec<u8>>>(
         deserializer: D,
     ) -> Result<T, D::Error> {
@@ -526,6 +544,10 @@ mod bytes {
             .serialize(serializer)
     }
 
+    #[expect(
+        clippy::map_err_ignore,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )]
     pub fn deserialize_optional<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Option<[u8; 64]>, D::Error> {

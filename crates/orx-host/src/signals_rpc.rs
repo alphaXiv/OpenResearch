@@ -1,3 +1,11 @@
+#![cfg_attr(
+    unix,
+    expect(
+        clippy::map_err_ignore,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )
+)]
+
 use crate::signals::{load, scan, validate_run};
 use orx_signals::Snapshot;
 use std::{collections::VecDeque, io, path::Path, sync::Mutex};

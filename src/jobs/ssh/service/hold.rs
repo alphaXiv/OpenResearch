@@ -6,6 +6,11 @@
 //! `ORX1 ready`; each `hold_attach` then carries whole orx-host frames, so a server that dies
 //! mid-frame never leaves a partial frame on the session.
 
+#![expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;

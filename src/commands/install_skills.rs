@@ -13,6 +13,11 @@
 //! `offer_install_after_login`) — what gets written where is listed up front,
 //! and nothing is written without a yes.
 
+#![expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use std::path::{Path, PathBuf};
 
 use tokio::fs;

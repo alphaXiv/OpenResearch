@@ -379,14 +379,23 @@ fn shell_hook_dir(session_id: &str) -> PathBuf {
 
 fn target_event_start(session_id: &str, message_id: &str) -> (PathBuf, u64) {
     let path = target_event_path(session_id, message_id);
-    let _ = std::fs::remove_file(&path);
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let _ = std::fs::File::create(&path);
-    let _ = std::fs::write(
-        target_event_pointer(session_id),
-        path.to_string_lossy().as_bytes(),
+    crate::store::discard_file(&path);
+    let prepared = (|| -> std::io::Result<()> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::File::create(&path)?;
+        std::fs::write(
+            target_event_pointer(session_id),
+            path.to_string_lossy().as_bytes(),
+        )
+    })();
+    log_failed(
+        prepared,
+        format_args!(
+            "could not prepare {} to link this turn's runs",
+            path.display()
+        ),
     );
     (path, 0)
 }
@@ -410,8 +419,13 @@ pub fn record_chat_target(resource: &str, target: &str) {
         .read(true)
         .open(path)
     {
-        let scope = std::env::var("ORX_CHAT_TOOL_SCOPE").unwrap_or_default();
-        let command = std::env::var("ORX_CHAT_TOOL_COMMAND").unwrap_or_default();
+        let text = |name: &str| {
+            std::env::var_os(name)
+                .map(|value| value.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        let scope = text("ORX_CHAT_TOOL_SCOPE");
+        let command = text("ORX_CHAT_TOOL_COMMAND");
         let cwd = std::env::current_dir()
             .ok()
             .map(|path| path.to_string_lossy().into_owned())
@@ -427,6 +441,10 @@ pub fn record_chat_target(resource: &str, target: &str) {
             encoded.push(b'\n');
             let mut lock = fd_lock::RwLock::new(file);
             if let Ok(mut guard) = lock.write() {
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "the run link is a convenience; the command the agent ran has already succeeded and must not fail over it"
+                )]
                 let _ = guard.write_all(&encoded);
             };
         }
@@ -569,9 +587,11 @@ fn reconcile_target_file(session_id: &str, message_id: &str) -> Option<WireMessa
     let path = target_event_path(session_id, message_id);
     let mut contents = String::new();
     if let Ok(file) = std::fs::File::open(&path) {
-        let _ = file
-            .take(TOOL_TARGET_SCAN_BYTES as u64)
-            .read_to_string(&mut contents);
+        log_failed(
+            file.take(TOOL_TARGET_SCAN_BYTES as u64)
+                .read_to_string(&mut contents),
+            format_args!("could not read {}", path.display()),
+        );
     }
     let Ok(store) = Store::open() else {
         return None;
@@ -615,19 +635,22 @@ fn reconcile_target_file(session_id: &str, message_id: &str) -> Option<WireMessa
         claimed.extend(part_ids);
     }
     settle_interrupted_tool_parts(&mut message.parts);
-    if store
-        .upsert_chat_message(&StoredChatMessage {
-            id: message.id.clone(),
-            session_id: session_id.to_string(),
-            role: message.role.clone(),
-            parts_json: serde_json::to_string(&message.parts).unwrap_or_default(),
-            ..stored.clone()
-        })
-        .is_err()
-    {
+    let saved = serde_json::to_string(&message.parts)
+        .map_err(crate::error::Error::from)
+        .and_then(|parts_json| {
+            store.upsert_chat_message(&StoredChatMessage {
+                id: message.id.clone(),
+                session_id: session_id.to_string(),
+                role: message.role.clone(),
+                parts_json,
+                ..stored.clone()
+            })
+        });
+    if let Err(error) = saved {
+        eprintln!("orx up: could not save the run links of message {message_id}: {error:#}");
         return None;
     }
-    let _ = std::fs::remove_file(path);
+    crate::store::discard_file(&path);
     remove_target_pointer_if_matches(session_id, message_id);
     Some(message)
 }
@@ -650,7 +673,7 @@ fn remove_target_pointer_if_matches(session_id: &str, message_id: &str) {
         .ok()
         .is_some_and(|path| path == expected.to_string_lossy())
     {
-        let _ = std::fs::remove_file(pointer);
+        crate::store::discard_file(&pointer);
     }
 }
 
@@ -662,12 +685,18 @@ pub fn cleanup_session_transcript_artifacts(session_id: &str) {
             let name = entry.file_name();
             let Some(name) = name.to_str() else { continue };
             if name.starts_with(&prefix) && name.ends_with(".events") {
-                let _ = std::fs::remove_file(entry.path());
+                crate::store::discard_file(&entry.path());
             }
         }
     }
-    let _ = std::fs::remove_file(target_event_pointer(session_id));
-    let _ = std::fs::remove_dir_all(shell_hook_dir(session_id));
+    crate::store::discard_file(&target_event_pointer(session_id));
+    let hooks = shell_hook_dir(session_id);
+    match std::fs::remove_dir_all(&hooks) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            eprintln!("orx up: could not remove {}: {error}", hooks.display());
+        }
+        _ => {}
+    }
 }
 
 /// Find a part by id anywhere in the tree (depth-first), returning `&mut` to it.
@@ -1559,6 +1588,34 @@ pub(crate) fn project_model(value: &mut Value, session: &StoredChatSession, cata
     ));
 }
 
+/// Reports a failed step the turn goes on without, where no caller is left to take the error.
+fn log_failed<T, E: std::fmt::Display>(
+    result: std::result::Result<T, E>,
+    what: std::fmt::Arguments<'_>,
+) {
+    if let Err(error) = result {
+        eprintln!("orx up: {what}: {error:#}");
+    }
+}
+
+/// A stored message's parts. Damaged rows are an error, never an empty message.
+fn stored_parts(m: &StoredChatMessage) -> Result<Vec<WirePart>> {
+    serde_json::from_str(&m.parts_json).map_err(|error| {
+        anyhow!(
+            "message {} of chat {} could not be read: {error}",
+            m.id,
+            m.session_id
+        )
+    })
+}
+
+/// [`stored_parts`] for a scan that skips a damaged message, so one never rewrites it.
+fn readable_parts(m: &StoredChatMessage) -> Option<Vec<WirePart>> {
+    stored_parts(m)
+        .map_err(|error| eprintln!("orx up: {error:#}"))
+        .ok()
+}
+
 fn message_json(m: &WireMessage, session_id: &str) -> Value {
     json!({ "sessionId": session_id, "message": m })
 }
@@ -1567,7 +1624,13 @@ pub(crate) fn stored_to_wire(m: &StoredChatMessage) -> WireMessage {
     let mut message = WireMessage {
         id: m.id.clone(),
         role: m.role.clone(),
-        parts: serde_json::from_str(&m.parts_json).unwrap_or_default(),
+        parts: stored_parts(m).unwrap_or_else(|error| {
+            eprintln!("orx up: {error:#}");
+            vec![WirePart::text(
+                "unreadable",
+                "orx could not read this message: its saved data is damaged.",
+            )]
+        }),
         created_at: m.created_at,
         completed_at: m.completed_at,
         parent_id: m.parent_id.clone(),
@@ -2450,12 +2513,15 @@ impl ChatHost {
                 };
                 // Stop can land mid-write; its `error` row is the truthful one.
                 if self.owns_compaction(&session_id, &marker.id).await {
-                    let _ = self.publish_compaction_marker(
-                        &store,
-                        &session_id,
-                        Some(&marker),
-                        status,
-                        detail,
+                    log_failed(
+                        self.publish_compaction_marker(
+                            &store,
+                            &session_id,
+                            Some(&marker),
+                            status,
+                            detail,
+                        ),
+                        format_args!("could not record that chat {session_id} finished compacting"),
                     );
                 }
             }
@@ -2562,7 +2628,13 @@ impl ChatHost {
         }
         let supported = crate::local::harness::session_harness(&session.harness, session_id)
             .is_some_and(|harness| harness.supports_compaction());
-        let snapshot = crate::local::harness::compaction_snapshot(session_id).unwrap_or_default();
+        let snapshot = match crate::local::harness::compaction_snapshot(session_id) {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                eprintln!("orx up: could not read chat {session_id} to compact it: {error:#}");
+                return None;
+            }
+        };
         if !supported || snapshot.trim().is_empty() {
             return None;
         }
@@ -2607,12 +2679,18 @@ impl ChatHost {
         ) {
             drop(turns);
             if let Ok(store) = Store::open() {
-                let _ = self.publish_compaction_marker(
-                    &store,
-                    &plan.session_id,
-                    Some(&marker),
-                    "error",
-                    Some("Compaction stopped".into()),
+                log_failed(
+                    self.publish_compaction_marker(
+                        &store,
+                        &plan.session_id,
+                        Some(&marker),
+                        "error",
+                        Some("Compaction stopped".into()),
+                    ),
+                    format_args!(
+                        "could not record that chat {}'s compaction stopped",
+                        plan.session_id
+                    ),
                 );
             }
             guard.defuse();
@@ -2820,7 +2898,9 @@ impl ChatHost {
                 if status.is_err() {
                     timed_out = true;
                     kill_shell_group(pid);
-                    let _ = child.wait().await;
+                    if let Err(error) = child.wait().await {
+                        eprintln!("orx up: could not reap a shell command that timed out: {error}");
+                    }
                 }
                 // A bash that exits leaving `cmd &` behind still holds the
                 // pipes; the drain timeout keeps whatever was printed by then.
@@ -3425,6 +3505,10 @@ struct PendingClientTurn {
 impl PendingClientTurnGuard {
     fn finish(mut self) {
         self.finished = true;
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "no retry of this request is waiting"
+        )]
         let _ = self.outcome.send(Some(true));
         self.host
             .pending_client_turns
@@ -3437,6 +3521,10 @@ impl PendingClientTurnGuard {
 impl Drop for PendingClientTurnGuard {
     fn drop(&mut self) {
         if !self.finished {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "no retry of this request is waiting"
+            )]
             let _ = self.outcome.send(Some(false));
         }
         self.host
@@ -3946,11 +4034,20 @@ async fn prepare_project_slash_worktree(
         return;
     }
     let project = project.clone();
-    let session_id = session_id.to_string();
-    let _ = tokio::task::spawn_blocking(move || {
-        crate::local::git::ensure_session_worktree(&Store::open()?, &project, &session_id)
+    let chat = session_id.to_string();
+    let prepared = tokio::task::spawn_blocking(move || {
+        crate::local::git::ensure_session_worktree(&Store::open()?, &project, &chat)
     })
     .await;
+    match prepared {
+        Ok(Ok(_)) => {}
+        Ok(Err(error)) => eprintln!(
+            "orx up: could not prepare the worktree of chat {session_id} for its project skill: {error:#}"
+        ),
+        Err(error) => eprintln!(
+            "orx up: preparing the worktree of chat {session_id} did not finish: {error}"
+        ),
+    }
 }
 
 fn selected_slash_skills(
@@ -4420,6 +4517,10 @@ impl ChatHost {
     /// Record the port `orx up` bound (once, at startup) so plan-mode turns can
     /// hand it to the `orx mcp` bridge.
     pub fn set_up_port(&self, port: u16) {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "set once at startup; a second call keeps the first port"
+        )]
         let _ = self.up_port.set(port);
         self.opencode.set_up_port(port);
         self.codex.set_up_port(port);
@@ -4428,10 +4529,18 @@ impl ChatHost {
 
     /// Record how `orx up` holds a project while a chat becomes a project of its own.
     pub fn set_project_change_guard(&self, guard: project_move::ProjectChangeGuard) {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "set once at startup; a second call keeps the first guard"
+        )]
         let _ = self.project_change.set(guard);
     }
 
     pub fn set_session_teardown(&self, teardown: SessionTeardown) {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "set once at startup; a second call keeps the first teardown"
+        )]
         let _ = self.session_teardown.set(teardown);
     }
 
@@ -4813,6 +4922,10 @@ impl ChatHost {
             .ok_or_else(|| anyhow!("this approval is no longer pending"))?;
         // A dropped receiver means the request handler already died; its guard
         // is cleaning the card up, so a lost send is fine.
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "a dropped receiver means the request handler already died and is cleaning the card up"
+        )]
         let _ = tx.send(decision);
         Ok(())
     }
@@ -4845,6 +4958,10 @@ impl ChatHost {
                 .collect()
         };
         for tx in drained {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a dropped receiver means the request handler already died"
+            )]
             let _ = tx.send(PermissionDecision::deny("the turn was interrupted"));
         }
     }
@@ -4866,6 +4983,10 @@ impl ChatHost {
     }
 
     fn emit(&self, name: &'static str, data: Value) {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "an event with no subscriber has no one to reach"
+        )]
         let _ = self.events.send((name, data));
     }
 
@@ -5218,7 +5339,10 @@ impl ChatHost {
             return;
         };
         for (session_id, token) in claims {
-            let _ = store.release_chat_turn(&session_id, &token);
+            log_failed(
+                store.release_chat_turn(&session_id, &token),
+                format_args!("could not release the lease on chat {session_id}'s turn"),
+            );
         }
     }
 
@@ -5269,7 +5393,10 @@ impl ChatHost {
     fn release_durable_turn(&self, session_id: &str) {
         let token = self.durable_turns.lock().unwrap().remove(session_id);
         if let (Some(token), Ok(store)) = (token, Store::open()) {
-            let _ = store.release_chat_turn(session_id, &token);
+            log_failed(
+                store.release_chat_turn(session_id, &token),
+                format_args!("could not release the lease on chat {session_id}'s turn"),
+            );
         }
     }
 
@@ -6204,9 +6331,14 @@ impl ChatHost {
                     {
                         let _mutation = self.queue_persistence.lock().unwrap();
                         dispatch_cleanup.finish_locked(true);
-                        if let Ok(store) = Store::open() {
-                            let _ = store.delete_queued_chat_message(&item.id);
-                        }
+                        log_failed(
+                            Store::open()
+                                .and_then(|store| store.delete_queued_chat_message(&item.id)),
+                            format_args!(
+                                "could not remove queued message {} after sending it",
+                                item.id
+                            ),
+                        );
                     }
                     self.resume_persisted_queues();
                 }
@@ -6262,11 +6394,15 @@ impl ChatHost {
                             }),
                         );
                     }
-                    if let Ok(store) = Store::open() {
-                        if let Ok(payload) = serde_json::to_string(&item) {
-                            let _ = store.update_queued_chat_message(&item.id, &payload);
-                        }
-                    }
+                    log_failed(
+                        Store::open().and_then(|store| {
+                            store.update_queued_chat_message(
+                                &item.id,
+                                &serde_json::to_string(&item)?,
+                            )
+                        }),
+                        format_args!("could not save the retry of queued message {}", item.id),
+                    );
                     let retry_identity = (item.id.clone(), item.next_retry_at);
                     let mut queued = self.queued.lock().unwrap();
                     let queue = queued.entry(session_id.to_string()).or_default();
@@ -6648,7 +6784,9 @@ impl ChatHost {
                 ..TurnOverrides::default()
             }
         } else {
-            serde_json::from_str(&turn.settings_json).unwrap_or_default()
+            serde_json::from_str(&turn.settings_json).map_err(|error| {
+                anyhow!("the saved settings of turn {turn_id} could not be read: {error}")
+            })?
         };
         if !supports_command_plan {
             settings.plan_mode = None;
@@ -6739,12 +6877,15 @@ impl ChatHost {
                         })
                     });
                 if let Err(error) = persist_retry {
-                    let _ = store.fail_chat_turn(
-                        turn_id,
-                        "not_sent",
-                        "recovery_setup",
-                        &error.to_string(),
-                        Some("retry"),
+                    log_failed(
+                        store.fail_chat_turn(
+                            turn_id,
+                            "not_sent",
+                            "recovery_setup",
+                            &error.to_string(),
+                            Some("retry"),
+                        ),
+                        format_args!("could not record that turn {turn_id} was not sent"),
                     );
                     return Err(error);
                 }
@@ -6782,12 +6923,15 @@ impl ChatHost {
                 let submission = match launched {
                     Ok(submission) => submission,
                     Err(error) => {
-                        let _ = store.fail_chat_turn(
-                            turn_id,
-                            "not_sent",
-                            "recovery_launch",
-                            &error.to_string(),
-                            Some("retry"),
+                        log_failed(
+                            store.fail_chat_turn(
+                                turn_id,
+                                "not_sent",
+                                "recovery_launch",
+                                &error.to_string(),
+                                Some("retry"),
+                            ),
+                            format_args!("could not record that turn {turn_id} was not sent"),
                         );
                         return Err(error);
                     }
@@ -7035,14 +7179,19 @@ impl ChatHost {
         let started = matches!(&submitted, Ok(TurnSubmission::Started(_)));
         if !started {
             if claude || rewind.is_some() {
-                let _ = store.set_chat_session_native_fork(
-                    session_id,
-                    session.native_session_id.as_deref(),
-                    session.native_fork_at.as_deref(),
+                log_failed(
+                    store.set_chat_session_native_fork(
+                        session_id,
+                        session.native_session_id.as_deref(),
+                        session.native_fork_at.as_deref(),
+                    ),
+                    format_args!("could not restore the agent session of chat {session_id}"),
                 );
             }
-            let _ =
-                store.set_chat_session_active_leaf(session_id, session.active_leaf_id.as_deref());
+            log_failed(
+                store.set_chat_session_active_leaf(session_id, session.active_leaf_id.as_deref()),
+                format_args!("could not restore the branch of chat {session_id}"),
+            );
             self.emit(
                 "chat.branch",
                 json!({ "sessionId": session_id, "activeLeafId": session.active_leaf_id }),
@@ -7277,6 +7426,10 @@ impl ChatHost {
                     }
                     drop(turns);
                     if pending.outcome.borrow().is_none() {
+                        #[expect(
+                            clippy::let_underscore_must_use,
+                            reason = "a dropped sender leaves the outcome unset, which the next line reads"
+                        )]
                         let _ = pending.outcome.changed().await;
                     }
                     return if *pending.outcome.borrow() == Some(true) {
@@ -7895,7 +8048,10 @@ impl ChatHost {
         if let Some(user_msg) = user_msg.as_ref() {
             self.emit("chat.message", message_json(user_msg, &session.id));
         }
-        let _ = store.touch_chat_session(&session.id);
+        log_failed(
+            store.touch_chat_session(&session.id),
+            format_args!("could not mark chat {} active", session.id),
+        );
         let session = store
             .get_chat_session(&session.id)
             .ok()
@@ -7922,7 +8078,10 @@ impl ChatHost {
             || !matches!(turns.get(&sid), Some(TurnState::Reserved { .. }))
         {
             drop(turns);
-            let _ = Store::open().and_then(|store| store.interrupt_chat_turn(&turn_id));
+            log_failed(
+                Store::open().and_then(|store| store.interrupt_chat_turn(&turn_id)),
+                format_args!("could not record that turn {turn_id} stopped"),
+            );
             guard.release().await;
             return Ok(TurnSubmission::NotStarted);
         }
@@ -7982,15 +8141,18 @@ impl ChatHost {
             if !resumed {
                 ctx.attempt_count = 1;
             }
-            let _ = Store::open().and_then(|store| {
-                store.update_chat_turn_progress(
-                    &ctx.turn_id,
-                    "running",
-                    ctx.delivery_state.as_str(),
-                    ctx.attempt_count,
-                    None,
-                )
-            });
+            log_failed(
+                Store::open().and_then(|store| {
+                    store.update_chat_turn_progress(
+                        &ctx.turn_id,
+                        "running",
+                        ctx.delivery_state.as_str(),
+                        ctx.attempt_count,
+                        None,
+                    )
+                }),
+                format_args!("could not record that turn {} is running", ctx.turn_id),
+            );
             let profile = ctx
                 .profile
                 .as_deref()
@@ -8082,20 +8244,35 @@ impl ChatHost {
                 false
             };
             if _terminal_won {
-                let _ = Store::open()
-                    .and_then(|store| store.finalize_turn_usage(&ctx.turn_id, usage_outcome));
+                log_failed(
+                    Store::open()
+                        .and_then(|store| store.finalize_turn_usage(&ctx.turn_id, usage_outcome)),
+                    format_args!("could not close the usage of turn {}", ctx.turn_id),
+                );
             }
             crate::telemetry::retry_outbox();
             ctx.assistant.completed_at = Some(now_ms());
-            let _ = ctx.flush();
+            log_failed(
+                ctx.flush(),
+                format_args!("could not save turn {}", ctx.turn_id),
+            );
             if let Some(path) = ctx.target_event_path.as_ref() {
-                let _ = std::fs::remove_file(path);
+                crate::store::discard_file(path);
             }
             remove_target_pointer_if_matches(&ctx.session_id, &ctx.assistant.id);
             if let Some(usage) = &ctx.context_usage {
-                if let (Ok(store), Ok(json)) = (Store::open(), serde_json::to_string(usage)) {
-                    let _ = store.set_chat_session_context_usage(&ctx.session_id, &json);
-                }
+                log_failed(
+                    Store::open().and_then(|store| {
+                        store.set_chat_session_context_usage(
+                            &ctx.session_id,
+                            &serde_json::to_string(usage)?,
+                        )
+                    }),
+                    format_args!(
+                        "could not save the context usage of chat {}",
+                        ctx.session_id
+                    ),
+                );
             }
             let account = (ctx.harness.as_str(), ctx.profile.as_deref());
             match limited_until {
@@ -8150,7 +8327,10 @@ impl ChatHost {
         // deny it so the (dying) bridge child's long-poll unblocks.
         self.cancel_pending_permissions(session_id);
         let (session, delegator) = if let Ok(store) = Store::open() {
-            let _ = store.touch_chat_session(session_id);
+            log_failed(
+                store.touch_chat_session(session_id),
+                format_args!("could not mark chat {session_id} active"),
+            );
             let session = store
                 .get_chat_session(session_id)
                 .ok()
@@ -8351,7 +8531,10 @@ impl ChatHost {
                 TurnState::Reserved { turn_id } => {
                     if let Some(turn_id) = turn_id.filter(|_| cancel) {
                         if let Ok(store) = Store::open() {
-                            let _ = store.interrupt_chat_turn(&turn_id);
+                            log_failed(
+                                store.interrupt_chat_turn(&turn_id),
+                                format_args!("could not record that turn {turn_id} stopped"),
+                            );
                         }
                     }
                     None
@@ -8367,26 +8550,36 @@ impl ChatHost {
         if let Some(active) = active.as_ref() {
             if let Ok(store) = Store::open() {
                 if cancel {
-                    let _ = store.interrupt_chat_turn(&active.turn_id);
+                    log_failed(
+                        store.interrupt_chat_turn(&active.turn_id),
+                        format_args!("could not record that turn {} stopped", active.turn_id),
+                    );
                 }
                 if let Ok(Some(stored)) = store.get_chat_message(&active.message_id) {
                     let mut assistant = stored_to_wire(&stored);
                     assistant.completed_at = Some(now_ms());
                     assistant.parts.retain(|part| part.id != "turn-retry");
                     fail_running_compaction(&mut assistant.parts);
-                    let _ = store.upsert_chat_message(&StoredChatMessage {
-                        id: assistant.id.clone(),
-                        session_id: session_id.to_string(),
-                        role: assistant.role.clone(),
-                        parts_json: serde_json::to_string(&assistant.parts).unwrap_or_default(),
-                        created_at: assistant.created_at,
-                        completed_at: assistant.completed_at,
-                        parent_id: assistant.parent_id.clone(),
-                        base_native_session_id: None,
-                        result_native_session_id: None,
-                        result_native_message_id: None,
-                        native_harness: None,
-                    });
+                    log_failed(
+                        serde_json::to_string(&assistant.parts)
+                            .map_err(crate::error::Error::from)
+                            .and_then(|parts_json| {
+                                store.upsert_chat_message(&StoredChatMessage {
+                                    id: assistant.id.clone(),
+                                    session_id: session_id.to_string(),
+                                    role: assistant.role.clone(),
+                                    parts_json,
+                                    created_at: assistant.created_at,
+                                    completed_at: assistant.completed_at,
+                                    parent_id: assistant.parent_id.clone(),
+                                    base_native_session_id: None,
+                                    result_native_session_id: None,
+                                    result_native_message_id: None,
+                                    native_harness: None,
+                                })
+                            }),
+                        format_args!("could not save stopped turn {}", active.turn_id),
+                    );
                     self.emit("chat.message", message_json(&assistant, session_id));
                 }
             }
@@ -8454,6 +8647,10 @@ impl ChatHost {
                 host.forget_steer(&session_id, &steer.id);
             }
             if let Some(active) = active {
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "the task was aborted above; this only waits for it to stop"
+                )]
                 let _ = active.handle.await;
                 if mode == StopMode::Shutdown {
                     if let Err(error) = Store::open()
@@ -8467,12 +8664,15 @@ impl ChatHost {
                 }
                 // A steer the aborted turn was still handing over runs next instead.
                 host.release_steers(&session_id);
-                let _ = Store::open().and_then(|store| {
-                    store.finalize_turn_usage(
-                        &active.turn_id,
-                        if cancel { "cancelled" } else { "failed" },
-                    )
-                });
+                log_failed(
+                    Store::open().and_then(|store| {
+                        store.finalize_turn_usage(
+                            &active.turn_id,
+                            if cancel { "cancelled" } else { "failed" },
+                        )
+                    }),
+                    format_args!("could not close the usage of turn {}", active.turn_id),
+                );
                 crate::telemetry::retry_outbox();
                 let mut message = reconcile_target_file(&session_id, &active.message_id);
                 if let Some(items) = interrupted_items.as_deref() {
@@ -8489,11 +8689,14 @@ impl ChatHost {
                 if !read_steers.is_empty() {
                     host.record_read_steers(&session_id, &active.message_id, &read_steers);
                 }
-                let _ = std::fs::remove_file(target_event_path(&session_id, &active.message_id));
+                crate::store::discard_file(&target_event_path(&session_id, &active.message_id));
                 remove_target_pointer_if_matches(&session_id, &active.message_id);
             }
             // Settle dead native requests after the final flush, before a new turn can start.
-            let _ = host.resolve_stale_prompts(&session_id, true);
+            log_failed(
+                host.resolve_stale_prompts(&session_id, true),
+                format_args!("could not settle the open prompts of chat {session_id}"),
+            );
             if user {
                 host.record_interruption(&session_id);
                 // Before the queue takes the slot, so cleanup can't cut the next turn's delegations.
@@ -8501,7 +8704,9 @@ impl ChatHost {
             }
             host.finish_turn(&session_id, None, user).await;
         });
-        let _ = settlement.await;
+        settlement
+            .await
+            .map_err(|error| anyhow!("stopping the turn did not finish: {error}"))?;
         Ok(true)
     }
 
@@ -8847,6 +9052,10 @@ impl ChatHost {
             Ok(msg) => self.emit("chat.message", message_json(&msg, &req.session_id)),
             Err(e) => eprintln!("orx up: answered prompt not marked resolved: {e}"),
         }
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "no turn is waiting on this answer"
+        )]
         let _ = self.prompt_answered.send(req.session_id.clone());
         // A delegate's card stops showing the question; the answered turn goes on.
         if let Ok(Some(session)) =
@@ -9129,7 +9338,10 @@ impl ChatHost {
             teardown(session_id).await;
         }
         self.clear_queue(session_id)?;
-        let _ = self.interrupt(session_id).await;
+        log_failed(
+            self.interrupt(session_id).await,
+            format_args!("could not stop chat {session_id} before deleting it"),
+        );
         // A live opencode serve child would keep running in (and lock) the
         // session's worktree; the resident claude child's cwd is that worktree
         // too, so reap it before `cleanup_session_worktree` below.
@@ -9332,7 +9544,9 @@ fn unresolved_prompt(session_id: &str, prompt_id: &str) -> Result<Option<WirePro
         if msg.role != "assistant" {
             continue;
         }
-        let parts: Vec<WirePart> = serde_json::from_str(&msg.parts_json).unwrap_or_default();
+        let Some(parts) = readable_parts(msg) else {
+            continue;
+        };
         if let Some(prompt) = parts
             .iter()
             .find(|p| p.id == prompt_id)
@@ -9366,7 +9580,9 @@ fn first_unresolved_permission_id(session_id: &str) -> Result<Option<String>> {
         if msg.role != "assistant" {
             continue;
         }
-        let parts: Vec<WirePart> = serde_json::from_str(&msg.parts_json).unwrap_or_default();
+        let Some(parts) = readable_parts(&msg) else {
+            continue;
+        };
         if let Some(id) = first_unresolved_permission_in_parts(&parts) {
             return Ok(Some(id));
         }
@@ -9420,7 +9636,9 @@ fn mark_prompt_resolved(
         if msg.role != "assistant" {
             continue;
         }
-        let mut parts: Vec<WirePart> = serde_json::from_str(&msg.parts_json).unwrap_or_default();
+        let Some(mut parts) = readable_parts(msg) else {
+            continue;
+        };
         if let Some(part) = parts
             .iter_mut()
             .find(|p| p.id == prompt_id && p.prompt.is_some())
@@ -9475,7 +9693,9 @@ fn resolve_stale_prompts(
         if msg.role != "assistant" {
             continue;
         }
-        let mut parts: Vec<WirePart> = serde_json::from_str(&msg.parts_json).unwrap_or_default();
+        let Some(mut parts) = readable_parts(&msg) else {
+            continue;
+        };
         let changed = resolve_stale_prompts_in_parts(&mut parts, native_only);
         if changed {
             store.upsert_chat_message(&StoredChatMessage {
@@ -10212,16 +10432,22 @@ impl TurnCtx {
         if !self.durable {
             return;
         }
-        let _ = Store::open().and_then(|store| {
-            store.update_chat_turn_progress(
-                &self.turn_id,
-                "retrying",
-                self.delivery_state.as_str(),
-                self.attempt_count,
-                next_retry_at,
-            )
-        });
-        let _ = self.flush();
+        log_failed(
+            Store::open().and_then(|store| {
+                store.update_chat_turn_progress(
+                    &self.turn_id,
+                    "retrying",
+                    self.delivery_state.as_str(),
+                    self.attempt_count,
+                    next_retry_at,
+                )
+            }),
+            format_args!("could not record that turn {} is retrying", self.turn_id),
+        );
+        log_failed(
+            self.flush(),
+            format_args!("could not save turn {}", self.turn_id),
+        );
     }
 
     pub fn clear_retry_status(&mut self) {
@@ -10233,37 +10459,46 @@ impl TurnCtx {
         if !self.durable {
             return;
         }
-        if let Ok(store) = Store::open() {
-            let _ = store.update_chat_turn_progress(
-                &self.turn_id,
-                "running",
-                self.delivery_state.as_str(),
-                self.attempt_count.max(1),
-                None,
+        log_failed(
+            Store::open().and_then(|store| {
+                store.update_chat_turn_progress(
+                    &self.turn_id,
+                    "running",
+                    self.delivery_state.as_str(),
+                    self.attempt_count.max(1),
+                    None,
+                )
+            }),
+            format_args!("could not record that turn {} is running", self.turn_id),
+        );
+        if !self.assistant.parts.is_empty() {
+            log_failed(
+                self.flush(),
+                format_args!("could not save turn {}", self.turn_id),
             );
-            if self.assistant.parts.is_empty() {
-                if let Ok(parts_json) = serde_json::to_string(&self.assistant.parts) {
-                    let _ = store.upsert_chat_message(&StoredChatMessage {
-                        id: self.assistant.id.clone(),
-                        session_id: self.session_id.clone(),
-                        role: self.assistant.role.clone(),
-                        parts_json,
-                        created_at: self.assistant.created_at,
-                        completed_at: self.assistant.completed_at,
-                        parent_id: self.assistant.parent_id.clone(),
-                        base_native_session_id: None,
-                        result_native_session_id: None,
-                        result_native_message_id: None,
-                        native_harness: None,
-                    });
-                    self.host.emit(
-                        "chat.message",
-                        message_json(&self.assistant, &self.session_id),
-                    );
-                }
-            } else {
-                let _ = self.flush();
-            }
+            return;
+        }
+        let saved = Store::open().and_then(|store| {
+            store.upsert_chat_message(&StoredChatMessage {
+                id: self.assistant.id.clone(),
+                session_id: self.session_id.clone(),
+                role: self.assistant.role.clone(),
+                parts_json: serde_json::to_string(&self.assistant.parts)?,
+                created_at: self.assistant.created_at,
+                completed_at: self.assistant.completed_at,
+                parent_id: self.assistant.parent_id.clone(),
+                base_native_session_id: None,
+                result_native_session_id: None,
+                result_native_message_id: None,
+                native_harness: None,
+            })
+        });
+        match saved {
+            Ok(()) => self.host.emit(
+                "chat.message",
+                message_json(&self.assistant, &self.session_id),
+            ),
+            Err(error) => eprintln!("orx up: could not save turn {}: {error:#}", self.turn_id),
         }
     }
 
@@ -10482,9 +10717,15 @@ impl TurnCtx {
         }
         self.native_session_id = Some(native_id.to_string());
         self.native_fork_at = None;
-        if let Ok(store) = Store::open() {
-            let _ = store.set_chat_session_native_id(&self.session_id, Some(native_id));
-        }
+        log_failed(
+            Store::open().and_then(|store| {
+                store.set_chat_session_native_id(&self.session_id, Some(native_id))
+            }),
+            format_args!(
+                "could not save the agent session of chat {}",
+                self.session_id
+            ),
+        );
     }
 
     pub fn set_title(&self, title: &str) {
@@ -10554,12 +10795,18 @@ impl TurnCtx {
             return;
         }
         if self.durable {
-            let _ = Store::open().and_then(|store| {
-                store.set_chat_session_context_usage(
-                    &self.session_id,
-                    &serde_json::to_string(&usage)?,
-                )
-            });
+            log_failed(
+                Store::open().and_then(|store| {
+                    store.set_chat_session_context_usage(
+                        &self.session_id,
+                        &serde_json::to_string(&usage)?,
+                    )
+                }),
+                format_args!(
+                    "could not save the context usage of chat {}",
+                    self.session_id
+                ),
+            );
         }
         self.context_usage = Some(usage.clone());
         self.host.emit(
@@ -10684,7 +10931,10 @@ impl TurnCtx {
             && tool_states != self.last_attempted_tool_states;
         if unattempted_state || self.last_flush.elapsed() >= FLUSH_INTERVAL {
             self.last_attempted_tool_states = tool_states;
-            let _ = self.flush();
+            log_failed(
+                self.flush(),
+                format_args!("could not save turn {}", self.turn_id),
+            );
         } else {
             self.deferred_flush = true;
         }
@@ -10947,7 +11197,9 @@ impl TurnCtx {
         let Some(stored) = stored else {
             return;
         };
-        let persisted: Vec<WirePart> = serde_json::from_str(&stored.parts_json).unwrap_or_default();
+        let Some(persisted) = readable_parts(stored) else {
+            return;
+        };
         for part in self.assistant.parts.iter_mut() {
             let Some(prompt) = part.prompt.as_mut() else {
                 continue;
@@ -11749,9 +12001,11 @@ enum StopMode {
 async fn stop_turns_whose_lease_was_lost(chat: &Arc<ChatHost>) {
     let lost = chat.renew_turn_leases();
     for (session_id, token) in &lost {
-        let _ = chat
-            .stop_turn(session_id, StopMode::LeaseLost(token.clone()))
-            .await;
+        log_failed(
+            chat.stop_turn(session_id, StopMode::LeaseLost(token.clone()))
+                .await,
+            format_args!("could not stop chat {session_id}, whose turn another server took"),
+        );
     }
     if lost.is_empty() {
         return;
@@ -11822,6 +12076,10 @@ pub const UP_AUTH_TOKEN_ENV: &str = "ORX_UP_AUTH_TOKEN";
 static UP_AUTH_TOKEN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 pub(crate) fn set_up_auth_token(token: String) {
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "set once at startup; a second call keeps the first token"
+    )]
     let _ = UP_AUTH_TOKEN.set(token);
 }
 
@@ -12083,8 +12341,8 @@ pub fn trusted_up_port() -> Result<Option<u16>> {
     if !in_local_session() {
         return Ok(None);
     }
-    let raw = std::env::var(UP_PORT_ENV).map_err(|_| {
-        anyhow!("This agent session lost its link to the orx up server; restart `orx up`.")
+    let raw = std::env::var(UP_PORT_ENV).map_err(|error| {
+        anyhow!("This agent session lost its link to the orx up server ({UP_PORT_ENV}: {error}); restart `orx up`.")
     })?;
     let port = raw
         .parse::<u16>()
@@ -12396,11 +12654,7 @@ mod cap_tests {
         let decoy = root.join("decoy");
         write_orx_stub(&ours, "ours");
         write_orx_stub(&decoy, "decoy");
-        let path = format!(
-            "{}:{}",
-            ours.display(),
-            std::env::var("PATH").unwrap_or_default()
-        );
+        let path = format!("{}:{}", ours.display(), std::env::var("PATH").unwrap());
         let prepend_decoy = format!("export PATH=\"{}:$PATH\"\n", decoy.display());
         (ours, path, prepend_decoy)
     }
@@ -13793,6 +14047,31 @@ mod bridge_tests {
 
         assert!(resolve_stale_prompts_in_parts(&mut parts, true));
         assert!(parts[0].children[0].prompt.as_ref().unwrap().resolved);
+    }
+
+    #[test]
+    fn a_damaged_message_reads_as_unreadable_rather_than_empty() {
+        let stored = StoredChatMessage {
+            id: "message".into(),
+            session_id: "chat".into(),
+            role: "assistant".into(),
+            parts_json: "[{\"id\":".into(),
+            created_at: 1,
+            completed_at: None,
+            parent_id: None,
+            base_native_session_id: None,
+            result_native_session_id: None,
+            result_native_message_id: None,
+            native_harness: None,
+        };
+
+        // Scans that write a message back skip it, so the damaged row is never replaced.
+        assert!(readable_parts(&stored).is_none());
+        let shown = stored_to_wire(&stored);
+        assert!(shown.parts[0]
+            .text
+            .as_deref()
+            .is_some_and(|text| !text.is_empty()));
     }
 
     #[test]
@@ -17064,6 +17343,7 @@ done
                 claude.clone(),
             ));
             let mut events = chat.subscribe();
+            #[expect(clippy::disallowed_methods, reason = "the file does not exist until the fake agent first runs")]
             let spawns = || {
                 std::fs::read_to_string(&args)
                     .unwrap_or_default()
@@ -17718,6 +17998,10 @@ done
     }
 
     /// The prompts the quiet agent was sent, oldest first.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the file does not exist until the fake agent first runs"
+    )]
     fn prompts() -> Vec<String> {
         std::fs::read_to_string(crate::store::data_dir().join("prompts.jsonl"))
             .unwrap_or_default()

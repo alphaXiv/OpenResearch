@@ -2,6 +2,12 @@
 //! from the fold's checkpoint, the estimator and the run's lifecycle, evaluated on the server and
 //! numbered by `rev`, which only grows and survives restarts through `run_monitor_state`.
 
+#![expect(
+    clippy::let_underscore_must_use,
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use super::adapters::signals::{cached_status, REFOLD_FAILED};
 use super::estimate;
 use super::Phase;
@@ -818,6 +824,10 @@ struct Evaluated {
 }
 
 /// `parent` and `earlier` are the checkpoints of the runs `life` names so.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 fn evaluate(
     fold: &Fold,
     life: &Lifecycle,

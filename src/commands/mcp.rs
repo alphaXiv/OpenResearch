@@ -24,6 +24,12 @@
 //! orx-side error answers `deny` (or a tool error) with the reason; unknown methods get a JSON-RPC error; a missing env contract exits
 //! nonzero (the harness reports the server as failed).
 
+#![expect(
+    clippy::let_underscore_must_use,
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 

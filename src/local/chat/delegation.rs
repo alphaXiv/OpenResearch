@@ -32,6 +32,10 @@ static AGENT_KEY: OnceLock<String> = OnceLock::new();
 /// The key [`agent_token`] derives from; a server sets it once, before any agent starts, to
 /// the one its kept agents' tokens came from.
 pub fn set_agent_key(key: String) {
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "set once at startup; a second call keeps the first key"
+    )]
     let _ = AGENT_KEY.set(key);
 }
 

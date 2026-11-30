@@ -177,6 +177,10 @@ const LINGERING_GROUP_WINDOW: std::time::Duration = std::time::Duration::from_se
 
 /// Whether the run may still have live processes, including a group lingering after exit_code.
 /// Called only while submission is excluded and a supervisor lock is checked separately.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 pub fn orphaned_job_is_running(dir: &Path) -> Result<bool> {
     #[cfg(unix)]
     if dir.join("launch.json").try_exists()? || dir.join("wrapper.json").try_exists()? {
@@ -271,6 +275,13 @@ pub fn cancel_job(dir: &Path) -> Result<()> {
 
 /// `/T` also kills the python the launcher started, as TERMing the group does on unix.
 #[cfg(windows)]
+#[cfg_attr(
+    windows,
+    expect(
+        clippy::let_underscore_must_use,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )
+)]
 fn terminate_tree(pid: &str) -> Result<()> {
     // `/T` fails if any descendant already exited, so success is read from the leader's liveness.
     use std::os::windows::process::CommandExt;

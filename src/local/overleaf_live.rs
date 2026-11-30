@@ -18,6 +18,12 @@
 //! the project being joined from its id in the query, as overleaf.com does;
 //! an older Server Pro that waits for an explicit join stays "connecting".
 
+#![expect(
+    clippy::let_underscore_must_use,
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1527,6 +1533,10 @@ fn rand_below(n: u64) -> u64 {
 }
 
 /// One handshake, one socket, until something ends it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn run_connection(config: &Config, shared: &Shared) -> Ended {
     let host = config.project.live_host();
     let origin = format!("https://{host}");
@@ -2592,6 +2602,10 @@ mod tests {
     }
 
     /// The git sync's agreement for files as they are on disk now.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )]
     fn agreement(paper: &Paper, paths: &[&str]) -> Baseline {
         paths
             .iter()

@@ -120,6 +120,16 @@ pub(crate) fn open_lifecycle_lock_at(
     Ok(fd_lock::RwLock::new(file))
 }
 
+/// Removes a file orx is done with. One already gone is fine; any other failure is reported.
+pub(crate) fn discard_file(path: &Path) {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            eprintln!("orx: could not remove {}: {error}", path.display());
+        }
+        _ => {}
+    }
+}
+
 fn data_dir_move_lock_path() -> PathBuf {
     crate::config::config_dir().join("orx.data-dir-move.lock")
 }
@@ -133,6 +143,10 @@ impl Drop for DataDirMoveLock {
     fn drop(&mut self) {
         self.release.take();
         if let Some(thread) = self.thread.take() {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "an error is the thread's panic, which has already printed itself"
+            )]
             let _ = thread.join();
         }
     }
@@ -147,7 +161,13 @@ fn acquire_data_dir_lock(path: PathBuf, exclusive: bool) -> Result<DataDirMoveLo
             let wait = || -> Result<()> {
                 ready_tx
                     .send(Ok(()))
-                    .map_err(|_| anyhow!("data-directory move lock receiver closed"))?;
+                    .map_err(|std::sync::mpsc::SendError(_)| {
+                        anyhow!("data-directory move lock receiver closed")
+                    })?;
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "dropping the sender is how the lock is released"
+                )]
                 let _ = release_rx.recv();
                 Ok(())
             };
@@ -160,6 +180,10 @@ fn acquire_data_dir_lock(path: PathBuf, exclusive: bool) -> Result<DataDirMoveLo
             }
         })();
         if let Err(error) = result {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a caller that stopped waiting has no use for the error"
+            )]
             let _ = ready_tx.send(Err(error.to_string()));
         }
     });
@@ -169,10 +193,18 @@ fn acquire_data_dir_lock(path: PathBuf, exclusive: bool) -> Result<DataDirMoveLo
             thread: Some(thread),
         }),
         Ok(Err(error)) => {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "the thread already reported its error"
+            )]
             let _ = thread.join();
             Err(anyhow!(error))
         }
         Err(_) => {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "an error is the thread's panic, which has already printed itself"
+            )]
             let _ = thread.join();
             Err(anyhow!("data-directory move lock thread exited"))
         }
@@ -4366,12 +4398,10 @@ impl Store {
         }
         // A deferred read-to-write upgrade can skip SQLite's busy timeout.
         let tx = self.begin_immediate()?;
-        let attachments = self
-            .chat_attachment_names_where(
-                "m.session_id IN (SELECT id FROM chat_sessions WHERE project_id = ?1)",
-                [id],
-            )
-            .unwrap_or_default();
+        let attachments = self.attachments_to_delete(
+            "m.session_id IN (SELECT id FROM chat_sessions WHERE project_id = ?1)",
+            id,
+        );
         tx.execute(
             "DELETE FROM overleaf_links WHERE project_id = ?1",
             params![id],
@@ -5159,9 +5189,7 @@ impl Store {
         if has_children {
             return Err(anyhow!("delete side chats before deleting their parent"));
         }
-        let attachments = self
-            .chat_attachment_names_where("m.session_id = ?1", [id])
-            .unwrap_or_default();
+        let attachments = self.attachments_to_delete("m.session_id = ?1", id);
         tx.execute(
             "DELETE FROM chat_queued_messages WHERE session_id = ?1",
             params![id],
@@ -5182,6 +5210,23 @@ impl Store {
     }
 
     /// Attachment file names that image parts of matching messages show; only user messages carry them.
+    /// The attachments a delete takes with it. One that cannot list them goes ahead and leaves
+    /// the files to [`Self::cleanup_orphaned_chat_attachments`], so a damaged message never
+    /// makes its chat undeletable.
+    fn attachments_to_delete(
+        &self,
+        filter: &'static str,
+        id: &str,
+    ) -> std::collections::HashSet<String> {
+        self.chat_attachment_names_where(filter, [id])
+            .unwrap_or_else(|error| {
+                eprintln!(
+                    "orx: could not list the attachments of {id}; a later cleanup removes them: {error:#}"
+                );
+                Default::default()
+            })
+    }
+
     fn chat_attachment_names_where(
         &self,
         filter: &'static str,
@@ -5213,7 +5258,7 @@ impl Store {
         let dir = self.data_dir.join(crate::local::chat::ATTACHMENTS_DIR);
         for name in names.difference(&referenced) {
             if crate::local::chat::is_attachment_name(name) {
-                let _ = std::fs::remove_file(dir.join(name));
+                discard_file(&dir.join(name));
             }
         }
     }
@@ -5260,7 +5305,7 @@ impl Store {
                 metadata.is_file()
                     && metadata
                         .modified()
-                        .is_ok_and(|at| at.elapsed().unwrap_or_default() >= CHAT_ATTACHMENT_SETTLE)
+                        .is_ok_and(|at| at.elapsed().is_ok_and(|age| age >= CHAT_ATTACHMENT_SETTLE))
             });
             if !crate::local::chat::is_attachment_name(&name) || settled.is_none() {
                 continue;
@@ -5274,7 +5319,7 @@ impl Store {
             }
             let started = *started.get_or_insert_with(std::time::Instant::now);
             // A file that cannot be removed is retried next pass without stalling the rest.
-            let _ = std::fs::remove_file(entry.path());
+            discard_file(&entry.path());
             if started.elapsed() >= budget {
                 return Ok(true);
             }
@@ -6428,16 +6473,18 @@ impl Store {
                 params![project_id, tex_path],
                 |row| {
                     let baseline: String = row.get(3)?;
+                    // A baseline that will not parse is one we cannot trust
+                    // to say who changed what; empty makes the next sync
+                    // treat every difference as a conflict rather than
+                    // guess a direction.
+                    #[expect(clippy::disallowed_methods, reason = "an unreadable baseline is deliberately empty, which is the safe reading")]
+                    let baseline = serde_json::from_str(&baseline).unwrap_or_default();
                     Ok(OverleafLink {
                         overleaf_project_id: row.get(0)?,
                         host: row.get(1)?,
                         head: row.get(2)?,
                         root: row.get(4)?,
-                        // A baseline that will not parse is one we cannot trust
-                        // to say who changed what; empty makes the next sync
-                        // treat every difference as a conflict rather than
-                        // guess a direction.
-                        baseline: serde_json::from_str(&baseline).unwrap_or_default(),
+                        baseline,
                     })
                 },
             )

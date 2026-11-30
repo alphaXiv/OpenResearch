@@ -270,6 +270,10 @@ impl Harness for OpenCode {
     /// the answer is replied over the live serve session, which unblocks the
     /// still-open `session.prompt` POST. So this delivers the reply inline and
     /// returns [`ResumeAction::Handled`] — never the new-message path.
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )]
     async fn resume_from_prompt(
         &self,
         ctx: &ResumeCtx,
@@ -467,6 +471,10 @@ fn outside_strings(
 /// Providers set up in the user's own OpenCode that no record or endpoint of OpenResearch's
 /// stands for: its sign-ins, its config's provider blocks, the keys in the environment its served
 /// `integrations` name, and any other provider `catalog` lists models from.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 fn found_providers<'a>(
     catalog: impl IntoIterator<Item = &'a str>,
     integrations: &Value,
@@ -712,6 +720,11 @@ fn rewrite_json(path: &Path, mode: Option<u32>, change: impl FnOnce(&mut Value))
 ///
 /// Returns the config plus whether a source exists the strict parse could
 /// not honor (`.jsonc`, comments) — a cue for the full pass to ask the CLI.
+#[expect(
+    clippy::disallowed_methods,
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 fn snapshot_config() -> (Value, bool) {
     let connections = crate::local::local_models::read().unwrap_or_default();
     // `true` when a config source exists that the strict file read cannot

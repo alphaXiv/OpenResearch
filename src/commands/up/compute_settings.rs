@@ -1,5 +1,10 @@
 //! Shared compute settings operations for the dashboard and standalone CLI.
 
+#![expect(
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use super::*;
 use std::collections::BTreeMap;
 
@@ -710,6 +715,10 @@ impl<'a> SshHostReader<'a> {
 }
 
 /// Relative Include paths are under `~/.ssh`, even in nested files.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 fn expand_ssh_include(home: &std::path::Path, pattern: &str) -> Vec<std::path::PathBuf> {
     use std::path::Path;
     let pattern = if let Some(rest) = pattern.strip_prefix('~') {

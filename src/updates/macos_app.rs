@@ -20,6 +20,12 @@
 //! leaves the running app on its original inode, so it keeps working until the
 //! user relaunches.
 
+#![expect(
+    clippy::let_underscore_must_use,
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 

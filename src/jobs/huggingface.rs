@@ -9,6 +9,11 @@
 //! Wire fields are camelCase; `timeoutSeconds` is integer seconds; auth is a
 //! plain `Bearer` header on every call including the log stream.
 
+#![expect(
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::path::Path;
@@ -203,6 +208,10 @@ pub struct JobInfo {
     pub finished_at: Option<String>,
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn check(res: reqwest::Response, what: &str) -> Result<reqwest::Response> {
     let status = res.status();
     if status.is_success() {

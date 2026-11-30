@@ -1,3 +1,8 @@
+#![expect(
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use crate::error::{anyhow, Result};
 
 pub const API_KEY_ENV: &str = "TINKER_API_KEY";

@@ -1,6 +1,15 @@
 // Host processes inherit the host environment and the recorded run environment.
 #![allow(clippy::disallowed_methods)]
 #![cfg(unix)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::let_underscore_must_use,
+        clippy::unused_result_ok,
+        clippy::map_err_ignore,
+        reason = "test code: a discarded error fails the assertion after it, and no user data is at stake"
+    )
+)]
 
 mod awake;
 pub mod exec;
@@ -24,6 +33,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 /// fcntl ownership is per process, so run mutations also need thread exclusion.
+#[cfg_attr(
+    unix,
+    expect(
+        clippy::map_err_ignore,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )
+)]
 pub(crate) fn run_mutex(dir: &Path) -> io::Result<Arc<Mutex<()>>> {
     static RUNS: OnceLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> = OnceLock::new();
     let dir = fs::canonicalize(dir)?;
@@ -61,6 +77,13 @@ pub fn publish(path: &Path, value: &impl Serialize) -> io::Result<()> {
     publish_bytes(path, &serde_json::to_vec(value)?)
 }
 
+#[cfg_attr(
+    unix,
+    expect(
+        clippy::let_underscore_must_use,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )
+)]
 pub fn publish_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let temporary = path.with_extension(format!("tmp-{}", nonce()?));
     let result = (|| {

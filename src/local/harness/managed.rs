@@ -433,6 +433,11 @@ fn avx2() -> bool {
 /// Download, check and unpack `release` beside any other copies, keeping the
 /// previous one for processes still running it. Returns the new executable.
 /// `progress` hears the bytes downloaded so far and the total, when known.
+#[expect(
+    clippy::let_underscore_must_use,
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 pub(crate) async fn install(
     harness: &str,
     release: &Release,
@@ -523,6 +528,10 @@ pub(crate) async fn install(
 
 /// Delete every copy, once the user's own install is current. One a running
 /// process holds open on Windows stays until a later pass.
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 pub(crate) async fn remove_all(harness: &str) {
     for (_, path) in copies(harness).await {
         let _ = tokio::fs::remove_dir_all(path).await;
@@ -603,6 +612,10 @@ const STAGING_LOCK: &str = "install.lock";
 
 /// Remove the staging folders interrupted installs left behind. A folder whose lock nobody holds
 /// is abandoned; one without a lock is an older orx's, perhaps still installing, so it gets an hour.
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 fn sweep_staging(parent: &Path) {
     let Ok(entries) = std::fs::read_dir(parent) else {
         return;

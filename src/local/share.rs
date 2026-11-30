@@ -3,6 +3,12 @@
 //! the code (the experiment tree, finished runs, logs, artifacts, chosen chats).
 //! Opening one clones the bundle into a new folder and registers a copy.
 
+#![expect(
+    clippy::let_underscore_must_use,
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};

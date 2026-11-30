@@ -1,5 +1,10 @@
 //! `orx metrics <runId>…`: what runs logged to Trackio, summarized for reading curves.
 
+#![expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use std::fmt::Write as _;
 
 use crate::error::{anyhow, Result};

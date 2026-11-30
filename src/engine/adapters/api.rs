@@ -1,3 +1,8 @@
+#![expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use crate::engine::clock::Clock;
 use crate::engine::handle::ApiAccount;
 use crate::engine::*;

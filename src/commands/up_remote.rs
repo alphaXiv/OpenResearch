@@ -10,6 +10,12 @@
 //! the SSH job backend uses (`crate::jobs::ssh`); auth is the user's own
 //! `~/.ssh/config` + agent/keys — orx never reads a key.
 
+#![expect(
+    clippy::let_underscore_must_use,
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use std::collections::HashMap;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -1414,6 +1420,10 @@ async fn connect_once(
 /// Keeps the host's copy of this laptop's alphaXiv access token current while
 /// attached. The refresh token never leaves the laptop: two machines refreshing
 /// one sign-in would each retire the other's token.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn forward_alphaxiv(
     client: &reqwest::Client,
     host: &str,

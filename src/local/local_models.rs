@@ -1,6 +1,11 @@
 //! Model providers OpenResearch configures for OpenCode: OpenAI-compatible
 //! endpoints, local or remote, and the hosted providers it keeps a key for.
 //! Both are merged into OpenCode's inline config at launch.
+#![expect(
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -159,6 +164,10 @@ pub fn provider_list() -> Result<Value> {
     ))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 pub fn configures_remote() -> bool {
     !providers().unwrap_or_default().is_empty()
         || read()

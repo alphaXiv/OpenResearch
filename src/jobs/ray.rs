@@ -4,6 +4,11 @@
 //! the dashboard port in the default address). Every function here expects a
 //! `resolve_address`-normalized base URL (trimmed, no trailing slash).
 
+#![expect(
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use std::collections::HashMap;
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -213,6 +218,10 @@ fn http() -> &'static Client {
     })
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn check(res: reqwest::Response, what: &str) -> Result<reqwest::Response> {
     let status = res.status();
     if status.is_success() {
@@ -293,6 +302,10 @@ fn map_ray_status(raw: &str) -> String {
 
 /// Submit the job. The submission id is client-chosen (`spec.submission_id`),
 /// so a success needs nothing from the response body.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 pub async fn run_job(address: &str, spec: &JobSubmission) -> Result<()> {
     let env = super::default_python_env(&spec.env);
     let mut runtime_env = json!({ "env_vars": env });
@@ -422,6 +435,10 @@ pub async fn stop_job(address: &str, submission_id: &str) -> Result<()> {
 }
 
 /// Fetch the full driver log text (Ray returns JSON `{"logs":"..."}` or plain text).
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 pub async fn fetch_logs(address: &str, submission_id: &str) -> Result<String> {
     let res = http()
         .get(format!("{address}/api/jobs/{submission_id}/logs"))

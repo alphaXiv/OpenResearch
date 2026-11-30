@@ -8,6 +8,10 @@
 
 use std::io::{BufRead, Write};
 
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let status = match args.first().and_then(|arg| arg.to_str()) {

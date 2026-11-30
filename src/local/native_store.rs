@@ -337,6 +337,11 @@ pub(crate) fn sweep_isolated_sessions(
     failure.map_or(Ok(false), Err)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 fn sweep_isolated_home(
     agents: &Path,
     home: IsolatedHome,

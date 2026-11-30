@@ -9,6 +9,16 @@
 //! error's `Display` to stderr and exits 1 — matching the TS
 //! `main().catch(err => { console.error(err.message); process.exit(1) })`.
 
+#![cfg_attr(
+    test,
+    allow(
+        clippy::let_underscore_must_use,
+        clippy::unused_result_ok,
+        clippy::map_err_ignore,
+        reason = "test code: a discarded error fails the assertion after it, and no user data is at stake"
+    )
+)]
+
 mod alphaxiv;
 mod browser;
 mod editors;
@@ -1297,6 +1307,10 @@ fn main() {
 
 // Desktop app mode blocks the main thread while the dashboard runs on worker threads.
 #[tokio::main]
+#[expect(
+    clippy::unused_result_ok,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn run_cli() {
     #[cfg(all(target_os = "macos", debug_assertions))]
     if std::env::args().nth(1).as_deref() == Some("--dev-desktop") {
@@ -1599,6 +1613,13 @@ fn show_error_dialog(message: &str) {
 }
 
 #[cfg(target_os = "macos")]
+#[cfg_attr(
+    target_os = "macos",
+    expect(
+        clippy::let_underscore_must_use,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )
+)]
 fn show_error_dialog(message: &str) {
     if !commands::app::launched_as_app_bundle() || std::env::args_os().len() != 1 {
         return;

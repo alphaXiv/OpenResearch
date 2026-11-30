@@ -1,3 +1,11 @@
+#![cfg_attr(
+    unix,
+    expect(
+        clippy::let_underscore_must_use,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )
+)]
+
 use crate::{exec, platform};
 use orx_host_proto::{ContainerRun, LegacyCancelOutcome, LegacyInspection};
 use std::fs;

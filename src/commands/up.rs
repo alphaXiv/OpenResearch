@@ -702,6 +702,13 @@ async fn shutdown_signal() {
     }
 }
 
+#[cfg_attr(
+    windows,
+    expect(
+        clippy::let_underscore_must_use,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )
+)]
 async fn os_shutdown_signal() {
     #[cfg(unix)]
     {
@@ -732,6 +739,10 @@ async fn os_shutdown_signal() {
 
 /// Resolves once the desktop window that started this server is gone: it holds the other end of
 /// stdin and never writes, so end of input, or a broken pipe, is its exit.
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn window_closed() {
     let (closed, gone) = tokio::sync::oneshot::channel();
     std::thread::spawn(move || {
@@ -762,6 +773,13 @@ const FLUSH: &[u8] = b"\0orx: stderr flushed\n";
 
 /// Points stderr at a pipe of this process's own and relays it to the window's until a write
 /// there fails, then drains it: `eprintln!` panics on a write to a closed pipe.
+#[cfg_attr(
+    windows,
+    expect(
+        clippy::let_underscore_must_use,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )
+)]
 fn relay_stderr() -> std::io::Result<()> {
     use std::io::{BufRead as _, Write as _};
 
@@ -846,6 +864,10 @@ fn relay_stderr() -> std::io::Result<()> {
 
 /// Waits, up to a second, for the relay to pass on what stderr has had so far, which an exit or
 /// an exec would lose.
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 pub(crate) fn flush_stderr() {
     use std::io::Write as _;
 
@@ -905,6 +927,13 @@ async fn hand_off_signal() {
     std::future::pending::<()>().await
 }
 
+#[cfg_attr(
+    windows,
+    expect(
+        clippy::let_underscore_must_use,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )
+)]
 async fn persistent_shutdown_signal() {
     #[cfg(unix)]
     {
@@ -2010,6 +2039,10 @@ fn normalize_research_profile(
     })
 }
 
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn complete_onboarding(
     State(state): State<AppState>,
     Json(req): Json<CompleteOnboardingReq>,
@@ -2729,6 +2762,10 @@ async fn cancel_chat_project_move(
     Ok(Json(json!({ "ok": true })))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 fn project_git_json(
     project: &local::model::LocalProject,
     github_status: local::github::Status,
@@ -3619,6 +3656,10 @@ async fn delete_project(
         .map_err(|error| ApiError::from(anyhow!("project deletion task failed: {error}")))?
 }
 
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn delete_project_inner(state: AppState, id: String, query: DeleteProjectQuery) -> ApiResult {
     reject_if_moving(&state)?;
     let _deleting_project = state
@@ -4682,6 +4723,10 @@ fn validated_project_file_path(
     Ok((rel, rel_path))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 fn decode_project_file_text(bytes: Vec<u8>, truncated: bool) -> (String, bool) {
     if bytes.contains(&0) {
         return (String::new(), true);
@@ -5708,6 +5753,10 @@ struct CompileLatexReq {
 /// counterpart. Resolves and confines the path exactly like `open_project_file`;
 /// a compile failure is a 200 carrying the log, not an error — the log is the
 /// answer the user came for.
+#[expect(
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn compile_project_latex(
     Path(id): Path<String>,
     Json(req): Json<CompileLatexReq>,
@@ -6088,6 +6137,10 @@ async fn delete_artifact(
 
 /// Raw artifact bytes, by directory-relative path. `no-cache`: the same path can
 /// be rewritten in place on disk.
+#[expect(
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn serve_artifact(
     Path(id): Path<String>,
     Query(q): Query<ArtifactPathQuery>,
@@ -6929,6 +6982,10 @@ async fn set_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq>
 /// the cross-filesystem path never deletes it (it's returned as `oldPathLeft`),
 /// so the write is preserved there; only the atomic same-filesystem rename
 /// consumes the old dir, and that path has no copy window.
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq>) -> Response {
     use crate::local::datadir::TargetIntent;
     use std::sync::atomic::Ordering;
@@ -7517,6 +7574,10 @@ struct SetUpdateChannelReq {
     channel: updates::ReleaseChannel,
 }
 
+#[expect(
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn set_update_channel(Json(req): Json<SetUpdateChannelReq>) -> ApiResult {
     if !updates::current_channel().is_ok_and(|channel| channel.has_release_channels()) {
         return Err(bad_request(
@@ -8071,6 +8132,10 @@ struct PtyChildGuard {
 }
 
 impl Drop for PtyChildGuard {
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )]
     fn drop(&mut self) {
         if self.running {
             let _ = self.kill.send(());
@@ -8105,6 +8170,10 @@ fn ssh_connect_failure(host: &str, error: String) -> SshHostTest {
     }
 }
 
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn send_ssh_connect_error(
     socket: &mut WebSocket,
     host: &str,
@@ -8187,6 +8256,10 @@ fn start_pty(program: &str, args: Vec<String>) -> Result<PtySession> {
     start_pty_with_env(program, args, &[], DEFAULT_PTY_SIZE, None)
 }
 
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 fn start_pty_with_env(
     program: &str,
     args: Vec<String>,
@@ -8316,6 +8389,11 @@ fn terminal_env() -> Vec<(&'static str, Option<std::ffi::OsString>)> {
 
 /// The dashboard's Connect: the engine logs in through its own connection, and each
 /// password, passphrase or MFA question is asked in this terminal.
+#[expect(
+    clippy::let_underscore_must_use,
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn ssh_connect_socket(
     mut socket: WebSocket,
     host: String,
@@ -8408,6 +8486,10 @@ async fn ssh_connect_socket(
     }
 }
 
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn send_ws_error(socket: &mut WebSocket, error: String) {
     let _ = socket
         .send(Message::Text(
@@ -8419,6 +8501,10 @@ async fn send_ws_error(socket: &mut WebSocket, error: String) {
     close_socket(socket).await;
 }
 
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn ssh_run_socket(
     mut socket: WebSocket,
     host: String,
@@ -8503,6 +8589,10 @@ fn apply_resize(size: &mut PtySize, text: &str) -> bool {
 
 /// Relay one PTY session; `size` follows the client's resizes so a session
 /// started afterwards can open at the terminal's real dimensions.
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn relay_pty(
     socket: &mut WebSocket,
     session: PtySession,
@@ -8633,6 +8723,10 @@ struct ProjectTerminalReq {
     terminal_id: Option<String>,
 }
 
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn project_terminal(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -8762,6 +8856,10 @@ fn signs_in_with_code(headers: &HeaderMap) -> bool {
 
 /// Connects alphaXiv over the websocket: `authUrl` with the page that approves
 /// it, then `complete` or `error`. Closing the socket abandons the sign-in.
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 pub(crate) async fn alphaxiv_login(headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
     if let Some(rejected) = reject_cross_origin(&headers) {
         return rejected;
@@ -9046,6 +9144,10 @@ async fn command_terminal(
 
 /// WebKit drops the final frame of a socket closed without a close handshake,
 /// so send Close and wait for the client's before dropping it.
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn close_socket(socket: &mut WebSocket) {
     if socket.send(Message::Close(None)).await.is_err() {
         return;
@@ -9089,6 +9191,10 @@ async fn spawn_pty(
         .await?
 }
 
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn send_terminal_error(socket: &mut WebSocket, error: anyhow::Error) {
     let _ = socket
         .send(Message::Text(
@@ -9856,6 +9962,10 @@ async fn edit_agent(
     Ok(Json(json!({})))
 }
 
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn delete_agent_profile(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
     reject_if_moving(&state)?;
     let harness = local::agent_profiles::harness_of(&id)
@@ -12265,6 +12375,10 @@ async fn select_chat_branch(
 }
 
 /// Raw bytes of a chat attachment, by bare file name.
+#[expect(
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn chat_attachment(
     Path(name): Path<String>,
     method: Method,
@@ -12598,6 +12712,10 @@ const UPDATE_SAMPLE_INTERVAL: Duration = Duration::from_secs(10);
 
 /// Run changes arrive from the engine's Bus; projects, experiments, files, updates and local
 /// log files are diffed every 500ms. Ends when the subscriber disconnects.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn event_loop(
     tx: mpsc::Sender<Event>,
     mut runs: Option<tokio::sync::broadcast::Receiver<crate::engine::bus::RunEvent>>,

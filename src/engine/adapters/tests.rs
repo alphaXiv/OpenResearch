@@ -1602,6 +1602,13 @@ async fn a_host_refusing_the_source_upload_fails_the_run_naming_host_and_path() 
 /// A source sweep can remove a blob between `HasBlob` and its pin: the attempt ends unsent
 /// rather than leaving the run staging forever, and the next attempt stages the source again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[cfg_attr(
+    unix,
+    expect(
+        clippy::disallowed_methods,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )
+)]
 async fn a_source_swept_before_launch_is_restaged_and_runs() {
     let f = Fixture::new().await;
     let source = f.server.directory().join("swept-source");
@@ -3106,6 +3113,13 @@ async fn running_tombstone_cleanup_keeps_the_once_per_connection_latch() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[cfg_attr(
+    unix,
+    expect(
+        clippy::disallowed_methods,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )
+)]
 async fn slurm_cancel_survivors_settle_on_scheduler_teardown_without_a_new_receipt() {
     let f = Fixture::new().await;
     f.shim("sbatch", "cat > /dev/null; printf '123\n'");

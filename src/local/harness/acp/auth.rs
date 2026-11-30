@@ -118,6 +118,10 @@ async fn native_output(executable: &str, args: &[&str]) -> Option<std::process::
     output.status.success().then_some(output)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn deepseek(definition: &Definition) -> Status {
     let Some(node) = super::super::managed::node().or_else(|| executable_path("node")) else {
         return Status::Unknown;

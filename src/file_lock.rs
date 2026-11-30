@@ -1,3 +1,8 @@
+#![expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use std::fs::File;
 
 /// A locked file that unlocks when dropped. Closing alone releases the lock only once every

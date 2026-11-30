@@ -42,6 +42,10 @@ pub struct AgentSkill {
 
 impl AgentSkill {
     /// The frontmatter `description`: all a harness shows the agent until it loads the skill.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )]
     pub fn description(&self) -> String {
         super::user_skills::parse_frontmatter(self.content)
             .map(|frontmatter| frontmatter.description)

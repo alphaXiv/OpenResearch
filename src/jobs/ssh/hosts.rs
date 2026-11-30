@@ -1,6 +1,12 @@
 //! Hosts the user saves in OpenResearch, and the `ssh -F` file that puts them
 //! ahead of the user's own SSH configuration without editing it.
 
+#![expect(
+    clippy::let_underscore_must_use,
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
+
 use std::path::{Path, PathBuf};
 
 use crate::error::{anyhow, Result};

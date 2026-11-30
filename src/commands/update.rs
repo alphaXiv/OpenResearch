@@ -23,6 +23,14 @@
 //! Desktop app installs stage the release while a backend runs, so the restart
 //! only has the swap left.
 
+#![cfg_attr(
+    unix,
+    expect(
+        clippy::let_underscore_must_use,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )
+)]
+
 use std::time::Duration;
 
 use crate::error::{anyhow, Result};

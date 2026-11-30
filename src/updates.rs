@@ -632,6 +632,13 @@ fn retired_path(exe: &Path) -> PathBuf {
 /// Delete the `orx.exe.*.old` files earlier updates left beside this binary.
 /// Best effort: a process still running one keeps it until the next start.
 #[cfg(windows)]
+#[cfg_attr(
+    windows,
+    expect(
+        clippy::let_underscore_must_use,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )
+)]
 pub fn remove_retired_exes() {
     let Ok(exe) = std::env::current_exe() else {
         return;
@@ -666,6 +673,10 @@ pub fn await_replaced_parent() {
 /// itself instead of letting the installer rewrite the receipt. Every other
 /// field is left as the installer wrote it.
 #[cfg_attr(not(windows), allow(dead_code))]
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 fn rewrite_receipt_version(path: &Path, version: &str) -> Result<()> {
     let raw = std::fs::read_to_string(path)?;
     let mut receipt: serde_json::Value = serde_json::from_str(&raw)?;
@@ -743,6 +754,10 @@ https://github.com/alphaXiv/OpenResearch/releases/latest/download/openresearch-c
 
 /// Confirm a directory can be written before an update commits to it — root-owned
 /// installs and read-only filesystems fail here rather than after a download.
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 fn probe_writable(dir: &Path) -> std::io::Result<()> {
     let probe = dir.join(format!(".orx-update-probe-{}", uuid::Uuid::new_v4()));
     std::fs::File::create(&probe)?;
@@ -1033,6 +1048,10 @@ fn current_changes(cache: &CheckCache) -> Option<Changes> {
 
 /// Fill in the totals the cache is missing for the releases the dashboard
 /// compares. Best effort: a release without a published marker just has no summary.
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 pub async fn refresh_changes() {
     if opted_out() {
         return;
@@ -1307,6 +1326,10 @@ fn attempt_due(cache: Option<&CheckCache>) -> bool {
 ///
 /// Failures here are silent by design: this is a best-effort background nicety,
 /// and `orx update` remains the path that explains what went wrong.
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 fn spawn_background_update() {
     let Ok(mut cmd) = updater_command() else {
         return;
@@ -1353,6 +1376,10 @@ fn mutate_cache_for(channel: ReleaseChannel, f: impl FnOnce(&mut CheckCache)) {
     mutate_cache_at(&cache_path_for(channel), &legacy_cache_path(), f);
 }
 
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 fn mutate_cache_at(path: &Path, legacy: &Path, f: impl FnOnce(&mut CheckCache)) {
     let Some(parent) = path.parent() else {
         return;
@@ -1869,6 +1896,10 @@ async fn fetch_app_manifest<T: serde::de::DeserializeOwned>(
 /// Apply an update right now, on request, ignoring the backoff — a person
 /// asking is a better signal than the timer. Waits for the updater so the caller
 /// can report the outcome, unlike the fire-and-forget background path.
+#[expect(
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 pub async fn apply_now() -> Result<()> {
     if opted_out() {
         return Err(anyhow!(
@@ -2122,6 +2153,10 @@ impl UpdateWarning {
     /// refresh of the cached "latest" for next time. Printing here — rather than
     /// after the command — is what guarantees the warning shows even when the
     /// command exits the process itself.
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )]
     pub fn start(may_update: bool) -> UpdateWarning {
         if let Some(message) = stale_up_warning() {
             let _ = write!(
@@ -2236,6 +2271,10 @@ impl UpdateWarning {
     /// calls `orx` many times is pure cost. The refresh is still spawned (it may
     /// land if the process outlives it); we just don't pay to wait for it. Never
     /// blocks the command meaningfully, never touches stdout or the exit code.
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+    )]
     pub async fn finish(self) {
         let Some(handle) = self.refresh else {
             return;

@@ -1003,6 +1003,10 @@ fn spawn_looks(state: &mut State, chat: String) {
 }
 
 /// Republishes each run a look settled, so its sentence reaches every reader.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 fn published(id: i64) {
     let Ok(store) = Store::open() else { return };
     for run in store.watch_look_runs(id).unwrap_or_default() {
@@ -1330,6 +1334,10 @@ fn unfolded(folded: Option<&(String, u64)>, ident: Option<&str>, offset: u64) ->
 }
 
 /// A read of a run's log a pass makes, given up on when the run's machine is slow to answer.
+#[expect(
+    clippy::map_err_ignore,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn bounded<T>(read: impl std::future::Future<Output = Result<T>>) -> Result<T> {
     tokio::time::timeout(READ_TIMEOUT, read)
         .await
@@ -2369,6 +2377,10 @@ fn moving(run: &Now) -> Vec<f64> {
 
 /// Takes one prepared look: builds its digest, asks its model at most twice, and records what it
 /// said for each run in one transaction. A look whose model may have answered is never asked again.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ORX-871: existing discards not yet triaged; remove when this module is cleaned up"
+)]
 async fn take(id: i64) -> Result<()> {
     let (look, rows, chat, watching, runs) = {
         let store = Store::open()?;

@@ -1,3 +1,10 @@
+#![allow(
+    clippy::let_underscore_must_use,
+    clippy::unused_result_ok,
+    clippy::map_err_ignore,
+    reason = "test code: a discarded error fails the assertion after it, and no user data is at stake"
+)]
+
 use orx_host_proto::*;
 use std::io::{self, Cursor, Read};
 
