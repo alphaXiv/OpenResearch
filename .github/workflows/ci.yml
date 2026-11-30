@@ -178,24 +178,26 @@ jobs:
           cargo fmt --manifest-path windows/launcher/Cargo.toml --check
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
-      - name: Cache ast-grep
+      - name: Cache Dylint
         if: ${{ !cancelled() }}
-        id: ast-grep
+        id: dylint
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          path: ~/.cache/ast-grep
-          key: ast-grep-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.ast-grep/requirements.txt') }}
-      - name: Install ast-grep
-        if: ${{ !cancelled() && steps.ast-grep.outputs.cache-hit != 'true' }}
-        run: |
-          python3 -m venv ~/.cache/ast-grep
-          ~/.cache/ast-grep/bin/pip install --disable-pip-version-check --only-binary=:all: --require-hashes -r .ast-grep/requirements.txt
-      # The files it covers are listed in .ast-grep/rules/no-untyped-json-indexing.yml.
+          path: |
+            ~/.cargo/bin/cargo-dylint
+            ~/.cargo/bin/dylint-link
+            ~/.dylint_drivers
+            tools/untyped-json-index-lint/target
+          key: dylint-6.4.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/untyped-json-index-lint/rust-toolchain', 'tools/untyped-json-index-lint/Cargo.lock') }}
+      - name: Install Dylint
+        if: ${{ !cancelled() && steps.dylint.outputs.cache-hit != 'true' }}
+        run: cargo install --locked cargo-dylint@6.4.0 dylint-link@6.4.0
+      # Modules opt in with `cfg_attr(dylint_lib = ..., deny(untyped_json_index))`.
       - name: Untyped JSON indexing
         if: ${{ !cancelled() }}
         run: |
-          ~/.cache/ast-grep/bin/ast-grep test --skip-snapshot-tests
-          ~/.cache/ast-grep/bin/ast-grep scan
+          (cd tools/untyped-json-index-lint && rustup toolchain install --no-self-update && cargo test --locked)
+          cargo dylint --path tools/untyped-json-index-lint -- --locked
 
   rust:
     name: Rust (${{ matrix.name }})

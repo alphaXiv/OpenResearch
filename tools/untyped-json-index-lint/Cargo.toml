@@ -1,0 +1,26 @@
+[package]
+name = "untyped_json_index_lint"
+version = "0.1.0"
+description = "A Dylint lint against reading a serde_json::Value by a string key"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+dylint_linting = "6.4.0"
+
+[dev-dependencies]
+dylint_testing = "6.4.0"
+serde_json = "1"
+
+[[example]]
+name = "untyped_json_index"
+path = "examples/untyped_json_index.rs"
+
+# Not a member of the orx workspace: it builds with its own nightly.
+[workspace]
+
+[package.metadata.rust-analyzer]
+rustc_private = true

@@ -1,6 +1,7 @@
 //! A run's monitor: what its line, strip, monitor route and `orx exp status` read. One projection
 //! from the fold's checkpoint, the estimator and the run's lifecycle, evaluated on the server and
 //! numbered by `rev`, which only grows and survives restarts through `run_monitor_state`.
+#![cfg_attr(dylint_lib = "untyped_json_index_lint", deny(untyped_json_index))]
 
 use super::adapters::signals::{cached_status, REFOLD_FAILED};
 use super::estimate;

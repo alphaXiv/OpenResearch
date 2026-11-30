@@ -22,8 +22,8 @@ test('platform files select corresponding checks', () => {
   assert.deepEqual(enabled(['linux/OpenResearch.png']), ['linux'])
   assert.deepEqual(enabled(['macos/Info.plist']), ['rust', 'macos'])
 })
-test('ast-grep rules and their pin select the Rust lint', () => {
-  for (const path of ['.ast-grep/requirements.txt', '.ast-grep/rules/no-untyped-json-indexing.yml', '.ast-grep/tests/no-untyped-json-indexing-test.yml', 'sgconfig.yml']) {
+test('the JSON index lint selects the Rust lint', () => {
+  for (const path of ['tools/untyped-json-index-lint/src/lib.rs', 'tools/untyped-json-index-lint/rust-toolchain', 'tools/untyped-json-index-lint/README.md']) {
     assert.deepEqual(enabled([path]), ['rust'], path)
   }
 })

@@ -14,6 +14,10 @@ default-members = [".", "tests/support", "crates/orx-host-proto", "crates/orx-ho
 [target.'cfg(unix)'.dev-dependencies]
 orx-test-support = { path = "tests/support" }
 
+# `cargo dylint` sets `dylint_lib`; a module opts into a lint with `cfg_attr` on it.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(dylint_lib, values(any()))'] }
+
 [[example]]
 name = "gstorxprobe"
 path = "tests/fixtures/media_fault_plugin.rs"

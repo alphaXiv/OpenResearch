@@ -1,9 +1,0 @@
-# The ast-grep that CI runs. Install it with `pip install --require-hashes -r .ast-grep/requirements.txt`.
-ast-grep-cli==0.51.3 \
-    --hash=sha256:927f9f3e80935dad08081560dde6e5e33e0c3a3075273dcee3a3abb4232eebcf \
-    --hash=sha256:681c955b4b62d2486d803f59c609b74263445b8d8d723df9a8b1dcf3a3c79744 \
-    --hash=sha256:cd68636516f9d131b908016ab6514057fba31401f81022c8df7385fdd308ff89 \
-    --hash=sha256:c66a670ec71850bbdd01d5c519f4dad4a1c42194226225a2ee600a9ea6a6bdc7 \
-    --hash=sha256:b39b1bd33010e6f840848827f0cd5a036e1f8a333cf4f807aafaf3d0fbf09bbc \
-    --hash=sha256:073f51f01daebaa74c28b62ef822d94c9a6285274a4084cc36c81656baee6c0a \
-    --hash=sha256:6f9f59a07be81c2f4a4a15666d6731cd493dd9403553bf490ce09d8cf9d1eba7

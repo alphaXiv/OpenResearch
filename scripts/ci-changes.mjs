@@ -13,8 +13,8 @@ export function classifyChanges(paths) {
     if (path.startsWith('.github/workflows/') || path.startsWith('.github/actions/') || path === '.github/build-setup.yml' || path.startsWith('.cargo/') || /^scripts\/ci-/.test(path)) return all()
     if (/^ui\/(README\.md|project\.inlang\/README\.md)$/.test(path)) continue
     if (path.startsWith('ui/')) checks.frontend = true
-    // The Rust lint job runs ast-grep; its pin is a .txt that docs would otherwise skip.
-    else if (path.startsWith('.ast-grep/') || path === 'sgconfig.yml') checks.rust = true
+    // The Rust lint job builds this lint and runs it.
+    else if (path.startsWith('tools/untyped-json-index-lint/')) checks.rust = true
     else if (/^(src\/|crates\/|tests\/|agent-skills\/|demo\/|Cargo\.(toml|lock)$|build\.rs$|SKILL\.md$|SYSTEM_PROMPT\.md$)/.test(path)) {
       rust()
       if (path.startsWith('agent-skills/orx-figures/assets/')) checks.chart = true

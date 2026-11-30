@@ -1,0 +1,39 @@
+error: reading a `serde_json::Value` by a string key
+  --> $DIR/untyped_json_index.rs:7:5
+   |
+LL |     status["state"].as_str()
+   |     ^^^^^^^^^^^^^^^
+   |
+   = help: deserialize it into a struct that names the field, as `src/engine/monitor/typed.rs` does
+note: the lint level is defined here
+  --> $DIR/untyped_json_index.rs:1:9
+   |
+LL | #![deny(untyped_json_index)]
+   |         ^^^^^^^^^^^^^^^^^^
+
+error: reading a `serde_json::Value` by a string key
+  --> $DIR/untyped_json_index.rs:11:5
+   |
+LL |     body["availability"]["state"] == "live"
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: deserialize it into a struct that names the field, as `src/engine/monitor/typed.rs` does
+
+error: reading a `serde_json::Value` by a string key
+  --> $DIR/untyped_json_index.rs:11:5
+   |
+LL |     body["availability"]["state"] == "live"
+   |     ^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: deserialize it into a struct that names the field, as `src/engine/monitor/typed.rs` does
+
+error: reading a `serde_json::Value` by a string key
+  --> $DIR/untyped_json_index.rs:15:21
+   |
+LL |     json!({"state": status["state"]})
+   |                     ^^^^^^^^^^^^^^^
+   |
+   = help: deserialize it into a struct that names the field, as `src/engine/monitor/typed.rs` does
+
+error: aborting due to 4 previous errors
+
