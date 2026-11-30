@@ -600,7 +600,9 @@ fn reconcile_target_file(session_id: &str, message_id: &str) -> Option<WireMessa
         return None;
     };
     let stored = messages.iter().find(|message| message.id == message_id)?;
-    let mut message = stored_to_wire(stored);
+    let mut message = stored_to_edit(stored)
+        .map_err(|error| eprintln!("orx up: {error:#}"))
+        .ok()?;
     let mut bindings = HashMap::new();
     let mut claimed = HashSet::new();
     for line in contents.lines().take(TOOL_TARGET_INSPECTION_CAP) {
@@ -1620,17 +1622,29 @@ fn message_json(m: &WireMessage, session_id: &str) -> Value {
     json!({ "sessionId": session_id, "message": m })
 }
 
+/// A stored message as the transcript shows it. A damaged one shows as unreadable; a caller
+/// that writes the message back takes [`stored_to_edit`], so that text never replaces the row.
 pub(crate) fn stored_to_wire(m: &StoredChatMessage) -> WireMessage {
+    let parts = stored_parts(m).unwrap_or_else(|error| {
+        eprintln!("orx up: {error:#}");
+        vec![WirePart::text(
+            "unreadable",
+            "orx could not read this message: its saved data is damaged.",
+        )]
+    });
+    wire_message(m, parts)
+}
+
+/// [`stored_to_wire`] for a caller that changes the message and saves it again.
+pub(crate) fn stored_to_edit(m: &StoredChatMessage) -> Result<WireMessage> {
+    Ok(wire_message(m, stored_parts(m)?))
+}
+
+fn wire_message(m: &StoredChatMessage, parts: Vec<WirePart>) -> WireMessage {
     let mut message = WireMessage {
         id: m.id.clone(),
         role: m.role.clone(),
-        parts: stored_parts(m).unwrap_or_else(|error| {
-            eprintln!("orx up: {error:#}");
-            vec![WirePart::text(
-                "unreadable",
-                "orx could not read this message: its saved data is damaged.",
-            )]
-        }),
+        parts,
         created_at: m.created_at,
         completed_at: m.completed_at,
         parent_id: m.parent_id.clone(),
@@ -6814,7 +6828,8 @@ impl ChatHost {
                 let mut assistant = store
                     .get_chat_message(&turn.assistant_message_id)?
                     .as_ref()
-                    .map(stored_to_wire)
+                    .map(stored_to_edit)
+                    .transpose()?
                     .unwrap_or(WireMessage {
                         id: turn.assistant_message_id.clone(),
                         role: "assistant".into(),
@@ -6993,7 +7008,7 @@ impl ChatHost {
                     _ => return Err(anyhow!("recovery turn did not start")),
                 };
                 if let Some(stored) = store.get_chat_message(&turn.assistant_message_id)? {
-                    let mut failed_assistant = stored_to_wire(&stored);
+                    let mut failed_assistant = stored_to_edit(&stored)?;
                     failed_assistant
                         .parts
                         .retain(|part| part.id != "turn-recovery" && part.id != "turn-retry");
@@ -8555,8 +8570,16 @@ impl ChatHost {
                         format_args!("could not record that turn {} stopped", active.turn_id),
                     );
                 }
-                if let Ok(Some(stored)) = store.get_chat_message(&active.message_id) {
-                    let mut assistant = stored_to_wire(&stored);
+                let stored = store
+                    .get_chat_message(&active.message_id)
+                    .and_then(|stored| stored.as_ref().map(stored_to_edit).transpose());
+                if let Err(error) = &stored {
+                    eprintln!(
+                        "orx up: could not read stopped turn {}: {error:#}",
+                        active.turn_id
+                    );
+                }
+                if let Ok(Some(mut assistant)) = stored {
                     assistant.completed_at = Some(now_ms());
                     assistant.parts.retain(|part| part.id != "turn-retry");
                     fail_running_compaction(&mut assistant.parts);
@@ -8760,7 +8783,7 @@ impl ChatHost {
             let stored = store
                 .get_chat_message(message_id)?
                 .ok_or_else(|| anyhow!("the stopped reply {message_id} is gone"))?;
-            let mut message = stored_to_wire(&stored);
+            let mut message = stored_to_edit(&stored)?;
             message.parts.extend(steers.iter().map(|steer| WirePart {
                 orx: steer.orx.clone(),
                 ..WirePart::steer(format!("steer-{}", uuid::Uuid::new_v4()), &steer.display)
@@ -11504,7 +11527,16 @@ fn materialize_unfinished_turns(
             }
         });
         let mut message = match store.get_chat_message(&turn.assistant_message_id)? {
-            Some(stored) => stored_to_wire(&stored),
+            Some(stored) => match stored_to_edit(&stored) {
+                Ok(message) => message,
+                Err(error) => {
+                    eprintln!(
+                        "orx up: turn {} is not offered for recovery: {error:#}",
+                        turn.id
+                    );
+                    continue;
+                }
+            },
             None => {
                 // A turn orx started on its own, such as a run notice, follows the chat's leaf.
                 let parent_id = match &turn.user_message_id {
@@ -14050,12 +14082,13 @@ mod bridge_tests {
     }
 
     #[test]
-    fn a_damaged_message_reads_as_unreadable_rather_than_empty() {
+    fn a_damaged_message_reads_as_unreadable_and_is_never_written_back() {
+        let damaged = "[{\"id\":";
         let stored = StoredChatMessage {
-            id: "message".into(),
-            session_id: "chat".into(),
+            id: uuid::Uuid::new_v4().to_string(),
+            session_id: uuid::Uuid::new_v4().to_string(),
             role: "assistant".into(),
-            parts_json: "[{\"id\":".into(),
+            parts_json: damaged.into(),
             created_at: 1,
             completed_at: None,
             parent_id: None,
@@ -14064,14 +14097,35 @@ mod bridge_tests {
             result_native_message_id: None,
             native_harness: None,
         };
+        let store = Store::open().unwrap();
+        store.upsert_chat_message(&stored).unwrap();
 
-        // Scans that write a message back skip it, so the damaged row is never replaced.
-        assert!(readable_parts(&stored).is_none());
         let shown = stored_to_wire(&stored);
         assert!(shown.parts[0]
             .text
             .as_deref()
             .is_some_and(|text| !text.is_empty()));
+
+        // Each of these reads a stored message, changes it and saves it again.
+        let host = test_host();
+        assert!(reconcile_target_file(&stored.session_id, &stored.id).is_none());
+        assert!(crate::local::harness::codex::reconcile_interrupted_items(
+            &stored.session_id,
+            &stored.id,
+            &[]
+        )
+        .is_none());
+        host.record_read_steers(&stored.session_id, &stored.id, &[]);
+        resolve_stale_prompts(&host.msg_write, &stored.session_id, false).unwrap();
+        mark_prompt_resolved(&host.msg_write, &stored.session_id, "card", None).unwrap();
+        assert_eq!(
+            store
+                .get_chat_message(&stored.id)
+                .unwrap()
+                .unwrap()
+                .parts_json,
+            damaged
+        );
     }
 
     #[test]

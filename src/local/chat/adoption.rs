@@ -9,7 +9,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use super::{
-    materialize_unfinished_turns, message_json, stored_to_wire, turn_ctx_from_stored, ChatHost,
+    materialize_unfinished_turns, message_json, stored_to_edit, turn_ctx_from_stored, ChatHost,
     TurnCtx, TurnGuard, TurnState, TurnSubmission, WireMessage,
 };
 use crate::error::{anyhow, bail, Result};
@@ -291,7 +291,9 @@ fn resumed_turn(
         .get_chat_message(&turn.assistant_message_id)
         .map_err(|error| Refusal::unread("its transcript", error))?;
     let assistant = match message {
-        Some(message) => stored_to_wire(&message),
+        Some(message) => {
+            stored_to_edit(&message).map_err(|error| Refusal::unread("its transcript", error))?
+        }
         None => WireMessage {
             id: turn.assistant_message_id.clone(),
             role: "assistant".into(),

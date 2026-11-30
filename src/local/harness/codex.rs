@@ -2756,7 +2756,9 @@ pub(crate) fn reconcile_interrupted_items(
         .ok()?
         .into_iter()
         .find(|message| message.id == message_id)?;
-    let mut message = crate::local::chat::stored_to_wire(&stored);
+    let mut message = crate::local::chat::stored_to_edit(&stored)
+        .map_err(|error| eprintln!("orx up: {error:#}"))
+        .ok()?;
     reconcile_items(&mut message.parts, items);
     settle_interrupted_parts(&mut message.parts);
     store

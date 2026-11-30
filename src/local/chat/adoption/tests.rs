@@ -263,7 +263,7 @@ fn texts(store: &Store, turn: &StoredChatTurn) -> Vec<String> {
         .get_chat_message(&turn.assistant_message_id)
         .unwrap()
         .unwrap();
-    stored_to_wire(&message)
+    crate::local::chat::stored_to_wire(&message)
         .parts
         .iter()
         .filter(|part| part.kind == "text")
