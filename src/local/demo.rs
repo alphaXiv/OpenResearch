@@ -63,7 +63,7 @@ fn probe_setup(config: &Value) -> String {
 const PROBE_TRAIN: &str = "printf '::orx:: %s\\n' '{\"phase\":\"train\"}' && python -m scripts.base_train --depth=6 --head-dim=64 --window-pattern=L --max-seq-len=512 --device-batch-size=32 --total-batch-size=16384 --eval-every=50 --eval-tokens=524288 --core-metric-every=-1 --sample-every=-1 --num-iterations=200 --warmdown-ratio=0";
 const PROBE_TOK_TRAIN: &str = "printf '::orx:: %s\\n' '{\"phase\":\"tokenizer\",\"step\":0,\"of\":1,\"unit\":\"commands\"}' && python -m scripts.tok_train --max-chars=2000000000";
 const BASELINE_SHA: &str = "96098ad3f3708748f693c28194520ae13afb9c69";
-const EXPERIMENT_SHA: &str = "12f2d51f1164472171f0c1684a9702c00db00944";
+const EXPERIMENT_SHA: &str = "77ae99b06e34e5789af17b1256fb031b02a33491";
 // Earlier baseline trees, newest first: before its orx_run.py stopped raising, before it
 // reported its stages, and before `runs/runcpu.sh` learned Windows. An install seeded at one
 // keeps it, since every session worktree it has was cut from it.

@@ -140,6 +140,8 @@ def plan(stages, rank=None):
     plan(["install", {"phase": "train", "of": 5000, "unit": "steps"}, "eval"]).
     A stage that runs again is listed again where it recurs, never twice in a row.
     """
+    if isinstance(stages, str):
+        return _say(f"plan() dropped its plan: it takes a list of stages, got the text {_shown(stages)}")
     listed = []
     for stage in stages:
         stage = {"phase": stage} if isinstance(stage, str) else dict(stage)
@@ -222,8 +224,8 @@ class progress:
     def flush(self):
         with self._lock:
             if self._pending is not None:
-                self._write(self._pending)
-                self._pending = None
+                pending, self._pending = self._pending, None
+                self._write(pending)
 
     @_guarded
     def step(self, step, **metrics):
