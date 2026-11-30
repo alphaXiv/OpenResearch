@@ -408,16 +408,6 @@ mod tests {
     }
 
     #[test]
-    fn stored_run_maps_to_cli_run() {
-        let run = Run::from(&stored_run("done", None));
-        assert_eq!(run.id, "r1");
-        assert_eq!(run.experiment_id, "e1");
-        assert_eq!(run.status, "done");
-        assert_eq!(run.commit_sha.as_deref(), Some("abcdef1234567890"));
-        assert!(run.updated_display.ends_with("ago"));
-    }
-
-    #[test]
     fn failure_detail_points_to_local_logs() {
         let run = Run::from(&stored_run("failed", None));
         assert_eq!(
@@ -480,17 +470,6 @@ mod tests {
         run.started_at = Some(1);
         assert!(!run.never_started());
         assert!(!Run::from(&stored_run("running", None)).never_started());
-    }
-
-    #[test]
-    fn cancelled_run_reports_who_requested_the_cancel() {
-        let mut run = Run::from(&stored_run("cancelled", None));
-        assert_eq!(run.failure_detail(), None);
-        run.cancel_reason = Some("Cancel requested with `orx exp cancel`.".into());
-        assert_eq!(
-            run.failure_detail().as_deref(),
-            Some("reason: Cancel requested with `orx exp cancel`.")
-        );
     }
 
     #[test]

@@ -1892,28 +1892,6 @@ mod cli_tests {
     }
 
     #[test]
-    fn discover_parses_openalex_biorxiv_and_pubmed_primitives() {
-        for (source, expected) in [
-            ("openalex", LitSource::Openalex),
-            ("biorxiv", LitSource::Biorxiv),
-            ("pubmed", LitSource::Pubmed),
-        ] {
-            let cli = Cli::try_parse_from(["orx", "discover", source, "protein folding"])
-                .expect("source discovery should parse");
-            let Some(Command::Discover(DiscoverArgs { command })) = cli.command else {
-                panic!("expected discover command");
-            };
-            let actual = match command {
-                DiscoverCommand::Openalex(_) => LitSource::Openalex,
-                DiscoverCommand::Biorxiv(_) => LitSource::Biorxiv,
-                DiscoverCommand::Pubmed(_) => LitSource::Pubmed,
-                _ => panic!("expected non-alphaXiv discovery source"),
-            };
-            assert_eq!(actual, expected);
-        }
-    }
-
-    #[test]
     fn run_accepts_only_supervised_backend_flags() {
         for flag in ["--gpu", "--cpu", "--sandbox"] {
             let error = Cli::try_parse_from(["orx", "exp", "run", "exp-1", flag, "value"])

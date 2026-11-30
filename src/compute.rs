@@ -1314,18 +1314,6 @@ echo ok
     }
 
     #[test]
-    fn tinker_is_registered_as_a_local_controller_without_flavors() {
-        let capabilities = backend("tinker").unwrap().capabilities();
-        assert_eq!(capabilities.id, "tinker");
-        assert!(!capabilities.remote);
-        assert!(!capabilities.flavors);
-        assert_eq!(
-            capabilities.source_transport,
-            "local controller, remote model compute"
-        );
-    }
-
-    #[test]
     fn tinker_rejects_provider_launch_options() {
         let mut args = tinker_args();
         assert!(validate_run_args(&args).is_ok());

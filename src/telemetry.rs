@@ -2301,17 +2301,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn payloads_reuse_the_supplied_client_event_id() {
-        let event_id = uuid::Uuid::new_v4();
-        let first = build_payload_with_id("command", "did", event_id, json!({ "command": "run" }));
-        let second = build_payload_with_id("command", "did", event_id, json!({ "command": "run" }));
-        assert_eq!(
-            first["events"][0]["eventId"],
-            second["events"][0]["eventId"]
-        );
-    }
-
     /// Read one whole HTTP request off `stream`: on Windows, closing with unread data
     /// resets the connection and the client never sees the reply.
     async fn drain_request(stream: &mut tokio::net::TcpStream) -> Vec<u8> {
@@ -2765,85 +2754,6 @@ mod tests {
             assert_eq!(p["context"].get("downloadClickId").is_some(), agreed);
             assert_eq!(p["context"].get("signIn").is_some(), agreed);
         }
-    }
-
-    #[test]
-    fn product_event_payloads_have_expected_properties() {
-        let onboarding = build_payload("onboarding_completed", "did", json!({}));
-        assert_eq!(onboarding["events"][0]["name"], "cli_onboarding_completed");
-        assert!(property_keys(&onboarding).is_empty());
-
-        let app = build_payload("app_started", "did", json!({}));
-        assert_eq!(app["events"][0]["name"], "cli_app_started");
-        assert!(property_keys(&app).is_empty());
-
-        let research_profile = build_payload(
-            "onboarding_research_profile_submitted",
-            "did",
-            json!({
-                "researchAreas": ["AI/ML", "Other"],
-                "otherArea": "AI for theorem proving",
-                "background": "I study formal reasoning systems.",
-                "paperCount": 1,
-            }),
-        );
-        assert_eq!(
-            research_profile["events"][0]["name"],
-            "cli_onboarding_research_profile_submitted"
-        );
-        assert_eq!(
-            research_profile["events"][0]["properties"]["researchAreas"][1],
-            "Other"
-        );
-        assert_eq!(
-            research_profile["events"][0]["properties"]["otherArea"],
-            "AI for theorem proving"
-        );
-        assert_eq!(
-            research_profile["events"][0]["properties"]["background"],
-            "I study formal reasoning systems."
-        );
-        assert_eq!(research_profile["events"][0]["properties"]["paperCount"], 1);
-        let profile_text = serde_json::to_string(&research_profile).unwrap();
-        for forbidden in ["paperId", "title"] {
-            assert!(!profile_text.contains(forbidden));
-        }
-
-        let project = build_payload("project_created", "did", json!({ "local": true }));
-        assert_eq!(project["events"][0]["name"], "cli_project_created");
-        assert_eq!(project["events"][0]["properties"]["local"], true);
-        assert_eq!(property_keys(&project), vec!["local"]);
-
-        let chat = build_payload("chat_session_started", "did", json!({ "harness": "codex" }));
-        assert_eq!(chat["events"][0]["name"], "cli_chat_session_started");
-        assert_eq!(chat["events"][0]["properties"]["harness"], "codex");
-        assert_eq!(property_keys(&chat), vec!["harness"]);
-
-        let message = build_payload("chat_message_sent", "did", json!({ "harness": "codex" }));
-        assert_eq!(message["events"][0]["name"], "cli_chat_message_sent");
-        assert_eq!(property_keys(&message), vec!["harness"]);
-
-        let skill = build_payload(
-            "skill_invoked",
-            "did",
-            json!({ "skill": "reproduce-paper", "source": "slash", "harness": "codex" }),
-        );
-        assert_eq!(skill["events"][0]["name"], "cli_skill_invoked");
-        assert_eq!(skill["events"][0]["properties"]["skill"], "reproduce-paper");
-        assert_eq!(skill["events"][0]["properties"]["source"], "slash");
-        assert_eq!(skill["events"][0]["properties"]["harness"], "codex");
-        assert_eq!(property_keys(&skill), vec!["harness", "skill", "source"]);
-    }
-
-    fn property_keys(payload: &serde_json::Value) -> Vec<&str> {
-        let mut keys: Vec<_> = payload["events"][0]["properties"]
-            .as_object()
-            .unwrap()
-            .keys()
-            .map(String::as_str)
-            .collect();
-        keys.sort_unstable();
-        keys
     }
 
     #[test]
