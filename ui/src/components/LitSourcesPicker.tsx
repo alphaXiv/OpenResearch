@@ -78,7 +78,8 @@ export function useChatLitSources(
         .then(() => setOwn(null), showError),
       saveForAll: () => {
         const disabled = own ?? inherited;
-        const sources = Object.fromEntries(LIT_SOURCES.map((source) => [source, !disabled.includes(source)])) as Record<LitSource, boolean>;
+        const enabled = (source: LitSource) => !disabled.includes(source);
+        const sources = { alphaxiv: enabled("alphaxiv"), openalex: enabled("openalex"), biorxiv: enabled("biorxiv"), pubmed: enabled("pubmed") };
         void mutSetLitSources.runAsHeadlessPromise(workspace, sources, {})
           .then(() => project.sources.own ? mutUpdateProjectSettings.runAsHeadlessPromise(workspace, projectId, { disabledLitSources: null }, {}) : undefined)
           .then(() => setOwn(null), showError);

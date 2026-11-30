@@ -1,4 +1,5 @@
 import type { HarnessModel, ModelVariant } from "./api";
+import { keysOf } from "./typed";
 
 /** Effort ids in rising order, as Cursor and Antigravity spell them into model ids. */
 export const VARIANT_EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
@@ -65,8 +66,8 @@ export function defaultOffer<Tile>(offers: ModelOffer<Tile>[]): ModelOffer<Tile>
 /** The sibling with `change` applied, keeping as much of `from` as the catalog allows. */
 export function variantOffer<Tile>(offers: ModelOffer<Tile>[], from: ModelVariant, change: Partial<ModelVariant>): ModelOffer<Tile> | undefined {
   const want = { ...from, ...change };
-  const fits = offers.filter((offer) => (Object.keys(change) as (keyof ModelVariant)[]).every((field) => offer.model.parsed.variant[field] === want[field]));
-  const kept = (offer: ModelOffer<Tile>) => (Object.keys(want) as (keyof ModelVariant)[]).filter((field) => offer.model.parsed.variant[field] === want[field]).length;
+  const fits = offers.filter((offer) => keysOf(change).every((field) => offer.model.parsed.variant[field] === want[field]));
+  const kept = (offer: ModelOffer<Tile>) => keysOf(want).filter((field) => offer.model.parsed.variant[field] === want[field]).length;
   return fits.reduce<ModelOffer<Tile> | undefined>((best, offer) => (!best || kept(offer) > kept(best) ? offer : best), undefined);
 }
 

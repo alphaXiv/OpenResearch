@@ -44,7 +44,7 @@ export function ComposerProjectPicker({ projects, activity, projectId, projectNa
     event.preventDefault();
     const stops = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("input, [data-nav]"));
     const step = event.key === "ArrowDown" ? 1 : -1;
-    stops[(stops.indexOf(document.activeElement as HTMLElement) + step + stops.length) % stops.length]?.focus();
+    stops[(stops.findIndex((stop) => stop === document.activeElement) + step + stops.length) % stops.length]?.focus();
   };
 
   return <div className="relative mb-2 flex w-fit max-w-full flex-wrap items-center gap-1.5">

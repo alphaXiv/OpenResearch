@@ -26,11 +26,12 @@ const ANNOUNCED_MS = 2_000;
 
 /** What a screen reader hears when a run's words, state or freshness change; a number refilling is never news. */
 function useAnnouncement(models: RunModel[], names: string[] | null): string {
-  const seen = useRef<Map<string, { tone: string; words: string; stale: string | null; waiting: string | null }> | null>(null);
+  type Heard = { tone: string; words: string; stale: string | null; waiting: string | null };
+  const seen = useRef<Map<string, Heard> | null>(null);
   const [announcement, setAnnouncement] = useState("");
   useEffect(() => {
     const first = seen.current === null;
-    const previous = seen.current ?? new Map();
+    const previous = seen.current ?? new Map<string, Heard>();
     const news: string[] = [];
     for (const [index, model] of models.entries()) {
       const before = previous.get(model.run.id);
@@ -210,7 +211,7 @@ export function RunBanner({ sessionId, agent, onOpenRun, onOpenRunPage }: {
   function onKeyDown(event: KeyboardEvent) {
     if (event.key !== "Escape" || event.defaultPrevented || runs.length === 0) return;
     // Escape folds the open card the focus is in, then the summary.
-    const row = single ? section.current : (event.target as HTMLElement).closest("[data-run]");
+    const row = single ? section.current : event.target instanceof Element ? event.target.closest("[data-run]") : null;
     const id = row?.querySelector<HTMLElement>('[data-run-toggle][aria-expanded="true"]')?.dataset.runToggle;
     const step = id ? () => toggle(id) : !single && rows ? toggleRows : null;
     if (!step) return;

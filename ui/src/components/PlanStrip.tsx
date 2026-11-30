@@ -56,7 +56,7 @@ export function PlanStrip({
   useEffect(() => {
     if (!menuOpen) return;
     const close = (e: PointerEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false);
+      if (menuRef.current && !(e.target instanceof Node && menuRef.current.contains(e.target))) setMenuOpen(false);
     };
     window.addEventListener("pointerdown", close);
     return () => window.removeEventListener("pointerdown", close);

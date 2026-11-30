@@ -13,5 +13,12 @@ export default defineConfig({
     "typescript/no-floating-promises": "error",
     // The same for a rejection handler that does nothing.
     "local/no-empty-catch-callback": "error",
+
+    // Unknown is not absent (AGENTS.md, "Errors"): a value of unknown shape gets an interface and a type guard before
+    // its fields are read, so a misspelled or renamed key fails the lint instead of reading as missing.
+    "typescript/no-unsafe-assignment": "error",
+    "typescript/no-unsafe-return": "error",
+    "typescript/no-unsafe-type-assertion": "error",
+    "local/no-typeof-literal-key": "error",
   },
 });

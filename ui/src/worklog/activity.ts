@@ -1,3 +1,4 @@
+import { isRecord } from "../workspaceState";
 import type { AlphaXivFolder, ChatPart } from "../api";
 import { isParentUpdate } from "../chatRendering";
 import type { ProjectProposal } from "../components/NoProject";
@@ -66,8 +67,9 @@ export function inputString(input: Record<string, unknown>, ...keys: string[]): 
 function arrayInputString(input: Record<string, unknown>, key: string, field: string): string | null {
   const values = input[key];
   if (!Array.isArray(values)) return null;
-  for (const value of values) {
-    if (!value || typeof value !== "object" || !(field in value)) continue;
+  const items: unknown[] = values;
+  for (const value of items) {
+    if (!isRecord(value)) continue;
     const candidate = value[field];
     if (typeof candidate === "string" && candidate) return candidate;
   }
@@ -185,10 +187,10 @@ function codexChanges(input: Record<string, unknown>): Array<{ path: string; ver
   const changes = input.changes;
   if (!Array.isArray(changes)) return [];
   const result: Array<{ path: string; verb: EditVerb }> = [];
-  for (const change of changes) {
-    if (!change || typeof change !== "object" || !("path" in change) || typeof change.path !== "string") continue;
-    const kind = "kind" in change ? change.kind : null;
-    const type = kind && typeof kind === "object" && "type" in kind ? kind.type : null;
+  const items: unknown[] = changes;
+  for (const change of items) {
+    if (!isRecord(change) || typeof change.path !== "string") continue;
+    const type = isRecord(change.kind) ? change.kind.type : null;
     result.push({ path: change.path, verb: type === "add" ? "created" : type === "delete" ? "deleted" : "edited" });
   }
   return result;

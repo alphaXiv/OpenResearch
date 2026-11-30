@@ -345,7 +345,9 @@ export function createEvents(client: WorkspaceClient) {
         };
         const parse = <T>(e: MessageEvent): T | null => {
           try {
-            return JSON.parse(e.data as string) as T;
+            // oxlint-disable-next-line typescript/no-unsafe-assignment -- each event's payload type is its contract with the server this page came from.
+            const payload: T = JSON.parse(String(e.data));
+            return payload;
           } catch {
             return null;
           }

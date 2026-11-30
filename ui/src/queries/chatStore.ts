@@ -31,6 +31,7 @@ export function createChatStore(
     return {
       run<T>(write: () => Promise<T>) {
         fill(write);
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the slot holds only this write, so the result is its own.
         return result as Promise<T>;
       },
       release: () => fill(null),

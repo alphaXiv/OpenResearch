@@ -5,7 +5,8 @@ import type { WorkspaceClient } from "./client";
 import { readLiveSnapshot } from "./live";
 import { mutations } from "./mutations";
 import type { Workspace } from "../workspace";
-import { queryOptions, useQuery, type DataTag, type QueryKey } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
+import { keysOf } from "../typed";
 import { useEffect, useRef } from "react";
 import type * as api from "../api";
 
@@ -445,7 +446,7 @@ export const mutUpdateUiState = mutations.define({
     const options = ws.queries.getUiStateQuery();
     const before = ws.queryClient.getQueryData(options.queryKey);
     if (!before) return;
-    const fields = Object.keys(changes) as (keyof UiStatePatch)[];
+    const fields = keysOf(changes);
     ws.setScopedQueryData(options.queryKey, (state) => state && { ...state, ...changes });
     void ws.queryClient.cancelQueries({ queryKey: options.queryKey, exact: true });
     helpers(ws.queryClient).refetchOnSettled(options);
@@ -570,8 +571,8 @@ export const mutSetComputeDefault = mutations.define({
     }
     onSuccess((saved) => {
       for (const [queryKey] of cached) {
-        const key = queryKey as DataTag<QueryKey, api.ComputeSettings>;
-        ws.setScopedQueryData(key, { ...saved, projectDefault: ws.queryClient.getQueryData(key)?.projectDefault });
+        if (ws.isCurrentScope(queryKey))
+          ws.queryClient.setQueryData<api.ComputeSettings>(queryKey, (current) => ({ ...saved, projectDefault: current?.projectDefault }));
       }
     });
   },
@@ -589,10 +590,11 @@ export const mutUpdateProjectSettings = mutations.define({
     const cache = helpers(ws.queryClient);
     cache.updateExisting(options, (settings) => {
       const next = { ...settings, ...edit };
-      for (const key of Object.keys(edit) as (keyof api.ProjectSettings)[]) {
+      for (const key of keysOf(edit)) {
         const value = edit[key];
         if (value === null || (typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0)) delete next[key];
       }
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the loop deleted every null, which is all an edit adds to the settings' type.
       return next as api.ProjectSettings;
     });
     if (edit.compute !== undefined) {
@@ -661,7 +663,10 @@ export const mutRetryEngineHost = mutations.define({
 function envViews(ws: Workspace) {
   const family = ws.queries.getEnvVarsQuery().queryKey.slice(0, -1);
   return ws.queryClient.getQueryCache().findAll({ queryKey: family })
-    .map((query) => ({ key: query.queryKey, projectId: query.queryKey.at(-1) as string | null }));
+    .map((query) => {
+      const projectId = query.queryKey.at(-1);
+      return { key: query.queryKey, projectId: typeof projectId === "string" ? projectId : null };
+    });
 }
 
 /** Shows a saved list everywhere it appears: the global one in every view, a project's in its own. */

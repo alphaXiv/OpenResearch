@@ -5,6 +5,8 @@ import { DirectionProvider } from "@base-ui/react/direction-provider";
 import { Popover } from "@base-ui/react/popover";
 import { formatForDisplay } from "@tanstack/react-hotkeys";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { UnexpectedBodyError } from "../typed";
+import { isRecord } from "../workspaceState";
 import { Bug, ChevronRight, PanelLeft, RefreshCw } from "lucide-react";
 
 import { bugReportsOffered, bugReportUrl, copyScreenshot, devCheckoutQuery, type Screenshot } from "../bugReport";
@@ -218,6 +220,8 @@ function DevtoolsSwitch() {
 }
 
 type Commit = { id: string; ref: string; description: string };
+const isCommit = (value: unknown): value is Commit =>
+  isRecord(value) && typeof value.id === "string" && typeof value.ref === "string" && typeof value.description === "string";
 
 /** The dev server's checkout, so windows launched from different worktrees can be told apart. */
 function DevCommit() {
@@ -225,8 +229,9 @@ function DevCommit() {
     queryKey: ["dev-commit"],
     queryFn: async (): Promise<Commit> => {
       const res = await fetch("/__dev/commit", { headers: { accept: "application/json" } });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.error);
+      const body: unknown = await res.json();
+      if (!res.ok) throw new Error(isRecord(body) && typeof body.error === "string" ? body.error : `/__dev/commit failed with HTTP ${res.status}`);
+      if (!isCommit(body)) throw new UnexpectedBodyError("/__dev/commit", body);
       return body;
     },
   });

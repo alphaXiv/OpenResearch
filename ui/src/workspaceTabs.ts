@@ -43,7 +43,7 @@ export function rememberWorkspace(state: RightPaneSessionState, scroll: TaskWork
   return { tabs, active: state.panelOpen ? tabPane(state.rightTab, state.selectedRunId) : null,
     previewKey: state.previewTab ? rightTabKey(state.previewTab) : null,
     history: state.tabHistory.map(rightTabKey),
-    expanded: Object.fromEntries([["files", [...state.filesToggled]], ...state.codeTabs.map((tab) => [rightTabKey(tab), [...tab.toggled]])]),
+    expanded: Object.fromEntries<string[]>([["files", [...state.filesToggled]], ...state.codeTabs.map((tab): [string, string[]] => [rightTabKey(tab), [...tab.toggled]])]),
     scroll, sourceModes, filesView: state.filesView, scope: state.scope, panelMax: state.panelMax,
     treeViewport: state.treeViewport, ...(state.terminalTabOpen && state.terminalId ? { terminalId: state.terminalId } : {}) };
 }

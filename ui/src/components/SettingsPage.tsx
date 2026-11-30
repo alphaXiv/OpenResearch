@@ -2762,7 +2762,8 @@ const TARGET_USAGE: Partial<Record<ComputeTargetId, () => string>> = {
 const CUSTOM_FLAVOR_ID = "__custom__";
 
 function isCustomFlavor(backend: string, flavor: string) {
-  return Boolean(flavor && !(FLAVOR_SUGGESTIONS[backend as ComputeTargetId] ?? []).includes(flavor));
+  const suggestions: Partial<Record<string, string[]>> = FLAVOR_SUGGESTIONS;
+  return Boolean(flavor && !(suggestions[backend] ?? []).includes(flavor));
 }
 
 function machineDefault(settings: ComputeSettings): ComputeDefault {
@@ -2976,7 +2977,9 @@ function DestinationPicker({
             disabled={saving}
             renderIcon={(choice) => {
               const id = choice.id === DEFAULT_TARGET_ID ? fallback?.backend : choice.id;
-              return id ? <BackendLogo kind={TARGET_KIND[id as ComputeTargetId]} size={16} /> : null;
+              const kinds: Partial<Record<string, string>> = TARGET_KIND;
+              const kind = id && kinds[id];
+              return kind ? <BackendLogo kind={kind} size={16} /> : null;
             }}
             onSelect={changeBackend}
           />

@@ -205,7 +205,8 @@ export function HtmlPreview({
         && "top" in data && typeof data.top === "number" && Number.isFinite(data.top)
         && "width" in data && typeof data.width === "number" && Number.isFinite(data.width) && data.width > 0) {
         const choices: { id: string; label: string }[] = [];
-        for (const choice of data.choices) {
+        const offered: unknown[] = data.choices;
+        for (const choice of offered) {
           if (typeof choice !== "object" || choice === null || !("id" in choice) || typeof choice.id !== "string"
             || !("label" in choice) || typeof choice.label !== "string") return;
           choices.push({ id: choice.id, label: choice.label });

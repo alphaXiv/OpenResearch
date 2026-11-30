@@ -151,7 +151,7 @@ function TerminalView({
   useEffect(() => {
     if (!historyOpen) return;
     const onDown = (e: MouseEvent) => {
-      if (!historyRef.current?.contains(e.target as Node)) setHistoryOpen(false);
+      if (!(e.target instanceof Node && historyRef.current?.contains(e.target))) setHistoryOpen(false);
     };
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);

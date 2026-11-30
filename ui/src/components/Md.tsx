@@ -303,16 +303,18 @@ function RunChip({
 
 export const remarkMathOptions = { singleDollarTextMath: true };
 
-const markdownProcessor = unified()
-  .use(remarkParse)
-  .use(remarkGfm)
-  .use(remarkMath, remarkMathOptions)
-  .use(remarkFigures)
-  .use(remarkMentions)
-  .use(remarkRehype)
-  .use(rehypeNetworkImages)
-  .use(rehypeSafeUrls)
-  .use(rehypeKatexHealing);
+// One list, not a `.use()` chain: the chain's inferred type silently collapses to an error type after remark-gfm.
+const markdownProcessor = unified().use([
+  remarkParse,
+  remarkGfm,
+  [remarkMath, remarkMathOptions],
+  remarkFigures,
+  remarkMentions,
+  remarkRehype,
+  rehypeNetworkImages,
+  rehypeSafeUrls,
+  rehypeKatexHealing,
+]);
 
 const StreamingContext = createContext(false);
 const InsideLinkContext = createContext(false);
@@ -352,13 +354,35 @@ function isFileHref(href: string): boolean {
   return true;
 }
 
+/** What a markdown element hands its component: the attributes its plugin wrote, all strings in hast. */
+export interface MdElementProps {
+  node?: unknown;
+  children?: ReactNode;
+  className?: string;
+  src?: string;
+  alt?: string;
+  href?: string;
+  path?: string;
+  lines?: string;
+  exp?: string;
+  id?: string;
+  label?: string;
+  figure?: string;
+  cited?: string;
+  kind?: string;
+  code?: string;
+  displayMode?: string;
+  "data-figure-src"?: string;
+  "data-cited-href"?: string;
+}
+
 /** Shared `code`/`pre` renderers: fenced blocks (language-*) become
  * highlighted CodeBlocks with a copy button; inline code stays a plain
  * <code> chip. The <pre> wrapper is handled inside CodeBlock, so
  * react-markdown's is unwrapped. Reused by the Artifacts markdown renderer. */
-export const mdCodeComponents: Record<string, (props: any) => ReactNode> = {
-  code: ({ node: _node, className, children, ...rest }: any) => {
-    const cls: string = className ?? "";
+export const mdCodeComponents: Record<string, (props: MdElementProps) => ReactNode> = {
+  code: ({ node: _node, className, children, ...rest }) => {
+    const cls = className ?? "";
     const match = /language-(\w+)/.exec(cls);
     const raw = String(children ?? "").replace(/\n$/, "");
     const isBlock = match != null || raw.includes("\n");
@@ -372,14 +396,14 @@ export const mdCodeComponents: Record<string, (props: any) => ReactNode> = {
     const lang = match ? resolveSyntaxLanguage(match[1]) : null;
     return <CodeBlock code={raw} lang={lang} />;
   },
-  pre: ({ children }: any) => <>{children}</>,
+  pre: ({ children }) => <>{children}</>,
 };
 
 function PaperFigure({ children }: { children: ReactNode }) {
   return <figure className="my-6 mx-auto max-w-full text-left [&_img]:mx-auto [&_img]:my-0 [&_img]:w-auto [&_img]:h-auto [&_img]:max-h-[min(480px,60vh)] [&_img]:object-contain [&_img]:border-0 [&_img]:rounded-none">{children}</figure>;
 }
 
-const stableComponents: Record<string, (props: any) => ReactNode> = {
+const stableComponents: Record<string, (props: MdElementProps) => ReactNode> = {
   "image-carousel": ({ children }) => <ImageCarousel>{children}</ImageCarousel>,
   figure: ({ children }) => <PaperFigure>{children}</PaperFigure>,
   figcaption: ({ children }) => <figcaption className="mt-3 text-sm italic leading-relaxed text-text">{children}</figcaption>,
@@ -413,10 +437,10 @@ export const Md = memo(function Md({
   const inStatus = useContext(InStatus);
   const imageSrc = resolveImageSrc ?? chatImageSrc;
   // Callers pass fresh callbacks; a new `img` type would remount every image.
-  const img = useMemo(() => function MarkdownImg({ node: _node, src, alt, className, ...rest }: any) {
-    const sources = useMemo(() => typeof src === "string" && src ? imageSrc?.(src) ?? [{ url: src, resolveAsset: () => null }] : [], [src, imageSrc]);
+  const img = useMemo(() => function MarkdownImg({ node: _node, src, alt, className, ...rest }: MdElementProps) {
+    const sources = useMemo(() => src ? imageSrc?.(src) ?? [{ url: src, resolveAsset: () => null }] : [], [src, imageSrc]);
     const resolved = sources[0]?.url;
-    if (!resolved) return null;
+    if (!src || !resolved) return null;
     if (imageSrc && chatImageTarget(src)?.path.match(/\.html?$/i)) {
       return <InlineHtmlFigure key={resolved} candidates={sources} name={alt || src} />;
     }
@@ -432,22 +456,22 @@ export const Md = memo(function Md({
      />
     );
   }, [imageSrc]);
-  const components: Record<string, (props: any) => ReactNode> = useMemo(() => ({
+  const components: Record<string, (props: MdElementProps) => ReactNode> = useMemo(() => ({
     "katex-math": KatexMath,
     "file-mention": (props) => {
-      const cited = splitLineSuffix(props.path);
+      const cited = splitLineSuffix(props.path ?? "");
       const line = (props.lines && firstCitedLine(props.lines)) || cited.line;
       return onOpenFile
         ? <FileReference path={cited.path} line={line} exp={props.exp} optimistic fallback={<code>{cited.path}</code>} onOpenFile={onOpenFile} />
         : <FileChip path={cited.path} line={line} exp={props.exp} />;
     },
-    "run-mention": (props) => (
-      props.figure !== undefined
-        ? <RunFigure id={props.id} onOpenRun={onOpenRun}><RunChip id={props.id} label={props.label} onOpenRun={onOpenRun} /></RunFigure>
-        : inStatus ? <StatusRunLink id={props.id} label={props.label} onOpenRun={onOpenRun} />
-        : <RunChip id={props.id} label={props.label} onOpenRun={onOpenRun} />
+    "run-mention": ({ id = "", label, figure }) => (
+      figure !== undefined
+        ? <RunFigure id={id} onOpenRun={onOpenRun}><RunChip id={id} label={label} onOpenRun={onOpenRun} /></RunFigure>
+        : inStatus ? <StatusRunLink id={id} label={label} onOpenRun={onOpenRun} />
+        : <RunChip id={id} label={label} onOpenRun={onOpenRun} />
     ),
-    "cited-id": (props) => <CitedId cited={props.cited} code={props.kind === "code"} />,
+    "cited-id": (props) => <CitedId cited={props.cited ?? ""} code={props.kind === "code"} />,
     a: ({ node: _node, href, children, "data-figure-src": figureSrc, "data-cited-href": citedHref, ...rest }) => {
       const figure = typeof figureSrc === "string" ? chatImageTarget(figureSrc) : null;
       if (figure && onOpenFile) {

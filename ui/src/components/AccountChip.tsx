@@ -2,6 +2,7 @@ import { useMachines } from "../machineSelection";
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import { useWorkspace } from "../workspace";
 import { AlphaXivNotConnectedError, OpenResearchAccountError } from "../api";
+import { isRecord } from "../workspaceState";
 import { Menu } from "@base-ui/react/menu";
 import { useContext, useEffect, useRef, useState } from "react";
 import { UserRound } from "lucide-react";
@@ -200,16 +201,20 @@ export function LoginSession({
           if (url) show({ url, code: output.match(/approve the code (\S+):/)?.[1] });
           return;
         }
-        let value;
-        try { value = JSON.parse(event.data); } catch { return; }
-        if (value.type === "authUrl" && /^https?:\/\//.test(value.url)) {
-          show({ url: value.url, code: value.code ?? undefined });
+        let value: unknown;
+        try { value = JSON.parse(String(event.data)); } catch { return; }
+        if (!isRecord(value)) return;
+        if (value.type === "authUrl" && typeof value.url === "string" && /^https?:\/\//.test(value.url)) {
+          show({ url: value.url, code: typeof value.code === "string" ? value.code : undefined });
         } else if (value.type === "complete") {
           finished = true;
           callbacks.current.onComplete();
         } else if (value.type === "error") {
           finished = true;
-          callbacks.current.onError({ exitCode: value.exitCode, error: value.error });
+          callbacks.current.onError({
+            exitCode: typeof value.exitCode === "number" ? value.exitCode : undefined,
+            error: typeof value.error === "string" ? value.error : undefined,
+          });
         }
       };
       socket.onclose = () => { if (!finished) callbacks.current.onError({}); };

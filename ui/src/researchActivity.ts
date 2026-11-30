@@ -11,7 +11,8 @@ const DISCOVERED_PAPER = /"id":\s*"((?:[^"\\]|\\.)*)",\s*"title":\s*"((?:[^"\\]|
 
 function jsonString(escaped: string): string | undefined {
   try {
-    return JSON.parse(`"${escaped}"`);
+    const value: unknown = JSON.parse(`"${escaped}"`);
+    return typeof value === "string" ? value : undefined;
   } catch {
     return undefined;
   }

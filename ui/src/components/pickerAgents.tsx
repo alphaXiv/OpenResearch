@@ -1,6 +1,7 @@
 import { useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { AgentIcon, AgentSelection, FoundProvider, Harness, LocalModelConnection, OpenCodeProvider } from "../api";
+import { keysOf } from "../typed";
 import { m } from "../paraglide/messages.js";
 import { groupModelLines, type ModelOffer } from "../modelLines";
 import { harnessDisplayName, harnessKey, selectionHarness } from "../modelSelection";
@@ -153,7 +154,7 @@ const pickedNames = new WeakMap<Harness[], { catalog: PickerCatalog; listed: Ret
 /** A model's name as the picker's trigger shows it, or null when its agent doesn't list it. */
 function pickerModelName(catalog: PickerCatalog, value: Picked) {
   const known = pickedNames.get(catalog.catalog);
-  const fresh = known && (Object.keys(catalog) as (keyof PickerCatalog)[]).every((field) => known.catalog[field] === catalog[field]);
+  const fresh = known && keysOf(catalog).every((field) => known.catalog[field] === catalog[field]);
   const cached = fresh ? known : { catalog, listed: pickerLines(catalog, null), names: new Map<string, string | null>() };
   pickedNames.set(catalog.catalog, cached);
   const key = `${value.harness}\u0000${value.profile ?? ""}\u0000${value.model ?? ""}`;

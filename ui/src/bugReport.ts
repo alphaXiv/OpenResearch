@@ -1,6 +1,8 @@
 import { queryOptions } from "@tanstack/react-query";
 
 import type { LocalMachine, RuntimeInfo, UpdateStatus } from "./api";
+import { eventDetail, UnexpectedBodyError } from "./typed";
+import { isRecord } from "./workspaceState";
 
 /** Canary and dev builds on this machine; stable releases never offer Report a bug. */
 export const bugReportsOffered = (runtime: RuntimeInfo, status: UpdateStatus | null | undefined) =>
@@ -9,12 +11,17 @@ export const bugReportsOffered = (runtime: RuntimeInfo, status: UpdateStatus | n
 /** The dev server's checkout, where it forked from main, and its pull request, from `ui/vite.config.ts`. */
 export type DevCheckout = { commit: string; base: string | null; pr: string | null };
 
+const isDevCheckout = (value: unknown): value is DevCheckout =>
+  isRecord(value) && typeof value.commit === "string"
+  && (value.base === null || typeof value.base === "string") && (value.pr === null || typeof value.pr === "string");
+
 export const devCheckoutQuery = queryOptions({
   queryKey: ["dev-checkout"],
   queryFn: async (): Promise<DevCheckout> => {
     const res = await fetch("/__dev/commit?pr", { headers: { accept: "application/json" } });
-    const body = await res.json();
-    if (!res.ok) throw new Error(body.error);
+    const body: unknown = await res.json();
+    if (!res.ok) throw new Error(isRecord(body) && typeof body.error === "string" ? body.error : `/__dev/commit?pr failed with HTTP ${res.status}`);
+    if (!isDevCheckout(body)) throw new UnexpectedBodyError("/__dev/commit?pr", body);
     return body;
   },
   staleTime: 60_000,
@@ -27,8 +34,9 @@ export type Screenshot = { copied: true } | { copied: false; error: string | nul
 export function copyScreenshot(ipc: NonNullable<Window["ipc"]>): Promise<Screenshot | undefined> {
   return new Promise((resolve) => {
     const answered = (event: Event) => {
-      const { error } = (event as CustomEvent<{ error: string | null }>).detail;
-      done(error === null ? { copied: true } : { copied: false, error });
+      const detail = eventDetail(event);
+      const error = isRecord(detail) ? detail.error : undefined;
+      done(error === null ? { copied: true } : { copied: false, error: typeof error === "string" ? error : "" });
     };
     const timer = setTimeout(() => done(undefined), 5_000);
     function done(screenshot: Screenshot | undefined) {

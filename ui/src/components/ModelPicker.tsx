@@ -401,7 +401,7 @@ export function ModelPicker({
   const release = released.find(
     (line) =>
       !line.offers[0].model.free &&
-      FRONTIER_LABS.includes(lineLab(line) as never) &&
+      FRONTIER_LABS.some((lab) => lab === lineLab(line)) &&
       // A model that came out before the day before this copy was installed isn't news to its user.
       !(installedDayBefore && localDay(releases[line.key]).getTime() < installedDayBefore),
   );
@@ -539,7 +539,7 @@ export function ModelPicker({
   const variant = selectedOffer?.model.parsed.variant;
   const varies = (field: keyof ModelVariant) => new Set(siblings.map((offer) => offer.model.parsed.variant[field])).size > 1;
   const variantEfforts = varies("effort")
-    ? [...new Set(siblings.map((offer) => offer.model.parsed.variant.effort))].sort((a, b) => VARIANT_EFFORTS.indexOf(a as never) - VARIANT_EFFORTS.indexOf(b as never))
+    ? [...new Set(siblings.map((offer) => offer.model.parsed.variant.effort))].sort((a, b) => effortRank(a) - effortRank(b))
     : [];
   const variantContext = varies("context") ? siblings.find((offer) => offer.model.parsed.variant.context)?.model.parsed.variant.context : undefined;
   const pickVariant = (change: Partial<ModelVariant>) => {
@@ -747,7 +747,7 @@ export function ModelPicker({
                 finalFocus={false}
                 {...calloutHover}
                 className="outline-none motion-safe:transition-opacity motion-safe:duration-150 motion-safe:ease-standard data-ending-style:opacity-0 data-starting-style:opacity-0"
-                style={callout && ({ "--nudge-from": callout.colors.from, "--nudge-to": callout.colors.to } as CSSProperties)}
+                style={callout && nudgeColors(callout.colors)}
               >
                 <button
                   type="button"
@@ -1262,6 +1262,12 @@ interface Callout {
 
 /** The labs whose releases the model button points at. */
 const FRONTIER_LABS = ["claude", "openai", "gemini"] as const;
+
+/** React's style type has no custom properties. */
+const nudgeColors = ({ from, to }: { from: string; to: string }): CSSProperties & Record<`--nudge-${string}`, string> =>
+  ({ "--nudge-from": from, "--nudge-to": to });
+
+const effortRank = (effort: string | null | undefined) => VARIANT_EFFORTS.findIndex((known) => known === effort);
 
 /**
  * Each lab's colors: Claude's orange, Gemini's blue to violet. OpenAI's tiers are named for the sky, so each takes

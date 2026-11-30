@@ -264,11 +264,11 @@ export function ModelList({
   /** Up and Down move along the rail; toward the end of the line enters the section's header, or its first row. */
   const railKeys = (event: KeyboardEvent<HTMLElement>) => {
     const buttons = [...event.currentTarget.querySelectorAll<HTMLElement>("[data-rail]")];
-    const index = buttons.indexOf(event.target as HTMLElement);
+    const index = buttons.findIndex((button) => button === event.target);
     const vertical = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
     if (vertical) buttons[(index + vertical + buttons.length) % buttons.length].focus();
     else if (inlineStep(event) > 0) {
-      const section = listRef.current?.querySelector(`[data-section="${(event.target as HTMLElement).dataset.rail}"]`);
+      const section = listRef.current?.querySelector(`[data-section="${event.target instanceof HTMLElement ? event.target.dataset.rail : undefined}"]`);
       (section ?? listRef.current)?.querySelector<HTMLElement>("[data-nav]")?.focus();
     } else return;
     event.preventDefault();

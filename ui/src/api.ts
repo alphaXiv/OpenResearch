@@ -4,7 +4,7 @@ import { LogPageUnavailable } from "./logWindow";
 import { ConnectionLostError, type WorkspaceClient } from "./queries/client";
 import type { WorkspaceInvalidation } from "./queries/invalidation";
 
-import type { GlobalWorkspace, ProjectWorkspace } from "./workspaceState";
+import { isRecord, type GlobalWorkspace, type ProjectWorkspace } from "./workspaceState";
 import { m } from "./paraglide/messages.js";
 import { getLocale } from "./paraglide/runtime.js";
 import { fmtNumber } from "./i18n";
@@ -169,6 +169,15 @@ export class UnlistedError extends RejectedResponseError {
 }
 
 /** A rejected save whose messages each belong to one form field, keyed as in the request body. */
+/** The messages under each field of a rejected form, dropping anything that isn't one. */
+function fieldMessages(fields: object): Record<string, string[]> {
+  return Object.fromEntries(Object.entries(fields).flatMap(([field, messages]: [string, unknown]) =>
+    Array.isArray(messages) ? [[field, messages.filter((message) => typeof message === "string")]] : []));
+}
+
+export const isHarnessId = (value: string): value is HarnessId =>
+  value === "claude-code" || value === "codex" || value === "opencode" || value === "cursor" || value === "antigravity" || value.startsWith("acp:");
+
 export class FieldErrors extends RejectedResponseError {
   constructor(message: string, readonly fields: Record<string, string[]>) {
     super(message);
@@ -2300,7 +2309,7 @@ export function createApi(
           if (res.status === 400 && "code" in parsed && (parsed.code === "unreachable" || parsed.code === "needsKey" || parsed.code === "noModels"))
             throw new UnlistedError(message, parsed.code);
           if (res.status === 400 && "fields" in parsed && typeof parsed.fields === "object" && parsed.fields !== null)
-            throw new FieldErrors(message, parsed.fields as Record<string, string[]>);
+            throw new FieldErrors(message, fieldMessages(parsed.fields));
         }
       } catch (error) {
         if (error instanceof FileChangedError || error instanceof RejectedResponseError) throw error;
@@ -2309,6 +2318,7 @@ export function createApi(
       const ErrorType = res.status >= 400 && res.status < 500 ? RejectedResponseError : Error;
       throw new ErrorType(message || `HTTP ${res.status}`);
     }
+    // oxlint-disable-next-line typescript/no-unsafe-assignment -- each endpoint's response type is its contract with the server this page came from.
     const data: T = await res.json();
     if (!isCurrentScope(workspaceScope()))
       throw new DOMException("Workspace changed", "AbortError");
@@ -2521,10 +2531,11 @@ export function createApi(
 
   const deleteProject = (projectId: string, deleteArtifacts = false) =>
     writeResponse(`/api/projects/${projectId}?deleteArtifacts=${deleteArtifacts}`, { method: "DELETE" }).then(async (r) => {
-      const body = await r.json().catch(() => null);
-      if (!r.ok) throw new Error(body?.error ?? `delete failed (${r.status})`);
+      const body: unknown = await r.json().catch(() => null);
+      const said = isRecord(body) ? body : {};
+      if (!r.ok) throw new Error(typeof said.error === "string" ? said.error : `delete failed (${r.status})`);
       removeProject(projectId);
-      return typeof body?.artifactsError === "string" ? body.artifactsError : undefined;
+      return typeof said.artifactsError === "string" ? said.artifactsError : undefined;
     });
 
   const listExperiments = (projectId: string, signal?: AbortSignal) =>
@@ -3139,9 +3150,10 @@ export function createApi(
     });
     if (!res.ok) return json<never>(res);
     const header = res.headers.get("x-orx-share");
-    const summary: { skipped: string[] } = header ? JSON.parse(decodeURIComponent(header)) : { skipped: [] };
+    const summary: unknown = header ? JSON.parse(decodeURIComponent(header)) : null;
+    const skipped = isRecord(summary) && Array.isArray(summary.skipped) ? summary.skipped.filter((path) => typeof path === "string") : [];
     const fileName = decodeURIComponent(/filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "project.orx");
-    return { file: await res.blob(), fileName, skipped: summary.skipped };
+    return { file: await res.blob(), fileName, skipped };
   }
 
   /** Whether the machine running the project can publish, and the project's link if it has one. */

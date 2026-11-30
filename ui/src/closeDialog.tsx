@@ -7,7 +7,7 @@ import { Button, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import type { createDialogs, DialogContentProps } from "./dialog";
 import { m } from "./paraglide/messages.js";
 import type { Workspace } from "./workspace";
-import { taskLocation } from "./workspaceState";
+import { isRecord, taskLocation } from "./workspaceState";
 
 interface CloseRequest {
   /** What the window found when asked to close. */
@@ -15,6 +15,9 @@ interface CloseRequest {
   /** Whether keeping the work running minimizes the window, where no Dock shows a hidden app. */
   minimizes: boolean;
 }
+
+const isPendingWork = (value: unknown): value is PendingWork =>
+  isRecord(value) && Array.isArray(value.agents) && Array.isArray(value.runs);
 
 type CloseAnswer = "background" | "quit";
 
@@ -160,8 +163,9 @@ export function askBeforeClosing({ showCustomDialog }: ReturnType<typeof createD
     window.ipc?.postMessage("close:asking");
     return;
   }
+  if (!isRecord(detail) || !isPendingWork(detail.work)) throw new Error("orx:close-request came without the window's pending work");
   asking = true;
-  const { work, minimizes } = detail as CloseRequest;
+  const { work, minimizes }: CloseRequest = { work: detail.work, minimizes: detail.minimizes === true };
   // The window's count is newer than any poll still cached.
   const { queryKey } = machine.queries.getPendingWorkQuery();
   machine.setScopedQueryData(queryKey, work);

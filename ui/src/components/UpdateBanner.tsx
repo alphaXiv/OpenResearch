@@ -1,5 +1,7 @@
 import { useWorkspace } from "../workspace";
 import { useQuery } from "@tanstack/react-query";
+import { eventDetail } from "../typed";
+import { isRecord } from "../workspaceState";
 import { useRouter } from "@tanstack/react-router";
 import { askBeforeRestarting, stoppedByRestart } from "../closeDialog";
 
@@ -216,7 +218,10 @@ export function ServerStopped({ workspace }: { workspace: Workspace }) {
       const overlay = window.orxUpdateOverlay;
       if (!overlay) return;
       // A window from before the reason came with the event sends none.
-      const stop = (event as CustomEvent<ServerStop | null>).detail;
+      const detail = eventDetail(event);
+      const stop: ServerStop | null = isRecord(detail)
+        ? { reason: typeof detail.reason === "string" ? detail.reason : null, log: typeof detail.log === "string" ? detail.log : "" }
+        : null;
       attempt.current += 1;
       overlay.show({ title: m.server_stopped_title(), body: stop?.reason || m.server_stopped_body(), busy: false });
       const actions = overlay.actions();

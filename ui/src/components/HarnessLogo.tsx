@@ -191,10 +191,11 @@ const BRANDS = {
   zcode: { image: zcode, colour: true, name: "ZCode" },
 } satisfies Record<string, { image: string; colour: boolean; name?: string }>;
 export type Brand = keyof typeof BRANDS | "kimi" | "oh-my-pi";
+const isBrandKey = (slug: string): slug is keyof typeof BRANDS => Object.hasOwn(BRANDS, slug);
 
 /** Every vendor mark with a name, for the logo picker; stealth models' emoji have none. */
 export const NAMED_BRANDS: { brand: Brand; name: string }[] = [
-  ...Object.entries(BRANDS).flatMap(([brand, entry]) => "name" in entry ? [{ brand: brand as Brand, name: entry.name }] : []),
+  ...Object.entries(BRANDS).flatMap(([brand, entry]) => isBrandKey(brand) && "name" in entry ? [{ brand, name: entry.name }] : []),
   { brand: "kimi", name: "Kimi" },
   { brand: "oh-my-pi", name: "oh-my-pi" },
 ];
@@ -223,7 +224,7 @@ export function logoMark(pin: string | undefined): ((size: number) => ReactNode)
   const slug = (LOGOS.find((logo) => logo.slug === pin) ?? LOGOS.find((logo) => squashName(logo.slug) === squashName(pin) || squashName(logo.name) === squashName(pin)))?.slug;
   const agent = AGENT_LOGOS.find((entry) => entry.slug === slug);
   if (agent) return (size) => <HarnessLogo harness={agent.harness} size={size} />;
-  if (slug) return (size) => <BrandMark brand={slug as Brand} size={size} />;
+  if (slug && (isBrandKey(slug) || slug === "kimi" || slug === "oh-my-pi")) return (size) => <BrandMark brand={slug} size={size} />;
   return undefined;
 }
 
@@ -476,8 +477,8 @@ export function ModelGlyph({ model, size }: { model: MarkedModel; size: number }
   const lab = modelLab(model);
   if (lab === "openai") return <HarnessLogo harness="codex" size={size} />;
   const logo = MODEL_LABS.find(([, entry]) => entry === lab)?.[3] ?? lab;
-  if (!logo || !Object.hasOwn(BRANDS, logo)) return <Box size={size} className="block shrink-0" aria-hidden="true" />;
-  return <Glyph image={BRANDS[logo as keyof typeof BRANDS].image} size={size} />;
+  if (!logo || !isBrandKey(logo)) return <Box size={size} className="block shrink-0" aria-hidden="true" />;
+  return <Glyph image={BRANDS[logo].image} size={size} />;
 }
 
 /** `image`'s shape filled with the current colour. */

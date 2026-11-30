@@ -25,7 +25,7 @@ if (!(Symbol.asyncIterator in ReadableStream.prototype)) {
   Object.defineProperty(ReadableStream.prototype, Symbol.asyncIterator, {
     configurable: true,
     writable: true,
-    value: async function* (this: ReadableStream) {
+    value: async function* (this: ReadableStream<unknown>) {
       const reader = this.getReader();
       try {
         for (;;) {

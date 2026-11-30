@@ -139,6 +139,7 @@ import {
 import { BrandMark } from "./Wordmark";
 import { chatStatus, chatStatusWorking, type ChatStatus } from "../chatStatus";
 import {
+  isHarnessId,
   type ChatSessionPatch,
   DEMO_FIGURE_SESSION_ID,
   DEMO_LITERATURE_SESSION_ID,
@@ -166,7 +167,6 @@ import {
   type CitedMessage,
   type ChatSearchHit,
   type Harness,
-  type HarnessId,
   type Project,
   type PromptAnswer,
   type RuntimeInfo,
@@ -1371,7 +1371,7 @@ function ToolRow({
 /** Toggles the row on click, unless a nested link or button without `data-row-toggle` was hit. */
 function toggleUnlessControl(toggle: () => void) {
   return (event: React.MouseEvent<HTMLElement>) => {
-    const control = (event.target as Element).closest("a, button, [role='button']");
+    const control = event.target instanceof Element ? event.target.closest("a, button, [role='button']") : null;
     if (control && !control.hasAttribute("data-row-toggle")) return;
     toggle();
   };
@@ -2050,7 +2050,7 @@ function SwitchNotice({ part }: { part: ChatPart }) {
   const harness = inputString(input, "harness") ?? "";
   const name = inputString(input, "name") ?? harness;
   const model = inputString(input, "model");
-  const label = model && (modelName({ harness: harness as HarnessId, profile: inputString(input, "profile"), model }) ?? modelLabel(model));
+  const label = model && ((isHarnessId(harness) ? modelName({ harness, profile: inputString(input, "profile"), model }) : null) ?? modelLabel(model));
   return (
     <div role="status" data-provider-switch className="flex items-center gap-2 py-2 text-sm text-subtext">
       <ArrowRightLeft size={16} className="shrink-0" aria-hidden="true" />
@@ -5252,7 +5252,13 @@ export function ChatPanel({
   // Another agent picked during a turn waits here for the message that takes the chat over.
   const pendingAgent = openSession && sessionOverride.harness !== undefined
     && (sessionOverride.harness !== openSession.harness || (sessionOverride.profile ?? null) !== (openSession.profile ?? null))
-    ? sessionOverride as ModelSelection
+    ? {
+      ...sessionOverride,
+      harness: sessionOverride.harness,
+      model: sessionOverride.model ?? null,
+      permissionMode: sessionOverride.permissionMode ?? null,
+      reasoningLevel: sessionOverride.reasoningLevel ?? null,
+    }
     : null;
   const rawSelection: ModelSelection | null = pendingAgent ?? (openSession
     ? {

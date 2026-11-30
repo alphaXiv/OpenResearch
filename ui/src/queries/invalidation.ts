@@ -116,11 +116,10 @@ export function createInvalidation(client: WorkspaceClient) {
         if (family === "getRunDiff") return runs.some((run) => run.id === query.queryKey[3]);
         if (family === "getExperimentDiff") return experiments.some((experiment) => experiment.id === query.queryKey[3]);
         if (family === "getSessionWorktree") return sessions.some((session) => session.id === query.queryKey[3]);
-        if (family === "fileVersion")
-          return (
-            typeof query.queryKey[3] === "string" &&
-            query.queryKey[3].startsWith(url(`/api/projects/${projectId}/`))
-          );
+        if (family === "fileVersion") {
+          const target = query.queryKey[3];
+          return typeof target === "string" && target.startsWith(url(`/api/projects/${projectId}/`));
+        }
         return query.queryKey[3] === projectId;
       },
       cancelReads,

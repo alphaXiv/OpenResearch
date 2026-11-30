@@ -7,6 +7,7 @@ import {
   SquareTerminal, Star, Trophy, User, Zap, type LucideIcon,
 } from "lucide-react";
 import type { AgentIcon, AgentIconColor, ProjectIcon } from "../api";
+import { keysOf } from "../typed";
 import { m } from "../paraglide/messages.js";
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import { LOGOS, logoMark } from "./HarnessLogo";
@@ -161,7 +162,7 @@ export function IconPicker({ value, brand, brandLabel, logo, tabs, repo, fileUrl
         >
           {!color && <Check size={13} strokeWidth={3} aria-hidden="true" />}
         </button>
-        {(Object.keys(COLORS) as AgentIconColor[]).map((entry) => (
+        {keysOf(COLORS).map((entry) => (
           <button
             key={entry}
             type="button"

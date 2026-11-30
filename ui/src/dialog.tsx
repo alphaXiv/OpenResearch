@@ -291,8 +291,10 @@ export function createDialogs() {
         id: crypto.randomUUID(),
         onCancel: opts.onCancel === "disable" ? null : opts.onCancel === "close" ? () => {} : opts.onCancel,
         // type-erasure for simplicity -- mixed-generic arrays are basically impossible
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- erased here, paired again by the props and onConfirm pushed with it.
         component: opts.component as FC<DialogContentProps<unknown> & object>,
         props: opts.props,
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only this component's confirm calls it, with its own FormResult.
         onConfirm: opts.onConfirm as (result: unknown) => Awaitable<void>,
         open: true,
         isDisabled: false,

@@ -306,7 +306,7 @@ export function splitResponseParts(messages: ChatMessage[], streaming: boolean, 
       if (part.type !== "tool" || !["question", "askuserquestion", "request_user_input", "request_user_input_async"].includes(part.tool?.toLowerCase() ?? "")) return true;
       const asked = part.state?.input?.questions;
       if (!Array.isArray(asked) || asked.length === 0) return true;
-      const represented = asked.every((item) => {
+      const represented = asked.every((item: unknown) => {
         if (!item || typeof item !== "object") return false;
         const text = "question" in item ? item.question : "title" in item ? item.title : undefined;
         return typeof text === "string" && questions.some((question) => question.prompt?.question?.split(/\n\s*\n/).includes(text));

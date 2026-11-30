@@ -258,6 +258,7 @@ function inChatTurn<T>(id: string, ws: Workspace, sessionId: string, write: () =
 }
 
 type SidebarFilter = "active" | "archived" | "all";
+const isSidebarFilter = (value: unknown): value is SidebarFilter => value === "active" || value === "archived" || value === "all";
 type SidebarList = InfiniteData<SidebarChatPage>;
 type PendingWrite = { fields: Partial<ChatSession>; moving: boolean };
 
@@ -339,10 +340,11 @@ function shiftCounts(data: SidebarList, filter: SidebarFilter, archived: boolean
 /** Edits each loaded sidebar list under `family`, keeping one a resync invalidated due for its read. */
 export function editSidebarLists(client: QueryClient, family: QueryKey, edit: (data: SidebarList, filter: SidebarFilter) => SidebarList) {
   for (const query of client.getQueryCache().findAll({ queryKey: family })) {
-    const data = query.state.data as SidebarList | undefined;
-    if (!data) continue;
+    const data = client.getQueryData<SidebarList>(query.queryKey);
+    const filter = query.queryKey.at(-1);
+    if (!data || !isSidebarFilter(filter)) continue;
     const invalidated = query.state.isInvalidated;
-    client.setQueryData(query.queryKey, edit(data, query.queryKey.at(-1) as SidebarFilter));
+    client.setQueryData(query.queryKey, edit(data, filter));
     if (invalidated) query.invalidate();
   }
 }
@@ -354,7 +356,7 @@ function findSidebarRow(client: QueryClient, family: QueryKey, id: string) {
 }
 
 function withPending(identity: unknown, row: ChatSession) {
-  return Object.assign({ ...row }, ...(pendingIn(identity).get(row.id) ?? []).map((write) => write.fields));
+  return (pendingIn(identity).get(row.id) ?? []).reduce<ChatSession>((merged, write) => ({ ...merged, ...write.fields }), { ...row });
 }
 
 /** A card that shows a write's move means the server's counts include it. */
@@ -377,7 +379,8 @@ export function applySidebarCards(client: QueryClient, scope: QueryKey, { cards,
 /** Puts back on a freshly fetched list the cards and writes in flight it may predate. */
 function replaySidebarCards(client: QueryClient, queryKey: QueryKey, cards: SidebarCard[], cardTotals: SidebarChatTotals | undefined) {
   const identity = queryKey[1];
-  const filter = queryKey.at(-1) as SidebarFilter;
+  const filter = queryKey.at(-1);
+  if (!isSidebarFilter(filter)) return;
   cards.forEach((card) => acknowledge(identity, card));
   client.setQueryData<SidebarList>(queryKey, (data) => {
     if (!data) return data;
