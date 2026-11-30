@@ -26,6 +26,7 @@ use tokio::sync::watch;
 use crate::error::{anyhow, Result};
 use crate::local::chat::ChatHost;
 use crate::store::Store;
+use crate::sync_ext::{LockExt, RwLockExt};
 use crate::{RemoteHostArgs, RemoteHostCommand};
 
 pub(crate) const CONTROL_PROTOCOL: u32 = 2;
@@ -131,15 +132,15 @@ impl RemoteAuth {
     }
 
     pub(crate) fn register(&self, token: &str) {
-        self.attachments.write().unwrap().insert(digest(token));
+        self.attachments.write_or_recover().insert(digest(token));
     }
 
     pub(crate) fn unregister(&self, token: &str) {
-        self.attachments.write().unwrap().remove(&digest(token));
+        self.attachments.write_or_recover().remove(&digest(token));
     }
 
     pub(crate) fn matches_attachment(&self, provided: &[u8]) -> bool {
-        self.attachments.read().unwrap().contains(provided)
+        self.attachments.read_or_recover().contains(provided)
     }
 
     pub(crate) fn matches_callback(&self, provided: &[u8]) -> bool {
@@ -147,7 +148,7 @@ impl RemoteAuth {
     }
 
     pub(crate) fn attachment_count(&self) -> usize {
-        self.attachments.read().unwrap().len()
+        self.attachments.read_or_recover().len()
     }
 }
 
@@ -370,7 +371,7 @@ async fn handle_control(
             let mut descriptor = descriptor;
             descriptor.restarting_until = Some(unix_seconds() + START_TIMEOUT.as_secs());
             write_descriptor(&descriptor_path(&canonical_data_dir()?)?, &descriptor)?;
-            *RESTART_BINARY.lock().unwrap() = Some(binary);
+            *RESTART_BINARY.lock_or_recover() = Some(binary);
             stopping.store(true, Ordering::SeqCst);
             let response =
                 write_response(reader.get_mut(), &ControlResponse::Stopping { descriptor }).await;
@@ -688,8 +689,7 @@ pub(crate) fn instance_id() -> String {
 pub(crate) fn relaunch(instance: &str, port: u16) -> std::io::Error {
     use std::os::unix::process::CommandExt as _;
     let exe = RESTART_BINARY
-        .lock()
-        .unwrap()
+        .lock_or_recover()
         .take()
         .map_or_else(crate::paths::spawnable_exe, Ok);
     let Ok(exe) = exe else {
@@ -870,7 +870,7 @@ pub(crate) fn prepare_readiness_pipe() -> Result<()> {
     };
     #[cfg(windows)]
     let file = OpenOptions::new().write(true).open(pipe)?;
-    *READY_PIPE.lock().unwrap() = Some(file);
+    *READY_PIPE.lock_or_recover() = Some(file);
     Ok(())
 }
 
@@ -1732,7 +1732,7 @@ impl ServerDescriptor {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
             _ => {}
         }
-        if let Some(mut file) = READY_PIPE.lock().unwrap().take() {
+        if let Some(mut file) = READY_PIPE.lock_or_recover().take() {
             std::io::Write::write_all(&mut file, &[1])?;
         }
         Ok(())

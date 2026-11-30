@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 
 use crate::config;
 use crate::error::{anyhow, Result};
+use crate::sync_ext::LockExt;
 
 /// alphaXiv's public OAuth client for OpenResearch on the desktop.
 const CLIENT_ID: &str = "openresearch-desktop";
@@ -741,8 +742,7 @@ pub async fn research_profile() -> Result<crate::telemetry::ResearchProfile> {
     static MEMO: std::sync::Mutex<Memo> = std::sync::Mutex::new(None);
     let id = user_id().await?;
     let cached = MEMO
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .lock_or_recover()
         .as_ref()
         .filter(|(user, at, _)| *user == id && at.elapsed() < PROFILE_TTL)
         .map(|(_, _, profile)| profile.clone());
@@ -812,8 +812,7 @@ pub async fn research_profile() -> Result<crate::telemetry::ResearchProfile> {
     };
     // A partial answer is used once but not remembered, so a blip doesn't stick.
     if complete {
-        *MEMO.lock().unwrap_or_else(|e| e.into_inner()) =
-            Some((id, std::time::Instant::now(), profile.clone()));
+        *MEMO.lock_or_recover() = Some((id, std::time::Instant::now(), profile.clone()));
     }
     Ok(profile)
 }

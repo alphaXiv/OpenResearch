@@ -12,6 +12,7 @@ use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 
 use super::Definition;
 use crate::error::{anyhow, bail, Result};
+use crate::sync_ext::LockExt;
 
 pub(super) const MAX_OUTPUT_TAIL_BYTES: usize = 8192;
 
@@ -40,19 +41,18 @@ pub(super) struct SessionIo {
 impl SessionIo {
     fn owns(&self, params: &Value) -> bool {
         self.native_id
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .as_deref()
             .is_some_and(|id| params["sessionId"].as_str() == Some(id))
     }
 
     pub(super) fn emit(&self, event: Event) -> bool {
-        let events = self.events.lock().unwrap();
+        let events = self.events.lock_or_recover();
         if let Some(sender) = events.as_ref() {
             return sender.send(event).is_ok();
         }
         if matches!(event, Event::Update(_) | Event::TerminalOutput { .. }) {
-            if let Some(replay) = self.replay.lock().unwrap().as_mut() {
+            if let Some(replay) = self.replay.lock_or_recover().as_mut() {
                 replay.push(event);
             }
         }
@@ -60,7 +60,7 @@ impl SessionIo {
     }
 
     fn cancel_permissions(&self) {
-        for (_, pending) in self.permissions.lock().unwrap().drain() {
+        for (_, pending) in self.permissions.lock_or_recover().drain() {
             let _ = pending
                 .responder
                 .respond(json!({"outcome": {"outcome": "cancelled"}}));
@@ -101,16 +101,16 @@ struct ConfigurationActivity<'a> {
 
 impl Drop for ConfigurationActivity<'_> {
     fn drop(&mut self) {
-        let events = self.client.io.events.lock().unwrap();
+        let events = self.client.io.events.lock_or_recover();
         if self.was_idle && events.is_none() {
-            *self.client.idle_since.lock().unwrap() = Some(Instant::now());
+            *self.client.idle_since.lock_or_recover() = Some(Instant::now());
         }
     }
 }
 
 impl Client {
     pub fn approve_pending(&self) -> Result<Vec<(String, String)>> {
-        let mut permissions = self.io.permissions.lock().unwrap();
+        let mut permissions = self.io.permissions.lock_or_recover();
         let approved: Vec<_> = permissions
             .iter()
             .filter_map(|(id, pending)| {
@@ -135,7 +135,7 @@ impl Client {
         let _lock = self.configuration_lock.lock().await;
         let _activity = ConfigurationActivity {
             client: self,
-            was_idle: self.idle_since.lock().unwrap().take().is_some(),
+            was_idle: self.idle_since.lock_or_recover().take().is_some(),
         };
         let state = crate::store::Store::open()?
             .acp_session_state(session_id)?
@@ -339,7 +339,7 @@ impl Client {
     }
 
     pub fn awaiting_permission(&self) -> bool {
-        !self.io.permissions.lock().unwrap().is_empty()
+        !self.io.permissions.lock_or_recover().is_empty()
     }
 
     /// A tool call the agent reports running proves nothing once its turn ends
@@ -350,13 +350,13 @@ impl Client {
     }
 
     pub fn native_id(&self) -> Option<String> {
-        self.io.native_id.lock().unwrap().clone()
+        self.io.native_id.lock_or_recover().clone()
     }
 
     pub fn set_native_id(&self, id: &str) -> Result<()> {
-        self.wire.owner.lock().unwrap()["state"]["native_id"] = json!(id);
+        self.wire.owner.lock_or_recover()["state"]["native_id"] = json!(id);
         self.wire.persist()?;
-        *self.io.native_id.lock().unwrap() = Some(id.to_owned());
+        *self.io.native_id.lock_or_recover() = Some(id.to_owned());
         Ok(())
     }
 
@@ -373,8 +373,8 @@ impl Client {
 
     pub fn begin_turn(&self) -> mpsc::UnboundedReceiver<Event> {
         let (sender, receiver) = mpsc::unbounded_channel();
-        let mut events = self.io.events.lock().unwrap();
-        if let Some(replay) = self.io.replay.lock().unwrap().take() {
+        let mut events = self.io.events.lock_or_recover();
+        if let Some(replay) = self.io.replay.lock_or_recover().take() {
             for event in replay {
                 if sender.send(event).is_err() {
                     break;
@@ -382,7 +382,7 @@ impl Client {
             }
         }
         *events = Some(sender);
-        *self.idle_since.lock().unwrap() = None;
+        *self.idle_since.lock_or_recover() = None;
         receiver
     }
 
@@ -395,8 +395,8 @@ impl Client {
             .store(false, std::sync::atomic::Ordering::SeqCst);
         self.wire.advance();
         self.io.cancel_permissions();
-        self.io.events.lock().unwrap().take();
-        *self.idle_since.lock().unwrap() = Some(Instant::now());
+        self.io.events.lock_or_recover().take();
+        *self.idle_since.lock_or_recover() = Some(Instant::now());
     }
 
     pub async fn request(
@@ -419,10 +419,10 @@ impl Client {
             return Err(anyhow!(exited(method)).context(message));
         }
         if matches!(method, "session/new" | "session/load" | "session/resume") {
-            self.io.replay.lock().unwrap().take();
+            self.io.replay.lock_or_recover().take();
         }
         if method == "session/prompt" {
-            self.wire.state.lock().unwrap().prompt_result = None;
+            self.wire.state.lock_or_recover().prompt_result = None;
         }
         let request = self
             .connection
@@ -433,13 +433,13 @@ impl Client {
             tokio::select! {
                 biased;
                 result = request => {
-                    if method == "session/prompt" && result.is_err() && self.wire.state.lock().unwrap().prompt_result.is_none() {
+                    if method == "session/prompt" && result.is_err() && self.wire.state.lock_or_recover().prompt_result.is_none() {
                         return Err(exited(method).into());
                     }
                     Ok(result?)
                 }
                 _ = async { closed.wait_for(Option::is_some).await.map(|_| ()) } => {
-                    let completed = method == "session/prompt" && self.wire.state.lock().unwrap().prompt_result.is_some();
+                    let completed = method == "session/prompt" && self.wire.state.lock_or_recover().prompt_result.is_some();
                     if completed { return self.wire.resumed_response().await; }
                     Err(exited(method).into())
                 }
@@ -464,7 +464,7 @@ impl Client {
         match result {
             Err(error) => {
                 let stopping =
-                    self.closed.borrow().is_some() || self.stop.lock().unwrap().is_none();
+                    self.closed.borrow().is_some() || self.stop.lock_or_recover().is_none();
                 let transport_closed = error
                     .downcast_ref::<agent_client_protocol::Error>()
                     .is_some_and(agent_client_protocol::is_incoming_transport_closed);
@@ -493,7 +493,7 @@ impl Client {
     }
 
     pub fn answer(&self, id: &str, selected: &str) -> Result<()> {
-        let mut permissions = self.io.permissions.lock().unwrap();
+        let mut permissions = self.io.permissions.lock_or_recover();
         let pending = permissions
             .get(id)
             .ok_or_else(|| anyhow!("This permission request is no longer pending"))?;
@@ -532,7 +532,7 @@ impl Client {
             return format!("orx restarted while {} was working.", self.launch.name);
         }
         self.cancel();
-        if let Some(sender) = self.stop.lock().unwrap().take() {
+        if let Some(sender) = self.stop.lock_or_recover().take() {
             let _ = sender.send(stop);
         }
         self.connection_error().await.to_string()
@@ -565,7 +565,7 @@ impl Drop for Client {
         if !crate::keep::handing_off() {
             self.io.cancel_permissions();
         }
-        self.stop.lock().unwrap().take();
+        self.stop.lock_or_recover().take();
     }
 }
 
@@ -616,8 +616,7 @@ impl Host {
         self.start_reaper();
         let slot = self
             .clients
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .entry(session_id.to_owned())
             .or_default()
             .clone();
@@ -627,7 +626,7 @@ impl Host {
                 && client.alphaxiv_signed_in == crate::alphaxiv::signed_in()
                 && client.launch == *definition
         }) {
-            *client.idle_since.lock().unwrap() = None;
+            *client.idle_since.lock_or_recover() = None;
             return Ok(client.clone());
         }
         if let Some(client) = saved.take() {
@@ -641,7 +640,7 @@ impl Host {
             self.up_port.get().copied(),
         )
         .await?;
-        *client.idle_since.lock().unwrap() = None;
+        *client.idle_since.lock_or_recover() = None;
         *saved = Some(client.clone());
         Ok(client)
     }
@@ -678,7 +677,7 @@ impl Host {
         for (keep_id, command_id, state) in adoption.commands {
             client.delegated.adopt(&keep_id, command_id, state).await?;
         }
-        self.clients.lock().unwrap().insert(
+        self.clients.lock_or_recover().insert(
             adoption.session_id,
             Arc::new(tokio::sync::Mutex::new(Some(client.clone()))),
         );
@@ -692,8 +691,7 @@ impl Host {
     pub async fn connected(&self, session_id: &str) -> Result<Arc<Client>> {
         let slot = self
             .clients
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .get(session_id)
             .cloned()
             .ok_or_else(|| anyhow!("The ACP connection has ended"))?;
@@ -712,7 +710,7 @@ impl Host {
     }
 
     pub async fn stop(&self, session_id: &str) {
-        let slot = self.clients.lock().unwrap().get(session_id).cloned();
+        let slot = self.clients.lock_or_recover().get(session_id).cloned();
         if let Some(slot) = slot {
             let mut saved = slot.lock().await;
             if let Some(client) = saved.take() {
@@ -723,7 +721,7 @@ impl Host {
     }
 
     fn prune_slots(&self) {
-        self.clients.lock().unwrap().retain(|_, slot| {
+        self.clients.lock_or_recover().retain(|_, slot| {
             Arc::strong_count(slot) > 1
                 || slot.try_lock().map_or(true, |saved| {
                     // Kept until cleanup ends, so the chat cannot relaunch beside a stopping agent.
@@ -735,7 +733,7 @@ impl Host {
     }
 
     pub async fn shutdown(&self) {
-        let slots = std::mem::take(&mut *self.clients.lock().unwrap());
+        let slots = std::mem::take(&mut *self.clients.lock_or_recover());
         for slot in slots.into_values() {
             if let Some(client) = slot.lock().await.take() {
                 client.shutdown().await;
@@ -769,12 +767,12 @@ impl Host {
 
     async fn reap_idle_at(&self, now: Instant, policy: crate::local::agent_lifecycle::IdlePolicy) {
         self.prune_slots();
-        let slots: Vec<_> = self.clients.lock().unwrap().values().cloned().collect();
+        let slots: Vec<_> = self.clients.lock_or_recover().values().cloned().collect();
         let mut idle = Vec::new();
         for slot in slots {
             if let Ok(saved) = slot.try_lock() {
                 if let Some(client) = saved.as_ref() {
-                    let since = *client.idle_since.lock().unwrap();
+                    let since = *client.idle_since.lock_or_recover();
                     if let Some(since) = since.filter(|_| !client.running_a_command()) {
                         idle.push((slot.clone(), now.saturating_duration_since(since)));
                     }
@@ -788,7 +786,7 @@ impl Host {
             }
             if let Ok(mut saved) = slot.try_lock() {
                 let idle = saved.as_ref().is_some_and(|client| {
-                    client.idle_since.lock().unwrap().is_some()
+                    client.idle_since.lock_or_recover().is_some()
                         && !client.awaiting_permission()
                         && !client.running_a_command()
                 });
@@ -995,9 +993,9 @@ async fn connect(
     let saved_native_id = owner["state"]["native_id"].as_str().map(str::to_owned);
     let io = Arc::new(SessionIo::default());
     if resume_at.is_some() {
-        *io.replay.lock().unwrap() = Some(Vec::new());
+        *io.replay.lock_or_recover() = Some(Vec::new());
     }
-    *io.native_id.lock().unwrap() = saved_native_id;
+    *io.native_id.lock_or_recover() = saved_native_id;
     let (wire, transport) = super::wire::connect(kept, owner, io.clone(), resume_at)?;
     let (reader, writer) = tokio::io::split(transport);
     let transport = ByteStreams::new(writer.compat_write(), reader.compat());
@@ -1047,7 +1045,7 @@ async fn connect(
                                 let store = crate::store::Store::open().map_err(|error| agent_client_protocol::Error::internal_error().data(error.to_string()))?;
                                 store.apply_acp_configuration_update(&chat_id, update).map_err(|error| agent_client_protocol::Error::internal_error().data(error.to_string()))?;
                                 if let (Some(events), Ok(Some(session))) = (&events, store.get_chat_session(&chat_id)) {
-                                    let busy = notifications.events.lock().unwrap().is_some();
+                                    let busy = notifications.events.lock_or_recover().is_some();
                                     let _ = events.send(("chat.session", json!({"session": crate::local::chat::session_json(&session, busy)})));
                                 }
                             }
@@ -1134,20 +1132,19 @@ async fn connect(
                             .find(|option| option["kind"] == "allow_once")?["optionId"].as_str().map(str::to_owned))
                         .flatten();
                     let options = permission.options.iter().map(|option| option.option_id.to_string()).collect();
-                    let id = request_wire.state.lock().unwrap().inbound.iter()
+                    let id = request_wire.state.lock_or_recover().inbound.iter()
                         .find(|(_, value)| value["method"] == request.method && value["params"] == request.params)
                         .map(|(_, request)| format!("{}:{}", request_wire.keeper.id(), request["_orxOffset"])).expect("keeper recorded the permission request");
                     requests
                         .permissions
-                        .lock()
-                        .unwrap()
+                        .lock_or_recover()
                         .insert(id.clone(), Permission { responder, options, auto_option });
                     // A hand-off leaves it pending: the successor replays it from the keeper.
                     if !requests.emit(Event::Permission {
                         id: id.clone(),
                         request: request.params,
                     }) && !crate::keep::handing_off() {
-                        if let Some(pending) = requests.permissions.lock().unwrap().remove(&id) {
+                        if let Some(pending) = requests.permissions.lock_or_recover().remove(&id) {
                             let _ = pending
                                 .responder
                                 .respond(json!({"outcome": {"outcome": "cancelled"}}));
@@ -1171,7 +1168,7 @@ async fn connect(
                 if let Some(agent) = initialized["agentInfo"]["name"].as_str() {
                     initialized_tools.set_agent(agent);
                 }
-                if let Some(sender) = initialized_sender.lock().unwrap().take() {
+                if let Some(sender) = initialized_sender.lock_or_recover().take() {
                     let _ = sender.send(Ok((connection.clone(), initialized)));
                 }
                 connection.incoming_closed().await;
@@ -1231,11 +1228,11 @@ async fn connect(
         if crate::keep::handing_off() {
             task_wire.keeper.detach();
             task_wire.gate.close();
-            task_io.events.lock().unwrap().take();
+            task_io.events.lock_or_recover().take();
             return;
         }
         task_io.cancel_permissions();
-        task_io.events.lock().unwrap().take();
+        task_io.events.lock_or_recover().take();
         // Only its own process group: Windows has no sessions to tell detached commands apart,
         // so there the whole tree goes.
         if spare_detached && cfg!(unix) {
@@ -1293,7 +1290,7 @@ async fn connect(
                 "exit": exit,
                 "stderr": stderr,
                 "stderrReadError": stderr_read,
-                "discardedStdout": task_wire.discarded.lock().unwrap().trim_end(),
+                "discardedStdout": task_wire.discarded.lock_or_recover().trim_end(),
             });
             match crate::local::chat::harness_log("acp").and_then(|mut file| {
                 file.write_all(format!("{record}\n").as_bytes())
@@ -1317,7 +1314,7 @@ async fn connect(
         };
         drop(stderr);
         let _ = closed_sender.send(Some(message.clone()));
-        if let Some(sender) = ready_sender.lock().unwrap().take() {
+        if let Some(sender) = ready_sender.lock_or_recover().take() {
             let _ = sender.send(Err(message));
         }
     });
@@ -1325,7 +1322,7 @@ async fn connect(
         tokio::time::timeout(crate::config::paced(INITIALIZATION_BOUND), ready_receiver).await;
     match initialized {
         Ok(Ok(Ok((connection, initialized)))) => {
-            wire.owner.lock().unwrap()["state"]["initialized"] = initialized.clone();
+            wire.owner.lock_or_recover()["state"]["initialized"] = initialized.clone();
             wire.persist()?;
             return Ok(Arc::new(Client {
                 alphaxiv_signed_in,

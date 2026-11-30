@@ -35,6 +35,7 @@ use crate::error::{anyhow, Result};
 use crate::local::overleaf::{
     confined_path, hash, text_doc, to_checkout, write_pulled, Baseline, Project, CLOUD_HOST,
 };
+use crate::sync_ext::LockExt;
 
 /// The cookie www.overleaf.com sets; a Server Pro site may use another name,
 /// which is why a pasted `name=value` is kept as written.
@@ -1734,7 +1735,7 @@ struct Shared {
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|e| e.into_inner())
+    mutex.lock_or_recover()
 }
 
 /// Path to agreed text; `None` is a file both sides know to be gone from here.

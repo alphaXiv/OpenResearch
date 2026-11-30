@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 
 use crate::local::chat::ChatHost;
 use crate::local::codex::CodexHost;
+use crate::sync_ext::LockExt;
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -373,7 +374,7 @@ impl Plans {
     /// ends, and while any account hasn't been read since it appeared: an
     /// account orx hasn't asked yet is unknown, not one without a plan.
     pub fn report(&self) -> Option<Vec<PlanUsage>> {
-        let state = self.0.lock().unwrap();
+        let state = self.0.lock_or_recover();
         let unread = state
             .slots
             .iter()
@@ -398,7 +399,7 @@ impl Plans {
     /// Claims the next sweep: one at a time, and only once the last is stale.
     /// The sweep ends when the returned guard drops, a panic included.
     pub fn begin_sweep(&self, now: Instant, force: bool) -> Option<Sweep<'_>> {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.0.lock_or_recover();
         let due = force
             || state
                 .swept_at
@@ -415,7 +416,7 @@ impl Plans {
     /// gone, signed out or removed, or now signed in as someone else drops its
     /// snapshot.
     pub fn sync(&self, readers: Vec<Reader>) {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.0.lock_or_recover();
         let mut slots = std::mem::take(&mut state.slots);
         state.slots = readers
             .into_iter()
@@ -453,7 +454,7 @@ impl Plans {
         now: Instant,
         force: bool,
     ) -> Vec<Reader> {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.0.lock_or_recover();
         state
             .slots
             .iter_mut()
@@ -472,7 +473,7 @@ impl Plans {
     /// Defers one re-read of the account to when its snapshot turns stale and
     /// returns how long that is; None when one is already deferred.
     pub fn defer(&self, harness: &str, profile: Option<&str>, now: Instant) -> Option<Duration> {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.0.lock_or_recover();
         let slot = state
             .slots
             .iter_mut()
@@ -492,7 +493,7 @@ impl Plans {
         profile: Option<&str>,
         now: Instant,
     ) -> Option<Duration> {
-        let state = self.0.lock().unwrap();
+        let state = self.0.lock_or_recover();
         let slot = state
             .slots
             .iter()
@@ -502,7 +503,7 @@ impl Plans {
 
     /// The account's reader, whether or not a read of it is due.
     pub fn reader(&self, harness: &str, profile: Option<&str>) -> Option<Reader> {
-        let state = self.0.lock().unwrap();
+        let state = self.0.lock_or_recover();
         let slot = state
             .slots
             .iter()
@@ -515,10 +516,7 @@ impl Plans {
     /// dropped, and the slot read again.
     pub fn finish(&self, reader: &Reader, read: Read, now: Instant, read_at: String) {
         // Also called while a panicking read unwinds, when the lock may be poisoned.
-        let mut state = self
-            .0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = self.0.lock_or_recover();
         let Some(slot) = state
             .slots
             .iter_mut()
@@ -597,11 +595,7 @@ pub struct Sweep<'a>(&'a Plans);
 
 impl Drop for Sweep<'_> {
     fn drop(&mut self) {
-        let mut state = self
-            .0
-             .0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = self.0 .0.lock_or_recover();
         state.sweeping = false;
         state.settled = true;
     }

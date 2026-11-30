@@ -5,6 +5,7 @@
 //! another model call. A blank project is briefed from the researcher's
 //! onboarding profile instead, and falls back to the UI's pre-written prompts.
 
+use crate::sync_ext::LockExt;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -384,7 +385,7 @@ fn cache() -> &'static Cache {
 
 /// These maps hold plain data with no invariant a panic could break.
 fn lock_map<T>(map: &Mutex<T>) -> MutexGuard<'_, T> {
-    map.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    map.lock_or_recover()
 }
 
 fn brief_lock(key: &str) -> Arc<tokio::sync::Mutex<()>> {

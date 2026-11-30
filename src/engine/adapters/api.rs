@@ -2,6 +2,7 @@ use crate::engine::clock::Clock;
 use crate::engine::handle::ApiAccount;
 use crate::engine::*;
 use crate::error::{anyhow, Result};
+use crate::sync_ext::LockExt;
 use async_trait::async_trait;
 use futures::{stream, StreamExt};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -222,9 +223,7 @@ impl<C> Drop for Log<C> {
 }
 
 fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    mutex.lock_or_recover()
 }
 
 pub struct Adapter<A: Api> {

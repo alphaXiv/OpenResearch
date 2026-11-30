@@ -13,6 +13,7 @@ use super::{
 };
 use crate::error::{anyhow, bail, Context, Result};
 use crate::store::{Store, StoredChatSession};
+use crate::sync_ext::LockExt;
 
 /// Where a variable is saved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,7 +128,7 @@ impl ChatHost {
 
         let host = self.clone();
         tokio::task::spawn_blocking(move || {
-            let tx = host.pending_permissions.lock().unwrap()
+            let tx = host.pending_permissions.lock_or_recover()
                 .get_mut(&req.prompt_id)
                 .and_then(|pending| pending.tx.take())
                 .ok_or_else(|| anyhow!("This request has ended. The agent can ask again."))?;

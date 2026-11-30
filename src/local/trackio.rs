@@ -11,6 +11,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::config::synced_env_var;
+use crate::sync_ext::LockExt;
 
 pub const SERVER_URL: &str = "TRACKIO_SERVER_URL";
 pub const SPACE_ID: &str = "TRACKIO_SPACE_ID";
@@ -391,7 +392,7 @@ async fn cached_space(id: &str, token: Option<&str>) -> Result<Option<Space>, St
     static SPACES: OnceLock<Spaces> = OnceLock::new();
     let key = (id.to_string(), token_key(token));
     let spaces = SPACES.get_or_init(Mutex::default);
-    if let Some((space, at)) = spaces.lock().unwrap().get(&key) {
+    if let Some((space, at)) = spaces.lock_or_recover().get(&key) {
         let reuse = if matches!(space, Ok(None)) {
             MISSING_SPACE_REUSE
         } else {
@@ -403,8 +404,7 @@ async fn cached_space(id: &str, token: Option<&str>) -> Result<Option<Space>, St
     }
     let space = space(id, token).await;
     spaces
-        .lock()
-        .unwrap()
+        .lock_or_recover()
         .insert(key, (space.clone(), Instant::now()));
     space
 }
@@ -419,7 +419,7 @@ async fn space_sign(repo: &str, token: &str) -> Result<String, String> {
     static SIGNS: OnceLock<Signs> = OnceLock::new();
     let key = (repo.to_string(), token_key(Some(token)));
     let signs = SIGNS.get_or_init(Mutex::default);
-    if let Some((sign, at)) = signs.lock().unwrap().get(&key) {
+    if let Some((sign, at)) = signs.lock_or_recover().get(&key) {
         if at.elapsed() < SPACE_SIGN_REUSE {
             return Ok(sign.clone());
         }
@@ -446,8 +446,7 @@ async fn space_sign(repo: &str, token: &str) -> Result<String, String> {
         .ok_or_else(|| format!("Hugging Face did not sign Space {repo}'s dashboard link"))?
         .to_string();
     signs
-        .lock()
-        .unwrap()
+        .lock_or_recover()
         .insert(key, (sign.clone(), Instant::now()));
     Ok(sign)
 }
@@ -846,7 +845,7 @@ impl LocalServer {
     /// Starting runs in its own task, so a caller that gives up neither kills it nor blocks the others.
     pub async fn url(self: &Arc<Self>) -> Result<String, String> {
         let mut started = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock_or_recover();
             if let LocalState::Running { child, url } = &mut *state {
                 if matches!(child.0.try_wait(), Ok(None)) {
                     return Ok(url.clone());
@@ -867,7 +866,7 @@ impl LocalServer {
                             .as_ref()
                             .map(|(_, url)| url.clone())
                             .map_err(String::clone);
-                        *server.state.lock().unwrap() = match result {
+                        *server.state.lock_or_recover() = match result {
                             Ok((child, url)) => LocalState::Running {
                                 child: Box::new(child),
                                 url,

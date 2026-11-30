@@ -1,4 +1,5 @@
 use super::api::{self, Api};
+use crate::sync_ext::LockExt;
 use crate::engine::*;
 use crate::error::{anyhow, Result};
 use crate::jobs::kubernetes as k8s;
@@ -356,8 +357,7 @@ fn launch_spec(run: &str) -> Result<k8s::ManifestSpec> {
 
 fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .lock_or_recover()
 }
 
 #[cfg(test)]

@@ -20,6 +20,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::keep::{self, KeptHandle, KeptStdin, KeptStdout};
+use crate::sync_ext::LockExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt;
@@ -283,7 +284,7 @@ impl CodexClient {
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
             .map_err(|_| anyhow!("Codex request id space is exhausted"))?;
         {
-            let mut state = self.durable.lock().unwrap();
+            let mut state = self.durable.lock_or_recover();
             state.next_id = state.next_id.max(id + 1);
             state.outbound.insert(
                 id,
@@ -294,12 +295,12 @@ impl CodexClient {
             );
             if method == "turn/start" {
                 state.active_turn = None;
-                *self.active_turn.lock().unwrap() = None;
+                *self.active_turn.lock_or_recover() = None;
             }
             self.save_owner(&state)?;
         }
         let (tx, rx) = oneshot::channel();
-        self.pending.lock().unwrap().insert(id, tx);
+        self.pending.lock_or_recover().insert(id, tx);
         let _pending = PendingRequest { client: self, id };
         self.write_line(&json!({ "id": id, "method": method, "params": params }))
             .await?;
@@ -326,8 +327,7 @@ impl CodexClient {
     pub async fn respond(&self, id: &Value, result: Value) -> Result<()> {
         if self
             .unanswered
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .remove(&id.to_string())
             .is_none()
         {
@@ -338,7 +338,8 @@ impl CodexClient {
     }
 
     pub fn approval_reply(&self, id: &Value, approve: bool) -> Value {
-        if self.unanswered.lock().unwrap().get(&id.to_string()) == Some(&ServerReqKind::McpApproval)
+        if self.unanswered.lock_or_recover().get(&id.to_string())
+            == Some(&ServerReqKind::McpApproval)
         {
             json!({"action":if approve {"accept"} else {"decline"}, "content":if approve {json!({})} else {Value::Null}, "_meta":null})
         } else {
@@ -356,8 +357,7 @@ impl CodexClient {
     pub async fn respond_method_unsupported(&self, id: &Value) -> Result<()> {
         if self
             .unanswered
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .remove(&id.to_string())
             .is_none()
         {
@@ -378,7 +378,7 @@ impl CodexClient {
     /// blanket `{decision:cancel}` was a latent bug: fired at a userInput id it
     /// left the request hanging.)
     pub async fn settle_pending_requests(&self) {
-        let ids: Vec<(String, ServerReqKind)> = self.unanswered.lock().unwrap().drain().collect();
+        let ids: Vec<(String, ServerReqKind)> = self.unanswered.lock_or_recover().drain().collect();
         for (id, kind) in ids {
             let Ok(id) = serde_json::from_str::<Value>(&id) else {
                 continue;
@@ -435,7 +435,7 @@ impl CodexClient {
     async fn write_line(&self, msg: &Value) -> Result<()> {
         if msg.get("method").is_none() {
             if let Some(id) = msg.get("id") {
-                let mut state = self.durable.lock().unwrap();
+                let mut state = self.durable.lock_or_recover();
                 state.outbox.insert(id.to_string(), msg.clone());
                 self.save_owner(&state)?;
             }
@@ -459,8 +459,7 @@ impl CodexClient {
         let mut state = state.clone();
         state.models = self
             .turn_models
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .iter()
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
@@ -475,11 +474,11 @@ impl CodexClient {
     }
 
     pub fn checkpoint_offset(&self) -> u64 {
-        self.durable.lock().unwrap().offset
+        self.durable.lock_or_recover().offset
     }
 
     pub fn saved_through(&self, offset: u64) -> Result<()> {
-        let mut state = self.durable.lock().unwrap();
+        let mut state = self.durable.lock_or_recover();
         state.offset = state.offset.max(offset);
         state
             .outbound
@@ -488,23 +487,22 @@ impl CodexClient {
     }
 
     pub fn preparing_turn(&self) -> Result<()> {
-        *self.active_turn.lock().unwrap() = None;
-        let mut state = self.durable.lock().unwrap();
+        *self.active_turn.lock_or_recover() = None;
+        let mut state = self.durable.lock_or_recover();
         state.active_turn = None;
         self.save_owner(&state)
     }
 
     pub fn awaiting_turn_start(&self) -> bool {
         self.durable
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .outbound
             .values()
             .any(|request| request.method == "turn/start")
     }
 
     pub fn active_turn(&self) -> Option<String> {
-        self.active_turn.lock().unwrap().clone()
+        self.active_turn.lock_or_recover().clone()
     }
 
     pub fn keeper(&self) -> &KeptHandle {
@@ -514,8 +512,8 @@ impl CodexClient {
     /// Register the session's turn event sink. The returned guard deregisters
     /// on drop (including task abort mid-turn).
     pub fn register_turn(self: &Arc<Self>, tx: mpsc::UnboundedSender<TurnEvent>) -> TurnRoute {
-        *self.turn.lock().unwrap() = Some(tx.clone());
-        let state = self.durable.lock().unwrap();
+        *self.turn.lock_or_recover() = Some(tx.clone());
+        let state = self.durable.lock_or_recover();
         for (id, (method, params)) in &state.inbound {
             if state.outbox.contains_key(id) {
                 continue;
@@ -536,28 +534,28 @@ impl CodexClient {
     }
 
     fn touch(&self) {
-        *self.last_active.lock().unwrap() = Instant::now();
+        *self.last_active.lock_or_recover() = Instant::now();
     }
 
     /// When this child was last used, or `None` while a turn or request is in flight.
     fn idle_since(&self) -> Option<Instant> {
         if self.terminated.load(Ordering::Acquire)
-            || self.turn.lock().unwrap().is_some()
-            || !self.pending.lock().unwrap().is_empty()
+            || self.turn.lock_or_recover().is_some()
+            || !self.pending.lock_or_recover().is_empty()
         {
             return None;
         }
-        Some(*self.last_active.lock().unwrap())
+        Some(*self.last_active.lock_or_recover())
     }
 
     /// The thread this child has already started/resumed, if any.
     pub fn resumed_thread(&self) -> Option<String> {
-        self.resumed_thread.lock().unwrap().clone()
+        self.resumed_thread.lock_or_recover().clone()
     }
 
     pub fn set_resumed_thread(&self, thread_id: &str) {
-        *self.resumed_thread.lock().unwrap() = Some(thread_id.to_string());
-        let mut state = self.durable.lock().unwrap();
+        *self.resumed_thread.lock_or_recover() = Some(thread_id.to_string());
+        let mut state = self.durable.lock_or_recover();
         state.thread = Some(thread_id.to_string());
         if let Err(error) = self.save_owner(&state) {
             eprintln!("codex owner state: {error:#}");
@@ -566,7 +564,7 @@ impl CodexClient {
 
     /// The effective model codex reported for this child's thread, if known.
     pub fn thread_model(&self) -> Option<String> {
-        self.thread_model.lock().unwrap().clone()
+        self.thread_model.lock_or_recover().clone()
     }
 
     /// Record the effective model from a `thread/start` / `thread/resume`
@@ -574,8 +572,8 @@ impl CodexClient {
     /// response without one never clobbers a known model.
     pub fn set_thread_model(&self, model: Option<&str>) {
         if let Some(model) = model.filter(|m| !m.is_empty()) {
-            *self.thread_model.lock().unwrap() = Some(model.to_string());
-            let mut state = self.durable.lock().unwrap();
+            *self.thread_model.lock_or_recover() = Some(model.to_string());
+            let mut state = self.durable.lock_or_recover();
             state.model = Some(model.to_string());
             if let Err(error) = self.save_owner(&state) {
                 eprintln!("codex owner state: {error:#}");
@@ -586,12 +584,12 @@ impl CodexClient {
     /// The collaboration-mode mask this child last sent (`"plan"` / `"default"`),
     /// if any — the in-memory belt-and-braces un-stick signal.
     pub fn last_collab_mode(&self) -> Option<&'static str> {
-        *self.last_collab_mode.lock().unwrap()
+        *self.last_collab_mode.lock_or_recover()
     }
 
     pub fn set_last_collab_mode(&self, mode: &'static str) {
-        *self.last_collab_mode.lock().unwrap() = Some(mode);
-        let mut state = self.durable.lock().unwrap();
+        *self.last_collab_mode.lock_or_recover() = Some(mode);
+        let mut state = self.durable.lock_or_recover();
         state.collab_mode = Some(mode.into());
         if let Err(error) = self.save_owner(&state) {
             eprintln!("codex collaboration mode: {error:#}");
@@ -611,8 +609,8 @@ impl CodexClient {
     }
 
     pub fn set_active_turn(&self, turn_id: &str) {
-        *self.active_turn.lock().unwrap() = Some(turn_id.to_string());
-        let mut state = self.durable.lock().unwrap();
+        *self.active_turn.lock_or_recover() = Some(turn_id.to_string());
+        let mut state = self.durable.lock_or_recover();
         state.active_turn = Some(turn_id.to_string());
         if let Err(error) = self.save_owner(&state) {
             eprintln!("codex owner state: {error:#}");
@@ -650,7 +648,7 @@ impl CodexClient {
         // request whose turn orx is abandoning.
         self.settle_pending_requests().await;
         let thread_id = self.resumed_thread();
-        let turn_id = self.active_turn.lock().unwrap().clone();
+        let turn_id = self.active_turn.lock_or_recover().clone();
         if let (Some(thread_id), Some(turn_id)) = (thread_id, turn_id) {
             let _ = tokio::time::timeout(
                 INTERRUPT_TIMEOUT,
@@ -673,7 +671,7 @@ struct PendingRequest<'a> {
 
 impl Drop for PendingRequest<'_> {
     fn drop(&mut self) {
-        self.client.pending.lock().unwrap().remove(&self.id);
+        self.client.pending.lock_or_recover().remove(&self.id);
     }
 }
 
@@ -689,11 +687,11 @@ pub struct TurnRoute {
 
 impl Drop for TurnRoute {
     fn drop(&mut self) {
-        let mut turn = self.client.turn.lock().unwrap();
+        let mut turn = self.client.turn.lock_or_recover();
         if turn.as_ref().is_some_and(|t| t.same_channel(&self.tx)) {
             *turn = None;
             drop(turn);
-            *self.client.active_turn.lock().unwrap() = None;
+            *self.client.active_turn.lock_or_recover() = None;
             self.client.touch();
         }
     }
@@ -734,7 +732,7 @@ async fn read_loop_at(client: Arc<CodexClient>, stdout: KeptStdout, resume_at: O
                 client.touch();
                 let starting;
                 {
-                    let mut state = client.durable.lock().unwrap();
+                    let mut state = client.durable.lock_or_recover();
                     starting = state.outbound.get_mut(&id).is_some_and(|request| {
                         request.response_at = Some(offset);
                         request.method == "turn/start"
@@ -745,7 +743,7 @@ async fn read_loop_at(client: Arc<CodexClient>, stdout: KeptStdout, resume_at: O
                                 .pointer("/turn/id")
                                 .and_then(Value::as_str)
                                 .map(str::to_string);
-                            *client.active_turn.lock().unwrap() = state.active_turn.clone();
+                            *client.active_turn.lock_or_recover() = state.active_turn.clone();
                         }
                     }
                     if let Err(error) = client.save_owner(&state) {
@@ -753,10 +751,10 @@ async fn read_loop_at(client: Arc<CodexClient>, stdout: KeptStdout, resume_at: O
                         break;
                     }
                 }
-                if let Some(tx) = client.pending.lock().unwrap().remove(&id) {
+                if let Some(tx) = client.pending.lock_or_recover().remove(&id) {
                     let _ = tx.send(result);
                 } else if starting {
-                    if let Some(tx) = client.turn.lock().unwrap().as_ref() {
+                    if let Some(tx) = client.turn.lock_or_recover().as_ref() {
                         let _ = tx.send(TurnEvent::At {
                             offset,
                             event: Box::new(TurnEvent::StartResult(result)),
@@ -769,15 +767,14 @@ async fn read_loop_at(client: Arc<CodexClient>, stdout: KeptStdout, resume_at: O
                 let kind = server_req_kind(&method);
                 if client
                     .durable
-                    .lock()
-                    .unwrap()
+                    .lock_or_recover()
                     .outbox
                     .contains_key(&id.to_string())
                 {
                     continue;
                 }
                 {
-                    let mut state = client.durable.lock().unwrap();
+                    let mut state = client.durable.lock_or_recover();
                     if state.answered.contains(&id.to_string()) {
                         continue;
                     }
@@ -791,11 +788,10 @@ async fn read_loop_at(client: Arc<CodexClient>, stdout: KeptStdout, resume_at: O
                 }
                 client
                     .unanswered
-                    .lock()
-                    .unwrap()
+                    .lock_or_recover()
                     .insert(id.to_string(), kind);
                 let routed = {
-                    let turn = client.turn.lock().unwrap();
+                    let turn = client.turn.lock_or_recover();
                     turn.as_ref().is_some_and(|tx| {
                         tx.send(TurnEvent::At {
                             offset,
@@ -839,7 +835,7 @@ async fn read_loop_at(client: Arc<CodexClient>, stdout: KeptStdout, resume_at: O
                 // pending set so the stale-answer guard stays truthful.
                 if method == "serverRequest/resolved" {
                     if let Some(request_id) = params.get("requestId") {
-                        let mut state = client.durable.lock().unwrap();
+                        let mut state = client.durable.lock_or_recover();
                         state.inbound.remove(&request_id.to_string());
                         state.outbox.remove(&request_id.to_string());
                         state.answered.insert(request_id.to_string());
@@ -849,8 +845,7 @@ async fn read_loop_at(client: Arc<CodexClient>, stdout: KeptStdout, resume_at: O
                         }
                         client
                             .unanswered
-                            .lock()
-                            .unwrap()
+                            .lock_or_recover()
                             .remove(&request_id.to_string());
                     }
                 }
@@ -861,7 +856,7 @@ async fn read_loop_at(client: Arc<CodexClient>, stdout: KeptStdout, resume_at: O
                         &params,
                     );
                 }
-                let turn = client.turn.lock().unwrap();
+                let turn = client.turn.lock_or_recover();
                 // Raw event tracing for sub-agent lifecycle debugging; enable
                 // with ORX_CODEX_EVENT_LOG=1 on the backend (dev only). The
                 // flag is read once — this sits on the per-notification path.
@@ -947,9 +942,9 @@ async fn read_loop_at(client: Arc<CodexClient>, stdout: KeptStdout, resume_at: O
     if client.child.try_wait().is_none() {
         client.terminate().await;
     }
-    client.pending.lock().unwrap().clear();
-    client.unanswered.lock().unwrap().clear();
-    if let Some(tx) = client.turn.lock().unwrap().as_ref() {
+    client.pending.lock_or_recover().clear();
+    client.unanswered.lock_or_recover().clear();
+    if let Some(tx) = client.turn.lock_or_recover().as_ref() {
         let _ = tx.send(TurnEvent::Closed);
     }
     crate::local::harness::codex::close_unowned(&client.session_id);
@@ -1116,7 +1111,7 @@ async fn handshake(client: &CodexClient) -> Result<()> {
     client
         .write_line(&json!({ "method": "initialized" }))
         .await?;
-    let mut state = client.durable.lock().unwrap();
+    let mut state = client.durable.lock_or_recover();
     state.initialize = Some(result);
     client.save_owner(&state)
 }
@@ -1167,8 +1162,7 @@ impl CodexHost {
         let client = client_from_kept(child, &adoption.session_id, state)?;
         let answers: Vec<_> = client
             .durable
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .outbox
             .values()
             .cloned()
@@ -1397,7 +1391,7 @@ impl CodexHost {
     pub async fn interrupt_session(&self, session_id: &str) -> Option<Vec<Value>> {
         let client = self.client_for(session_id).await?;
         let thread_id = client.resumed_thread();
-        let turn_id = client.active_turn.lock().unwrap().clone();
+        let turn_id = client.active_turn.lock_or_recover().clone();
         client.interrupt_active_turn().await;
         let items = match (thread_id, turn_id) {
             (Some(thread_id), Some(turn_id)) => client.read_turn_items(&thread_id, &turn_id).await,

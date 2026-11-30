@@ -22,6 +22,7 @@ use crate::engine::bus::RunEvent;
 use crate::engine::{handle_of, Backend, ByteRange, Engine, LogFile, LogPage, Phase, WatchedRun};
 use crate::error::{anyhow, Context, Result};
 use crate::store::{Contact, Store, StoredRun};
+use crate::sync_ext::LockExt;
 
 static SERVER: OnceLock<(Arc<Api>, Router)> = OnceLock::new();
 
@@ -93,9 +94,7 @@ impl Api {
     }
 
     fn store(&self) -> MutexGuard<'_, Store> {
-        self.store
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.store.lock_or_recover()
     }
 
     /// Admitted before preparation and held until the run is durable, so a deletion or move
@@ -866,7 +865,7 @@ async fn choose(
         .collect();
     // Asking a chat's agent about a flag resumes a chat the user stopped.
     for chat in &woken {
-        api.chat.stopped.lock().unwrap().remove(chat);
+        api.chat.stopped.lock_or_recover().remove(chat);
     }
     notices_queued(woken);
     for touched in &touched {

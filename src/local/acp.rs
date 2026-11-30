@@ -442,7 +442,9 @@ thread_local! {
 fn running_one_shots<R>(update: impl FnOnce(&mut Vec<RunningOneShot>) -> R) -> R {
     #[cfg(not(test))]
     {
-        update(&mut RUNNING_ONE_SHOTS.lock().unwrap())
+        update(&mut crate::sync_ext::LockExt::lock_or_recover(
+            &RUNNING_ONE_SHOTS,
+        ))
     }
     #[cfg(test)]
     {

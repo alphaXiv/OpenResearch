@@ -45,6 +45,7 @@ use crate::local::chat::{
 use crate::local::local_models::is_loopback_url;
 use crate::local::native_store::{self, NativeStore};
 use crate::local::opencode::find_opencode;
+use crate::sync_ext::LockExt;
 
 #[path = "opencode_v2.rs"]
 mod v2;
@@ -600,7 +601,7 @@ fn add_source<'a>(
 /// check: only a served OpenCode names them.
 pub(crate) fn delete_found_provider(id: &str) -> Result<()> {
     static REWRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _lock = REWRITE.lock().unwrap_or_else(|error| error.into_inner());
+    let _lock = REWRITE.lock_or_recover();
     let (layers, unread) = user_configs();
     if let Some(problem) = unread.into_iter().next() {
         return Err(anyhow!("{problem}"));

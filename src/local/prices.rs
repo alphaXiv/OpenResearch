@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use crate::error::{anyhow, Result};
 use crate::store::{Cost, TokenUsage};
+use crate::sync_ext::LockExt;
 
 const URL: &str = "https://models.dev/api.json";
 const MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
@@ -157,9 +158,7 @@ pub(crate) fn current() -> Option<Arc<PriceList>> {
             return None;
         }
     };
-    let mut loaded = LOADED
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut loaded = LOADED.lock_or_recover();
     if let Some((at, list)) = &*loaded {
         if *at == modified {
             return Some(list.clone());

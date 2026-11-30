@@ -54,6 +54,7 @@ use crate::local::harness::claude::{
 };
 use crate::local::harness::{HarnessAuthState, PermissionMode, SetupFailure};
 use crate::local::native_store::NativeStore;
+use crate::sync_ext::{LockExt, RwLockExt};
 
 /// Ceiling on a control request's response wait. Control requests
 /// are quick; a wedged child must never hold the respawn path for long.
@@ -529,7 +530,7 @@ impl ClaudeClient {
             auth: self.auth.clone(),
             generation: self.generation,
             started_at_ms: self.started_at_ms,
-            background: self.turn.lock().unwrap().background.clone(),
+            background: self.turn.lock_or_recover().background.clone(),
             invocation_model: self.invocation_model.clone(),
         }
         .owner(&self.session_id)
@@ -551,7 +552,7 @@ impl ClaudeClient {
 
     /// Releases output through `offset` when nothing in memory still needs it.
     fn release_output(&self, offset: u64) {
-        let mut turn = self.turn.lock().unwrap();
+        let mut turn = self.turn.lock_or_recover();
         turn.position = turn.position.max(offset);
         if turn.sender.is_none() && turn.unclaimed.is_none() && !turn.abandoned {
             self.keeper.ack(offset);
@@ -582,7 +583,7 @@ impl ClaudeClient {
     /// Marks the held segment as being recorded by a turn that will call
     /// [`ClaudeHost::take_continuation`]; false when there is none to record.
     pub(crate) fn claim_continuation(&self) -> bool {
-        let mut turn = self.turn.lock().unwrap();
+        let mut turn = self.turn.lock_or_recover();
         let claimable = turn.sender.is_none() && turn.unclaimed.is_some() && !turn.recording;
         turn.recording |= claimable;
         claimable
@@ -590,7 +591,7 @@ impl ClaudeClient {
 
     /// The config this child is currently running under.
     pub fn config(&self) -> SpawnConfig {
-        self.config.lock().unwrap().clone()
+        self.config.lock_or_recover().clone()
     }
 
     pub fn auth_generation(&self) -> u64 {
@@ -601,13 +602,13 @@ impl ClaudeClient {
     /// stream of output objects ending in a `result`.
     /// Hand a steer to the child, which owns it until it is read or the child exits.
     pub async fn send_steer(&self, steer: &crate::local::chat::SteerMessage) -> Result<()> {
-        self.steers.lock().unwrap().push(steer.id.clone());
+        self.steers.lock_or_recover().push(steer.id.clone());
         self.send_user_message(&steer.text).await
     }
 
     /// Takes back steers a predecessor handed this child, as if this server had.
     pub fn hold_steers(&self, steers: &[crate::local::chat::SteerMessage]) {
-        let mut held = self.steers.lock().unwrap();
+        let mut held = self.steers.lock_or_recover();
         held.extend(steers.iter().map(|steer| steer.id.clone()));
     }
 
@@ -626,7 +627,9 @@ impl ClaudeClient {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let request_id = format!("req_{}_{id}", self.generation);
         let (tx, rx) = oneshot::channel();
-        self.pending.lock().unwrap().insert(request_id.clone(), tx);
+        self.pending
+            .lock_or_recover()
+            .insert(request_id.clone(), tx);
         let sent = self
             .write_line(&json!({
                 "type": "control_request",
@@ -635,14 +638,14 @@ impl ClaudeClient {
             }))
             .await;
         if let Err(e) = sent {
-            self.pending.lock().unwrap().remove(&request_id);
+            self.pending.lock_or_recover().remove(&request_id);
             return Err(e);
         }
         match tokio::time::timeout(CONTROL_TIMEOUT, rx).await {
             Ok(Ok(result)) => Ok(result),
             Ok(Err(_)) => Err(anyhow!("claude closed during control request")),
             Err(_) => {
-                self.pending.lock().unwrap().remove(&request_id);
+                self.pending.lock_or_recover().remove(&request_id);
                 Err(anyhow!(
                     "claude did not answer the control request within {}s",
                     CONTROL_TIMEOUT.as_secs()
@@ -765,7 +768,7 @@ impl ClaudeClient {
         tx: mpsc::UnboundedSender<TurnEvent>,
         reaper_notify: Arc<Notify>,
     ) -> TurnRoute {
-        let (served, start) = self.turn.lock().unwrap().register(tx.clone());
+        let (served, start) = self.turn.lock_or_recover().register(tx.clone());
         // The reader may have already sent its last `Closed` to no one.
         if self.terminated.load(Ordering::Acquire) {
             let _ = tx.send(TurnEvent::Closed);
@@ -781,13 +784,12 @@ impl ClaudeClient {
 
     fn stop_reason(&self, now: Instant, idle_timeout: Duration) -> Option<LifecycleStopReason> {
         self.turn
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .stop_reason(self.started_at, now, idle_timeout)
     }
 
     fn age_and_idle(&self, now: Instant) -> (Duration, Option<Duration>) {
-        let turn = self.turn.lock().unwrap();
+        let turn = self.turn.lock_or_recover();
         (
             now.duration_since(self.started_at),
             turn.sender
@@ -830,7 +832,7 @@ impl TurnRoute {
     /// it another event, which is returned instead. Atomic with the reader, so
     /// whatever the child writes next reaches this turn or is held for another.
     pub fn end(&self, rx: &mut mpsc::UnboundedReceiver<TurnEvent>) -> Option<TurnEvent> {
-        let mut turn = self.client.turn.lock().unwrap();
+        let mut turn = self.client.turn.lock_or_recover();
         if let Ok(event) = rx.try_recv() {
             return Some(event);
         }
@@ -844,7 +846,7 @@ impl TurnRoute {
 
 impl Drop for TurnRoute {
     fn drop(&mut self) {
-        let mut turn = self.client.turn.lock().unwrap();
+        let mut turn = self.client.turn.lock_or_recover();
         if turn.release(&self.tx, Instant::now()) {
             turn.abandoned = true;
             drop(turn);
@@ -894,7 +896,7 @@ async fn read_loop(client: Arc<ClaudeClient>, mut lines: KeptLines) {
         let value = match classify_line(&line) {
             ClaudeLine::ControlResponse { request_id, result } => {
                 // A predecessor's request finds no sender here: ids carry the generation.
-                if let Some(tx) = client.pending.lock().unwrap().remove(&request_id) {
+                if let Some(tx) = client.pending.lock_or_recover().remove(&request_id) {
                     let _ = tx.send(result);
                 }
                 client.release_output(offset);
@@ -908,7 +910,7 @@ async fn read_loop(client: Arc<ClaudeClient>, mut lines: KeptLines) {
         };
         if let Some(mode) = reported_permission_mode(&value) {
             let previous = {
-                let mut config = client.config.lock().unwrap();
+                let mut config = client.config.lock_or_recover();
                 let previous = config.permission_mode.unwrap_or(PermissionMode::Auto);
                 config.permission_mode = Some(mode);
                 previous
@@ -928,7 +930,7 @@ async fn read_loop(client: Arc<ClaudeClient>, mut lines: KeptLines) {
         // A segment the child starts itself is held for a turn to record; a line no turn
         // takes, such as an aborted turn's tail, is dropped.
         let (background_changed, dropped) = {
-            let mut turn = client.turn.lock().unwrap();
+            let mut turn = client.turn.lock_or_recover();
             let background_changed = turn.track_background(&value, Instant::now());
             let dropped = if let Some(tx) = turn.sender.as_ref() {
                 let _ = tx.send(TurnEvent::Line(value, offset));
@@ -962,15 +964,14 @@ async fn read_loop(client: Arc<ClaudeClient>, mut lines: KeptLines) {
     // somehow still alive (a half-dead child left in the registry would fail
     // every turn until restart), then fail everything still waiting.
     terminate_client(&client).await;
-    for (_, tx) in client.pending.lock().unwrap().drain() {
+    for (_, tx) in client.pending.lock_or_recover().drain() {
         let _ = tx.send(Err("claude exited".into()));
     }
     // A listening turn reads the echoes still buffered for it first, then stops the session.
     // Sent under the lock, so a turn that is ending either takes `Closed` or stopped listening.
     let delivered = client
         .turn
-        .lock()
-        .unwrap()
+        .lock_or_recover()
         .sender
         .as_ref()
         .is_some_and(|tx| tx.send(TurnEvent::Closed).is_ok());
@@ -1001,7 +1002,7 @@ async fn end_detached(client: &ClaudeClient, interrupt: bool) {
     }
     // The tasks die with the child, and nothing will resume to report them.
     let abandoned = {
-        let mut turn = client.turn.lock().unwrap();
+        let mut turn = client.turn.lock_or_recover();
         turn.background_since = None;
         !std::mem::take(&mut turn.background).is_empty()
     };
@@ -1049,7 +1050,7 @@ async fn stop_client_at(client: Arc<ClaudeClient>, reason: &str, now: Instant, i
 
 /// Steers still in the child's input queue die with it.
 fn release_steers(client: &ClaudeClient) {
-    let steers = std::mem::take(&mut *client.steers.lock().unwrap());
+    let steers = std::mem::take(&mut *client.steers.lock_or_recover());
     if let Some(chat) = client.chat.upgrade() {
         for id in steers {
             chat.release_steer(&client.session_id, &id);
@@ -1350,7 +1351,7 @@ impl ClaudeHost {
                 continue;
             }
             let exited = client.keeper.try_wait().is_some();
-            let turn = client.turn.lock().unwrap();
+            let turn = client.turn.lock_or_recover();
             if turn.sender.is_some() || (!exited && !turn.idle(now)) {
                 continue;
             }
@@ -1396,7 +1397,7 @@ impl ClaudeHost {
                     .get(&session_id)
                     .is_some_and(|current| Arc::ptr_eq(current, &client))
                     && {
-                        let turn = client.turn.lock().unwrap();
+                        let turn = client.turn.lock_or_recover();
                         let releasable = reason == LifecycleStopReason::Exited || turn.idle(now);
                         turn.sender.is_none() && releasable && turn.idle_since == idle_since
                     };
@@ -1412,7 +1413,7 @@ impl ClaudeHost {
     }
 
     pub fn auth_snapshot(&self) -> AuthSnapshot {
-        self.auth.read().unwrap().clone()
+        self.auth.read_or_recover().clone()
     }
 
     pub fn claim_auth_announcement(&self, generation: u64) -> bool {
@@ -1433,7 +1434,7 @@ impl ClaudeHost {
 
     /// Publish one live status result; worker generation is not probe order.
     pub fn observe_auth_probe(&self, probe: &crate::local::harness::claude::AuthProbe) -> bool {
-        let mut auth = self.auth.write().unwrap();
+        let mut auth = self.auth.write_or_recover();
         if probe.sequence <= auth.sequence || auth.runtime_rejected {
             return false;
         }
@@ -1473,7 +1474,7 @@ impl ClaudeHost {
     }
 
     pub fn reserve_auth_check(&self) {
-        let mut auth = self.auth.write().unwrap();
+        let mut auth = self.auth.write_or_recover();
         Self::auth_barrier(&mut auth);
     }
 
@@ -1481,7 +1482,7 @@ impl ClaudeHost {
     /// runtime rejection without initiating login; the following detector is
     /// still responsible for proving readiness.
     pub fn clear_runtime_rejection(&self) -> bool {
-        let mut auth = self.auth.write().unwrap();
+        let mut auth = self.auth.write_or_recover();
         if !auth.runtime_rejected {
             return false;
         }
@@ -1495,7 +1496,7 @@ impl ClaudeHost {
     }
 
     pub fn defer_auth_verification(&self, expected_generation: u64) -> bool {
-        let mut auth = self.auth.write().unwrap();
+        let mut auth = self.auth.write_or_recover();
         if auth.generation != expected_generation
             || auth.runtime_rejected
             || auth.state != HarnessAuthState::Ready
@@ -1532,7 +1533,7 @@ impl ClaudeHost {
             return current.state;
         }
         let probe = crate::local::harness::claude::current_auth_state().await;
-        let mut auth = self.auth.write().unwrap();
+        let mut auth = self.auth.write_or_recover();
         if auth.generation != current.generation
             || auth.runtime_rejected
             || probe.sequence <= auth.sequence
@@ -1562,7 +1563,7 @@ impl ClaudeHost {
     ) -> HarnessAuthState {
         self.kill_session(session_id).await;
         let _recovering = self.auth_recovery_lock.lock().await;
-        let mut auth = self.auth.write().unwrap();
+        let mut auth = self.auth.write_or_recover();
         if auth.generation > failed_generation {
             return auth.state;
         }
@@ -1785,7 +1786,7 @@ impl ClaudeHost {
         live.iter()
             .filter(|client| !client.terminated.load(Ordering::Acquire))
             .filter_map(|client| {
-                let turn = client.turn.lock().unwrap();
+                let turn = client.turn.lock_or_recover();
                 let since = turn
                     .background_since
                     .filter(|_| !turn.background.is_empty())?;
@@ -1802,11 +1803,13 @@ impl ClaudeHost {
     /// Stop one of the session's background tasks with Claude Code's `stop_task`.
     /// `Ok(false)` when the session has no such task running.
     pub async fn stop_task(&self, session_id: &str, task_id: &str) -> Result<bool> {
-        let Some(client) = self
-            .live(session_id)
-            .await
-            .filter(|client| client.turn.lock().unwrap().background.contains_key(task_id))
-        else {
+        let Some(client) = self.live(session_id).await.filter(|client| {
+            client
+                .turn
+                .lock_or_recover()
+                .background
+                .contains_key(task_id)
+        }) else {
             return Ok(false);
         };
         client
@@ -1845,7 +1848,7 @@ impl ClaudeHost {
     pub async fn take_continuation(&self, session_id: &str) -> Option<ClaudeContinuation> {
         let live = self.inner.lock().await.get(session_id).cloned()?;
         let held = {
-            let turn = live.turn.lock().unwrap();
+            let turn = live.turn.lock_or_recover();
             turn.sender.is_none() && turn.unclaimed.is_some()
         };
         if !held {
@@ -1939,7 +1942,7 @@ impl ClaudeHost {
         let Some(client) = self.live(session_id).await else {
             return false;
         };
-        if client.turn.lock().unwrap().background.is_empty() {
+        if client.turn.lock_or_recover().background.is_empty() {
             return false;
         }
         self.interrupt_session(session_id).await;
@@ -1953,7 +1956,7 @@ impl ClaudeHost {
         let live = self.inner.lock().await.get(session_id).cloned();
         let owes_reply = live.is_some_and(|client| {
             !client.terminated.load(Ordering::Acquire)
-                && !client.turn.lock().unwrap().idle(Instant::now())
+                && !client.turn.lock_or_recover().idle(Instant::now())
         });
         if owes_reply {
             return Err(anyhow!(

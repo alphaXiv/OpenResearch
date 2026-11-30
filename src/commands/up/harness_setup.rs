@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use super::{bad_request, AppState};
 use crate::local::harness::managed;
 use crate::store::human_bytes;
+use crate::sync_ext::LockExt;
 use crate::telemetry::harness::{InstallStep, SetupAttempt, MANAGED_INSTALL, MANAGED_LOOKUP};
 
 mod sign_in;
@@ -786,8 +787,7 @@ pub(super) async fn keep_current(
             return Ok(copy.is_some());
         }
         let attempted = FAILED_UPDATES
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .lock_or_recover()
             .contains(&(harness, release.version.clone()));
         if !attempted && runs_own_updater(harness, version) {
             let (_, args) = update_command(harness).expect("the selected agent has an updater");
@@ -810,8 +810,7 @@ pub(super) async fn keep_current(
                 return Ok(true);
             }
             FAILED_UPDATES
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .lock_or_recover()
                 .push((harness, release.version.clone()));
         }
     }

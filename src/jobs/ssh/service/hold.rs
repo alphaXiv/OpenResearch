@@ -20,6 +20,7 @@ use tokio::task::JoinHandle;
 
 use super::{wire, Response};
 use crate::error::{anyhow, Result};
+use crate::sync_ext::LockExt;
 
 const IDLE: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -86,8 +87,7 @@ pub(super) async fn sweep(registry: &Registry) {
         for (key, session) in held.iter() {
             let idle = session
                 .detached
-                .lock()
-                .unwrap()
+                .lock_or_recover()
                 .is_some_and(|since| since.elapsed() >= crate::config::paced(IDLE));
             if idle
                 || session
@@ -188,11 +188,11 @@ async fn stop(registry: &Registry, key: &str) -> Result<Value> {
         .await
         .ok()
         .and_then(|status| status.ok()?.code());
-    let reader = held.stderr_reader.lock().unwrap().take();
+    let reader = held.stderr_reader.lock_or_recover().take();
     if let Some(reader) = reader {
         let _ = tokio::time::timeout(Duration::from_secs(1), reader).await;
     }
-    let stderr = String::from_utf8_lossy(&held.stderr.lock().unwrap()).into_owned();
+    let stderr = String::from_utf8_lossy(&held.stderr.lock_or_recover()).into_owned();
     let authenticated = held.authenticated.load(Ordering::Relaxed);
     Ok(json!({"code": code, "stderr": stderr, "authenticated": authenticated}))
 }
@@ -209,7 +209,7 @@ async fn bootstrap(held: &Held, mut stream: TcpStream) {
         _ = tokio::io::copy(&mut from_server, &mut *stdin) => {}
         _ = tokio::io::copy(stdout, &mut to_server) => {}
     }
-    *held.detached.lock().unwrap() = Some(Instant::now());
+    *held.detached.lock_or_recover() = Some(Instant::now());
 }
 
 async fn relay(held: &Arc<Held>, stream: TcpStream) {
@@ -217,11 +217,11 @@ async fn relay(held: &Arc<Held>, stream: TcpStream) {
         tokio::spawn(pump(held.clone(), stdout));
     }
     let (sender, mut receiver) = mpsc::channel(16);
-    *held.sink.lock().unwrap() = Some(sender);
+    *held.sink.lock_or_recover() = Some(sender);
     held.attachment.send_modify(|generation| *generation += 1);
     let generation = *held.attachment.borrow();
     let mut superseded = held.attachment.subscribe();
-    *held.detached.lock().unwrap() = None;
+    *held.detached.lock_or_recover() = None;
 
     let (mut from_server, mut to_server) = stream.into_split();
     let writer = tokio::spawn(async move {
@@ -244,8 +244,8 @@ async fn relay(held: &Arc<Held>, stream: TcpStream) {
     }
     writer.abort();
     if *held.attachment.borrow() == generation {
-        *held.sink.lock().unwrap() = None;
-        *held.detached.lock().unwrap() = Some(Instant::now());
+        *held.sink.lock_or_recover() = None;
+        *held.detached.lock_or_recover() = Some(Instant::now());
     }
 }
 
@@ -253,13 +253,13 @@ async fn relay(held: &Arc<Held>, stream: TcpStream) {
 /// that went away are dropped.
 async fn pump(held: Arc<Held>, mut stdout: ChildStdout) {
     while let Ok(frame) = read_frame(&mut stdout).await {
-        let sink = held.sink.lock().unwrap().clone();
+        let sink = held.sink.lock_or_recover().clone();
         if let Some(sink) = sink {
             let _ = sink.send(frame).await;
         }
     }
     // Ends the attached server's stream, so it sees the login end at once.
-    held.sink.lock().unwrap().take();
+    held.sink.lock_or_recover().take();
 }
 
 /// One length-prefixed orx-host frame, prefix included.

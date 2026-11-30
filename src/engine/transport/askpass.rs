@@ -1,3 +1,4 @@
+use crate::sync_ext::LockExt;
 use anyhow::{anyhow, bail, Result};
 use std::future::Future;
 use std::pin::Pin;
@@ -133,9 +134,7 @@ impl Saved {
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, SavedState> {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.state.lock_or_recover()
     }
 
     /// A keychain that can't be read answers nothing, so the user is asked. The

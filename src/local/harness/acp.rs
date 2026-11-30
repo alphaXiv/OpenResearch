@@ -21,6 +21,7 @@ use crate::local::chat::{
     DeliveryState, NativePermissionChoice, PromptAnswer, ResumeCtx, TurnCtx, WirePart, WirePrompt,
 };
 use crate::store::{Store, TokenUsage};
+use crate::sync_ext::LockExt;
 
 mod auth;
 
@@ -570,8 +571,8 @@ pub(crate) async fn prompt_session(ctx: &mut TurnCtx, session: &OpenSession) -> 
             serde_json::from_value(resume.state["rpc"].clone())?;
         state
             .answered
-            .extend(client.wire.state.lock().unwrap().answered.clone());
-        *client.wire.state.lock().unwrap() = state;
+            .extend(client.wire.state.lock_or_recover().answered.clone());
+        *client.wire.state.lock_or_recover() = state;
         client.wire.advance();
     } else {
         ctx.persist_delivery(DeliveryState::Unknown)?;
@@ -669,7 +670,7 @@ pub(crate) async fn prompt_session(ctx: &mut TurnCtx, session: &OpenSession) -> 
 
 fn checkpoint(ctx: &mut TurnCtx, session: &OpenSession, tools: &ToolUpdates) -> Result<()> {
     let client = &session.client;
-    let mut rpc = client.wire.state.lock().unwrap().clone();
+    let mut rpc = client.wire.state.lock_or_recover().clone();
     let pending: HashSet<_> = rpc
         .inbound
         .values()
@@ -688,7 +689,7 @@ fn checkpoint(ctx: &mut TurnCtx, session: &OpenSession, tools: &ToolUpdates) -> 
     let offset = client.wire.offset.load(std::sync::atomic::Ordering::SeqCst);
     ctx.flush_at(&client.wire.keeper, offset, &state)?;
     {
-        let mut rpc = client.wire.state.lock().unwrap();
+        let mut rpc = client.wire.state.lock_or_recover();
         for id in &answered {
             rpc.answered.remove(id);
         }

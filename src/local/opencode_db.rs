@@ -6,6 +6,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{anyhow, Result};
+use crate::sync_ext::LockExt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DatabaseState {
@@ -183,9 +184,7 @@ const CREDENTIAL_COLUMNS: &str =
 /// whichever side was updated last, so a token either side refreshed survives; a provider orx
 /// already has its own sign-in for is left alone. Returns how many rows changed.
 pub fn copy_credentials(user: &Path, orx: &Path) -> Result<usize> {
-    let _copying = CREDENTIALS
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
+    let _copying = CREDENTIALS.lock_or_recover();
     let columns: Vec<&str> = CREDENTIAL_COLUMNS.split(", ").collect();
     if !std::fs::exists(user)? || !has_columns(&open_readonly(user)?, "credential", &columns)? {
         return Ok(0);
@@ -242,9 +241,7 @@ pub fn credential_integrations(path: &Path) -> Result<Vec<String>> {
 /// Signs `integration` out of orx's database and then the user's, so a failure leaves the user's
 /// sign-in to retry from.
 pub fn sign_out_everywhere(orx: &Path, user: &Path, integration: &str) -> Result<()> {
-    let _removing = CREDENTIALS
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
+    let _removing = CREDENTIALS.lock_or_recover();
     for path in [orx, user] {
         delete_credentials(path, integration).map_err(|error| {
             anyhow!(

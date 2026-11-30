@@ -19,6 +19,7 @@ use crate::error::{anyhow, bail, Result};
 use crate::jobs::ssh::sh_quote;
 use crate::jobs::BackendDescriptor;
 use crate::store::Contact;
+use crate::sync_ext::LockExt;
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct LaunchOptions {
@@ -66,7 +67,7 @@ pub struct LogSubscription {
 
 impl Drop for LogSubscription {
     fn drop(&mut self) {
-        let mut followers = self.adapter.followers.lock().unwrap();
+        let mut followers = self.adapter.followers.lock_or_recover();
         if let Some(count) = followers.get_mut(&self.run) {
             *count -= 1;
             if *count == 0 {
@@ -90,8 +91,7 @@ impl Ssh {
     pub fn follow_logs(self: &std::sync::Arc<Self>, run: &str) -> LogSubscription {
         *self
             .followers
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .entry(run.into())
             .or_default() += 1;
         LogSubscription {
@@ -435,8 +435,7 @@ impl Ssh {
             .collect();
         let follow_logs = self
             .followers
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .keys()
             .filter(|run| watched.contains(run))
             .cloned()

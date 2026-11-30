@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use tokio::sync::watch;
 
 use crate::error::{anyhow, bail, Result};
+use crate::sync_ext::LockExt;
 
 const MAX_OUTPUT: usize = 1024 * 1024;
 
@@ -102,8 +103,7 @@ impl Delegated {
     /// Whether a command the agent runs in one of orx's terminals has not exited.
     pub fn running_a_terminal(&self) -> bool {
         self.terminals
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .values()
             .any(|terminal| terminal.exit.borrow().is_none())
     }
@@ -158,14 +158,13 @@ impl Delegated {
                     .ok_or_else(|| anyhow!("Missing terminal ID"))?;
                 let terminal = self
                     .terminals
-                    .lock()
-                    .unwrap()
+                    .lock_or_recover()
                     .get(id)
                     .cloned()
                     .ok_or_else(|| anyhow!("Unknown terminal in this ACP session"))?;
                 match method {
                     "terminal/output" => {
-                        let output = terminal.output.lock().unwrap();
+                        let output = terminal.output.lock_or_recover();
                         Ok(serde_json::to_value(
                             TerminalOutputResponse::new(output.text(), output.truncated)
                                 .exit_status(terminal.exit.borrow().clone()),
@@ -178,7 +177,7 @@ impl Delegated {
                     }
                     _ => {
                         terminal.release().await?;
-                        self.terminals.lock().unwrap().remove(id);
+                        self.terminals.lock_or_recover().remove(id);
                         Ok(json!({}))
                     }
                 }
@@ -195,7 +194,7 @@ impl Delegated {
             .and_then(|meta| meta.get(super::wire::REQUEST_META)?.as_str())
             .ok_or_else(|| anyhow!("Terminal request has no identity"))?
             .to_owned();
-        if self.terminals.lock().unwrap().contains_key(&id) {
+        if self.terminals.lock_or_recover().contains_key(&id) {
             return Ok(json!({"terminalId": id}));
         }
         let cwd = request.cwd.as_deref().unwrap_or(&self.cwd);
@@ -286,7 +285,7 @@ impl Delegated {
         }));
         let mut pipe = kept.take_stdout().expect("keeper stdout");
         let (exit_sender, exit) = watch::channel(None);
-        self.terminals.lock().unwrap().insert(
+        self.terminals.lock_or_recover().insert(
             id,
             Arc::new(Terminal {
                 output: output.clone(),
@@ -297,14 +296,14 @@ impl Delegated {
         tokio::spawn(async move {
             let mut position = pipe.position();
             while let Some((offset, bytes)) = pipe.chunk().await {
-                let mut output = output.lock().unwrap();
+                let mut output = output.lock_or_recover();
                 output.truncated |= offset > position;
                 output.append(&bytes);
                 position = offset + bytes.len() as u64;
             }
             let status = keeper.wait().await;
             // Something the command started still held its output when it exited.
-            output.lock().unwrap().truncated |= status.unfinished_output;
+            output.lock_or_recover().truncated |= status.unfinished_output;
             let status = TerminalExitStatus::new()
                 .exit_code(status.code.map(|code| code as u32))
                 .signal(
@@ -321,7 +320,7 @@ impl Delegated {
         if crate::keep::handing_off() {
             return;
         }
-        let terminals = std::mem::take(&mut *self.terminals.lock().unwrap());
+        let terminals = std::mem::take(&mut *self.terminals.lock_or_recover());
         for terminal in terminals.into_values() {
             if let Err(error) = terminal.release().await {
                 eprintln!(

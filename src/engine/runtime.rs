@@ -30,6 +30,7 @@ use crate::jobs::ssh::SshTarget;
 use crate::store::{
     LaunchSpec, RunNotice, Store, StoredRun, SubmittingRun, INCOMPLETE_SIGNAL_NOTICE,
 };
+use crate::sync_ext::LockExt;
 use orx_host_proto::LogInfo;
 
 const DEFAULT_ROOT: &str = "~/.orx/engine";
@@ -181,9 +182,7 @@ fn missing_file(error: &crate::error::Error) -> bool {
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    mutex.lock_or_recover()
 }
 
 type HostCell = Arc<OnceCell<HostConn>>;

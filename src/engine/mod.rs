@@ -29,6 +29,7 @@ use tokio::sync::OwnedMutexGuard;
 use crate::error::{anyhow, Result};
 use crate::jobs::BackendDescriptor;
 use crate::store::{Contact, EngineRunState, LaunchSpec, Quote, Store, StoredRun, SubmissionFence};
+use crate::sync_ext::LockExt;
 use bus::Bus;
 use clock::Clock;
 use handle::Handle;
@@ -399,9 +400,7 @@ pub struct Engine {
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    mutex.lock_or_recover()
 }
 
 impl Engine {

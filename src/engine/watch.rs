@@ -7,7 +7,7 @@ pub(super) mod reply;
 pub(crate) mod report;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use futures::StreamExt;
@@ -22,6 +22,7 @@ use crate::store::{
     LookResult, Store, StoredChatSession, StoredRun, StoredUiState, WatchCount, WatchLook,
     WatchLookRun,
 };
+use crate::sync_ext::LockExt;
 
 /// Ceilings on silence after a stage starts, in seconds: a look at least this often while the run
 /// keeps printing, ending in the experiment's `maxGapS`.
@@ -248,11 +249,7 @@ pub(crate) fn remember_routes(catalog: &Value) {
         .and_then(|store| store.ui_state())
         .and_then(|ui| watch_routes(catalog, &ui));
     match routes {
-        Ok(Some(routes)) => {
-            *known_routes()
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner) = Some(routes)
-        }
+        Ok(Some(routes)) => *known_routes().lock_or_recover() = Some(routes),
         Ok(None) => {}
         Err(error) => eprintln!("orx up: watcher: reading which models can watch: {error:#}"),
     }
@@ -301,8 +298,7 @@ fn own_cheap(harness: &str, profile: Option<String>) -> Watching {
         },
         "codex" => {
             let known = luna()
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
+                .lock_or_recover()
                 .get(&profile)
                 .map(|read| read.luna.clone());
             match known {
@@ -380,9 +376,7 @@ pub(crate) fn watching_model(store: &Store, chat: &StoredChatSession) -> Result<
     }
     let pick = store.chat_watch_route(&chat.id)?;
     let watching = {
-        let routes = known_routes()
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let routes = known_routes().lock_or_recover();
         let routes = routes.as_deref();
         match pick {
             None => unpicked(chat, routes),
@@ -439,9 +433,7 @@ pub(crate) fn needs_model(store: &Store, chat: &StoredChatSession) -> Result<Val
     ) {
         return Ok(Value::Null);
     }
-    let routes = known_routes()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
+    let routes = known_routes().lock_or_recover();
     Ok(json!({"same": own_route(chat, routes.as_deref()).is_ok()}))
 }
 
@@ -466,7 +458,7 @@ pub(crate) fn check_pick(
 async fn refresh_catalogs(profiles: BTreeSet<Option<String>>) {
     for profile in profiles {
         let failures = {
-            let known = luna().lock().unwrap_or_else(PoisonError::into_inner);
+            let known = luna().lock_or_recover();
             match known.get(&profile) {
                 Some(read) if read.fresh() => continue,
                 Some(read) => read.failures,
@@ -488,10 +480,7 @@ async fn refresh_catalogs(profiles: BTreeSet<Option<String>>) {
                 }
             }
         };
-        luna()
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(profile, read);
+        luna().lock_or_recover().insert(profile, read);
     }
 }
 
@@ -994,10 +983,7 @@ fn spawn_looks(state: &mut State, chat: String) {
             }
             published(id);
         }
-        looking
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&chat);
+        looking.lock_or_recover().remove(&chat);
         wake().notify_one();
     });
 }
@@ -1164,12 +1150,7 @@ async fn pass(state: &mut State) -> Result<()> {
                 *why = changes(state.runs.entry(run.run.id.clone()).or_default(), run, now);
             }
         }
-        if state
-            .looking
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .contains(&chat_id)
-        {
+        if state.looking.lock_or_recover().contains(&chat_id) {
             continue;
         }
         if !waiting.contains(&chat_id) {
@@ -1212,12 +1193,7 @@ async fn pass(state: &mut State) -> Result<()> {
     start.extend(waiting);
     for chat in start {
         let has = store.prepared_watch_looks(&chat)?;
-        let fresh = !has.is_empty()
-            && state
-                .looking
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(chat.clone());
+        let fresh = !has.is_empty() && state.looking.lock_or_recover().insert(chat.clone());
         if fresh {
             spawn_looks(state, chat);
         }
@@ -2622,11 +2598,7 @@ async fn take(id: i64) -> Result<()> {
     } else {
         Vec::new()
     };
-    let kept_notes = notes()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get(&chat.id)
-        .cloned();
+    let kept_notes = notes().lock_or_recover().get(&chat.id).cloned();
     let shared = digest::Shared {
         locale: &locale,
         notes: kept_notes.as_deref(),
@@ -3053,10 +3025,7 @@ async fn take(id: i64) -> Result<()> {
     )?;
     crate::commands::up::api_v2::notices_queued(woken);
     if let Some(said) = read.notes {
-        notes()
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(chat.id.clone(), said);
+        notes().lock_or_recover().insert(chat.id.clone(), said);
     }
     Ok(())
 }
@@ -3263,8 +3232,7 @@ pub(crate) fn run_facts(store: &Store, run: &StoredRun) -> Result<Value> {
     let fresh =
         |at: std::time::Instant| at.elapsed() < crate::config::paced(Duration::from_secs(5));
     let cached = facts()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
+        .lock_or_recover()
         .get(&held)
         .filter(|(version, at, _)| *version == key && fresh(*at))
         .map(|(_, _, facts)| facts.clone());
@@ -3285,8 +3253,7 @@ pub(crate) fn run_facts(store: &Store, run: &StoredRun) -> Result<Value> {
             };
             let read = read_facts(store, run, &watching, floor)?;
             facts()
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
+                .lock_or_recover()
                 .insert(held, (key, std::time::Instant::now(), read.clone()));
             read
         }

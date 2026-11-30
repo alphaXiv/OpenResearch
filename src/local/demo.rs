@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 
 use crate::error::{anyhow, Context, Result};
 use crate::store::{now_ms, Store, StoredChatMessage, StoredChatSession, StoredRun};
+use crate::sync_ext::LockExt;
 
 use super::chat::{WirePart, WireToolState};
 use super::model::{LocalExperiment, LocalProject};
@@ -1561,9 +1562,7 @@ fn install_repository(repo: &Path, bare: &Path) -> Result<String> {
     // The onboarding pre-warm and a "Get started" click can overlap; the lock
     // makes the second caller validate the first's work instead of racing it.
     static INSTALL: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _install = INSTALL
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _install = INSTALL.lock_or_recover();
     if repo.exists() {
         validate_worktree(repo)?;
     } else if bare.join("HEAD").is_file() {

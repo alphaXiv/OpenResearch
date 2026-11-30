@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use std::os::unix::{ffi::OsStrExt, process::CommandExt};
 
 use crate::error::{anyhow, Result};
+use crate::sync_ext::LockExt;
 
 pub const GITHUB_REMOTE: &str = "github";
 pub const INITIAL_SNAPSHOT_MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
@@ -1353,9 +1354,7 @@ fn ensure_worktree_from(
 ) -> Result<PathBuf> {
     // In-process turns, terminals and slash commands race to create the same session's worktree.
     static WORKTREE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _guard = WORKTREE_LOCK
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
+    let _guard = WORKTREE_LOCK.lock_or_recover();
     let has_git = dir
         .join(".git")
         .try_exists()

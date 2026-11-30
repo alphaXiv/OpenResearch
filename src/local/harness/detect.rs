@@ -5,6 +5,7 @@
 //! Detection is read-only and best-effort: missing files or unparseable JSON
 //! just mean "not detected", never an error.
 
+use crate::sync_ext::LockExt;
 use std::future::Future;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -453,8 +454,7 @@ pub(super) async fn select_working(
 /// Remember the binary a detection pass picked — see `select_working`.
 pub(super) fn remember_selected(key: &'static str, path: &Path) {
     selected_bins()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .lock_or_recover()
         .insert(key, path.to_path_buf());
 }
 
@@ -474,8 +474,7 @@ pub(super) fn selected_bin(key: &str, candidates: Vec<PathBuf>) -> Option<PathBu
 /// validating it against the candidate list is itself expensive.
 pub(super) fn remembered_bin(key: &str) -> Option<PathBuf> {
     selected_bins()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .lock_or_recover()
         .get(key)
         .cloned()
         .filter(|path| path.exists())

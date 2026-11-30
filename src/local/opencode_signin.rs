@@ -12,6 +12,7 @@ use crate::error::{anyhow, Result};
 use crate::local::local_models;
 use crate::local::native_store::{self, opencode_database::DatabaseLease, NativeStore};
 use crate::local::opencode::{self, AgentEndpoint, ResolvedBinary};
+use crate::sync_ext::LockExt;
 
 const ATTEMPT_LIMIT: usize = 8;
 const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(600);
@@ -332,10 +333,7 @@ impl SignIns {
         let (status, receiver) = watch::channel(json!({"status":"pending"}));
         let (commands, incoming) = mpsc::channel(4);
         let id = uuid::Uuid::new_v4().to_string();
-        let mut guard = self
-            .attempts
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
+        let mut guard = self.attempts.lock_or_recover();
         let attempts = guard
             .as_mut()
             .ok_or_else(|| anyhow!("OpenResearch is stopping. Restart it to sign in."))?;
@@ -384,8 +382,7 @@ impl SignIns {
     /// Whether a sign-in is waiting on the user, which a restart would cut off.
     pub fn in_progress(&self) -> bool {
         self.attempts
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .lock_or_recover()
             .iter()
             .flat_map(|attempts| attempts.values())
             .any(|attempt| !attempt.commands.is_closed())
@@ -393,8 +390,7 @@ impl SignIns {
 
     pub fn status(&self, id: &str) -> Option<Value> {
         self.attempts
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .lock_or_recover()
             .as_ref()?
             .get(id)
             .map(|attempt| attempt.status.borrow().clone())
@@ -408,8 +404,7 @@ impl SignIns {
         }
         let sender = self
             .attempts
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .lock_or_recover()
             .as_ref()
             .and_then(|attempts| attempts.get(id))
             .ok_or_else(|| anyhow!("Sign-in not found. Start sign-in again."))?
@@ -428,8 +423,7 @@ impl SignIns {
     pub async fn cancel(&self, id: &str) {
         let attempt = self
             .attempts
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .lock_or_recover()
             .as_mut()
             .and_then(|attempts| attempts.remove(id));
         if let Some(attempt) = attempt {
@@ -440,8 +434,7 @@ impl SignIns {
     pub async fn cancel_integration(&self, integration: &str) {
         let ids: Vec<String> = self
             .attempts
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .lock_or_recover()
             .iter()
             .flat_map(|attempts| attempts.iter())
             .filter(|(_, attempt)| attempt.integration == integration)
@@ -453,12 +446,7 @@ impl SignIns {
     }
 
     pub async fn shutdown(&self) {
-        let attempts = self
-            .attempts
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .take()
-            .unwrap_or_default();
+        let attempts = self.attempts.lock_or_recover().take().unwrap_or_default();
         futures::future::join_all(attempts.into_values().map(cancel)).await;
     }
 }

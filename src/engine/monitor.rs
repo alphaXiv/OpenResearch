@@ -8,11 +8,12 @@ use super::Phase;
 use crate::error::{anyhow, Context, Result};
 use crate::local::share::find_secret;
 use crate::store::{Contact, Store, StoredRun};
+use crate::sync_ext::LockExt;
 use orx_signals::Snapshot;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 /// Collection rewrites its time at most once a minute while nothing changes, so only a longer
@@ -2140,7 +2141,7 @@ fn watch(
         let advanced = advance(store, &run, now);
         if let Ok(projection) = &advanced {
             let checked = check_rules(store, engine, &run, projection, crate::store::now_ms());
-            let mut failing = rule_errors().lock().unwrap_or_else(PoisonError::into_inner);
+            let mut failing = rule_errors().lock_or_recover();
             match checked {
                 Ok(()) => {
                     failing.remove(&run.id);
@@ -2331,7 +2332,7 @@ fn publish(
         Ok(turn) => turn,
         Err(std::sync::TryLockError::WouldBlock) => match slot.held()? {
             Some(held) => return Ok((held.projection.clone(), None)),
-            None => slot.turn.lock().unwrap_or_else(PoisonError::into_inner),
+            None => slot.turn.lock_or_recover(),
         },
         Err(std::sync::TryLockError::Poisoned(turn)) => turn.into_inner(),
     };
@@ -2434,7 +2435,7 @@ fn publish(
             failed: Some(cause),
         },
     };
-    *slot.held.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(entry));
+    *slot.held.lock_or_recover() = Some(Arc::new(entry));
     if let Some(sink) = sink.filter(|_| was.is_none()) {
         let reread = json!({
             "runId": run.id,

@@ -990,6 +990,7 @@ mod instance {
 
 #[cfg(desktop_app)]
 mod imp {
+    use crate::sync_ext::LockExt;
     use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
@@ -1989,7 +1990,7 @@ mod imp {
                 .is_ok_and(|read| read > 0)
             {
                 let _ = std::io::stderr().write_all(&line);
-                let mut tail = kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                let mut tail = kept.lock_or_recover();
                 if tail.lines.len() == STOP_LOG_LINES {
                     tail.lines.pop_front();
                 }
@@ -1997,9 +1998,7 @@ mod imp {
                     .push_back(String::from_utf8_lossy(&line).trim_end().to_owned());
                 line.clear();
             }
-            kept.lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .closed = true;
+            kept.lock_or_recover().closed = true;
             eof.notify_all();
         });
         tail
@@ -2035,7 +2034,7 @@ mod imp {
             let mut lines = Vec::new();
             if let Some(shared) = stderr {
                 let (kept, eof) = &*shared;
-                let tail = kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                let tail = kept.lock_or_recover();
                 // What the server wrote before it exited is in the pipe already; a process it
                 // started may hold the pipe open past that.
                 let (tail, _) = eof

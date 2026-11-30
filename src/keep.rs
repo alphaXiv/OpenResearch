@@ -20,6 +20,7 @@ use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::error::{anyhow, Result};
+use crate::sync_ext::LockExt;
 
 /// How long a child outlives the last server attached to it: past any restart, short of
 /// leaving work running long after orx is gone.
@@ -410,7 +411,7 @@ async fn keeper_program() -> Result<PathBuf> {
         // Resolving digests the embedded binary; once per data directory is enough.
         static RESOLVED: std::sync::Mutex<Option<(PathBuf, PathBuf)>> = std::sync::Mutex::new(None);
         let root = root();
-        let cached = RESOLVED.lock().unwrap().clone();
+        let cached = RESOLVED.lock_or_recover().clone();
         if let Some((resolved_root, host)) = cached {
             if resolved_root == root && host.is_file() {
                 return Ok(host);
@@ -423,7 +424,7 @@ async fn keeper_program() -> Result<PathBuf> {
         .await
         {
             Ok(Ok(host)) => {
-                *RESOLVED.lock().unwrap() = Some((root, host.clone()));
+                *RESOLVED.lock_or_recover() = Some((root, host.clone()));
                 return Ok(host);
             }
             // A test binary given `keep DIR` runs every test matching "keep", which keep children

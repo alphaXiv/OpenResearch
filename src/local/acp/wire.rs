@@ -8,6 +8,7 @@ use tokio::sync::{Notify, Semaphore};
 
 use crate::error::Result;
 use crate::keep::{Kept, KeptHandle};
+use crate::sync_ext::LockExt;
 
 /// The `_meta` key carrying a `terminal/create` request's identity, which survives a replay.
 pub(super) const REQUEST_META: &str = "orxRequest";
@@ -37,8 +38,8 @@ pub(crate) struct Wire {
 
 impl Wire {
     pub fn persist(&self) -> Result<()> {
-        let mut owner = self.owner.lock().unwrap();
-        owner["state"]["rpc"] = serde_json::to_value(&*self.state.lock().unwrap())?;
+        let mut owner = self.owner.lock_or_recover();
+        owner["state"]["rpc"] = serde_json::to_value(&*self.state.lock_or_recover())?;
         self.keeper.set_owner(&owner)
     }
 
@@ -64,7 +65,7 @@ impl Wire {
     pub async fn resumed_response(&self) -> Result<Value> {
         loop {
             let notified = self.response.notified();
-            if let Some(value) = self.state.lock().unwrap().prompt_result.clone() {
+            if let Some(value) = self.state.lock_or_recover().prompt_result.clone() {
                 if let Some(error) = value.get("error") {
                     let error: agent_client_protocol::Error =
                         serde_json::from_value(error.clone())?;
@@ -115,12 +116,12 @@ pub(super) fn connect(
     ));
     let replay_stdin = stdin.clone();
     let outgoing = wire.clone();
-    let base = wire.owner.lock().unwrap()["state"]["id_base"]
+    let base = wire.owner.lock_or_recover()["state"]["id_base"]
         .as_u64()
         .ok_or_else(|| crate::error::anyhow!("ACP keeper has no request id base"))?
         .checked_add(1)
         .ok_or_else(|| crate::error::anyhow!("ACP request id base is exhausted"))?;
-    wire.owner.lock().unwrap()["state"]["id_base"] = Value::from(base);
+    wire.owner.lock_or_recover()["state"]["id_base"] = Value::from(base);
     wire.persist()?;
     let ids = Arc::new(Mutex::new(HashMap::<String, Value>::new()));
     let incoming_ids = ids.clone();
@@ -143,9 +144,9 @@ pub(super) fn connect(
                 if let Some(id) = value.get("id").cloned() {
                     if value.get("method").is_some() {
                         let remapped = format!("{base}:{id}");
-                        ids.lock().unwrap().insert(remapped.clone(), id);
+                        ids.lock_or_recover().insert(remapped.clone(), id);
                         value["id"] = Value::String(remapped.clone());
-                        outgoing.state.lock().unwrap().outbound.insert(
+                        outgoing.state.lock_or_recover().outbound.insert(
                             remapped,
                             value["method"]
                                 .as_str()
@@ -154,7 +155,7 @@ pub(super) fn connect(
                         );
                     } else {
                         let key = id.to_string();
-                        let mut state = outgoing.state.lock().unwrap();
+                        let mut state = outgoing.state.lock_or_recover();
                         if let Some(request) = state.inbound.get(&key).cloned() {
                             answered_id = Some((key, request["_orxOffset"].clone()));
                             answer = !matches!(
@@ -177,7 +178,7 @@ pub(super) fn connect(
                 }
                 if let Some((id, offset)) = answered_id {
                     {
-                        let mut state = outgoing.state.lock().unwrap();
+                        let mut state = outgoing.state.lock_or_recover();
                         if state
                             .inbound
                             .get(&id)
@@ -221,8 +222,7 @@ pub(super) fn connect(
                 let injected = injected.get_or_insert_with(|| {
                     incoming
                         .state
-                        .lock()
-                        .unwrap()
+                        .lock_or_recover()
                         .inbound
                         .values()
                         .cloned()
@@ -260,8 +260,7 @@ pub(super) fn connect(
                             .unwrap_or_else(|| Value::from(offset));
                         let answered = incoming
                             .state
-                            .lock()
-                            .unwrap()
+                            .lock_or_recover()
                             .answered
                             .get(&request_offset.to_string())
                             .cloned();
@@ -272,13 +271,17 @@ pub(super) fn connect(
                                 stdin.write_all(format!("{answer}\n").as_bytes()).await?;
                                 stdin.flush().await?;
                             }
-                            incoming.state.lock().unwrap().inbound.remove(&key);
+                            incoming.state.lock_or_recover().inbound.remove(&key);
                             incoming.processed();
                             continue;
                         }
                         let mut pending = value.clone();
                         pending["_orxOffset"] = request_offset.clone();
-                        incoming.state.lock().unwrap().inbound.insert(key, pending);
+                        incoming
+                            .state
+                            .lock_or_recover()
+                            .inbound
+                            .insert(key, pending);
                         if value["method"] == "terminal/create" {
                             let identity = format!("{}:{request_offset}", incoming.keeper.id());
                             let meta = value
@@ -301,15 +304,15 @@ pub(super) fn connect(
                             .as_str()
                             .map(str::to_owned)
                             .unwrap_or_else(|| id.to_string());
-                        let pending = incoming.state.lock().unwrap().outbound.remove(&key);
+                        let pending = incoming.state.lock_or_recover().outbound.remove(&key);
                         if pending
                             .as_ref()
                             .is_some_and(|method| method == "session/prompt")
                         {
-                            incoming.state.lock().unwrap().prompt_result = Some(value.clone());
+                            incoming.state.lock_or_recover().prompt_result = Some(value.clone());
                             incoming.response.notify_one();
                         }
-                        if let Some(original) = incoming_ids.lock().unwrap().remove(&key) {
+                        if let Some(original) = incoming_ids.lock_or_recover().remove(&key) {
                             value["id"] = original;
                         } else {
                             incoming.processed();
@@ -354,7 +357,7 @@ async fn next_message(
         if let Ok(value) = serde_json::from_str(&line) {
             return Ok(Some((value, offset)));
         }
-        let mut tail = discarded.lock().unwrap();
+        let mut tail = discarded.lock_or_recover();
         tail.push_str(&line);
         tail.push('\n');
         let mut start = tail

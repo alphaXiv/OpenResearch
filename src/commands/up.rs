@@ -44,6 +44,7 @@ use crate::local::opencode::AgentHost;
 use crate::store::{
     now_ms, SshHostTest, Store, StoredAgentSelection, StoredChatSession, StoredRun,
 };
+use crate::sync_ext::LockExt;
 use crate::updates;
 use crate::workspace_state::{GlobalWorkspaceState, WorkspaceState};
 use crate::{browser, UpArgs};
@@ -537,7 +538,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     if let Some(server) = control_server {
         server.shutdown().await;
     }
-    state.dashboard_locks.lock().unwrap().clear();
+    state.dashboard_locks.lock_or_recover().clear();
     served.map_err(|error| anyhow!("orx up: server error: {error}"))?;
     if hand_off {
         if let Err(error) =
@@ -796,9 +797,7 @@ fn relay_stderr() -> std::io::Result<()> {
             }
             if flush {
                 let (count, passed) = &*passed;
-                *count
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) += 1;
+                *count.lock_or_recover() += 1;
                 passed.notify_all();
             }
             line.clear();
@@ -853,11 +852,7 @@ pub(crate) fn flush_stderr() {
         return;
     };
     let (count, passed) = &*relay.flushed;
-    let lock = || {
-        count
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    };
+    let lock = || count.lock_or_recover();
     let before = *lock();
     if std::io::stderr().write_all(FLUSH).is_ok() {
         let _ = passed.wait_timeout_while(lock(), Duration::from_secs(1), |count| *count == before);
@@ -1000,7 +995,7 @@ struct ProjectAdmissionLease {
 
 impl Drop for ProjectAdmissionLease {
     fn drop(&mut self) {
-        let mut state = self.inner.lock().unwrap();
+        let mut state = self.inner.lock_or_recover();
         if let Some(count) = state.admissions.get_mut(&self.project_id) {
             *count -= 1;
             if *count == 0 {
@@ -1017,13 +1012,16 @@ struct ProjectDeletionLease {
 
 impl Drop for ProjectDeletionLease {
     fn drop(&mut self) {
-        self.inner.lock().unwrap().deleting.remove(&self.project_id);
+        self.inner
+            .lock_or_recover()
+            .deleting
+            .remove(&self.project_id);
     }
 }
 
 impl ProjectLifecycle {
     fn admit(&self, project_id: &str) -> Option<ProjectAdmissionLease> {
-        let mut state = self.inner.lock().unwrap();
+        let mut state = self.inner.lock_or_recover();
         if state.deleting.contains(project_id)
             || (project_id == "__project_create__" && !state.deleting.is_empty())
         {
@@ -1037,7 +1035,7 @@ impl ProjectLifecycle {
     }
 
     fn begin_delete(&self, project_id: &str) -> Option<ProjectDeletionLease> {
-        let mut state = self.inner.lock().unwrap();
+        let mut state = self.inner.lock_or_recover();
         if state.deleting.contains(project_id)
             || state
                 .admissions
@@ -1062,7 +1060,7 @@ impl ProjectLifecycle {
     }
 
     fn operation_count(&self) -> usize {
-        let state = self.inner.lock().unwrap();
+        let state = self.inner.lock_or_recover();
         state.admissions.values().copied().sum::<usize>() + state.deleting.len()
     }
 }
@@ -3267,7 +3265,7 @@ impl Progress {
 
     fn update(&self, change: impl FnOnce(&mut Operation)) {
         if let Some((operations, id)) = &self.0 {
-            if let Some(operation) = operations.lock().unwrap().get_mut(id) {
+            if let Some(operation) = operations.lock_or_recover().get_mut(id) {
                 change(operation);
             }
         }
@@ -3286,7 +3284,7 @@ where
 {
     let id = uuid::Uuid::new_v4().to_string();
     let progress = Progress(background.then(|| {
-        let mut running = operations.lock().unwrap();
+        let mut running = operations.lock_or_recover();
         running.retain(|_, operation| {
             operation
                 .finished
@@ -3333,7 +3331,7 @@ where
 
 /// How background work is going; a finished one stays readable for a while.
 async fn get_operation(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
-    let operation = state.operations.lock().unwrap().get(&id).cloned();
+    let operation = state.operations.lock_or_recover().get(&id).cloned();
     let operation = operation.ok_or_else(|| {
         ApiError(
             StatusCode::NOT_FOUND,
@@ -6908,7 +6906,7 @@ async fn set_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq>
     tokio::task::spawn_blocking(move || crate::config::set_settings_data_dir(Some(path)))
         .await
         .map_err(|e| ApiError::from(anyhow!("settings task failed: {e}")))??;
-    state.dashboard_locks.lock().unwrap().push(next_lock);
+    state.dashboard_locks.lock_or_recover().push(next_lock);
     state.chat.shutdown_harnesses().await;
     state.reopen.store(true, Ordering::SeqCst);
     state.restart.notify_one();
@@ -7121,7 +7119,7 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
         let last = std::sync::Mutex::new(0i64);
         let on_progress = move |p: MoveProgress| {
             let now = crate::store::now_ms();
-            let mut guard = last.lock().unwrap();
+            let mut guard = last.lock_or_recover();
             let is_edge = p.copied_bytes == 0 || p.copied_bytes >= p.total_bytes;
             if is_edge || now - *guard >= 120 {
                 *guard = now;
@@ -7136,7 +7134,7 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
 
         match result {
             Ok(Ok(outcome)) => {
-                dashboard_locks.lock().unwrap().push(next_lock);
+                dashboard_locks.lock_or_recover().push(next_lock);
                 // Close any child spawned while a cross-filesystem copy ran.
                 chat.shutdown_harnesses().await;
                 chat.emit_event("datadir.move.done", json!(outcome));
@@ -9650,7 +9648,7 @@ fn enqueue_claude_catalog(
     cached_at: std::time::Instant,
     request: ClaudeCatalogRequest,
 ) {
-    let mut queue = state.claude_catalog_queue.lock().unwrap();
+    let mut queue = state.claude_catalog_queue.lock_or_recover();
     queue.latest = Some((cached_at, request));
     if queue.running {
         return;
@@ -9660,7 +9658,7 @@ fn enqueue_claude_catalog(
     tokio::spawn(async move {
         loop {
             let next = {
-                let mut queue = state.claude_catalog_queue.lock().unwrap();
+                let mut queue = state.claude_catalog_queue.lock_or_recover();
                 match queue.latest.take() {
                     Some(next) => next,
                     None => {
@@ -10430,11 +10428,7 @@ fn spawn_catalog_fill(state: AppState, snapshot_at: std::time::Instant, fill_id:
             // Emit regardless of the race outcome: a fill that lost it still ran
             // real probes, and its timings are real data. Settings load +
             // outbox persist are sync IO — keep them off the runtime workers.
-            let timings = std::mem::take(
-                &mut *probe_timings
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner()),
-            );
+            let timings = std::mem::take(&mut *probe_timings.lock_or_recover());
             let duration_ms = started.elapsed().as_millis() as u64;
             tokio::task::spawn_blocking(move || {
                 crate::telemetry::harness::capture_detect(

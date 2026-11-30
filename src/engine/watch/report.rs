@@ -3,7 +3,7 @@
 //! and what it has found. Unlike a look, an update reads the chat. Updates run in `orx up` only.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -14,6 +14,7 @@ use crate::local::chat::ChatHost;
 use crate::local::harness::{sign_in_revision, OneShot, OneShotAuthError, OneShotQuality};
 use crate::local::model::LocalExperiment;
 use crate::store::{ChatReport, ReportOutcome, ReportTaken, Store, StoredChatSession};
+use crate::sync_ext::LockExt;
 
 /// The open card's body in pixels: half of a window about 860px tall. A report that would fill more
 /// than one and a half of these is written again shorter.
@@ -105,10 +106,7 @@ fn held() -> &'static Mutex<HashMap<String, (i64, u32)>> {
 }
 
 fn is_writing(chat: &str) -> bool {
-    writing()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .contains(chat)
+    writing().lock_or_recover().contains(chat)
 }
 
 const WATCHING_OFF: &str =
@@ -339,8 +337,7 @@ async fn pass(host: &Arc<ChatHost>) -> Result<()> {
         }
         for id in store.due_chat_reports()? {
             let holding = held()
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
+                .lock_or_recover()
                 .get(&id)
                 .is_some_and(|(until, _)| *until > now);
             if is_writing(&id) || holding {
@@ -373,10 +370,7 @@ async fn pass(host: &Arc<ChatHost>) -> Result<()> {
                 emit(host, &chat.id);
             }
         } else if watching == Watching::NeedsPick {
-            let fresh = offered()
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(chat.id.clone());
+            let fresh = offered().lock_or_recover().insert(chat.id.clone());
             // A page may have read the report while the routes were unknown, with no offer.
             if fresh {
                 emit(host, &chat.id);
@@ -387,10 +381,7 @@ async fn pass(host: &Arc<ChatHost>) -> Result<()> {
 }
 
 fn start(host: &Arc<ChatHost>, chat: &str, watching: Watching) {
-    let fresh = writing()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(chat.to_owned());
+    let fresh = writing().lock_or_recover().insert(chat.to_owned());
     if !fresh {
         return;
     }
@@ -399,7 +390,7 @@ fn start(host: &Arc<ChatHost>, chat: &str, watching: Watching) {
     tokio::spawn(async move {
         emit(&host, &chat);
         let written = write(&chat, &watching).await;
-        let mut held = held().lock().unwrap_or_else(PoisonError::into_inner);
+        let mut held = held().lock_or_recover();
         match written {
             Ok(()) => {
                 held.remove(&chat);
@@ -415,10 +406,7 @@ fn start(host: &Arc<ChatHost>, chat: &str, watching: Watching) {
             }
         }
         drop(held);
-        writing()
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&chat);
+        writing().lock_or_recover().remove(&chat);
         emit(&host, &chat);
         wake().notify_one();
     });

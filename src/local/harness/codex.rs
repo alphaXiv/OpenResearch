@@ -63,6 +63,7 @@ use crate::local::usage::{
     remaining_percent, PlanCredits, PlanResets, PlanWindow, Read, ResetCredit, Snapshot, Unanswered,
 };
 use crate::store::{Store, StoredChatMessage};
+use crate::sync_ext::LockExt;
 
 fn codex_native_usage(usage: &Value) -> crate::store::TokenUsage {
     let field = |name| usage.get(name).and_then(Value::as_u64);
@@ -103,7 +104,7 @@ fn token_notification<'a>(
     ) else {
         return None;
     };
-    let known = models.lock().unwrap().get(&key).cloned();
+    let known = models.lock_or_recover().get(&key).cloned();
     let model = known.or_else(|| {
         let opened;
         let store = match store {
@@ -116,7 +117,7 @@ fn token_notification<'a>(
         let model = store
             .and_then(|store| rerouted_model(store, thread, turn))
             .or_else(|| rollout_turn_model(thread, turn))?;
-        models.lock().unwrap().insert(key, model.clone());
+        models.lock_or_recover().insert(key, model.clone());
         Some(model)
     });
     Some(TokenNotification {
@@ -143,8 +144,7 @@ pub(crate) fn capture_reroute(store: Option<&Store>, models: &TurnModels, params
         return;
     };
     models
-        .lock()
-        .unwrap()
+        .lock_or_recover()
         .insert((thread.to_string(), turn.to_string()), model.to_string());
     let identity = crate::store::InvocationIdentity {
         harness: "codex".into(),
@@ -2172,7 +2172,7 @@ impl Harness for Codex {
         type Inventory = (std::time::Instant, PathBuf, Vec<(String, PathBuf)>);
         static CACHE: std::sync::Mutex<Option<Inventory>> = std::sync::Mutex::new(None);
         let home = native_store::codex_home(NativeStore::Legacy);
-        let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut cache = CACHE.lock_or_recover();
         if let Some((at, cached_home, dirs)) = &*cache {
             if *cached_home == home && at.elapsed() < Duration::from_secs(60) {
                 return dirs.clone();

@@ -35,6 +35,7 @@ mod plane;
 mod process;
 mod remote;
 mod store;
+mod sync_ext;
 mod telemetry;
 mod updates;
 mod workspace_state;

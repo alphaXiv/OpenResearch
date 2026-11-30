@@ -1,5 +1,6 @@
 use super::{askpass::Askpass, deadline, Config, Unsupported};
 use crate::jobs::ssh::sh_quote;
+use crate::sync_ext::LockExt;
 use anyhow::{anyhow, bail, Context, Result};
 use orx_host_proto::{ErrorCode, Message, Request, Response, MAX_FRAME_LEN, PROTOCOL_VERSION};
 use sha2::{Digest, Sha256};
@@ -281,7 +282,7 @@ pub(crate) fn read_stderr(
                     }
                 }
             }
-            let mut tail = writer.lock().unwrap();
+            let mut tail = writer.lock_or_recover();
             tail.extend_from_slice(&bytes[..len]);
             if tail.len() > 16 * 1024 {
                 let excess = tail.len() - 16 * 1024;
@@ -727,10 +728,10 @@ impl Session {
                 self.authenticated
                     .store(ended["authenticated"] == true, Ordering::Relaxed);
                 let stderr = ended["stderr"].as_str().unwrap_or_default();
-                *self.stderr_tail.lock().unwrap() = stderr.as_bytes().to_vec();
+                *self.stderr_tail.lock_or_recover() = stderr.as_bytes().to_vec();
             }
         }
-        let tail = self.stderr_tail.lock().unwrap();
+        let tail = self.stderr_tail.lock_or_recover();
         let stderr = String::from_utf8_lossy(&tail);
         let retry_closure = retry_closure || self.authenticated.load(Ordering::Relaxed);
         let mut failure = failure(&error.to_string(), &stderr, code, retry_closure);

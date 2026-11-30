@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 use crate::error::{anyhow, Context, Result};
+use crate::sync_ext::LockExt;
 
 #[path = "opencode_db.rs"]
 pub mod opencode_database;
@@ -899,7 +900,7 @@ pub fn prepare_cursor(store: NativeStore) -> Result<PathBuf> {
 }
 
 pub(crate) fn prepare_links(root: &Path, lock_root: &Path, sources: &[PathBuf]) -> Result<()> {
-    let _guard = LINK_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let _guard = LINK_LOCK.lock_or_recover();
     std::fs::create_dir_all(root)?;
     let mut process_lock = sources
         .iter()

@@ -32,6 +32,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
 
 use crate::error::{anyhow, Result};
+use crate::sync_ext::LockExt;
 
 /// Env contract the harness adapters put in the server's `env` block, so the
 /// values survive however the harness spawns us. `token` is Claude's per-child
@@ -201,17 +202,17 @@ pub async fn run() -> Result<()> {
                         json!({ "content": [{ "type": "text", "text": e.to_string() }], "isError": true })
                     });
                     if let Some(key) = &finished {
-                        running.lock().unwrap().remove(key);
+                        running.lock_or_recover().remove(key);
                     }
                     let _ = out.send(reply(id, result));
                 });
                 if let Some(key) = key {
-                    calls.lock().unwrap().insert(key, call.abort_handle());
+                    calls.lock_or_recover().insert(key, call.abort_handle());
                 }
             }
             Some("notifications/cancelled") => {
                 if let Some(key) = msg.pointer("/params/requestId").map(Value::to_string) {
-                    if let Some(call) = calls.lock().unwrap().remove(&key) {
+                    if let Some(call) = calls.lock_or_recover().remove(&key) {
                         call.abort();
                     }
                 }

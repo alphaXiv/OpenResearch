@@ -36,6 +36,7 @@ use crate::commands::remote_host::{
 };
 use crate::error::{anyhow, Result};
 use crate::jobs::ssh::{HostKeyPolicy, SshTarget};
+use crate::sync_ext::RwLockExt;
 use crate::{browser, UpArgs};
 
 /// How long to wait for the remote server to answer through the forward.
@@ -171,7 +172,7 @@ fn saved_sessions_dir() -> std::path::PathBuf {
 
 async fn save_session(session: &RemoteSession) -> Result<()> {
     let info = session.info.read().await;
-    let instance = session.expected_instance.read().unwrap().clone();
+    let instance = session.expected_instance.read_or_recover().clone();
     let Some(instance) = instance else {
         return Ok(());
     };
@@ -528,7 +529,7 @@ async fn update_session_if_current(
 }
 
 fn advance_generation(session: &RemoteSession, clear_expected_instance: bool) -> u64 {
-    let mut expected = session.expected_instance.write().unwrap();
+    let mut expected = session.expected_instance.write_or_recover();
     if clear_expected_instance {
         *expected = None;
     }
@@ -540,7 +541,7 @@ fn set_expected_instance_if_current(
     generation: u64,
     instance_id: String,
 ) -> bool {
-    let mut expected = session.expected_instance.write().unwrap();
+    let mut expected = session.expected_instance.write_or_recover();
     if session.generation.load(Ordering::SeqCst) != generation {
         return false;
     }
@@ -649,7 +650,7 @@ async fn prepare_remote_session_inner(session: Arc<RemoteSession>, generation: u
             return;
         }
     };
-    let expected_instance = session.expected_instance.read().unwrap().clone();
+    let expected_instance = session.expected_instance.read_or_recover().clone();
     let running = remote_host_status(&session.target, &remote_orx.path, &paths).await;
     if session.generation.load(Ordering::SeqCst) != generation {
         return;
@@ -932,7 +933,7 @@ async fn install_and_connect(
     } else {
         generation
     };
-    let expected = session.expected_instance.read().unwrap().clone();
+    let expected = session.expected_instance.read_or_recover().clone();
     let result = async {
         if let Some(instance) = &expected {
             let operation = format!(

@@ -18,6 +18,7 @@ use crate::keep::{
     self, Exit, Io, Keep, Kept, KeptHandle, KeptStdin, KeptStdout, Liveness, Owner, Record, Retain,
 };
 use crate::store::Store;
+use crate::sync_ext::LockExt;
 
 /// Output a terminal replays to a page that attaches, held by its keeper and by this server.
 const SCROLLBACK: usize = 2 << 20;
@@ -157,10 +158,10 @@ impl Terminals {
     ) -> Result<Opened> {
         let _opening = self.opening.lock().await;
         let _admitted = admit()?;
-        if let Some(message) = self.ended.lock().unwrap().get(id) {
+        if let Some(message) = self.ended.lock_or_recover().get(id) {
             return Ok(Opened::Ended(message.clone()));
         }
-        let existing = self.live.lock().unwrap().get(id).cloned();
+        let existing = self.live.lock_or_recover().get(id).cloned();
         if let Some(terminal) = existing {
             if terminal.project_id != project_id {
                 return Err(anyhow!("This terminal belongs to another project."));
@@ -170,7 +171,7 @@ impl Terminals {
                 return Ok(Opened::Live(terminal, subscription));
             }
             // The tab's task became a chat: its shell moves to the chat's checkout.
-            self.live.lock().unwrap().remove(id);
+            self.live.lock_or_recover().remove(id);
             terminal.handle.stop(STOP_TIMEOUT).await;
         }
 
@@ -189,8 +190,7 @@ impl Terminals {
         let subscription = terminal.subscribe();
         tokio::spawn(pump(Arc::downgrade(&terminal), output));
         self.live
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .insert(id.to_string(), terminal.clone());
         Ok(Opened::Live(terminal, subscription))
     }
@@ -200,14 +200,14 @@ impl Terminals {
         // Waits out an open in flight, which would otherwise start its shell after the tab is gone.
         let opening = self.opening.lock().await;
         let terminal = {
-            let mut live = self.live.lock().unwrap();
+            let mut live = self.live.lock_or_recover();
             match live.get(id) {
                 Some(terminal) if terminal.project_id != project_id => return false,
                 Some(_) => live.remove(id),
                 None => None,
             }
         };
-        self.ended.lock().unwrap().remove(id);
+        self.ended.lock_or_recover().remove(id);
         drop(opening);
         if let Some(terminal) = terminal {
             terminal.handle.stop(STOP_TIMEOUT).await;
@@ -219,7 +219,7 @@ impl Terminals {
     pub(super) async fn close_where(&self, matches: impl Fn(&str, Option<&str>) -> bool) {
         let opening = self.opening.lock().await;
         let closing: Vec<_> = {
-            let mut live = self.live.lock().unwrap();
+            let mut live = self.live.lock_or_recover();
             let ids: Vec<_> = live
                 .iter()
                 .filter(|(_, terminal)| {
@@ -256,7 +256,7 @@ impl Terminals {
                         .exit
                         .as_ref()
                         .map_or_else(|| json!({ "type": "gone" }), exit_message);
-                    self.ended.lock().unwrap().insert(terminal_id, message);
+                    self.ended.lock_or_recover().insert(terminal_id, message);
                 }
                 if let Err(error) = keep::remove(&entry.id) {
                     eprintln!("orx up: {error:#}");
@@ -268,7 +268,7 @@ impl Terminals {
                 Err(error) => {
                     eprintln!("orx up: could not reattach terminal {terminal_id}: {error:#}");
                     let gone = json!({ "type": "gone" });
-                    self.ended.lock().unwrap().insert(terminal_id, gone);
+                    self.ended.lock_or_recover().insert(terminal_id, gone);
                     continue;
                 }
             };
@@ -300,7 +300,7 @@ impl Terminals {
             let (terminal, output) =
                 Terminal::new(kept, state.project_id, state.session_id, answered_until);
             tokio::spawn(pump(Arc::downgrade(&terminal), output));
-            self.live.lock().unwrap().insert(terminal_id, terminal);
+            self.live.lock_or_recover().insert(terminal_id, terminal);
         }
     }
 
@@ -315,7 +315,7 @@ impl Terminals {
 
     /// Lets go of every terminal without ending it.
     fn release(&self) {
-        for (_, terminal) in self.live.lock().unwrap().drain() {
+        for (_, terminal) in self.live.lock_or_recover().drain() {
             terminal.handle.detach();
         }
     }
@@ -406,14 +406,14 @@ impl Terminal {
 
     async fn write(&self, bytes: &[u8]) {
         let mut input = self.input.lock().await;
-        self.view.lock().unwrap().cursor_query = false;
+        self.view.lock_or_recover().cursor_query = false;
         // A keeper that is gone reports the shell's exit through the output.
         let _ = input.write_all(bytes).await;
     }
 
     async fn output(&self, offset: u64, bytes: Vec<u8>) {
         let (frames, live, answer) = {
-            let mut view = self.view.lock().unwrap();
+            let mut view = self.view.lock_or_recover();
             let scan = scan_queries(&mut view.held, offset, &bytes, self.answered_until);
             view.cursor_query |= scan.asked;
             view.scrollback.extend(&scan.shown);
@@ -435,7 +435,7 @@ impl Terminal {
 
     async fn exited(&self, exit: Exit) {
         let frames = {
-            let mut view = self.view.lock().unwrap();
+            let mut view = self.view.lock_or_recover();
             view.exit = Some(exit.clone());
             view.viewer.as_ref().map(|viewer| viewer.frames.clone())
         };
@@ -449,7 +449,7 @@ impl Terminal {
     /// Makes the caller this terminal's only viewer.
     fn subscribe(&self) -> Subscription {
         let (sender, frames) = mpsc::channel(64);
-        let mut view = self.view.lock().unwrap();
+        let mut view = self.view.lock_or_recover();
         view.viewers += 1;
         let generation = view.viewers;
         view.viewer = Some(Viewer {
@@ -520,7 +520,7 @@ impl Terminal {
 
     async fn unsubscribe(&self, generation: u64) {
         let answer = {
-            let mut view = self.view.lock().unwrap();
+            let mut view = self.view.lock_or_recover();
             if view
                 .viewer
                 .as_ref()

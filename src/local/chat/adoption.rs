@@ -16,6 +16,7 @@ use crate::error::{anyhow, bail, Result};
 use crate::keep::{self, Liveness, Owner, Record};
 use crate::local::harness::{session_harness, Adoption, Harness};
 use crate::store::{Store, StoredChatTurn};
+use crate::sync_ext::LockExt;
 
 /// How long a harness may take to take back one agent before it is stopped instead.
 const ADOPT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -196,8 +197,7 @@ async fn adopt(
             Ok(()) => {
                 if let Some(resume) = resume.clone().filter(|_| resume_at.is_some()) {
                     chat.resumable
-                        .lock()
-                        .unwrap()
+                        .lock_or_recover()
                         .insert(session_id.clone(), resume);
                 }
             }
@@ -319,8 +319,7 @@ pub(super) async fn resume_turns(
     let store = Store::open()?;
     let pending: Vec<(String, Resumable)> = chat
         .resumable
-        .lock()
-        .unwrap()
+        .lock_or_recover()
         .iter()
         .map(|(session_id, resume)| (session_id.clone(), resume.clone()))
         .collect();
@@ -330,7 +329,7 @@ pub(super) async fn resume_turns(
         let Some(guard) = TurnGuard::claim(chat, &session_id, None).await else {
             continue;
         };
-        chat.resumable.lock().unwrap().remove(&session_id);
+        chat.resumable.lock_or_recover().remove(&session_id);
         match resumed(chat, &store, &session_id, &resume) {
             Ok(ctx) => claimed.push((ctx, guard)),
             Err(error) => {

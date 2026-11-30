@@ -7,6 +7,7 @@ use sha2::{Digest, Sha256};
 
 use super::{control_dir, hosts::config_quote, route_configuration, sh_quote, SshTarget};
 use crate::error::{anyhow, Result};
+use crate::sync_ext::RwLockExt;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Query {
@@ -36,8 +37,7 @@ static PREPARATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 pub(super) fn cached(target: &SshTarget) -> Option<Prepared> {
     CONNECTIONS
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .read_or_recover()
         .get(&(
             control_dir(),
             target.dest.clone(),
@@ -264,17 +264,14 @@ pub(super) async fn prepare(target: &SshTarget, refresh: bool) -> Result<Prepare
         target.auth_agent.as_deref(),
     )
     .await?;
-    CONNECTIONS
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(
-            (
-                control_dir(),
-                target.dest.clone(),
-                target.auth_agent.clone(),
-            ),
-            connection.clone(),
-        );
+    CONNECTIONS.write_or_recover().insert(
+        (
+            control_dir(),
+            target.dest.clone(),
+            target.auth_agent.clone(),
+        ),
+        connection.clone(),
+    );
     Ok(connection)
 }
 
