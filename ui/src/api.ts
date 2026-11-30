@@ -228,6 +228,8 @@ export interface UiState {
   seenNudges?: string[];
   /** When this copy first opened its store, in ms; null for one older than the field, absent from a server too old to say. */
   createdAt?: number | null;
+  /** The icon the user gave this machine; null for none, absent from a server too old to keep one. */
+  machineIcon?: AgentIcon | null;
 }
 
 /** What openresearch.sh features in the model picker, as `orx up` last fetched it. */
@@ -2432,6 +2434,8 @@ export function createApi(
     runWatching?: boolean;
     statusForNewChats?: boolean;
     seenNudges?: string[];
+    /** Null clears it. */
+    machineIcon?: AgentIcon | null;
   }) => post<UiState>("/api/settings/ui-state", body);
 
   const completeOnboarding = (selection: OnboardingSelection) =>

@@ -855,6 +855,7 @@ mod tests {
         with_store(|store| {
             session(&store, "chat", "project");
             store.conn.execute_batch("DROP TRIGGER chat_search_insert; DROP TRIGGER chat_search_update; DROP TRIGGER chat_search_delete;").unwrap();
+            crate::store::tests::set_up_by_another_build(store.data_dir());
             for i in 0..250 {
                 store
                     .upsert_chat_message(&message(&format!("message-{i}"), "chat", "older history"))
