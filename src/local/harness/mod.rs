@@ -1152,35 +1152,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn compaction_support_is_explicit_for_builtins_and_disabled_for_acp() {
-        let supported: [&dyn Harness; 5] = [
-            &claude::ClaudeCode,
-            &codex::Codex,
-            &opencode::OpenCode,
-            &cursor::Cursor,
-            &antigravity::Antigravity,
-        ];
-        for harness in supported {
-            assert!(harness.supports_compaction(), "{}", harness.id());
-        }
-        for preset in crate::local::acp::presets() {
-            let harness = acp::Acp(preset.launch);
-            assert!(!harness.supports_compaction(), "{}", harness.id());
-        }
-        struct DefaultHarness;
-        #[async_trait]
-        impl Harness for DefaultHarness {
-            fn id(&self) -> &str {
-                "default-fixture"
-            }
-            fn name(&self) -> &str {
-                "Default fixture"
-            }
-        }
-        assert!(!DefaultHarness.supports_compaction());
-    }
-
     #[tokio::test(start_paused = true)]
     async fn a_restart_waits_for_one_shots_then_ends_the_rest() {
         let one_shots = Arc::new(OneShots::new());

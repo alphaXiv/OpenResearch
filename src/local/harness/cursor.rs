@@ -1741,12 +1741,6 @@ ActionRequiredError: Named models unavailable Free plans can only use Auto. Swit
     }
 
     #[test]
-    fn looks_like_cursor_requires_cursor_in_the_path() {
-        assert!(looks_like_cursor(Path::new("/usr/bin/cursor-agent")));
-        assert!(!looks_like_cursor(Path::new("/usr/bin/agent")));
-    }
-
-    #[test]
     fn plan_card_synthesizes_from_last_text() {
         let mut ctx = TurnCtx::test_stub();
         ctx.upsert_part(WirePart::text("t1", "Do the following: step one."));

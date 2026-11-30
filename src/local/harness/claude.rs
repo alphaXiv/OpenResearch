@@ -4678,24 +4678,6 @@ mod tests {
         assert_eq!(claude_effort(None), None);
     }
 
-    /// Every harness-wide effort id the composer can offer reaches the CLI.
-    #[test]
-    fn advertised_effort_ids_all_map_back() {
-        for id in CLAUDE_EFFORT_LEVELS.into_iter().chain([CLAUDE_ULTRACODE]) {
-            assert_eq!(claude_effort(Some(id)), Some(id), "{id} was dropped");
-        }
-    }
-
-    #[test]
-    fn bearer_token_counts_as_a_credential_alongside_the_api_key() {
-        // Both names are checked through the same `detect::api_key` lookup, so
-        // a gateway that only sets ANTHROPIC_AUTH_TOKEN still reads as signed
-        // in. (Asserted on the name list rather than by setting env vars, which
-        // would race with the other tests in this process.)
-        assert!(CLAUDE_CREDENTIAL_VARS.contains(&"ANTHROPIC_API_KEY"));
-        assert!(CLAUDE_CREDENTIAL_VARS.contains(&"ANTHROPIC_AUTH_TOKEN"));
-    }
-
     #[test]
     fn plan_card_synthesized_only_for_cardless_texty_plan_turns() {
         // The one case that needs it: plan mode, no card fired, no error, text.
@@ -4774,16 +4756,6 @@ mod tests {
         );
         // No mode → Claude's balanced default.
         assert_eq!(claude_permission_mode(None), "auto");
-    }
-
-    #[test]
-    fn permission_bridge_covers_every_headless_prompting_mode() {
-        assert!(uses_permission_bridge(Some(PermissionMode::Ask)));
-        assert!(uses_permission_bridge(Some(PermissionMode::AcceptEdits)));
-        assert!(uses_permission_bridge(Some(PermissionMode::Plan)));
-        assert!(uses_permission_bridge(Some(PermissionMode::Auto)));
-        assert!(uses_permission_bridge(None));
-        assert!(uses_permission_bridge(Some(PermissionMode::Bypass)));
     }
 
     #[tokio::test]

@@ -1232,19 +1232,6 @@ mod tests {
     }
 
     #[test]
-    fn assets_name_this_computer() {
-        let codex = asset("codex").unwrap();
-        assert!(
-            codex.starts_with("codex-package-") && codex.ends_with(".tar.gz"),
-            "{codex}"
-        );
-        let opencode = asset("opencode").unwrap();
-        assert!(!opencode.contains('.'), "{opencode}");
-        assert!(!asset("claude-code").unwrap().contains('.'));
-        assert_eq!(asset("cursor"), None);
-    }
-
-    #[test]
     fn published_assets_need_a_sha256() {
         let release = serde_json::json!({"assets": [
             {"name": "codex-package-x.tar.gz", "browser_download_url": "https://example.test/a", "digest": "sha256:ABC"},

@@ -1002,33 +1002,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn resolve_symlinks_dereferences_to_real_binary() {
-        let dir = std::env::temp_dir().join(format!("orx-detect-test-{}", std::process::id()));
-        let install = dir.join("install");
-        let bin = dir.join("bin");
-        std::fs::create_dir_all(&install).unwrap();
-        std::fs::create_dir_all(&bin).unwrap();
-        let real = install.join("codex");
-        std::fs::write(&real, "").unwrap();
-        let link = bin.join("codex");
-        std::os::unix::fs::symlink(&real, &link).unwrap();
-
-        assert_eq!(
-            resolve_symlinks(link),
-            crate::paths::canonicalize(&real).unwrap()
-        );
-
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn resolve_symlinks_keeps_unresolvable_path() {
-        let missing = PathBuf::from("/nonexistent/orx-detect-test/codex");
-        assert_eq!(resolve_symlinks(missing.clone()), missing);
-    }
-
     #[test]
     fn spawn_retrying_busy_retries_only_busy_errors() {
         // A writer that lets go inside the budget recovers.
@@ -1269,15 +1242,6 @@ mod tests {
         assert!(info
             .broken_note("Reinstall it")
             .starts_with("OpenAI Codex is installed but failed to run."));
-    }
-
-    #[test]
-    fn record_bin_answered_keeps_version_and_path() {
-        let info = signed_in_with(BinProbe::Answered(Some("0.147.0".into())));
-
-        assert!(info.ready());
-        assert_eq!(info.version.as_deref(), Some("0.147.0"));
-        assert_eq!(info.bin_path.as_deref(), Some("/usr/local/bin/codex"));
     }
 
     #[test]

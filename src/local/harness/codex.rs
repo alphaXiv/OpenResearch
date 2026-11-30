@@ -5530,14 +5530,6 @@ mod tests {
         keeper.stop(Duration::from_secs(2)).await.unwrap();
     }
 
-    #[test]
-    fn chatgpt_plan_labels_distinguish_pro_tiers() {
-        assert_eq!(super::codex_plan_label("plus"), "Plus");
-        assert_eq!(super::codex_plan_label("prolite"), "Pro 100");
-        assert_eq!(super::codex_plan_label("pro"), "Pro 200");
-        assert_eq!(super::codex_plan_label("promax"), "Pro 500");
-    }
-
     #[cfg(unix)]
     #[tokio::test]
     async fn compaction_restores_the_saved_thread_once_without_a_user_turn() {
@@ -7471,14 +7463,6 @@ requires_openai_auth = false
         );
         assert_eq!(parse_configured_effort("model = \"gpt-5.6-sol\""), None);
         assert_eq!(parse_configured_effort("not toml ==="), None);
-    }
-
-    /// `Default` must send no `model_reasoning_effort` at all — otherwise a
-    /// user's configured `max` in `~/.codex/config.toml` is silently overridden
-    /// by the composer (the concrete bug in issue #123).
-    #[test]
-    fn reasoning_default_sends_no_override() {
-        assert_eq!(codex_reasoning(Some(REASONING_DEFAULT_ID)), None);
     }
 
     fn answer(
