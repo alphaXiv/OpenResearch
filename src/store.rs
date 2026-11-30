@@ -1250,7 +1250,8 @@ impl Store {
             delay = (delay * 2).min(Duration::from_millis(50));
         }
         conn.busy_timeout(busy_timeout.saturating_sub(opened_at.elapsed()))?;
-        // Schemas only grow, so a store this build already set up needs no write lock to open.
+        // Schemas only grow, so a store this build already set up needs no write lock to open,
+        // unless an older build recreated a retired table that setup folds in and drops.
         let has_metadata: bool = conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'store_metadata')",
             [],
@@ -1258,7 +1259,8 @@ impl Store {
         )?;
         let set_up: bool = has_metadata
             && conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM store_metadata WHERE key = 'schema' AND value = ?1)",
+                "SELECT EXISTS(SELECT 1 FROM store_metadata WHERE key = 'schema' AND value = ?1)
+                    AND NOT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'chat_spawns')",
                 params![SCHEMA],
                 |row| row.get(0),
             )?;
@@ -16073,7 +16075,6 @@ pub(crate) mod tests {
                 .unwrap();
         store.conn.execute("INSERT INTO chat_messages (id, session_id, role, parts_json, created_at) VALUES ('brief-user', 'brief', 'user', ?1, 1)", params![parts]).unwrap();
         store.conn.execute("INSERT INTO chat_turns (id, session_id, assistant_message_id, client_turn_id, request_hash, prepared_input, settings_json, state, delivery_state, created_at, updated_at) VALUES ('turn', 'admitted', 'assistant', 'ct', 'hash', 'task', '{}', 'interrupted', 'accepted', 1, 1)", []).unwrap();
-        set_up_by_another_build(store.data_dir());
         drop(store);
         let store = Store::open_at(dir.clone()).unwrap();
         let queued = store.list_queued_chat_messages().unwrap();
