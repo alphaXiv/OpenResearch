@@ -1,14 +1,20 @@
 import { m } from "./paraglide/messages.js";
 import { showAlert } from "./components/ui/Toast";
 
-export async function copyToClipboard(text: string) {
+/** Resolves whether the text was copied; a failure is shown here. */
+export async function writeClipboard(text: string) {
   try {
     if (!navigator.clipboard) throw new Error(m.file_tree_clipboard_unavailable());
     await navigator.clipboard.writeText(text);
-    showAlert(m.common_copied(), "success");
+    return true;
   } catch (error) {
     showAlert(error instanceof Error ? error.message : String(error), "error");
+    return false;
   }
+}
+
+export async function copyToClipboard(text: string) {
+  if (await writeClipboard(text)) showAlert(m.common_copied(), "success");
 }
 
 async function pngOf(image: HTMLImageElement): Promise<Blob> {
