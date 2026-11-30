@@ -246,18 +246,22 @@ pub(crate) fn check_orx_run_calls(repo: &Path, revision: &str) -> Result<()> {
                 }
             }
         }
+        // Parameters can span lines, so bindings are read across the whole file.
+        let outside_imports = lines
+            .iter()
+            .enumerate()
+            .map(|(number, line)| if imports.contains(&number) { "" } else { line })
+            .collect::<Vec<_>>()
+            .join("\n");
         // A name the file binds again (a parameter, a loop variable, an assignment) may not be
         // the module where it is used, so its calls are left to the helper's warning.
         let mut certain = Vec::new();
         for alias in aliases {
             let alias = regex::escape(alias);
             let binds = regex::Regex::new(&format!(
-                r"(?:^|[^\w.]){alias}\s*(?::[^=]*)?=(?:[^=]|$)|\b(?:as|for|global|nonlocal|class|def|import)\s+(?:[\w.]+\s+as\s+)?{alias}\b|\b(?:def\s+\w+\s*\(|lambda\b)[^:]*\b{alias}\b"
+                r"(?m)(?:^|[^\w.]){alias}\s*(?::[^=\n]*)?=(?:[^=]|$)|\b(?:as|for|global|nonlocal|class|def|import)\s+(?:[\w.]+\s+as\s+)?{alias}\b|\bdef\s+\w+\s*\((?:[^()]|\([^()]*\))*\b{alias}\b|\blambda\b[^:\n]*\b{alias}\b"
             ))?;
-            let rebound = lines
-                .iter()
-                .enumerate()
-                .any(|(number, line)| !imports.contains(&number) && binds.is_match(line));
+            let rebound = binds.is_match(&outside_imports);
             if !rebound {
                 certain.push(alias);
             }
@@ -969,7 +973,7 @@ print('after eval', flush=True)
         .unwrap();
         std::fs::write(
             repo.join("eval.py"),
-            "import orx_run as orx\ndef score(orx):\n    return orx.accuracy\n",
+            "import orx_run as orx\ndef score(\n    model=load(\"m\"),\n    orx,\n):\n    return orx.accuracy\n",
         )
         .unwrap();
         git(&["add", "-A"]);
