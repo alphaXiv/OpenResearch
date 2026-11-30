@@ -10,6 +10,14 @@ use std::time::Duration;
 /// How long one inspect waits for a source copy before reporting it still running.
 const COPY_WAIT: Duration = Duration::from_secs(5);
 
+/// What `kubectl get -o json` lists.
+#[derive(Default, serde::Deserialize)]
+#[serde(default)]
+struct List {
+    #[serde(deserialize_with = "json::lenient")]
+    items: Option<Vec<serde_json::Value>>,
+}
+
 pub struct K8sAccount {
     context: Option<String>,
     namespace: String,
@@ -122,8 +130,8 @@ impl Api for K8sAccount {
                 None,
             )
             .await?;
-            let pods: serde_json::Value = serde_json::from_str(&body)?;
-            return Ok(if pods["items"].as_array().is_some_and(Vec::is_empty) {
+            let pods: List = json::fields(&serde_json::from_str(&body)?);
+            return Ok(if pods.items.is_some_and(|items| items.is_empty()) {
                 Observation::Gone {
                     reason:
                         "Outcome unavailable: the Job was deleted before orx recorded its outcome"
@@ -232,9 +240,9 @@ impl K8sAccount {
             None,
         )
         .await?;
-        let value: serde_json::Value = serde_json::from_str(&body)?;
-        let found: Vec<String> = value["items"]
-            .as_array()
+        let list: List = json::fields(&serde_json::from_str(&body)?);
+        let found: Vec<String> = list
+            .items
             .ok_or_else(|| anyhow!("Missing Kubernetes items"))?
             .iter()
             .map(k8s::resource_handle)
@@ -264,8 +272,8 @@ impl K8sAccount {
                 None,
             )
             .await?;
-            let remaining: serde_json::Value = serde_json::from_str(&remaining)?;
-            if !remaining["items"].as_array().is_some_and(Vec::is_empty) {
+            let remaining: List = json::fields(&serde_json::from_str(&remaining)?);
+            if !remaining.items.is_some_and(|items| items.is_empty()) {
                 return Err(anyhow!(
                     "Partial Kubernetes resources are still terminating"
                 ));

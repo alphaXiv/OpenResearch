@@ -19,6 +19,7 @@ use super::adapters::signals::{Host as SignalHost, Next as SignalNext};
 use super::adapters::{api, local::Local, openresearch, slurm::Slurm, ssh::Ssh};
 use super::clock::Clock;
 use super::handle::ApiAccount;
+use super::json::{fields, lenient};
 use super::transport::{Auth, Config, HostConn, Prompt, Status};
 use super::{
     handle_of, is_engine_row, Backend, ByteRange, Engine, FileIdent, Handle, LogFile, LogPage,
@@ -122,9 +123,9 @@ impl Key {
     }
 
     fn of_launch(launch: &LaunchSpec) -> Result<Self> {
-        let root = launch.options["root"].as_str().unwrap_or(DEFAULT_ROOT);
-        let context = launch.options["context"].as_str().map(str::to_owned);
-        Self::of_kind(&launch.kind, launch.target.clone(), root.into(), context)
+        let options = super::json::LaunchOptions::of(launch);
+        let root = options.root.unwrap_or_else(|| DEFAULT_ROOT.into());
+        Self::of_kind(&launch.kind, launch.target.clone(), root, options.context)
     }
 
     pub(super) fn of_handle(handle: &Handle) -> Result<Self> {
@@ -1241,11 +1242,12 @@ impl Runtime {
         if let Some(cause) = cause {
             let cause = cause.trim_end_matches(['.', ' ']);
             super::adapters::signals::settle_incomplete(&self.data_dir, &run.id, cause)?;
-            let status = super::adapters::signals::read_availability(&self.data_dir, &run.id)?;
+            let status = super::adapters::signals::read_availability(&self.data_dir, &run.id)?
+                .map(|status| super::adapters::signals::Availability::of(&status));
             let cause = status
                 .as_ref()
-                .filter(|value| value["state"] == "incomplete")
-                .and_then(|value| value["reason"].as_str())
+                .filter(|status| status.state.as_deref() == Some("incomplete"))
+                .and_then(|status| status.reason.as_str())
                 .unwrap_or(cause);
             let kept = self.held_signals(&run.id).is_ok_and(|s| s.is_some());
             self.engine.attention(
@@ -1677,8 +1679,24 @@ impl Commands for Runtime {
     }
 
     async fn compute(&self, action: &str, args: Value, prompt: Option<Prompt>) -> Result<Value> {
-        let backend = args["backend"].as_str().unwrap_or_default();
-        let host = args["host"].as_str().map(str::to_owned);
+        #[derive(Default, serde::Deserialize)]
+        #[serde(default, rename_all = "camelCase")]
+        struct Args {
+            #[serde(deserialize_with = "lenient")]
+            backend: Option<String>,
+            #[serde(deserialize_with = "lenient")]
+            host: Option<String>,
+            #[serde(deserialize_with = "lenient")]
+            container: Option<String>,
+            #[serde(deserialize_with = "lenient")]
+            no_container: Option<bool>,
+            #[serde(deserialize_with = "lenient")]
+            address: Option<String>,
+            caller_python_overrides: Value,
+        }
+        let args: Args = fields(&args);
+        let backend = args.backend.as_deref().unwrap_or_default();
+        let host = args.host;
         if action == "connect" && matches!(backend, "ssh" | "slurm") {
             let slurm = backend == "slurm";
             let host = match &host {
@@ -1746,11 +1764,10 @@ impl Commands for Runtime {
         crate::commands::up::compute_settings::check(
             backend,
             host,
-            args["container"].as_str().map(str::to_owned),
-            args["noContainer"] == true,
-            args["address"].as_str().map(str::to_owned),
-            &serde_json::from_value::<Option<_>>(args["callerPythonOverrides"].clone())?
-                .unwrap_or_default(),
+            args.container,
+            args.no_container == Some(true),
+            args.address,
+            &serde_json::from_value::<Option<_>>(args.caller_python_overrides)?.unwrap_or_default(),
         )
         .await
     }
@@ -1808,28 +1825,45 @@ where
     F: FnMut(Value) -> Fut,
     Fut: std::future::Future<Output = Result<Value>>,
 {
+    /// What the SSH service answers to the `status` and `connect_*` operations.
+    #[derive(Default, serde::Deserialize)]
+    #[serde(default)]
+    struct Reply {
+        #[serde(deserialize_with = "lenient")]
+        connected: Option<bool>,
+        #[serde(deserialize_with = "lenient")]
+        attempt: Option<String>,
+        #[serde(deserialize_with = "lenient")]
+        done: Option<bool>,
+        #[serde(deserialize_with = "lenient")]
+        error: Option<String>,
+        #[serde(deserialize_with = "lenient")]
+        prompt: Option<String>,
+    }
     let login = async {
-        if request(json!({"op": "status"})).await?["connected"] == true {
+        let status: Reply = fields(&request(json!({"op": "status"})).await?);
+        if status.connected == Some(true) {
             return Ok(());
         }
         let prompt = prompt.ok_or_else(|| {
             anyhow!("SSH disconnected. Use Connect to authenticate; background login is disabled.")
         })?;
-        let start = request(json!({"op": "connect_start"})).await?;
-        let attempt = start["attempt"].as_str().ok_or_else(|| {
+        let start: Reply = fields(&request(json!({"op": "connect_start"})).await?);
+        let attempt = start.attempt.as_deref().ok_or_else(|| {
             anyhow!("SSH Connect returned no authentication attempt. Retry Connect.")
         })?;
         let result = async {
             loop {
-                let status = request(json!({"op": "connect_status", "attempt": attempt})).await?;
-                if status["done"] == true {
-                    if let Some(error) = status["error"].as_str() {
+                let status: Reply =
+                    fields(&request(json!({"op": "connect_status", "attempt": attempt})).await?);
+                if status.done == Some(true) {
+                    if let Some(error) = status.error {
                         bail!("{error}");
                     }
                     return Ok(());
                 }
-                if let Some(question) = status["prompt"].as_str() {
-                    let answer = prompt(question.to_owned())
+                if let Some(question) = status.prompt {
+                    let answer = prompt(question)
                         .await?
                         .ok_or_else(|| anyhow!("SSH authentication cancelled."))?;
                     request(json!({"op": "connect_answer", "attempt": attempt, "answer": answer}))

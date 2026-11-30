@@ -80,23 +80,30 @@ pub fn backend_json(
         return Err(anyhow!("Engine handle has no job id"));
     }
 
-    let mut value = serde_json::json!({ "kind": "engine" });
-    if let Some(job_id) = job_id {
-        value["jobId"] = job_id.into();
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Row<'a> {
+        kind: &'static str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        job_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        source_digest: &'a Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        source_path: &'a Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        source_size: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        handle: Option<&'a Handle>,
     }
-    if let Some(digest) = &metadata.source_digest {
-        value["sourceDigest"] = digest.clone().into();
-    }
-    if let Some(path) = &metadata.source_path {
-        value["sourcePath"] = path.clone().into();
-    }
-    if let Some(size) = metadata.source_size {
-        value["sourceSize"] = size.into();
-    }
-    if let Some(handle) = handle {
-        value["handle"] = serde_json::to_value(handle)?;
-    }
-
+    // Through a `Value`, so the stored text keeps the key order it has always had.
+    let value = serde_json::to_value(Row {
+        kind: "engine",
+        job_id,
+        source_digest: &metadata.source_digest,
+        source_path: &metadata.source_path,
+        source_size: metadata.source_size,
+        handle,
+    })?;
     Ok(serde_json::to_string(&value)?)
 }
 

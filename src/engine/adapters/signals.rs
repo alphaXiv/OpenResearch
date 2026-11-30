@@ -1,6 +1,7 @@
 use super::local::signals::{
     configure, load, note_replaced, publish as publish_snapshot, validate_run,
 };
+use crate::engine::json::{fields, lenient, nested};
 use crate::engine::runtime::Key;
 use crate::engine::{Backend, ByteRange, FileIdent, LogFile, LogPage, WatchedRun};
 use crate::error::{anyhow, bail, Result};
@@ -588,10 +589,12 @@ pub(crate) fn availability(
     std::fs::create_dir_all(&directory)?;
     let path = directory.join(format!("{run}.status.json"));
     let previous = read_availability(data, run)?;
+    let was = previous
+        .as_ref()
+        .and_then(|was| Availability::of(was).state);
     if state != REFOLD_FAILED
-        && previous.as_ref().is_some_and(|v| {
-            v["state"] == "incomplete"
-                || v["state"] == "unavailable" && matches!(state, "cached" | "stale")
+        && was.as_deref().is_some_and(|was| {
+            was == "incomplete" || was == "unavailable" && matches!(state, "cached" | "stale")
         })
     {
         return Ok(());
@@ -603,9 +606,10 @@ pub(crate) fn availability(
         }
         bounded
     });
-    let mut next = previous.clone().unwrap_or_else(|| serde_json::json!({}));
-    next["state"] = serde_json::json!(state);
-    next["reason"] = serde_json::json!(reason);
+    let mut next = object(previous.clone().unwrap_or_default());
+    next.insert("state".into(), serde_json::json!(state));
+    next.insert("reason".into(), serde_json::json!(reason));
+    let next = serde_json::Value::Object(next);
     if previous.as_ref() != Some(&next) {
         crate::local::git::atomic_write_with_mode(&path, &serde_json::to_vec(&next)?, Some(0o600))?;
     }
@@ -625,45 +629,50 @@ fn collected(
 ) -> Result<()> {
     let run = &snapshot.run_id;
     let previous = read_availability(data, run)?.unwrap_or_else(|| serde_json::json!({}));
-    let mut status = previous.clone();
-    let recovered = match status["state"].as_str() {
+    let was = Availability::of(&previous);
+    let mut status = object(previous.clone());
+    let recovered = match was.state.as_deref() {
         Some("incomplete") => snapshot.source_complete(),
         Some("unavailable") => accepted,
         _ => true,
     };
     if recovered {
-        status["state"] = serde_json::json!("cached");
-        status["reason"] = serde_json::Value::Null;
+        status.insert("state".into(), serde_json::json!("cached"));
+        status.insert("reason".into(), serde_json::Value::Null);
     }
     let checkpoint = if accepted {
         serde_json::json!([snapshot.generation, snapshot.rev])
     } else {
         serde_json::Value::Null
     };
-    let recent = previous["lastCollectedAt"]
-        .as_i64()
+    let recent = was
+        .last_collected_at
         .is_some_and(|at| (0..60_000).contains(&(now - at)));
     let sample_at = clock.map_or(now, |(_, laptop)| laptop);
     let sample_due = accepted
-        && previous["sample"]["at"]
-            .as_i64()
+        && was
+            .sample
+            .at
             .is_none_or(|at| sample_at.saturating_sub(at) >= 60_000);
-    if status == previous
+    if previous.as_object() == Some(&status)
         && recent
         && !changed
         && !sample_due
-        && status["sample"]["checkpoint"] == checkpoint
+        && was.sample.checkpoint == checkpoint
     {
         return Ok(());
     }
-    status["lastCollectedAt"] = serde_json::json!(now);
+    status.insert("lastCollectedAt".into(), serde_json::json!(now));
     if accepted {
-        status["sample"] = serde_json::json!({"checkpoint": checkpoint, "at": sample_at});
-    } else if let Some(status) = status.as_object_mut() {
+        status.insert(
+            "sample".into(),
+            serde_json::json!({"checkpoint": checkpoint, "at": sample_at}),
+        );
+    } else {
         status.remove("sample");
     }
     if let Some(clock) = clock {
-        status["clock"] = serde_json::json!(clock);
+        status.insert("clock".into(), serde_json::json!(clock));
     }
     let path = data.join("run-signals").join(format!("{run}.status.json"));
     crate::local::git::atomic_write_with_mode(&path, &serde_json::to_vec(&status)?, Some(0o600))?;
@@ -673,7 +682,43 @@ fn collected(
 /// The `(host, laptop)` clocks stored by the last successful collection from a host.
 pub(crate) fn clock(data: &Path, run: &str) -> Result<Option<(i64, i64)>> {
     let status = read_availability(data, run)?;
-    Ok(status.and_then(|status| serde_json::from_value(status["clock"].clone()).ok()))
+    Ok(status.and_then(|status| serde_json::from_value(Availability::of(&status).clock).ok()))
+}
+
+/// A run's collection status as its status file holds it; the file keeps any other key.
+#[derive(Default, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(crate) struct Availability {
+    #[serde(deserialize_with = "lenient")]
+    pub state: Option<String>,
+    pub reason: serde_json::Value,
+    #[serde(deserialize_with = "lenient")]
+    last_collected_at: Option<i64>,
+    #[serde(deserialize_with = "nested")]
+    sample: Sample,
+    clock: serde_json::Value,
+}
+
+#[derive(Default, serde::Deserialize)]
+#[serde(default)]
+struct Sample {
+    checkpoint: serde_json::Value,
+    #[serde(deserialize_with = "lenient")]
+    at: Option<i64>,
+}
+
+impl Availability {
+    pub(crate) fn of(status: &serde_json::Value) -> Self {
+        fields(status)
+    }
+}
+
+/// A status file's keys: [`read_availability`] returns nothing but objects.
+fn object(status: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
+    match status {
+        serde_json::Value::Object(keys) => keys,
+        _ => Default::default(),
+    }
 }
 
 pub(crate) fn read_availability(data: &Path, run: &str) -> Result<Option<serde_json::Value>> {
@@ -691,7 +736,7 @@ pub(crate) fn read_availability(data: &Path, run: &str) -> Result<Option<serde_j
     };
     let value: serde_json::Value = serde_json::from_slice(&bytes)
         .map_err(|error| anyhow!("Parse signal availability {}: {error}", path.display()))?;
-    if !value.is_object() || !value["state"].is_string() {
+    if Availability::of(&value).state.is_none() {
         bail!(
             "Signal availability {} is malformed; remove that cache file to regenerate it",
             path.display()
@@ -704,11 +749,12 @@ fn apply_incomplete(data: &Path, run: &str, snapshot: &mut Snapshot) -> Result<(
     if snapshot.source_complete() {
         return Ok(());
     }
-    if let Some(status) = read_availability(data, run)?.filter(|v| v["state"] == "incomplete") {
+    let status = read_availability(data, run)?.map(|status| Availability::of(&status));
+    if let Some(status) = status.filter(|status| status.state.as_deref() == Some("incomplete")) {
         snapshot.coverage.add_reason("collection_incomplete");
         snapshot
             .extra
-            .insert("collectionError".into(), status["reason"].clone());
+            .insert("collectionError".into(), status.reason);
     }
     Ok(())
 }
@@ -920,15 +966,16 @@ pub(crate) fn cached_status(
         Ok(v) => v,
         Err(e) => Some(serde_json::json!({"state":"unavailable","reason":e.to_string()})),
     };
-    let mut availability =
-        status.unwrap_or_else(|| serde_json::json!({"state":"cached","reason":null}));
+    let status = status.unwrap_or_else(|| serde_json::json!({"state":"cached","reason":null}));
+    let unexplained = Availability::of(&status).reason.is_null();
+    let mut availability = object(status);
     if let Some(error) = error {
-        availability["state"] = serde_json::json!("unavailable");
-        availability["reason"] = serde_json::json!(error);
-    } else if !present && availability["reason"].is_null() {
-        availability["state"] = serde_json::json!("empty");
+        availability.insert("state".into(), serde_json::json!("unavailable"));
+        availability.insert("reason".into(), serde_json::json!(error));
+    } else if !present && unexplained {
+        availability.insert("state".into(), serde_json::json!("empty"));
     }
-    availability
+    serde_json::Value::Object(availability)
 }
 
 #[cfg(test)]

@@ -4,6 +4,7 @@ pub mod clock;
 pub(crate) mod estimate;
 pub(crate) mod flags;
 pub mod handle;
+pub(crate) mod json;
 pub mod legacy;
 pub mod locks;
 pub(crate) mod media;
@@ -586,15 +587,25 @@ fn phase_of(run: &StoredRun) -> Result<Phase> {
 
 /// Rows the engine created, as opposed to rows orx 0.2.x left behind.
 pub fn is_engine_row(run: &StoredRun) -> bool {
-    serde_json::from_str::<serde_json::Value>(&run.backend_json)
-        .is_ok_and(|value| value["kind"] == "engine")
+    serde_json::from_str::<EngineRow>(&run.backend_json)
+        .is_ok_and(|row| row.kind.as_deref() == Some("engine"))
+}
+
+/// The fields of a run's `backend_json` that tell an engine row from an older one.
+#[derive(serde::Deserialize)]
+struct EngineRow {
+    #[serde(default, deserialize_with = "json::lenient")]
+    kind: Option<String>,
+    #[serde(default)]
+    handle: serde_json::Value,
 }
 
 /// Runner-2 rows carry `handle`; an adopted runner-1 row is its whole old descriptor.
 pub fn handle_of(run: &StoredRun) -> Option<Handle> {
-    let value: serde_json::Value = serde_json::from_str(&run.backend_json).ok()?;
-    if value["kind"] == "engine" {
-        return serde_json::from_value(value.get("handle")?.clone()).ok();
+    if let Ok(row) = serde_json::from_str::<EngineRow>(&run.backend_json) {
+        if row.kind.as_deref() == Some("engine") {
+            return serde_json::from_value(row.handle).ok();
+        }
     }
     let descriptor = BackendDescriptor::parse(&run.backend_json).ok()?;
     descriptor.job_id.is_some().then(|| Handle::Legacy {

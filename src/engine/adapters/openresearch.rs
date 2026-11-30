@@ -665,20 +665,17 @@ impl Backend for OpenResearch {
             .target
             .clone()
             .ok_or_else(|| super::api::rejected("Missing organization"))?;
-        let flavor = intent.launch.options["flavor"]
-            .as_str()
+        let options = json::LaunchOptions::of(&intent.launch);
+        let flavor = options
+            .flavor
             .ok_or_else(|| super::api::rejected("Missing flavor"))?;
         let target = crate::jobs::openresearch::parse_flavor(
-            flavor,
-            intent.launch.options["disk_gb"].as_i64().unwrap_or(100),
-            intent.launch.options["provider"]
-                .as_str()
-                .map(str::to_owned),
+            &flavor,
+            options.disk_gb.unwrap_or(100),
+            options.provider,
         )
         .map_err(super::api::rejected)?;
-        let timeout = intent.launch.options["timeout_seconds"]
-            .as_u64()
-            .unwrap_or(4 * 3600);
+        let timeout = options.timeout_seconds.unwrap_or(4 * 3600);
         let collection_grace = COLLECTION_GRACE
             .as_secs()
             .min(MAX_ACTIVE_SECONDS.saturating_sub(timeout));

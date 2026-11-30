@@ -5,6 +5,8 @@ use orx_signals::{MetricReport, MAX_RULE_REPORTS};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
+use super::json::{fields, lenient, nested};
+
 const MAX_RULES: usize = 32;
 const MAX_NAME: usize = 64;
 const MAX_TEXT: usize = 280;
@@ -171,10 +173,11 @@ pub(crate) fn parse(value: &Value) -> Result<Vec<Rule>, String> {
     }
     let mut parsed: Vec<Rule> = Vec::new();
     for (index, rule) in rules.iter().enumerate() {
-        let rule = parse_rule(rule).map_err(|why| match rule["name"].as_str() {
-            Some(name) => format!("rules[{index}] ({name}): {why}"),
-            None => format!("rules[{index}]: {why}"),
-        })?;
+        let rule =
+            parse_rule(rule).map_err(|why| match rule.get("name").and_then(Value::as_str) {
+                Some(name) => format!("rules[{index}] ({name}): {why}"),
+                None => format!("rules[{index}]: {why}"),
+            })?;
         if parsed.iter().any(|seen| seen.name == rule.name) {
             return Err(format!(
                 "rules[{index}]: another rule is already named \"{}\"",
@@ -400,7 +403,7 @@ pub(crate) fn frozen(run: &str, config: Option<&str>) -> crate::error::Result<Ve
     };
     let config: Value = serde_json::from_str(config)
         .map_err(|error| crate::error::anyhow!("Run {run}'s rules are unreadable: {error}"))?;
-    parse(&config["rules"])
+    parse(config.get("rules").unwrap_or(&Value::Null))
         .map_err(|why| crate::error::anyhow!("Run {run}'s rules: {why}. Update orx to check them."))
 }
 
@@ -518,10 +521,58 @@ pub(crate) fn check(rules: &[Rule], state: Option<&Value>, facts: &Facts) -> Opt
     })
 }
 
+/// The parts of the monitor's body a rule reads.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Body {
+    #[serde(deserialize_with = "nested")]
+    x: Axis,
+    #[serde(deserialize_with = "nested")]
+    progress: Progress,
+    #[serde(deserialize_with = "nested")]
+    cost: Cost,
+    #[serde(deserialize_with = "nested")]
+    estimate: Estimate,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Axis {
+    #[serde(deserialize_with = "lenient")]
+    name: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Progress {
+    #[serde(deserialize_with = "lenient")]
+    last_at: Option<i64>,
+    #[serde(deserialize_with = "lenient")]
+    done: Option<f64>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Cost {
+    #[serde(deserialize_with = "lenient")]
+    so_far: Option<f64>,
+    #[serde(deserialize_with = "lenient")]
+    spend: Option<f64>,
+    #[serde(deserialize_with = "lenient")]
+    projected: Option<f64>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Estimate {
+    #[serde(deserialize_with = "lenient")]
+    past_limit_ms: Option<i64>,
+}
+
 /// Counts what is new for `rule`; what orx saw when its condition holds now.
 fn step(rule: &Rule, count: &mut Count, facts: &Facts) -> Option<String> {
-    let body = facts.body;
-    let at = |x: f64| match body["x"]["name"].as_str() {
+    let body: Body = fields(facts.body);
+    let at = |x: f64| match body.x.name.as_deref() {
         Some("step") => format!("step {}", super::monitor::number(x)),
         _ => format!("{} in", super::monitor::short((x * 1000.0) as i64)),
     };
@@ -674,11 +725,11 @@ fn step(rule: &Rule, count: &mut Count, facts: &Facts) -> Option<String> {
             })
         }
         When::NoProgress { seconds } => {
-            let progress = &body["progress"];
-            let last_at = progress["lastAt"].as_i64();
+            let progress = &body.progress;
+            let last_at = progress.last_at;
             let silent = facts.now - last_at.unwrap_or(facts.started_at);
             (silent >= *seconds as i64 * 1000).then(|| {
-                let from = match last_at.and(progress["done"].as_f64()) {
+                let from = match last_at.and(progress.done) {
                     Some(done) => format!("since {}", at(done)),
                     _ => "since it started".into(),
                 };
@@ -689,14 +740,14 @@ fn step(rule: &Rule, count: &mut Count, facts: &Facts) -> Option<String> {
             })
         }
         When::CostAbove { usd } => {
-            let cost = &body["cost"];
-            let spent = cost["soFar"].as_f64().or(cost["spend"].as_f64());
+            let cost = &body.cost;
+            let spent = cost.so_far.or(cost.spend);
             if let Some(spent) = spent.filter(|spent| spent >= usd) {
                 return Some(format!(
                     "it has cost ${spent:.2} and reached its ${usd:.2} budget"
                 ));
             }
-            let projected = cost["projected"].as_f64();
+            let projected = cost.projected;
             projecting(count, facts, projected.is_some_and(|p| p > *usd)).then(|| {
                 format!(
                     "it would cost up to ${:.2} by its end, past its ${usd:.2} budget",
@@ -705,9 +756,7 @@ fn step(rule: &Rule, count: &mut Count, facts: &Facts) -> Option<String> {
             })
         }
         When::FinishPastLimit => {
-            let past = body["estimate"]["pastLimitMs"]
-                .as_i64()
-                .filter(|ms| *ms > 0);
+            let past = body.estimate.past_limit_ms.filter(|ms| *ms > 0);
             projecting(count, facts, past.is_some()).then(|| {
                 format!(
                     "it would finish up to {} past its time limit",

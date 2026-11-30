@@ -722,12 +722,24 @@ impl Session {
         #[cfg(windows)]
         if let Some(key) = &self.held {
             let operation = serde_json::json!({"op": "hold_stop", "key": key});
+            use crate::engine::json::{fields, lenient};
+            /// How a held connection ended, as the SSH service reports it.
+            #[derive(Default, serde::Deserialize)]
+            #[serde(default)]
+            struct Ended {
+                #[serde(deserialize_with = "lenient")]
+                code: Option<i64>,
+                #[serde(deserialize_with = "lenient")]
+                authenticated: Option<bool>,
+                #[serde(deserialize_with = "lenient")]
+                stderr: Option<String>,
+            }
             if let Ok((_, ended)) = crate::jobs::ssh::service::hold(operation).await {
-                code = ended["code"].as_i64().map(|code| code as i32);
+                let ended: Ended = fields(&ended);
+                code = ended.code.map(|code| code as i32);
                 self.authenticated
-                    .store(ended["authenticated"] == true, Ordering::Relaxed);
-                let stderr = ended["stderr"].as_str().unwrap_or_default();
-                *self.stderr_tail.lock().unwrap() = stderr.as_bytes().to_vec();
+                    .store(ended.authenticated == Some(true), Ordering::Relaxed);
+                *self.stderr_tail.lock().unwrap() = ended.stderr.unwrap_or_default().into_bytes();
             }
         }
         let tail = self.stderr_tail.lock().unwrap();

@@ -31,7 +31,7 @@ pub fn handle(intent: &RunIntent, ids: Vec<String>) -> Handle {
         provider: intent.launch.kind.clone(),
         account: ApiAccount {
             target: intent.launch.target.clone(),
-            context: intent.launch.options["context"].as_str().map(str::to_owned),
+            context: json::LaunchOptions::of(&intent.launch).context,
         },
         ids,
     }

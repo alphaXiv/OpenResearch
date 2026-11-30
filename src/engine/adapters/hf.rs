@@ -73,10 +73,10 @@ impl Api for HfAccount {
         Ok(api::handle(intent, vec![job.id]))
     }
     async fn quote(&self, _run: &WatchedRun, launch: &LaunchSpec) -> Result<Option<Quote>> {
-        let flavor = launch.options["flavor"]
-            .as_str()
+        let flavor = json::LaunchOptions::of(launch)
+            .flavor
             .ok_or_else(|| anyhow!("The run's launch names no Hugging Face flavor"))?;
-        hf::hardware_price(&hf::endpoint(), flavor).await.map(Some)
+        hf::hardware_price(&hf::endpoint(), &flavor).await.map(Some)
     }
     async fn recover(&self, intent: &RunIntent) -> Recovery {
         let token = match hf::resolve_token() {

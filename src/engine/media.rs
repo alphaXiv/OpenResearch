@@ -2,9 +2,10 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use super::json::{fields, lenient, nested};
 use crate::error::{anyhow, Context as _, Error, Result};
 use crate::local::files::{self, artifact_version};
 use crate::store::{Store, StoredRun};
@@ -137,6 +138,64 @@ fn scan(run: &Path, glob: &str, last: usize) -> Result<Gallery> {
     Ok(gallery)
 }
 
+/// A run's public backend descriptor.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Backend {
+    #[serde(deserialize_with = "lenient")]
+    kind: Option<String>,
+}
+
+/// A compiled view's tree.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct View {
+    #[serde(deserialize_with = "lenient")]
+    blocks: Option<Vec<Value>>,
+}
+
+/// A view block that shows images.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Block {
+    #[serde(deserialize_with = "lenient")]
+    media: Option<String>,
+    #[serde(deserialize_with = "lenient")]
+    last: Option<u64>,
+}
+
+/// A projected gallery as [`describe`] reads it back: a [`Gallery`], or why there is none.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Described {
+    #[serde(deserialize_with = "lenient")]
+    items: Option<Vec<Value>>,
+    #[serde(deserialize_with = "nested")]
+    error: Failure,
+    #[serde(deserialize_with = "lenient")]
+    truncated: Option<bool>,
+    #[serde(deserialize_with = "lenient")]
+    skipped: Option<u64>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Shown {
+    #[serde(deserialize_with = "lenient")]
+    path: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Failure {
+    #[serde(deserialize_with = "lenient")]
+    kind: Option<String>,
+    #[serde(deserialize_with = "lenient")]
+    backend: Option<String>,
+    #[serde(deserialize_with = "lenient")]
+    detail: Option<String>,
+}
+
 pub(super) fn backend(store: &Store, run: &StoredRun) -> Result<String> {
     let state = store
         .engine_run_state(&run.id)?
@@ -145,16 +204,16 @@ pub(super) fn backend(store: &Store, run: &StoredRun) -> Result<String> {
     let descriptor = crate::store::public_backend(&run.backend_json, launch);
     Ok(descriptor
         .as_ref()
-        .and_then(|backend| backend["kind"].as_str())
-        .unwrap_or_default()
-        .to_owned())
+        .and_then(|backend| fields::<Backend>(backend).kind)
+        .unwrap_or_default())
 }
 
 pub(super) fn project(store: &Store, run: &StoredRun, backend: &str, view: &Value) -> Value {
-    let mut requested = std::collections::BTreeMap::<&str, usize>::new();
-    for block in view["blocks"].as_array().into_iter().flatten() {
-        if let Some(glob) = block["media"].as_str() {
-            let last = block["last"].as_u64().unwrap_or(LAST as u64) as usize;
+    let view: View = fields(view);
+    let mut requested = std::collections::BTreeMap::<String, usize>::new();
+    for block in view.blocks.iter().flatten().map(fields::<Block>) {
+        if let Some(glob) = block.media {
+            let last = block.last.unwrap_or(LAST as u64) as usize;
             let kept = requested.entry(glob).or_default();
             *kept = (*kept).max(last);
         }
@@ -187,10 +246,10 @@ pub(super) fn project(store: &Store, run: &StoredRun, backend: &str, view: &Valu
                 None if backend.is_empty() => unreadable("Couldn't determine the run's backend"),
                 None => json!({"items": [], "error": {"kind": "unsupported", "backend": backend}}),
                 Some(Err(error)) => failure(error),
-                Some(Ok(root)) => scan(root, glob, last)
+                Some(Ok(root)) => scan(root, &glob, last)
                     .map_or_else(|error| failure(&error), |gallery| json!(gallery)),
             };
-            (glob.to_owned(), gallery)
+            (glob, gallery)
         })
         .collect()
 }
@@ -336,26 +395,30 @@ pub(crate) fn describe(
     active: bool,
     run: &str,
 ) -> String {
-    let images = gallery["items"]
-        .as_array()
-        .into_iter()
+    let gallery: Described = fields(gallery);
+    let truncated = gallery.truncated == Some(true);
+    let images = gallery
+        .items
+        .iter()
         .flatten()
         .take(last)
-        .filter_map(|image| image["path"].as_str())
+        .filter_map(|image| fields::<Shown>(image).path)
         .collect::<Vec<_>>();
-    let mut words = match gallery["error"]["kind"].as_str() {
+    let mut words = match gallery.error.kind.as_deref() {
         Some("unsupported") => format!(
             "image previews aren't available for runs on {} yet",
-            gallery["error"]["backend"]
-                .as_str()
+            gallery
+                .error
+                .backend
+                .as_deref()
                 .filter(|kind| !kind.is_empty())
                 .unwrap_or("this backend")
         ),
         Some("unreadable") => format!(
             "couldn't read the image folder ({})",
-            gallery["error"]["detail"].as_str().unwrap_or_default()
+            gallery.error.detail.unwrap_or_default()
         ),
-        _ if images.is_empty() && gallery["truncated"] == true => {
+        _ if images.is_empty() && truncated => {
             "no previewable images in the entries scanned".into()
         }
         _ if images.is_empty() => format!(
@@ -364,12 +427,12 @@ pub(crate) fn describe(
         ),
         _ => images.join(", "),
     };
-    if gallery["truncated"] == true {
+    if truncated {
         words.push_str(&format!(
             ". Scan stopped after {MAX_ENTRIES} directory entries"
         ));
     }
-    if let Some(skipped) = gallery["skipped"].as_u64().filter(|n| *n != 0) {
+    if let Some(skipped) = gallery.skipped.filter(|n| *n != 0) {
         words.push_str(&format!(
             ". {skipped} matching files could not be previewed"
         ));
