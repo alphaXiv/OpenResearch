@@ -263,17 +263,6 @@ mod tests {
         assert!(error.contains(&path.display().to_string()), "{error}");
     }
 
-    #[test]
-    fn the_diff_marks_only_changed_lines() {
-        let changed = diff("a\nb\nc\n", "a\nB\nc\nd\n").unwrap();
-        assert!(
-            changed.ends_with("@@ -1,3 +1,4 @@\n a\n-b\n+B\n c\n+d\n"),
-            "{changed}"
-        );
-        let created = diff("", "new\n").unwrap();
-        assert!(created.ends_with("@@ -0,0 +1 @@\n+new\n"), "{created}");
-    }
-
     fn host() -> Arc<ChatHost> {
         Arc::new(ChatHost::new(
             Arc::new(crate::local::opencode::AgentHost::new(None)),

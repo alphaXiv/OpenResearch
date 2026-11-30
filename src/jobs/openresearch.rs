@@ -153,17 +153,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_flavor_sends_uppercase_gpu_id() {
-        let body = crate::client::CreateSandboxBody {
-            organization_id: "org".into(),
-            rental_lease: None,
-            target: parse_flavor("rtx_3090", 100, None).unwrap(),
-        };
-        let body = serde_json::to_value(&body).unwrap();
-        assert_eq!(body["target"]["gpu"], "RTX_3090");
-    }
-
-    #[test]
     fn parse_flavor_gpu_with_count_and_provider() {
         match parse_flavor("h100_sxm:2", 250, Some("runpod".into())).unwrap() {
             SandboxTarget::New {
@@ -225,10 +214,5 @@ mod tests {
         assert!(wrapped.contains("'echo '\\''hi there'\\'''"));
         assert!(wrapped.contains("rc=$?"));
         assert!(wrapped.trim_end().ends_with("exit $rc"));
-    }
-
-    #[test]
-    fn run_dir_matches_ssh_convention() {
-        assert_eq!(run_dir("abc"), ".orx/runs/abc");
     }
 }

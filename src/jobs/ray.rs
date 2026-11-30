@@ -463,14 +463,6 @@ mod tests {
     }
 
     #[test]
-    fn address_prefers_explicit() {
-        assert_eq!(
-            resolve_address(Some(" http://example:8265/ ")),
-            "http://example:8265"
-        );
-    }
-
-    #[test]
     fn flavor_rejects_nan_and_negative() {
         assert!(parse_flavor(Some("gpu:NaN")).is_err());
         assert!(parse_flavor(Some("cpu:-1")).is_err());

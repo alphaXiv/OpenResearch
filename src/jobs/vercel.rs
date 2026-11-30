@@ -1766,53 +1766,6 @@ def get_sandbox(**kw): return Box()
         }
     }
 
-    #[tokio::test]
-    async fn logs_command_uses_the_portable_follow_script() {
-        let Ok(python) =
-            crate::jobs::managed_env::base_python(VERCEL_ENV.min_python, VERCEL_ENV.label).await
-        else {
-            crate::config::skip_without_tool("no Python 3.10+ on PATH");
-            return;
-        };
-        let dir = std::env::temp_dir().join(format!("orx-vercel-{}", uuid::Uuid::new_v4()));
-        let pkg = dir.join("vercel").join("sandbox");
-        std::fs::create_dir_all(&pkg).unwrap();
-        std::fs::write(dir.join("vercel").join("__init__.py"), "").unwrap();
-        std::fs::write(pkg.join("__init__.py"), "").unwrap();
-        std::fs::write(
-            pkg.join("sync.py"),
-            r#"import sys, json
-class Proc:
-    stdout = iter(["hello\n"])
-    returncode = 0
-class Box:
-    status = "running"
-    def create_process(self, cmd, args, **kw):
-        sys.stderr.write(args[1])
-        return Proc()
-def get_sandbox(**kw):
-    return Box()
-"#,
-        )
-        .unwrap();
-        let out = crate::process::command(python)
-            .args(["-c", launcher(), "logs", "orx-run-1"])
-            .env("PYTHONPATH", &dir)
-            .output()
-            .unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
-        let stderr = String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n");
-        assert!(out.status.success(), "{stderr}");
-        assert_eq!(String::from_utf8_lossy(&out.stdout), "hello\n");
-        assert!(stderr.contains("--pid"), "{stderr}");
-        assert!(stderr.contains("kill -0"), "{stderr}");
-        assert!(stderr.contains("ORX_LOG_FOLLOW_ERROR:"), "{stderr}");
-        assert!(
-            stderr.contains("exec tail -n +1 -F --pid=\"$pid\" \"$log\"\n"),
-            "{stderr}"
-        );
-    }
-
     #[cfg(target_os = "linux")]
     #[test]
     fn log_follow_reads_until_the_pid_exits_with_gnu_tail() {

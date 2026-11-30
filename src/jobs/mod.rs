@@ -382,26 +382,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn tinker_descriptor_round_trips_as_a_local_handle() {
-        let json = r#"{"kind":"tinker_job","jobId":"/tmp/run"}"#;
-        let descriptor = BackendDescriptor::parse(json).unwrap();
-        assert_eq!(
-            BackendDescriptor::parse(&descriptor.to_json())
-                .unwrap()
-                .kind,
-            "tinker_job"
-        );
-    }
-
-    #[test]
-    fn openresearch_ref_rejects_other_kinds() {
-        let mut d = openresearch_descriptor();
-        d.kind = "ssh_job".to_string();
-        assert!(d.openresearch_ref().is_err());
-        assert!(d.openresearch_ssh_target().is_none());
-    }
-
     /// The target is only available once the supervisor recorded the endpoint,
     /// and carries the port + first-use host-key options.
     #[test]

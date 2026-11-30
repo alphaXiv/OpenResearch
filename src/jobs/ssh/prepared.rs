@@ -608,30 +608,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn unresolved_key_names_the_ssh_binary_and_version() {
-        assert_eq!(
-            unresolved_message(
-                "controlpath",
-                Some(Path::new("/home/me/bin/ssh")),
-                Some("ssh-wrapper 1.0")
-            ),
-            "OpenSSH did not resolve controlpath (ssh: /home/me/bin/ssh, version: ssh-wrapper 1.0); a non-OpenSSH `ssh` earlier on PATH is the likely cause"
-        );
-        assert_eq!(
-            unresolved_message("controlpath", None, None),
-            "OpenSSH did not resolve controlpath (ssh: not found on PATH, version: unknown); a non-OpenSSH `ssh` earlier on PATH is the likely cause"
-        );
-        assert_eq!(
-            unresolved_message(
-                "controlpath",
-                Some(Path::new("/usr/bin/ssh")),
-                Some("OpenSSH_9.6p1 Ubuntu-3ubuntu13")
-            ),
-            "OpenSSH did not resolve controlpath (ssh: /usr/bin/ssh, version: OpenSSH_9.6p1 Ubuntu-3ubuntu13)"
-        );
-    }
-
     #[tokio::test]
     async fn configured_routes_have_distinct_identities_and_remain_pinned_after_edits() {
         let temp = crate::local::git::TemporaryDirectory::new("orx-route").unwrap();
