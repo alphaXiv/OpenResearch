@@ -2056,6 +2056,7 @@ export interface QueuedMessage {
   text: string;
   orx?: OrxSource | null;
   planMode?: boolean;
+  canSteer?: boolean;
   dispatchState?: "queued" | "retrying" | "blocked" | "steering";
   nextRetryAt?: number | null;
   error?: string | null;
@@ -3407,6 +3408,12 @@ export function createApi(
       `/api/chat/sessions/${sessionId}/queue/${encodeURIComponent(itemId)}`,
     );
 
+  /** Promote a parked queued message into the running turn as a live steer. */
+  const steerQueuedMessage = (sessionId: string, itemId: string) =>
+    post<{ ok: boolean; steered: boolean }>(
+      `/api/chat/sessions/${sessionId}/queue/${encodeURIComponent(itemId)}/steer`,
+    );
+
   /** Returns immediately; the turn streams over /api/events (chat.* events). */
   const sendChatMessage = (
     sessionId: string,
@@ -3794,6 +3801,7 @@ export function createApi(
     getChatMessages,
     cancelQueuedMessage,
     retryQueuedMessage,
+    steerQueuedMessage,
     sendChatMessage,
     getChatSubmission,
     compactChatSession,

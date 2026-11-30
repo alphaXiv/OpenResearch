@@ -399,6 +399,10 @@ impl Client {
         *self.idle_since.lock().unwrap() = Some(Instant::now());
     }
 
+    pub fn is_closed(&self) -> bool {
+        self.closed.borrow().is_some() || self.wire.eof.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     pub async fn request(
         &self,
         method: &str,
@@ -422,7 +426,14 @@ impl Client {
             self.io.replay.lock().unwrap().take();
         }
         if method == "session/prompt" {
-            self.wire.state.lock().unwrap().prompt_result = None;
+            let mut state = self.wire.state.lock().unwrap();
+            if !state
+                .outbound
+                .values()
+                .any(|pending| pending == "session/prompt")
+            {
+                state.prompt_result = None;
+            }
         }
         let request = self
             .connection
@@ -433,7 +444,11 @@ impl Client {
             tokio::select! {
                 biased;
                 result = request => {
-                    if method == "session/prompt" && result.is_err() && self.wire.state.lock().unwrap().prompt_result.is_none() {
+                    if method == "session/prompt"
+                        && result.is_err()
+                        && self.wire.eof.load(std::sync::atomic::Ordering::SeqCst)
+                        && self.wire.state.lock().unwrap().prompt_result.is_none()
+                    {
                         return Err(exited(method).into());
                     }
                     Ok(result?)
