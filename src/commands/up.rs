@@ -13090,6 +13090,7 @@ mod tests {
             return;
         }
         let store = Store::open().unwrap();
+        crate::store::tests::set_up_by_another_build(store.data_dir());
         let writer = store.begin_immediate().unwrap();
         let start = std::time::Instant::now();
         let request = chat_shown_runs(Query(ChatShownRunsQuery::default()));

@@ -923,6 +923,12 @@ fn migrate_chat_spawns(tx: &rusqlite::Transaction<'_>) -> Result<()> {
 /// Lock wait budget for opening the store and for each later SQLite statement.
 pub(crate) const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 
+/// The schema this build sets up, recorded in `store_metadata` once a store has it.
+const SCHEMA: i64 = match i64::from_str_radix(env!("ORX_STORE_SCHEMA"), 10) {
+    Ok(schema) => schema,
+    Err(_) => panic!("ORX_STORE_SCHEMA is not an integer"),
+};
+
 pub(crate) fn is_db_locked(error: &crate::error::Error) -> bool {
     error
         .downcast_ref::<rusqlite::Error>()
@@ -1114,12 +1120,6 @@ fn check_reader_floor(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-thread_local! {
-    pub(crate) static AFTER_SCHEMA_LOCK: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
-        const { std::cell::RefCell::new(None) };
-}
-
 pub struct Store {
     conn: Connection,
     data_dir: PathBuf,
@@ -1250,14 +1250,30 @@ impl Store {
             delay = (delay * 2).min(Duration::from_millis(50));
         }
         conn.busy_timeout(busy_timeout.saturating_sub(opened_at.elapsed()))?;
+        // Schemas only grow, so a store this build already set up needs no write lock to open,
+        // unless an older build recreated a retired table that setup folds in and drops.
+        let has_metadata: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'store_metadata')",
+            [],
+            |row| row.get(0),
+        )?;
+        let set_up: bool = has_metadata
+            && conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM store_metadata WHERE key = 'schema' AND value = ?1)
+                    AND NOT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'chat_spawns')",
+                params![SCHEMA],
+                |row| row.get(0),
+            )?;
+        if set_up {
+            conn.busy_timeout(busy_timeout)?;
+            return Ok(Self {
+                conn,
+                data_dir: dir,
+                data_dir_move_lock_path,
+            });
+        }
         let schema =
             rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
-        #[cfg(test)]
-        AFTER_SCHEMA_LOCK.with(|hook| {
-            if let Some(hook) = hook.borrow_mut().as_mut() {
-                hook();
-            }
-        });
         schema.execute_batch(
             "CREATE TABLE IF NOT EXISTS store_metadata (
                 key TEXT PRIMARY KEY,
@@ -1976,10 +1992,6 @@ impl Store {
         schema.execute_batch("CREATE TRIGGER IF NOT EXISTS delete_chat_subscriptions AFTER DELETE ON chat_sessions BEGIN DELETE FROM chat_subscriptions WHERE subscriber_session_id = OLD.id OR target_session_id = OLD.id; END;")?;
         // A delegate that outlives its delegator, in a worktree of its own, stands as the user's.
         schema.execute_batch("CREATE TRIGGER IF NOT EXISTS delete_chat_delegates AFTER DELETE ON chat_sessions BEGIN DELETE FROM chat_delegates WHERE session_id = OLD.id OR parent_session_id = OLD.id; END;")?;
-        schema.execute(
-            "DELETE FROM native_invocation_identities WHERE session_id IS NULL AND created_at < ?1",
-            [now_ms() - 7 * 24 * 60 * 60 * 1000],
-        )?;
         // Legacy tool failures cannot identify the missing dependency, so require one fresh check.
         schema.execute(
             "DELETE FROM ssh_host_tests
@@ -2169,6 +2181,11 @@ impl Store {
         // to do it safely exists: `reconcileReasoning` in `ui/src/api.ts` drops
         // one the selected model doesn't offer, and each harness's mapper drops
         // it again before it can reach a CLI.
+        schema.execute(
+            "INSERT INTO store_metadata (key, value) VALUES ('schema', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![SCHEMA],
+        )?;
         schema.commit()?;
         conn.busy_timeout(busy_timeout)?;
         Ok(Self {
@@ -8597,6 +8614,15 @@ fn real_path_under<'a>(
 pub(crate) mod tests {
     use super::*;
 
+    /// Makes the store look set up by another build, as every store an older orx wrote does,
+    /// so the next open sets it up again.
+    pub(crate) fn set_up_by_another_build(data_dir: &Path) {
+        Connection::open(data_dir.join("orx.db"))
+            .unwrap()
+            .execute("DELETE FROM store_metadata WHERE key = 'schema'", [])
+            .unwrap();
+    }
+
     #[test]
     fn open_busy_timeout_applies_before_schema_reads() {
         if !crate::config::in_test_child(&[]) {
@@ -8672,6 +8698,42 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn only_a_store_this_build_set_up_opens_without_the_write_lock() {
+        let dir = crate::local::git::TemporaryDirectory::new("orx-schema-set-up").unwrap();
+        let open_unwaiting = || {
+            Store::open_at_with_move_lock(
+                dir.path().to_path_buf(),
+                dir.path().join(".orx-data-dir-move.lock"),
+                Duration::ZERO,
+            )
+        };
+        let writer = Connection::open(dir.path().join("orx.db")).unwrap();
+        drop(Store::open_at(dir.path().to_path_buf()).unwrap());
+
+        for other_build in [
+            "DELETE FROM store_metadata WHERE key = 'schema'",
+            "UPDATE store_metadata SET value = value + 1 WHERE key = 'schema'",
+        ] {
+            writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+            open_unwaiting().unwrap();
+            writer.execute(other_build, []).unwrap();
+            writer.execute_batch("COMMIT; BEGIN IMMEDIATE").unwrap();
+            let error = open_unwaiting()
+                .err()
+                .expect("setting up waits for the lock");
+            assert_eq!(
+                error
+                    .downcast_ref::<rusqlite::Error>()
+                    .unwrap()
+                    .sqlite_error_code(),
+                Some(rusqlite::ErrorCode::DatabaseBusy)
+            );
+            writer.execute_batch("ROLLBACK").unwrap();
+            drop(Store::open_at(dir.path().to_path_buf()).unwrap());
+        }
+    }
+
+    #[test]
     fn schema_setup_rolls_back_when_a_later_statement_fails() {
         let dir = crate::local::git::TemporaryDirectory::new("orx-schema-rollback").unwrap();
         let conn = Connection::open(dir.path().join("orx.db")).unwrap();
@@ -8727,6 +8789,7 @@ pub(crate) mod tests {
                  BEGIN SELECT RAISE(ABORT, 'permission migration failed'); END;",
             )
             .unwrap();
+        set_up_by_another_build(store.data_dir());
 
         let error = Store::open_at(dir.path().to_path_buf()).err().unwrap();
         assert!(format!("{error:#}").contains("permission migration failed"));
@@ -11444,6 +11507,7 @@ pub(crate) mod tests {
                  DROP TRIGGER queue_remote_signal_collection;",
             )
             .unwrap();
+        set_up_by_another_build(store.data_dir());
         let mut run = run_fixture("remote", "done", None);
         run.backend_json = r#"{"kind":"ssh_job"}"#.into();
         store.upsert_run(&run).unwrap();
@@ -11461,6 +11525,7 @@ pub(crate) mod tests {
              END;",
             )
             .unwrap();
+        set_up_by_another_build(store.data_dir());
         drop(store);
 
         let store = Store::open_at(dir.path().to_path_buf()).unwrap();
@@ -14202,6 +14267,7 @@ pub(crate) mod tests {
         session.updated_at = 2;
         store.create_chat_session(&session).unwrap();
         store.conn.execute("DELETE FROM ui_state", []).unwrap();
+        set_up_by_another_build(store.data_dir());
         drop(store);
 
         let migrated = Store::open_at(dir.clone()).unwrap().ui_state().unwrap();
@@ -14321,6 +14387,7 @@ pub(crate) mod tests {
                 session.permission_mode = Some(mode.into());
                 store.create_chat_session(&session).unwrap();
             }
+            set_up_by_another_build(store.data_dir());
         }
         let store = Store::open_at(dir.clone()).unwrap();
         let state = |id: &str| {
@@ -14802,6 +14869,7 @@ pub(crate) mod tests {
         // Rewind the marker so reopening replays the backfill against rows that
         // look exactly like a pre-fork database: every parent NULL.
         store.conn.pragma_update(None, "user_version", 0).unwrap();
+        set_up_by_another_build(store.data_dir());
         store
             .conn
             .execute(
