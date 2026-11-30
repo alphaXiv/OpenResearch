@@ -20,6 +20,7 @@ use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::error::{anyhow, Result};
+#[cfg(unix)]
 use crate::sync_ext::LockExt;
 
 /// How long a child outlives the last server attached to it: past any restart, short of
