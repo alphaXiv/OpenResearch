@@ -923,6 +923,12 @@ fn migrate_chat_spawns(tx: &rusqlite::Transaction<'_>) -> Result<()> {
 /// Lock wait budget for opening the store and for each later SQLite statement.
 pub(crate) const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 
+/// The schema this build sets up, recorded in `store_metadata` once a store has it.
+const SCHEMA: i64 = match i64::from_str_radix(env!("ORX_STORE_SCHEMA"), 10) {
+    Ok(schema) => schema,
+    Err(_) => panic!("ORX_STORE_SCHEMA is not an integer"),
+};
+
 pub(crate) fn is_db_locked(error: &crate::error::Error) -> bool {
     error
         .downcast_ref::<rusqlite::Error>()
@@ -1013,6 +1019,34 @@ const LOCAL_RUNS: &str = "CASE WHEN json_valid(backend_json) THEN
 const REMOTE_RUNS: &str = "CASE WHEN json_valid(backend_json) THEN
     json_extract(backend_json, '$.kind') IN ('ssh_job', 'slurm_job')
     OR json_extract(backend_json, '$.handle.type') IN ('Ssh', 'Slurm') END";
+
+/// Removes an attachment file, and its folder once empty. Best effort: the sweep retries what is left.
+fn remove_attachment(dir: &std::path::Path, file_name: &str) {
+    let _ = std::fs::remove_file(crate::local::chat::attachment_path(dir, file_name));
+    if let Some((folder, _)) = file_name.split_once('/') {
+        let _ = std::fs::remove_dir(dir.join(folder));
+    }
+}
+
+/// The attachment files a directory entry of the attachments dir holds, named
+/// as messages cite them: a file itself, or each file in a folder.
+fn attachment_files(entry: std::fs::DirEntry) -> Vec<(String, std::path::PathBuf)> {
+    let Ok(name) = entry.file_name().into_string() else {
+        return Vec::new();
+    };
+    if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+        return vec![(name, entry.path())];
+    }
+    std::fs::read_dir(entry.path())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|file| {
+            let file_name = file.file_name().into_string().ok()?;
+            Some((format!("{name}/{file_name}"), file.path()))
+        })
+        .collect()
+}
 
 /// `(id, status)` of runs matching `runs` past each project's newest [`FULL_RUNS_PER_PROJECT`].
 fn runs_past_newest(runs: &'static str) -> String {
@@ -1112,12 +1146,6 @@ fn check_reader_floor(conn: &Connection) -> Result<()> {
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-thread_local! {
-    pub(crate) static AFTER_SCHEMA_LOCK: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
-        const { std::cell::RefCell::new(None) };
 }
 
 pub struct Store {
@@ -1250,14 +1278,30 @@ impl Store {
             delay = (delay * 2).min(Duration::from_millis(50));
         }
         conn.busy_timeout(busy_timeout.saturating_sub(opened_at.elapsed()))?;
+        // Schemas only grow, so a store this build already set up needs no write lock to open,
+        // unless an older build recreated a retired table that setup folds in and drops.
+        let has_metadata: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'store_metadata')",
+            [],
+            |row| row.get(0),
+        )?;
+        let set_up: bool = has_metadata
+            && conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM store_metadata WHERE key = 'schema' AND value = ?1)
+                    AND NOT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'chat_spawns')",
+                params![SCHEMA],
+                |row| row.get(0),
+            )?;
+        if set_up {
+            conn.busy_timeout(busy_timeout)?;
+            return Ok(Self {
+                conn,
+                data_dir: dir,
+                data_dir_move_lock_path,
+            });
+        }
         let schema =
             rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
-        #[cfg(test)]
-        AFTER_SCHEMA_LOCK.with(|hook| {
-            if let Some(hook) = hook.borrow_mut().as_mut() {
-                hook();
-            }
-        });
         schema.execute_batch(
             "CREATE TABLE IF NOT EXISTS store_metadata (
                 key TEXT PRIMARY KEY,
@@ -1842,6 +1886,7 @@ impl Store {
             "ALTER TABLE ui_state ADD COLUMN created_at INTEGER",
             "ALTER TABLE chat_turns ADD COLUMN restart_retried INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE ui_state ADD COLUMN status_for_new_chats INTEGER NOT NULL DEFAULT 1",
+            "ALTER TABLE ui_state ADD COLUMN machine_icon TEXT",
         ] {
             if let Err(error) = schema.execute(ddl, []) {
                 if !matches!(
@@ -1977,10 +2022,6 @@ impl Store {
         schema.execute_batch("CREATE TRIGGER IF NOT EXISTS delete_chat_subscriptions AFTER DELETE ON chat_sessions BEGIN DELETE FROM chat_subscriptions WHERE subscriber_session_id = OLD.id OR target_session_id = OLD.id; END;")?;
         // A delegate that outlives its delegator, in a worktree of its own, stands as the user's.
         schema.execute_batch("CREATE TRIGGER IF NOT EXISTS delete_chat_delegates AFTER DELETE ON chat_sessions BEGIN DELETE FROM chat_delegates WHERE session_id = OLD.id OR parent_session_id = OLD.id; END;")?;
-        schema.execute(
-            "DELETE FROM native_invocation_identities WHERE session_id IS NULL AND created_at < ?1",
-            [now_ms() - 7 * 24 * 60 * 60 * 1000],
-        )?;
         // Legacy tool failures cannot identify the missing dependency, so require one fresh check.
         schema.execute(
             "DELETE FROM ssh_host_tests
@@ -2170,6 +2211,11 @@ impl Store {
         // to do it safely exists: `reconcileReasoning` in `ui/src/api.ts` drops
         // one the selected model doesn't offer, and each harness's mapper drops
         // it again before it can reach a CLI.
+        schema.execute(
+            "INSERT INTO store_metadata (key, value) VALUES ('schema', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![SCHEMA],
+        )?;
         schema.commit()?;
         conn.busy_timeout(busy_timeout)?;
         Ok(Self {
@@ -2214,7 +2260,7 @@ impl Store {
                     favorite_models, hidden_models, model_section_order,
                     collapsed_model_sections, model_sightings, hidden_agents,
                     run_banner, run_watching, seen_nudges,
-                    opencode_review_model, created_at, status_for_new_chats
+                    opencode_review_model, created_at, status_for_new_chats, machine_icon
              FROM ui_state WHERE id = 1",
             [],
             |row| {
@@ -2262,6 +2308,9 @@ impl Store {
                     seen_nudges: list(19)?,
                     created_at: row.get(21)?,
                     status_for_new_chats: row.get(22)?,
+                    machine_icon: row
+                        .get::<_, Option<String>>(23)?
+                        .and_then(|json| serde_json::from_str(&json).ok()),
                 })
             },
         )?)
@@ -2278,6 +2327,15 @@ impl Store {
     pub fn set_run_watching(&self, on: bool) -> Result<()> {
         self.conn
             .execute("UPDATE ui_state SET run_watching = ?1 WHERE id = 1", [on])?;
+        Ok(())
+    }
+
+    pub fn set_machine_icon(&self, icon: Option<&serde_json::Value>) -> Result<()> {
+        let json = icon.map(serde_json::to_string).transpose()?;
+        self.conn.execute(
+            "UPDATE ui_state SET machine_icon = ?1 WHERE id = 1",
+            params![json],
+        )?;
         Ok(())
     }
 
@@ -5223,7 +5281,7 @@ impl Store {
         let dir = self.data_dir.join(crate::local::chat::ATTACHMENTS_DIR);
         for name in names.difference(&referenced) {
             if crate::local::chat::is_attachment_name(name) {
-                let _ = std::fs::remove_file(dir.join(name));
+                remove_attachment(&dir, name);
             }
         }
     }
@@ -5254,19 +5312,16 @@ impl Store {
         let Some(_move_hold) = self.hold_off_data_dir_move()? else {
             return Ok(false);
         };
-        let entries =
-            match std::fs::read_dir(self.data_dir.join(crate::local::chat::ATTACHMENTS_DIR)) {
-                Ok(entries) => entries,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-                Err(error) => return Err(error.into()),
-            };
+        let dir = self.data_dir.join(crate::local::chat::ATTACHMENTS_DIR);
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
         let mut started = None;
         let mut referenced = None;
-        for entry in entries.flatten() {
-            let Some(name) = entry.file_name().to_str().map(str::to_string) else {
-                continue;
-            };
-            let settled = entry.metadata().ok().filter(|metadata| {
+        for (name, path) in entries.flatten().flat_map(attachment_files) {
+            let settled = std::fs::symlink_metadata(&path).ok().filter(|metadata| {
                 metadata.is_file()
                     && metadata
                         .modified()
@@ -5284,7 +5339,7 @@ impl Store {
             }
             let started = *started.get_or_insert_with(std::time::Instant::now);
             // A file that cannot be removed is retried next pass without stalling the rest.
-            let _ = std::fs::remove_file(entry.path());
+            remove_attachment(&dir, &name);
             if started.elapsed() >= budget {
                 return Ok(true);
             }
@@ -6816,6 +6871,8 @@ pub struct StoredUiState {
     pub created_at: Option<i64>,
     /// Whether a chat's status report opens on its own; off, only the user opens one.
     pub status_for_new_chats: bool,
+    /// The icon the user gave this machine, which the dashboards that reach it show for its chats.
+    pub machine_icon: Option<serde_json::Value>,
 }
 
 /// Normalized transcript entry; `parts_json` is the wire-format parts array
@@ -8624,6 +8681,15 @@ fn real_path_under<'a>(
 pub(crate) mod tests {
     use super::*;
 
+    /// Makes the store look set up by another build, as every store an older orx wrote does,
+    /// so the next open sets it up again.
+    pub(crate) fn set_up_by_another_build(data_dir: &Path) {
+        Connection::open(data_dir.join("orx.db"))
+            .unwrap()
+            .execute("DELETE FROM store_metadata WHERE key = 'schema'", [])
+            .unwrap();
+    }
+
     #[test]
     fn open_busy_timeout_applies_before_schema_reads() {
         if !crate::config::in_test_child(&[]) {
@@ -8699,6 +8765,42 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn only_a_store_this_build_set_up_opens_without_the_write_lock() {
+        let dir = crate::local::git::TemporaryDirectory::new("orx-schema-set-up").unwrap();
+        let open_unwaiting = || {
+            Store::open_at_with_move_lock(
+                dir.path().to_path_buf(),
+                dir.path().join(".orx-data-dir-move.lock"),
+                Duration::ZERO,
+            )
+        };
+        let writer = Connection::open(dir.path().join("orx.db")).unwrap();
+        drop(Store::open_at(dir.path().to_path_buf()).unwrap());
+
+        for other_build in [
+            "DELETE FROM store_metadata WHERE key = 'schema'",
+            "UPDATE store_metadata SET value = value + 1 WHERE key = 'schema'",
+        ] {
+            writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+            open_unwaiting().unwrap();
+            writer.execute(other_build, []).unwrap();
+            writer.execute_batch("COMMIT; BEGIN IMMEDIATE").unwrap();
+            let error = open_unwaiting()
+                .err()
+                .expect("setting up waits for the lock");
+            assert_eq!(
+                error
+                    .downcast_ref::<rusqlite::Error>()
+                    .unwrap()
+                    .sqlite_error_code(),
+                Some(rusqlite::ErrorCode::DatabaseBusy)
+            );
+            writer.execute_batch("ROLLBACK").unwrap();
+            drop(Store::open_at(dir.path().to_path_buf()).unwrap());
+        }
+    }
+
+    #[test]
     fn schema_setup_rolls_back_when_a_later_statement_fails() {
         let dir = crate::local::git::TemporaryDirectory::new("orx-schema-rollback").unwrap();
         let conn = Connection::open(dir.path().join("orx.db")).unwrap();
@@ -8754,6 +8856,7 @@ pub(crate) mod tests {
                  BEGIN SELECT RAISE(ABORT, 'permission migration failed'); END;",
             )
             .unwrap();
+        set_up_by_another_build(store.data_dir());
 
         let error = Store::open_at(dir.path().to_path_buf()).err().unwrap();
         assert!(format!("{error:#}").contains("permission migration failed"));
@@ -11471,6 +11574,7 @@ pub(crate) mod tests {
                  DROP TRIGGER queue_remote_signal_collection;",
             )
             .unwrap();
+        set_up_by_another_build(store.data_dir());
         let mut run = run_fixture("remote", "done", None);
         run.backend_json = r#"{"kind":"ssh_job"}"#.into();
         store.upsert_run(&run).unwrap();
@@ -11488,6 +11592,7 @@ pub(crate) mod tests {
              END;",
             )
             .unwrap();
+        set_up_by_another_build(store.data_dir());
         drop(store);
 
         let store = Store::open_at(dir.path().to_path_buf()).unwrap();
@@ -12296,10 +12401,19 @@ pub(crate) mod tests {
             (
                 "first",
                 "project",
-                &["att-1__own.png", "att-2__shared.pdf", "keep.txt"],
+                &[
+                    "111111111111/own.png",
+                    "att-2__shared.pdf",
+                    "444444444444/shared.png",
+                    "keep.txt",
+                ],
             ),
-            ("second", "project", &["att-3__own.png"]),
-            ("other", "elsewhere", &["att-2__shared.pdf"]),
+            ("second", "project", &["333333333333/own.png"]),
+            (
+                "other",
+                "elsewhere",
+                &["att-2__shared.pdf", "444444444444/shared.png"],
+            ),
         ];
         for (chat, project, files) in chats {
             let mut session = chat_session_fixture(chat);
@@ -12327,22 +12441,27 @@ pub(crate) mod tests {
                 .unwrap();
         }
         for file in [
-            "att-1__own.png",
+            "111111111111/own.png",
             "att-2__shared.pdf",
-            "att-3__own.png",
+            "333333333333/own.png",
+            "444444444444/shared.png",
             "keep.txt",
         ] {
-            std::fs::write(attachments.join(file), "bytes").unwrap();
+            let path = attachments.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "bytes").unwrap();
         }
 
         store.delete_chat_session("first").unwrap();
-        assert!(!attachments.join("att-1__own.png").exists());
+        assert!(!attachments.join("111111111111").exists());
         assert!(attachments.join("att-2__shared.pdf").exists());
+        assert!(attachments.join("444444444444/shared.png").exists());
         store.delete_local_project("project").unwrap();
-        assert!(!attachments.join("att-3__own.png").exists());
+        assert!(!attachments.join("333333333333").exists());
         assert!(attachments.join("att-2__shared.pdf").exists());
         store.delete_chat_session("other").unwrap();
         assert!(!attachments.join("att-2__shared.pdf").exists());
+        assert!(!attachments.join("444444444444").exists());
         assert!(attachments.join("keep.txt").exists());
         drop(store);
         std::fs::remove_dir_all(dir).unwrap();
@@ -12362,7 +12481,7 @@ pub(crate) mod tests {
                 id: "msg".into(),
                 session_id: "chat".into(),
                 role: "user".into(),
-                parts_json: r#"[{"id":"img0","type":"image","text":"att-1__shown.png"}]"#.into(),
+                parts_json: r#"[{"id":"img0","type":"image","text":"att-1__shown.png"},{"id":"img1","type":"image","text":"111111111111/shown.png"}]"#.into(),
                 created_at: 1,
                 completed_at: None,
                 parent_id: None,
@@ -12375,16 +12494,32 @@ pub(crate) mod tests {
         let attachments = dir.join(crate::local::chat::ATTACHMENTS_DIR);
         std::fs::create_dir_all(&attachments).unwrap();
         let old = std::time::SystemTime::now() - 2 * CHAT_ATTACHMENT_SETTLE;
-        for file in ["att-1__shown.png", "att-2__orphan.png", "notes.txt"] {
-            let file = std::fs::File::create(attachments.join(file)).unwrap();
-            file.set_modified(old).unwrap();
+        let create = |file: &str, modified: std::time::SystemTime| {
+            let path = attachments.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::File::create(path)
+                .unwrap()
+                .set_modified(modified)
+                .unwrap();
+        };
+        for file in [
+            "att-1__shown.png",
+            "111111111111/shown.png",
+            "att-2__orphan.png",
+            "222222222222/orphan.png",
+            "notes.txt",
+            "mine/notes.txt",
+        ] {
+            create(file, old);
         }
-        std::fs::write(attachments.join("att-3__unsent.png"), "bytes").unwrap();
+        create("att-3__unsent.png", std::time::SystemTime::now());
+        create("333333333333/unsent.png", std::time::SystemTime::now());
 
         let moving = store.acquire_data_dir_move_lock().unwrap();
         assert!(store.claim_data_dir_move("move", &[]).unwrap());
         store.cleanup_orphaned_chat_attachments().unwrap();
         assert!(attachments.join("att-2__orphan.png").exists());
+        assert!(attachments.join("222222222222/orphan.png").exists());
         store.release_data_dir_move("move").unwrap();
         drop(moving);
 
@@ -12394,14 +12529,21 @@ pub(crate) mod tests {
 
         assert!(!store.cleanup_orphaned_chat_attachments().unwrap());
         assert!(!attachments.join("att-2__orphan.png").exists());
-        for kept in ["att-1__shown.png", "att-3__unsent.png", "notes.txt"] {
+        assert!(!attachments.join("222222222222").exists());
+        for kept in [
+            "att-1__shown.png",
+            "111111111111/shown.png",
+            "att-3__unsent.png",
+            "333333333333/unsent.png",
+            "notes.txt",
+            "mine/notes.txt",
+        ] {
             assert!(attachments.join(kept).exists(), "{kept}");
         }
 
-        let orphans = ["att-4__a.png", "att-5__b.png", "att-6__c.png"];
+        let orphans = ["att-4__a.png", "555555555555/b.png", "att-6__c.png"];
         for file in orphans {
-            let file = std::fs::File::create(attachments.join(file)).unwrap();
-            file.set_modified(old).unwrap();
+            create(file, old);
         }
         let passes = (0..=orphans.len())
             .take_while(|_| {
@@ -13836,6 +13978,7 @@ pub(crate) mod tests {
                 seen_nudges: Vec::new(),
                 created_at,
                 status_for_new_chats: true,
+                machine_icon: None,
             }
         );
 
@@ -13899,6 +14042,7 @@ pub(crate) mod tests {
                 seen_nudges: vec!["2026-11-12-c081d9e1".into()],
                 created_at,
                 status_for_new_chats: false,
+                machine_icon: None,
             }
         );
         let _ = std::fs::remove_dir_all(&dir);
@@ -14239,6 +14383,7 @@ pub(crate) mod tests {
         session.updated_at = 2;
         store.create_chat_session(&session).unwrap();
         store.conn.execute("DELETE FROM ui_state", []).unwrap();
+        set_up_by_another_build(store.data_dir());
         drop(store);
 
         let migrated = Store::open_at(dir.clone()).unwrap().ui_state().unwrap();
@@ -14358,6 +14503,7 @@ pub(crate) mod tests {
                 session.permission_mode = Some(mode.into());
                 store.create_chat_session(&session).unwrap();
             }
+            set_up_by_another_build(store.data_dir());
         }
         let store = Store::open_at(dir.clone()).unwrap();
         let state = |id: &str| {
@@ -14839,6 +14985,7 @@ pub(crate) mod tests {
         // Rewind the marker so reopening replays the backfill against rows that
         // look exactly like a pre-fork database: every parent NULL.
         store.conn.pragma_update(None, "user_version", 0).unwrap();
+        set_up_by_another_build(store.data_dir());
         store
             .conn
             .execute(

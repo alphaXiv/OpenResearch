@@ -20,7 +20,7 @@ import {
   type SetStateAction,
 } from "react";
 import { WorkspaceDomContext } from "../WorkspaceDom";
-import { useWorkspace } from "../workspace";
+import { useWorkspace, WorkspaceContext } from "../workspace";
 
 import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
@@ -32,10 +32,13 @@ import { chatSearchRanges } from "../chatSearch";
 import { ComposerProjectPicker } from "./ComposerProjectPicker";
 import { LibraryPicker } from "./LibraryPicker";
 import { ProjectInfoCard } from "./ProjectInfoCard";
-import { PendingProjectMove, ProjectMoveCard, ProjectProposalCard, joinTargets, projectLabel, useCreateProject, useJoinProject, type ProjectMoveProposal, type ProjectProposal } from "./NoProject";
+import { PendingProjectMove, ProjectMoveCard, ProjectProposalCard, joinTargets, projectLabel, showCreateProject, showJoinProject, type ProjectMoveProposal, type ProjectProposal } from "./NoProject";
 import { mutCreateScratchProject } from "../queries/projects";
-import { mutSetChatLitSources } from "../queries/settings";
-import { ProjectIconTile } from "./ProjectIcon";
+import { mutReconnectRemote, mutSetChatLitSources } from "../queries/settings";
+import { remoteConnection } from "./WorkspaceConnection";
+import { MachineIcon, useMachineUiState } from "./RemoteIcon";
+import { ProjectIconTile, initialsMark } from "./ProjectIcon";
+import { AgentIconTile } from "./AgentIcon";
 import { CARD_FADE_MS, SessionHoverCard } from "./SessionHoverCard";
 import { AgentMessageCard } from "./AgentMessageCard";
 import { DelegateCard } from "./DelegateCard";
@@ -43,7 +46,7 @@ import { EnvRequestCard } from "./EnvRequestCard";
 import { InstructionsProposalCard } from "./InstructionsProposalCard";
 import { delegateAncestors, delegateModelLabel, delegateStatus, delegatesOf, type DelegateStatus } from "../delegates";
 import { taskLocation } from "../workspaceState";
-import { DONE_PREVIEW_HEIGHT, UNNAMED_GROUP, fitSidebarRows, sidebarGroup, sidebarRowHeight, type RailSection, type SidebarRow } from "../sidebarLayout";
+import { DONE_PREVIEW_HEIGHT, UNNAMED_GROUP, fitSidebarRows, sidebarGroup, sidebarRowHeight, type RailSection, type SidebarMachine, type SidebarRow } from "../sidebarLayout";
 import { useVirtualizer, defaultRangeExtractor, elementScroll, measureElement as measureVirtualElement, type Range as VirtualRange } from "@tanstack/react-virtual";
 import { markLiveUpdate } from "../queries/live";
 import {
@@ -63,6 +66,8 @@ import {
   mutSelectChatBranch,
   mutSetChatConfiguration,
   mutSetChatReportEnabled,
+  sortsAfter,
+  useSidebarLists,
 } from "../queries/chat";
 import { useMutate } from "@clo/react-mutation";
 
@@ -70,10 +75,10 @@ import { nativeOptions, sessionAcpHarness } from "../acp";
 import { deriveComposerSelection, harnessDisplayName, harnessKey, selectionHarness, withAutoReviewer } from "../modelSelection";
 import { useAgentSignIn } from "./HarnessSetupDialog";
 
-import { RemoteConnectionStrip, useRemoteConnection } from "../RemoteRuntime";
+import { RemoteConnectionStrip, usable, useRemoteConnection } from "../RemoteRuntime";
 
 import { LOCAL_ERROR_PART_ID, LOCAL_PREFIX, SHELL_TOOL, optimisticUserMessage } from "../queries/chatState";
-import { CancelledError, useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
+import { CancelledError, useQueries, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 
 import {
@@ -134,6 +139,7 @@ import {
   Trash2,
   WifiOff,
   X,
+  Server,
 } from "lucide-react";
 
 import { BrandMark } from "./Wordmark";
@@ -185,7 +191,6 @@ import {
   splitResponseParts,
   isUsageLimitPart,
   isModelAccessLimitPart,
-  unreadAfterBusyChange,
   isTurnStatusPart,
   splitResponseTurn,
   partIsVisible,
@@ -941,6 +946,17 @@ const PROMPT_ACTIONS_CLASS_NAME = "prompt-actions flex flex-wrap gap-2";
 const NO_MESSAGES: ChatMessage[] = [];
 const EMPTY_SESSIONS: ChatSession[] = [];
 const EMPTY_RUNS: ShownRun[] = [];
+const EMPTY_PROJECTS: Project[] = [];
+const runsIndexes = new WeakMap<readonly ShownRun[], Map<string, ShownRun[]>>();
+/** The shown runs by chat, kept per list so rows given a chat's runs skip renders while the list is unchanged. */
+function runsBySessionOf(shownRuns: readonly ShownRun[]) {
+  let bySession = runsIndexes.get(shownRuns);
+  if (bySession) return bySession;
+  bySession = new Map<string, ShownRun[]>();
+  for (const item of shownRuns) bySession.set(item.sessionId, [...bySession.get(item.sessionId) ?? [], item]);
+  runsIndexes.set(shownRuns, bySession);
+  return bySession;
+}
 type DelegateRow = { session: ChatSession; status: DelegateStatus };
 const EMPTY_DELEGATES: DelegateRow[] = [];
 const EMPTY_RECOVERY_OVERRIDES = {};
@@ -2028,13 +2044,14 @@ function messageHasVisibleContent(m: ChatMessage, activePermissionId?: string | 
 function attachmentPartView(p: ChatPart, chatAttachmentUrl: (name: string) => string): { src: string; isImage: boolean; name: string } {
   const raw = p.text ?? "";
   const src = raw.startsWith("data:") ? raw : chatAttachmentUrl(raw);
-  // Server file names embed the original after a `__` marker; optimistic parts
-  // carry the real name on the part instead (no server file yet).
+  // Server file names are `<id>/<name>`, or `att-<uuid>__<name>` from earlier
+  // versions; optimistic parts carry the real name on the part instead (no server file yet).
+  const leaf = raw.slice(raw.lastIndexOf("/") + 1);
   const derived = raw.startsWith("data:")
     ? ""
-    : raw.includes("__")
-      ? raw.slice(raw.indexOf("__") + 2)
-      : raw;
+    : raw.includes("/") || !leaf.includes("__")
+      ? leaf
+      : leaf.slice(leaf.indexOf("__") + 2);
   const name = p.name || derived || "attachment";
   const isImage = raw.startsWith("data:")
     ? isPictureType(raw.slice("data:".length, raw.indexOf(";")))
@@ -3647,6 +3664,9 @@ const Transcript = memo(function Transcript({
 
 type SessionFilter = "active" | "archived" | "all";
 
+/** A chat the inbox lists, with the machine it is on; null for the sidebar's own. */
+type InboxChat = { machine: SidebarMachine | null; project: Project; session: ChatSession };
+
 const SIDEBAR_GROUPINGS = ["projects", "inbox"] as const;
 type SidebarGrouping = (typeof SIDEBAR_GROUPINGS)[number];
 
@@ -3844,6 +3864,7 @@ function SessionRow({
   modelName,
   project,
   projectName,
+  machineName,
   harnessLogo,
   cardHover,
 }: {
@@ -3878,6 +3899,8 @@ function SessionRow({
   onOpenExperiment: (projectId: string, experimentId: string) => void;
   modelName: string | null;
   projectName?: string;
+  /** The host a remote chat is on, when the sidebar lists chats of several machines. */
+  machineName?: string;
   harnessLogo?: string;
   cardHover: React.RefObject<CardHover>;
 }) {
@@ -3889,7 +3912,8 @@ function SessionRow({
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   const open = menuAt !== null;
   const report = useQuery({ ...workspace.queries.getChatReportQuery(session.id), enabled: open, subscribed: open });
-  const runWatching = useQuery(workspace.queries.getUiStateQuery()).data?.runWatching;
+  const uiState = useMachineUiState(workspace);
+  const runWatching = uiState?.runWatching;
   // The server keeps no status for a delegate or side chat.
   const statusOff = (report.data === null || report.data && !report.data.enabled)
     && runWatching !== false && !session.delegate && !session.sideParentSessionId;
@@ -3898,7 +3922,7 @@ function SessionRow({
   const lead = inbox && leadRun && runModel({ item: leadRun, monitor: null, shown: false, agent: m.chat_the_agent(), now: Date.now(), nextRetryMs: null });
   const title = session.title?.trim() || m.chat_untitled();
   const attention = runMark === "waiting" ? m.chat_run_needs_attention() : runMark === "flagged" ? m.chat_run_flagged() : waiting ? m.chat_panel_waiting_for_your_input() : null;
-  const sessionDescription = `${title} · ${harnessLabel(session.harness, session.harnessName)}${modelName ? ` · ${modelName}` : ""}${attention ? ` · ${attention}` : ""}`;
+  const sessionDescription = `${title} · ${harnessLabel(session.harness, session.harnessName)}${modelName ? ` · ${modelName}` : ""}${machineName ? ` · ${machineName}` : ""}${attention ? ` · ${attention}` : ""}`;
   const [editing, setEditing] = useState(false);
   // Seeded by startEditing() before the input mounts; "" is just a placeholder.
   const [draft, setDraft] = useState("");
@@ -4210,6 +4234,12 @@ function SessionRow({
           )}
           <div className={`${lead ? "mt-0.5" : ""} flex items-center gap-2 text-xs text-subtext`}>
             <span className="flex min-w-0 flex-1 items-center gap-1.5">
+              {machineName && (uiState?.machineIcon
+                ? <Tooltip content={machineName} className="inline-flex shrink-0"><AgentIconTile icon={uiState.machineIcon} brand={initialsMark(machineName)} size="sm" fill /></Tooltip>
+                : <span className="flex min-w-0 shrink items-center gap-1 text-muted">
+                  <Server size={12} className="shrink-0" aria-hidden="true" />
+                  <span dir="auto" className="truncate">{machineName}</span>
+                </span>)}
               <ProjectIconTile project={project} size="sm" />
               {!project.unnamed && <span className="truncate">{projectName}</span>}
             </span>
@@ -4372,16 +4402,19 @@ interface SidebarActions {
   projectRemoved: (project: Project) => void;
   newProjectChat: (project: Project) => void;
   openProjectSettings: (project: Project) => void;
-  openSession: (session: ChatSession, project: Project) => void;
-  openExperiment: (session: ChatSession, projectId: string, experimentId: string) => void;
-  rename: (session: ChatSession, title: string) => void;
-  setArchived: (session: ChatSession, archived: boolean, working: boolean) => void;
-  markBelowDone: (session: ChatSession) => void;
+  /** `machine`, in this and the session actions after it, names the machine the chat is on; null for this one. */
+  openSession: (session: ChatSession, project: Project, machine: string | null) => void;
+  openExperiment: (session: ChatSession, projectId: string, experimentId: string, machine: string | null) => void;
+  openChatProjectSettings: (project: Project, machine: string | null) => void;
+  rename: (session: ChatSession, title: string, machine: string | null) => void;
+  setArchived: (session: ChatSession, archived: boolean, working: boolean, machine: string | null) => void;
+  markBelowDone: (session: ChatSession, machine: string | null) => void;
   markIdleDone: () => Promise<void>;
-  moveToProject: (session: ChatSession, project: Project) => void;
-  /** Absent on a remote whose server predates moving a chat into an existing project. */
-  joinProject?: (session: ChatSession, project: Project) => void;
-  remove: (session: ChatSession) => void;
+  moveToProject: (session: ChatSession, project: Project, machine: string | null) => void;
+  joinProject: (session: ChatSession, project: Project, machine: string | null) => void;
+  /** False on a remote whose server predates moving a chat into an existing project. */
+  canJoinProject: (machine: string | null) => boolean;
+  remove: (session: ChatSession, machine: string | null) => void;
 }
 
 const RAIL_MOVE_MS = 380;
@@ -4429,36 +4462,76 @@ const SidebarProjectCard = memo(function SidebarProjectCard({
   );
 });
 
+/** A machine whose chats the inbox can't list now, with the way to reach them. */
+function MachineStatusRow({ index, machine, onOpen }: { index: number; machine: SidebarMachine; onOpen: () => void }) {
+  const reconnect = useMutate(mutReconnectRemote);
+  const status = machine.status ? remoteConnection(machine.status) : null;
+  const failed = machine.status === null || usable(machine.status) ? machine.error : null;
+  const action = machine.status === "disconnected" ? { label: m.remote_reconnect(), run: () => reconnect.run(machine.workspace) }
+    : status?.state === "disconnected" ? { label: m.sidebar_machine_open(), run: onOpen }
+      : failed ? { label: m.app_retry(), run: machine.retry } : null;
+  const label = failed ? m.sidebar_machine_chats_unavailable() : status?.label;
+  return (
+    <div data-index={index} className="flex h-8.5 items-center gap-2 rounded-md px-2.25 text-sm text-subtext">
+      <MachineIcon workspace={machine.workspace} host={machine.host ?? m.projects_local()} size="xs" fallback={<Server size={14} className="shrink-0" aria-hidden="true" />} />
+      <span dir="auto" className="min-w-0 truncate text-text">{machine.host ?? m.projects_local()}</span>
+      {failed ? <Tooltip content={failed} className="min-w-0 truncate text-xs">{label}</Tooltip>
+        : <span className="min-w-0 flex-1 truncate text-xs">{label}</span>}
+      {failed && <span className="flex-1" />}
+      {action && <Button size="small" className="shrink-0" disabled={reconnect.isMutating} onClick={action.run}>{action.label}</Button>}
+    </div>
+  );
+}
+
+/** Reads again from the page that failed, or the whole list when its first read did. */
+const retryList = (query: { isFetchNextPageError: boolean; fetchNextPage: () => Promise<unknown>; refetch: () => Promise<unknown> }) => {
+  void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch());
+};
+
+const projectSettingsLocation = (projectId: string) => `/projects/${encodeURIComponent(projectId)}/settings/project`;
+
 const SidebarSessionRow = memo(function SidebarSessionRow({
   actions,
   project,
   markBelowDone,
+  machine,
   ...row
-}: Omit<React.ComponentProps<typeof SessionRow>, "onOpen" | "onOpenExperiment" | "onRename" | "onSetArchived" | "onMarkBelowDone" | "onMoveToProject" | "onJoinProject" | "onDelete" | "onProjectSettings"> & {
+}: Omit<React.ComponentProps<typeof SessionRow>, "onOpen" | "onOpenExperiment" | "onRename" | "onSetArchived" | "onMarkBelowDone" | "onMoveToProject" | "onJoinProject" | "onDelete" | "onProjectSettings" | "unread" | "modelName" | "harnessLogo"> & {
   actions: React.RefObject<SidebarActions>;
   project: Project;
   /** Whether the row sits in the inbox section, whose menu can mark the chats below it done. */
   markBelowDone: boolean;
+  /** The machine the chat is on, when it is not the sidebar's own. */
+  machine: string | null;
 }) {
   useLocale();
   const { session } = row;
+  const { unread, queries } = useWorkspace();
+  const unreadIds = useSyncExternalStore(unread.subscribe, unread.get, unread.get);
+  const { data: harnesses = EMPTY_HARNESSES } = useQuery(queries.getHarnessesQuery());
+  const modelName = useModelName();
+  const harness = sessionAcpHarness(session, selectionHarness(harnesses, session));
+  const model = harness?.models.find((entry) => entry.id === session.model);
   const working = row.variant !== "list" && chatStatusWorking(chatStatus(session, row.busy, row.waiting, row.runs));
   return (
     <SessionRow
       {...row}
       project={project}
-      onOpen={() => actions.current.openSession(session, project)}
-      onOpenExperiment={(projectId, experimentId) => actions.current.openExperiment(session, projectId, experimentId)}
-      onRename={(title) => actions.current.rename(session, title)}
-      onSetArchived={(archived) => actions.current.setArchived(session, archived, working)}
-      onMarkBelowDone={markBelowDone ? () => actions.current.markBelowDone(session) : undefined}
+      unread={unreadIds.has(session.id)}
+      harnessLogo={harness?.logo}
+      modelName={modelName(session) ?? (model ? harnessModelLabel(model) : session.model)}
+      onOpen={() => actions.current.openSession(session, project, machine)}
+      onOpenExperiment={(projectId, experimentId) => actions.current.openExperiment(session, projectId, experimentId, machine)}
+      onRename={(title) => actions.current.rename(session, title, machine)}
+      onSetArchived={(archived) => actions.current.setArchived(session, archived, working, machine)}
+      onMarkBelowDone={markBelowDone ? () => actions.current.markBelowDone(session, machine) : undefined}
       onMoveToProject={session.pendingProject ? undefined : {
         label: project.scratch ? m.create_project_menu() : m.create_project_move_menu(),
-        run: () => actions.current.moveToProject(session, project),
+        run: () => actions.current.moveToProject(session, project, machine),
       }}
-      onJoinProject={session.pendingProject || !actions.current.joinProject ? undefined : () => actions.current.joinProject?.(session, project)}
-      onDelete={() => actions.current.remove(session)}
-      onProjectSettings={() => actions.current.openProjectSettings(project)}
+      onJoinProject={session.pendingProject || !actions.current.canJoinProject(machine) ? undefined : () => actions.current.joinProject(session, project, machine)}
+      onDelete={() => actions.current.remove(session, machine)}
+      onProjectSettings={() => actions.current.openChatProjectSettings(project, machine)}
     />
   );
 });
@@ -4651,7 +4724,6 @@ export function ChatPanel({
     listProjectActivityQuery,
     listChatSessionsQuery,
     listSidebarChatSessionsQuery,
-    readSidebarChatPage,
     listChatShownRunsQuery,
     getHarnessesQuery,
     getUiStateQuery,
@@ -4663,8 +4735,9 @@ export function ChatPanel({
     citedMessageQuery,
     getUsageQuery,
   } = useWorkspace().queries;
+  const machineSelection = useMachines();
   // The alphaXiv account and library belong to the machine the app runs on.
-  const owner = useMachines().owner;
+  const owner = machineSelection.owner;
   const { setScopedQueryData, queryClient, isCurrentScope, deletedSessionIds } = useWorkspace();
   const workspace = useWorkspace();
   const { useChatState, serialize: queueSessionMutation } = workspace.chat;
@@ -4675,11 +4748,9 @@ export function ChatPanel({
   const switchingAgent = agentSwitch.isOptimisticData;
   const { composerStashes, mountedComposers, composerSeed, forgetComposerSeed } = useWorkspace().composers;
   const { onChatEvent } = useWorkspace().events;
-  const { removeSession: removeCachedSession, removeProject: removeCachedProject } = useWorkspace().invalidation;
+  const { removeSession: removeCachedSession } = useWorkspace().invalidation;
 
   const navigate = useNavigate();
-  const createProject = useCreateProject();
-  const joinProject = useJoinProject();
   const { data: sidebarProjects = [], isSuccess: projectsLoaded } = useQuery({ ...listProjectsQuery(), enabled: !embedded });
   const { data: projectActivity = [] } = useQuery({ ...listProjectActivityQuery(), enabled: !embedded });
   // Null until chosen: the inbox for someone new, the project list they knew for someone who used orx before it.
@@ -4759,10 +4830,20 @@ export function ChatPanel({
       enabled: !embedded,
     })),
   });
-  const flatSessions = useInfiniteQuery({
-    ...listSidebarChatSessionsQuery("active"),
-    enabled: !embedded && sidebarGrouping !== "projects",
-  });
+  // The inbox lists the chats of every machine in the window; each other machine's rows read and write through its own workspace.
+  const otherMachines = !embedded && sidebarGrouping === "inbox"
+    ? machineSelection.machines.filter((machine) => machine.workspace !== workspace) : [];
+  // A remote's gateway serves nothing until it connects; reading earlier would leave a failure to retry by hand.
+  const reachable = otherMachines.map((machine) => !machine.session || usable(machine.session.status));
+  /** Whether the list at this index of every machine's lists, this computer's first, can be read now. */
+  const listReachable = (index: number) => index === 0 || reachable[index - 1];
+  const otherProjects = useQueries({ queries: otherMachines.map((machine, index) => ({ ...machine.workspace.queries.listProjectsQuery(), enabled: reachable[index] })) });
+  const otherShownRuns = useQueries({ queries: otherMachines.map((machine, index) => ({ ...machine.workspace.queries.listChatShownRunsQuery(), enabled: reachable[index] })) });
+  const openLists = useSidebarLists([
+    { workspace, enabled: !embedded && sidebarGrouping !== "projects" },
+    ...otherMachines.map((machine, index) => ({ workspace: machine.workspace, enabled: reachable[index] })),
+  ], "active");
+  const flatSessions = openLists[0];
   useEffect(() => {
     if (groupingChosen || !projectsLoaded) return;
     // A project older than a day was made before this choice existed; onboarding's, and its demo seeded hours back, are newer.
@@ -4789,13 +4870,35 @@ export function ChatPanel({
     document.addEventListener("pointerdown", away, true);
     return () => document.removeEventListener("pointerdown", away, true);
   }, [doneExpanded, closeDone]);
-  const sidebarTotals = flatSessions.data?.pages[0]?.totals;
-  const doneSessions = useInfiniteQuery({
-    ...listSidebarChatSessionsQuery("archived"),
+  const doneLists = useSidebarLists([workspace, ...otherMachines.map((machine) => machine.workspace)].map((listed, index) => ({
+    workspace: listed,
     // Folded, Done loads only for its count, which a server sending `totals` already gives.
-    enabled: !embedded && sidebarGrouping === "inbox" && (doneExpanded || flatSessions.isSuccess && !sidebarTotals),
+    enabled: !embedded && sidebarGrouping === "inbox" && listReachable(index) && (doneExpanded || openLists[index].isSuccess && !openLists[index].data?.pages[0]?.totals),
+  })), "archived");
+  const sidebarMachines = otherMachines.map((machine, index): SidebarMachine => {
+    const list = openLists[index + 1];
+    const done = doneLists[index + 1];
+    const failed = list.error ?? done.error ?? otherProjects[index].error;
+    return {
+      id: machine.id,
+      workspace: machine.workspace,
+      host: machine.session?.host ?? null,
+      status: machine.session?.status ?? null,
+      projects: otherProjects[index].data ?? EMPTY_PROJECTS,
+      runsBySession: runsBySessionOf(otherShownRuns[index].data?.runs ?? EMPTY_RUNS),
+      error: failed?.message ?? null,
+      retry: () => {
+        retryList(list);
+        if (done.error) retryList(done);
+        void otherProjects[index].refetch();
+      },
+    };
   });
-  const prefetchDone = () => void queryClient.prefetchInfiniteQuery(listSidebarChatSessionsQuery("archived"));
+  const prefetchDone = () => {
+    [workspace, ...otherMachines.map((machine) => machine.workspace)].forEach((listed, index) => {
+      if (listReachable(index)) void queryClient.prefetchInfiniteQuery(listed.queries.listSidebarChatSessionsQuery("archived"));
+    });
+  };
   const sessionsOptions = useMemo(() => listChatSessionsQuery(projectId), [projectId]);
   const { data: sessions = EMPTY_SESSIONS, isSuccess: sessionsLoaded } = useQuery(sessionsOptions);
   const setSessions = useCallback((value: React.SetStateAction<ChatSession[]>) => {
@@ -4833,7 +4936,6 @@ export function ChatPanel({
   onActiveSessionChangeRef.current = onActiveSessionChange;
   const projectVisitRef = useRef({ projectId });
   if (projectVisitRef.current.projectId !== projectId) projectVisitRef.current = { projectId };
-  const [unreadSessionIds, setUnreadSessionIds] = useState<ReadonlySet<string>>(new Set());
   const [draft, setDraft] = useState("");
   const [demoHintDismissed, setDemoHintDismissed] = useState(false);
   const [annotations, setAnnotations] = useState<ComposerAnnotation[]>([]);
@@ -4936,11 +5038,7 @@ export function ChatPanel({
     shownRunIds.current = ids;
     if (left) void queryClient.invalidateQueries({ queryKey: listSidebarChatSessionsQuery("active").queryKey });
   }, [shownRuns]);
-  const runsBySession = useMemo(() => {
-    const bySession = new Map<string, ShownRun[]>();
-    for (const item of shownRuns) bySession.set(item.sessionId, [...bySession.get(item.sessionId) ?? [], item]);
-    return bySession;
-  }, [shownRuns]);
+  const runsBySession = runsBySessionOf(shownRuns);
   const [state, dispatch, historyQuery] = useChatState(projectId, mainView === "chat" ? activeId : null);
   const { data: harnesses = EMPTY_HARNESSES } = useQuery(getHarnessesQuery());
   const modelName = useModelName();
@@ -5805,16 +5903,10 @@ export function ChatPanel({
 
   // Reset everything when the project changes.
   useEffect(() => {
-    const readDemoSessions = loadReadDemoSessions();
-    setUnreadSessionIds(
-      projectId === DEMO_PROJECT_ID
-        ? new Set(
-          [DEMO_FIGURE_SESSION_ID, DEMO_LITERATURE_SESSION_ID].filter(
-            (sessionId) => !readDemoSessions.has(sessionId),
-          ),
-        )
-        : new Set(),
-    );
+    if (projectId === DEMO_PROJECT_ID) {
+      const readDemoSessions = loadReadDemoSessions();
+      workspace.unread.mark([DEMO_FIGURE_SESSION_ID, DEMO_LITERATURE_SESSION_ID].filter((sessionId) => !readDemoSessions.has(sessionId)));
+    }
     setDemoHintDismissed(false);
     setTitleReveals(new Map());
     seenTitles.current = new Map();
@@ -5869,9 +5961,6 @@ export function ChatPanel({
 
   useEffect(() => onChatEvent((event) => {
     if (event.type === "reconnected") void syncSessionList(true);
-    if (event.type === "runsChanged") {
-      void queryClient.invalidateQueries({ queryKey: listChatShownRunsQuery().queryKey });
-    }
   }), [syncSessionList]);
 
   // Every fork stays loaded; only the branch on screen drives the transcript,
@@ -5880,15 +5969,12 @@ export function ChatPanel({
   const activeLeafId = activeId ? (state.activeLeafBySession[activeId] ?? null) : null;
   activeLeafRef.current = activeLeafId;
   const messages = useMemo(() => activePath(allMessages, activeLeafId), [allMessages, activeLeafId]);
-  const previousBusySessions = useRef({ projectId, ids: state.busySessions });
+  const viewedSessionId = mainView === "chat" ? activeId : null;
   useEffect(() => {
-    const previous = previousBusySessions.current;
-    previousBusySessions.current = { projectId, ids: state.busySessions };
-    if (previous.projectId !== projectId) return;
-    setUnreadSessionIds((current) => unreadAfterBusyChange(
-      current, previous.ids, state.busySessions, sessions, mainView === "chat" ? activeId : null,
-    ));
-  }, [projectId, state.busySessions, sessions, activeId, mainView]);
+    if (embedded) return;
+    workspace.unread.view(viewedSessionId);
+    return () => workspace.unread.view(null);
+  }, [embedded, viewedSessionId]);
 
   const busy = activeId ? state.busySessions.has(activeId) : false;
 
@@ -7002,18 +7088,14 @@ export function ChatPanel({
       setAnnotations([]);
       onActiveSessionChangeRef.current(null, { replace: true });
     }
-    setUnreadSessionIds((current) => {
-      if (!current.has(sessionId)) return current;
-      const next = new Set(current);
-      next.delete(sessionId);
-      return next;
-    });
+    workspace.unread.forget(sessionId);
     seenTitles.current.delete(sessionId);
   }
 
-  function setArchived(session: ChatSession, archived: boolean, working: boolean) {
+  function setArchived(session: ChatSession, archived: boolean, working: boolean, machine: SidebarMachine | null = null) {
+    const target = machine?.workspace ?? workspace;
     if (!archived || !working) {
-      mutPatchChatSession.run(workspace, session, { archived });
+      mutPatchChatSession.run(target, session, { archived });
       return;
     }
     showConfirmDialog({
@@ -7023,7 +7105,7 @@ export function ChatPanel({
       destructive: true,
       onCancel: "close",
       onConfirm: async () => {
-        await mutPatchChatSession.runAsHeadlessPromise(workspace, session, "stop-and-archive", {});
+        await mutPatchChatSession.runAsHeadlessPromise(target, session, "stop-and-archive", {});
       },
     });
   }
@@ -7032,14 +7114,15 @@ export function ChatPanel({
     mutPatchChatSession.run(workspace, session, { notifyParent: false });
   }
 
-  function rename(session: ChatSession, title: string) {
-    mutPatchChatSession.run(workspace, session, { title });
+  function rename(session: ChatSession, title: string, machine: SidebarMachine | null = null) {
+    mutPatchChatSession.run(machine?.workspace ?? workspace, session, { title });
   }
 
-  function removeSession(session: ChatSession) {
+  function removeSession(session: ChatSession, machine: SidebarMachine | null = null) {
+    const target = machine?.workspace ?? workspace;
     const title = session.title?.trim() || m.chat_untitled();
-    const unnamed = sidebarProjects.find((project) => project.id === session.projectId)?.unnamed;
-    const siblings = queryClient.getQueryData(listChatSessionsQuery(session.projectId).queryKey)?.filter((row) => row.id !== session.id && !row.sideParentSessionId);
+    const unnamed = (machine?.projects ?? sidebarProjects).find((project) => project.id === session.projectId)?.unnamed;
+    const siblings = queryClient.getQueryData(target.queries.listChatSessionsQuery(session.projectId).queryKey)?.filter((row) => row.id !== session.id && !row.sideParentSessionId);
     // The last chat of an unnamed project takes the project with it.
     const lastOfUnnamed = unnamed && !siblings?.length;
     showConfirmDialog({
@@ -7051,13 +7134,14 @@ export function ChatPanel({
       destructive: true,
       onCancel: "close",
       onConfirm: () => {
-        const active = session.id === activeId;
+        const active = !machine && session.id === activeId;
         if (active && !lastOfUnnamed) onActiveSessionChangeRef.current(null, { replace: true });
-        mutDeleteChatSession.runWithOptions(workspace, session, { onSuccessData: () => {
-          forgetSession(session.id);
+        mutDeleteChatSession.runWithOptions(target, session, { onSuccessData: () => {
+          // Another machine's chat leaves its caches through that machine's own `chat.session.deleted`.
+          if (!machine) forgetSession(session.id);
           if (!lastOfUnnamed) return;
-          setScopedQueryData(listProjectsQuery().queryKey, (rows) => rows?.filter((row) => row.id !== session.projectId));
-          removeCachedProject(session.projectId);
+          target.setScopedQueryData(target.queries.listProjectsQuery().queryKey, (rows) => rows?.filter((row) => row.id !== session.projectId));
+          target.invalidation.removeProject(session.projectId);
           if (active) void navigate({ to: "/projects", replace: true });
         } });
       },
@@ -7127,6 +7211,11 @@ export function ChatPanel({
   const sessionWaiting = (session: ChatSession) => session.id === activeId && historyQuery.data
     ? hasPendingInput(messages, busy) : session.awaitingInput === true;
   const sessionBusy = (project: Project, session: ChatSession) => project.id === projectId ? state.busySessions.has(session.id) : session.busy;
+  const sidebarRowKey = (row: SidebarRow) => row.kind === "chat" ? row.session.id
+    : row.kind === "inbox" || row.kind === "done" ? row.machine ? `${row.machine.id}\0${row.session.id}` : row.session.id
+    : row.kind === "machine" ? `machine:${row.machine.id}`
+    : row.kind === "section" ? `section:${row.section}` : row.kind === "spacer" ? row.kind
+    : row.kind === "status" ? `status:${row.project.id}:${row.empty ?? ""}` : `${row.kind}:${sidebarGroup(row.project)}`;
   const sidebarRows: SidebarRow[] = [];
   const projectSessions = (project: Project) => project.id === projectId ? sessions : projectSessionsQueries[queriedProjects.indexOf(project)].data ?? EMPTY_SESSIONS;
   if (sidebarGrouping === "projects") {
@@ -7158,31 +7247,36 @@ export function ChatPanel({
     if (matching.length > 6) sidebarRows.push({ kind: "more", project });
     if (!visible.length) sidebarRows.push({ kind: "status", project, pending: query.isPending, error: Boolean(query.error), retry: () => void query.refetch() });
   });
-  const atWork = ({ project, session }: { project: Project; session: ChatSession }) =>
-    chatStatusWorking(chatStatus(session, sessionBusy(project, session), sessionWaiting(session), runsBySession.get(session.id) ?? EMPTY_RUNS));
-  /** Every open chat not at work, read whole from the server in the inbox's order; throws when a page can't be read. */
+  const chatBusy = ({ machine, project, session }: InboxChat) => machine ? session.busy : sessionBusy(project, session);
+  const chatWaiting = ({ machine, session }: InboxChat) => machine ? session.awaitingInput === true : sessionWaiting(session);
+  const chatRuns = ({ machine, session }: InboxChat) => (machine?.runsBySession ?? runsBySession).get(session.id) ?? EMPTY_RUNS;
+  const atWork = (chat: InboxChat) => chatStatusWorking(chatStatus(chat.session, chatBusy(chat), chatWaiting(chat), chatRuns(chat)));
+  /** Every open chat not at work on every machine, read whole from the servers in the inbox's order; throws when a page can't be read. */
   const inboxChats = async () => {
-    const read: ChatSession[] = [];
-    let next: SidebarChatCursor | null = null;
-    do {
-      const page = await readSidebarChatPage("active", next, new AbortController().signal);
-      read.push(...page.sessions);
-      next = page.next;
-    } while (next);
-    const fetched = new Set(read.map((session) => session.id));
-    return listedChats(read, false).filter((chat) => fetched.has(chat.session.id) && !atWork(chat)).map(({ session }) => session);
+    const lists = await Promise.all([null, ...sidebarMachines.filter((_, index) => reachable[index])].map(async (machine) => {
+      const read: ChatSession[] = [];
+      let next: SidebarChatCursor | null = null;
+      do {
+        const page = await (machine?.workspace ?? workspace).queries.readSidebarChatPage("active", next, new AbortController().signal);
+        read.push(...page.sessions);
+        next = page.next;
+      } while (next);
+      const fetched = new Set(read.map((session) => session.id));
+      return listedChats(read, false, machine).filter((chat) => fetched.has(chat.session.id) && !atWork(chat));
+    }));
+    return lists.flat().sort((a, b) => b.session.updatedAt - a.session.updatedAt);
   };
-  const markBelowDone = async (session: ChatSession) => {
+  const markBelowDone = async (session: ChatSession, machine: SidebarMachine | null) => {
     const chats = await inboxChats().catch((error: unknown) => {
       showAlert(m.chat_inbox_mark_below_failed({ error: ltr(error instanceof Error ? error.message : String(error)) }), "error");
       return null;
     });
-    const at = chats?.findIndex((chat) => chat.id === session.id) ?? -1;
-    if (at >= 0) chats!.slice(at + 1).forEach((chat) => setArchived(chat, true, false));
+    const at = chats?.findIndex((chat) => chat.machine?.id === machine?.id && chat.session.id === session.id) ?? -1;
+    if (at >= 0) chats!.slice(at + 1).forEach((chat) => setArchived(chat.session, true, false, chat.machine));
   };
   const idleChats = async () => {
     const cutoff = Date.now() - 3 * 24 * 60 * 60 * 1000;
-    return (await inboxChats()).filter((chat) => chat.updatedAt < cutoff);
+    return (await inboxChats()).filter((chat) => chat.session.updatedAt < cutoff);
   };
   const cleanupScanning = useRef(false);
   // The first time the inbox shows, chats left alone for days can go straight to Done.
@@ -7210,20 +7304,35 @@ export function ChatPanel({
       onConfirm: () => sidebarActions.current.markIdleDone(),
     });
   };
-  const listedChats = (listed: readonly ChatSession[], archived: boolean | null) => {
+  const listedChats = (listed: readonly ChatSession[], archived: boolean | null, machine: SidebarMachine | null = null): InboxChat[] => {
     const byId = new Map(listed.map((session) => [session.id, session]));
-    const selected = sessions.find((session) => session.id === activeId);
+    const selected = machine ? undefined : sessions.find((session) => session.id === activeId);
     if (selected && !selected.delegate && !byId.has(selected.id) && (archived === null || selected.archived === archived)) byId.set(selected.id, selected);
-    return [...byId.values()].filter((session) => !deletedSessionIds.has(session.id)).sort((a, b) => b.updatedAt - a.updatedAt).flatMap((session) => {
-      const project = sidebarProjects.find((project) => project.id === session.projectId);
-      return project ? [{ project, session }] : [];
+    const deleted = (machine?.workspace ?? workspace).deletedSessionIds;
+    const projects = machine?.projects ?? sidebarProjects;
+    return [...byId.values()].filter((session) => !deleted.has(session.id)).sort((a, b) => b.updatedAt - a.updatedAt).flatMap((session) => {
+      const project = projects.find((project) => project.id === session.projectId);
+      return project ? [{ machine, project, session }] : [];
     });
+  };
+  /**
+   * Every machine's chats in one list, newest first. A machine with pages left could still hold a chat newer than
+   * one another machine loaded, so the list stops at the newest of their cursors, keeping the chat on screen and
+   * those at work, which a server lists first however old.
+   */
+  const machinesChats = (lists: typeof openLists, archived: boolean) => {
+    const chats = lists.flatMap((list, index) =>
+      listedChats(list.data?.pages.flatMap((page) => page.sessions) ?? EMPTY_SESSIONS, archived, index ? sidebarMachines[index - 1] : null));
+    const cursors = lists.flatMap((list, index) => listReachable(index) ? list.data?.pages.at(-1)?.next ?? [] : []);
+    const frontier = cursors.length ? cursors.reduce((newest, cursor) => sortsAfter(newest, cursor) ? cursor : newest) : null;
+    const shown = frontier ? chats.filter((chat) => (!chat.machine && chat.session.id === activeId) || chat.session.busy || atWork(chat) || !sortsAfter(chat.session, frontier)) : chats;
+    return shown.sort((a, b) => b.session.updatedAt - a.session.updatedAt);
   };
   const statusProject = currentProject ?? sidebarProjects[0];
   const pushListStatus = (query: typeof flatSessions, empty: boolean, emptyText?: string) => {
     if (statusProject && (empty || query.isFetchingNextPage || query.isError)) {
       sidebarRows.push({ kind: "status", project: statusProject, pending: query.isPending || query.isFetchingNextPage, error: query.isError, empty: emptyText,
-        retry: () => { void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch()); } });
+        retry: () => retryList(query) });
     }
   };
   // Rows before this index hold at the rail's top while it is short; the rest, at least Done, hold at its foot.
@@ -7231,7 +7340,7 @@ export function ChatPanel({
   // Paging the open chats only needs to keep up with the rows above this index.
   let openEnd = 0;
   if (sidebarGrouping === "inbox") {
-    const open = listedChats(flatSessions.data?.pages.flatMap((page) => page.sessions) ?? EMPTY_SESSIONS, false);
+    const open = machinesChats(openLists, false);
     const working = open.filter(atWork);
     // Newest first by creation, so streaming updates don't reshuffle what's running.
     working.sort((a, b) => b.session.createdAt - a.session.createdAt);
@@ -7240,36 +7349,42 @@ export function ChatPanel({
     const pushSection = (section: "inbox" | "working", chats: typeof open, count = chats.length) => {
       const collapsed = collapsedInbox.includes(section);
       sidebarRows.push({ kind: "section", section, collapsed, count });
-      if (!collapsed) chats.forEach(({ project, session }) => sidebarRows.push({ kind: "inbox", section, project, session, run: sessionLeadRun(runsBySession.get(session.id) ?? EMPTY_RUNS, session.id, session.lastRun) }));
+      if (!collapsed) chats.forEach((chat) => sidebarRows.push({ kind: "inbox", section, ...chat, run: sessionLeadRun(chatRuns(chat), chat.session.id, chat.session.lastRun) }));
       return collapsed;
     };
     const pushWorking = () => { if (working.length) pushSection("working", working); };
     const pushWaiting = () => {
       // The loaded pages reach only as far as the rail has scrolled; the server counts the rest.
-      const openTotal = flatSessions.data?.pages[0]?.total;
+      const totals = openLists.map((list) => list.data?.pages[0]?.total);
+      const openTotal = totals.every((total) => total !== undefined) ? totals.reduce((sum, total) => sum + total, 0) : undefined;
       const count = openTotal === undefined ? waiting.length : Math.max(waiting.length, openTotal - working.length);
       if (!pushSection("inbox", waiting, count)) pushListStatus(flatSessions, !open.length);
       openEnd = sidebarRows.length;
     };
 
+    for (const machine of sidebarMachines) {
+      if (machine.error || (machine.status !== null && !usable(machine.status))) sidebarRows.push({ kind: "machine", machine });
+    }
     if (workingPlace === "above") pushWorking();
     pushWaiting();
     if (workingPlace === "below") pushWorking();
     inboxEnd = sidebarRows.length;
     if (workingPlace === "bottom") pushWorking();
-    const archived = doneSessions.data?.pages;
-    const doneCount = sidebarTotals?.archived ?? archived?.[0]?.total ?? archived?.flatMap((page) => page.sessions).length ?? 0;
+    const doneCount = doneLists.reduce((sum, list, index) => {
+      const archived = list.data?.pages;
+      return sum + (openLists[index].data?.pages[0]?.totals?.archived ?? archived?.[0]?.total ?? archived?.flatMap((page) => page.sessions).length ?? 0);
+    }, 0);
     sidebarRows.push({ kind: "section", section: "done", collapsed: !doneExpanded, count: doneCount });
     const doneStart = sidebarRows.length;
     if (doneExpanded) {
-      const done = listedChats(doneSessions.data?.pages.flatMap((page) => page.sessions) ?? EMPTY_SESSIONS, true);
-      done.forEach(({ project, session }) => sidebarRows.push({ kind: "done", project, session }));
-      pushListStatus(doneSessions, !done.length, m.chat_inbox_done_empty());
+      const done = machinesChats(doneLists, true);
+      done.forEach((chat) => sidebarRows.push({ kind: "done", ...chat }));
+      pushListStatus(doneLists[0], !done.length, m.chat_inbox_done_empty());
     }
 
     // Mid-archive a chat is briefly in both lists; it stays where it was until the other list catches up.
     const seen = new Set<string>();
-    const unique = sidebarRows.filter((row) => !("session" in row) || (!seen.has(row.session.id) && Boolean(seen.add(row.session.id))));
+    const unique = sidebarRows.filter((row) => !("session" in row) || (!seen.has(sidebarRowKey(row)) && Boolean(seen.add(sidebarRowKey(row)))));
     sidebarRows.splice(0, sidebarRows.length, ...unique);
 
     // Holds Working and a preview of Done at the rail's foot while the inbox is short; scrolling closes the gap first.
@@ -7285,9 +7400,6 @@ export function ChatPanel({
     ? fitSidebarRows(sidebarRows, Math.max(0, railHeight - 38), activeId) : initialRows;
   const showProjectMore = sidebarGrouping === "projects" && !sidebarExpanded && hasHiddenProjects;
   const defaultRowsHeight = defaultRows.reduce((height, row) => height + sidebarRowHeight(row), 0);
-  const sidebarRowKey = (row: SidebarRow) => row.kind === "chat" || row.kind === "inbox" || row.kind === "done" ? row.session.id
-    : row.kind === "section" ? `section:${row.section}` : row.kind === "spacer" ? row.kind
-    : row.kind === "status" ? `status:${row.project.id}:${row.empty ?? ""}` : `${row.kind}:${sidebarGroup(row.project)}`;
   const sidebarVirtualizer = useVirtualizer({
     useFlushSync: false,
     count: sidebarRows.length,
@@ -7470,9 +7582,14 @@ export function ChatPanel({
       if (lastVisibleIndex >= end - 6 && query.hasNextPage && !query.isFetching && !query.isError) void query.fetchNextPage();
     };
     // A folded inbox never grows, so paging it would only read every page.
-    if (sidebarGrouping !== "inbox" || !collapsedInbox.includes("inbox")) page(flatSessions, openEnd);
-    if (doneExpanded) page(doneSessions, sidebarRows.length);
-  }, [sidebarGrouping, railOpen, embedded, lastVisibleIndex, openEnd, flatSessions, collapsedInbox, doneExpanded, doneSessions, sidebarRows.length]);
+    if (sidebarGrouping !== "inbox" || !collapsedInbox.includes("inbox")) openLists.forEach((list, index) => { if (listReachable(index)) page(list, openEnd); });
+    if (doneExpanded) doneLists.forEach((list, index) => { if (listReachable(index)) page(list, sidebarRows.length); });
+  }, [sidebarGrouping, railOpen, embedded, lastVisibleIndex, openEnd, openLists, collapsedInbox, doneExpanded, doneLists, sidebarRows.length]);
+  const sidebarMachine = (id: string | null) => sidebarMachines.find((machine) => machine.id === id) ?? null;
+  /** Shows `href` on another machine, connecting to it first when it was disconnected. */
+  const showOn = (machine: string, href: string) => {
+    machineSelection.open(machine, href).catch((error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error"));
+  };
   const sidebarActions = useRef<SidebarActions>(null!);
   sidebarActions.current = {
     toggleProjectCollapsed: (project) => {
@@ -7487,14 +7604,15 @@ export function ChatPanel({
       try { localStorage.setItem(pinnedProjectsKey, JSON.stringify(next)); } catch {}
     },
     projectRemoved: (project) => { if (project.id === projectId) void navigate({ to: "/projects" }); },
-    openProjectSettings: (project) => void navigate({ href: `/projects/${encodeURIComponent(project.id)}/settings/project` }),
+    openProjectSettings: (project) => void navigate({ href: projectSettingsLocation(project.id) }),
     newProjectChat: (project) => {
       if (project.unnamed) void startScratchChat();
       else if (project.id === projectId) startProjectTask();
       else void navigate({ to: "/projects/$projectId/tasks/new", params: { projectId: project.id } });
     },
-    openSession: (s, project) => {
+    openSession: (s, project, machine) => {
       closeDone();
+      if (machine) return showOn(machine, taskLocation(project.id, s.id));
       onActiveSessionChange(s.id, { projectId: project.id });
       if (project.id === DEMO_PROJECT_ID) {
         markDemoSessionRead(s.id);
@@ -7513,16 +7631,35 @@ export function ChatPanel({
         }
       }
     },
-    openExperiment: (s, targetProjectId, experimentId) => {
-      void navigate({ href: taskLocation(targetProjectId, targetProjectId === s.projectId ? s.id : null, { kind: "experiment", experimentId, view: "overview" }) });
+    openExperiment: (s, targetProjectId, experimentId, machine) => {
+      const href = taskLocation(targetProjectId, targetProjectId === s.projectId ? s.id : null, { kind: "experiment", experimentId, view: "overview" });
+      if (machine) showOn(machine, href);
+      else void navigate({ href });
     },
-    rename,
-    setArchived,
-    markBelowDone: (session) => void markBelowDone(session),
-    markIdleDone: async () => (await idleChats()).forEach((chat) => setArchived(chat, true, false)),
-    moveToProject: (s, project) => createProject(project, s),
-    joinProject: runtime.kind === "ssh" && (runtime.session.dashboardProtocol ?? 0) < 10 ? undefined : (s, project) => joinProject(project, s),
-    remove: (s) => void removeSession(s),
+    openChatProjectSettings: (project, machine) => {
+      if (machine) showOn(machine, projectSettingsLocation(project.id));
+      else sidebarActions.current.openProjectSettings(project);
+    },
+    rename: (s, title, machine) => rename(s, title, sidebarMachine(machine)),
+    setArchived: (s, archived, working, machine) => setArchived(s, archived, working, sidebarMachine(machine)),
+    markBelowDone: (session, machine) => void markBelowDone(session, sidebarMachine(machine)),
+    markIdleDone: async () => (await idleChats()).forEach((chat) => setArchived(chat.session, true, false, chat.machine)),
+    moveToProject: (s, project, machine) => {
+      const target = sidebarMachine(machine);
+      // The new project's folder is on the chat's machine, so its dialog opens there.
+      if (target) showOn(target.id, taskLocation(project.id, s.id));
+      showCreateProject(target?.workspace ?? workspace, project, s);
+    },
+    joinProject: (s, project, machine) => {
+      const target = sidebarMachine(machine);
+      if (target) showOn(target.id, taskLocation(project.id, s.id));
+      showJoinProject(target?.workspace ?? workspace, project, s);
+    },
+    canJoinProject: (machine) => {
+      const remote = machine ? machineSelection.machines.find((entry) => entry.id === machine)?.session : runtime.kind === "ssh" ? runtime.session : null;
+      return !remote || (remote.dashboardProtocol ?? 0) >= 10;
+    },
+    remove: (s, machine) => void removeSession(s, sidebarMachine(machine)),
   };
   const openRuntimeDetails = useCallback(() => onSelectMainView("openresearch"), [onSelectMainView]);
   const openSettings = useCallback(() => onSelectMainView("settings"), [onSelectMainView]);
@@ -7636,31 +7773,31 @@ export function ChatPanel({
         </div>
       );
     }
-    const sessionRow = (project: Project, s: ChatSession, variant: "list" | "inbox" | "done", leadRun: ShownRun | null, markBelowDone: boolean) => {
-      const sessionHarness = sessionAcpHarness(s, selectionHarness(harnesses, s));
-      const sessionModel = sessionHarness?.models.find((model) => model.id === s.model);
-      return (
+    const sessionRow = (chat: InboxChat, variant: "list" | "inbox" | "done", leadRun: ShownRun | null, markBelowDone: boolean) => {
+      const { machine, project, session: s } = chat;
+      const element = (
         <SidebarSessionRow
           key={s.id}
           actions={sidebarActions}
+          machine={machine?.id ?? null}
           project={project}
           session={s}
           cardHover={cardHover}
           projectName={sidebarGrouping !== "projects" ? projectLabel(project) : undefined}
-          harnessLogo={sessionHarness?.logo}
-          modelName={modelName(s) ?? (sessionModel ? harnessModelLabel(sessionModel) : s.model)}
-          active={s.id === activeId && mainView === "chat"}
-          unread={unreadSessionIds.has(s.id)}
-          busy={sessionBusy(project, s)}
-          waiting={sessionWaiting(s)}
-          runs={runsBySession.get(s.id) ?? EMPTY_RUNS}
+          machineName={machine ? machine.host ?? undefined : sidebarMachines.length && runtime.kind === "ssh" ? runtime.session.host : undefined}
+          active={!machine && s.id === activeId && mainView === "chat"}
+          busy={chatBusy(chat)}
+          waiting={chatWaiting(chat)}
+          runs={chatRuns(chat)}
           leadRun={leadRun}
           markBelowDone={markBelowDone}
           variant={variant}
-          revealTitle={titleReveals.get(s.id)}
+          revealTitle={machine ? undefined : titleReveals.get(s.id)}
         />
       );
+      return machine ? <WorkspaceContext value={machine.workspace}>{element}</WorkspaceContext> : element;
     };
+    if (row.kind === "machine") return <MachineStatusRow key={sidebarRowKey(row)} index={index} machine={row.machine} onOpen={() => showOn(row.machine.id, "/")} />;
     const project = row.project;
     const s = row.kind === "chat" || row.kind === "inbox" || row.kind === "done" ? row.session : null;
     return (
@@ -7687,7 +7824,7 @@ export function ChatPanel({
           </div>
         ) : s ? (
           <div className={sidebarGrouping === "projects" && !project.unnamed ? "ms-5.5" : undefined}>
-            {sessionRow(project, s, row.kind === "inbox" ? "inbox" : row.kind === "done" ? "done" : "list", row.kind === "inbox" ? row.run : null, row.kind === "inbox" && row.section === "inbox")}
+            {sessionRow({ machine: row.kind === "inbox" || row.kind === "done" ? row.machine : null, project, session: s }, row.kind === "inbox" ? "inbox" : row.kind === "done" ? "done" : "list", row.kind === "inbox" ? row.run : null, row.kind === "inbox" && row.section === "inbox" && (!row.machine?.status || usable(row.machine.status)))}
           </div>
         ) : row.kind === "more" ? (
           <Button variant="ghost" size="small" className="ms-5.5 font-normal text-subtext" aria-expanded={sidebarGroup(project) in chatLimits} onClick={() => {
@@ -7910,7 +8047,7 @@ export function ChatPanel({
               ) : busy ? <Spinner /> : null}
               {activeSession.pendingProject ? <PendingProjectMove session={activeSession} />
                 : currentProject?.scratch && !embedded ? (
-                  <Button size="small" className="shrink-0 font-normal" onClick={() => createProject(currentProject, activeSession)}>
+                  <Button size="small" className="shrink-0 font-normal" onClick={() => showCreateProject(workspace, currentProject, activeSession)}>
                     <FolderPlus size={14} />{m.create_project_button()}
                   </Button>
                 ) : <>
