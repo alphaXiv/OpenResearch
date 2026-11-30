@@ -35,7 +35,6 @@ OpenResearch turns the coding agents a researcher already has (Claude Code, Code
 ## Errors
 
 - **Every failure reaches someone who can act on it.** One the user can fix becomes a message where they are looking ([orx-copy](.agents/skills/orx-copy/SKILL.md), "Errors"); one only a developer can fix is logged with its context. Drop an error only for best-effort work whose failure no one would notice: telemetry, a cache, a refresh that will run again. Even then the code says so: log it, or pass it to a named helper whose name says why it is dropped; never a bare discard (`let _ =`, `.ok()`, `unwrap_or_default()`, `.catch(() => {})`) or a lint suppression.
-- **In the UI,** a promise whose failure a developer should see ends in `.catch(logged("what failed"))`; one whose failure is already reported elsewhere is waited out with a named helper such as `.then(settle, settle)`.
 - **Unknown is not absent.** Failing to read, parse, reach or inspect something is reported as that, never treated as missing, empty, stopped or signed out.
 - **Each cause gets its own error,** raised where the cause is known and carrying the specific thing: the path, host, command or status (`.with_context(|| …)`). Never one generic message for several causes.
 - **The API's message is the user's message.** `ApiError` sends `{"error": …}` and the UI shows it as is, so write it for the user; 4xx when the request or the user's setup is at fault, 5xx when orx is.
