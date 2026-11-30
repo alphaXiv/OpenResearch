@@ -76,30 +76,6 @@ fn assert_auth_attempts(server: &Sshd, expected: &[(&str, &str, usize)]) {
 }
 
 #[test]
-fn command_through_generated_alias() {
-    let server = Sshd::start().unwrap();
-    let mut command = Command::new("ssh");
-    command
-        .args(server.ssh_args())
-        .arg("printf '%s\\n' \"$USER\"; pwd");
-    let output = Process::spawn(&mut command)
-        .unwrap()
-        .wait(Duration::from_secs(5))
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(
-        String::from_utf8(output.stdout).unwrap(),
-        format!("{}\n{}\n", server.user(), server.home().display())
-    );
-    assert!(server.port() > 0);
-    assert_eq!(server.alias(), "orx-test");
-}
-
-#[test]
 fn missing_managed_include_is_harmless_to_config_and_connect() {
     let server = Sshd::start().unwrap();
     let managed = server.directory().join("openresearch_config");

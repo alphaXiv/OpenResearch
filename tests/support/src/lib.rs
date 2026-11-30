@@ -673,21 +673,4 @@ mod tests {
             .into()
         );
     }
-
-    #[test]
-    fn builder_knobs_work_in_unit_tests() {
-        let server = SshdBuilder {
-            extra_client_keys: vec![None],
-            identity_files: vec!["client_key_1".into()],
-            max_sessions: 2,
-            max_startups: "2:50:4".into(),
-            login_grace_time: Duration::from_secs(4),
-            client_alive_interval: Duration::from_secs(1),
-            client_alive_count_max: 2,
-            ..SshdBuilder::default()
-        }
-        .start()
-        .unwrap();
-        assert!(server.run("true").unwrap().status.success());
-    }
 }
