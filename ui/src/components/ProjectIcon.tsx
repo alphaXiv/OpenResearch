@@ -18,7 +18,7 @@ export function projectInitials(name: string) {
   return letters.join("").toUpperCase();
 }
 
-const initialsMark = (name: string): Logo => (size) => <Initials text={projectInitials(name)} size={size} />;
+export const initialsMark = (name: string): Logo => (size) => <Initials text={projectInitials(name)} size={size} />;
 
 /** Initials at the tile's type size, shrunk to keep a margin when wide letters ("MW") would crowd it. */
 function Initials({ text, size }: { text: string; size: number }) {

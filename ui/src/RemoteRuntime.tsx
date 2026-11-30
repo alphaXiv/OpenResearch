@@ -1,4 +1,3 @@
-import { QueryEvents } from "./queries/Events";
 import { WorkspaceDomContext } from "./WorkspaceDom";
 import { useMachines } from "./machineSelection";
 import { WorkspaceConnection } from "./components/WorkspaceConnection";
@@ -34,7 +33,7 @@ const REMOTE_FAVICON =
 
 const RuntimeContext = createContext<RuntimeInfo | null>(null);
 
-const usable = (status: RemoteSessionStatus) => status === "connected" || status === "updating";
+export const usable = (status: RemoteSessionStatus) => status === "connected" || status === "updating";
 
 function workspaceKey(runtime: RuntimeInfo): string {
   return runtime.kind === "local" ? "local" : `${runtime.session.id}:${runtime.session.installPaths?.database ?? ""}`;
@@ -531,7 +530,7 @@ export function RuntimeRoot() {
       </main>
     );
   }
-  if (runtime.kind === "local") return <RuntimeContext value={runtime}><QueryEvents /><Outlet /></RuntimeContext>;
+  if (runtime.kind === "local") return <RuntimeContext value={runtime}><Outlet /></RuntimeContext>;
   const keepWorkspace = everConnected.current &&
     workspace.queryClient.getQueryData(workspace.queries.listProjectsQuery().queryKey) !== undefined &&
     workspace.queryClient.getQueryData(workspace.queries.getUiStateQuery().queryKey) !== undefined;
@@ -563,7 +562,6 @@ export function RuntimeRoot() {
     <div className="relative h-full">
       <div className="h-full" inert={showOverlay}>
         <RuntimeContext value={runtime}>
-          <QueryEvents />
           <RemoteConnectionContext value={connection}><Outlet /></RemoteConnectionContext>
         </RuntimeContext>
       </div>

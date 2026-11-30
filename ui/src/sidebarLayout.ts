@@ -1,15 +1,33 @@
-import type { ChatSession, Project } from "./api";
+import type { ChatSession, Project, RemoteSessionStatus } from "./api";
 import type { ShownRun } from "./runMonitor/types";
+import type { Workspace } from "./workspace";
 
 export type RailSection = "inbox" | "working" | "done";
 
+/** Another machine in the window, whose chats the inbox lists beside this one's. */
+export interface SidebarMachine {
+  id: string;
+  workspace: Workspace;
+  /** Null for this computer. */
+  host: string | null;
+  status: RemoteSessionStatus | null;
+  projects: Project[];
+  runsBySession: Map<string, ShownRun[]>;
+  /** Why its chats couldn't be read. */
+  error: string | null;
+  retry: () => void;
+}
+
+/** `machine` is null for a chat on the sidebar's own machine. */
 export type SidebarRow =
   | { kind: "project"; project: Project; collapsed: boolean; busy: boolean }
   | { kind: "chat"; project: Project; session: ChatSession }
   | { kind: "section"; section: RailSection; collapsed: boolean; count: number }
   /** `run` is the experiment the card gives a line to. */
-  | { kind: "inbox"; section: "inbox" | "working"; project: Project; session: ChatSession; run: ShownRun | null }
-  | { kind: "done"; project: Project; session: ChatSession }
+  | { kind: "inbox"; section: "inbox" | "working"; machine: SidebarMachine | null; project: Project; session: ChatSession; run: ShownRun | null }
+  | { kind: "done"; machine: SidebarMachine | null; project: Project; session: ChatSession }
+  /** A machine whose chats the inbox can't list now: disconnected, or its list failed. */
+  | { kind: "machine"; machine: SidebarMachine }
   | { kind: "spacer"; height: number }
   | { kind: "more"; project: Project }
   | { kind: "status"; project: Project; pending: boolean; error: boolean; retry: () => void; empty?: string };

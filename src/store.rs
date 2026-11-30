@@ -1857,6 +1857,7 @@ impl Store {
             "ALTER TABLE ui_state ADD COLUMN created_at INTEGER",
             "ALTER TABLE chat_turns ADD COLUMN restart_retried INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE ui_state ADD COLUMN status_for_new_chats INTEGER NOT NULL DEFAULT 1",
+            "ALTER TABLE ui_state ADD COLUMN machine_icon TEXT",
         ] {
             if let Err(error) = schema.execute(ddl, []) {
                 if !matches!(
@@ -2230,7 +2231,7 @@ impl Store {
                     favorite_models, hidden_models, model_section_order,
                     collapsed_model_sections, model_sightings, hidden_agents,
                     run_banner, run_watching, seen_nudges,
-                    opencode_review_model, created_at, status_for_new_chats
+                    opencode_review_model, created_at, status_for_new_chats, machine_icon
              FROM ui_state WHERE id = 1",
             [],
             |row| {
@@ -2278,6 +2279,9 @@ impl Store {
                     seen_nudges: list(19)?,
                     created_at: row.get(21)?,
                     status_for_new_chats: row.get(22)?,
+                    machine_icon: row
+                        .get::<_, Option<String>>(23)?
+                        .and_then(|json| serde_json::from_str(&json).ok()),
                 })
             },
         )?)
@@ -2294,6 +2298,15 @@ impl Store {
     pub fn set_run_watching(&self, on: bool) -> Result<()> {
         self.conn
             .execute("UPDATE ui_state SET run_watching = ?1 WHERE id = 1", [on])?;
+        Ok(())
+    }
+
+    pub fn set_machine_icon(&self, icon: Option<&serde_json::Value>) -> Result<()> {
+        let json = icon.map(serde_json::to_string).transpose()?;
+        self.conn.execute(
+            "UPDATE ui_state SET machine_icon = ?1 WHERE id = 1",
+            params![json],
+        )?;
         Ok(())
     }
 
@@ -6806,6 +6819,8 @@ pub struct StoredUiState {
     pub created_at: Option<i64>,
     /// Whether a chat's status report opens on its own; off, only the user opens one.
     pub status_for_new_chats: bool,
+    /// The icon the user gave this machine, which the dashboards that reach it show for its chats.
+    pub machine_icon: Option<serde_json::Value>,
 }
 
 /// Normalized transcript entry; `parts_json` is the wire-format parts array
@@ -13874,6 +13889,7 @@ pub(crate) mod tests {
                 seen_nudges: Vec::new(),
                 created_at,
                 status_for_new_chats: true,
+                machine_icon: None,
             }
         );
 
@@ -13937,6 +13953,7 @@ pub(crate) mod tests {
                 seen_nudges: vec!["2026-11-12-c081d9e1".into()],
                 created_at,
                 status_for_new_chats: false,
+                machine_icon: None,
             }
         );
         let _ = std::fs::remove_dir_all(&dir);

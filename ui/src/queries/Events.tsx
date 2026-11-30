@@ -35,7 +35,7 @@ function upsert<T extends { id: string; updatedAt: number }>(rows: T[] | undefin
 }
 
 export function QueryEvents() {
-  const { workspaceScope, isCurrentScope, queryClient, deletedSessionIds } = useWorkspace();
+  const { workspaceScope, isCurrentScope, queryClient, deletedSessionIds, unread } = useWorkspace();
   const { invalidateFamilies, repairLiveQueries, removeSession } = useWorkspace().invalidation;
   const {
     useOrxEventStream,
@@ -173,9 +173,11 @@ export function QueryEvents() {
     const offChat = onChatEvent((event) => {
       if (!isCurrentScope(scope)) return;
       if (event.type === "sidebar") applySidebarCards(queryClient, scope, event);
+      if (event.type === "busy" && !event.busy) unread.finished(event.sessionId);
       if (inputSummaryChanged(event, promptStates)) refreshSidebar();
       else if (event.type === "busy" && !streamsSidebarRows(queryClient, scope)) invalidateFamilies(["listSidebarChatSessions"], scope);
       if (event.type === "background") invalidateFamilies(chatLists(), scope);
+      if (event.type === "runsChanged") void queryClient.invalidateQueries({ queryKey: listChatShownRunsQuery().queryKey });
       if (event.type === "branch" || event.type === "sessionDeleted" || event.type === "busy" && !event.busy) invalidateFamilies(["chatSearch"], scope);
       if (event.type === "session") markLiveUpdate(queryClient, listChatSessionsQuery(event.session.projectId).queryKey, event.session.id);
       else if (event.type === "busy" || event.type === "usage") markLiveUpdate(queryClient, [...scope, "listChatSessions"], event.sessionId);
@@ -205,6 +207,7 @@ export function QueryEvents() {
         });
       } else if (event.type === "sessionDeleted") {
         removeSession(event.sessionId);
+        unread.forget(event.sessionId);
       } else if (event.type === "busy" || event.type === "usage") {
         const update = (row: ChatSession) => row.id !== event.sessionId ? row : event.type === "busy" ? { ...row, busy: event.busy } : { ...row, contextUsage: event.usage ?? undefined };
         queryClient.setQueriesData<ChatSession[]>({ queryKey: [...scope, "listChatSessions"] }, (rows) => rows?.map(update));
