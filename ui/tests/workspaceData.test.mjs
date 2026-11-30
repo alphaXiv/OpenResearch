@@ -82,6 +82,12 @@ test("resource links and terminal URLs use the same destination and reject anoth
   assert.equal(alpha.url("https://example.com/paper"), "https://example.com/paper");
 });
 
+test("a chat attachment is served at its folder and name, each encoded alone", (t) => {
+  const { api } = machine(t, "alpha");
+  assert.equal(api.chatAttachmentUrl("3f8fc1977462/my image.png"), "/_orx/workspaces/alpha/api/chat/attachments/3f8fc1977462/my%20image.png");
+  assert.equal(api.chatAttachmentUrl("att-1__plot.png"), "/_orx/workspaces/alpha/api/chat/attachments/att-1__plot.png");
+});
+
 test("retiring a workspace aborts pending work and rejects a late parsed mutation", async (t) => {
   const pending = deferred();
   let signal;

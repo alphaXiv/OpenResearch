@@ -1020,6 +1020,34 @@ const REMOTE_RUNS: &str = "CASE WHEN json_valid(backend_json) THEN
     json_extract(backend_json, '$.kind') IN ('ssh_job', 'slurm_job')
     OR json_extract(backend_json, '$.handle.type') IN ('Ssh', 'Slurm') END";
 
+/// Removes an attachment file, and its folder once empty. Best effort: the sweep retries what is left.
+fn remove_attachment(dir: &std::path::Path, file_name: &str) {
+    let _ = std::fs::remove_file(crate::local::chat::attachment_path(dir, file_name));
+    if let Some((folder, _)) = file_name.split_once('/') {
+        let _ = std::fs::remove_dir(dir.join(folder));
+    }
+}
+
+/// The attachment files a directory entry of the attachments dir holds, named
+/// as messages cite them: a file itself, or each file in a folder.
+fn attachment_files(entry: std::fs::DirEntry) -> Vec<(String, std::path::PathBuf)> {
+    let Ok(name) = entry.file_name().into_string() else {
+        return Vec::new();
+    };
+    if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+        return vec![(name, entry.path())];
+    }
+    std::fs::read_dir(entry.path())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|file| {
+            let file_name = file.file_name().into_string().ok()?;
+            Some((format!("{name}/{file_name}"), file.path()))
+        })
+        .collect()
+}
+
 /// `(id, status)` of runs matching `runs` past each project's newest [`FULL_RUNS_PER_PROJECT`].
 fn runs_past_newest(runs: &'static str) -> String {
     format!(
@@ -5243,7 +5271,7 @@ impl Store {
         let dir = self.data_dir.join(crate::local::chat::ATTACHMENTS_DIR);
         for name in names.difference(&referenced) {
             if crate::local::chat::is_attachment_name(name) {
-                let _ = std::fs::remove_file(dir.join(name));
+                remove_attachment(&dir, name);
             }
         }
     }
@@ -5274,19 +5302,16 @@ impl Store {
         let Some(_move_hold) = self.hold_off_data_dir_move()? else {
             return Ok(false);
         };
-        let entries =
-            match std::fs::read_dir(self.data_dir.join(crate::local::chat::ATTACHMENTS_DIR)) {
-                Ok(entries) => entries,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-                Err(error) => return Err(error.into()),
-            };
+        let dir = self.data_dir.join(crate::local::chat::ATTACHMENTS_DIR);
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
         let mut started = None;
         let mut referenced = None;
-        for entry in entries.flatten() {
-            let Some(name) = entry.file_name().to_str().map(str::to_string) else {
-                continue;
-            };
-            let settled = entry.metadata().ok().filter(|metadata| {
+        for (name, path) in entries.flatten().flat_map(attachment_files) {
+            let settled = std::fs::symlink_metadata(&path).ok().filter(|metadata| {
                 metadata.is_file()
                     && metadata
                         .modified()
@@ -5304,7 +5329,7 @@ impl Store {
             }
             let started = *started.get_or_insert_with(std::time::Instant::now);
             // A file that cannot be removed is retried next pass without stalling the rest.
-            let _ = std::fs::remove_file(entry.path());
+            remove_attachment(&dir, &name);
             if started.elapsed() >= budget {
                 return Ok(true);
             }
@@ -12349,10 +12374,19 @@ pub(crate) mod tests {
             (
                 "first",
                 "project",
-                &["att-1__own.png", "att-2__shared.pdf", "keep.txt"],
+                &[
+                    "111111111111/own.png",
+                    "att-2__shared.pdf",
+                    "444444444444/shared.png",
+                    "keep.txt",
+                ],
             ),
-            ("second", "project", &["att-3__own.png"]),
-            ("other", "elsewhere", &["att-2__shared.pdf"]),
+            ("second", "project", &["333333333333/own.png"]),
+            (
+                "other",
+                "elsewhere",
+                &["att-2__shared.pdf", "444444444444/shared.png"],
+            ),
         ];
         for (chat, project, files) in chats {
             let mut session = chat_session_fixture(chat);
@@ -12380,22 +12414,27 @@ pub(crate) mod tests {
                 .unwrap();
         }
         for file in [
-            "att-1__own.png",
+            "111111111111/own.png",
             "att-2__shared.pdf",
-            "att-3__own.png",
+            "333333333333/own.png",
+            "444444444444/shared.png",
             "keep.txt",
         ] {
-            std::fs::write(attachments.join(file), "bytes").unwrap();
+            let path = attachments.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "bytes").unwrap();
         }
 
         store.delete_chat_session("first").unwrap();
-        assert!(!attachments.join("att-1__own.png").exists());
+        assert!(!attachments.join("111111111111").exists());
         assert!(attachments.join("att-2__shared.pdf").exists());
+        assert!(attachments.join("444444444444/shared.png").exists());
         store.delete_local_project("project").unwrap();
-        assert!(!attachments.join("att-3__own.png").exists());
+        assert!(!attachments.join("333333333333").exists());
         assert!(attachments.join("att-2__shared.pdf").exists());
         store.delete_chat_session("other").unwrap();
         assert!(!attachments.join("att-2__shared.pdf").exists());
+        assert!(!attachments.join("444444444444").exists());
         assert!(attachments.join("keep.txt").exists());
         drop(store);
         std::fs::remove_dir_all(dir).unwrap();
@@ -12415,7 +12454,7 @@ pub(crate) mod tests {
                 id: "msg".into(),
                 session_id: "chat".into(),
                 role: "user".into(),
-                parts_json: r#"[{"id":"img0","type":"image","text":"att-1__shown.png"}]"#.into(),
+                parts_json: r#"[{"id":"img0","type":"image","text":"att-1__shown.png"},{"id":"img1","type":"image","text":"111111111111/shown.png"}]"#.into(),
                 created_at: 1,
                 completed_at: None,
                 parent_id: None,
@@ -12428,16 +12467,32 @@ pub(crate) mod tests {
         let attachments = dir.join(crate::local::chat::ATTACHMENTS_DIR);
         std::fs::create_dir_all(&attachments).unwrap();
         let old = std::time::SystemTime::now() - 2 * CHAT_ATTACHMENT_SETTLE;
-        for file in ["att-1__shown.png", "att-2__orphan.png", "notes.txt"] {
-            let file = std::fs::File::create(attachments.join(file)).unwrap();
-            file.set_modified(old).unwrap();
+        let create = |file: &str, modified: std::time::SystemTime| {
+            let path = attachments.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::File::create(path)
+                .unwrap()
+                .set_modified(modified)
+                .unwrap();
+        };
+        for file in [
+            "att-1__shown.png",
+            "111111111111/shown.png",
+            "att-2__orphan.png",
+            "222222222222/orphan.png",
+            "notes.txt",
+            "mine/notes.txt",
+        ] {
+            create(file, old);
         }
-        std::fs::write(attachments.join("att-3__unsent.png"), "bytes").unwrap();
+        create("att-3__unsent.png", std::time::SystemTime::now());
+        create("333333333333/unsent.png", std::time::SystemTime::now());
 
         let moving = store.acquire_data_dir_move_lock().unwrap();
         assert!(store.claim_data_dir_move("move", &[]).unwrap());
         store.cleanup_orphaned_chat_attachments().unwrap();
         assert!(attachments.join("att-2__orphan.png").exists());
+        assert!(attachments.join("222222222222/orphan.png").exists());
         store.release_data_dir_move("move").unwrap();
         drop(moving);
 
@@ -12447,14 +12502,21 @@ pub(crate) mod tests {
 
         assert!(!store.cleanup_orphaned_chat_attachments().unwrap());
         assert!(!attachments.join("att-2__orphan.png").exists());
-        for kept in ["att-1__shown.png", "att-3__unsent.png", "notes.txt"] {
+        assert!(!attachments.join("222222222222").exists());
+        for kept in [
+            "att-1__shown.png",
+            "111111111111/shown.png",
+            "att-3__unsent.png",
+            "333333333333/unsent.png",
+            "notes.txt",
+            "mine/notes.txt",
+        ] {
             assert!(attachments.join(kept).exists(), "{kept}");
         }
 
-        let orphans = ["att-4__a.png", "att-5__b.png", "att-6__c.png"];
+        let orphans = ["att-4__a.png", "555555555555/b.png", "att-6__c.png"];
         for file in orphans {
-            let file = std::fs::File::create(attachments.join(file)).unwrap();
-            file.set_modified(old).unwrap();
+            create(file, old);
         }
         let passes = (0..=orphans.len())
             .take_while(|_| {

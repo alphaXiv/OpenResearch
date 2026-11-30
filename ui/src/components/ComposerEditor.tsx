@@ -25,6 +25,7 @@ import {
   useId,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -37,12 +38,13 @@ import { type CitedMessage, type HarnessId, type SkillInfo } from "../api";
 import { fmtBytes, ltr } from "../i18n";
 import { CITED_ID, refLabel } from "../agentMessages";
 import { commandDisplayName } from "../composerCommands";
-import { ATTACHMENT_KINDS, ATTACHMENT_TOKEN, isPictureType, type ComposerAttachment } from "../composerStash";
+import { ATTACHMENT_KINDS, ATTACHMENT_TOKEN, attachmentText, isPictureType, type ComposerAttachment } from "../composerStash";
 import { PAPER_LINK, splitMentionPath } from "../fileMentions";
 import { livePreview, pointerSelection, revealChanged, revealedSpan } from "../markdownLivePreview";
 import { m } from "../paraglide/messages.js";
 import { WorkspaceDomContext } from "../WorkspaceDom";
-import { FILE_CARD_CLASS, FileCardContent, FileTypeIcon } from "./FileTypeIcon";
+import { AttachmentModal } from "./AttachmentModal";
+import { FileTypeIcon } from "./FileTypeIcon";
 import { HarnessLogo } from "./HarnessLogo";
 import { LitSourceLogo } from "./LitSourceLogo";
 import { ResizeHandle } from "./ResizeHandle";
@@ -117,16 +119,11 @@ function chipKey(chip: Chip): string {
 /** 20px tall and 3px down in the editor's 24px line, so the label sits on the
  * prose baseline without growing the line. */
 const CHIP_CLASS =
-  "mx-px mt-[3px] inline-flex h-5 max-w-64 cursor-default items-center gap-1 rounded-md border px-1.5 align-top text-sm leading-4.5 whitespace-nowrap";
-
-const IMAGE_CHIP_CLASS =
-  "group relative mx-px my-1 inline-flex max-w-full cursor-default overflow-hidden rounded-lg border border-border bg-surface align-bottom";
-
-const FILE_CHIP_CLASS = `group relative mx-px my-1 cursor-default align-bottom ${FILE_CARD_CLASS}`;
+  "mx-px mt-[3px] inline-flex h-5 max-w-64 items-center gap-1 rounded-md border px-1.5 align-top text-sm leading-4.5 whitespace-nowrap";
 
 const isImageChip = (chip: Chip) => chip.kind === "attachment" && isPictureType(chip.attachment.mediaType);
 
-function ChipContent({ chip }: { chip: Chip }) {
+function ChipContent({ chip }: { chip: Exclude<Chip, { kind: "attachment" }> }) {
   if (chip.kind === "command") {
     return (
       <>
@@ -160,18 +157,14 @@ function ChipContent({ chip }: { chip: Chip }) {
       </>
     );
   }
-  if (chip.kind === "message") {
-    return (
-      <>
-        {chip.cited.harness
-          ? <HarnessLogo harness={chip.cited.harness} size={14} />
-          : <MessageSquare size={14} className="shrink-0 text-subtext" aria-hidden="true" />}
-        <span className="min-w-0 truncate">{chip.cited.preview || refLabel(chip.ref)}</span>
-      </>
-    );
-  }
-  const { attachment } = chip;
-  return <FileCardContent name={attachment.name ?? m.chat_pasted_image()} size={fmtBytes(attachment.size)} />;
+  return (
+    <>
+      {chip.cited.harness
+        ? <HarnessLogo harness={chip.cited.harness} size={14} />
+        : <MessageSquare size={14} className="shrink-0 text-subtext" aria-hidden="true" />}
+      <span className="min-w-0 truncate">{chip.cited.preview || refLabel(chip.ref)}</span>
+    </>
+  );
 }
 
 const chipRoots = new WeakMap<HTMLElement, Root>();
@@ -194,15 +187,11 @@ class ChipWidget extends WidgetType {
 
   override toDOM(view: EditorView) {
     const span = document.createElement("span");
-    span.className = isImageChip(this.chip)
-      ? IMAGE_CHIP_CLASS
-      : this.chip.kind === "attachment"
-        ? FILE_CHIP_CLASS
-        : `${CHIP_CLASS} ${
-          this.chip.kind === "command"
-            ? "border-transparent bg-skill-blue-subtle text-skill-blue"
-            : "border-border bg-surface text-text"
-        }`;
+    span.className = `${CHIP_CLASS} ${
+      this.chip.kind === "command"
+        ? "cursor-default border-transparent bg-skill-blue-subtle text-skill-blue"
+        : `${this.chip.kind === "attachment" ? "group cursor-pointer" : "cursor-default"} border-border bg-surface text-text`
+    }`;
     span.dataset.chip = chipKey(this.chip);
     if (this.chip.kind === "file") span.title = this.chip.path;
     if (this.chip.kind === "message") span.title = this.chip.cited.preview;
@@ -215,24 +204,38 @@ class ChipWidget extends WidgetType {
     }
     if (this.chip.kind === "attachment") {
       const name = this.chip.attachment.name ?? m.chat_pasted_image();
-      let root: Root | undefined;
+      span.title = name;
+      // A tab stop, so keyboard users can open the viewer that a click opens.
+      span.tabIndex = 0;
+      span.role = "button";
+      span.ariaLabel = m.run_media_open({ name: ltr(name) });
+      span.setAttribute("aria-haspopup", "dialog");
+
+      // Built directly rather than through a React root, which would mount a frame after the chip.
+      let lead: HTMLElement;
       if (isImageChip(this.chip)) {
-        // Built directly rather than through a React root, which would mount a frame after the chip.
-        const img = document.createElement("img");
-        img.src = this.chip.attachment.dataUrl;
-        img.alt = name;
-        img.className = "block h-auto max-h-24 w-auto max-w-60";
-        span.append(img);
+        const thumbnail = document.createElement("img");
+        thumbnail.src = this.chip.attachment.dataUrl;
+        thumbnail.alt = "";
+        thumbnail.className = "size-4 shrink-0 rounded-xs object-cover";
+        lead = thumbnail;
       } else {
-        span.title = name;
-        const card = document.createElement("span");
-        card.className = "contents";
-        span.append(card);
-        root = createRoot(card);
-        root.render(<ChipContent chip={this.chip} />);
+        lead = document.createElement("span");
+        lead.className = "flex size-4 shrink-0 items-center justify-center";
+        const root = createRoot(lead);
+        root.render(<FileTypeIcon name={name} />);
         chipRoots.set(span, root);
       }
-      span.append(removeButton(view, span, name));
+      const label = document.createElement("span");
+      label.className = "min-w-0 truncate";
+      label.textContent = name;
+      const size = document.createElement("span");
+      size.className = "group-hover:invisible";
+      size.textContent = fmtBytes(this.chip.attachment.size);
+      const tail = document.createElement("span");
+      tail.className = "relative flex min-w-6 shrink-0 justify-end text-xs text-subtext";
+      tail.append(size, removeButton(view, span, name));
+      span.append(lead, label, tail);
       return span;
     }
     const root = createRoot(span);
@@ -255,7 +258,14 @@ class ChipWidget extends WidgetType {
 
 const ATTACHMENT_AT = new RegExp(`^${ATTACHMENT_TOKEN.source} ?`);
 
-/** The corner X on an attachment chip: deletes its token, and with it the attachment. */
+/** Deletes an attachment chip's token, and with it the attachment. */
+function removeAttachment(view: EditorView, chip: HTMLElement) {
+  const from = view.posAtDOM(chip);
+  const token = ATTACHMENT_AT.exec(view.state.doc.sliceString(from, from + 32));
+  if (token) view.dispatch({ changes: { from, to: from + token[0].length } });
+}
+
+/** The X on an attachment chip. */
 function removeButton(view: EditorView, chip: HTMLElement, name: string) {
   const button = document.createElement("button");
   button.type = "button";
@@ -265,17 +275,15 @@ function removeButton(view: EditorView, chip: HTMLElement, name: string) {
   button.setAttribute("aria-label", label);
   button.title = label;
   button.className =
-    "absolute end-1 top-1 flex size-6 cursor-pointer items-center justify-center rounded-full border border-border bg-background text-subtext opacity-0 shadow-control-subtle group-hover:opacity-100 hover:text-text motion-safe:transition-opacity motion-safe:duration-120 motion-safe:ease-standard";
-  // Lucide's X, inlined: an image chip has no React root to render one into.
+    "absolute -inset-y-1 inset-x-0 flex cursor-pointer items-center justify-center rounded-md text-subtext opacity-0 group-hover:opacity-100 hover:text-text motion-safe:transition-opacity motion-safe:duration-120 motion-safe:ease-standard";
+  // Lucide's X, inlined: the chip is built without a React root.
   button.innerHTML =
     '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
   // Keeps focus and the caret where they are.
   button.addEventListener("mousedown", (event) => event.preventDefault());
   button.addEventListener("click", (event) => {
     event.preventDefault();
-    const from = view.posAtDOM(chip);
-    const token = ATTACHMENT_AT.exec(view.state.doc.sliceString(from, from + 32));
-    if (token) view.dispatch({ changes: { from, to: from + token[0].length } });
+    removeAttachment(view, chip);
   });
   return button;
 }
@@ -442,6 +450,7 @@ export function ComposerEditor({
   latest.current = { onChange, onKeyDown, onSubmit, onFiles, onPaste, chipSource, plain, readOnly, placeholder, describedBy };
   const [compartments] = useState(() => ({ mode: new Compartment(), readOnly: new Compartment(), placeholder: new Compartment(), aria: new Compartment() }));
   const [hovered, setHovered] = useState<HTMLElement | null>(null);
+  const [viewing, setViewing] = useState<ComposerAttachment | null>(null);
   const previewId = useId();
   /** A height the user dragged to, which the draft can still grow past; null keeps the natural height. */
   const [height, setHeight] = useState(() => storedHeight(resizeKey));
@@ -654,7 +663,12 @@ export function ComposerEditor({
 
   const hoveredKey = hovered?.isConnected ? hovered.dataset.chip ?? "" : "";
   const hoveredSkill = hoveredKey.startsWith("/") ? chipSource.skill(hoveredKey.slice(1)) : undefined;
-  const hoveredAttachment = hoveredKey.startsWith("#") ? chipSource.attachment(Number(hoveredKey.slice(1))) : undefined;
+  const attachmentFor = (key: string) => key.startsWith("#") ? chipSource.attachment(Number(key.slice(1))) : undefined;
+  const hoveredAttachment = attachmentFor(hoveredKey);
+  const openAttachment = (attachment: ComposerAttachment) => {
+    setHovered(null);
+    setViewing(attachment);
+  };
 
   return (
     <div
@@ -671,10 +685,18 @@ export function ComposerEditor({
         const chip = event.target instanceof HTMLElement && event.target.matches("[data-chip]") ? event.target : null;
         if (!chip) return;
         const scroll = { ArrowDown: 48, ArrowUp: -48, PageDown: 240, PageUp: -240 }[event.key];
+        const attachment = attachmentFor(chip.dataset.chip ?? "");
         if (event.key === "Escape" && hovered === chip) {
           event.preventDefault();
           event.stopPropagation();
           setHovered(null);
+        } else if (attachment && (event.key === "Enter" || event.key === " ")) {
+          event.preventDefault();
+          openAttachment(attachment);
+        } else if (attachment && viewRef.current && (event.key === "Backspace" || event.key === "Delete")) {
+          event.preventDefault();
+          removeAttachment(viewRef.current, chip);
+          viewRef.current.focus();
         } else if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
           keepOpen();
@@ -691,6 +713,12 @@ export function ComposerEditor({
       }}
       onBlur={(event) => {
         if (event.target instanceof Element && event.target.matches("[data-chip]")) scheduleClose();
+      }}
+      onClick={(event) => {
+        const target = event.target instanceof Element ? event.target : null;
+        const chip = target?.closest<HTMLElement>("[data-chip]");
+        const attachment = chip && !target?.closest("[data-chip-remove]") ? attachmentFor(chip.dataset.chip ?? "") : undefined;
+        if (attachment) openAttachment(attachment);
       }}
       onMouseOver={(event) => {
         const chip = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-chip]") : null;
@@ -725,27 +753,29 @@ export function ComposerEditor({
           onMouseLeave={scheduleClose}
         />
       )}
-      {hovered && hoveredAttachment && isPictureType(hoveredAttachment.mediaType) && (
-        <ImagePreview anchor={hovered} attachment={hoveredAttachment} />
-      )}
+      {hovered && hoveredAttachment && <AttachmentPreview anchor={hovered} attachment={hoveredAttachment} />}
+      {viewing && <AttachmentModal attachment={viewing} onClose={() => setViewing(null)} />}
     </div>
   );
 }
 
-function ImagePreview({ anchor, attachment }: { anchor: HTMLElement; attachment: ComposerAttachment }) {
+/** What hovering an attachment shows: a picture, or the start of a text file. A PDF or binary file shows nothing. */
+function AttachmentPreview({ anchor, attachment }: { anchor: HTMLElement; attachment: ComposerAttachment }) {
   const { portalContainer } = useContext(WorkspaceDomContext);
   const [position, setPosition] = useState<CSSProperties>({});
   useLayoutEffect(() => {
     const rect = anchor.getBoundingClientRect();
     setPosition({ left: Math.max(16, rect.left), bottom: window.innerHeight - rect.top + 8 });
   }, [anchor]);
+  const picture = isPictureType(attachment.mediaType);
+  const excerpt = useMemo(() => picture ? null : attachmentText(attachment, 1024)?.split("\n").slice(0, 12).join("\n"), [picture, attachment]);
+  const shown = "pointer-events-none fixed z-100 max-w-80 rounded-md border border-border bg-background shadow-dropdown";
   return createPortal(
-    <img
-      src={attachment.dataUrl}
-      alt={attachment.name ?? m.chat_pasted_image()}
-      style={position}
-      className="pointer-events-none fixed z-100 max-h-60 max-w-80 rounded-md border border-border bg-background object-contain shadow-dropdown"
-    />,
+    picture ? (
+      <img src={attachment.dataUrl} alt={attachment.name ?? m.chat_pasted_image()} style={position} className={`${shown} max-h-60 object-contain`} />
+    ) : excerpt ? (
+      <pre dir="auto" style={position} className={`${shown} m-0 overflow-hidden p-2 font-mono text-xs text-text whitespace-pre`}>{excerpt}</pre>
+    ) : null,
     portalContainer ?? document.body,
   );
 }

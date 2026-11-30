@@ -135,6 +135,8 @@ export async function startOrx({ agent, outside, claude, env: extra = {}, ownBui
     pid: () => child?.pid,
     /** Where the server keeps its settings and update state. */
     config: path.join(env.XDG_CONFIG_HOME, 'openresearch'),
+    /** Where the server keeps its store, worktrees and attachments. */
+    data: path.join(env.XDG_DATA_HOME, 'openresearch'),
     agentLog: env.ORX_E2E_AGENT_LOG,
     /** Connects the fake agent and finishes onboarding with it, as the onboarding screens do. */
     async onboard() {

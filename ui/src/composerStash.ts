@@ -19,6 +19,19 @@ export function nextAttachmentId(): number {
 /** The image types agents read as pictures; any other file attaches as a file. */
 export const isPictureType = (mediaType: string) => /^image\/(png|jpeg|gif|webp)$/.test(mediaType);
 
+/** An attachment read as text, or null when its bytes aren't text. `limit` reads only that many leading bytes. */
+export function attachmentText({ dataUrl }: Pick<ComposerAttachment, "dataUrl">, limit = Infinity): string | null {
+  const base64 = dataUrl.slice(dataUrl.indexOf(",") + 1).slice(0, Math.ceil(limit / 3) * 4);
+  const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+  try {
+    // Streaming keeps a character cut by `limit` from reading as invalid.
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream: true });
+    return text.includes("\0") ? null : text;
+  } catch {
+    return null;
+  }
+}
+
 /** A saved attachment's file name, by the extensions the server gives pictures. */
 export const PICTURE_FILE = /\.(png|jpg|gif|webp)$/i;
 
