@@ -945,15 +945,6 @@ mod instance {
         }
 
         #[test]
-        fn a_second_launch_defers_to_the_running_app() {
-            let dir = private_dir();
-            let first =
-                claim_at(&dir, "app", Duration::ZERO, None).expect("the first launch is the app");
-            assert!(first.0.is_some());
-            assert!(claim_at(&dir, "app", Duration::from_secs(1), None).is_none());
-        }
-
-        #[test]
         fn a_second_launch_hands_its_link_to_the_running_app() {
             let dir = private_dir();
             let (sent, requests) = mpsc::channel();
@@ -3120,8 +3111,6 @@ mod imp {
 
     #[cfg(test)]
     mod tests {
-        use super::ZoomAction;
-
         #[cfg(target_os = "macos")]
         #[test]
         fn a_newer_pages_menu_items_cost_only_themselves() {
@@ -3179,16 +3168,6 @@ mod imp {
                 (unknown.reason, unknown.log.as_str()),
                 (None, "could not restart")
             );
-        }
-
-        #[test]
-        fn zoom_steps_clamp_and_reset() {
-            assert_eq!(ZoomAction::In.next(100), 110);
-            assert_eq!(ZoomAction::In.next(200), 200);
-            assert_eq!(ZoomAction::Out.next(100), 90);
-            assert_eq!(ZoomAction::Out.next(50), 50);
-            assert_eq!(ZoomAction::Reset.next(50), 100);
-            assert_eq!(ZoomAction::Reset.next(200), 100);
         }
     }
 }

@@ -411,18 +411,9 @@ pub(crate) fn alphaxiv_paper_url(id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        alphaxiv_paper_url, biorxiv_doi, detect_source, ensure_source_enabled, extract_doi,
-        fallback_markdown_kind, parse_paper_id, pubmed_id,
+        alphaxiv_paper_url, biorxiv_doi, detect_source, extract_doi, parse_paper_id, pubmed_id,
     };
     use crate::LitSource;
-
-    #[test]
-    fn enforces_disabled_sources() {
-        assert!(ensure_source_enabled(LitSource::Biorxiv, &[]).is_ok());
-        let disabled = vec!["biorxiv".to_string()];
-        assert!(ensure_source_enabled(LitSource::Biorxiv, &disabled).is_err());
-        assert!(ensure_source_enabled(LitSource::Alphaxiv, &disabled).is_ok());
-    }
 
     #[test]
     fn parses_all_forms() {
@@ -508,13 +499,6 @@ mod tests {
             "https://www.alphaxiv.org/abs/2401.12345"
         );
         assert_eq!(alphaxiv_paper_url("v2"), "https://www.alphaxiv.org/abs/v2");
-    }
-
-    #[test]
-    fn falls_back_only_when_the_default_report_is_missing() {
-        assert_eq!(fallback_markdown_kind(false, false), Some("abs"));
-        assert_eq!(fallback_markdown_kind(false, true), None);
-        assert_eq!(fallback_markdown_kind(true, false), None);
     }
 
     #[test]

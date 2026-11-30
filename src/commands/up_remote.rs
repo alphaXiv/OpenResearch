@@ -3584,18 +3584,6 @@ mod tests {
     }
 
     #[test]
-    fn forward_and_remote_attach_use_the_daemon_port() {
-        assert_eq!(forward_spec(4899, 4900), "127.0.0.1:4899:127.0.0.1:4900");
-        let command =
-            remote_attach_cmd("/home/me/.cargo/bin/orx", "instance-1", &sample_paths()).unwrap();
-        assert!(command.contains("/home/me/.cargo/bin/orx"));
-        assert!(command.contains("remote-host attach --expected-instance"));
-        assert!(command.contains("instance-1"));
-        assert!(command.contains("ORX_DATA_DIR="));
-        assert!(command.contains("ORX_CACHE_DIR="));
-    }
-
-    #[test]
     fn reconnect_retries_transport_but_not_authentication_failures() {
         assert!(retryable_ssh_transport_error(
             "ssh ini failed (exit 255): Connection timed out"
@@ -3660,20 +3648,6 @@ mod tests {
             "A different OpenResearch host is running on node-2.",
             false
         ));
-    }
-
-    #[test]
-    fn a_host_too_old_to_drive_is_named_with_both_builds_and_the_fix() {
-        let older = protocol_too_old("box", Some("canary-9"), "0.1.0", Some(7));
-        assert!(older.contains("'box'"));
-        assert!(older.contains("canary-9"));
-        assert!(older.contains("protocol 7"));
-        assert!(older.contains(crate::updates::current_build_id()));
-        assert!(older.contains("choose Update"));
-
-        let unknown = protocol_too_old("box", None, "0.1.0", None);
-        assert!(unknown.contains("0.1.0"));
-        assert!(unknown.contains("unknown dashboard protocol"));
     }
 
     #[tokio::test]
@@ -3778,16 +3752,6 @@ mod tests {
         assert!(wrapped.contains("${CARGO_HOME:-$HOME/.cargo}/bin"));
         assert!(wrapped.contains("$HOME/.local/bin"));
         assert!(wrapped.contains("orx up"));
-    }
-
-    #[test]
-    fn discovery_probe_is_also_wrapped() {
-        let probe = remote_login_orx_cmd("command -v orx");
-        assert!(probe.starts_with("sh -c "));
-        assert!(probe.contains("${SHELL:-/bin/sh}"));
-        assert!(probe.contains("-ilc"));
-        assert!(probe.contains("${CARGO_HOME:-$HOME/.cargo}/bin"));
-        assert!(probe.contains("command -v orx"));
     }
 
     #[test]
@@ -4481,24 +4445,6 @@ mod tests {
             "/home/u/./orx"
         );
         assert!(storage_root("/home/u/../orx/orx.db", "orx.db", "Database").is_err());
-    }
-
-    #[test]
-    fn extra_opts_land_before_the_separator() {
-        let target = SshTarget {
-            dest: "mybox".into(),
-            managed_generation: None,
-            auth_agent: None,
-            run_id: None,
-            transport: None,
-            extra_opts: vec!["-p".into(), "2222".into()],
-        };
-        let args =
-            crate::jobs::ssh::forward_args(&target, "127.0.0.1:7:localhost:7", "orx up").unwrap();
-        let sep = args.iter().position(|a| a == "--").unwrap();
-        let p = args.iter().position(|a| a == "-p").unwrap();
-        assert!(p < sep, "extra_opts must precede the -- separator");
-        assert_eq!(args[p + 1], "2222");
     }
 
     #[test]

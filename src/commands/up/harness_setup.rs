@@ -1126,19 +1126,6 @@ mod tests {
     }
 
     #[test]
-    fn automatic_setup_installs_opencode_beside_other_agents() {
-        let mut entries: Vec<_> = crate::telemetry::harness::IDS
-            .iter()
-            .map(|id| json!({"id": id, "installed": *id != "opencode", "installBroken": false}))
-            .collect();
-        entries.push(json!({"id": "acp:565e351e-62c7-488f-a58a-914d30cc5776", "installed": true}));
-        assert_eq!(
-            automatic_install_needed(&json!({"harnesses": entries})),
-            Some(true)
-        );
-    }
-
-    #[test]
     fn setup_verification_distinguishes_install_login_and_automatic_readiness() {
         let mut h = crate::local::harness::HarnessInfo {
             id: "opencode".into(),

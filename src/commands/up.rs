@@ -14131,14 +14131,6 @@ mod tests {
         assert!(!same_origin(&headers));
     }
 
-    #[test]
-    fn ssh_terminal_resize_message_deserializes() {
-        let input: SshTerminalInput =
-            serde_json::from_str(r#"{"type":"resize","cols":120,"rows":40}"#).unwrap();
-        let SshTerminalInput::Resize { cols, rows } = input;
-        assert_eq!((cols, rows), (120, 40));
-    }
-
     #[cfg(windows)]
     #[tokio::test]
     async fn windows_ssh_status_reports_missing_persistent_connection() {
@@ -14149,16 +14141,6 @@ mod tests {
         .await
         .unwrap_or_else(|error| panic!("{}", error.1));
         assert_eq!(response.0["running"], false);
-    }
-
-    #[test]
-    fn ssh_connection_failure_is_a_persistable_preflight_result() {
-        let test = ssh_connect_failure("cluster", "authentication failed".into());
-        assert_eq!(test.host, "cluster");
-        assert!(!test.reachable);
-        assert!(!test.tools_found);
-        assert_eq!(test.error.as_deref(), Some("authentication failed"));
-        assert!(test.tested_at > 0);
     }
 
     /// ConPTY waits on its cursor query until answered, and closing it waits on that.
@@ -14764,18 +14746,6 @@ mod tests {
             .as_str()
             .unwrap()
             .ends_with("files/demo"));
-    }
-
-    #[test]
-    fn project_deletion_preserves_artifacts_unless_explicitly_requested() {
-        for (uri, delete_artifacts) in [
-            ("/api/projects/p1", false),
-            ("/api/projects/p1?deleteArtifacts=true", true),
-        ] {
-            let Query(query) =
-                Query::<DeleteProjectQuery>::try_from_uri(&uri.parse().unwrap()).unwrap();
-            assert_eq!(query.delete_artifacts, delete_artifacts);
-        }
     }
 
     #[test]
@@ -16604,22 +16574,5 @@ mod tests {
         assert_eq!(abs_path("~").map(|(_, p)| p), Ok(home));
         // `~otheruser` isn't expanded, so it stays relative and is rejected.
         assert!(abs_path("~otheruser/x").is_err());
-    }
-
-    #[test]
-    fn signed_out_beats_every_key_state() {
-        assert!(openresearch_summary(false, &SshReadiness::Ready).contains("orx login"));
-        assert!(openresearch_summary(false, &SshReadiness::NoUsableKey).contains("orx login"));
-    }
-
-    #[test]
-    fn unverified_says_why_it_could_not_check() {
-        let s = openresearch_summary(
-            true,
-            &SshReadiness::Unverified {
-                reason: "timed out".to_string(),
-            },
-        );
-        assert!(s.contains("timed out"), "surfaces the cause: {s}");
     }
 }

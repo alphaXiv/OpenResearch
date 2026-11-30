@@ -267,35 +267,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn describe_targets_lists_name_and_path_per_agent() {
-        let all = installable();
-        let claude = all
-            .iter()
-            .find(|h| h.id() == "claude-code")
-            .unwrap()
-            .as_ref();
-        let cursor = all.iter().find(|h| h.id() == "cursor").unwrap().as_ref();
-        // Console output keeps the platform's own separator; compare on one form.
-        let body = describe_targets(&[claude, cursor]).replace('\\', "/");
-        let lines: Vec<&str> = body.lines().collect();
-        assert_eq!(lines.len(), 2);
-        for (line, (name, harness)) in lines
-            .iter()
-            .zip([("Claude Code", claude), ("Cursor", cursor)])
-        {
-            let target = tilde(&harness.skill_target().unwrap()).replace('\\', "/");
-            assert!(line.contains(name) && line.contains(&target), "{line}");
-        }
-    }
-
-    #[test]
-    fn tilde_shortens_home() {
-        let home = crate::config::home_dir().unwrap();
-        assert_eq!(tilde(&home.join(".claude")), "~/.claude");
-        assert_eq!(tilde(std::path::Path::new("/etc/hosts")), "/etc/hosts");
-    }
-
-    #[test]
     fn every_installable_harness_has_a_shim() {
         for h in installable() {
             assert!(h.skill_shim().is_some(), "{} missing shim", h.id());

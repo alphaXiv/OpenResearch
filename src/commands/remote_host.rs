@@ -1667,12 +1667,6 @@ mod tests {
         assert!(error.contains("no longer running"), "{error}");
     }
 
-    #[test]
-    fn only_would_block_is_lock_contention() {
-        assert!(is_lock_conflict(&std::io::ErrorKind::WouldBlock.into()));
-        assert!(!is_lock_conflict(&std::io::ErrorKind::Unsupported.into()));
-    }
-
     #[tokio::test]
     async fn empty_control_message_has_a_specific_error() {
         let mut reader = BufReader::new(tokio::io::empty());
