@@ -1657,11 +1657,8 @@ fn build_worktree(root: &Path) -> Result<()> {
     git(root, &["update-index", "--chmod=+x", "runs/runcpu.sh"])?;
     commit(root, "Import nanochat demo baseline")?;
     git(root, &["checkout", "-b", BRANCH])?;
+    // Its own vendored orx_run.py, as a project keeps one; refreshing it moves EXPERIMENT_SHA.
     write_assets::<ExperimentAssets>(root)?;
-    std::fs::write(
-        root.join("orx_run.py"),
-        include_str!("../../agent-skills/orx-compute/assets/orx_run.py"),
-    )?;
     set_executable(root.join("runs/runcpu.sh"))?;
     git(root, &["add", "-A"])?;
     git(root, &["update-index", "--chmod=+x", "runs/runcpu.sh"])?;
