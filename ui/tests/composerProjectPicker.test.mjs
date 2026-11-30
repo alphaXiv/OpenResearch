@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { act, createElement } from "react";
 import { ComposerProjectPicker } from "../src/components/ComposerProjectPicker.tsx";
 import { m } from "../src/paraglide/messages.js";
-import { find, render, serve, settle, type } from "./render.mjs";
+import { find, press, render, serve, settle, type } from "./render.mjs";
 
 const project = (id, name, extra = {}) => ({ id, name, updatedAt: 1, ...extra });
 const sweeps = project("p1", "Tokenizer sweeps", { scratch: true });
@@ -50,4 +50,13 @@ test("the picker lists projects with their own icon and searches them by name", 
   await type(picker.search(), "zzz");
   assert.deepEqual(picker.rows(), [m.projects_home_new_project()]);
   assert.ok(find("[role=status]", m.project_picker_no_matches()));
+});
+
+test("Enter in the search opens the first match", async () => {
+  const picker = await pick();
+  await picker.open();
+  await type(picker.search(), "token");
+  await press("Enter", picker.search());
+  assert.deepEqual(picker.calls.selected, ["p1"]);
+  assert.equal(picker.popup(), null);
 });
