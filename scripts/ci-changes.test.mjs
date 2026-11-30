@@ -22,6 +22,11 @@ test('platform files select corresponding checks', () => {
   assert.deepEqual(enabled(['linux/OpenResearch.png']), ['linux'])
   assert.deepEqual(enabled(['macos/Info.plist']), ['rust', 'macos'])
 })
+test('ast-grep rules and their pin select the Rust lint', () => {
+  for (const path of ['.ast-grep/requirements.txt', '.ast-grep/rules/no-untyped-json-indexing.yml', '.ast-grep/tests/no-untyped-json-indexing-test.yml', 'sgconfig.yml']) {
+    assert.deepEqual(enabled([path]), ['rust'], path)
+  }
+})
 test('helper tests are independent and combine with other changes', () => {
   assert.deepEqual(enabled(['dev.ts']), ['dev'])
   assert.deepEqual(enabled(['scripts/dev.test.ts', 'scripts/test_orx_chart.py', 'scripts/orx-chart.test.mjs', 'scripts/release_notes.py', 'ui/package.json']), ['frontend', 'dev', 'chart', 'release_notes'])
