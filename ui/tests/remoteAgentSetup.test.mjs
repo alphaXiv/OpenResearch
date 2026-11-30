@@ -143,6 +143,27 @@ test("a failed OpenCode install says why once and installs again on Retry", asyn
   assert.ok(!document.body.textContent.includes("npm is unreachable"), "the old failure clears once the install runs again");
 });
 
+test("a failed save after a failed install still says why", async () => {
+  const missing = opencode([], { installed: false, agentReady: false, version: undefined, defaultModel: undefined });
+  let harnesses = [claude(), missing];
+  await remoteSetup({
+    harnesses,
+    routes: {
+      "GET /api/harnesses": () => ({ harnesses }),
+      "POST /api/settings/ui-state": () => Response.json({ error: "The settings file is read-only" }, { status: 500 }),
+    },
+  });
+  await click(button(m.onboarding_continue()));
+  await act(async () => sockets.at(-1).dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "error", error: "npm is unreachable" }) })));
+  await settle();
+
+  harnesses = [codex, missing];
+  await act(async () => { for (const client of clients) await client.invalidateQueries(); });
+  await settle();
+  await click(button(m.onboarding_continue()));
+  assert.ok(find('[role="alert"]', "The settings file is read-only"));
+});
+
 test("an agent signed in while OpenCode installs is what the first chat starts on", async () => {
   const signedOut = { ...codex, authenticated: false, authState: "needsLogin", agentReady: false, models: [] };
   const missing = opencode([], { installed: false, agentReady: false, version: undefined, defaultModel: undefined });

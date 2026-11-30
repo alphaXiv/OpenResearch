@@ -370,7 +370,7 @@ export function Onboarding(props: OnboardingProps) {
               </Button>
             </div>
             {/* The Free Models row shows its own install's failure, with Retry. */}
-            {finishError && !freeModels.error && <p role="alert" className="text-sm text-accent-red">{finishError}</p>}
+            {finishError && finishError !== freeModels.error && <p role="alert" className="text-sm text-accent-red">{finishError}</p>}
             {continueHint && <p id={elementId("onboarding-continue-hint")} className="text-sm text-subtext">{continueHint}</p>}
           </>
         ) : (
