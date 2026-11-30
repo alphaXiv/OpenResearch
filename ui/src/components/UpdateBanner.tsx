@@ -89,7 +89,7 @@ export function useRestartApp(status: UpdateStatus | null): RestartState {
     const retired = () => unmounted.current || !isCurrentScope(options.queryKey);
     asking.current = true;
     void (async () => {
-      // Uncounted work restarts plainly, and the server refuses while an agent it would stop is working.
+      // The next server resumes what a restart stops; only a list that failed to load lets the server refuse.
       const work = await queryClient.fetchQuery({ ...getPendingWorkQuery(), staleTime: 0 }).catch(() => null);
       const agents = stoppedByRestart(work?.agents ?? []);
       const open = (href: string) => void router.navigate({ href });
@@ -116,7 +116,7 @@ export function useRestartApp(status: UpdateStatus | null): RestartState {
       window.addEventListener("orx:server-stopped", onStopped);
       const done = () => stopped || retired();
       try {
-        await mutRestartApp.runAsHeadlessPromise(workspace, agents.length > 0, {});
+        await mutRestartApp.runAsHeadlessPromise(workspace, work !== null, {});
         if (done()) return;
         const deadline = Date.now() + RESTART_TIMEOUT_MS;
         while (Date.now() < deadline) {
