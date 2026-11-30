@@ -7007,8 +7007,16 @@ impl ChatHost {
                     TurnSubmission::Existing(id) => (id, true),
                     _ => return Err(anyhow!("recovery turn did not start")),
                 };
-                if let Some(stored) = store.get_chat_message(&turn.assistant_message_id)? {
-                    let mut failed_assistant = stored_to_edit(&stored)?;
+                // The recovery turn already runs: a damaged row stays as it is and the turn is
+                // still marked recovered, so the caller never sees a failure for started work.
+                let editable = store
+                    .get_chat_message(&turn.assistant_message_id)?
+                    .and_then(|stored| {
+                        stored_to_edit(&stored)
+                            .map_err(|error| eprintln!("orx up: {error:#}"))
+                            .ok()
+                    });
+                if let Some(mut failed_assistant) = editable {
                     failed_assistant
                         .parts
                         .retain(|part| part.id != "turn-recovery" && part.id != "turn-retry");
