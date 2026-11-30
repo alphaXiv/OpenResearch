@@ -1,7 +1,7 @@
 import { autoDir, fmtNumber, ltr } from "../i18n";
 import { loopPaperIds, orxArgsMatch, orxArgv, parseOrxLit, recordedDiscoveryQueries, shellWrapperBody } from "../orxCommand";
 import { m } from "../paraglide/messages.js";
-import { projectProposal, type ProjectProposal } from "../components/NoProject";
+import { projectMoveProposal, projectProposal, type ProjectProposal } from "../components/NoProject";
 import { extractHeredocs, shellSegments, type ShellSegment } from "./shell";
 import type { ToolActivity } from "./activity";
 
@@ -242,6 +242,14 @@ export function orxShellActivity({ command, commandArgv, output, completed, runI
   }
   const proposal = literatureInputs.map((input) => projectProposal(orxArgv(input))).find(Boolean);
   if (proposal) return proposed(proposal);
+  const move = literatureInputs.map((input) => projectMoveProposal(orxArgv(input))).find(Boolean);
+  if (move) return {
+    kind: "project",
+    icon: "flask",
+    label: m.activity_proposed_move(),
+    progressLabel: m.activity_proposing_move(),
+    projectMoveProposal: completed ? move : undefined,
+  };
   const litCalls = literatureInputs.flatMap((input) => parseOrxLit(input) ?? []);
   const litCall = litCalls[0] ?? null;
   const hasNonLiteratureOrx = literatureInputs.some((input) => {

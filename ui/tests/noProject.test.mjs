@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { act, createElement } from "react";
-import { ProjectProposalCard, projectLabel, projectProposal, useCreateProject } from "../src/components/NoProject.tsx";
+import { Fragment, act, createElement } from "react";
+import { ProjectMoveCard, ProjectProposalCard, projectLabel, projectMoveProposal, projectProposal, useCreateProject, useJoinProject } from "../src/components/NoProject.tsx";
+import { Toaster } from "../src/components/ui/Toast.tsx";
 import { orxArgv } from "../src/orxCommand.ts";
 import { fitSidebarRows } from "../src/sidebarLayout.ts";
 import { m } from "../src/paraglide/messages.js";
@@ -158,4 +159,157 @@ test("a waiting move shows only on the card that asked for it", async () => {
   await view.rerender(twoCards(project, pending(undefined)));
   assert.ok(chip("first"));
   assert.ok(chip("second"));
+});
+
+test("an agent's orx project move proposes the project and, when not its own, the chat", () => {
+  assert.deepEqual(projectMoveProposal(orxArgv("orx project move --project p2")), { project: "p2" });
+  assert.deepEqual(projectMoveProposal(orxArgv("orx project move --project=p2 --chat ses_9")), { project: "p2", chat: "ses_9" });
+  assert.equal(projectMoveProposal(orxArgv("orx project move")), null);
+  assert.equal(projectMoveProposal(orxArgv("orx project create --name Sweep")), null);
+});
+
+const projects = [
+  { id: "scratch", name: "No project", scratch: true, unnamed: true, path: "/data/scratch/s", createdAt: 1 },
+  { id: "lab", name: "Tokenizer lab", scratch: false, path: "/home/me/lab", createdAt: 2 },
+  { id: "sweep", name: "Sweep", scratch: false, path: "/home/me/sweep", createdAt: 3 },
+];
+const dialog = () => document.querySelector('[role="dialog"]');
+const radios = () => [...document.querySelectorAll('[role="dialog"] [role="radio"]')];
+const reviewButton = () => [...document.querySelectorAll("button")].find((button) => button.textContent === m.create_project_review());
+
+/** A button that opens the move dialog for `session` in `project`, as the chat menu does. */
+function JoinButton({ project, session }) {
+  const joinProject = useJoinProject();
+  return createElement("button", { onClick: () => joinProject(project, session) }, m.move_project_menu());
+}
+
+test("moving the proposed chat into the project the agent named", async () => {
+  const moved = [];
+  serve((path, init) => {
+    if (path === "/api/projects") return { projects };
+    if (path === "/api/chat/sessions/chat_1/join" && init.method === "POST") {
+      moved.push(JSON.parse(init.body));
+      return { pending: false, project: projects[2], renamed: [] };
+    }
+  });
+  const session = { id: "chat_1", projectId: "scratch" };
+  const view = await render(createElement(ProjectMoveCard, { id: "toolu_move", proposal: { project: "sweep" }, session }));
+  await settle();
+  assert.match(document.body.textContent, /Sweep/);
+  await act(async () => reviewButton().click());
+  await settle();
+  assert.deepEqual(radios().map((radio) => radio.textContent.match(/Tokenizer lab|Sweep/)[0]), ["Tokenizer lab", "Sweep"]);
+  assert.match(dialog().querySelector('[aria-checked="true"]').textContent, /Sweep/);
+  await act(async () => find('[role="dialog"] button', m.move_project_confirm()).click());
+  await settle();
+  assert.deepEqual(moved, [{ target: "sweep", project: "scratch", scratch: true, proposal: "toolu_move" }]);
+  assert.equal(dialog(), null);
+
+  await view.rerender(createElement(ProjectMoveCard, { id: "toolu_move", proposal: { project: "sweep" }, session: { ...session, projectId: "sweep" } }));
+  assert.match(document.body.textContent, new RegExp(m.move_project_moved()));
+  assert.equal(reviewButton(), undefined);
+});
+
+test("a move waiting for the turn to end shows on the move card", async () => {
+  serve((path) => {
+    if (path === "/api/projects") return { projects };
+  });
+  const session = { id: "chat_2", projectId: "scratch", pendingProject: { name: "Sweep", path: "/home/me/sweep", proposal: "toolu_move", target: "sweep", requestedAt: 5 } };
+  await render(createElement(ProjectMoveCard, { id: "toolu_move", proposal: { project: "sweep" }, session }));
+  await settle();
+  assert.ok(document.querySelector(`[aria-label="${m.create_project_pending_cancel()}"]`));
+  assert.equal(reviewButton(), undefined);
+});
+
+test("a card about another chat names it and moves that chat", async () => {
+  const moved = [];
+  serve((path, init) => {
+    if (path === "/api/projects") return { projects };
+    if (path === "/api/chat/sessions/ses_other") return { session: { id: "ses_other", projectId: "lab", title: "Probe sweep" } };
+    if (path === "/api/chat/sessions/ses_other/join" && init.method === "POST") {
+      moved.push(JSON.parse(init.body));
+      return { pending: true };
+    }
+  });
+  await render(createElement(ProjectMoveCard, { id: "toolu_other", proposal: { project: "sweep", chat: "ses_other" }, session: { id: "chat_3", projectId: "scratch" } }));
+  await settle();
+  assert.match(document.body.textContent, /Probe sweep/);
+  await act(async () => reviewButton().click());
+  await settle();
+  await act(async () => find('[role="dialog"] button', m.move_project_confirm()).click());
+  await settle();
+  assert.deepEqual(moved, [{ target: "sweep", project: "lab", scratch: false, proposal: "toolu_other" }]);
+});
+
+test("a card whose project is gone still lets the user choose one", async () => {
+  serve((path) => {
+    if (path === "/api/projects") return { projects };
+  });
+  await render(createElement(ProjectMoveCard, { id: "toolu_gone", proposal: { project: "deleted" }, session: { id: "chat_4", projectId: "scratch" } }));
+  await settle();
+  assert.match(document.body.textContent, new RegExp(m.move_project_missing()));
+  await act(async () => reviewButton().click());
+  await settle();
+  assert.equal(dialog().querySelector('[aria-checked="true"]'), null);
+  assert.equal(find('[role="dialog"] button', m.move_project_confirm()).disabled, true);
+});
+
+test("choosing a project by hand, and the artifacts that arrived renamed", async () => {
+  const moved = [];
+  serve((path, init) => {
+    if (path === "/api/projects") return { projects };
+    if (path === "/api/chat/sessions/chat_5/join" && init.method === "POST") {
+      moved.push(JSON.parse(init.body));
+      return { pending: false, project: projects[1], renamed: [{ from: "report.md", to: "report (2).md" }] };
+    }
+  });
+  await render(createElement(Fragment, null, createElement(Toaster), createElement(JoinButton, { project: projects[2], session: { id: "chat_5" } })));
+  await act(async () => find("button", m.move_project_menu()).click());
+  await settle();
+  // Neither the chat's own project nor the scratch one is offered.
+  assert.equal(radios().length, 1);
+  assert.equal(find('[role="dialog"] button', m.move_project_confirm()).disabled, true);
+  await act(async () => radios()[0].click());
+  await act(async () => find('[role="dialog"] button', m.move_project_confirm()).click());
+  await settle();
+  assert.deepEqual(moved, [{ target: "lab", project: "sweep", scratch: false, proposal: "" }]);
+  assert.match(document.body.textContent, /report \(2\)\.md/);
+});
+
+test("a move the server refuses keeps the dialog open with its reason", async () => {
+  serve((path, init) => {
+    if (path === "/api/projects") return { projects };
+    if (path === "/api/chat/sessions/chat_6/join" && init.method === "POST") {
+      return Response.json({ error: "This chat's project changed in another window." }, { status: 400 });
+    }
+  });
+  await render(createElement(JoinButton, { project: projects[2], session: { id: "chat_6" } }));
+  await act(async () => find("button", m.move_project_menu()).click());
+  await settle();
+  await act(async () => radios()[0].click());
+  await act(async () => find('[role="dialog"] button', m.move_project_confirm()).click());
+  await settle();
+  assert.match(dialog().querySelector('[role="alert"]').textContent, /changed in another window/);
+});
+
+test("a project list that can't load says so instead of offering nothing", async () => {
+  serve((path) => {
+    if (path === "/api/projects") return Response.json({ error: "The store is locked." }, { status: 500 });
+  });
+  await render(createElement(JoinButton, { project: projects[1], session: { id: "chat_7" } }));
+  await act(async () => find("button", m.move_project_menu()).click());
+  await settle();
+  assert.match(dialog().querySelector('[role="alert"]').textContent, /The store is locked/);
+  assert.doesNotMatch(dialog().textContent, new RegExp(m.move_project_none()));
+});
+
+test("with no other project there is nothing to move into", async () => {
+  serve((path) => {
+    if (path === "/api/projects") return { projects: projects.slice(0, 2) };
+  });
+  await render(createElement(JoinButton, { project: projects[1], session: { id: "chat_8" } }));
+  await act(async () => find("button", m.move_project_menu()).click());
+  await settle();
+  assert.match(dialog().textContent, new RegExp(m.move_project_none()));
+  assert.equal(find('[role="dialog"] button', m.move_project_confirm()).disabled, true);
 });

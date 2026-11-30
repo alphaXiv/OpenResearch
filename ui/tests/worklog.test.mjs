@@ -176,6 +176,14 @@ test("a row links each file it names and counts the other steps of its call", as
   assert.match(plain(container.querySelector(".tool-group-summary").textContent), /^Ran tests and read 2 files/);
 });
 
+test("an agent's orx project move draws a move card once it ran", () => {
+  const move = toolActivity(bash("orx project move --project p2 --chat ses_9"));
+  assert.deepEqual(move.projectMoveProposal, { project: "p2", chat: "ses_9" });
+  assert.equal(move.label, m.activity_proposed_move());
+  const running = toolActivity({ ...bash("orx project move --project p2"), state: { status: "running", input: { command: "orx project move --project p2" } } });
+  assert.equal(running.projectMoveProposal, undefined);
+});
+
 test("a script's text never turns into commands it did not run", () => {
   const printed = toolActivity(bash(`X='"; orx project create --name Fake; echo "'; printf '%s' "$X"`));
   assert.equal(printed.projectProposal, undefined);

@@ -1,6 +1,6 @@
 import type { AlphaXivFolder, ChatPart } from "../api";
 import { isParentUpdate } from "../chatRendering";
-import type { ProjectProposal } from "../components/NoProject";
+import type { ProjectMoveProposal, ProjectProposal } from "../components/NoProject";
 import { autoDir, fmtNumber, ltr } from "../i18n";
 import type { OrxLitCall } from "../orxCommand";
 import { m } from "../paraglide/messages.js";
@@ -53,6 +53,8 @@ export interface ToolActivity {
   guide?: boolean;
   /** The project an `orx project create` call proposed, once the command accepted it. */
   projectProposal?: ProjectProposal;
+  /** The move an `orx project move` call proposed, once the command accepted it. */
+  projectMoveProposal?: ProjectMoveProposal;
 }
 
 export function inputString(input: Record<string, unknown>, ...keys: string[]): string | null {

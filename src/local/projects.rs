@@ -8,11 +8,11 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use crate::error::Result;
+use crate::error::{Context as _, Result};
 use crate::store::{now_ms, ChatProjectMove, Store};
 
 use super::model::LocalProject;
-use super::{git, slugify};
+use super::{files, git, slugify};
 
 fn unique_project_slug(store: &Store, base: &str) -> Result<String> {
     let taken: HashSet<String> = store
@@ -246,13 +246,37 @@ pub fn scratch_root() -> PathBuf {
 pub const UNNAMED_SCRATCH: &str = "No project";
 
 /// The project a new chat without a project starts in. An unnamed scratch
-/// project no chat uses yet is reused, so opening the draft again leaves no new folder.
+/// project no chat uses yet is reused, so opening the draft again leaves no new
+/// folder; one whose chats moved away and left work behind is not.
 pub fn scratch_project(store: &Store) -> Result<LocalProject> {
+    // A scratch project a move is emptying may be deleted at any moment.
+    let moving: HashSet<String> = store
+        .project_moves_in_flight()?
+        .into_iter()
+        .map(|(project, _)| project)
+        .collect();
     for project in store.list_local_projects()? {
-        if project.is_unnamed_scratch()
-            && store.list_chat_sessions_by_project(&project.id)?.is_empty()
+        if !project.is_unnamed_scratch()
+            || moving.contains(&project.id)
+            || !store.list_chat_sessions_by_project(&project.id)?.is_empty()
         {
-            return Ok(project);
+            continue;
+        }
+        let left = scratch_holds_work(store, &project, &[]).and_then(|work| {
+            Ok(work
+                || match std::fs::read_dir(files::files_dir(&project)) {
+                    Ok(mut artifacts) => artifacts.next().is_some(),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+                    Err(error) => return Err(error.into()),
+                })
+        });
+        match left {
+            Ok(false) => return Ok(project),
+            Ok(true) => {}
+            Err(error) => eprintln!(
+                "orx: not reusing the project at {}, which could not be checked: {error}",
+                project.repo_path
+            ),
         }
     }
     let id = uuid::Uuid::new_v4().to_string();
@@ -308,6 +332,27 @@ enum MoveInFlight {
         moved: PathBuf,
         old_link: Option<String>,
     },
+    /// Chats of the project it is recorded under joining the existing project
+    /// `target_project`, whose repository at `target_repo` takes each of their worktrees.
+    #[serde(rename_all = "camelCase")]
+    Join {
+        requester: String,
+        request: ChatProjectMove,
+        target_project: String,
+        source_repo: PathBuf,
+        target_repo: PathBuf,
+        worktrees: Vec<CarriedWorktree>,
+    },
+}
+
+/// A chat's worktree carried from `worktree` to `moved` in another repository;
+/// `old_link` is its `.git` file before.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CarriedWorktree {
+    worktree: PathBuf,
+    moved: PathBuf,
+    old_link: String,
 }
 
 /// What a move that lost its request to a cancel says.
@@ -319,6 +364,9 @@ fn begin_move(store: &Store, project_id: &str, state: &MoveInFlight) -> Result<(
         requester, request, ..
     }
     | MoveInFlight::Split {
+        requester, request, ..
+    }
+    | MoveInFlight::Join {
         requester, request, ..
     }) = state;
     let json = serde_json::to_string(state)?;
@@ -704,6 +752,405 @@ pub fn split_chat_project(
     created
 }
 
+/// A move carried out: the project the chats are in now, whether it existed
+/// before, and each artifact that arrived under a new name because the project
+/// held another file at its path.
+pub struct Moved {
+    pub project: LocalProject,
+    pub joined: bool,
+    pub renamed: Vec<(PathBuf, PathBuf)>,
+}
+
+/// Move chats of `source` into the existing project `target` as `request`
+/// asks. Each of `owners`' worktrees keeps every file and commit, relinked into
+/// the target's repository on a history of its own, and the source's artifacts
+/// are copied into the target's. A scratch project left with nothing of its own
+/// is removed. `sessions` are every chat that moves; the caller keeps them idle
+/// meanwhile. `requester` is the chat that asked.
+pub fn join_project(
+    store: &Store,
+    source: &LocalProject,
+    target: &LocalProject,
+    requester: &str,
+    owners: &[String],
+    sessions: &[String],
+    request: &ChatProjectMove,
+) -> Result<Moved> {
+    let target_repo = PathBuf::from(&target.repo_path);
+    if !git::is_repository(&target_repo) {
+        return Err(crate::error::anyhow!(
+            "{} is not a Git repository, so \"{}\" can't take the chat's work.",
+            target_repo.display(),
+            target.name
+        ));
+    }
+    let mut worktrees = Vec::new();
+    for owner in owners {
+        let worktree = git::existing_session_worktree_path(store, source, owner)?;
+        let link = worktree.join(".git");
+        if !link.exists() {
+            continue;
+        }
+        // The target's repository can't hold staged changes nobody committed.
+        if !git::git(Some(&worktree), &["diff", "--cached", "--name-only"])?.is_empty() {
+            return Err(crate::error::anyhow!(
+                "A chat moving with this one has staged changes that aren't committed in {}. Commit or unstage them, then try again.",
+                worktree.display()
+            ));
+        }
+        let moved = git::session_worktree_path(&target.id, owner);
+        if moved.exists() {
+            return Err(crate::error::anyhow!(
+                "{} already exists, so the chat's files can't move there. Move or remove that folder, then try again.",
+                moved.display()
+            ));
+        }
+        let old_link = std::fs::read_to_string(&link)
+            .with_context(|| format!("Could not read {}", link.display()))?;
+        worktrees.push(CarriedWorktree {
+            worktree,
+            moved,
+            old_link,
+        });
+    }
+    let source_repo = PathBuf::from(&source.repo_path);
+    begin_move(
+        store,
+        &source.id,
+        &MoveInFlight::Join {
+            requester: requester.to_string(),
+            request: request.clone(),
+            target_project: target.id.clone(),
+            source_repo: source_repo.clone(),
+            target_repo,
+            worktrees: worktrees.clone(),
+        },
+    )?;
+    match carry_into(store, source, target, &worktrees, sessions) {
+        Ok(moved) => {
+            finish_join(store, &source.id, &source_repo, &worktrees);
+            end_move(store, &source.id);
+            Ok(moved)
+        }
+        Err(error) if worktrees.iter().all(CarriedWorktree::is_back) => {
+            end_move(store, &source.id);
+            Err(error)
+        }
+        // Still recorded, so the next start puts them back.
+        Err(error) => Err(crate::error::anyhow!(
+            "{error}. Some of the chats' files couldn't go back yet; the next start of OpenResearch puts them back."
+        )),
+    }
+}
+
+impl CarriedWorktree {
+    fn is_back(&self) -> bool {
+        !self.moved.exists()
+            && std::fs::read_to_string(self.worktree.join(".git"))
+                .ok()
+                .as_deref()
+                == Some(self.old_link.as_str())
+    }
+}
+
+/// Relinks each worktree into `target`'s repository, copies the artifacts and
+/// moves the chats, undoing every step if a later one fails.
+fn carry_into(
+    store: &Store,
+    source: &LocalProject,
+    target: &LocalProject,
+    worktrees: &[CarriedWorktree],
+    sessions: &[String],
+) -> Result<Moved> {
+    let target_repo = Path::new(&target.repo_path);
+    let (from, to) = (files::files_dir(source), files::files_dir(target));
+    let mut undos = Vec::new();
+    let mut created = Vec::new();
+    let mut renamed = Vec::new();
+    let carried = (|| -> Result<()> {
+        for carried in worktrees {
+            // Brings the chat's commits into the target, where its worktree is registered.
+            git::git(
+                Some(target_repo),
+                &[
+                    "fetch",
+                    "--quiet",
+                    "--no-tags",
+                    &carried.worktree.to_string_lossy(),
+                    "HEAD",
+                ],
+            )?;
+            if let Some(undo) = relink_worktree(&carried.worktree, &carried.moved, target_repo)? {
+                undos.push(undo);
+            }
+        }
+        copy_artifacts(&from, &to, Path::new(""), &mut created, &mut renamed).with_context(
+            || {
+                format!(
+                    "Could not copy the artifacts in {} to {}",
+                    from.display(),
+                    to.display()
+                )
+            },
+        )?;
+        store.move_chats_to_project(&target.id, sessions)
+    })();
+    if let Err(error) = carried {
+        for path in created.iter().rev() {
+            // A link to a folder is a directory to Windows.
+            let folder = path.symlink_metadata().is_ok_and(|meta| {
+                meta.is_dir() || (cfg!(windows) && meta.is_symlink() && path.is_dir())
+            });
+            let removed = if folder {
+                std::fs::remove_dir(path)
+            } else {
+                std::fs::remove_file(path)
+            };
+            if let Err(error) = removed {
+                eprintln!(
+                    "orx: could not remove {}, copied by a move that failed: {error}",
+                    path.display()
+                );
+            }
+        }
+        for undo in undos.into_iter().rev() {
+            undo();
+        }
+        if let Err(prune) = git::git(Some(target_repo), &["worktree", "prune"]) {
+            eprintln!(
+                "orx: left a stale worktree entry in {}: {prune}",
+                target.repo_path
+            );
+        }
+        return Err(crate::error::anyhow!(
+            "Could not move the chat into \"{}\": {error}",
+            target.name
+        ));
+    }
+    Ok(Moved {
+        project: target.clone(),
+        joined: true,
+        renamed,
+    })
+}
+
+/// What is left once the chats belong to the target: a scratch source nothing
+/// uses any more goes, and any other forgets their worktrees.
+fn finish_join(store: &Store, source_id: &str, source_repo: &Path, worktrees: &[CarriedWorktree]) {
+    let mut heads = Vec::new();
+    for carried in worktrees {
+        relocate_opencode_sessions(&carried.worktree, &carried.moved);
+        match git::git(Some(&carried.moved), &["rev-parse", "HEAD"]) {
+            Ok(head) => heads.push(head),
+            Err(error) => eprintln!(
+                "orx: could not read the commit at {}: {error}",
+                carried.moved.display()
+            ),
+        }
+    }
+    // Before the prune, so a worktree whose folder went missing still counts as work.
+    let dropped = store
+        .get_local_project(source_id)
+        .and_then(|source| match source {
+            Some(source) if source.is_scratch() && heads.len() == worktrees.len() => {
+                drop_unused_scratch(store, &source, &heads)
+            }
+            _ => Ok(()),
+        });
+    if let Err(error) = dropped {
+        eprintln!("orx: could not remove the emptied project {source_id}: {error}");
+    }
+    if source_repo.join(".git").exists() {
+        if let Err(error) = git::git(Some(source_repo), &["worktree", "prune"]) {
+            eprintln!(
+                "orx: left a stale worktree entry in {}: {error}",
+                source_repo.display()
+            );
+        }
+    }
+}
+
+/// Whether a scratch project holds work beyond its chats: experiments, runs, or
+/// commits that neither its baseline nor `heads` reach, such as a branch or stash.
+fn scratch_holds_work(store: &Store, scratch: &LocalProject, heads: &[String]) -> Result<bool> {
+    if !store.list_experiments_by_project(&scratch.id)?.is_empty()
+        || !store.list_runs_by_project(&scratch.id)?.is_empty()
+    {
+        return Ok(true);
+    }
+    let baseline = format!("refs/heads/{}", scratch.baseline_branch);
+    let mut unreached = vec!["rev-list", "--max-count=1", "--all", "--not", &baseline];
+    unreached.extend(heads.iter().map(String::as_str));
+    Ok(!git::git(Some(Path::new(&scratch.repo_path)), &unreached)?.is_empty())
+}
+
+/// Removes a scratch project, with its repository and artifacts, once no chat
+/// is left in it and it holds no work beyond `heads`, the commits its chats took along.
+fn drop_unused_scratch(store: &Store, scratch: &LocalProject, heads: &[String]) -> Result<()> {
+    if !store.list_chat_sessions_by_project(&scratch.id)?.is_empty()
+        || scratch_holds_work(store, scratch, heads)?
+    {
+        return Ok(());
+    }
+    let artifacts =
+        files::plan_project_artifact_cleanup(scratch, true, &store.list_local_projects()?)?;
+    store.delete_local_project_with(&scratch.id, None::<fn() -> Result<()>>)?;
+    // The project is gone now; what follows only frees space.
+    if let Err(error) = artifacts.apply() {
+        eprintln!(
+            "orx: removed project {} but not its artifacts: {error}",
+            scratch.id
+        );
+    }
+    for dir in [
+        PathBuf::from(&scratch.repo_path),
+        git::worktrees_root(&scratch.id),
+    ] {
+        if let Err(error) = std::fs::remove_dir_all(&dir) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("orx: could not remove {}: {error}", dir.display());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Copies the artifacts under `from`/`rel` into `to`. A file `to` already has
+/// is skipped, and one it holds with other contents is copied beside it under a
+/// free name, added to `renamed` as both paths relative to `to`. Every file and
+/// folder written goes into `created`, in order, so the copy can be undone.
+fn copy_artifacts(
+    from: &Path,
+    to: &Path,
+    rel: &Path,
+    created: &mut Vec<PathBuf>,
+    renamed: &mut Vec<(PathBuf, PathBuf)>,
+) -> Result<()> {
+    let entries = match std::fs::read_dir(from.join(rel)) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        entries => entries?,
+    };
+    for entry in entries {
+        let entry = entry?;
+        let rel = rel.join(entry.file_name());
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            copy_artifacts(from, to, &rel, created, renamed)?;
+            continue;
+        }
+        let source = from.join(&rel);
+        // Another move into the same project may take a name first; then look again.
+        let placed = loop {
+            let dest = match place_artifact(&source, &to.join(&rel))? {
+                Placed::Here => break None,
+                Placed::Already(path) => break Some(path),
+                Placed::At(path) => path,
+            };
+            let parent = dest.parent().unwrap_or(to);
+            let missing: Vec<PathBuf> = parent
+                .ancestors()
+                .take_while(|dir| !dir.exists())
+                .map(Path::to_path_buf)
+                .collect();
+            crate::paths::create_dir_all(parent)?;
+            created.extend(missing.into_iter().rev());
+            let copied = if kind.is_symlink() {
+                super::native_store::copy_symlink(&source, &dest)
+            } else {
+                copy_new(&source, &dest)
+            };
+            match copied {
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                copied => copied?,
+            }
+            created.push(dest.clone());
+            break Some(dest);
+        };
+        if let Some(path) = placed.filter(|path| *path != to.join(&rel)) {
+            renamed.push((rel, path.strip_prefix(to)?.to_path_buf()));
+        }
+    }
+    Ok(())
+}
+
+/// Copies a file to `dest`, failing rather than replacing one already there,
+/// and leaving no partial file behind.
+fn copy_new(source: &Path, dest: &Path) -> std::io::Result<()> {
+    let mut out = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(dest)?;
+    let written = std::fs::File::open(source)
+        .and_then(|mut input| std::io::copy(&mut input, &mut out))
+        .and_then(|_| out.set_permissions(std::fs::metadata(source)?.permissions()));
+    if written.is_err() {
+        let _ = std::fs::remove_file(dest);
+    }
+    written
+}
+
+/// Where an artifact goes in its new folder.
+enum Placed {
+    /// The folder already holds it at its own path.
+    Here,
+    /// An earlier attempt at the move already put it here, beside a different file of its name.
+    Already(PathBuf),
+    /// Free: its own path, or `name (n).ext` beside a different file of its name.
+    At(PathBuf),
+}
+
+/// Where `source` goes when its own path in the new folder is `dest`.
+fn place_artifact(source: &Path, dest: &Path) -> Result<Placed> {
+    if dest.symlink_metadata().is_err() {
+        return Ok(Placed::At(dest.to_path_buf()));
+    }
+    if same_artifact(source, dest)? {
+        return Ok(Placed::Here);
+    }
+    let stem = dest.file_stem().unwrap_or_default().to_string_lossy();
+    let extension = dest
+        .extension()
+        .map(|extension| format!(".{}", extension.to_string_lossy()))
+        .unwrap_or_default();
+    let mut n = 2;
+    loop {
+        let path = dest.with_file_name(format!("{stem} ({n}){extension}"));
+        if path.symlink_metadata().is_err() {
+            return Ok(Placed::At(path));
+        }
+        if same_artifact(source, &path)? {
+            return Ok(Placed::Already(path));
+        }
+        n += 1;
+    }
+}
+
+/// Whether two artifacts hold the same: the same link, or files of equal bytes.
+fn same_artifact(a: &Path, b: &Path) -> Result<bool> {
+    use std::io::Read;
+    let (meta_a, meta_b) = (a.symlink_metadata()?, b.symlink_metadata()?);
+    if meta_a.is_symlink() || meta_b.is_symlink() {
+        return Ok(meta_a.is_symlink()
+            && meta_b.is_symlink()
+            && std::fs::read_link(a)? == std::fs::read_link(b)?);
+    }
+    if !meta_b.is_file() || meta_a.len() != meta_b.len() {
+        return Ok(false);
+    }
+    let (mut file_a, mut file_b) = (std::fs::File::open(a)?, std::fs::File::open(b)?);
+    let (mut buf_a, mut buf_b) = (vec![0; 64 * 1024], vec![0; 64 * 1024]);
+    loop {
+        let read = file_a.read(&mut buf_a)?;
+        if read == 0 {
+            return Ok(true);
+        }
+        file_b.read_exact(&mut buf_b[..read])?;
+        if buf_a[..read] != buf_b[..read] {
+            return Ok(false);
+        }
+    }
+}
+
 /// Finishes or undoes each move a crash interrupted; run before any chat can
 /// start. A move whose files all reached the new folder is recorded there; any
 /// other goes back and its request waits to be carried out again.
@@ -777,35 +1224,36 @@ fn recover_move(store: &Store, project_id: &str, state: MoveInFlight) -> Result<
                 unmark(&target, project_id);
                 return Ok(());
             }
-            if moved.exists() {
-                if !worktree.exists() {
-                    std::fs::rename(&moved, &worktree)?;
-                } else if only_git_link(&moved)? {
-                    // The registration made before the chat's files moved into it.
-                    std::fs::remove_dir_all(&moved)?;
-                } else {
-                    return Err(crate::error::anyhow!(
-                        "the chat's files are in both {} and {}",
-                        worktree.display(),
-                        moved.display()
-                    ));
-                }
-            }
-            if let Some(link) = old_link {
-                let current = std::fs::read_to_string(worktree.join(".git")).ok();
-                if current.as_deref() != Some(link.as_str()) {
-                    std::fs::write(worktree.join(".git"), link)?;
-                }
-            }
-            if let Some(parent) = moved.parent() {
-                let _ = std::fs::remove_dir(parent);
-            }
+            put_worktree_back(&worktree, &moved, old_link.as_deref())?;
             let staged = staged_copy(&target, project_id);
             if staged.exists() {
                 std::fs::remove_dir_all(&staged)?;
             }
             if owned(&target, project_id) {
                 std::fs::remove_dir_all(&target)?;
+            }
+            (requester, request)
+        }
+        MoveInFlight::Join {
+            requester,
+            request,
+            target_project,
+            source_repo,
+            target_repo,
+            worktrees,
+        } => {
+            let joined = store
+                .get_chat_session(&requester)?
+                .is_some_and(|chat| chat.project_id == target_project);
+            if joined {
+                finish_join(store, project_id, &source_repo, &worktrees);
+                return Ok(());
+            }
+            for carried in worktrees.iter().rev() {
+                put_worktree_back(&carried.worktree, &carried.moved, Some(&carried.old_link))?;
+            }
+            if target_repo.join(".git").exists() {
+                git::git(Some(&target_repo), &["worktree", "prune"])?;
             }
             (requester, request)
         }
@@ -820,7 +1268,37 @@ fn recover_move(store: &Store, project_id: &str, state: MoveInFlight) -> Result<
         &request.path,
         request.proposal.as_deref(),
         request.scratch,
+        request.target.as_deref(),
     )?;
+    Ok(())
+}
+
+/// Puts a chat's worktree back at `worktree` from `moved`, wherever a move
+/// left it, linked to its first repository again when `old_link` is given.
+fn put_worktree_back(worktree: &Path, moved: &Path, old_link: Option<&str>) -> Result<()> {
+    if moved.exists() {
+        if !worktree.exists() {
+            std::fs::rename(moved, worktree)?;
+        } else if only_git_link(moved)? {
+            // The registration made before the chat's files moved into it.
+            std::fs::remove_dir_all(moved)?;
+        } else {
+            return Err(crate::error::anyhow!(
+                "the chat's files are in both {} and {}",
+                worktree.display(),
+                moved.display()
+            ));
+        }
+    }
+    if let Some(link) = old_link {
+        let current = std::fs::read_to_string(worktree.join(".git")).ok();
+        if current.as_deref() != Some(link) {
+            std::fs::write(worktree.join(".git"), link)?;
+        }
+    }
+    if let Some(parent) = moved.parent() {
+        let _ = std::fs::remove_dir(parent);
+    }
     Ok(())
 }
 
@@ -964,7 +1442,7 @@ pub(crate) fn ask(
     proposal: Option<&str>,
 ) -> ChatProjectMove {
     store
-        .set_chat_project_move(session, name, path, proposal, None)
+        .set_chat_project_move(session, name, path, proposal, None, None)
         .unwrap();
     store.chat_project_move(session).unwrap().unwrap()
 }
@@ -2571,6 +3049,495 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(git::worktrees_root(&created.id));
         let _ = std::fs::remove_dir_all(git::worktrees_root(&project.id));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    fn commit(path: &Path, message: &str) {
+        run_git(path, &["add", "-A"]);
+        run_git(
+            path,
+            &[
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@e",
+                "commit",
+                "-qm",
+                message,
+            ],
+        );
+    }
+
+    /// A chat in `project` with a worktree of its own off its baseline.
+    fn chat_with_worktree(store: &Store, project: &LocalProject) -> (String, PathBuf) {
+        let session = format!("chat_{}", uuid::Uuid::new_v4());
+        crate::local::chat::steering_tests::add_chat_session(store, &session);
+        store.conn_execute_for_tests(&format!(
+            "UPDATE chat_sessions SET project_id = '{}' WHERE id = '{session}'",
+            project.id
+        ));
+        let worktree = git::session_worktree_path(&project.id, &session);
+        std::fs::create_dir_all(worktree.parent().unwrap()).unwrap();
+        run_git(
+            Path::new(&project.repo_path),
+            &[
+                "worktree",
+                "add",
+                "--detach",
+                worktree.to_str().unwrap(),
+                &project.baseline_branch,
+            ],
+        );
+        (session, worktree)
+    }
+
+    fn ask_to_join(store: &Store, session: &str, target: &LocalProject) -> ChatProjectMove {
+        store
+            .set_chat_project_move(
+                session,
+                &target.name,
+                &target.repo_path,
+                Some("toolu_move"),
+                Some(true),
+                Some(&target.id),
+            )
+            .unwrap();
+        store.chat_project_move(session).unwrap().unwrap()
+    }
+
+    /// A scratch project whose chat `owner` delegated to `delegate`, each with
+    /// work of its own, and an existing project beside it.
+    struct JoinFixture {
+        root: PathBuf,
+        store: Store,
+        scratch: LocalProject,
+        target: LocalProject,
+        owner: String,
+        delegate: String,
+        worktrees: [PathBuf; 2],
+    }
+
+    fn join_fixture() -> JoinFixture {
+        let root = root();
+        let store = Store::open_at(root.join("data")).unwrap();
+        let scratch = scratch_project(&store).unwrap();
+        let (owner, owner_tree) = chat_with_worktree(&store, &scratch);
+        let (delegate, delegate_tree) = chat_with_worktree(&store, &scratch);
+        std::fs::write(owner_tree.join("probe.py"), "print(1)\n").unwrap();
+        commit(&owner_tree, "probe");
+        std::fs::write(owner_tree.join("draft.md"), "unsaved\n").unwrap();
+        std::fs::write(delegate_tree.join("sweep.py"), "print(2)\n").unwrap();
+        commit(&delegate_tree, "sweep");
+        let target_path = root.join("target");
+        initialized(&target_path);
+        // Artifacts live under the process's data folder, named by slug, so each test names its own.
+        let target = create_project(
+            &store,
+            &format!("Target {}", uuid::Uuid::new_v4()),
+            target_path.to_str().unwrap(),
+            Default::default(),
+        )
+        .unwrap();
+        let artifacts = files::files_dir(&scratch);
+        std::fs::create_dir_all(artifacts.join("figures")).unwrap();
+        std::fs::write(artifacts.join("figures").join("loss.svg"), "<svg/>").unwrap();
+        std::fs::write(artifacts.join("report.md"), "# chat's report\n").unwrap();
+        std::fs::write(artifacts.join("notes.md"), "same\n").unwrap();
+        let theirs = files::files_dir(&target);
+        std::fs::create_dir_all(&theirs).unwrap();
+        std::fs::write(theirs.join("report.md"), "# project's report\n").unwrap();
+        std::fs::write(theirs.join("notes.md"), "same\n").unwrap();
+        JoinFixture {
+            root,
+            store,
+            scratch,
+            target,
+            owner,
+            delegate,
+            worktrees: [owner_tree, delegate_tree],
+        }
+    }
+
+    impl JoinFixture {
+        fn chats(&self) -> Vec<String> {
+            vec![self.owner.clone(), self.delegate.clone()]
+        }
+
+        fn join(&self) -> Result<Moved> {
+            join_project(
+                &self.store,
+                &self.scratch,
+                &self.target,
+                &self.owner,
+                &self.chats(),
+                &self.chats(),
+                &ask_to_join(&self.store, &self.owner, &self.target),
+            )
+        }
+
+        fn moved(&self, session: &str) -> PathBuf {
+            git::session_worktree_path(&self.target.id, session)
+        }
+
+        fn project_of(&self, session: &str) -> String {
+            self.store
+                .get_chat_session(session)
+                .unwrap()
+                .unwrap()
+                .project_id
+        }
+
+        fn cleanup(self) {
+            let _ = std::fs::remove_dir_all(git::worktrees_root(&self.target.id));
+            let _ = std::fs::remove_dir_all(git::worktrees_root(&self.scratch.id));
+            let _ = std::fs::remove_dir_all(&self.scratch.repo_path);
+            let _ = std::fs::remove_dir_all(files::files_dir(&self.scratch));
+            let _ = std::fs::remove_dir_all(files::files_dir(&self.target));
+            let _ = std::fs::remove_dir_all(self.root);
+        }
+    }
+
+    #[test]
+    fn joining_a_project_carries_each_worktree_and_the_artifacts() {
+        let fixture = join_fixture();
+        let heads = fixture
+            .worktrees
+            .clone()
+            .map(|tree| git_output(&tree, &["rev-parse", "HEAD"]));
+
+        let joined = fixture.join().unwrap();
+
+        assert_eq!(joined.project.id, fixture.target.id);
+        for (session, head) in [&fixture.owner, &fixture.delegate].into_iter().zip(&heads) {
+            let moved = fixture.moved(session);
+            assert_eq!(fixture.project_of(session), fixture.target.id);
+            assert_eq!(&git_output(&moved, &["rev-parse", "HEAD"]), head);
+            assert_eq!(
+                git_output(&moved, &["rev-parse", "--git-common-dir"]),
+                git_output(
+                    Path::new(&fixture.target.repo_path),
+                    &["rev-parse", "--path-format=absolute", "--git-common-dir"]
+                )
+            );
+        }
+        let owner = fixture.moved(&fixture.owner);
+        assert_eq!(
+            std::fs::read_to_string(owner.join("probe.py")).unwrap(),
+            "print(1)\n"
+        );
+        assert_eq!(
+            git_output(&owner, &["status", "--porcelain"]),
+            "?? draft.md"
+        );
+        assert!(fixture.moved(&fixture.delegate).join("sweep.py").is_file());
+        assert!(fixture.worktrees.iter().all(|tree| !tree.exists()));
+
+        let artifacts = files::files_dir(&fixture.target);
+        assert_eq!(
+            std::fs::read_to_string(artifacts.join("report.md")).unwrap(),
+            "# project's report\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(artifacts.join("report (2).md")).unwrap(),
+            "# chat's report\n"
+        );
+        assert!(artifacts.join("figures").join("loss.svg").is_file());
+        assert!(!artifacts.join("notes (2).md").exists());
+        assert_eq!(
+            joined.renamed,
+            vec![(PathBuf::from("report.md"), PathBuf::from("report (2).md"))]
+        );
+
+        // Nothing is left in the chats' old place, so it goes.
+        assert!(fixture
+            .store
+            .get_local_project(&fixture.scratch.id)
+            .unwrap()
+            .is_none());
+        assert!(!Path::new(&fixture.scratch.repo_path).exists());
+        assert!(!files::files_dir(&fixture.scratch).exists());
+        assert!(fixture.store.project_moves_in_flight().unwrap().is_empty());
+        assert!(fixture
+            .store
+            .chat_project_move(&fixture.owner)
+            .unwrap()
+            .is_none());
+        fixture.cleanup();
+    }
+
+    #[test]
+    fn a_join_that_cannot_finish_leaves_every_chat_where_it_was() {
+        let fixture = join_fixture();
+        let owner = &fixture.worktrees[0];
+
+        // The target can't hold staged changes nobody committed, so they block the move.
+        run_git(owner, &["add", "draft.md"]);
+        let staged = fixture.join().err().unwrap().to_string();
+        assert!(staged.contains("staged changes"), "{staged}");
+        assert!(staged.contains(&owner.display().to_string()), "{staged}");
+        run_git(owner, &["reset", "--quiet"]);
+
+        fixture.store.conn_execute_for_tests(
+            "CREATE TRIGGER fail_join BEFORE UPDATE ON chat_sessions
+             BEGIN SELECT RAISE(FAIL, 'disk I/O error'); END",
+        );
+        let failed = fixture.join().err().unwrap().to_string();
+        assert!(failed.contains("disk I/O error"), "{failed}");
+
+        for (session, tree) in [&fixture.owner, &fixture.delegate]
+            .into_iter()
+            .zip(&fixture.worktrees)
+        {
+            assert_eq!(fixture.project_of(session), fixture.scratch.id);
+            assert!(!fixture.moved(session).exists());
+            assert_eq!(
+                git_output(
+                    tree,
+                    &["rev-parse", "--path-format=absolute", "--git-common-dir"]
+                ),
+                git_output(
+                    Path::new(&fixture.scratch.repo_path),
+                    &["rev-parse", "--path-format=absolute", "--git-common-dir"]
+                )
+            );
+        }
+        assert_eq!(
+            std::fs::read_to_string(owner.join("draft.md")).unwrap(),
+            "unsaved\n"
+        );
+        assert_eq!(
+            git_output(
+                Path::new(&fixture.target.repo_path),
+                &["worktree", "list", "--porcelain"]
+            )
+            .matches("worktree ")
+            .count(),
+            1
+        );
+        let artifacts = files::files_dir(&fixture.target);
+        assert!(!artifacts.join("report (2).md").exists());
+        assert!(!artifacts.join("figures").exists());
+        assert!(fixture
+            .store
+            .get_local_project(&fixture.scratch.id)
+            .unwrap()
+            .is_some());
+        assert!(fixture.store.project_moves_in_flight().unwrap().is_empty());
+        fixture.cleanup();
+    }
+
+    #[test]
+    fn a_start_after_a_crash_puts_back_a_join_the_store_never_recorded() {
+        let fixture = join_fixture();
+        let worktrees = fixture
+            .chats()
+            .iter()
+            .zip(&fixture.worktrees)
+            .map(|(session, tree)| CarriedWorktree {
+                worktree: tree.clone(),
+                moved: fixture.moved(session),
+                old_link: std::fs::read_to_string(tree.join(".git")).unwrap(),
+            })
+            .collect::<Vec<_>>();
+        begin_move(
+            &fixture.store,
+            &fixture.scratch.id,
+            &MoveInFlight::Join {
+                requester: fixture.owner.clone(),
+                request: ask_to_join(&fixture.store, &fixture.owner, &fixture.target),
+                target_project: fixture.target.id.clone(),
+                source_repo: PathBuf::from(&fixture.scratch.repo_path),
+                target_repo: PathBuf::from(&fixture.target.repo_path),
+                worktrees: worktrees.clone(),
+            },
+        )
+        .unwrap();
+        // The first worktree relinked, cut short before the second.
+        let carried = &worktrees[0];
+        run_git(
+            Path::new(&fixture.target.repo_path),
+            &[
+                "fetch",
+                "--quiet",
+                carried.worktree.to_str().unwrap(),
+                "HEAD",
+            ],
+        );
+        std::mem::forget(
+            relink_worktree(
+                &carried.worktree,
+                &carried.moved,
+                Path::new(&fixture.target.repo_path),
+            )
+            .unwrap(),
+        );
+
+        recover_project_moves(&fixture.store);
+
+        assert!(fixture.worktrees[0].join("probe.py").is_file());
+        assert!(fixture.worktrees[1].join("sweep.py").is_file());
+        assert!(!carried.moved.exists());
+        assert_eq!(
+            std::fs::read_to_string(fixture.worktrees[0].join("draft.md")).unwrap(),
+            "unsaved\n"
+        );
+        assert_eq!(
+            git_output(&fixture.worktrees[0], &["status", "--porcelain"]),
+            "?? draft.md"
+        );
+        assert_eq!(fixture.project_of(&fixture.owner), fixture.scratch.id);
+        assert!(fixture.store.project_moves_in_flight().unwrap().is_empty());
+        let waiting = fixture
+            .store
+            .chat_project_move(&fixture.owner)
+            .unwrap()
+            .unwrap();
+        assert_eq!(waiting.target.as_deref(), Some(fixture.target.id.as_str()));
+        assert_eq!(waiting.proposal.as_deref(), Some("toolu_move"));
+        fixture.cleanup();
+    }
+
+    #[test]
+    fn a_start_after_a_crash_finishes_a_join_the_store_recorded() {
+        let fixture = join_fixture();
+        let worktrees = fixture
+            .chats()
+            .iter()
+            .zip(&fixture.worktrees)
+            .map(|(session, tree)| CarriedWorktree {
+                worktree: tree.clone(),
+                moved: fixture.moved(session),
+                old_link: std::fs::read_to_string(tree.join(".git")).unwrap(),
+            })
+            .collect::<Vec<_>>();
+        begin_move(
+            &fixture.store,
+            &fixture.scratch.id,
+            &MoveInFlight::Join {
+                requester: fixture.owner.clone(),
+                request: ask_to_join(&fixture.store, &fixture.owner, &fixture.target),
+                target_project: fixture.target.id.clone(),
+                source_repo: PathBuf::from(&fixture.scratch.repo_path),
+                target_repo: PathBuf::from(&fixture.target.repo_path),
+                worktrees: worktrees.clone(),
+            },
+        )
+        .unwrap();
+        // Everything carried and recorded, cut short before the old project was cleared.
+        carry_into(
+            &fixture.store,
+            &fixture.scratch,
+            &fixture.target,
+            &worktrees,
+            &fixture.chats(),
+        )
+        .unwrap();
+
+        recover_project_moves(&fixture.store);
+
+        assert_eq!(fixture.project_of(&fixture.owner), fixture.target.id);
+        assert!(fixture.moved(&fixture.owner).join("draft.md").is_file());
+        assert!(fixture
+            .store
+            .get_local_project(&fixture.scratch.id)
+            .unwrap()
+            .is_none());
+        assert!(fixture.store.project_moves_in_flight().unwrap().is_empty());
+        assert!(fixture
+            .store
+            .chat_project_move(&fixture.owner)
+            .unwrap()
+            .is_none());
+        fixture.cleanup();
+    }
+
+    #[test]
+    fn a_scratch_project_keeps_its_experiments_after_its_chats_join_another() {
+        let fixture = join_fixture();
+        fixture.store.conn_execute_for_tests(&format!(
+            "INSERT INTO local_experiments (id, project_id, slug, branch_name, run_command, created_at, updated_at)
+             VALUES ('exp', '{}', 'exp', 'exp', 'python train.py', 1, 1)",
+            fixture.scratch.id
+        ));
+
+        fixture.join().unwrap();
+
+        assert!(fixture
+            .store
+            .get_local_project(&fixture.scratch.id)
+            .unwrap()
+            .is_some());
+        assert!(Path::new(&fixture.scratch.repo_path).join(".git").exists());
+        // Its experiments are no fresh start for the next chat without a project.
+        let next = scratch_project(&fixture.store).unwrap();
+        assert_ne!(next.id, fixture.scratch.id);
+        let _ = std::fs::remove_dir_all(&next.repo_path);
+        fixture.cleanup();
+    }
+
+    #[test]
+    fn a_scratch_project_keeps_a_branch_no_moved_chat_took_along() {
+        let fixture = join_fixture();
+        // An agent branched off and moved on; the branch's commit is on no carried worktree.
+        let owner = &fixture.worktrees[0];
+        run_git(owner, &["checkout", "--quiet", "-b", "idea"]);
+        std::fs::write(owner.join("idea.py"), "print(3)\n").unwrap();
+        commit(owner, "idea");
+        run_git(owner, &["checkout", "--quiet", "--detach", "HEAD~1"]);
+
+        fixture.join().unwrap();
+
+        assert_eq!(fixture.project_of(&fixture.owner), fixture.target.id);
+        assert!(fixture
+            .store
+            .get_local_project(&fixture.scratch.id)
+            .unwrap()
+            .is_some());
+        assert_eq!(
+            git_output(
+                Path::new(&fixture.scratch.repo_path),
+                &["log", "-1", "--format=%s", "idea"]
+            ),
+            "idea"
+        );
+        // What it kept is no fresh start for the next chat without a project.
+        let next = scratch_project(&fixture.store).unwrap();
+        assert_ne!(next.id, fixture.scratch.id);
+        let _ = std::fs::remove_dir_all(&next.repo_path);
+        fixture.cleanup();
+    }
+
+    #[test]
+    fn copying_artifacts_again_adds_nothing_a_first_attempt_left() {
+        let root = root();
+        let (from, to) = (root.join("from"), root.join("to"));
+        std::fs::create_dir_all(from.join("figures")).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::write(from.join("report.md"), "ours\n").unwrap();
+        std::fs::write(from.join("figures").join("loss.svg"), "<svg/>").unwrap();
+        std::fs::write(to.join("report.md"), "theirs\n").unwrap();
+        let copy = || {
+            let (mut created, mut renamed) = (Vec::new(), Vec::new());
+            copy_artifacts(&from, &to, Path::new(""), &mut created, &mut renamed).unwrap();
+            (created.len(), renamed)
+        };
+
+        let (created, renamed) = copy();
+        let (again, renamed_again) = copy();
+
+        assert!(created > 0);
+        assert!(to.join("figures").join("loss.svg").is_file());
+        assert_eq!(
+            std::fs::read_to_string(to.join("report (2).md")).unwrap(),
+            "ours\n"
+        );
+        assert_eq!(again, 0);
+        assert_eq!(renamed, renamed_again);
+        assert_eq!(
+            renamed,
+            vec![(PathBuf::from("report.md"), PathBuf::from("report (2).md"))]
+        );
+        assert!(!to.join("report (3).md").exists());
         let _ = std::fs::remove_dir_all(root);
     }
 }

@@ -32,7 +32,7 @@ import { chatSearchRanges } from "../chatSearch";
 import { ComposerProjectPicker } from "./ComposerProjectPicker";
 import { LibraryPicker } from "./LibraryPicker";
 import { ProjectInfoCard } from "./ProjectInfoCard";
-import { PendingProjectMove, ProjectProposalCard, projectLabel, useCreateProject } from "./NoProject";
+import { PendingProjectMove, ProjectMoveCard, ProjectProposalCard, joinTargets, projectLabel, useCreateProject, useJoinProject, type ProjectMoveProposal, type ProjectProposal } from "./NoProject";
 import { mutCreateScratchProject } from "../queries/projects";
 import { mutSetChatLitSources } from "../queries/settings";
 import { ProjectIconTile } from "./ProjectIcon";
@@ -3284,9 +3284,10 @@ const Transcript = memo(function Transcript({
     return rows;
   }, [visibleMessages, delegates]);
   const proposalsByRow = useMemo(() => new Map(visibleMessages.flatMap((group, row) => {
-    const proposals = group.flatMap((message) => message.parts.flatMap((part) => {
-      const proposal = part.type === "tool" ? toolActivity(part).projectProposal : undefined;
-      return proposal ? [{ id: part.id, proposal }] : [];
+    const proposals = group.flatMap((message) => message.parts.flatMap((part): Array<{ id: string; proposal: ProjectProposal } | { id: string; move: ProjectMoveProposal }> => {
+      if (part.type !== "tool") return [];
+      const { projectProposal: proposal, projectMoveProposal: move } = toolActivity(part);
+      return proposal ? [{ id: part.id, proposal }] : move ? [{ id: part.id, move }] : [];
     }));
     return proposals.length ? [[row, proposals] as const] : [];
   })), [visibleMessages]);
@@ -3628,9 +3629,9 @@ const Transcript = memo(function Transcript({
           )}
           {proposalsByRow.has(item.index) && (
             <div className="mt-3 flex flex-col gap-2">
-              {proposalsByRow.get(item.index)?.map(({ id, proposal }) => (
-                <ProjectProposalCard key={id} id={id} proposal={proposal} proposedAt={visibleMessages[item.index][0].createdAt} project={project} session={session} />
-              ))}
+              {proposalsByRow.get(item.index)?.map((row) => "move" in row
+                ? <ProjectMoveCard key={row.id} id={row.id} proposal={row.move} session={session} />
+                : <ProjectProposalCard key={row.id} id={row.id} proposal={row.proposal} proposedAt={visibleMessages[item.index][0].createdAt} project={project} session={session} />)}
             </div>
           )}
           </div>
@@ -3836,6 +3837,7 @@ function SessionRow({
   onSetArchived,
   onMarkBelowDone,
   onMoveToProject,
+  onJoinProject,
   onDelete,
   onProjectSettings,
   onOpenExperiment,
@@ -3869,6 +3871,8 @@ function SessionRow({
   onMarkBelowDone?: () => void;
   /** Makes the chat a project of its own; labelled for a chat without one. */
   onMoveToProject?: { label: string; run: () => void };
+  /** Moves the chat into a project that already exists. */
+  onJoinProject?: () => void;
   onDelete: () => void;
   onProjectSettings: () => void;
   onOpenExperiment: (projectId: string, experimentId: string) => void;
@@ -4289,6 +4293,7 @@ function SessionRow({
           onSetArchived={() => onSetArchived(!session.archived)}
           onMarkBelowDone={onMarkBelowDone}
           onMoveToProject={onMoveToProject}
+          onJoinProject={onJoinProject && { from: project.id, run: onJoinProject }}
           onProjectSettings={project.unnamed ? undefined : onProjectSettings}
           onTurnOnStatus={statusOff ? () => mutSetChatReportEnabled.run(workspace, session.id, true) : undefined}
           onDelete={onDelete}
@@ -4299,8 +4304,15 @@ function SessionRow({
   );
 }
 
+function JoinProjectItem({ item, from, run }: { item: React.ReactElement; from: string; run: () => void }) {
+  const { listProjectsQuery } = useWorkspace().queries;
+  const { data: projects = [] } = useQuery(listProjectsQuery());
+  if (!joinTargets(projects, from).length) return null;
+  return <Menu.Item nativeButton render={item} onClick={run}>{m.move_project_menu()}</Menu.Item>;
+}
+
 /** A chat's actions, opened at a point: the cursor, or below the row's kebab. */
-function SessionMenu({ at, label, archiveLabel, onClose, onRename, onSetArchived, onMarkBelowDone, onMoveToProject, onProjectSettings, onTurnOnStatus, onDelete }: {
+function SessionMenu({ at, label, archiveLabel, onClose, onRename, onSetArchived, onMarkBelowDone, onMoveToProject, onJoinProject, onProjectSettings, onTurnOnStatus, onDelete }: {
   at: { x: number; y: number };
   label: string;
   archiveLabel: string;
@@ -4309,6 +4321,8 @@ function SessionMenu({ at, label, archiveLabel, onClose, onRename, onSetArchived
   onSetArchived: () => void;
   onMarkBelowDone?: () => void;
   onMoveToProject?: { label: string; run: () => void };
+  /** Offered while a project other than the chat's, `from`, exists to move it into. */
+  onJoinProject?: { from: string; run: () => void };
   /** Absent for a chat without a project, which has no settings of its own. */
   onProjectSettings?: () => void;
   /** Present while the chat's status is off, or not yet started, and the chat could keep one. */
@@ -4339,6 +4353,7 @@ function SessionMenu({ at, label, archiveLabel, onClose, onRename, onSetArchived
               <Menu.Item nativeButton render={item} onClick={onSetArchived}>{archiveLabel}</Menu.Item>
               {onMarkBelowDone && <Menu.Item nativeButton render={item} onClick={onMarkBelowDone}>{m.chat_inbox_mark_below_done()}</Menu.Item>}
               {onMoveToProject && <Menu.Item nativeButton render={item} onClick={onMoveToProject.run}>{onMoveToProject.label}</Menu.Item>}
+              {onJoinProject && <JoinProjectItem item={item} {...onJoinProject} />}
               {onProjectSettings && <Menu.Item nativeButton render={item} onClick={onProjectSettings}>{m.sidebar_project_settings()}</Menu.Item>}
               {onTurnOnStatus && <Menu.Item nativeButton render={item} onClick={onTurnOnStatus}>{m.status_report_turn_on()}</Menu.Item>}
               <Menu.Separator className="my-1 border-t border-border" />
@@ -4364,6 +4379,8 @@ interface SidebarActions {
   markBelowDone: (session: ChatSession) => void;
   markIdleDone: () => Promise<void>;
   moveToProject: (session: ChatSession, project: Project) => void;
+  /** Absent on a remote whose server predates moving a chat into an existing project. */
+  joinProject?: (session: ChatSession, project: Project) => void;
   remove: (session: ChatSession) => void;
 }
 
@@ -4417,7 +4434,7 @@ const SidebarSessionRow = memo(function SidebarSessionRow({
   project,
   markBelowDone,
   ...row
-}: Omit<React.ComponentProps<typeof SessionRow>, "onOpen" | "onOpenExperiment" | "onRename" | "onSetArchived" | "onMarkBelowDone" | "onMoveToProject" | "onDelete" | "onProjectSettings"> & {
+}: Omit<React.ComponentProps<typeof SessionRow>, "onOpen" | "onOpenExperiment" | "onRename" | "onSetArchived" | "onMarkBelowDone" | "onMoveToProject" | "onJoinProject" | "onDelete" | "onProjectSettings"> & {
   actions: React.RefObject<SidebarActions>;
   project: Project;
   /** Whether the row sits in the inbox section, whose menu can mark the chats below it done. */
@@ -4439,6 +4456,7 @@ const SidebarSessionRow = memo(function SidebarSessionRow({
         label: project.scratch ? m.create_project_menu() : m.create_project_move_menu(),
         run: () => actions.current.moveToProject(session, project),
       }}
+      onJoinProject={session.pendingProject || !actions.current.joinProject ? undefined : () => actions.current.joinProject?.(session, project)}
       onDelete={() => actions.current.remove(session)}
       onProjectSettings={() => actions.current.openProjectSettings(project)}
     />
@@ -4661,6 +4679,7 @@ export function ChatPanel({
 
   const navigate = useNavigate();
   const createProject = useCreateProject();
+  const joinProject = useJoinProject();
   const { data: sidebarProjects = [], isSuccess: projectsLoaded } = useQuery({ ...listProjectsQuery(), enabled: !embedded });
   const { data: projectActivity = [] } = useQuery({ ...listProjectActivityQuery(), enabled: !embedded });
   // Null until chosen: the inbox for someone new, the project list they knew for someone who used orx before it.
@@ -7502,6 +7521,7 @@ export function ChatPanel({
     markBelowDone: (session) => void markBelowDone(session),
     markIdleDone: async () => (await idleChats()).forEach((chat) => setArchived(chat, true, false)),
     moveToProject: (s, project) => createProject(project, s),
+    joinProject: runtime.kind === "ssh" && (runtime.session.dashboardProtocol ?? 0) < 10 ? undefined : (s, project) => joinProject(project, s),
     remove: (s) => void removeSession(s),
   };
   const openRuntimeDetails = useCallback(() => onSelectMainView("openresearch"), [onSelectMainView]);

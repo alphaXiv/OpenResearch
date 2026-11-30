@@ -1,8 +1,10 @@
-//! Making a chat a project of its own: a chat without a project becomes one, and
-//! a chat in a project moves into a new one. Both change where the chat's files
-//! live, so they wait until the chats involved are idle; a request made while one
-//! runs is kept in the store and carried out when its turn ends.
+//! Moving a chat between projects: a chat without a project becomes one, a chat
+//! in a project moves into a new one, and either joins a project that exists.
+//! Each changes where the chat's files live, so it waits until the chats
+//! involved are idle; a request made while one runs is kept in the store and
+//! carried out when its turn ends.
 
+use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -14,36 +16,125 @@ use super::{
 };
 use crate::error::{anyhow, Result};
 use crate::local::model::LocalProject;
-use crate::local::projects;
+use crate::local::projects::{self, Moved};
 use crate::store::Store;
 
 /// Takes a project for one change, or refuses while another change to it or a
 /// data-directory move is under way; the change lasts until the box drops.
-pub type ProjectChangeGuard = Box<dyn Fn(&str) -> Option<Box<dyn Send>> + Send + Sync>;
+pub type ProjectChangeGuard = Box<dyn Fn(&str, ProjectHold) -> Option<Box<dyn Send>> + Send + Sync>;
+
+/// How a move holds a project.
+pub enum ProjectHold {
+    /// Its files change: no other change or deletion meanwhile.
+    Change,
+    /// Chats arrive in it: only its deletion waits.
+    Receive,
+}
 
 use projects::MOVE_CANCELLED as CANCELLED;
 const CHANGED: &str =
     "This chat's project changed in another window; open the chat again to try again.";
 /// A chat started a turn, or the project another change, before the move could begin.
 const BUSY: &str = "A chat is busy.";
+const NO_TARGET: &str = "That project no longer exists; choose another.";
+
+/// The chats that move with one, and the worktrees they work in.
+struct Scope {
+    project: LocalProject,
+    /// Every worktree that moves, by the chat that owns it, the moving chat's first.
+    owners: Vec<String>,
+    sessions: Vec<String>,
+}
 
 /// The chats whose files move with `session_id`: every chat of a scratch
-/// project, else the chat and the side chats in its worktree.
-fn scope(store: &Store, session_id: &str) -> Result<(LocalProject, String, Vec<String>)> {
+/// project, else the chat and the side chats in its worktree. A chat `joining`
+/// an existing project also takes the delegates below it that work in
+/// worktrees of their own, with their side chats.
+fn scope(store: &Store, session_id: &str, joining: bool) -> Result<Scope> {
     let session = store
         .get_chat_session(session_id)?
         .ok_or_else(|| anyhow!("Chat {session_id} was not found."))?;
     let project = store
         .get_local_project(&session.project_id)?
         .ok_or_else(|| anyhow!("Project {} was not found.", session.project_id))?;
-    let owner = store.chat_worktree_owner(session_id)?;
-    let mut sessions = Vec::new();
+    let mut chats = Vec::new();
     for chat in store.list_chat_sessions_by_project(&project.id)? {
-        if project.is_scratch() || store.chat_worktree_owner(&chat.id)? == owner {
-            sessions.push(chat.id);
+        let chat_owner = store.chat_worktree_owner(&chat.id)?;
+        chats.push((chat.id, chat_owner));
+    }
+    let mut owners = vec![store.chat_worktree_owner(session_id)?];
+    if joining && project.is_scratch() {
+        for (_, chat_owner) in &chats {
+            if !owners.contains(chat_owner) {
+                owners.push(chat_owner.clone());
+            }
+        }
+    } else if joining {
+        let mut next = 0;
+        while let Some(delegator) = owners.get(next).cloned() {
+            for (chat, _) in chats.iter().filter(|(_, owner)| *owner == delegator) {
+                for delegate in store.chat_delegates_of(chat)? {
+                    let delegate_owner = chats
+                        .iter()
+                        .find(|(id, _)| *id == delegate)
+                        .map(|(_, owner)| owner);
+                    if let Some(owner) = delegate_owner.filter(|owner| !owners.contains(owner)) {
+                        owners.push(owner.clone());
+                    }
+                }
+            }
+            next += 1;
         }
     }
-    Ok((project, owner, sessions))
+    let sessions = chats
+        .into_iter()
+        .filter(|(_, chat_owner)| project.is_scratch() || owners.contains(chat_owner))
+        .map(|(id, _)| id)
+        .collect();
+    Ok(Scope {
+        project,
+        owners,
+        sessions,
+    })
+}
+
+/// Whether the chat's waiting move, if any, joins an existing project.
+fn joining(store: &Store, session_id: &str) -> Result<bool> {
+    Ok(store
+        .chat_project_move(session_id)?
+        .is_some_and(|request| request.target.is_some()))
+}
+
+/// What a chat that joined `project` from `source` is told when its turn ends.
+fn joined_note(
+    source: &LocalProject,
+    project: &LocalProject,
+    renamed: &[(PathBuf, PathBuf)],
+) -> String {
+    let from = if source.is_scratch() {
+        String::new()
+    } else {
+        format!(" from \"{}\"", source.name)
+    };
+    let mut note = format!(
+        "The user moved this chat{from} into the project \"{}\", at {}, and this chat now belongs to it. \
+         Your worktree keeps every file and commit, uncommitted ones included, on a history of its own beside the project's {} branch; \
+         merge that branch in when you need the project's code. Experiments run before the move stay where they were, so new ones here can't build on them as parents. \
+         The artifacts came along.",
+        project.name, project.repo_path, project.baseline_branch
+    );
+    if !renamed.is_empty() {
+        let list = renamed
+            .iter()
+            .map(|(from, to)| format!("{} is now {}", from.display(), to.display()))
+            .collect::<Vec<_>>()
+            .join("; ");
+        note.push_str(&format!(
+            " The project already had other files at some of their paths, so these arrived under new names: {list}."
+        ));
+    }
+    note.push_str(" Continue from where you left off.");
+    note
 }
 
 impl ChatHost {
@@ -60,18 +151,84 @@ impl ChatHost {
         path: &str,
         seen: Option<(&str, bool)>,
         proposal: Option<&str>,
-    ) -> Result<Option<LocalProject>> {
+    ) -> Result<Option<Moved>> {
         let (name, _) = projects::new_project_place(name, path)?;
+        self.request_move(session_id, &name, path, None, seen, proposal)
+            .await
+    }
+
+    /// Moves `session_id`'s chat, with the chats that move with it, into the
+    /// existing project `target` now if they are idle, else once its turn ends,
+    /// returning `None` meanwhile. `seen` and `proposal` are as for
+    /// [`Self::move_to_new_project`].
+    pub async fn move_to_existing_project(
+        self: &Arc<Self>,
+        session_id: &str,
+        target: &str,
+        seen: Option<(&str, bool)>,
+        proposal: Option<&str>,
+    ) -> Result<Option<Moved>> {
         let store = Store::open()?;
-        let (project, _, sessions) = scope(&store, session_id)?;
+        let project = store
+            .get_local_project(target)?
+            .ok_or_else(|| anyhow!(NO_TARGET))?;
+        if project.is_scratch() {
+            return Err(anyhow!(
+                "Chats move only into a project with a name; choose another."
+            ));
+        }
+        let current = store
+            .get_chat_session(session_id)?
+            .ok_or_else(|| anyhow!("Chat {session_id} was not found."))?
+            .project_id;
+        if current == project.id {
+            return Err(anyhow!("This chat is already in \"{}\".", project.name));
+        }
+        drop(store);
+        self.request_move(
+            session_id,
+            &project.name,
+            &project.repo_path,
+            Some(&project.id),
+            seen,
+            proposal,
+        )
+        .await
+    }
+
+    async fn request_move(
+        self: &Arc<Self>,
+        session_id: &str,
+        name: &str,
+        path: &str,
+        target: Option<&str>,
+        seen: Option<(&str, bool)>,
+        proposal: Option<&str>,
+    ) -> Result<Option<Moved>> {
+        let store = Store::open()?;
+        let Scope {
+            project, sessions, ..
+        } = scope(&store, session_id, target.is_some())?;
         if seen.is_some_and(|seen| seen != (project.id.as_str(), project.is_scratch())) {
             return Err(anyhow!(CHANGED));
         }
-        // A second move of the same files would act on whatever the first left.
-        for other in sessions.iter().filter(|id| *id != session_id) {
-            if let Some(waiting) = store.chat_project_move(other)? {
+        // A second move of the same files would act on whatever the first left,
+        // as would a move of a chat that another chat's waiting join takes along.
+        for other in store.chat_project_move_sessions()? {
+            let Some(waiting) = store
+                .chat_project_move(&other)?
+                .filter(|_| other != session_id)
+            else {
+                continue;
+            };
+            let takes_this = waiting.target.is_some()
+                && scope(&store, &other, true)?
+                    .sessions
+                    .iter()
+                    .any(|id| id == session_id);
+            if sessions.contains(&other) || takes_this {
                 return Err(anyhow!(
-                    "A chat sharing these files is already waiting to become \"{}\"; cancel that first.",
+                    "A chat moving with this one is already waiting to move to \"{}\"; cancel that first.",
                     waiting.name
                 ));
             }
@@ -80,10 +237,11 @@ impl ChatHost {
         // itself, so a crash at any point leaves the request or the move.
         let requested_at = store.set_chat_project_move(
             session_id,
-            &name,
+            name,
             path,
             proposal,
             Some(project.is_scratch()),
+            target,
         )?;
         drop(store);
         // Set before anything can stop this request, so a later pass finds the move.
@@ -142,8 +300,15 @@ impl ChatHost {
                 self.project_moves_waiting.store(true, Ordering::SeqCst);
                 return;
             };
-            let (source, sessions) = match scope(&store, &session_id) {
-                Ok((source, _, sessions)) => (source, sessions),
+            let scoped = joining(&store, &session_id)
+                .and_then(|joins| scope(&store, &session_id, joins).map(|scope| (joins, scope)));
+            let (joins, source, sessions) = match scoped {
+                Ok((
+                    joins,
+                    Scope {
+                        project, sessions, ..
+                    },
+                )) => (joins, project, sessions),
                 Err(_) if matches!(store.get_chat_session(&session_id), Ok(None)) => {
                     let _ = store.take_chat_project_move(&session_id, None);
                     continue;
@@ -160,7 +325,12 @@ impl ChatHost {
                 continue;
             }
             let note = match self.make_project(&session_id, None).await {
-                Ok(project) => {
+                Ok(Moved {
+                    project,
+                    joined: true,
+                    renamed,
+                }) => joined_note(&source, &project, &renamed),
+                Ok(Moved { project, .. }) => {
                     // A chat split from a project leaves its experiments there.
                     let experiments = if project.id == source.id {
                         String::new()
@@ -181,6 +351,10 @@ impl ChatHost {
                     self.project_moves_waiting.store(true, Ordering::SeqCst);
                     continue;
                 }
+                Err(error) if joins => format!(
+                    "Moving this chat into another project failed: {}. The chat stays where it was; tell the user.",
+                    error.to_string().trim_end_matches('.')
+                ),
                 Err(error) => format!(
                     "Making this chat a project of its own failed: {error}. The chat stays where it was; tell the user."
                 ),
@@ -227,13 +401,23 @@ impl ChatHost {
         self: &Arc<Self>,
         session_id: &str,
         requested_at: Option<i64>,
-    ) -> Result<LocalProject> {
-        let (guarded, _, checked) = scope(&Store::open()?, session_id)?;
-        // Held until the store names the new project; another change waits its turn like a busy chat.
-        let _changing = match self.project_change.get() {
-            Some(begin) => Some(begin(&guarded.id).ok_or_else(|| anyhow!(BUSY))?),
-            None => None,
+    ) -> Result<Moved> {
+        let (guarded, checked, target) = {
+            let store = Store::open()?;
+            let target = store
+                .chat_project_move(session_id)?
+                .and_then(|request| request.target);
+            let scope = scope(&store, session_id, target.is_some())?;
+            (scope.project, scope.sessions, target)
         };
+        // Held until the store names the chats' project; another change waits its turn like a busy chat.
+        let mut _changing = Vec::new();
+        if let Some(begin) = self.project_change.get() {
+            _changing.push(begin(&guarded.id, ProjectHold::Change).ok_or_else(|| anyhow!(BUSY))?);
+            if let Some(target) = &target {
+                _changing.push(begin(target, ProjectHold::Receive).ok_or_else(|| anyhow!(BUSY))?);
+            }
+        }
         // Each chat whose files move is held until they are in place, in a state
         // Stop leaves alone; a message sent meanwhile is refused until it ends.
         let mut reserved = Vec::new();
@@ -254,15 +438,21 @@ impl ChatHost {
         let moving = {
             let (session_id, checked) = (session_id.to_string(), checked.clone());
             let guarded = guarded.id.clone();
-            tokio::task::spawn_blocking(move || -> Result<(LocalProject, Vec<String>)> {
+            tokio::task::spawn_blocking(move || -> Result<(Moved, Vec<String>)> {
                 let store = Store::open()?;
                 let request = store
                     .chat_project_move(&session_id)?
                     .filter(|request| requested_at.is_none_or(|at| at == request.requested_at))
+                    .filter(|request| request.target == target)
                     .ok_or_else(|| anyhow!(CANCELLED))?;
                 let moved = (|| {
                     // Read again: another move may have just changed it.
-                    let (project, owner, sessions) = scope(&store, &session_id)?;
+                    let Scope {
+                        project,
+                        owners,
+                        sessions,
+                    } = scope(&store, &session_id, target.is_some())?;
+                    let owner = &owners[0];
                     let unchanged = project.id == guarded
                         && sessions.len() == checked.len()
                         && sessions.iter().all(|id| checked.contains(id));
@@ -275,9 +465,24 @@ impl ChatHost {
                     {
                         return Err(anyhow!(CHANGED));
                     }
+                    if let Some(target) = &target {
+                        let target = store
+                            .get_local_project(target)?
+                            .ok_or_else(|| anyhow!(NO_TARGET))?;
+                        let moved = projects::join_project(
+                            &store,
+                            &project,
+                            &target,
+                            &session_id,
+                            &owners,
+                            &sessions,
+                            &request,
+                        )?;
+                        return Ok((moved, sessions));
+                    }
                     let created = if project.is_scratch() {
                         let worktree = crate::local::git::existing_session_worktree_path(
-                            &store, &project, &owner,
+                            &store, &project, owner,
                         )?;
                         projects::promote_scratch_project(
                             &store,
@@ -291,12 +496,17 @@ impl ChatHost {
                             &store,
                             &project,
                             &session_id,
-                            &owner,
+                            owner,
                             &sessions,
                             &request,
                         )
                     }?;
-                    Ok((created, sessions))
+                    let moved = Moved {
+                        project: created,
+                        joined: false,
+                        renamed: Vec::new(),
+                    };
+                    Ok((moved, sessions))
                 })();
                 // A move refused before it took its request takes it now, so it isn't tried again.
                 if moved
@@ -345,7 +555,7 @@ impl ChatHost {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, AtomicUsize};
 
     use super::*;
@@ -370,7 +580,7 @@ mod tests {
         let held = Arc::new(AtomicUsize::new(0));
         host.set_project_change_guard(Box::new({
             let (busy, held) = (busy.clone(), held.clone());
-            move |_| {
+            move |_, _| {
                 if busy.load(Ordering::SeqCst) {
                     return None;
                 }
@@ -387,17 +597,7 @@ mod tests {
         static CLAIMING: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _claiming = CLAIMING.lock().unwrap();
         let scratch = projects::scratch_project(store).unwrap();
-        let sessions = (0..chats)
-            .map(|_| {
-                let session = format!("ses_{}", uuid::Uuid::new_v4());
-                crate::local::chat::steering_tests::add_chat_session(store, &session);
-                store.conn_execute_for_tests(&format!(
-                    "UPDATE chat_sessions SET project_id = '{}' WHERE id = '{session}'",
-                    scratch.id
-                ));
-                session
-            })
-            .collect();
+        let sessions = (0..chats).map(|_| chat_in(store, &scratch, None)).collect();
         (scratch, sessions)
     }
 
@@ -439,7 +639,8 @@ mod tests {
             .move_to_new_project(session, "Probes", path, Some((&scratch.id, true)), None)
             .await
             .unwrap()
-            .unwrap();
+            .unwrap()
+            .project;
 
         assert_eq!(created.id, scratch.id);
         assert!(!created.is_scratch());
@@ -500,7 +701,7 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(
-            second.contains("already waiting to become \"Probes\""),
+            second.contains("already waiting to move to \"Probes\""),
             "{second}"
         );
         assert_eq!(store.chat_project_move(&sessions[1]).unwrap(), None);
@@ -508,14 +709,14 @@ mod tests {
         // Requests made faster than the clock ticks, or after one was cancelled,
         // each name only themselves, so a stale cancel can't call off the newer one.
         let replaced = store
-            .set_chat_project_move(&sessions[0], "Probes", path, None, Some(true))
+            .set_chat_project_move(&sessions[0], "Probes", path, None, Some(true), None)
             .unwrap();
         assert!(host
             .cancel_project_move(&sessions[0], Some(replaced))
             .await
             .unwrap());
         let again = store
-            .set_chat_project_move(&sessions[0], "Probes", path, None, Some(true))
+            .set_chat_project_move(&sessions[0], "Probes", path, None, Some(true), None)
             .unwrap();
         assert!(requested_at < replaced && replaced < again);
         for stale in [requested_at, replaced] {
@@ -562,7 +763,7 @@ mod tests {
         assert_eq!(shown["pendingProject"]["proposal"], "toolu_create");
 
         busy.store(false, Ordering::SeqCst);
-        let created = host.make_project(session, None).await.unwrap();
+        let created = host.make_project(session, None).await.unwrap().project;
 
         assert_eq!(created.id, scratch.id);
         assert_eq!(created.proposal.as_deref(), Some("toolu_create"));
@@ -575,5 +776,215 @@ mod tests {
             created.proposal
         );
         let _ = std::fs::remove_dir_all(target.parent().unwrap());
+    }
+
+    /// A project with a Git repository of its own, at a new folder.
+    fn existing_project(store: &Store) -> LocalProject {
+        let path = target();
+        std::fs::create_dir_all(&path).unwrap();
+        for args in [
+            &["init", "--quiet", "-b", "main"][..],
+            &[
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@e",
+                "commit",
+                "--quiet",
+                "--allow-empty",
+                "-m",
+                "initial",
+            ],
+        ] {
+            let status = crate::process::command("git")
+                .current_dir(&path)
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
+        projects::create_project(
+            store,
+            &format!("Probes {}", uuid::Uuid::new_v4()),
+            path.to_str().unwrap(),
+            Default::default(),
+        )
+        .unwrap()
+    }
+
+    fn chat_in(store: &Store, project: &LocalProject, side_of: Option<&str>) -> String {
+        let session = format!("ses_{}", uuid::Uuid::new_v4());
+        crate::local::chat::steering_tests::add_chat_session(store, &session);
+        store.conn_execute_for_tests(&format!(
+            "UPDATE chat_sessions SET project_id = '{}', side_parent_session_id = {} WHERE id = '{session}'",
+            project.id,
+            side_of.map_or("NULL".to_string(), |parent| format!("'{parent}'"))
+        ));
+        session
+    }
+
+    #[test]
+    fn a_chat_joining_a_project_takes_the_delegates_below_it() {
+        let store = Store::open().unwrap();
+        let project = existing_project(&store);
+        let owner = chat_in(&store, &project, None);
+        let side = chat_in(&store, &project, Some(&owner));
+        // A delegate in a worktree of its own, with a side chat, and one it delegated to in turn.
+        let delegate = chat_in(&store, &project, None);
+        store.record_chat_delegate(&delegate, &owner, true).unwrap();
+        let delegate_side = chat_in(&store, &project, Some(&delegate));
+        let nested = chat_in(&store, &project, None);
+        store
+            .record_chat_delegate(&nested, &delegate, false)
+            .unwrap();
+        let unrelated = chat_in(&store, &project, None);
+
+        let joining = scope(&store, &owner, true).unwrap();
+        let mut sessions = joining.sessions.clone();
+        sessions.sort();
+        let mut expected = vec![
+            owner.clone(),
+            side.clone(),
+            delegate.clone(),
+            delegate_side,
+            nested.clone(),
+        ];
+        expected.sort();
+        assert_eq!(sessions, expected);
+        let mut owners = joining.owners.clone();
+        owners.sort();
+        let mut expected_owners = vec![owner.clone(), delegate.clone(), nested.clone()];
+        expected_owners.sort();
+        assert_eq!(owners, expected_owners);
+        assert!(!joining.sessions.contains(&unrelated));
+
+        // A new project takes only the chat's own worktree, as before.
+        let mut splitting = scope(&store, &owner, false).unwrap().sessions;
+        splitting.sort();
+        let mut expected = vec![owner, side];
+        expected.sort();
+        assert_eq!(splitting, expected);
+        let _ = std::fs::remove_dir_all(Path::new(&project.repo_path).parent().unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_chat_joins_an_existing_project_once_the_projects_are_free() {
+        let (host, busy, held) = host();
+        let store = Store::open().unwrap();
+        let (scratch, sessions) = scratch_chats(&store, 2);
+        let target = existing_project(&store);
+
+        let refused = host
+            .move_to_existing_project(&sessions[0], &scratch.id, None, None)
+            .await
+            .err()
+            .unwrap();
+        assert!(refused.to_string().contains("with a name"), "{refused}");
+
+        let waiting = host
+            .move_to_existing_project(
+                &sessions[0],
+                &target.id,
+                Some((&scratch.id, true)),
+                Some("toolu_move"),
+            )
+            .await
+            .unwrap();
+        assert!(waiting.is_none());
+        let chat = store.get_chat_session(&sessions[0]).unwrap().unwrap();
+        let shown = crate::local::chat::session_json_with(Some(&store), &chat, false);
+        assert_eq!(shown["pendingProject"]["target"], target.id.as_str());
+        assert_eq!(shown["pendingProject"]["name"], target.name.as_str());
+
+        busy.store(false, Ordering::SeqCst);
+        let moved = host
+            .move_to_existing_project(&sessions[0], &target.id, Some((&scratch.id, true)), None)
+            .await
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(moved.project.id, target.id);
+        for session in &sessions {
+            let chat = store.get_chat_session(session).unwrap().unwrap();
+            assert_eq!(chat.project_id, target.id);
+        }
+        assert!(store.get_local_project(&scratch.id).unwrap().is_none());
+        assert_eq!(held.load(Ordering::SeqCst), 0);
+        assert_eq!(store.chat_project_move(&sessions[0]).unwrap(), None);
+
+        let again = host
+            .move_to_existing_project(&sessions[1], &target.id, None, None)
+            .await
+            .err()
+            .unwrap();
+        assert!(again.to_string().contains("already in"), "{again}");
+        let _ = std::fs::remove_dir_all(Path::new(&target.repo_path).parent().unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_delegate_waits_on_the_join_that_takes_it_along() {
+        let (host, _busy, _held) = host();
+        let store = Store::open().unwrap();
+        let project = existing_project(&store);
+        let target = existing_project(&store);
+        let owner = chat_in(&store, &project, None);
+        let delegate = chat_in(&store, &project, None);
+        store
+            .record_chat_delegate(&delegate, &owner, false)
+            .unwrap();
+        store
+            .set_chat_project_move(
+                &owner,
+                &target.name,
+                &target.repo_path,
+                None,
+                Some(false),
+                Some(&target.id),
+            )
+            .unwrap();
+
+        let refused = host
+            .move_to_existing_project(&delegate, &target.id, None, None)
+            .await
+            .err()
+            .unwrap()
+            .to_string();
+
+        assert!(refused.contains("already waiting to move to"), "{refused}");
+        assert_eq!(store.chat_project_move(&delegate).unwrap(), None);
+        for project in [&project, &target] {
+            let _ = std::fs::remove_dir_all(Path::new(&project.repo_path).parent().unwrap());
+        }
+    }
+
+    #[test]
+    fn a_chat_that_joined_is_told_where_it_is_and_what_was_renamed() {
+        let project = |name: &str, repo: PathBuf| LocalProject {
+            id: name.into(),
+            name: name.into(),
+            slug: name.into(),
+            github_owner: String::new(),
+            github_repo: String::new(),
+            github_sync_enabled: false,
+            baseline_branch: "main".into(),
+            repo_path: repo.to_string_lossy().into_owned(),
+            run_command: None,
+            paper_id: None,
+            icon: None,
+            proposal: None,
+            created_at: 0,
+            updated_at: 0,
+        };
+        let source = project("Probes", PathBuf::from("/home/me/probes"));
+        let target = project("Tokenizer lab", PathBuf::from("/home/me/lab"));
+        let scratch = project("No project", projects::scratch_root().join("s"));
+        let renamed = [(PathBuf::from("report.md"), PathBuf::from("report (2).md"))];
+
+        let note = joined_note(&source, &target, &renamed);
+
+        assert!(note.contains("from \"Probes\""), "{note}");
+        assert!(note.contains("/home/me/lab"), "{note}");
+        assert!(note.contains("report.md is now report (2).md"), "{note}");
+        assert!(!joined_note(&scratch, &target, &[]).contains("from \""));
     }
 }

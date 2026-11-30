@@ -46,6 +46,13 @@ export function createChatQueries(
     staleTime: 0,
   });
 
+  /** One chat, kept current by its session events. */
+  const getChatSessionQuery = (sessionId: string) => queryOptions({
+    queryKey: workspaceKey("getChatSession", sessionId),
+    queryFn: () => api.getChatSession(sessionId),
+    staleTime: 30_000,
+  });
+
   /** The `/resume` picker's one-shot list: no live merge, refetched each open. */
   const listAllChatSessionsQuery = () => queryOptions({
     queryKey: workspaceKey("listAllChatSessions"),
@@ -214,6 +221,7 @@ export function createChatQueries(
     getSessionExperimentsQuery,
     listNativeChatsQuery,
     listAllChatSessionsQuery,
+    getChatSessionQuery,
     chatSearchQuery,
     getChatMessagesQuery,
     refreshChatMessages,

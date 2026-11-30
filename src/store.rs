@@ -1778,6 +1778,7 @@ impl Store {
             "ALTER TABLE local_projects ADD COLUMN proposal_id TEXT",
             "ALTER TABLE chat_project_moves ADD COLUMN proposal_id TEXT",
             "ALTER TABLE chat_project_moves ADD COLUMN scratch INTEGER",
+            "ALTER TABLE chat_project_moves ADD COLUMN target_project_id TEXT",
             "ALTER TABLE local_experiments ADD COLUMN chat_session_id TEXT",
             "ALTER TABLE local_experiments ADD COLUMN archived INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE local_experiments ADD COLUMN run_monitor_json TEXT",
@@ -5053,7 +5054,8 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// A new project the user asked a chat to move into once it is idle.
+    /// The project the user asked a chat to move into once it is idle: a new one
+    /// named `name` at `path`, or the existing `target` whose name and folder they are.
     pub fn set_chat_project_move(
         &self,
         session_id: &str,
@@ -5061,6 +5063,7 @@ impl Store {
         path: &str,
         proposal: Option<&str>,
         scratch: Option<bool>,
+        target: Option<&str>,
     ) -> Result<i64> {
         // Distinct for every request, even two in one millisecond, so the time names one request.
         use std::sync::atomic::{AtomicI64, Ordering};
@@ -5076,9 +5079,9 @@ impl Store {
             }
         };
         self.conn.execute(
-            "INSERT OR REPLACE INTO chat_project_moves (session_id, name, path, requested_at, proposal_id, scratch)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![session_id, name, path, requested_at, proposal, scratch],
+            "INSERT OR REPLACE INTO chat_project_moves (session_id, name, path, requested_at, proposal_id, scratch, target_project_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![session_id, name, path, requested_at, proposal, scratch, target],
         )?;
         Ok(requested_at)
     }
@@ -5098,11 +5101,15 @@ impl Store {
     }
 
     fn project_move_cols(&self) -> Result<&'static str> {
-        Ok(if self.has_column("chat_project_moves", "scratch")? {
-            "proposal_id, requested_at, scratch"
-        } else {
-            "NULL, requested_at, NULL"
-        })
+        Ok(
+            if self.has_column("chat_project_moves", "target_project_id")? {
+                "proposal_id, requested_at, scratch, target_project_id"
+            } else if self.has_column("chat_project_moves", "scratch")? {
+                "proposal_id, requested_at, scratch, NULL"
+            } else {
+                "NULL, requested_at, NULL, NULL"
+            },
+        )
     }
 
     pub fn chat_project_move_sessions(&self) -> Result<Vec<String>> {
@@ -5122,7 +5129,7 @@ impl Store {
     ) -> Result<Option<ChatProjectMove>> {
         let mut stmt = self.conn.prepare(
             "DELETE FROM chat_project_moves WHERE session_id = ?1 AND (?2 IS NULL OR requested_at = ?2)
-             RETURNING name, path, proposal_id, requested_at, scratch",
+             RETURNING name, path, proposal_id, requested_at, scratch, target_project_id",
         )?;
         // Stepped to the end, so the delete has committed before the row is returned.
         let rows = stmt
@@ -5139,12 +5146,15 @@ impl Store {
     ) -> Result<()> {
         let tx = self.begin_immediate()?;
         insert_local_project(&tx, p)?;
-        for id in session_ids {
-            tx.execute(
-                "UPDATE chat_sessions SET project_id = ?2 WHERE id = ?1",
-                params![id, p.id],
-            )?;
-        }
+        move_chats(&tx, &p.id, session_ids)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Moves chats into the existing project `project_id` at once.
+    pub fn move_chats_to_project(&self, project_id: &str, session_ids: &[String]) -> Result<()> {
+        let tx = self.begin_immediate()?;
+        move_chats(&tx, project_id, session_ids)?;
         tx.commit()?;
         Ok(())
     }
@@ -6719,7 +6729,7 @@ pub enum RunDismissal {
     Refused(&'static str),
 }
 
-/// A new project a chat waits to move into once its turn ends.
+/// The project a chat waits to move into once its turn ends.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatProjectMove {
@@ -6730,6 +6740,8 @@ pub struct ChatProjectMove {
     pub requested_at: i64,
     /// Whether the chat had no project when asked; older versions leave it out.
     pub scratch: Option<bool>,
+    /// The existing project to join; `None` makes a new one named `name` at `path`.
+    pub target: Option<String>,
 }
 
 impl ChatProjectMove {
@@ -6740,8 +6752,23 @@ impl ChatProjectMove {
             proposal: row.get(2)?,
             requested_at: row.get(3)?,
             scratch: row.get(4)?,
+            target: row.get(5)?,
         })
     }
+}
+
+fn move_chats(
+    tx: &rusqlite::Transaction<'_>,
+    project_id: &str,
+    session_ids: &[String],
+) -> Result<()> {
+    for id in session_ids {
+        tx.execute(
+            "UPDATE chat_sessions SET project_id = ?2 WHERE id = ?1",
+            params![id, project_id],
+        )?;
+    }
+    Ok(())
 }
 
 pub struct StoredChatShownRun {
@@ -13938,13 +13965,14 @@ pub(crate) mod tests {
         };
         store.create_local_project(&project).unwrap();
         store
-            .set_chat_project_move("chat", "Probes", "/home/me/probes", None, None)
+            .set_chat_project_move("chat", "Probes", "/home/me/probes", None, None, None)
             .unwrap();
         // The shape v0.2.28 left, which a read-only open cannot upgrade.
         for sql in [
             "ALTER TABLE local_projects DROP COLUMN proposal_id",
             "ALTER TABLE chat_project_moves DROP COLUMN proposal_id",
             "ALTER TABLE chat_project_moves DROP COLUMN scratch",
+            "ALTER TABLE chat_project_moves DROP COLUMN target_project_id",
         ] {
             store.conn_execute_for_tests(sql);
         }
@@ -13954,8 +13982,13 @@ pub(crate) mod tests {
         assert_eq!(store.list_local_projects().unwrap().len(), 1);
         let waiting = store.chat_project_move("chat").unwrap().unwrap();
         assert_eq!(
-            (waiting.name.as_str(), waiting.proposal, waiting.scratch),
-            ("Probes", None, None)
+            (
+                waiting.name.as_str(),
+                waiting.proposal,
+                waiting.scratch,
+                waiting.target
+            ),
+            ("Probes", None, None, None)
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -14154,6 +14187,7 @@ pub(crate) mod tests {
                 "/home/me/probes",
                 Some("toolu_create"),
                 None,
+                Some("existing"),
             )
             .unwrap();
         store
@@ -14165,7 +14199,10 @@ pub(crate) mod tests {
             )
             .unwrap();
         let waiting = store.chat_project_move("chat").unwrap().unwrap();
-        assert_eq!((waiting.name.as_str(), waiting.proposal), ("Other", None));
+        assert_eq!(
+            (waiting.name.as_str(), waiting.proposal, waiting.target),
+            ("Other", None, None)
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

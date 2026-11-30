@@ -176,6 +176,18 @@ export const mutMoveChatToProject = mutations.define({
   refetchOnSuccess: false,
 });
 
+export const mutJoinProject = mutations.define({
+  id: "projects/join",
+  mutate: (ws: Workspace, sessionId: string, body: Parameters<Api["joinChatProject"]>[1]) => ws.api.joinChatProject(sessionId, body),
+  optimistic({ args: [ws], onSuccess }) {
+    onSuccess((result) => { if (!result.pending) void ws.queryClient.invalidateQueries({ queryKey: ws.queries.listProjectsQuery().queryKey }); });
+  },
+  key: ({ args: [ws, sessionId] }) => [ws.identity, sessionId],
+  describe: "move the chat",
+  describeResult: null,
+  refetchOnSuccess: false,
+});
+
 export const mutImportSharedProject = mutations.define({
   id: "projects/import",
   mutate: (ws: Workspace, path: string, source: api.SharedSource, onProgress: (progress: api.OperationProgress) => void) =>

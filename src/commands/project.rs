@@ -81,6 +81,7 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
             Ok(())
         }
         ProjectCommand::Create { name, path } => propose(&name, path.as_deref()),
+        ProjectCommand::Move { project, chat } => propose_move(&project, chat.as_deref()),
         ProjectCommand::Unpublish { project_id } => {
             let store = crate::store::Store::open()?;
             let project =
@@ -160,6 +161,47 @@ fn print_skipped(skipped: &[String]) {
             crate::store::human_bytes(share::MAX_FILE_BYTES)
         );
     }
+}
+
+/// Proposes moving a chat into an existing project; the user moves it from the
+/// card the dashboard draws for this command in the calling chat.
+fn propose_move(project: &str, chat: Option<&str>) -> Result<()> {
+    let caller = std::env::var(crate::local::chat::CHAT_SESSION_ENV)
+        .ok()
+        .filter(|id| !id.trim().is_empty())
+        .ok_or_else(|| {
+            anyhow!("orx project move asks the user in the chat it runs in; run it from a chat.")
+        })?;
+    let store = crate::store::Store::open_for_reading()?;
+    let chat = chat.map(str::trim).unwrap_or(&caller);
+    let session = store
+        .get_chat_session(chat)?
+        .ok_or_else(|| anyhow!("Chat {chat} was not found; the `chats` tool lists chat ids."))?;
+    let target = store
+        .get_local_project(project.trim())?
+        .filter(|target| !target.is_scratch())
+        .ok_or_else(|| {
+            anyhow!(
+                "{} is not a project's id. `orx projects` lists them; a chat without a project can't be moved into.",
+                project.trim()
+            )
+        })?;
+    if session.project_id == target.id {
+        return Err(anyhow!("That chat is already in \"{}\".", target.name));
+    }
+    let which = if session.id == caller {
+        "this chat".to_string()
+    } else {
+        format!("chat {}", session.id)
+    };
+    println!(
+        "Proposed moving {which} into the project \"{}\", at {}. The user reviews it in this chat and moves it; \
+         then the chats it delegated to come along, its worktree keeps every file and commit on a history of its own beside the project's {} branch, \
+         and its artifacts are copied into the project's. If it is mid-task when they do, the move waits for its turn to end and it is told when it happened. \
+         Tell the user the proposal is ready for their review.",
+        target.name, target.repo_path, target.baseline_branch
+    );
+    Ok(())
 }
 
 /// Proposes a project for the calling chat; the user creates it from the card

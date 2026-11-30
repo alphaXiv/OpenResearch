@@ -234,3 +234,46 @@ test('a chat in a project moves into a new one once its turn ends', async ({ pag
   await expect(page.getByRole('complementary').getByText('Split off', { exact: true })).toBeVisible()
   expect(readFileSync(path.join(folder, 'probe.txt'), 'utf8')).toBe('probe\n')
 })
+
+test('a chat in a project moves into another existing one once its turn ends', async ({ page, project, agent, orx }) => {
+  await orx.createProject('tokenizer-lab')
+  agent.script('Write a probe and keep working.', [
+    { run: `printf 'probe\\n' > probe.txt && git add probe.txt && ${commit} 'Add probe'` },
+    { hold: 'working' },
+    { say: 'Probe written.' },
+  ])
+  agent.script('moved this chat', [{ say: 'Carrying on in the lab.' }])
+  await project.open(page)
+  await send(page, 'Write a probe and keep working.')
+  await agent.reached('working')
+
+  const chat = page.getByRole('complementary').getByRole('button', { name: /^Write a probe and keep working\./ })
+  await chat.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Move to a project…' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Move to a project' })
+  await dialog.getByRole('radio', { name: /tokenizer-lab/ }).click()
+  await dialog.getByRole('button', { name: 'Move chat' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(page.getByText(/Moves to .*tokenizer-lab.* when this turn ends/)).toBeVisible()
+
+  agent.release('working')
+  await expect(page.getByText('Carrying on in the lab.', { exact: true })).toBeVisible()
+  await expect(chat).toContainText('tokenizer-lab')
+})
+
+test("an agent's proposal moves its chat into an existing project", async ({ page, project, agent, orx }) => {
+  const lab = await orx.createProject('probe-lab')
+  agent.script('Put this chat in probe-lab.', [
+    { run: `orx project move --project ${lab.id}` },
+    { say: 'Proposed the move.' },
+  ])
+  await project.open(page)
+  await send(page, 'Put this chat in probe-lab.')
+  await expect(page.getByText('Proposed the move.', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Review…' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Move to a project' })
+  await expect(dialog.getByRole('radio', { name: /probe-lab/ })).toBeChecked()
+  await dialog.getByRole('button', { name: 'Move chat' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(page.getByText('Moved', { exact: true })).toBeVisible()
+})

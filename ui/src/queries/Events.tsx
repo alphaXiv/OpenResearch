@@ -55,6 +55,7 @@ export function QueryEvents() {
     listChatShownRunsQuery,
     getRunMonitorQuery,
     getChatReportQuery,
+    getChatSessionQuery,
     refreshHarnesses,
     refreshHarness,
     getHarnessesQuery,
@@ -191,12 +192,17 @@ export function QueryEvents() {
         queryClient.setQueryData(queryKey, (report) => report === undefined ? undefined : event.report);
       }
       if (event.type === "session" && !deletedSessionIds.has(event.session.id)) {
+        queryClient.setQueryData(getChatSessionQuery(event.session.id).queryKey, (old) => old === undefined ? undefined : event.session);
         // A chat that moved into another project leaves its old project's list.
+        let moved = false;
         for (const [key, rows] of queryClient.getQueriesData<ChatSession[]>({ queryKey: [...scope, "listChatSessions"] })) {
           if (key[3] !== event.session.projectId && rows?.some((row) => row.id === event.session.id)) {
             queryClient.setQueryData(key, rows.filter((row) => row.id !== event.session.id));
+            moved = true;
           }
         }
+        // A chat without a project that leaves takes its emptied project with it.
+        if (moved) invalidateFamilies(["listProjects"], scope);
         queryClient.setQueryData(listChatSessionsQuery(event.session.projectId).queryKey, (rows) => {
           if (!rows) return undefined;
           const old = rows.find((row) => row.id === event.session.id);

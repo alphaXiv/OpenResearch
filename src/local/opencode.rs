@@ -205,7 +205,9 @@ fn project_state_md(project: &LocalProject, state: &ProjectState) -> String {
                 `orx project create --name \"<name>\"` (add `--path <folder>` for a folder \
                 other than `~/OpenResearch/<name>`). The user reviews the name and folder in \
                 the chat and creates it; the repository then moves there with your commits, \
-                and this chat continues in that project with its worktree as it was."
+                and this chat continues in that project with its worktree as it was. To \
+                bring it into a project that already exists instead, run \
+                `orx project move --project <projectId>` (ids from `orx projects`)."
             .to_string();
     }
     let has_run_command = project

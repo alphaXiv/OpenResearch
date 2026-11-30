@@ -1908,8 +1908,8 @@ export interface ChatSession {
   awaitingInput?: boolean;
   id: string;
   projectId: string;
-  /** A project the user asked this chat to move into once its turn ends. */
-  pendingProject?: { name: string; path: string; proposal?: string | null; requestedAt?: number } | null;
+  /** The project the chat moves into once its turn ends: the existing `target`, or a new one at `path`. */
+  pendingProject?: { name: string; path: string; proposal?: string | null; requestedAt?: number; target?: string | null } | null;
   harness: HarnessId;
   /** The account the chat runs on, when it's one OpenResearch keeps. */
   profile?: string | null;
@@ -2485,6 +2485,11 @@ export function createApi(
    * `project` and `scratch` are what the user saw, so a move made elsewhere meanwhile refuses it. */
   const moveChatToProject = (sessionId: string, body: { name: string; path: string; project?: string; scratch?: boolean; proposal?: string }) =>
     post<{ pending: true } | { pending: false; project: Project }>(`/api/chat/sessions/${sessionId}/project`, body);
+
+  /** Move a chat into the existing project `target`, as `moveChatToProject` does. Dashboard protocol 10;
+   * `renamed` lists the artifacts that arrived under a new name. */
+  const joinChatProject = (sessionId: string, body: { target: string; project?: string; scratch?: boolean; proposal?: string }) =>
+    post<{ pending: true } | { pending: false; project: Project; renamed: { from: string; to: string }[] }>(`/api/chat/sessions/${sessionId}/join`, body);
 
   /** Cancels the waiting move requested at `requestedAt`, not one that replaced it since. */
   const cancelChatProjectMove = (sessionId: string, requestedAt?: number) =>
@@ -3604,6 +3609,7 @@ export function createApi(
     updateProject,
     createScratchProject,
     moveChatToProject,
+    joinChatProject,
     cancelChatProjectMove,
     prewarmStarterPrompts,
     getProjectStarterPrompts,

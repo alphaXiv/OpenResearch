@@ -1,6 +1,6 @@
 ---
 name: orx-project-admin
-description: "Share, publish, import or rename a project, and look up ids. Use when the user asks to share, publish or import a project, or you need a project, experiment, run or org id."
+description: "Share, publish, import or rename a project, move a chat into one, and look up ids. Use when the user asks for any of these, or you need a project, experiment, run or org id."
 ---
 
 ## Ids
@@ -20,6 +20,15 @@ orx orgs [--json]                     # org ids for OpenResearch compute (needs 
 
 `orx project edit [projectId] [--name "<name>"] [--run-command "<cmd>"]`. New
 experiments inherit the run command; `--run-command ''` clears it.
+
+## Move a chat into another project
+
+When the user asks to bring a chat into a project that already exists, run
+`orx project move --project <projectId> [--chat <chatId>]` from this chat;
+`--chat` defaults to this one. The user reviews the move in this chat. The
+chat takes the chats it delegated to along, its worktree keeps every file and
+commit on a history of its own, and its artifacts are copied into the
+project's. Experiments run before the move stay where they were.
 
 ## Share, publish and import
 
