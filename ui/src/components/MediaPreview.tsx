@@ -4,6 +4,7 @@ import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { FilePresentation } from "../api";
 import { ImageMenu } from "./ImageMenu";
+import { VideoPlayer } from "./InlineVideo";
 import { MediaCopyButton, MediaDownloadButton, MediaToolbarSlot } from "./mediaToolbar";
 import { MediaUnavailable, mediaUnavailable } from "./MediaUnavailable";
 import { Spinner } from "./ui";
@@ -58,7 +59,9 @@ export function MediaPreview({
   const toolbarSlot = useContext(MediaToolbarSlot);
   const image = useRef<HTMLImageElement>(null);
 
-  useEffect(() => setFailed(false), [kind, url]);
+  useEffect(() => {
+    setFailed(false);
+  }, [kind, url]);
 
   if ((kind === "video" || kind === "audio") && mediaUnavailable()) return <div>
     <MediaUnavailable /><DownloadFallback url={url} name={name} explain={false} />
@@ -89,14 +92,16 @@ export function MediaPreview({
   } else if (kind === "video") {
     preview = (
       <div className="flex min-h-0 flex-1 items-center justify-center p-6">
-        <video
-          className="max-h-full max-w-full rounded-sm border border-border"
-          controls
-          preload="metadata"
-          src={url}
-          aria-label={name}
-          onError={() => setFailed(true)}
-       />
+        <VideoPlayer
+          key={url}
+          urls={[url]}
+          name={name}
+          label={name}
+          initialPreload="metadata"
+          className="group/video relative flex max-h-full max-w-full items-center justify-center rounded-sm border border-border bg-surface focus-visible:outline-2 focus-visible:outline-accent"
+          videoClassName="max-h-full max-w-full object-contain"
+          onAllFailed={() => setFailed(true)}
+        />
       </div>
     );
   } else {

@@ -145,6 +145,17 @@ fn range_for(
     requested_byte_range(headers, size)
 }
 
+const STREAM_CHUNK_BYTES: usize = 64 * 1024;
+
+fn attach_etag(result: &mut Response, size: u64, metadata: &std::fs::Metadata) {
+    if let Ok(modified) = metadata.modified() {
+        let version = files::artifact_version(size, modified.max(std::time::UNIX_EPOCH));
+        if let Ok(etag) = format!("W/\"{version}\"").parse() {
+            result.headers_mut().insert(header::ETAG, etag);
+        }
+    }
+}
+
 /// `type_path` must be the path the bytes actually came from: content type and
 /// disposition are derived from its extension, and an in-repo symlink would
 /// otherwise let a requested name dictate the type of another file's contents.
@@ -175,12 +186,7 @@ pub async fn disk_response(
             cache_control,
             Body::empty(),
         )?;
-        if let Ok(modified) = metadata.modified() {
-            let version = files::artifact_version(size, modified.max(std::time::UNIX_EPOCH));
-            result
-                .headers_mut()
-                .insert(header::ETAG, format!("W/\"{version}\"").parse()?);
-        }
+        attach_etag(&mut result, size, &metadata);
         return Ok(result);
     }
     use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
@@ -193,14 +199,19 @@ pub async fn disk_response(
             .await
             .map_err(|error| anyhow!("seek failed: {error}"))?;
     }
-    response(
+    let mut result = response(
         type_path,
         presentation,
         size,
         range,
         cache_control,
-        Body::from_stream(ReaderStream::new(file.take(selection.length))),
-    )
+        Body::from_stream(ReaderStream::with_capacity(
+            file.take(selection.length),
+            STREAM_CHUNK_BYTES,
+        )),
+    )?;
+    attach_etag(&mut result, size, &metadata);
+    Ok(result)
 }
 
 /// See [`disk_response`] for `type_path`.
@@ -268,7 +279,7 @@ pub async fn git_response(
         size,
         range,
         "no-cache",
-        Body::from_stream(ReaderStream::new(reader)),
+        Body::from_stream(ReaderStream::with_capacity(reader, STREAM_CHUNK_BYTES)),
     )
 }
 

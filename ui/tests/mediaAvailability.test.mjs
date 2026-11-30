@@ -39,6 +39,8 @@ test("HTML stays readable when desktop media is disabled, with the note only on 
 });
 test("a browser retains its normal media controls", async () => {
   const view=await render(createElement(MediaPreview,{kind:"video",url:"/clip",name:"clip"}));
-  assert.ok(view.container.querySelector("video[controls]"));
+  assert.ok(view.container.querySelector("video"));
+  assert.ok(view.container.querySelector('[role="group"][aria-label="clip"]'));
+  assert.ok(view.container.querySelector('button[aria-label="Play"]'));
   assert.equal(view.container.querySelector('[role="status"]'),null);
 });

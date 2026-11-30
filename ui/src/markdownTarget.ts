@@ -14,6 +14,14 @@ export function isExternalMarkdownTarget(target: string): boolean {
   return /^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith("//");
 }
 
+/** Video embeds reuse the document's local resolver, without Markdown query parameters. */
+export function localVideoTarget(src: string): string | null {
+  if (isExternalMarkdownTarget(src) && !isWindowsDrivePath(src)) return null;
+  const [path] = src.split(/[?#]/, 1);
+  if (!/\.mp4$/i.test(path)) return null;
+  return path;
+}
+
 export function resolveMarkdownTarget(
   folder: string,
   target: string,
