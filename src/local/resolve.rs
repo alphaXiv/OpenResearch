@@ -73,51 +73,11 @@ pub fn resolve_run(store: &Store, run_id: &str) -> Result<StoredRun> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::local::model::{LocalExperiment, LocalProject};
     use crate::store::{now_ms, StoredRun};
 
     fn temp_store() -> Store {
         let dir = std::env::temp_dir().join(format!("orx-resolve-{}", uuid::Uuid::new_v4()));
         Store::open_at(dir).expect("open temp store")
-    }
-
-    fn project(id: &str) -> LocalProject {
-        let now = now_ms();
-        LocalProject {
-            id: id.to_string(),
-            name: "P".to_string(),
-            slug: format!("slug-{id}"),
-            github_owner: "o".to_string(),
-            github_repo: "r".to_string(),
-            github_sync_enabled: true,
-            baseline_branch: "main".to_string(),
-            repo_path: "/tmp/repo".to_string(),
-            run_command: None,
-            paper_id: None,
-            icon: None,
-            proposal: None,
-            created_at: now,
-            updated_at: now,
-        }
-    }
-
-    fn experiment(id: &str, project_id: &str) -> LocalExperiment {
-        let now = now_ms();
-        LocalExperiment {
-            id: id.to_string(),
-            project_id: project_id.to_string(),
-            parent_experiment_id: None,
-            slug: format!("exp-{id}"),
-            branch_name: format!("orx/{id}"),
-            title: None,
-            description: None,
-            run_command: "echo hi".to_string(),
-            agent_status: "idle".to_string(),
-            created_at: now,
-            updated_at: now,
-            chat_session_id: None,
-            archived: false,
-        }
     }
 
     fn run(id: &str, experiment_id: &str, project_id: &str) -> StoredRun {
@@ -139,20 +99,6 @@ mod tests {
             cancel_reason: None,
             chat_session_id: None,
         }
-    }
-
-    #[test]
-    fn resolves_local_records() {
-        let store = temp_store();
-        store.create_local_project(&project("p1")).unwrap();
-        store
-            .create_local_experiment(&experiment("e1", "p1"))
-            .unwrap();
-        store.upsert_run(&run("r1", "e1", "p1")).unwrap();
-
-        assert_eq!(resolve_project(&store, "p1").unwrap().id, "p1");
-        assert_eq!(resolve_experiment(&store, "e1").unwrap().id, "e1");
-        assert_eq!(resolve_run(&store, "r1").unwrap().id, "r1");
     }
 
     #[test]

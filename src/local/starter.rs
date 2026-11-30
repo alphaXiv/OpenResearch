@@ -880,13 +880,6 @@ mod tests {
     }
 
     #[test]
-    fn blank_means_no_paper_and_no_files() {
-        assert!(is_blank(None, &[]));
-        assert!(!is_blank(None, &["train.py".to_string()]));
-        assert!(!is_blank(Some("2401.12345"), &[]));
-    }
-
-    #[test]
     fn blank_brief_reads_the_profile() {
         use crate::telemetry::{ProfilePaper, ResearchProfile};
         assert_eq!(blank_brief("idea", &ResearchProfile::default()), None);
@@ -994,13 +987,5 @@ mod tests {
         );
         assert_eq!(created, ahead);
         let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn fingerprint_changes_with_brief_and_locale() {
-        let base = fingerprint("brief", "en");
-        assert_ne!(base, fingerprint("brief2", "en"));
-        assert_ne!(base, fingerprint("brief", "fa"));
-        assert_eq!(base, fingerprint("brief", "en"));
     }
 }

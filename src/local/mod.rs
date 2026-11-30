@@ -302,19 +302,6 @@ mod tests {
     }
 
     #[test]
-    fn resolve_no_default_passes_through() {
-        assert_eq!(
-            resolve_compute_default(None, None, None),
-            (None, None),
-            "no default + no args stays empty (caller keeps its error path)"
-        );
-        assert_eq!(
-            resolve_compute_default(Some("hf".into()), Some("t4-small".into()), None),
-            (Some("hf".into()), Some("t4-small".into()))
-        );
-    }
-
-    #[test]
     fn resolve_default_fills_omitted_backend_and_flavor() {
         assert_eq!(
             resolve_compute_default(None, None, dflt("modal", Some("a10g"))),

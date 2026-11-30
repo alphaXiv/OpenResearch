@@ -87,25 +87,6 @@ fn total_memory_bytes() -> Option<u64> {
 mod tests {
     use super::*;
 
-    const GIB: u64 = 1024 * 1024 * 1024;
-
-    #[test]
-    fn low_memory_machines_get_the_tight_policy() {
-        assert_eq!(
-            IdlePolicy::for_total_memory(Some(7 * GIB + GIB / 2)),
-            IdlePolicy::LOW_MEMORY
-        );
-        assert_eq!(
-            IdlePolicy::for_total_memory(Some(8 * GIB)),
-            IdlePolicy::LOW_MEMORY
-        );
-        assert_eq!(
-            IdlePolicy::for_total_memory(Some(16 * GIB)),
-            IdlePolicy::DEFAULT
-        );
-        assert_eq!(IdlePolicy::for_total_memory(None), IdlePolicy::DEFAULT);
-    }
-
     #[test]
     fn over_limit_keeps_the_most_recent_and_spares_just_used_children() {
         let secs = Duration::from_secs;

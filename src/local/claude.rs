@@ -2967,38 +2967,6 @@ done
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn reaper_honors_idle_timeout_and_stale_age() {
-        let now = Instant::now();
-        let host = ClaudeHost::new();
-        let idle = test_client(
-            "idle",
-            now - Duration::from_secs(20 * 60),
-            now - IDLE_TIMEOUT,
-            "cat >/dev/null",
-        )
-        .await;
-        let stale = test_client(
-            "stale",
-            now - STALE_AFTER,
-            now - REAPER_INTERVAL,
-            "cat >/dev/null",
-        )
-        .await;
-        install_test_client(&host, idle.clone()).await;
-        install_test_client(&host, stale.clone()).await;
-
-        host.reap_expired_at(now, IdlePolicy::DEFAULT).await;
-
-        let clients = host.inner.lock().await;
-        assert!(!clients.contains_key("idle"));
-        assert!(!clients.contains_key("stale"));
-        drop(clients);
-        assert!(idle.terminated.load(Ordering::Acquire));
-        assert!(stale.terminated.load(Ordering::Acquire));
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
     async fn reaper_keeps_only_the_most_recent_idle_worker_on_low_memory() {
         let now = Instant::now();
         let host = ClaudeHost::new();

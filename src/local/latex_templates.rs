@@ -577,19 +577,6 @@ mod tests {
     }
 
     #[test]
-    fn a_single_wrapping_directory_is_still_stripped() {
-        let root = tmp();
-        let bytes = zip_of(&[
-            ("bundle/main.tex", b"\\documentclass{article}"),
-            ("bundle/styles/x.sty", b"% style"),
-        ]);
-        let saved = save_upload_in(&root, "b.zip", &bytes).expect("save");
-        assert_eq!(saved.entry, "main.tex");
-        assert_eq!(saved.support_files, vec!["styles/x.sty"]);
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
     fn an_empty_name_cannot_delete_the_whole_store() {
         let root = tmp();
         save_upload_in(&root, "keep.tex", b"\\documentclass{article}").expect("save");

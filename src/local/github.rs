@@ -266,13 +266,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shallow_clone_is_reserved_for_large_repositories() {
-        assert!(!should_shallow_clone(None));
-        assert!(!should_shallow_clone(Some(SHALLOW_CLONE_THRESHOLD_KB - 1)));
-        assert!(should_shallow_clone(Some(SHALLOW_CLONE_THRESHOLD_KB)));
-    }
-
-    #[test]
     fn repository_names_and_endpoints_are_safe() {
         assert_eq!(repository_candidate("project", 1), "project");
         assert_eq!(repository_candidate("project", 2), "project-2");

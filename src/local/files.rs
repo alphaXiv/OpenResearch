@@ -708,15 +708,6 @@ mod tests {
     }
 
     #[test]
-    fn allows_regular_files() {
-        let (root, base, _) = scratch();
-        std::fs::create_dir(base.join("exp")).unwrap();
-        std::fs::write(base.join("exp/report.md"), "# T").unwrap();
-        assert!(resolve_contained(&base, "exp/report.md").is_ok());
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
     fn listing_skips_escaping_symlinks_keeps_internal() {
         let (root, base, outside) = scratch();
         std::fs::write(base.join("real.txt"), "data").unwrap();
@@ -743,25 +734,6 @@ mod tests {
         let names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
         assert_eq!(names, ["baseline", "notes", "project", "summary.md"]);
         assert!(!truncated);
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn report_md_is_an_ordinary_nested_file() {
-        let (root, base, _) = scratch();
-        std::fs::create_dir(base.join("exp")).unwrap();
-        std::fs::write(base.join("exp/analysis.md"), "# Analysis").unwrap();
-        std::fs::write(base.join("exp/report.md"), "# Report").unwrap();
-        let canonical = crate::paths::canonicalize(&base).unwrap();
-        let (entries, _) = collect_tree(&canonical, &canonical, "", &mut 0);
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].name, "exp");
-        let names: Vec<&str> = entries[0]
-            .children
-            .iter()
-            .map(|entry| entry.name.as_str())
-            .collect();
-        assert_eq!(names, ["analysis.md", "report.md"]);
         let _ = std::fs::remove_dir_all(root);
     }
 

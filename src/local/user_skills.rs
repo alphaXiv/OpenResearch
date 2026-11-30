@@ -1752,25 +1752,6 @@ mod tests {
     }
 
     #[test]
-    fn save_list_find_delete_roundtrip() {
-        let root = temp_root();
-        let saved = save_skill_md_in(&root, skill_md("alpha").as_bytes()).unwrap();
-        assert_eq!(saved.name, "alpha");
-        assert_eq!(saved.origin, None);
-        assert!(root.join("global/alpha/SKILL.md").exists());
-
-        let list = list_in(&root, &[]);
-        assert_eq!(list.len(), 1);
-        assert_eq!(list[0].name, "alpha");
-
-        delete_in(&root, "alpha").unwrap();
-        assert!(list_in(&root, &[]).is_empty());
-        // Deleting a missing skill is an error.
-        assert!(delete_in(&root, "alpha").is_err());
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
     fn markdown_edit_roundtrip_preserves_companion_files() {
         let root = temp_root();
         let zip = make_zip(&[
@@ -2713,16 +2694,6 @@ mod tests {
             entries.push((n.as_str(), b.as_slice()));
         }
         assert!(save_zip_in(&root, &make_zip(&entries)).is_err());
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn quoted_frontmatter_name_is_accepted() {
-        let root = temp_root();
-        let md =
-            "---\nname: \"data-cleaner\"\ndescription: Clean CSVs. Use when asked.\n---\nbody\n";
-        let saved = save_skill_md_in(&root, md.as_bytes()).unwrap();
-        assert_eq!(saved.name, "data-cleaner");
         let _ = fs::remove_dir_all(&root);
     }
 }

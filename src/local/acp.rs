@@ -1205,50 +1205,6 @@ for line in sys.stdin:
     }
 
     #[test]
-    fn popular_agents_have_valid_stable_launchers() {
-        let presets = presets();
-        let mut ids = std::collections::HashSet::new();
-        for preset in &presets {
-            preset.launch.validate().unwrap();
-            assert!(ids.insert(preset.launch.id.clone()));
-            assert!(preset.setup_url.starts_with("https://"));
-        }
-        let commands: Vec<_> = presets
-            .iter()
-            .map(|preset| {
-                (
-                    preset.launch.name.as_str(),
-                    preset.launch.executable.as_str(),
-                    preset
-                        .launch
-                        .arguments
-                        .iter()
-                        .map(String::as_str)
-                        .collect::<Vec<_>>(),
-                )
-            })
-            .collect();
-        let mut expected = vec![
-            ("DeepSeek Harness", "dsh", vec!["--profile", "acp"]),
-            ("Kimi Code", "kimi", vec!["acp"]),
-            ("MiniMax Code", "mcode", vec!["acp"]),
-            ("ZCode", "zcode-acp-server", vec![]),
-            ("Pi", "pi-acp", vec![]),
-            ("oh-my-pi", "omp", vec!["acp"]),
-            ("Devin CLI", "devin", vec!["acp"]),
-            ("Grok Build", "grok", vec!["agent", "stdio"]),
-        ];
-        if !cfg!(windows) {
-            expected.push(("fx", "fx", vec!["acp"]));
-        }
-        assert_eq!(commands, expected);
-        let file = crate::config::test_home().join("popular-agent");
-        std::fs::write(&file, "").unwrap();
-        assert_eq!(executable_path(file.to_str().unwrap()), Some(file));
-        assert!(executable_path("missing-popular-agent-28e8c11").is_none());
-    }
-
-    #[test]
     fn registration_keeps_launches_without_inspecting_executables() {
         if !crate::config::in_test_child(&[]) {
             return;

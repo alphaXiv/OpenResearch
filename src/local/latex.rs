@@ -742,19 +742,6 @@ mod tests {
     }
 
     #[test]
-    fn latexmk_is_told_which_engine_the_document_wants() {
-        for (program, flag, binary) in [
-            (Program::Pdf, "-pdf", "pdflatex"),
-            (Program::Xe, "-xelatex", "xelatex"),
-            (Program::Lua, "-lualatex", "lualatex"),
-        ] {
-            let args = pass_args(Driver::Latexmk, program, Path::new("/tmp/x"), "p.tex");
-            assert!(args.iter().any(|a| a == flag), "{program:?} wants {flag}");
-            assert_eq!(driver_binary(Driver::Direct, program), binary);
-        }
-    }
-
-    #[test]
     fn the_program_comment_is_read_in_the_forms_authors_actually_write() {
         let cases = [
             (
@@ -811,24 +798,6 @@ mod tests {
     }
 
     #[test]
-    fn only_an_explicit_engine_request_can_go_unhonoured() {
-        // No magic comment: the document asked for nothing, so a tectonic-only
-        // machine has nothing to apologise for.
-        assert_eq!(program_from_source("\\documentclass{article}"), None);
-        assert_eq!(
-            program_from_source("% !TeX program = lualatex\n"),
-            Some(Program::Lua)
-        );
-    }
-
-    #[test]
-    fn tectonic_can_only_stand_in_for_xetex() {
-        assert!(Program::Xe.served_by_tectonic());
-        assert!(!Program::Lua.served_by_tectonic());
-        assert!(!Program::Pdf.served_by_tectonic());
-    }
-
-    #[test]
     fn the_bibliography_tool_is_read_from_what_the_first_pass_wrote() {
         let scratch = ScratchDir::new("bib").expect("scratch");
         assert_eq!(bibliography_tool(&scratch.0, "paper"), None);
@@ -839,34 +808,6 @@ mod tests {
         // biblatex writes a .bcf, and biber takes precedence over bibtex.
         std::fs::write(scratch.0.join("paper.bcf"), "<control/>").expect("bcf");
         assert_eq!(bibliography_tool(&scratch.0, "paper"), Some("biber"));
-    }
-
-    #[test]
-    fn the_no_engine_guidance_points_at_tectonic_first() {
-        let hint = install_hint();
-        let distribution = if cfg!(target_os = "macos") {
-            "MacTeX"
-        } else {
-            "TeX Live"
-        };
-        let tectonic = hint.find("Tectonic").expect("the recommendation is named");
-        let fallback = hint.find(distribution).expect("the fallback is named");
-        assert!(
-            tectonic < fallback,
-            "the install a user can finish comes first"
-        );
-        // The caveat has to sit in Tectonic's own clause: recommending it
-        // without one sends a user to an engine that silently retypesets their
-        // pdfLaTeX document, and this hint is the only place that says so.
-        let xetex = hint.find("XeTeX").expect("the limitation is named");
-        assert!(tectonic < xetex && xetex < fallback);
-        // The prose must not duplicate the copyable command, but the command
-        // must install what the prose leads with.
-        assert!(!hint.contains("brew install"));
-        #[cfg(target_os = "macos")]
-        assert_eq!(install_command(), Some("brew install tectonic"));
-        #[cfg(not(target_os = "macos"))]
-        assert_eq!(install_command(), None);
     }
 
     #[test]

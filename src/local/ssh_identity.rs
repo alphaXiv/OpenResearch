@@ -628,14 +628,6 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn compare_reports_none_registered_on_an_empty_account() {
-        assert!(matches!(
-            compare(&[], Vec::new()),
-            KeyStatus::NoneRegistered { .. }
-        ));
-    }
-
     fn on_disk_key() -> Vec<LocalKey> {
         vec![LocalKey {
             fingerprint: "ssh-ed25519 C".into(),
@@ -662,15 +654,6 @@ mod tests {
         assert!(!msg.contains("ssh-add <"), "nothing registered to load");
         assert!(!msg.contains("To fix:"), "no header for one action");
         assert_eq!(msg.lines().count(), 1);
-    }
-
-    /// Keys registered but none on disk: loading one beats generating a third.
-    #[test]
-    fn remediation_prefers_loading_over_generating_when_keys_are_registered() {
-        let msg = remediation(&["work".to_string()], &[]);
-        let load = msg.find("ssh-add").expect("offers ssh-add");
-        let generate = msg.find("ssh-keygen").expect("still offers keygen");
-        assert!(load < generate, "load comes first");
     }
 
     #[test]

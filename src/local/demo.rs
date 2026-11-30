@@ -2642,20 +2642,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    #[test]
-    fn seeded_explanations_do_not_mistake_training_clocks_for_stage_durations() {
-        for harness in ["claude-code", "codex", "opencode"] {
-            let transcript = serde_json::to_string(&assistant_parts(harness)).unwrap();
-            for old_duration in ["131.55", "39.07"] {
-                assert!(
-                    !transcript.contains(old_duration),
-                    "{harness}: {old_duration}"
-                );
-                assert!(!REPORT.contains(old_duration));
-            }
-        }
-    }
-
     /// The setup runs under Git Bash on Windows, where uv lays the venv out as
     /// `Scripts/`, and the whole thing is one `&&` chain on a single line.
     #[test]

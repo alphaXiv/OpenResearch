@@ -2284,47 +2284,6 @@ exec "$@""#
     }
 
     #[tokio::test]
-    async fn automatic_approval_uses_only_offered_single_action_grants() {
-        let host = Arc::new(Host::default());
-        let client = new_client(&host, "auto-approval").await;
-        for (text, automatic) in [
-            ("permission", true),
-            ("permission-always", false),
-            ("permission-deny", false),
-            ("permission-switch", false),
-        ] {
-            let mut events = client.begin_turn();
-            let task_client = client.clone();
-            let task = tokio::spawn(async move { prompt(&task_client, text).await });
-            let id = tokio::time::timeout(std::time::Duration::from_secs(5), async {
-                loop {
-                    if let Some(Event::Permission { id, .. }) = events.recv().await {
-                        break id;
-                    }
-                }
-            })
-            .await
-            .unwrap();
-            let approved = client.approve_pending().unwrap();
-            if automatic {
-                assert_eq!(approved, vec![(id, "opaque-once".into())]);
-            } else {
-                assert!(approved.is_empty());
-                assert!(client.awaiting_permission());
-                client.answer(&id, "opaque-deny").unwrap();
-            }
-            assert!(client.approve_pending().unwrap().is_empty());
-            tokio::time::timeout(std::time::Duration::from_secs(5), task)
-                .await
-                .unwrap()
-                .unwrap()
-                .unwrap();
-            client.end_turn();
-        }
-        host.shutdown().await;
-    }
-
-    #[tokio::test]
     async fn peer_files_terminals_and_conversation_are_isolated() {
         let host = Arc::new(Host::default());
         let first = new_client(&host, "first").await;

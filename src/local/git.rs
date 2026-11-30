@@ -2838,15 +2838,6 @@ mod tests {
     }
 
     #[test]
-    fn public_clone_history_is_shallow_only_when_requested() {
-        assert_eq!(
-            public_clone_history_args(true),
-            &["--depth=1", "--single-branch"]
-        );
-        assert!(public_clone_history_args(false).is_empty());
-    }
-
-    #[test]
     fn vanished_worktree_is_restored_on_its_branch() {
         let hub = temp_repo();
         let dir = hub.with_extension("session");

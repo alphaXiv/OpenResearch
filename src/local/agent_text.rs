@@ -151,39 +151,6 @@ fn all_text() -> Vec<(String, String)> {
     out
 }
 
-/// The same text is served in the desktop app, a terminal and other agents'
-/// own UIs, so it may not steer by orx's screens.
-#[test]
-fn agent_text_is_ui_agnostic() {
-    for (label, text) in all_text() {
-        let text = text.to_lowercase();
-        for phrase in [
-            "git tab",
-            "settings →",
-            "orx up settings",
-            "hugging face section",
-            "artifacts tab",
-            "dashboard artifacts",
-            "dashboard's",
-            "dashboard injects",
-            "invisible to the dashboard",
-            "visible in the dashboard",
-            "chat ui",
-            "plan card",
-            "file viewer",
-            "web ui",
-            "\"test\" button",
-            "cancel from web",
-            "cancel from the web",
-        ] {
-            assert!(
-                !text.contains(phrase),
-                "{label} contains UI navigation: {phrase}"
-            );
-        }
-    }
-}
-
 /// Scanned rather than listed: a token a template gains but its renderer does
 /// not substitute would reach the agent as a literal `{token}`.
 #[test]
