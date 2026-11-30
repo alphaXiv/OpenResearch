@@ -16,13 +16,10 @@ process reports and each row counts once per process.
 
 `orx_run.py` flushes a non-finite measure at once, says on stderr when orx will
 ignore something it printed (a boolean, a list, a name like `val/loss`), and
-never marks a run finished. Resume from a checkpoint with
+never marks a run finished. It never raises into the training: a call it can't
+honour (a bad plan, a measure JSON can't hold, a name it doesn't have) is said
+once on stderr and dropped, unless `ORX_RUN_STRICT=1` is set. Resume from a checkpoint with
 `progress(total=5000, start=3000)`.
-
-`run.phase(...)` starts the next stage on a reporter. With none in hand,
-`orx_run.phase("eval", total=22, unit="tasks")` is
-`orx_run.progress(total=22, unit="tasks", phase="eval")`; either is a reporter
-and works in a `with`.
 
 ## Stages run by a shell script
 

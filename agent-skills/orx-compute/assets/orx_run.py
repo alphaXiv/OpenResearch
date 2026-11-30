@@ -1,7 +1,11 @@
-"""Advisory run signals. Vendor with `orx skill compute/assets/orx_run.py`."""
+"""Advisory run signals. Vendor with `orx skill compute/assets/orx_run.py`.
+
+Nothing here can stop the run it reports on: a wrong call or a failure inside the helper is said
+once on stderr and the run goes on. ORX_RUN_STRICT=1 raises instead.
+"""
 
 import atexit
-import contextlib
+import functools
 import json
 import math
 import numbers
@@ -16,19 +20,94 @@ _lock = threading.RLock()
 _origin = None
 _warned = set()
 _NAMED = "a name is letters, digits and _, at most 64, not starting with a digit"
+_STRICT = os.environ.get("ORX_RUN_STRICT", "").strip() not in ("", "0")
+
+
+def _say(message, key=None):
+    """Says `message` once on stderr. It never raises: it runs inside the user's training."""
+    try:
+        key = message if key is None else key
+        if key not in _warned:
+            _warned.add(key)
+            sys.stderr.write(f"orx_run: {message}\n")
+            sys.stderr.flush()
+    except Exception:
+        pass
 
 
 def _warn(problems):
-    """Says once on stderr each thing the run prints that orx will ignore. It never raises: it runs
-    inside the user's training."""
+    """Says once each thing the run prints that orx will ignore."""
     try:
         for problem in problems:
-            if problem not in _warned:
-                _warned.add(problem)
-                sys.stderr.write(f"orx_run: orx ignores {problem}\n")
-                sys.stderr.flush()
+            _say(f"orx ignores {problem}")
     except Exception:
         pass
+
+
+def _refuse(error):
+    """Drops a call orx_run can't honour, saying why; under ORX_RUN_STRICT it raises `error`."""
+    if _STRICT:
+        raise error
+    _say(f"{error}. The run goes on without it.")
+
+
+class _Off:
+    """What a call that could not run returns: every use of it does nothing."""
+
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        return self
+
+    def __call__(self, *args, **kwargs):
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+_OFF = _Off()
+
+
+def _guarded(function):
+    """A public entry point: a failure inside it is said once, and the run goes on."""
+
+    @functools.wraps(function)
+    def call(*args, **kwargs):
+        try:
+            return function(*args, **kwargs)
+        except Exception as error:
+            if _STRICT:
+                raise
+            _say(f"{function.__qualname__}() failed, so it reported nothing: "
+                 f"{type(error).__name__}: {error}",
+                 key=(function.__qualname__, type(error).__name__))
+            return None if function.__name__ == "__init__" else _OFF
+
+    return call
+
+
+def _missing(owner, name, hint):
+    if name.startswith("__"):
+        raise AttributeError(name)
+    message = f"{owner}.{name} does not exist; {hint}"
+    if _STRICT:
+        raise AttributeError(message)
+    _say(f"{message}. This call does nothing.")
+    return _OFF
+
+
+def __getattr__(name):
+    if name == "phase":
+        hint = "start a stage with orx_run.progress(phase=...), or run.phase(...) on a reporter"
+    elif name in _METHODS:
+        hint = f"it is a reporter's: run = orx_run.progress(...), then run.{name}(...)"
+    else:
+        hint = "orx_run has plan(...) and progress(...)"
+    return _missing("orx_run", name, hint)
 
 
 def _shown(value):
@@ -72,6 +151,7 @@ def _stage(total, unit):
     return {key: value for key, value in (("of", total), ("unit", unit)) if value is not None}
 
 
+@_guarded
 def plan(stages, rank=None):
     """Declares every stage the run goes through, in order, replacing any plan declared before.
 
@@ -79,14 +159,19 @@ def plan(stages, rank=None):
     plan(["install", {"phase": "train", "of": 5000, "unit": "steps"}, "eval"]).
     A stage that runs again is listed again where it recurs, never twice in a row.
     """
+    if isinstance(stages, str):
+        return _refuse(ValueError(f"plan() dropped its plan: it takes a list of stages, "
+                                  f"got the text {_shown(stages)}"))
     listed = []
     for stage in stages:
         stage = {"phase": stage} if isinstance(stage, str) else dict(stage)
         name = stage.get("phase")
         if not isinstance(name, str) or not name:
-            raise ValueError(f"each stage needs a phase name, got {stage!r}")
+            return _refuse(ValueError(f"plan() dropped its plan: each stage needs a phase name, "
+                                      f"got {_shown(stage)}"))
         if listed and listed[-1]["phase"] == name:
-            raise ValueError(f"{name!r} is listed twice in a row; list it again only after another stage")
+            return _refuse(ValueError(f"plan() dropped its plan: {name!r} is listed twice in a row; "
+                                      "list it again only after another stage"))
         listed.append(stage)
 
     def problems():
@@ -106,13 +191,19 @@ def plan(stages, rank=None):
 
 
 class progress:
+    # A reporter whose construction failed still answers every call, by reporting nothing.
+    _enabled = False
+    _interval = 1.0
+    _pending = None
+    _last = 0.0
+    _lock = _lock
+
+    @_guarded
     def __init__(self, total=None, unit=None, rank=None, interval=1.0, start=0, phase=None):
         if rank is None:
             rank = int(os.environ.get("RANK") or os.environ.get("SLURM_PROCID") or "0")
         self._enabled = rank == 0
         self._interval = max(0.0, float(interval))
-        self._pending = None
-        self._lock = _lock
         with self._lock:
             global _origin
             if _origin is None:
@@ -124,13 +215,28 @@ class progress:
             self._write({**named, "step": start, **_stage(total, unit)})
         atexit.register(self.flush)
 
+    def __getattr__(self, name):
+        return _missing("run", name, "a reporter has step, phase, row, spend and flush")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.flush()
+        return False
+
     @staticmethod
     def _metrics(metrics):
         result = {}
         for key, value in metrics.items():
-            if not isinstance(value, (str, int, float, bool, type(None))) and hasattr(value, "item"):
-                value = value.item()
-            json.dumps(value, allow_nan=True)
+            try:
+                if not isinstance(value, (str, int, float, bool, type(None))) and hasattr(value, "item"):
+                    value = value.item()
+                json.dumps(value, allow_nan=True)
+            except Exception:
+                _refuse(TypeError(f"the measure {key}, a {type(value).__name__}, was dropped: "
+                                  "report a number or text"))
+                continue
             result[key] = value
         return result
 
@@ -141,19 +247,14 @@ class progress:
             sys.stdout.flush()
         self._last = time.monotonic()
 
+    @_guarded
     def flush(self):
         with self._lock:
             if self._pending is not None:
-                self._write(self._pending)
-                self._pending = None
+                pending, self._pending = self._pending, None
+                self._write(pending)
 
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        self.flush()
-        return False
-
+    @_guarded
     def step(self, step, **metrics):
         with self._lock:
             metrics = self._metrics(metrics)
@@ -168,18 +269,17 @@ class progress:
             if nonfinite or time.monotonic() - self._last >= self._interval:
                 self.flush()
 
-    @contextlib.contextmanager
+    @_guarded
     def phase(self, name, total=None, unit=None):
+        """Starts the next stage now; `with run.phase(...) as p:` also flushes when it ends."""
         with self._lock:
             self.flush()
             if self._enabled:
                 _warn(f"{what}: {rule}" for what, rule in _stage_problems(name, total, unit))
             self._write({"phase": name, "step": 0, **_stage(total, unit)})
-        try:
-            yield self
-        finally:
-            self.flush()
+        return self
 
+    @_guarded
     def row(self, name, **cells):
         with self._lock:
             self.flush()
@@ -188,12 +288,11 @@ class progress:
                 _warn(_cells(name, cells))
             self._write({"row": name, "m": cells})
 
+    @_guarded
     def spend(self, cumulative_usd):
         with self._lock:
             self.flush()
             self._write({"spend": cumulative_usd})
 
 
-def phase(name, total=None, unit=None, **options):
-    """Starts a stage with no reporter in hand: progress(phase=name), as a statement or a `with`."""
-    return progress(total=total, unit=unit, phase=name, **options)
+_METHODS = {name for name in vars(progress) if not name.startswith("_")}

@@ -325,6 +325,8 @@ fn orx_spans(text: &str) -> impl Iterator<Item = &str> {
         .chain(text.lines())
         .filter_map(|s| s.trim().strip_prefix("orx"))
         .filter(|span| span.is_empty() || span.starts_with(char::is_whitespace))
+        // `orx = …` in a Python example assigns a name; it is not a command.
+        .filter(|span| !span.trim_start().starts_with('='))
 }
 
 /// Expands a documented command line into concrete argument vectors: `<placeholder>`

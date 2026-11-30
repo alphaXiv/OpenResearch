@@ -148,6 +148,136 @@ pub fn ensure_session_skills(worktree: &Path, skills_dir_rel: &str) -> Result<()
     Ok(())
 }
 
+/// Refuses a launch whose committed Python calls `orx_run.<name>` for a name the run's
+/// `orx_run.py` does not define: the call would otherwise fail, or report nothing, hours in.
+pub(crate) fn check_orx_run_calls(repo: &Path, revision: &str) -> Result<()> {
+    let git = |args: &[&str]| {
+        super::git::git_command()
+            .current_dir(repo)
+            .args(args)
+            .output()
+            .map_err(|error| anyhow!("Could not run git in {}: {error}", repo.display()))
+    };
+    let listed = git(&[
+        "grep", "-l", "-z", "-I", "-w", "-e", "orx_run", revision, "--", "*.py",
+    ])?;
+    // git grep exits 1 when nothing matches.
+    if !listed.status.success() && listed.status.code() != Some(1) {
+        return Err(anyhow!(
+            "Could not check the orx_run calls at {revision} in {}: {}",
+            repo.display(),
+            super::git::failure_detail(&listed)
+        ));
+    }
+    let prefix = format!("{revision}:");
+    let mut files = Vec::new();
+    for entry in listed
+        .stdout
+        .split(|&byte| byte == 0)
+        .filter(|e| !e.is_empty())
+    {
+        let path = String::from_utf8_lossy(entry);
+        let path = path.strip_prefix(&prefix).unwrap_or(&path).to_string();
+        let shown = git(&["show", &format!("{revision}:{path}")])?;
+        if !shown.status.success() {
+            return Err(anyhow!(
+                "Could not read {path} at {revision} to check its orx_run calls: {}",
+                super::git::failure_detail(&shown)
+            ));
+        }
+        files.push((path, String::from_utf8_lossy(&shown.stdout).into_owned()));
+    }
+    let is_helper = |path: &str| path.rsplit('/').next() == Some("orx_run.py");
+    let helpers: Vec<&str> = files
+        .iter()
+        .filter(|(path, _)| is_helper(path))
+        .map(|(_, source)| source.as_str())
+        .collect();
+    let bundled = find_resource("compute/assets/orx_run.py", SkillSet::Local)
+        .map(|(_, resource)| resource.content)
+        .ok_or_else(|| anyhow!("orx is missing its bundled orx_run.py"))?;
+    let defined = regex::Regex::new(
+        r"^(?:async\s+)?(?:def|class)\s+(\w+)|^(\w+)\s*(?::[^=]*)?=[^=]|^import\s+(\w+)",
+    )?;
+    let mut names = std::collections::BTreeSet::new();
+    // What the error offers instead: the helper's own public functions and classes.
+    let mut public = std::collections::BTreeSet::new();
+    let sources = if helpers.is_empty() {
+        vec![bundled]
+    } else {
+        helpers
+    };
+    for found in sources
+        .into_iter()
+        .flat_map(str::lines)
+        .filter_map(|line| defined.captures(line))
+    {
+        if let Some(name) = found.get(1).filter(|n| !n.as_str().starts_with('_')) {
+            public.insert(name.as_str());
+        }
+        if let Some(name) = (1..=3).find_map(|group| found.get(group)) {
+            names.insert(name.as_str());
+        }
+    }
+
+    let import = regex::Regex::new(r"^\s*import\s+orx_run(?:\s+as\s+(\w+))?\s*$")?;
+    let from = regex::Regex::new(r"^\s*from\s+orx_run\s+import\s+\(?([^)]*)")?;
+    let mut wrong = Vec::new();
+    for (path, source) in files.iter().filter(|(path, _)| !is_helper(path)) {
+        let lines: Vec<&str> = source
+            .lines()
+            .map(|line| line.split('#').next().unwrap_or(""))
+            .collect();
+        let mut aliases = std::collections::BTreeSet::new();
+        for (number, line) in lines.iter().enumerate() {
+            if let Some(found) = import.captures(line) {
+                aliases.insert(found.get(1).map_or("orx_run", |alias| alias.as_str()));
+            } else if let Some(found) = from.captures(line) {
+                for name in found[1]
+                    .split(',')
+                    .filter_map(|n| n.split_whitespace().next())
+                {
+                    if !names.contains(name) {
+                        wrong.push(format!(
+                            "  {path}:{}: from orx_run import {name}",
+                            number + 1
+                        ));
+                    }
+                }
+            }
+        }
+        if aliases.is_empty() {
+            continue;
+        }
+        let alternatives = aliases
+            .iter()
+            .map(|alias| regex::escape(alias))
+            .collect::<Vec<_>>()
+            .join("|");
+        let call = regex::Regex::new(&format!(r"(?:^|[^\w.])({alternatives})\.(\w+)"))?;
+        for (number, line) in lines.iter().enumerate() {
+            for found in call.captures_iter(line) {
+                if !names.contains(&found[2]) {
+                    wrong.push(format!(
+                        "  {path}:{}: {}.{}",
+                        number + 1,
+                        &found[1],
+                        &found[2]
+                    ));
+                }
+            }
+        }
+    }
+    if wrong.is_empty() {
+        return Ok(());
+    }
+    Err(anyhow!(
+        "This commit calls orx_run for names its orx_run.py does not have, so the run would fail or report nothing there:\n{}\norx_run has {}. Start a stage with orx_run.progress(phase=...) or run.phase(...); step, row and spend belong to the reporter progress() returns (`orx skill experiment-runs` shows each call). Fix these calls, commit, and run `orx exp run` again.",
+        wrong.join("\n"),
+        public.into_iter().collect::<Vec<_>>().join(", ")
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -275,11 +405,7 @@ r=orx_run.progress(total=5000,start=3000,interval=.001)
 for i in range(1000):
     r.step(3000+i, loss=i, val_loss=i if i%100==0 else None)
     clock[0]+=.0001
-try:
-    r.step(4000, bad=object())
-    raise AssertionError('serialization error was delayed')
-except TypeError:
-    pass
+r.step(4000, bad=object())
 class Scalar:
     def item(self): return float('nan')
 try:
@@ -317,6 +443,11 @@ r.flush()
         let mut folded = orx_signals::Snapshot::new("r1", "1-100", "g1");
         folded.feed(&output.stdout, true, 1, false).unwrap();
         assert_eq!(folded.latest["bad"], "NaN");
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("the measure bad, a object, was dropped"),
+            "a value JSON can't hold is dropped with a warning, not raised into the training"
+        );
         let muted = command("python3")
             .args([
                 "-c",
@@ -426,12 +557,8 @@ run.step(3, odd="\udc80")
         let code = r#"import orx_run
 orx_run.plan(["install", {"phase": "train", "of": 5000, "unit": "steps"}, "eval", "train"])
 orx_run.progress(phase="install", total=3, unit="packages").step(1)
-for bad in (["a", "a"], [{"of": 3}], [""]):
-    try:
-        orx_run.plan(bad)
-        raise AssertionError(f"{bad} was accepted")
-    except ValueError:
-        pass
+for bad in (["a", "a"], [{"of": 3}], [""], "train"):
+    orx_run.plan(bad)
 "#;
         let output = command("python3")
             .args(["-c", code])
@@ -444,6 +571,13 @@ for bad in (["a", "a"], [{"of": 3}], [""]):
             output.status.success(),
             "{}",
             String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr)
+                .matches("plan() dropped its plan")
+                .count(),
+            4,
+            "each bad plan is dropped with a warning, keeping the one before it"
         );
         let mut folded = orx_signals::Snapshot::new("r1", "1-100", "g1");
         folded.feed(&output.stdout, true, 1, false).unwrap();
@@ -657,59 +791,139 @@ orx.progress(rank=0)
             .current_dir(&dir)
             .output()
             .unwrap();
-        assert!(!failed.status.success());
+        assert!(
+            failed.status.success(),
+            "a failed write never stops the run"
+        );
         assert!(String::from_utf8_lossy(&failed.stderr).contains("full output device"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// The ORX-869 crash: a call orx_run doesn't have warns once and does nothing, and the run
+    /// goes on; ORX_RUN_STRICT=1 raises instead.
     #[test]
-    fn python_module_level_phase_starts_a_stage() {
+    fn python_wrong_calls_warn_once_and_the_run_goes_on() {
         use crate::process::command;
         if command("python3").arg("--version").output().is_err() {
             crate::config::skip_without_tool("python3 is unavailable");
             return;
         }
-        let dir = crate::local::git::TemporaryDirectory::new("orx-python-phase").unwrap();
+        let dir = crate::local::git::TemporaryDirectory::new("orx-python-wrong").unwrap();
         let (_, resource) = find_resource("compute/assets/orx_run.py", SkillSet::Local).unwrap();
         std::fs::write(dir.path().join("orx_run.py"), resource.content).unwrap();
         let code = r#"import orx_run
-with orx_run.phase('eval', total=2, unit='tasks') as p:
+orx_run.phase('eval', total=2)
+with orx_run.phase('eval') as p:
+    p.step(1)
+run = orx_run.progress(total=4, phase='train')
+run.log(loss=1)
+with run.phase('eval', total=2, unit='tasks') as p:
     p.step(1, score=0.5)
-with orx_run.progress(total=4, phase='train') as r:
-    r.step(4, loss=1)
-orx_run.phase('report')
+print('after eval', flush=True)
 "#;
-        let output = command("python3")
-            .args(["-c", code])
-            .current_dir(dir.path())
-            .env("RANK", "0")
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let lines: Vec<serde_json::Value> = String::from_utf8(output.stdout.clone())
-            .unwrap()
+        let python = |strict: &str| {
+            command("python3")
+                .args(["-c", code])
+                .current_dir(dir.path())
+                .env("RANK", "0")
+                .env("ORX_RUN_STRICT", strict)
+                .output()
+                .unwrap()
+        };
+
+        let output = python("");
+
+        let warnings = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{warnings}");
+        for wrong in ["orx_run.phase does not exist", "run.log does not exist"] {
+            assert_eq!(
+                warnings.matches(wrong).count(),
+                1,
+                "{wrong:?} in {warnings}"
+            );
+        }
+        assert!(warnings.contains("orx_run.progress(phase=...)"));
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let order: Vec<_> = stdout
             .lines()
-            .map(|line| serde_json::from_str(line.strip_prefix("::orx:: ").unwrap()).unwrap())
-            .collect();
-        // Each stage's last step is out before the next stage starts, not at interpreter exit.
-        let order: Vec<_> = lines
-            .iter()
-            .map(|v| match v["phase"].as_str() {
-                Some(stage) => stage.to_string(),
-                None => format!("step {}", v["step"]),
+            .map(|line| match line.strip_prefix("::orx:: ") {
+                Some(report) => {
+                    let report: serde_json::Value = serde_json::from_str(report).unwrap();
+                    report["phase"]
+                        .as_str()
+                        .map_or_else(|| format!("step {}", report["step"]), str::to_string)
+                }
+                None => line.to_string(),
             })
             .collect();
-        assert_eq!(order, ["eval", "step 1", "train", "step 4", "report"]);
-        assert_eq!(lines[0]["of"], 2);
-        assert_eq!(lines[0]["unit"], "tasks");
-        let mut fold = orx_signals::Snapshot::new("test", "1-2", "g1");
-        fold.feed(&output.stdout, true, 1000, false).unwrap();
-        assert_eq!(fold.latest["score"], 0.5);
-        assert_eq!(fold.latest["loss"], 1);
+        assert_eq!(
+            order,
+            ["train", "eval", "step 1", "after eval"],
+            "a stage's last step is out when its `with` ends"
+        );
+        let strict = python("1");
+        assert!(!strict.status.success());
+        assert!(String::from_utf8_lossy(&strict.stderr).contains("AttributeError"));
+    }
+
+    /// A launch refuses an orx_run call the committed helper lacks, before any run starts.
+    #[test]
+    fn launch_check_names_each_orx_run_call_the_helper_lacks() {
+        let dir = crate::local::git::TemporaryDirectory::new("orx-run-calls").unwrap();
+        let repo = dir.path();
+        let git = |args: &[&str]| {
+            let output = super::super::git::git_command()
+                .current_dir(repo)
+                .args([
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8(output.stdout).unwrap().trim().to_string()
+        };
+        git(&["init", "-q"]);
+        let (_, helper) = find_resource("compute/assets/orx_run.py", SkillSet::Local).unwrap();
+        std::fs::write(repo.join("orx_run.py"), helper.content).unwrap();
+        std::fs::write(
+            repo.join("train.py"),
+            "import orx_run as orx\nfrom orx_run import plan, step\nrun = orx.progress(total=3)\n# orx.ignored in a comment\norx.phase('eval')\nrun.phase('eval')\n",
+        )
+        .unwrap();
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", "wrong"]);
+
+        let refused = check_orx_run_calls(repo, &git(&["rev-parse", "HEAD"]))
+            .unwrap_err()
+            .to_string();
+
+        assert!(refused.contains("train.py:5: orx.phase"), "{refused}");
+        assert!(
+            refused.contains("train.py:2: from orx_run import step"),
+            "{refused}"
+        );
+        assert!(
+            !refused.contains("ignored") && !refused.contains("import plan"),
+            "{refused}"
+        );
+        assert!(refused.contains("plan, progress"), "{refused}");
+        std::fs::write(
+            repo.join("train.py"),
+            "import orx_run as orx\nwith orx.progress(phase='eval') as run:\n    run.step(1)\n",
+        )
+        .unwrap();
+        git(&["commit", "-qam", "right"]);
+        check_orx_run_calls(repo, &git(&["rev-parse", "HEAD"])).unwrap();
     }
 
     #[test]

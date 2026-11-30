@@ -38,6 +38,7 @@ impl SourceSnapshot {
     ) -> Result<Self> {
         let repo = Path::new(&project.repo_path);
         let revision = crate::local::git::local_head_sha(repo, &experiment.branch_name)?;
+        crate::local::agent_skills::check_orx_run_calls(repo, &revision)?;
         let dir = crate::store::data_dir().join("source-snapshots");
         prepare_snapshot_dir(&dir)?;
 
