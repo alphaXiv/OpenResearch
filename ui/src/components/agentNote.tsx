@@ -2,7 +2,6 @@ import { useState } from "react";
 import { Check, Copy, Play } from "lucide-react";
 import { m } from "../paraglide/messages.js";
 import { ltr } from "../i18n";
-import { writeClipboard } from "../clipboard";
 
 const PILL_BUTTON_CLASS_NAME = "inline-flex items-center p-0.5 border-0 rounded-xs bg-none bg-transparent text-muted cursor-pointer [&:hover]:bg-surface [&:hover]:text-text";
 
@@ -28,11 +27,13 @@ function CommandPill({ cmd, onRun }: { cmd: string; onRun?: () => void }) {
         type="button"
         className={`cmd-inline-copy ${PILL_BUTTON_CLASS_NAME}`}
         onClick={() => {
-          void writeClipboard(cmd).then((ok) => {
-            if (!ok) return;
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1500);
-          });
+          void navigator.clipboard
+            .writeText(cmd)
+            .then(() => {
+              setCopied(true);
+              setTimeout(() => setCopied(false), 1500);
+            })
+            .catch(() => {});
         }}
         aria-label={copied ? m.common_copied() : m.a11y_copy_value({ value: ltr(cmd) })}
         title={copied ? m.common_copied() : m.md_copy()}

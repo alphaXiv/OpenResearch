@@ -36,7 +36,6 @@ import { fileNameOf } from "../download";
 import { CITED_ID } from "../agentMessages";
 import { CitedRef } from "./ChatLinks";
 import { chatImageTarget, chatImageTargets, citedFilePath, documentAssetTarget, encodeMarkdownPath, firstCitedLine, nativeMarkdownPath, rehypeNetworkImages, rehypeSafeUrls, splitLineSuffix, type ImageCandidate } from "../markdownTarget";
-import { writeClipboard } from "../clipboard";
 
 const ImageResolverContext = createContext<((src: string) => ImageCandidate[]) | undefined>(undefined);
 
@@ -91,8 +90,7 @@ const HIGHLIGHT_MAX_BYTES = 100_000;
 function CodeBlock({ code, lang }: { code: string; lang: string | null }) {
   const [copied, setCopied] = useState(false);
   const copy = () => {
-    void writeClipboard(code).then((ok) => {
-      if (!ok) return;
+    void navigator.clipboard?.writeText(code).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     });

@@ -5,7 +5,6 @@ import { useQuery } from "@tanstack/react-query";
 
 import { markLiveUpdate } from "./live";
 import { reducer, type Action, type ChatState } from "./chatState";
-import { settle } from "../logged";
 
 type Snapshot = Awaited<ReturnType<import("../api").Api["getChatMessages"]>>;
 
@@ -22,13 +21,12 @@ export function createChatStore(
   function reserve() {
     let fill!: (write: (() => Promise<unknown>) | null) => void;
     const slot = new Promise<(() => Promise<unknown>) | null>((resolve) => { fill = resolve; });
-    const result = writeTail.then(() => slot).then((write) => {
+    const result = writeTail.catch(() => {}).then(() => slot).then((write) => {
       if (!write) return;
       if (!isCurrentScope(workspaceScope())) throw new DOMException("Workspace changed", "AbortError");
       return write();
     });
-    // The tail only orders writes; each write's caller gets its failure.
-    writeTail = result.then(settle, settle);
+    writeTail = result.catch(() => {});
     return {
       run<T>(write: () => Promise<T>) {
         fill(write);

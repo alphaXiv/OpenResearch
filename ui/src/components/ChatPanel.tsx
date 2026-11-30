@@ -314,7 +314,6 @@ import { Button, IconButton, LoadingRow, MENU_LABEL, MENU_SEPARATOR, MenuItem, s
 import { Boundary } from "./ui/Boundary";
 import { QuestionDock, useQuestions } from "./QuestionDock";
 import { PaperTitle } from "./PaperTitle";
-import { logged, settle } from "../logged";
 
 const TOOL_LINE_CLASS_NAME = "tool-line flex-1 min-w-0 line-clamp-2 break-words text-base leading-6";
 const TOOL_OUTPUT_CLASS_NAME = "tool-output py-1.5 px-2.5 font-mono text-xs text-subtext whitespace-pre-wrap wrap-anywhere max-h-65 overflow-y-auto bg-background border border-border-variant rounded-sm";
@@ -4555,7 +4554,7 @@ function readAttachment(file: File): Promise<string> {
       const preview = new Image();
       preview.src = result;
       // A failed decode still attaches; the chip shows whatever the browser can.
-      void preview.decode().then(() => resolve(result), () => resolve(result));
+      preview.decode().catch(() => {}).finally(() => resolve(result));
     };
     reader.onerror = () => reject(reader.error ?? new Error(`could not read ${file.name}`));
     reader.readAsDataURL(file);
@@ -4684,7 +4683,7 @@ export function ChatPanel({
   /** Database-backed selection used to seed new chat sessions. */
   preferredAgent: ModelSelection | null;
   /** Opens the main draft to start `agent`, which it starts with over the project's. */
-  onPreferredAgentChange: (selection: ModelSelection) => void;
+  onPreferredAgentChange: (selection: ModelSelection) => Promise<void>;
   /** A second instance hosting a side chat in the right pane: no rail, and
    * global shortcuts act on it only while focus is inside it. */
   embedded?: boolean;
@@ -5508,7 +5507,7 @@ export function ChatPanel({
       invalidatePendingRetry();
       setSettingsError(null);
       setSelection(agent);
-      onPreferredAgentChange(agent);
+      void onPreferredAgentChange(agent).catch(() => {});
       if (busy) {
         setSessionOverride(agent);
         return;
@@ -5552,7 +5551,7 @@ export function ChatPanel({
     if (Object.keys(changed).length) invalidatePendingRetry();
     setRecoveryOverrides((current) => ({ ...current, ...changed }));
     setSelection(merged);
-    onPreferredAgentChange(merged);
+    void onPreferredAgentChange(merged).catch(() => {});
     if (openSession) {
       setSessionOverride((cur) => ({ ...cur, ...next }));
     } else if (next.harness && (next.harness !== composerSelection.harness || (next.profile ?? null) !== (composerSelection.profile ?? null))) {
@@ -5878,7 +5877,7 @@ export function ChatPanel({
       await Promise.all([
         queryClient.fetchQuery({ ...getChatMessagesQuery(sessionId), staleTime: 0 }),
         syncSessionList(true),
-      ]).catch(logged("chat reseed"));
+      ]).catch(() => {});
     },
     [projectId, syncSessionList],
   );
@@ -6586,7 +6585,7 @@ export function ChatPanel({
             || (sideParentSessionId && deletedSessionIds.has(sideParentSessionId))) return;
           if (accepted) {
             finishSentMessage();
-            await reseedSession(sid);
+            await reseedSession(sid).catch(() => {});
             return;
           }
         }
@@ -6713,13 +6712,13 @@ export function ChatPanel({
           || (sideParentSessionId && deletedSessionIds.has(sideParentSessionId))) return;
         if (accepted) {
           finishSentMessage();
-          await reseedSession(sid);
+          await reseedSession(sid).catch(() => {});
           return;
         }
       }
       restoreComposer(unconfirmed ? msg : null);
       clearFailedPlanCommand();
-      if (submitted) await reseedSession(sid);
+      if (submitted) await reseedSession(sid).catch(() => {});
       else dispatch({ type: "busy", sessionId: sid, busy: false });
       if (!isCurrentScope(sessionsOptions.queryKey) || deletedSessionIds.has(sid)
         || (sideParentSessionId && deletedSessionIds.has(sideParentSessionId))) return;
@@ -7537,7 +7536,7 @@ export function ChatPanel({
       el.animate([{ opacity: 1, transform: held }, { opacity: 0, transform: held }], { duration: RAIL_FADE_MS / 2, easing: "ease-out", fill: "forwards" }).finished.then(() => {
         railGhosts.current.delete(key);
         setRailGhostsSettled((settled) => settled + 1);
-      }, settle);
+      }, () => {});
     }
 
     if (railFlight.current.size) {

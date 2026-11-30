@@ -10,7 +10,6 @@ import { CancelledError, InfiniteQueryObserver, infiniteQueryOptions, notifyMana
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import type * as api from "../api";
 import type { ShownRun } from "../runMonitor/types";
-import { settle } from "../logged";
 
 export function createChatQueries(
   client: WorkspaceClient,
@@ -112,8 +111,7 @@ export function createChatQueries(
     const options = { ...getChatMessagesQuery(sessionId), staleTime: 0 };
     // A reconnect seed needs a new read without rejecting callers of a pre-gap cold read.
     if (client.queryClient.isFetching({ queryKey: options.queryKey, exact: true })) {
-      // Waits out the pre-gap read; its failure belongs to its own caller.
-      await client.queryClient.fetchQuery(options).then(settle, settle);
+      await client.queryClient.fetchQuery(options).catch(() => {});
     }
     return client.queryClient.fetchQuery(options).catch((error: unknown) => {
       if (error instanceof CancelledError && error.silent) return client.queryClient.fetchQuery(options);

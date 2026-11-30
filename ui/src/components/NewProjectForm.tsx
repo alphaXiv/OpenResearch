@@ -13,7 +13,6 @@ import { type PaperHit, type Project, type ResolvedPaper, type AgentSelection } 
 import { Button, SEGMENTED_CLASS_NAME } from "./ui";
 import { PaperTitle } from "./PaperTitle";
 import { defaultSelection } from "./ModelPicker";
-import { logged } from "../logged";
 
 export function useDebouncedValue(value: string, delay: number) {
   const [debounced, setDebounced] = useState(value);
@@ -315,7 +314,7 @@ export function NewProjectForm({
         path: prewarmPath ?? undefined,
         locale: getLocale(),
         starterAgent,
-      }).catch(logged("starter prompt prewarm"));
+      }).catch(() => {});
     }, 1200);
     return () => window.clearTimeout(timer);
   }, [prewarmReady, prewarmName, prewarmPaperId, prewarmPath, starterHarness, starterModel, starterProfile]);

@@ -34,7 +34,6 @@ import { selectionHarness } from "../modelSelection";
 
 import { Hyperspace } from "./Hyperspace";
 import { Button, Spinner, StatusIndicator } from "./ui";
-import { settle } from "../logged";
 
 const ONB_CARD_META_CLASS_NAME = [
   "onb-card-meta text-sm text-subtext [&_code]:font-mono",
@@ -227,14 +226,12 @@ export function Onboarding(props: OnboardingProps) {
     );
     return task;
   };
-  // The free models tile shows the install's failure.
-  const startFreeModelsInstall = () => { void installFreeModels().then(settle, settle); };
 
   useEffect(() => {
     // Wait out a pending snapshot: an install detection still in flight must
     // not read as "not installed" and trigger an unattended setup.
     if (remote || installStarted.current || anyPending || !opencodeMissing) return;
-    startFreeModelsInstall();
+    void installFreeModels().catch(() => {});
   }, [harnesses, remote]);
 
   const startingChoice = async () => {
@@ -353,7 +350,7 @@ export function Onboarding(props: OnboardingProps) {
               onboarding={{
                 host: props.remote ? props.host : undefined,
                 onAdded,
-                freeModels: { ...freeModels, onInstall: startFreeModelsInstall },
+                freeModels: { ...freeModels, onInstall: () => void installFreeModels().catch(() => {}) },
               }}
             />
             <div className="onb-actions flex items-center gap-2.5 mt-5.5">

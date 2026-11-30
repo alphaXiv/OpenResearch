@@ -6,7 +6,6 @@ import { MediaUnavailable, mediaUnavailable } from "./MediaUnavailable";
 import { Spinner } from "./ui";
 import { OptionPicker } from "./ModelPicker";
 import { inlineHtmlHeight } from "../htmlPreviewSizing";
-import { logged } from "../logged";
 
 /** What WebKit refuses to play once the desktop app disables media. */
 const MEDIA_MARKUP = /<(video|audio)\b|\bnew Audio\b|createElement\(\s*["'`](video|audio)\b|AudioContext|MediaSource/i;
@@ -72,7 +71,7 @@ async function inlineAssets(assets: Asset[], signal: AbortSignal) {
       !typePrefixes.some((prefix) => type.startsWith(prefix)) ||
       !(Number.isFinite(size) && size > 0 && size <= budget)
     ) {
-      await response.body?.cancel().catch(logged("HTML preview download cancel"));
+      await response.body?.cancel().catch(() => {});
       continue;
     }
     const blob = await response.blob().catch(() => null);
@@ -223,7 +222,7 @@ export function HtmlPreview({
     setPage(null);
     setHeight(360);
     setMetricPicker(null);
-    completeSource(html, truncated, url, controller.signal)
+    void completeSource(html, truncated, url, controller.signal)
       .then(async ({ text, partial }) => ({
         source: await assembleDocument(text, resolveSrc, controller.signal) + (fitContent ? `<script>
           new ResizeObserver(() => parent.postMessage({type: "orx-html-size", height: document.body.scrollHeight}, "*")).observe(document.body);
@@ -248,8 +247,7 @@ export function HtmlPreview({
       }))
       .then((next) => {
         if (!cancelled) { prepared.page = next; setPage(next); }
-      })
-      .catch(logged("HTML preview"));
+      });
     return () => {
       cancelled = true;
       controller.abort();

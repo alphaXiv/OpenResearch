@@ -166,7 +166,6 @@ import { StatusBadge } from "./StatusBadge";
 import { SettingsCommandTerminal, SshConnectTerminal, SshTerminalTranscript } from "./SshConnectTerminal";
 import { AddSshHost, SshExecutionSettings, SshDefaultHost } from "./SshExecutionSettings";
 import { showSshConfigDialog } from "./SshConfigDialog";
-import { logged } from "../logged";
 import {
   Badge,
   Button,
@@ -481,7 +480,7 @@ export function AgentList({ remote, onboarding, onOpenEnvVar }: {
   };
 
   const load = (retryRejected = false) => {
-    void refreshHarnesses(true, retryRejected).catch(logged("agent refresh"));
+    void refreshHarnesses(true, retryRejected).catch(() => {});
   };
 
   const orderedHarnesses = sortHarnesses(harnesses ?? []);
@@ -558,7 +557,7 @@ export function AgentList({ remote, onboarding, onOpenEnvVar }: {
       showCustomDialog({
         component: OpenCodeSignInDialog,
         props: { name: provider.name, first, start },
-        onConfirm: () => { void refreshHarness("opencode").catch(logged("agent refresh")); },
+        onConfirm: () => { void refreshHarness("opencode").catch(() => {}); },
         onCancel: "disable",
       });
     });
@@ -691,7 +690,7 @@ export function AgentList({ remote, onboarding, onOpenEnvVar }: {
     const switchable = h.id !== "opencode";
     const replaceKey = h.id.startsWith("acp:") && Boolean(h.authEnvKey) && h.agentReady && !h.catalogPending;
     const remove = acp ? () => confirmRemove(name, () => mutRemoveAcpHarness.runAsHeadlessPromise(workspace, acp.id, {}))
-      : keptInstall(h) ? () => confirmRemove(name, async () => { await api.removeHarnessInstall(h.id); await refreshHarness(h.id).catch(logged("agent refresh")); })
+      : keptInstall(h) ? () => confirmRemove(name, async () => { await api.removeHarnessInstall(h.id); await refreshHarness(h.id).catch(() => {}); })
       : undefined;
     return (
       <RecordRow

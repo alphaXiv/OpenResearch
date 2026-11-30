@@ -31,7 +31,6 @@ import { renderNote } from "./agentNote";
 import { RefreshAgents, useAgentRefresh } from "./RefreshAgents";
 import { Button, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input, Spinner, Switch } from "./ui";
 import { cn } from "./ui/cn";
-import { logged } from "../logged";
 
 /** Each agent's own entry first, then the accounts OpenResearch keeps for it. */
 export function sortHarnesses(harnesses: Harness[]) {
@@ -401,7 +400,7 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
     if (step !== "name" || !backedByOpenCode || !opencodeReady) return;
     let current = true;
     setChecking(true);
-    void refreshHarness("opencode").catch(logged("agent refresh")).finally(() => { if (current) setChecking(false); });
+    void refreshHarness("opencode").catch(() => {}).finally(() => { if (current) setChecking(false); });
     return () => { current = false; };
   }, [step, opencodeReady]);
 
@@ -488,7 +487,7 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
     if (method?.kind === "opencode" && ways.length === 1) choose(ways[0]);
   }, [method, ways.length]);
   const discard = async () => {
-    if (oauth && !signedIn) await api.cancelOpenCodeSignIn(oauth.attempt).catch(logged("sign-in cancel"));
+    if (oauth && !signedIn) await api.cancelOpenCodeSignIn(oauth.attempt).catch(() => {});
     if (saved?.kind === "profile") await api.removeAgentProfile(saved.id);
     if (saved?.kind === "provider" && !saved.replaced) await api.removeOpenCodeProvider(saved.id);
     if (saved?.kind === "endpoint" && !saved.replaced) await api.removeLocalModel(saved.id, saved.model);
@@ -557,7 +556,7 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
     const turnedOn = method?.kind === "agent" || method?.kind === "native" || saved?.kind === "own" ? methodHarness?.id : undefined;
     if (turnedOn && hiddenAgents.includes(turnedOn)) mutUpdateUiState.run(workspace, { hiddenAgents: hiddenAgents.filter((id) => id !== turnedOn) });
     if (tile?.id === "opencode-go" && uiState.data?.opencodeFreeModels && hideFreeModels)
-      mutUpdateUiState.runWithOptions(workspace, { opencodeFreeModels: false }, { onSuccessData: () => void refreshHarness("opencode").catch(logged("agent refresh")) });
+      mutUpdateUiState.runWithOptions(workspace, { opencodeFreeModels: false }, { onSuccessData: () => void refreshHarness("opencode").catch(() => {}) });
     confirm(saved?.kind === "profile" && method?.kind === "profile" ? { harness: method.harness, profile: saved.id }
       : backedByOpenCode ? { harness: "opencode", ...(saved && saved.kind !== "own" ? { provider: saved.id } : {}) }
         : { harness: methodHarness?.id ?? "opencode" });
@@ -1162,7 +1161,7 @@ export function OpenCodeSignInDialog({ name, first, start, confirm, cancel, isDi
     />
     {error && <p role="alert" className="mt-3 mb-0 text-sm text-accent-red">{error}</p>}
     <div className="mt-5 flex justify-end">
-      <Button onClick={() => { void cancelOpenCodeSignIn(signIn.attempt).catch(logged("sign-in cancel")); cancel(); }} disabled={isDisabled}>{m.settings_page_cancel()}</Button>
+      <Button onClick={() => { void cancelOpenCodeSignIn(signIn.attempt).catch(() => {}); cancel(); }} disabled={isDisabled}>{m.settings_page_cancel()}</Button>
     </div>
   </DialogContent>;
 }
