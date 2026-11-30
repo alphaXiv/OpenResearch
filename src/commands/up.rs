@@ -1584,7 +1584,7 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>, reach: up_remote::Re
         // Internal: the orchestration tools `orx mcp` relays for an agent,
         // authenticated in the handler by that chat's agent token.
         .route("/api/internal/mcp", post(agent_tools::agent_tools))
-        .route("/api/chat/attachments/{name}", get(chat_attachment))
+        .route("/api/chat/attachments/{*name}", get(chat_attachment))
         .route("/api/agent/status", get(agent_status));
     // The window's control API, a contract with every window shipped (src/commands/app/FROZEN.md).
     let app = if state.app_window {
@@ -12276,22 +12276,17 @@ async fn select_chat_branch(
     Ok(Json(json!({ "ok": true })))
 }
 
-/// Raw bytes of a chat attachment, by bare file name.
+/// Raw bytes of a chat attachment, by its server-minted file name.
 async fn chat_attachment(
     Path(name): Path<String>,
     method: Method,
     headers: HeaderMap,
 ) -> std::result::Result<Response, ApiError> {
-    // Names are server-minted (att-<uuid>__<name>[.<ext>]); anything else is rejected.
-    if !name
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
-        || name.contains("..")
-    {
+    if !local::chat::stays_in_attachments_dir(&name) {
         return Err(bad_request("invalid attachment name"));
     }
     let (type_path, file) = tokio::task::spawn_blocking(move || {
-        let path = local::chat::attachments_dir()?.join(&name);
+        let path = local::chat::attachment_path(&local::chat::attachments_dir()?, &name);
         let file = std::fs::File::open(&path).map_err(|_| not_found("attachment"))?;
         let metadata = file.metadata().map_err(|_| not_found("attachment"))?;
         if !metadata.is_file() {

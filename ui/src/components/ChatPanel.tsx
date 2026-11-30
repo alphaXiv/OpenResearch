@@ -2045,13 +2045,14 @@ function messageHasVisibleContent(m: ChatMessage, activePermissionId?: string | 
 function attachmentPartView(p: ChatPart, chatAttachmentUrl: (name: string) => string): { src: string; isImage: boolean; name: string } {
   const raw = p.text ?? "";
   const src = raw.startsWith("data:") ? raw : chatAttachmentUrl(raw);
-  // Server file names embed the original after a `__` marker; optimistic parts
-  // carry the real name on the part instead (no server file yet).
+  // Server file names are `<id>/<name>`, or `att-<uuid>__<name>` from earlier
+  // versions; optimistic parts carry the real name on the part instead (no server file yet).
+  const leaf = raw.slice(raw.lastIndexOf("/") + 1);
   const derived = raw.startsWith("data:")
     ? ""
-    : raw.includes("__")
-      ? raw.slice(raw.indexOf("__") + 2)
-      : raw;
+    : raw.includes("/") || !leaf.includes("__")
+      ? leaf
+      : leaf.slice(leaf.indexOf("__") + 2);
   const name = p.name || derived || "attachment";
   const isImage = raw.startsWith("data:")
     ? isPictureType(raw.slice("data:".length, raw.indexOf(";")))

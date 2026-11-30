@@ -1176,13 +1176,39 @@ fn safe_attachment_name(original: Option<&str>, ext: &str) -> String {
     }
 }
 
-/// Matches the `att-<uuid>__<name>[.<ext>]` names `save_images` mints.
+const ATTACHMENT_ID_LEN: usize = 12;
+
+/// Whether `name` stays inside the attachments dir: one or two parts of ASCII
+/// alphanumerics, `_`, `-` and `.`, none empty or starting with a dot.
+pub(crate) fn stays_in_attachments_dir(name: &str) -> bool {
+    let parts: Vec<&str> = name.split('/').collect();
+    parts.len() <= 2
+        && parts.iter().all(|part| {
+            !part.is_empty()
+                && !part.starts_with('.')
+                && part
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+        })
+}
+
+/// Matches the `<id>/<name>[.<ext>]` names `save_images` mints, and the
+/// `att-<uuid>__<name>[.<ext>]` names earlier versions did.
 pub(crate) fn is_attachment_name(name: &str) -> bool {
-    name.starts_with("att-")
-        && !name.contains("..")
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+    if !stays_in_attachments_dir(name) {
+        return false;
+    }
+    match name.split_once('/') {
+        None => name.starts_with("att-"),
+        Some((id, _)) => id.len() == ATTACHMENT_ID_LEN && id.bytes().all(|b| b.is_ascii_hexdigit()),
+    }
+}
+
+/// The path of an attachment `file_name` in `dir`, with this platform's separators.
+pub(crate) fn attachment_path(dir: &std::path::Path, file_name: &str) -> std::path::PathBuf {
+    file_name
+        .split('/')
+        .fold(dir.to_path_buf(), |path, part| path.join(part))
 }
 
 #[cfg(test)]
@@ -1220,7 +1246,110 @@ mod attachment_name_tests {
             );
             assert_eq!(std::fs::read(&attachment.path).unwrap(), b"# Notes\n");
         }
-        assert!(saved[0].file_name.ends_with("__notes.md"));
+        assert!(saved[0].file_name.ends_with("/notes.md"));
+        assert_ne!(saved[0].file_name, saved[1].file_name);
+    }
+
+    #[test]
+    fn a_saved_attachment_sits_in_a_short_folder_under_its_own_name() {
+        let upload = ImageAttachment {
+            media_type: "image/png".into(),
+            data_base64: base64::engine::general_purpose::STANDARD.encode(b"png"),
+            name: Some("image.png".into()),
+        };
+        let saved = save_images(&[upload.clone(), upload]).unwrap();
+        for attachment in &saved {
+            let folder = attachment.path.parent().unwrap();
+            assert_eq!(attachment.path.file_name().unwrap(), "image.png");
+            assert_eq!(folder.parent().unwrap(), super::attachments_dir().unwrap());
+            assert_eq!(folder.file_name().unwrap().len(), super::ATTACHMENT_ID_LEN);
+            assert_eq!(
+                super::attachment_path(&super::attachments_dir().unwrap(), &attachment.file_name),
+                attachment.path
+            );
+        }
+        assert_ne!(saved[0].path, saved[1].path);
+    }
+
+    #[test]
+    fn a_retried_turn_finds_attachments_under_either_name() {
+        let dir = super::attachments_dir().unwrap();
+        std::fs::write(dir.join("att-1__old.png"), b"old").unwrap();
+        std::fs::create_dir_all(dir.join("3f8fc1977462")).unwrap();
+        std::fs::write(dir.join("3f8fc1977462/my__new.png"), b"new").unwrap();
+        let part = |name: &str| super::WirePart::image(name, name);
+        let parts = [
+            part("att-1__old.png"),
+            part("3f8fc1977462/my__new.png"),
+            part("3f8fc1977462/missing.png"),
+            part("../att-1__old.png"),
+            part("/att-1__old.png"),
+        ];
+
+        let saved = super::replayed_attachments(&parts).unwrap();
+
+        let found: Vec<_> = saved
+            .iter()
+            .map(|attachment| {
+                (
+                    attachment.file_name.as_str(),
+                    attachment.display_name.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("att-1__old.png", "old.png"),
+                ("3f8fc1977462/my__new.png", "my__new.png")
+            ]
+        );
+    }
+
+    #[test]
+    fn minted_and_earlier_names_are_attachment_names() {
+        assert!(is_attachment_name("3f8fc1977462/image.png"));
+        assert!(is_attachment_name("att-6f1c__image.png"));
+        for name in [
+            "",
+            "image.png",
+            "3f8fc1977462",
+            "3f8fc1977462/",
+            "3f8fc197746/image.png",
+            "3f8fc19774zz/image.png",
+            "att-6f1c/image.png",
+            "3f8fc1977462/a/b.png",
+            "3f8fc1977462/.hidden",
+            "../3f8fc1977462/image.png",
+            "/3f8fc1977462/image.png",
+            "3f8fc1977462//image.png",
+            "3f8fc1977462/..",
+            "3f8fc1977462/a b.png",
+        ] {
+            assert!(!is_attachment_name(name), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn a_served_name_cannot_leave_the_attachments_dir() {
+        for name in ["notes.txt", "att-1__a.png", "3f8fc1977462/image.png"] {
+            assert!(super::stays_in_attachments_dir(name), "{name}");
+        }
+        for name in [
+            "",
+            "/",
+            "/etc/passwd",
+            "../x",
+            "a/../x",
+            "a/b/c",
+            "a//b",
+            "a/",
+            ".",
+            "a/.",
+            "a\\b",
+        ] {
+            assert!(!super::stays_in_attachments_dir(name), "{name:?}");
+        }
     }
 
     fn saved_name(media_type: &str, original: &str) -> String {
@@ -1243,15 +1372,15 @@ mod attachment_name_tests {
         assert_eq!(saved_name("", "evil.m d"), "evil");
         assert_eq!(saved_name("", "../../x.%2e"), "x");
         for name in ["notes v2.md", "../../x.%2e", "résumé.pdf", "a.b.c.d"] {
-            let saved = format!("att-00__{}", saved_name("", name));
+            let saved = format!("000000000000/{}", saved_name("", name));
             assert!(is_attachment_name(&saved), "{saved}");
         }
     }
 }
 
-/// Decode pasted/uploaded attachments to the attachments dir. The original file
-/// name (when present) is preserved after a `__` marker so the transcript and the
-/// agent see a meaningful name; the uuid prefix keeps names collision-free.
+/// Decode pasted/uploaded attachments to the attachments dir, each in a folder
+/// of its own so the file keeps its original name (when present) and the agent
+/// sees a short, meaningful path: `<id>/<name>`.
 fn save_images(images: &[ImageAttachment]) -> Result<Vec<SavedAttachment>> {
     if images.is_empty() {
         return Ok(Vec::new());
@@ -1264,10 +1393,17 @@ fn save_images(images: &[ImageAttachment]) -> Result<Vec<SavedAttachment>> {
             .decode(img.data_base64.as_bytes())
             .map_err(|e| anyhow!("bad attachment data: {e}"))?;
         let safe = safe_attachment_name(img.name.as_deref(), &ext);
-        let file_name = format!("att-{}__{safe}", uuid::Uuid::new_v4());
-        let path = dir.join(&file_name);
-        std::fs::write(&path, bytes)
-            .map_err(|e| anyhow!("Could not write {}: {}", path.display(), e))?;
+        let id = uuid::Uuid::new_v4().simple().to_string()[..ATTACHMENT_ID_LEN].to_string();
+        let folder = dir.join(&id);
+        // Not `create_dir_all`: an id already in use is an error, not a shared folder.
+        std::fs::create_dir(&folder)
+            .map_err(|e| anyhow!("Could not create {}: {}", folder.display(), e))?;
+        let path = folder.join(&safe);
+        if let Err(e) = std::fs::write(&path, bytes) {
+            let _ = std::fs::remove_dir(&folder);
+            return Err(anyhow!("Could not write {}: {}", path.display(), e));
+        }
+        let file_name = format!("{id}/{safe}");
         // Original basename, minus control chars so it can't break out of the
         // <attached-files> block it's injected into; falls back to the safe name.
         let display_name = img
@@ -9962,10 +10098,13 @@ fn rebase_prepared_attachment_paths(input: &str) -> String {
             let Some((_, file_name)) = normalized.rsplit_once("/chat-attachments/") else {
                 return line.to_string();
             };
-            if file_name.is_empty() || file_name.contains('/') {
+            if !stays_in_attachments_dir(file_name) {
                 return line.to_string();
             }
-            format!("{label} — {}", current_dir.join(file_name).display())
+            format!(
+                "{label} — {}",
+                attachment_path(&current_dir, file_name).display()
+            )
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -11192,19 +11331,22 @@ fn replayed_attachments(parts: &[WirePart]) -> Result<Vec<SavedAttachment>> {
         let Some(file_name) = part.text.clone() else {
             continue;
         };
-        // Names are server-minted (`att-<uuid>__<name>`); anything with a path
-        // separator did not come from `save_images`.
-        if file_name.contains('/') || file_name.contains('\\') || file_name.contains("..") {
+        // Names are server-minted; anything that could leave the attachments
+        // dir did not come from `save_images`.
+        if !stays_in_attachments_dir(&file_name) {
             continue;
         }
-        let path = dir.join(&file_name);
+        let path = attachment_path(&dir, &file_name);
         if !path.exists() {
             continue;
         }
-        let display_name = file_name
-            .split_once("__")
-            .map(|(_, name)| name.to_string())
-            .unwrap_or_else(|| file_name.clone());
+        let display_name = match file_name.rsplit_once('/') {
+            Some((_, name)) => name,
+            None => file_name
+                .split_once("__")
+                .map_or(file_name.as_str(), |(_, name)| name),
+        }
+        .to_string();
         saved.push(SavedAttachment {
             file_name,
             path,
@@ -16511,13 +16653,13 @@ for line in sys.stdin:
 
     #[test]
     fn prepared_attachment_paths_rebase_after_data_directory_moves() {
-        let input =
-            "<attached-files>\n- paper — /old/data/chat-attachments/file.pdf\n</attached-files>";
+        let input = "<attached-files>\n- paper — /old/data/chat-attachments/file.pdf\n- image.png — /old/data/chat-attachments/3f8fc1977462/image.png\n</attached-files>";
         let rebased = rebase_prepared_attachment_paths(input);
+        let dir = attachments_dir().unwrap();
+        assert!(rebased.contains(&dir.join("file.pdf").display().to_string()));
         assert!(rebased.contains(
-            &attachments_dir()
-                .unwrap()
-                .join("file.pdf")
+            &dir.join("3f8fc1977462")
+                .join("image.png")
                 .display()
                 .to_string()
         ));
