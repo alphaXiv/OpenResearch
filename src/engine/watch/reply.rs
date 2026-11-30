@@ -3,6 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
+
+use super::doc::*;
 use unicode_segmentation::UnicodeSegmentation;
 
 /// The longest run sentence, in displayed characters, at the numbers it reads now.
@@ -286,12 +288,15 @@ pub(super) fn read(
         let mut answer = answer.cloned();
         if let Some(answer) = answer.as_mut() {
             if let Some(line) = answer.get("line").and_then(Value::as_str) {
-                answer["line"] = Value::from(line.replace(&format!("{{{}:", run.key), "{"));
+                let line = Value::from(line.replace(&format!("{{{}:", run.key), "{"));
+                if let Some(answer) = answer.as_object_mut() {
+                    answer.insert("line".to_owned(), line);
+                }
             }
         }
         let flagged = answer
             .as_ref()
-            .is_some_and(|answer| answer["status"] == "flag");
+            .is_some_and(|answer| RunAnswer(answer).status() == "flag");
         let mut valid_template = None;
         let mut supports_flag = true;
         match answer_of(answer.as_ref(), run.sentence, run.setup, &mut |template| {
@@ -336,7 +341,7 @@ pub(super) fn read(
         let refused = !read.runs.contains_key(run.key);
         if let Some(line) = answer
             .as_ref()
-            .and_then(|answer| answer["line"].as_str())
+            .and_then(|answer| RunAnswer(answer).line().as_str())
             .filter(|line| {
                 refused
                     && flagged
@@ -503,8 +508,8 @@ fn answer_of(
         Some(Value::Array(items)) => items
             .iter()
             .map(|item| {
-                let from = item["from"].as_u64();
-                let to = item["to"].as_u64();
+                let from = Span(item).from().as_u64();
+                let to = Span(item).to().as_u64();
                 from.zip(to).ok_or_else(|| {
                     "evidence is a list of {\"from\": BYTE, \"to\": BYTE}".to_owned()
                 })
@@ -602,7 +607,8 @@ fn check_trend(
                 run.key
             ));
         }
-        let mut points = run.shown_signals[name]["points"]
+        let mut points = DigestSignal(&run.shown_signals[name])
+            .points()
             .as_array()
             .into_iter()
             .flatten()
@@ -622,7 +628,7 @@ fn check_trend(
             false
         } else {
             let improves = direction.name("better").is_some();
-            match run.shown_signals[name]["better"].as_str() {
+            match DigestSignal(&run.shown_signals[name]).better().as_str() {
                 Some("higher") => improves,
                 Some("lower") => !improves,
                 _ => {

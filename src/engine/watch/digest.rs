@@ -4,6 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Map, Value};
 
+use super::super::view::doc::*;
+use super::doc::*;
+
 /// The serialized digest's ceiling.
 pub(super) const MAX_BYTES: usize = 16 * 1024;
 /// Tokens one request of a look may hold: its system prompt and the digest.
@@ -487,12 +490,15 @@ fn log_excerpts(log: &LogRead, budget: usize) -> (Vec<Value>, Vec<(u64, u64)>, u
             let line = &log.lines[*index];
             excerpts.push((line.from, line.to));
             let times = seen[&line.text].1;
-            let mut entry =
-                json!({"from": line.from, "to": line.to, "text": clip(&line.text, MAX_LINE)});
+            let mut entry = Map::from_iter([
+                ("from".to_owned(), json!(line.from)),
+                ("to".to_owned(), json!(line.to)),
+                ("text".to_owned(), json!(clip(&line.text, MAX_LINE))),
+            ]);
             if times > 1 {
-                entry["times"] = json!(times);
+                entry.insert("times".to_owned(), json!(times));
             }
-            entry
+            Value::Object(entry)
         })
         .collect();
     (lines, excerpts, omitted)
@@ -500,7 +506,7 @@ fn log_excerpts(log: &LogRead, budget: usize) -> (Vec<Value>, Vec<(u64, u64)>, u
 
 /// The points of a signal the sentence reads, newest last, rounded to what the eye uses.
 fn points(body: &Value, name: &str, keep: usize) -> Value {
-    let series = body["series"][name]
+    let series = Monitor(body).series()[name]
         .as_array()
         .map_or(&[][..], Vec::as_slice);
     let recent = &series[series.len().saturating_sub(keep)..];
@@ -526,11 +532,11 @@ fn run_json(
     parents: &[(&Value, String)],
     trim: &Trim,
 ) -> Value {
-    let signals = &run.body["view"]["signals"];
+    let signals = Monitor(run.body).view().signals();
     let bound = super::bound_signals(run.body, run.summary);
     let mut values = Map::new();
     let mut logged = Map::new();
-    let latest = run.body["latest"].as_object();
+    let latest = Monitor(run.body).latest().as_object();
     for (name, value) in latest.into_iter().flatten().take(32) {
         let spec = &signals[name];
         if !spec.is_object() {
@@ -540,130 +546,149 @@ fn run_json(
         if !trim.unread && !bound.contains(name) {
             continue;
         }
-        let mut entry = json!({"now": value});
-        if let Some(label) = spec["label"].as_str().filter(|label| label != name) {
-            entry["label"] = json!(label);
+        let mut entry = Map::from_iter([("now".to_owned(), value.clone())]);
+        if let Some(label) = Spec(spec).label().as_str().filter(|label| label != name) {
+            entry.insert("label".to_owned(), json!(label));
         }
         for key in ["unit", "better"] {
             if let Some(text) = spec[key].as_str() {
-                entry[key] = json!(text);
+                entry.insert(key.to_owned(), json!(text));
             }
         }
-        let vs = &run.summary["bindings"][format!("{name}.vs")];
+        let vs = &Summary(run.summary).bindings()[format!("{name}.vs")];
         if vs.is_object() {
-            let key = if vs["step"].is_number() {
+            let key = if Vs(vs).step().is_number() {
                 "vsParentAtThisStep"
             } else {
                 "vsParentAtItsEnd"
             };
-            entry[key] = json!(super::versus_text(Some(vs), spec));
+            entry.insert(key.to_owned(), json!(super::versus_text(Some(vs), spec)));
         }
         if bound.contains(name) {
-            entry["points"] = points(run.body, name, trim.points);
+            entry.insert("points".to_owned(), points(run.body, name, trim.points));
         }
-        values.insert(name.clone(), entry);
+        values.insert(name.clone(), Value::Object(entry));
     }
-    let progress = &run.summary["stage"];
-    let stages: Vec<Value> = run.body["phases"]
+    let progress = Summary(run.summary).stage();
+    let stages: Vec<Value> = Monitor(run.body)
+        .phases()
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|phase| {
-            let name = phase["name"].as_str()?;
-            let state = if phase["endedAt"].is_number() {
+            let name = Stage(phase).name().as_str()?;
+            let state = if Stage(phase).ended_at().is_number() {
                 "done"
-            } else if phase["startedAt"].is_number() {
+            } else if Stage(phase).started_at().is_number() {
                 "now"
             } else {
                 "next"
             };
-            let mut stage = json!({"name": name, "state": state});
-            if phase["planned"] == false {
-                stage["planned"] = json!(false);
+            let mut stage = Map::from_iter([
+                ("name".to_owned(), json!(name)),
+                ("state".to_owned(), json!(state)),
+            ]);
+            if Stage(phase).planned() == false {
+                stage.insert("planned".to_owned(), json!(false));
             }
-            Some(stage)
+            Some(Value::Object(stage))
         })
         .collect();
-    let mut entry = json!({
-        "key": run.key,
-        "label": run.label,
-        "experiment": run.experiment,
-        "state": run.state,
-        "signals": values,
-        "reportOn": bound,
-        "setup": super::in_setup(run.body),
-    });
+    let mut entry = Map::from_iter([
+        ("key".to_owned(), json!(run.key)),
+        ("label".to_owned(), json!(run.label)),
+        ("experiment".to_owned(), json!(run.experiment)),
+        ("state".to_owned(), json!(run.state)),
+        ("signals".to_owned(), json!(values)),
+        ("reportOn".to_owned(), json!(bound)),
+        ("setup".to_owned(), json!(super::in_setup(run.body))),
+    ]);
     if !logged.is_empty() && trim.logged {
-        entry["alsoLogged"] = json!(logged);
+        entry.insert("alsoLogged".to_owned(), json!(logged));
     }
     if let Some(elapsed) = &run.elapsed {
-        entry["elapsed"] = json!(elapsed);
+        entry.insert("elapsed".to_owned(), json!(elapsed));
     }
-    if progress.is_object() {
-        entry["progress"] = progress.clone();
+    if progress.0.is_object() {
+        entry.insert("progress".to_owned(), progress.0.clone());
     }
     if !stages.is_empty() {
-        entry["stages"] = json!(stages);
+        entry.insert("stages".to_owned(), json!(stages));
     }
-    if let Some(eta) = run.body["estimate"]["midMs"]
+    if let Some(eta) = Monitor(run.body)
+        .estimate()
+        .mid_ms()
         .as_i64()
-        .filter(|_| run.body["estimate"]["pending"] != true)
+        .filter(|_| Monitor(run.body).estimate().pending() != true)
     {
-        entry["leftAbout"] = json!(super::super::monitor::short(eta));
+        entry.insert(
+            "leftAbout".to_owned(),
+            json!(super::super::monitor::short(eta)),
+        );
     }
-    if let Some(pace) = run.body["pace"].as_object() {
-        entry["pace"] = json!(format!(
-            "{}x slower than the {} run at this stage",
-            pace.get("times").cloned().unwrap_or_default(),
-            pace.get("than").and_then(Value::as_str).unwrap_or("parent")
-        ));
+    let pace = Monitor(run.body).pace();
+    if pace.0.is_object() {
+        entry.insert(
+            "pace".to_owned(),
+            json!(format!(
+                "{}x slower than the {} run at this stage",
+                pace.times(),
+                pace.than().as_str().unwrap_or("parent")
+            )),
+        );
     }
-    if let Some(error) = run.body["logError"].as_str() {
-        entry["lastError"] = json!(error);
+    if let Some(error) = Monitor(run.body).log_error().as_str() {
+        entry.insert("lastError".to_owned(), json!(error));
     }
     if !run.counts.is_empty() {
-        entry["counts"] = json!(run.counts);
+        entry.insert("counts".to_owned(), json!(run.counts));
     }
     if let Some(brief) = run.brief {
         if let Some((_, id)) = briefs.iter().find(|(b, _)| *b == brief) {
-            entry["brief"] = json!(id);
+            entry.insert("brief".to_owned(), json!(id));
         }
     }
     if let Some(parent) = run.parent {
         if let Some((_, id)) = parents.iter().find(|(p, _)| *p == parent) {
-            entry["parent"] = json!(id);
+            entry.insert("parent".to_owned(), json!(id));
         }
     }
     if !run.previous.is_empty() {
-        entry["previous"] = run.previous[run.previous.len().saturating_sub(trim.previous)..]
-            .iter()
-            .map(|(template, text)| json!({"line": template, "read": text}))
-            .collect();
+        entry.insert(
+            "previous".to_owned(),
+            run.previous[run.previous.len().saturating_sub(trim.previous)..]
+                .iter()
+                .map(|(template, text)| json!({"line": template, "read": text}))
+                .collect(),
+        );
     }
     if !run.why.is_empty() {
-        entry["lookingBecause"] = json!(run.why);
+        entry.insert("lookingBecause".to_owned(), json!(run.why));
     }
     if !run.kept.is_empty() {
-        entry["keptGoingAfter"] = json!(run.kept);
+        entry.insert("keptGoingAfter".to_owned(), json!(run.kept));
     }
     if !run.noted.is_empty() {
-        entry["notedWhileFlagOpen"] = run
-            .noted
-            .iter()
-            .map(|noted| {
-                let evidence = &noted["evidence"];
-                let lines: Vec<&Value> = evidence["lines"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .take(3)
-                    .collect();
-                json!({"said": noted["said"], "lines": lines,
-                       "from": evidence["byteFrom"], "to": evidence["byteTo"]})
-            })
-            .collect();
+        entry.insert(
+            "notedWhileFlagOpen".to_owned(),
+            run.noted
+                .iter()
+                .map(|noted| {
+                    let evidence = Noted(noted).evidence();
+                    let lines: Vec<&Value> = evidence
+                        .lines()
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .take(3)
+                        .collect();
+                    json!({"said": Noted(noted).said(), "lines": lines,
+                       "from": evidence.byte_from(), "to": evidence.byte_to()})
+                })
+                .collect(),
+        );
     }
-    entry
+    Value::Object(entry)
 }
 
 /// `text` in at most `max` UTF-8 bytes, ending in "…" when cut.
@@ -740,30 +765,33 @@ pub(super) fn build(shared: &Shared, runs: &[Run], room: usize) -> Digest {
         }
     }
     let assemble = |trim: &Trim, entries: Vec<Value>| -> Value {
-        let mut digest = json!({"locale": shared.locale});
+        let mut digest = Map::from_iter([("locale".to_owned(), json!(shared.locale))]);
         if let Some(notes) = notes.as_ref().and_then(Value::as_str) {
-            digest["notes"] = json!(clip_bytes(notes, trim.notes));
+            digest.insert("notes".to_owned(), json!(clip_bytes(notes, trim.notes)));
         }
         if let Some(previous) = shared.summary {
-            digest["summary"] = json!({
+            digest.insert("summary".to_owned(), json!({
                 "previous": previous.iter().map(|(template, text)| json!({"line": template, "read": text})).collect::<Vec<_>>(),
-            });
+            }));
         }
         if !briefs.is_empty() {
-            digest["briefs"] = briefs
+            digest.insert("briefs".to_owned(), briefs
                 .iter()
                 .zip(&clean_briefs)
                 .map(|((_, id), clean)| json!({"id": id, "lines": brief_within(clean, trim.brief)}))
-                .collect();
+                .collect());
         }
         if !parents.is_empty() {
-            digest["parents"] = parents
-                .iter()
-                .map(|(parent, id)| json!({"id": id, "run": parent}))
-                .collect();
+            digest.insert(
+                "parents".to_owned(),
+                parents
+                    .iter()
+                    .map(|(parent, id)| json!({"id": id, "run": parent}))
+                    .collect(),
+            );
         }
-        digest["runs"] = json!(entries);
-        digest
+        digest.insert("runs".to_owned(), json!(entries));
+        Value::Object(digest)
     };
     let size = |digest: &Value| serde_json::to_string(digest).map_or(0, |text| text.len());
     let framing = 512;
@@ -838,8 +866,8 @@ pub(super) fn build(shared: &Shared, runs: &[Run], room: usize) -> Digest {
     // What earlier looks noted may be cited again by its bytes.
     for run in runs {
         let cited = run.noted.iter().filter_map(|noted| {
-            let evidence = &noted["evidence"];
-            Some((evidence["byteFrom"].as_u64()?, evidence["byteTo"].as_u64()?))
+            let evidence = Noted(noted).evidence();
+            Some((evidence.byte_from().as_u64()?, evidence.byte_to().as_u64()?))
         });
         excerpts
             .entry(run.key.to_owned())
@@ -898,14 +926,17 @@ pub(super) fn build(shared: &Shared, runs: &[Run], room: usize) -> Digest {
         let run = &runs[index];
         let (lines, omitted_lines) = since.remove(&index).unwrap_or_default();
         let held = held_lines[&index];
-        let mut log = json!({"from": run.log.from, "to": run.log.to});
-        if let Some(why) = &run.log.unavailable {
-            log = json!({"unavailable": why});
-        }
+        let mut log = match &run.log.unavailable {
+            Some(why) => Map::from_iter([("unavailable".to_owned(), json!(why))]),
+            None => Map::from_iter([
+                ("from".to_owned(), json!(run.log.from)),
+                ("to".to_owned(), json!(run.log.to)),
+            ]),
+        };
         if let Some(head) = firsts.remove(&index).filter(|head| !head.is_empty()) {
-            log["firstLines"] = json!(head);
+            log.insert("firstLines".to_owned(), json!(head));
         }
-        log["sinceLastLook"] = json!(lines);
+        log.insert("sinceLastLook".to_owned(), json!(lines));
         let mut left_out = Vec::new();
         if omitted_lines > 0 {
             left_out.push(format!("{omitted_lines} more lines"));
@@ -925,9 +956,11 @@ pub(super) fn build(shared: &Shared, runs: &[Run], room: usize) -> Digest {
             ));
         }
         if !left_out.is_empty() {
-            log["leftOut"] = json!(left_out.join("; "));
+            log.insert("leftOut".to_owned(), json!(left_out.join("; ")));
         }
-        entries[index]["log"] = log;
+        if let Some(entry) = entries[index].as_object_mut() {
+            entry.insert("log".to_owned(), Value::Object(log));
+        }
         let mut cut = Vec::new();
         if omitted_lines > 0 {
             cut.push(format!("{omitted_lines} new log lines"));
@@ -935,7 +968,7 @@ pub(super) fn build(shared: &Shared, runs: &[Run], room: usize) -> Digest {
         let bound = super::bound_signals(run.body, run.summary);
         if trim.points < TRIMS[0].points
             && bound.iter().any(|name| {
-                run.body["series"][name]
+                Monitor(run.body).series()[name]
                     .as_array()
                     .is_some_and(|points| points.len() > trim.points)
             })
@@ -948,8 +981,8 @@ pub(super) fn build(shared: &Shared, runs: &[Run], room: usize) -> Digest {
         if run.previous.len() > trim.previous {
             cut.push("its earlier sentences".into());
         }
-        let declared = run.body["view"]["signals"].as_object();
-        let latest = run.body["latest"].as_object();
+        let declared = Monitor(run.body).view().signals().as_object();
+        let latest = Monitor(run.body).latest().as_object();
         let named = |name: &&String| declared.is_some_and(|signals| signals.contains_key(*name));
         if !trim.logged && latest.into_iter().flatten().any(|(name, _)| !named(&name)) {
             cut.push("values no signal names".into());

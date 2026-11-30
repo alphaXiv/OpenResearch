@@ -1,6 +1,9 @@
 //! The run view an agent writes: markup orx parses, checks and serves as a tree. The markup is
 //! stored as written and the tree is derived from it on every read, never stored beside it.
 
+pub(super) mod doc;
+
+use doc::*;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
@@ -782,14 +785,18 @@ impl Parser<'_> {
                 let (x, y) = (self.name(x)?, self.name(y)?);
                 self.refer(*child, format!("{path}.series[{i}].x"), column(&from), &x);
                 self.refer(*child, format!("{path}.series[{i}].y"), column(&from), &y);
-                let mut one = json!({"x": x, "y": y});
+                let mut one =
+                    Map::from_iter([("x".to_owned(), json!(x)), ("y".to_owned(), json!(y))]);
                 if let Some(label) = attributes.get("label") {
-                    one["label"] = json!(self.text(label, 80)?);
+                    one.insert("label".to_owned(), json!(self.text(label, 80)?));
                 }
                 if let Some(drawn) = attributes.get("ghost") {
-                    one["ghost"] = json!(self.choice(drawn, &["true", "false"])? == "true");
+                    one.insert(
+                        "ghost".to_owned(),
+                        json!(self.choice(drawn, &["true", "false"])? == "true"),
+                    );
                 }
-                series.push(one);
+                series.push(Value::Object(one));
             }
             block.insert("series".into(), json!(series));
         }
@@ -1043,7 +1050,7 @@ pub(crate) fn markup(tree: &Value) -> String {
             .join(" ")
     };
     let mut lines = Vec::new();
-    for (name, spec) in tree["signals"].as_object().into_iter().flatten() {
+    for (name, spec) in Tree(tree).signals().as_object().into_iter().flatten() {
         let mut line = format!("<signal name=\"{name}\"");
         for (key, value) in spec.as_object().into_iter().flatten() {
             if key == "label" && value == name {
@@ -1058,13 +1065,13 @@ pub(crate) fn markup(tree: &Value) -> String {
         }
         lines.push(format!("{line} />"));
     }
-    let headline = names(&tree["headline"]);
+    let headline = names(Tree(tree).headline());
     lines.push(if headline.is_empty() {
         "<view>".into()
     } else {
         format!("<view headline=\"{headline}\">")
     });
-    for block in tree["blocks"].as_array().into_iter().flatten() {
+    for block in Tree(tree).blocks().as_array().into_iter().flatten() {
         let mut line = String::new();
         let attribute = |line: &mut String, key: &str, value: &Value| {
             let text = match value {
@@ -1113,7 +1120,7 @@ pub(crate) fn markup(tree: &Value) -> String {
                 attribute(&mut line, key, value);
             }
         }
-        match block["series"].as_array() {
+        match Block(block).series().as_array() {
             Some(series) => {
                 lines.push(format!("{line}>"));
                 for one in series {
@@ -1154,7 +1161,7 @@ pub(crate) fn stored(experiment: &str, raw: Option<&str>) -> crate::error::Resul
     let settings: Value = serde_json::from_str(raw).map_err(|error| {
         crate::error::anyhow!("Experiment {experiment}'s run view settings are unreadable: {error}")
     })?;
-    Ok(settings["view"].as_str().map(str::to_owned))
+    Ok(Settings(&settings).view().as_str().map(str::to_owned))
 }
 
 /// The patterns in the experiment's stored monitor settings.
@@ -1517,26 +1524,36 @@ pub(crate) fn described(store: &crate::store::Store, id: &str) -> Result<Value, 
     experiment_of(store, id)?;
     let raw = store.run_monitor_json(id)?;
     let mut described = view_of(store, id, raw.as_deref())?;
-    described["patterns"] = json!(stored_patterns(id, raw.as_deref())?.patterns);
-    described["plan"] = json!(stored_plan(id, raw.as_deref())?);
+    described.insert(
+        "patterns".to_owned(),
+        json!(stored_patterns(id, raw.as_deref())?.patterns),
+    );
+    described.insert("plan".to_owned(), json!(stored_plan(id, raw.as_deref())?));
     let rules = super::rules::stored(id, raw.as_deref())?;
-    described["rules"] = json!(rules
-        .iter()
-        .map(super::rules::Rule::json)
-        .collect::<Vec<_>>());
+    described.insert(
+        "rules".to_owned(),
+        json!(rules
+            .iter()
+            .map(super::rules::Rule::json)
+            .collect::<Vec<_>>()),
+    );
     let settings: Value = raw
         .as_deref()
         .and_then(|raw| serde_json::from_str(raw).ok())
         .unwrap_or(Value::Null);
     for key in ["brief", "watch"] {
         if settings[key].is_object() {
-            described[key] = settings[key].clone();
+            described.insert(key.to_owned(), settings[key].clone());
         }
     }
-    Ok(described)
+    Ok(Value::Object(described))
 }
 
-fn view_of(store: &crate::store::Store, id: &str, raw: Option<&str>) -> Result<Value, Refusal> {
+fn view_of(
+    store: &crate::store::Store,
+    id: &str,
+    raw: Option<&str>,
+) -> Result<Map<String, Value>, Refusal> {
     let etag = etag(raw);
     if let Some(markup) = stored(id, raw)? {
         let tree = compile(&markup)
@@ -1547,9 +1564,13 @@ fn view_of(store: &crate::store::Store, id: &str, raw: Option<&str>) -> Result<V
                 ))
             })?
             .tree;
-        return Ok(
-            json!({"markup": markup, "tree": tree, "etag": etag, "fromExperimentId": id, "isDefault": false}),
-        );
+        return Ok(Map::from_iter([
+            ("markup".to_owned(), json!(markup)),
+            ("tree".to_owned(), tree),
+            ("etag".to_owned(), json!(etag)),
+            ("fromExperimentId".to_owned(), json!(id)),
+            ("isDefault".to_owned(), json!(false)),
+        ]));
     }
     let mut tree = super::monitor::default_view(None);
     for run in store.list_runs_by_experiment(id)?.iter().take(NEWEST_RUNS) {
@@ -1558,9 +1579,14 @@ fn view_of(store: &crate::store::Store, id: &str, raw: Option<&str>) -> Result<V
             break;
         }
     }
-    Ok(
-        json!({"markup": null, "derived": markup(&tree), "tree": tree, "etag": etag, "fromExperimentId": id, "isDefault": true}),
-    )
+    Ok(Map::from_iter([
+        ("markup".to_owned(), Value::Null),
+        ("derived".to_owned(), json!(markup(&tree))),
+        ("tree".to_owned(), tree),
+        ("etag".to_owned(), json!(etag)),
+        ("fromExperimentId".to_owned(), json!(id)),
+        ("isDefault".to_owned(), json!(true)),
+    ]))
 }
 
 /// Saves the view's `markup` if it parses and names only signals the experiment's runs
@@ -1693,25 +1719,28 @@ pub(crate) fn set(
     let mut settings: Map<String, Value> =
         serde_json::from_str(&saved).expect("saved run settings serialize a JSON object");
     let markup = settings.get("view").and_then(Value::as_str);
-    let mut answer = json!({
-        "markup": markup,
-        "isDefault": markup.is_none(),
-        "fromExperimentId": id,
-        "etag": etag(Some(&saved)),
-        "pending": pending,
-    });
+    let mut answer = Map::from_iter([
+        ("markup".to_owned(), json!(markup)),
+        ("isDefault".to_owned(), json!(markup.is_none())),
+        ("fromExperimentId".to_owned(), json!(id)),
+        ("etag".to_owned(), json!(etag(Some(&saved)))),
+        ("pending".to_owned(), json!(pending)),
+    ]);
     if let Some(tree) = tree {
-        answer["tree"] = tree;
+        answer.insert("tree".to_owned(), tree);
     }
     for key in ["patterns", "plan", "rules"] {
-        answer[key] = settings.remove(key).unwrap_or_else(|| json!([]));
+        answer.insert(
+            key.to_owned(),
+            settings.remove(key).unwrap_or_else(|| json!([])),
+        );
     }
     for key in ["brief", "watch"] {
         if let Some(value) = settings.remove(key).filter(Value::is_object) {
-            answer[key] = value;
+            answer.insert(key.to_owned(), value);
         }
     }
-    Ok(answer)
+    Ok(Value::Object(answer))
 }
 
 /// `POST /api/v2/runs/:id/view/check`: checks `markup`, or the view its experiment saved, against
@@ -1750,72 +1779,96 @@ pub(crate) fn check(
     };
     let folded = folded.or(kept.as_deref());
     let seen = folded.map(Seen::of).unwrap_or_default();
-    let mut report = json!({
-        "runId": run,
-        "experimentId": experiment,
-        "status": row.status,
-        "seen": {"signals": seen.signals, "tables": seen.tables},
-        "markup": markup,
-        "tree": null,
-        "pending": [],
-    });
+    let mut report = Map::from_iter([
+        ("runId".to_owned(), json!(run)),
+        ("experimentId".to_owned(), json!(experiment)),
+        ("status".to_owned(), json!(row.status)),
+        (
+            "seen".to_owned(),
+            json!({"signals": seen.signals, "tables": seen.tables}),
+        ),
+        ("markup".to_owned(), json!(markup)),
+        ("tree".to_owned(), Value::Null),
+        ("pending".to_owned(), json!([])),
+    ]);
+    let mut incomplete_through = None;
     if let Some((folded, tally)) = folded.and_then(|f| Some((f, f.tally.as_ref()?))) {
         let regexes = folded
             .patterns
             .as_ref()
             .map(|p| p.regexes())
             .unwrap_or_default();
-        report["lines"] = json!(tally.entries);
-        report["read"] =
-            json!({"bytes": folded.cursor.offset, "complete": folded.coverage.complete});
-        report["patterns"] = tally
-            .hits
-            .iter()
-            .zip(regexes)
-            .map(|(hit, regex)| {
-                let first = hit
-                    .first
-                    .as_ref()
-                    .map(|(line, text)| json!({"line": line, "text": text}));
-                json!({"regex": regex, "matched": hit.matched, "first": first})
-            })
-            .collect();
+        report.insert("lines".to_owned(), json!(tally.entries));
+        if !folded.coverage.complete {
+            incomplete_through = Some(folded.cursor.offset);
+        }
+        report.insert(
+            "read".to_owned(),
+            json!({"bytes": folded.cursor.offset, "complete": folded.coverage.complete}),
+        );
+        report.insert(
+            "patterns".to_owned(),
+            tally
+                .hits
+                .iter()
+                .zip(regexes)
+                .map(|(hit, regex)| {
+                    let first = hit
+                        .first
+                        .as_ref()
+                        .map(|(line, text)| json!({"line": line, "text": text}));
+                    json!({"regex": regex, "matched": hit.matched, "first": first})
+                })
+                .collect(),
+        );
     }
     if let Some(folded) = folded {
-        report["stages"] = folded.phases.iter()
+        report.insert("stages".to_owned(), folded.phases.iter()
             .map(|p| json!({"name": p.name, "done": p.done, "of": p.of, "unit": p.unit, "source": p.source}))
-            .collect();
+            .collect());
     }
     let mut monitor = super::monitor::monitor(store, &row)?.1;
-    report["disagrees"] = monitor["disagrees"].take();
-    if let Some(markup) = report["markup"].as_str().map(str::to_owned) {
+    report.insert(
+        "disagrees".to_owned(),
+        monitor
+            .get_mut("disagrees")
+            .map(Value::take)
+            .unwrap_or_default(),
+    );
+    if let Some(markup) = markup {
         let compiled =
             compile(&markup).map_err(|problem| Refusal::Invalid(problem.text(&name, &fix)))?;
         let pending = compiled.check(&seen).map_err(|problem| {
             let mut message = problem.text(&name, &fix);
-            if report["read"]["complete"] == false {
-                let byte = report["read"]["bytes"].as_u64().unwrap_or_default();
+            if let Some(byte) = incomplete_through {
                 message.push_str(&format!(
                     " Log coverage was incomplete through byte {byte}. The missing names may appear outside the checked bytes."
                 ));
             }
             Refusal::Invalid(message)
         })?;
-        if compiled.tree["blocks"]
+        if Tree(&compiled.tree)
+            .blocks()
             .as_array()
-            .is_some_and(|blocks| blocks.iter().any(|block| block["media"].is_string()))
+            .is_some_and(|blocks| blocks.iter().any(|block| Block(block).media().is_string()))
         {
-            report["media"] = if compiled.tree == monitor["view"] {
-                monitor["media"].take()
-            } else {
-                let backend = super::media::backend(store, &row)?;
-                super::media::project(store, &row, &backend, &compiled.tree)
-            };
+            report.insert(
+                "media".to_owned(),
+                if compiled.tree == *Monitor(&monitor).view().0 {
+                    monitor
+                        .get_mut("media")
+                        .map(Value::take)
+                        .unwrap_or_default()
+                } else {
+                    let backend = super::media::backend(store, &row)?;
+                    super::media::project(store, &row, &backend, &compiled.tree)
+                },
+            );
         }
-        report["tree"] = compiled.tree;
-        report["pending"] = json!(pending);
+        report.insert("tree".to_owned(), compiled.tree);
+        report.insert("pending".to_owned(), json!(pending));
     }
-    Ok(report)
+    Ok(Value::Object(report))
 }
 
 pub(crate) fn shown(
@@ -1844,14 +1897,14 @@ pub(crate) fn shown(
         y: &str,
     ) -> Vec<(&'a Value, &'a Value)> {
         if let Some(from) = from {
-            body["rows"][from]
+            Monitor(body).rows()[from]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .map(|row| (&row[x], &row[y]))
                 .collect()
         } else {
-            body["series"][y]
+            Monitor(body).series()[y]
                 .as_array()
                 .into_iter()
                 .flatten()
@@ -1861,25 +1914,26 @@ pub(crate) fn shown(
     }
 
     fn chart_series<'a>(block: &'a Value, default_x: &'a str) -> Vec<(&'a str, &'a str, bool)> {
-        let mut series: Vec<_> = block["series"]
+        let mut series: Vec<_> = Block(block)
+            .series()
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(|one| {
                 Some((
-                    one["x"].as_str()?,
-                    one["y"].as_str()?,
-                    one["ghost"] != false,
+                    Series(one).x().as_str()?,
+                    Series(one).y().as_str()?,
+                    Series(one).ghost() != false,
                 ))
             })
             .collect();
         if series.is_empty() {
-            let x = if block["from"].is_string() {
-                block["x"].as_str().unwrap_or("step")
+            let x = if Block(block).from().is_string() {
+                Block(block).x().as_str().unwrap_or("step")
             } else {
                 default_x
             };
-            series = names(&block["chart"])
+            series = names(Block(block).chart())
                 .into_iter()
                 .map(|y| (x, y, true))
                 .collect();
@@ -1912,7 +1966,7 @@ pub(crate) fn shown(
             if number(y).is_none() {
                 continue;
             }
-            if block["mark"] == "bars" {
+            if Block(block).mark() == "bars" {
                 if !x.is_null() {
                     categories.push(value_text(x, &Value::Null));
                     count += 1;
@@ -1933,26 +1987,30 @@ pub(crate) fn shown(
         };
         (count, range)
     };
-    let signals = &monitor["view"]["signals"];
+    let signals = Monitor(monitor).view().signals();
     let value = |name: &str, best: bool| {
         let raw = if best {
-            monitor["best"].get(name)
+            Monitor(monitor).best().get(name)
         } else {
             None
         }
-        .unwrap_or(&monitor["latest"][name]);
+        .unwrap_or(&Monitor(monitor).latest()[name]);
         let mut text = value_text(raw, &signals[name]);
-        if let Some(unit) = signals[name]["unit"].as_str().filter(|unit| *unit != "%") {
+        if let Some(unit) = Spec(&signals[name])
+            .unit()
+            .as_str()
+            .filter(|unit| *unit != "%")
+        {
             text.push_str(&format!(" {unit}"));
         }
         format!(
             "{}{} ({name}) = {text}",
-            if best && monitor["best"].get(name).is_some() {
+            if best && Monitor(monitor).best().get(name).is_some() {
                 "best "
             } else {
                 ""
             },
-            signals[name]["label"].as_str().unwrap_or(name)
+            Spec(&signals[name]).label().as_str().unwrap_or(name)
         )
     };
     let mut lines = vec![format!(
@@ -1961,21 +2019,23 @@ pub(crate) fn shown(
     )];
     lines.push(format!(
         "Data: {}; as of {}.",
-        monitor["availability"]["state"]
+        Monitor(monitor)
+            .availability()
+            .state()
             .as_str()
             .unwrap_or("unknown"),
-        crate::telemetry::iso8601_utc(monitor["asOf"].as_i64().unwrap_or(run.updated_at))
+        crate::telemetry::iso8601_utc(Monitor(monitor).as_of().as_i64().unwrap_or(run.updated_at))
     ));
-    if let Some(reason) = monitor["availability"]["reason"].as_str() {
+    if let Some(reason) = Monitor(monitor).availability().reason().as_str() {
         lines.push(format!("Availability: {reason}"));
     }
     lines.push("Above the chat".into());
     lines.push(format!("Line parts: lifecycle={}; stage/count, whole-run time, watcher sentence and open flag follow.", run.status));
-    let stage = &summary["stage"];
-    let order = &monitor["stageOrder"];
-    let first = order["first"].as_u64();
-    let index = order["index"].as_u64();
-    let setup = monitor["setup"].is_object();
+    let stage = Summary(summary).stage();
+    let order = Monitor(monitor).stage_order();
+    let first = order.first().as_u64();
+    let index = order.index().as_u64();
+    let setup = Monitor(monitor).setup().is_object();
     let position = index.zip(first).map(|(index, first)| {
         if setup || index < first {
             1
@@ -1983,7 +2043,8 @@ pub(crate) fn shown(
             index - first + 2
         }
     });
-    let count = order["count"]
+    let count = order
+        .count()
         .as_u64()
         .zip(first)
         .map(|(count, first)| count.saturating_sub(first) + 1);
@@ -1992,7 +2053,8 @@ pub(crate) fn shown(
         if setup {
             "Setup"
         } else {
-            stage["name"]
+            stage
+                .name()
                 .as_str()
                 .filter(|name| !name.is_empty())
                 .unwrap_or(&run.status)
@@ -2003,48 +2065,44 @@ pub(crate) fn shown(
         count.map_or_else(|| "unknown".into(), |n| n.to_string())
     ));
 
-    if stage.is_object() {
-        let field = |name: &str| {
-            if stage[name].is_null() {
+    if stage.0.is_object() {
+        let field = |value: &Value| {
+            if value.is_null() {
                 "unknown".into()
             } else {
-                value_text(&stage[name], &Value::Null)
+                value_text(value, &Value::Null)
             }
         };
         lines.push(format!(
             "Stage: {}; done={}; of={}; unit={}.",
-            stage["name"]
+            stage
+                .name()
                 .as_str()
                 .filter(|name| !name.is_empty())
                 .unwrap_or("(unnamed)"),
-            field("done"),
-            field("of"),
-            field("unit")
+            field(stage.done()),
+            field(stage.of()),
+            field(stage.unit())
         ));
     } else {
         lines.push("Stage: none reported yet.".into());
     }
-    let eta = &summary["estimate"];
-    let duration = |key: &str| {
-        eta[key]
-            .as_f64()
+    let eta = Summary(summary).estimate();
+    let duration = |ms: &Value| {
+        ms.as_f64()
             .map(|ms| value_text(&json!(ms / 1000.0), &json!({"as":"duration"})))
             .unwrap_or_else(|| "unknown".into())
     };
-    lines.push(if eta["pending"] == true {
+    lines.push(if eta.pending() == true {
         "Time left: estimating.".into()
-    } else if eta.is_object() {
+    } else if eta.0.is_object() {
         format!(
             "Time left: {}{} ({} .. {}; estimate at {}).",
-            if eta["floor"] == true {
-                "at least "
-            } else {
-                ""
-            },
-            duration("midMs"),
-            duration("loMs"),
-            duration("hiMs"),
-            eta["at"]
+            if eta.floor() == true { "at least " } else { "" },
+            duration(eta.mid_ms()),
+            duration(eta.lo_ms()),
+            duration(eta.hi_ms()),
+            eta.at()
                 .as_i64()
                 .map(crate::telemetry::iso8601_utc)
                 .unwrap_or_else(|| "unknown".into())
@@ -2052,10 +2110,10 @@ pub(crate) fn shown(
     } else {
         "Time left: unknown (summary has no estimate).".into()
     });
-    if !eta["untimed"].is_null() {
-        lines.push(format!("Untimed work: {}", eta["untimed"]));
+    if !eta.untimed().is_null() {
+        lines.push(format!("Untimed work: {}", eta.untimed()));
     }
-    if let Some(at) = summary["limitEndsAt"].as_i64() {
+    if let Some(at) = Summary(summary).limit_ends_at().as_i64() {
         lines.push(format!(
             "Time limit ends at: {}.",
             crate::telemetry::iso8601_utc(at)
@@ -2065,14 +2123,17 @@ pub(crate) fn shown(
     let terminal = super::Phase::parse(&run.status).is_some_and(super::Phase::is_terminal);
     let comparison = |name: &str, by: Option<&str>| {
         let by = by
-            .or_else(|| signals[name]["vs"].as_str())
+            .or_else(|| Spec(&signals[name]).vs().as_str())
             .unwrap_or(if terminal { "final" } else { "step" });
-        let comparisons = monitor["versus"][by].as_object().unwrap_or(&empty);
+        let comparisons = Monitor(monitor).versus().0[by]
+            .as_object()
+            .unwrap_or(&empty);
         let Some(vs) = comparisons.get(name) else {
             return format!("{name}; vs={by}; unavailable");
         };
-        let parent = value_text(&vs["parent"], &signals[name]);
-        let step = vs["step"]
+        let parent = value_text(Vs(vs).parent(), &signals[name]);
+        let step = Vs(vs)
+            .step()
             .as_f64()
             .map(|step| format!("; step={step}"))
             .unwrap_or_default();
@@ -2080,38 +2141,49 @@ pub(crate) fn shown(
         format!("{name}; vs={by}; parent={parent}{step}; difference={difference}")
     };
     let fill = |text: &str| {
-        super::watch::fill_values(text, &summary["bindings"], signals).replace("**", "")
+        super::watch::fill_values(text, Summary(summary).bindings(), signals).replace("**", "")
     };
-    lines.push(match summary["sentence"]["template"].as_str() {
+    lines.push(match Summary(summary).sentence().template().as_str() {
         Some(template) => format!("Watcher: {}", fill(template)),
         None => "Watcher: no sentence yet.".into(),
     });
-    let flags = monitor["flags"].as_array().map_or(&[][..], Vec::as_slice);
+    let flags = Monitor(monitor)
+        .flags()
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
     lines.push(match super::flags::open(flags) {
         Some(flag) => format!("Open {}", super::flags::status_line(flag)),
         None => "Open flag: none.".into(),
     });
-    let phase = monitor["progress"]["phase"]
+    let phase = Monitor(monitor)
+        .progress()
+        .phase()
         .as_u64()
-        .and_then(|index| monitor["phases"].get(index as usize))
-        .and_then(|phase| phase["name"].as_str());
-    let chart = monitor["view"]["blocks"]
+        .and_then(|index| Monitor(monitor).phases().get(index as usize))
+        .and_then(|phase| Stage(phase).name().as_str());
+    let chart = Monitor(monitor)
+        .view()
+        .blocks()
         .as_array()
         .into_iter()
         .flatten()
         .filter(|block| {
             !terminal
-                && block["chart"].is_array()
-                && block["phase"]
+                && Block(block).chart().is_array()
+                && Block(block)
+                    .phase()
                     .as_str()
                     .is_none_or(|name| Some(name) == phase)
         })
         .find_map(|block| {
-            let from = block["from"].as_str();
-            let axes = chart_series(block, monitor["x"]["name"].as_str().unwrap_or("step"));
-            let table = from.and_then(|from| monitor["rows"][from].as_array());
-            let by = block["by"].as_str().filter(|_| {
-                table.is_some() && block["series"].as_array().is_none_or(Vec::is_empty)
+            let from = Block(block).from().as_str();
+            let axes = chart_series(
+                block,
+                Monitor(monitor).x().name().as_str().unwrap_or("step"),
+            );
+            let table = from.and_then(|from| Monitor(monitor).rows()[from].as_array());
+            let by = Block(block).by().as_str().filter(|_| {
+                table.is_some() && Block(block).series().as_array().is_none_or(Vec::is_empty)
             });
             let same_group = |left: &Value, right: &Value| match left.as_f64() {
                 Some(left) => right.as_f64() == Some(left),
@@ -2135,7 +2207,7 @@ pub(crate) fn shown(
                 }
             }
 
-            let bars = block["mark"] == "bars";
+            let bars = Block(block).mark() == "bars";
             let mut chart = Vec::new();
             for (group, (x, y, _)) in groups
                 .into_iter()
@@ -2150,7 +2222,10 @@ pub(crate) fn shown(
                         .collect(),
                     _ => pairs(monitor, from, x, y),
                 };
-                let smooth = signals[y]["smooth"].as_f64().filter(|_| from.is_none());
+                let smooth = Spec(&signals[y])
+                    .smooth()
+                    .as_f64()
+                    .filter(|_| from.is_none());
                 let mut level = None;
                 let retained: Vec<_> = pairs
                     .into_iter()
@@ -2165,9 +2240,10 @@ pub(crate) fn shown(
                         let shows_x = if bars {
                             !raw_x.is_null()
                         } else {
-                            number(raw_x).is_some_and(|x| block["xScale"] != "log" || x > 0.0)
+                            number(raw_x)
+                                .is_some_and(|x| Block(block).x_scale() != "log" || x > 0.0)
                         };
-                        shows_x && y.is_finite() && (block["yScale"] != "log" || y > 0.0)
+                        shows_x && y.is_finite() && (Block(block).y_scale() != "log" || y > 0.0)
                     })
                     .collect();
                 chart.push((x, y, group, retained));
@@ -2184,9 +2260,10 @@ pub(crate) fn shown(
     } else if let Some((block, chart)) = chart {
         lines.push("Open card: headline and one chart.".into());
         lines.push(
-            match monitor["headline"]
+            match Monitor(monitor)
+                .headline()
                 .as_str()
-                .filter(|name| !monitor["latest"][name].is_null())
+                .filter(|name| !Monitor(monitor).latest()[name].is_null())
             {
                 Some(name) => format!("Card headline: {}", value(name, false)),
                 None => "Card headline: none.".into(),
@@ -2194,31 +2271,31 @@ pub(crate) fn shown(
         );
         lines.push(format!(
             "Card chart: {}; parent ghost={}",
-            names(&block["chart"])
+            names(Block(block).chart())
                 .iter()
                 .map(|name| format!(
                     "{} ({name})",
-                    signals[name]["label"].as_str().unwrap_or(name)
+                    Spec(&signals[name]).label().as_str().unwrap_or(name)
                 ))
                 .collect::<Vec<_>>()
                 .join(", "),
-            if block["ghost"] == "parent" {
+            if Block(block).ghost() == "parent" {
                 "on"
             } else {
                 "off"
             }
         ));
         for (x, y, group, retained) in chart {
-            if block["from"].is_null() && !signals[y]["smooth"].is_null() {
+            if Block(block).from().is_null() && !Spec(&signals[y]).smooth().is_null() {
                 lines.push(format!(
                     "  {y}: retained readings before smoothing {}.",
-                    signals[y]["smooth"]
+                    Spec(&signals[y]).smooth()
                 ));
             }
             let label = match group {
                 Some(group) => format!(
                     "{y} for {}={}",
-                    block["by"].as_str().unwrap_or_default(),
+                    Block(block).by().as_str().unwrap_or_default(),
                     value_text(group, &Value::Null)
                 ),
                 None => y.to_owned(),
@@ -2261,7 +2338,9 @@ pub(crate) fn shown(
         .map(|(index, phase)| {
             format!(
                 "{}{} {} (of={})",
-                if monitor["progress"]["phase"] == json!(index) && stage["name"] == phase.phase {
+                if *Monitor(monitor).progress().phase() == json!(index)
+                    && *stage.name() == phase.phase
+                {
                     "* "
                 } else {
                     ""
@@ -2288,7 +2367,7 @@ pub(crate) fn shown(
             .into(),
     );
 
-    let headline = names(&monitor["view"]["headline"]);
+    let headline = names(Monitor(monitor).view().headline());
     if !headline.is_empty() {
         lines.push(format!(
             "Headline: {} (selected: {}).",
@@ -2297,23 +2376,30 @@ pub(crate) fn shown(
                 .map(|name| value(name, false))
                 .collect::<Vec<_>>()
                 .join("; "),
-            monitor["headline"].as_str().unwrap_or("none")
+            Monitor(monitor).headline().as_str().unwrap_or("none")
         ));
     }
     let mut missing = std::collections::BTreeSet::new();
     for name in &headline {
-        if monitor["latest"].get(name).is_none() {
+        if Monitor(monitor).latest().get(name).is_none() {
             missing.insert((*name).to_owned());
         }
     }
     let mut chart = 0;
-    for block in monitor["view"]["blocks"].as_array().into_iter().flatten() {
-        let scope = block["phase"]
+    for block in Monitor(monitor)
+        .view()
+        .blocks()
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let scope = Block(block)
+            .phase()
             .as_str()
             .map(|phase| {
                 format!(
                     "; phase={phase}{}",
-                    if stage["name"] == phase {
+                    if stage.name() == phase {
                         ""
                     } else {
                         " (inactive)"
@@ -2321,34 +2407,39 @@ pub(crate) fn shown(
                 )
             })
             .unwrap_or_default();
-        if let Some(glob) = block["media"].as_str() {
-            let last = block["last"].as_u64().unwrap_or_default() as usize;
+        if let Some(glob) = Block(block).media().as_str() {
+            let last = Block(block).last().as_u64().unwrap_or_default() as usize;
             let active = !super::Phase::parse(&run.status).is_some_and(super::Phase::is_terminal);
-            let shown =
-                super::media::describe(glob, &monitor["media"][glob], last, active, &run.id);
+            let shown = super::media::describe(
+                glob,
+                &Monitor(monitor).media()[glob],
+                last,
+                active,
+                &run.id,
+            );
             lines.push(format!("media{scope} {glob}: {shown}"));
         }
-        if let Some(table) = block["table"].as_str() {
+        if let Some(table) = Block(block).table().as_str() {
             lines.push(format!("table{scope}: {block}"));
-            lines.push(format!("  rows: {}", monitor["rows"][table]));
+            lines.push(format!("  rows: {}", Monitor(monitor).rows()[table]));
         }
-        if let Some(template) = block["text"].as_str() {
-            let text = super::watch::fill_values(template, &monitor["latest"], signals);
+        if let Some(template) = Block(block).text().as_str() {
+            let text = super::watch::fill_values(template, Monitor(monitor).latest(), signals);
             lines.push(format!("Text{scope}: {}", text.replace("**", "")));
             for name in text_signals(template).expect("compiled view text") {
-                if monitor["latest"][&name].is_null() {
+                if Monitor(monitor).latest()[&name].is_null() {
                     missing.insert(name);
                 }
             }
         }
-        if let Some(table) = block["cells"].as_str() {
-            let rows = monitor["rows"][table]
+        if let Some(table) = Block(block).cells().as_str() {
+            let rows = Monitor(monitor).rows()[table]
                 .as_array()
                 .map_or(&[][..], Vec::as_slice);
             let recent = &rows[rows.len().saturating_sub(CELLS_WINDOW)..];
             let mut tally = BTreeMap::<&str, usize>::new();
             for row in recent {
-                *tally.entry(outcome(&row["outcome"])).or_default() += 1;
+                *tally.entry(outcome(Row(row).outcome())).or_default() += 1;
             }
             lines.push(format!("Cells from {table}{scope}: {} retained rows; {} correct, {} wrong, {} errors, {} unknown.",
                 recent.len(), tally.get("correct").unwrap_or(&0), tally.get("wrong").unwrap_or(&0),
@@ -2357,8 +2448,9 @@ pub(crate) fn shown(
                 missing.insert(format!("table {table}"));
             }
         }
-        if let (Some(table), Some(by)) = (block["bars"].as_str(), block["by"].as_str()) {
-            let groups = monitor["groups"][table][by]
+        if let (Some(table), Some(by)) = (Block(block).bars().as_str(), Block(block).by().as_str())
+        {
+            let groups = Monitor(monitor).groups()[table][by]
                 .as_array()
                 .map_or(&[][..], Vec::as_slice);
             let cap = super::monitor::MAX_OUTCOME_GROUPS;
@@ -2369,9 +2461,9 @@ pub(crate) fn shown(
                 missing.insert(format!("{table}.{by}"));
             }
             for group in groups {
-                let key = group["key"].as_str().expect("group key");
-                let ok = group["ok"].as_u64().expect("group correct count");
-                let n = group["n"].as_u64().expect("group classified count");
+                let key = Group(group).key().as_str().expect("group key");
+                let ok = Group(group).ok().as_u64().expect("group correct count");
+                let n = Group(group).n().as_u64().expect("group classified count");
                 let rate = if n == 0 {
                     "—".into()
                 } else {
@@ -2380,15 +2472,18 @@ pub(crate) fn shown(
                 lines.push(format!("  {key}: {rate} ({ok} of {n})"));
             }
         }
-        if block["chart"].is_array() {
+        if Block(block).chart().is_array() {
             chart += 1;
-            let from = block["from"].as_str();
-            let series = chart_series(block, monitor["x"]["name"].as_str().unwrap_or("step"));
+            let from = Block(block).from().as_str();
+            let series = chart_series(
+                block,
+                Monitor(monitor).x().name().as_str().unwrap_or("step"),
+            );
             for (x, y, ghost) in series {
                 let (count, range) = points(pairs(monitor, from, x, y), block);
                 let (parent_count, parent_range) =
-                    points(pairs(&monitor["parent"], from, x, y), block);
-                let ghost = if block["ghost"] != "parent" || !ghost {
+                    points(pairs(Monitor(monitor).parent().0, from, x, y), block);
+                let ghost = if Block(block).ghost() != "parent" || !ghost {
                     "off".into()
                 } else {
                     format!("on (finite points={parent_count}; x={parent_range})")
@@ -2396,12 +2491,12 @@ pub(crate) fn shown(
                 let total = if from.is_some() {
                     "not a progress axis".into()
                 } else {
-                    value_text(&monitor["x"]["max"], &Value::Null)
+                    value_text(Monitor(monitor).x().max(), &Value::Null)
                 };
-                let label = signals[y]["label"].as_str().unwrap_or(y);
-                let mode = block["xRange"].as_str().unwrap_or("run");
-                lines.push(format!("Chart {chart}: {label}; {}y={y}; x={x}; observed x={range}; total={total}; range={mode}; finite retained points={count}; parent ghost={ghost}{scope}{}.", from.map(|table| format!("table={table}; ")).unwrap_or_default(), block["by"].as_str().map(|by| format!("; grouped by {by}")).unwrap_or_default()));
-                if from.is_none() && signals[y]["better"].is_string() {
+                let label = Spec(&signals[y]).label().as_str().unwrap_or(y);
+                let mode = Block(block).x_range().as_str().unwrap_or("run");
+                lines.push(format!("Chart {chart}: {label}; {}y={y}; x={x}; observed x={range}; total={total}; range={mode}; finite retained points={count}; parent ghost={ghost}{scope}{}.", from.map(|table| format!("table={table}; ")).unwrap_or_default(), Block(block).by().as_str().map(|by| format!("; grouped by {by}")).unwrap_or_default()));
+                if from.is_none() && Spec(&signals[y]).better().is_string() {
                     lines.push(format!(
                         "Chart {chart} comparison: {}.",
                         comparison(y, None)
@@ -2412,17 +2507,18 @@ pub(crate) fn shown(
                         lines.push(format!("  {key}: {setting}"));
                     }
                 }
-                if !signals[y]["smooth"].is_null() {
-                    lines.push(format!("  smoothing: {}", signals[y]["smooth"]));
+                if !Spec(&signals[y]).smooth().is_null() {
+                    lines.push(format!("  smoothing: {}", Spec(&signals[y]).smooth()));
                 }
                 let reported = if let Some(from) = from {
-                    monitor["rows"][from]
+                    Monitor(monitor).rows()[from]
                         .as_array()
                         .into_iter()
                         .flatten()
                         .any(|row| row.get(y).is_some())
                 } else {
-                    monitor["latest"].get(y).is_some() || monitor["series"].get(y).is_some()
+                    Monitor(monitor).latest().get(y).is_some()
+                        || Monitor(monitor).series().get(y).is_some()
                 };
                 if !reported {
                     missing
@@ -2430,22 +2526,23 @@ pub(crate) fn shown(
                 }
             }
         }
-        if block["stats"].is_array() {
+        if Block(block).stats().is_array() {
             lines.push(format!(
                 "Stats{scope}: {}",
-                names(&block["stats"])
+                names(Block(block).stats())
                     .into_iter()
-                    .map(|name| value(name, signals[name]["pick"] == "best"))
+                    .map(|name| value(name, Spec(&signals[name]).pick() == "best"))
                     .collect::<Vec<_>>()
                     .join("; ")
             ));
-            for name in names(&block["stats"]) {
-                if signals[name]["better"].is_string()
-                    && !(signals[name]["pick"] == "best" && monitor["best"].get(name).is_some())
+            for name in names(Block(block).stats()) {
+                if Spec(&signals[name]).better().is_string()
+                    && !(Spec(&signals[name]).pick() == "best"
+                        && Monitor(monitor).best().get(name).is_some())
                 {
                     lines.push(format!(
                         "Stats comparison: {}.",
-                        comparison(name, block["vs"].as_str())
+                        comparison(name, Block(block).vs().as_str())
                     ));
                 }
             }
@@ -2508,9 +2605,9 @@ pub(crate) fn instrumentation(
     let seen = snapshot.map(Seen::of).unwrap_or_default();
     let phases = snapshot.map_or(&[][..], |s| s.phases.as_slice());
     let started = |name: &str| phases.iter().any(|phase| phase.name == name);
-    let view = &monitor["view"];
+    let view = Monitor(monitor).view();
     let ready = |phase: Option<&str>| {
-        let Some(now) = monitor["asOf"].as_i64() else {
+        let Some(now) = Monitor(monitor).as_of().as_i64() else {
             return false;
         };
         let first_reporting = snapshot.and_then(|s| {
@@ -2521,12 +2618,13 @@ pub(crate) fn instrumentation(
                 .or_else(|| (!s.rows.is_empty()).then(|| s.phases.last()).flatten())
         });
         let phase = phase.or_else(|| first_reporting.map(|p| p.name.as_str()));
-        monitor["phases"]
+        Monitor(monitor)
+            .phases()
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|stage| phase.is_some_and(|name| stage["name"] == name))
-            .filter_map(|stage| stage["startedAt"].as_i64())
+            .filter(|stage| phase.is_some_and(|name| Stage(stage).name() == name))
+            .filter_map(|stage| Stage(stage).started_at().as_i64())
             .next_back()
             .is_some_and(|start| now.saturating_sub(start) >= 120_000)
     };
@@ -2547,21 +2645,24 @@ pub(crate) fn instrumentation(
                 if let Some(phase) = pattern.phase.as_deref() {
                     required.push(phase);
                 } else {
-                    for block in view["blocks"].as_array().into_iter().flatten() {
-                        let used = block["chart"]
+                    for block in view.blocks().as_array().into_iter().flatten() {
+                        let used = Block(block)
+                            .chart()
                             .as_array()
                             .into_iter()
                             .flatten()
-                            .chain(block["stats"].as_array().into_iter().flatten())
+                            .chain(Block(block).stats().as_array().into_iter().flatten())
                             .filter_map(Value::as_str)
                             .chain(
-                                block["series"]
+                                Block(block)
+                                    .series()
                                     .as_array()
                                     .into_iter()
                                     .flatten()
-                                    .filter_map(|series| series["y"].as_str()),
+                                    .filter_map(|series| Series(series).y().as_str()),
                             );
-                        let text = block["text"]
+                        let text = Block(block)
+                            .text()
                             .as_str()
                             .map(|text| text_signals(text).expect("compiled view text"));
                         if pattern.row.as_deref().is_some_and(|row| {
@@ -2574,16 +2675,17 @@ pub(crate) fn instrumentation(
                                 .flatten()
                                 .any(|name| captures.contains(&name.as_str()))
                         {
-                            if let Some(phase) = block["phase"].as_str() {
+                            if let Some(phase) = Block(block).phase().as_str() {
                                 required.push(phase);
                             }
                         }
                     }
                     if required.is_empty() {
-                        if let Some(phase) = monitor["phases"]
+                        if let Some(phase) = Monitor(monitor)
+                            .phases()
                             .as_array()
                             .and_then(|phases| phases.last())
-                            .and_then(|stage| stage["name"].as_str())
+                            .and_then(|stage| Stage(stage).name().as_str())
                         {
                             required.push(phase);
                         }
@@ -2606,18 +2708,20 @@ pub(crate) fn instrumentation(
     if ended {
         return problems;
     }
-    let headline: Vec<&str> = view["headline"]
+    let headline: Vec<&str> = view
+        .headline()
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
         .collect();
     if (ready(None)
-        || view["blocks"]
+        || view
+            .blocks()
             .as_array()
             .into_iter()
             .flatten()
-            .any(|block| ready(block["phase"].as_str())))
+            .any(|block| ready(Block(block).phase().as_str())))
         && (!seen.signals.is_empty() || !seen.tables.is_empty())
         && !headline.is_empty()
         && !headline.iter().any(|name| seen.has_signal(name))
@@ -2626,22 +2730,29 @@ pub(crate) fn instrumentation(
     }
     let mut missing = std::collections::BTreeSet::new();
     let mut missing_block = std::collections::BTreeSet::new();
-    for block in view["blocks"].as_array().into_iter().flatten() {
-        if !ready(block["phase"].as_str())
-            || block["phase"].as_str().is_some_and(|name| !started(name))
+    for block in view.blocks().as_array().into_iter().flatten() {
+        if !ready(Block(block).phase().as_str())
+            || Block(block)
+                .phase()
+                .as_str()
+                .is_some_and(|name| !started(name))
         {
             continue;
         }
-        if let Some(text) = block["text"].as_str() {
+        if let Some(text) = Block(block).text().as_str() {
             missing_block.extend(
                 text_signals(text)
                     .expect("compiled view text")
                     .into_iter()
                     .filter(|name| !seen.has_signal(name)),
             );
-        } else if let Some(table) = block["cells"].as_str().or(block["bars"].as_str()) {
+        } else if let Some(table) = Block(block)
+            .cells()
+            .as_str()
+            .or(Block(block).bars().as_str())
+        {
             if let Some(columns) = seen.tables.get(table) {
-                for column in ["outcome"].into_iter().chain(block["by"].as_str()) {
+                for column in ["outcome"].into_iter().chain(Block(block).by().as_str()) {
                     if !columns.iter().any(|seen| seen == column) {
                         missing_block.insert(format!("{table}.{column}"));
                     }
@@ -2649,21 +2760,25 @@ pub(crate) fn instrumentation(
             } else {
                 missing_block.insert(format!("table {table}"));
             }
-        } else if let Some(table) = block["from"].as_str() {
+        } else if let Some(table) = Block(block).from().as_str() {
             if let Some(columns) = seen.tables.get(table) {
-                let names = block["chart"]
+                let names = Block(block)
+                    .chart()
                     .as_array()
                     .into_iter()
                     .flatten()
                     .filter_map(Value::as_str)
-                    .chain(block["x"].as_str())
-                    .chain(block["by"].as_str())
+                    .chain(Block(block).x().as_str())
+                    .chain(Block(block).by().as_str())
                     .chain(
-                        block["series"]
+                        Block(block)
+                            .series()
                             .as_array()
                             .into_iter()
                             .flatten()
-                            .flat_map(|series| [series["x"].as_str(), series["y"].as_str()])
+                            .flat_map(|series| {
+                                [Series(series).x().as_str(), Series(series).y().as_str()]
+                            })
                             .flatten(),
                     );
                 for name in names {
@@ -2675,7 +2790,8 @@ pub(crate) fn instrumentation(
                 missing.insert(format!("table {table}"));
             }
         } else {
-            for name in block["chart"]
+            for name in Block(block)
+                .chart()
                 .as_array()
                 .into_iter()
                 .flatten()
@@ -2698,11 +2814,12 @@ pub(crate) fn instrumentation(
             .iter()
             .filter(|earlier| earlier.name == phase.name)
             .count();
-        let planned = monitor["phases"]
+        let planned = Monitor(monitor)
+            .phases()
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|entry| entry["name"] == phase.name)
+            .filter(|entry| *Stage(entry).name() == phase.name)
             .nth(occurrence);
         let has_planned_total = match snapshot.and_then(|snapshot| snapshot.plan.as_ref()) {
             Some(plan) => plan
@@ -2710,7 +2827,7 @@ pub(crate) fn instrumentation(
                 .filter(|stage| stage.phase == phase.name)
                 .nth(occurrence)
                 .is_some_and(|stage| stage.of.is_some()),
-            None => planned.is_some_and(|entry| entry["of"].is_number()),
+            None => planned.is_some_and(|entry| Stage(entry).of().is_number()),
         };
         if phase.of.is_none() && !has_planned_total {
             let name = if phase.name.is_empty() {

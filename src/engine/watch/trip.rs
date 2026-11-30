@@ -98,12 +98,27 @@ fn conditions(
     now: i64,
 ) -> Vec<Tripped> {
     let mut tripped = Vec::new();
-    let signals = &run.body["view"]["signals"];
-    let label = |name: &str| signals[name]["label"].as_str().unwrap_or(name).to_owned();
-    let stage = run.summary["stage"]["name"].as_str().unwrap_or_default();
-    let done = run.summary["stage"]["done"].as_f64();
+    let signals = Monitor(&run.body).view().signals();
+    let label = |name: &str| {
+        Spec(&signals[name])
+            .label()
+            .as_str()
+            .unwrap_or(name)
+            .to_owned()
+    };
+    let stage = Summary(&run.summary)
+        .stage()
+        .name()
+        .as_str()
+        .unwrap_or_default();
+    let done = Summary(&run.summary).stage().done().as_f64();
     let at_step = done.map_or_else(String::new, |done| format!(" at step {done}"));
-    for (name, value) in run.body["latest"].as_object().into_iter().flatten() {
+    for (name, value) in Monitor(&run.body)
+        .latest()
+        .as_object()
+        .into_iter()
+        .flatten()
+    {
         if covered.contains(&("nonFinite", name.clone())) {
             continue;
         }
@@ -121,18 +136,23 @@ fn conditions(
             evidence: Evidence::NonFinite,
         });
     }
-    let prominent: BTreeSet<&str> = run.body["view"]["headline"]
+    let prominent: BTreeSet<&str> = Monitor(&run.body)
+        .view()
+        .headline()
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
         .chain(
-            run.body["view"]["blocks"]
+            Monitor(&run.body)
+                .view()
+                .blocks()
                 .as_array()
                 .into_iter()
                 .flatten()
                 .flat_map(|block| {
-                    block["chart"]
+                    Block(block)
+                        .chart()
                         .as_array()
                         .into_iter()
                         .flatten()
@@ -140,24 +160,31 @@ fn conditions(
                 }),
         )
         .collect();
-    let of = run.summary["stage"]["of"].as_f64();
-    for (name, vs) in run.body["versus"]["step"].as_object().into_iter().flatten() {
+    let of = Summary(&run.summary).stage().of().as_f64();
+    for (name, vs) in Monitor(&run.body)
+        .versus()
+        .step()
+        .as_object()
+        .into_iter()
+        .flatten()
+    {
         let spec = &signals[name];
         let far = seen
             .compared
             .get(name)
-            .is_some_and(|compared| compared.far_worse(spec["better"] == "lower", of));
+            .is_some_and(|compared| compared.far_worse(Spec(spec).better() == "lower", of));
         // The latest comparison is the one the sentence shows, so it must read worse too.
         if !prominent.contains(name.as_str())
             || covered.contains(&("parent", name.clone()))
-            || vs["good"] != false
+            || Vs(vs).good() != false
             || !far
         {
             continue;
         }
-        let mine = super::super::monitor::value_text(&run.body["latest"][name], spec);
-        let theirs = super::super::monitor::value_text(&vs["parent"], spec);
-        let at = vs["step"]
+        let mine = super::super::monitor::value_text(&Monitor(&run.body).latest()[name], spec);
+        let theirs = super::super::monitor::value_text(Vs(vs).parent(), spec);
+        let at = Vs(vs)
+            .step()
             .as_f64()
             .map_or_else(String::new, |step| format!(" at step {step}"));
         tripped.push(Tripped {
@@ -177,14 +204,19 @@ fn conditions(
     }
     let scan = seen.scan.as_ref();
     let silent_for = scan.map(|scan| now - scan.grew_at);
-    if let Some(stall) = run.body["progress"]["stallMs"]
+    if let Some(stall) = Monitor(&run.body)
+        .progress()
+        .stall_ms()
         .as_i64()
         .filter(|ms| *ms > 0)
         .filter(|_| {
-            run.body["phases"]
+            Monitor(&run.body)
+                .phases()
                 .as_array()
-                .and_then(|phases| phases.get(run.body["progress"]["phase"].as_u64()? as usize))
-                .is_none_or(|phase| phase["endedAt"].is_null())
+                .and_then(|phases| {
+                    phases.get(Monitor(&run.body).progress().phase().as_u64()? as usize)
+                })
+                .is_none_or(|phase| Stage(phase).ended_at().is_null())
         })
         .filter(|stall| {
             scan.and_then(|scan| scan.progress.as_ref())
@@ -215,7 +247,7 @@ fn conditions(
             ),
             evidence: Evidence::Tail,
         });
-    } else if run.body["progress"].is_null()
+    } else if Monitor(&run.body).progress().0.is_null()
         && Phase::parse(&run.run.status) == Some(Phase::Running)
     {
         if let (Some(silent), Some(scan)) = (silent_for, scan) {
@@ -278,10 +310,18 @@ fn conditions(
 /// steps go back, as a relaunch from a checkpoint does.
 fn compare(seen: &mut Seen, run: &Now) {
     let stage = run.stage();
-    for (name, vs) in run.body["versus"]["step"].as_object().into_iter().flatten() {
-        let (Some(step), Some(d), Some(theirs)) =
-            (vs["step"].as_f64(), vs["d"].as_f64(), vs["parent"].as_f64())
-        else {
+    for (name, vs) in Monitor(&run.body)
+        .versus()
+        .step()
+        .as_object()
+        .into_iter()
+        .flatten()
+    {
+        let (Some(step), Some(d), Some(theirs)) = (
+            Vs(vs).step().as_f64(),
+            Vs(vs).d().as_f64(),
+            Vs(vs).parent().as_f64(),
+        ) else {
             continue;
         };
         let compared = seen.compared.entry(name.clone()).or_default();
@@ -306,7 +346,7 @@ fn route(store: &Store, run: &StoredRun) -> Result<()> {
     let Some(flag) = super::super::flags::open(&flags) else {
         return Ok(());
     };
-    let id = flag["id"].as_str().unwrap_or_default();
+    let id = Flag(flag).id().as_str().unwrap_or_default();
     let mut chats = Vec::new();
     for (chat, body) in super::super::flags::wakes(store, run, flag)? {
         let at = crate::store::now_ms();
@@ -335,11 +375,11 @@ async fn tail(run: &str) -> Option<(String, Vec<digest::Line>)> {
 /// Raises each condition the run meets that it has not raised yet, while it has no open flag.
 pub(super) async fn check(store: &std::sync::Mutex<Store>, seen: &mut Seen, run: &Now, now: i64) {
     // What orx cannot see now flags nothing: lost contact says so on the run already.
-    if !run.live() || run.body["availability"]["state"] != "live" {
+    if !run.live() || Monitor(&run.body).availability().state() != "live" {
         return;
     }
     compare(seen, run);
-    if run.summary["flag"]["state"] == "raised" {
+    if Summary(&run.summary).flag().state() == "raised" {
         if let Err(error) = route(&super::lock(store), &run.run) {
             eprintln!(
                 "orx up: waking run {}'s chats with its flag: {error:#}",
@@ -347,7 +387,7 @@ pub(super) async fn check(store: &std::sync::Mutex<Store>, seen: &mut Seen, run:
             );
         }
     }
-    if !run.summary["flag"].is_null() {
+    if !Summary(&run.summary).flag().0.is_null() {
         return;
     }
     let config = super::lock(store).run_monitor_config(&run.run.id);
@@ -365,7 +405,8 @@ pub(super) async fn check(store: &std::sync::Mutex<Store>, seen: &mut Seen, run:
     let patterns = if tripped
         .iter()
         .any(|trip| matches!(trip.evidence, Evidence::Line(_)))
-        && run.settings["patterns"]
+        && Settings(&run.settings)
+            .patterns()
             .as_array()
             .is_some_and(|patterns| !patterns.is_empty())
     {
@@ -431,7 +472,7 @@ pub(super) async fn check(store: &std::sync::Mutex<Store>, seen: &mut Seen, run:
             "kind": tripped.kind,
             "fingerprint": tripped.fingerprint,
             "at": now,
-            "whole": run.summary["whole"],
+            "whole": Summary(&run.summary).whole(),
             "template": tripped.template,
             "text": tripped.text,
             "evidence": evidence,

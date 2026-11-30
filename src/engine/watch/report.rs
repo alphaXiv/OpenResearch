@@ -6,7 +6,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
+
+use super::super::view::doc::*;
+use super::doc::*;
 
 use super::{digest, paced_ms, refresh_catalogs, watching_model, Watching, MIN_GAP_S};
 use crate::error::{anyhow, Result};
@@ -544,12 +547,12 @@ async fn update(
                 )))
             }
         };
-        let read = given["read"].is_string();
+        let read = Given(&given).read().is_string();
         if read && answer.text.trim() == "UNCHANGED" {
             return Ok(Ended::Unchanged);
         }
         // Edits under condense are a valid update; the next update condenses instead.
-        let condense = given["condense"] == true;
+        let condense = Given(&given).condense() == true;
         let edits = answer.text.lines().any(|line| marker(line, '<', "SEARCH"))
             || answer.text.trim() == "UNCHANGED" && !condense;
         let base = previous.filter(|_| !condense || edits);
@@ -782,22 +785,26 @@ fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Resul
         let name = |experiment: Option<LocalExperiment>| {
             experiment.map(|experiment| field(experiment.display_name(), FIELD_BYTES))
         };
-        let mut said = json!({
-            "run": run.id,
-            "experiment": name(experiment),
-            "parent": name(parent),
-            "status": run.status,
-        });
+        let mut said = Map::from_iter([
+            ("run".to_owned(), json!(run.id)),
+            ("experiment".to_owned(), json!(name(experiment))),
+            ("parent".to_owned(), json!(name(parent))),
+            ("status".to_owned(), json!(run.status)),
+        ]);
         match crate::engine::monitor::current(store, &run) {
             Ok(Some(projection)) => {
                 let summary = projection.summary();
-                let measures: serde_json::Map<String, Value> = summary["signals"]
+                let measures: Map<String, Value> = Summary(summary)
+                    .signals()
                     .as_object()
                     .into_iter()
                     .flatten()
                     .filter_map(|(name, spec)| {
-                        let value = summary["bindings"].get(name).filter(|v| !v.is_null())?;
-                        let label = spec["label"].as_str().unwrap_or(name);
+                        let value = Summary(summary)
+                            .bindings()
+                            .get(name)
+                            .filter(|v| !v.is_null())?;
+                        let label = Spec(spec).label().as_str().unwrap_or(name);
                         let text = crate::engine::monitor::value_text(value, spec);
                         Some((label.to_owned(), field(&text, FIELD_BYTES)))
                     })
@@ -807,38 +814,48 @@ fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Resul
                     let ended = crate::engine::Phase::parse(&run.status)
                         .is_some_and(crate::engine::Phase::is_terminal);
                     if ended {
-                        said["figure"] = json!(true);
+                        said.insert("figure".to_owned(), json!(true));
                     }
-                    said["measures"] = json!(measures);
+                    said.insert("measures".to_owned(), json!(measures));
                 }
-                if let Some(template) = summary["sentence"]["template"].as_str() {
-                    let sentence =
-                        super::fill_values(template, &summary["bindings"], &summary["signals"]);
-                    said["watcher"] = field(&sentence.replace("**", ""), FIELD_BYTES);
+                if let Some(template) = Summary(summary).sentence().template().as_str() {
+                    let sentence = super::fill_values(
+                        template,
+                        Summary(summary).bindings(),
+                        Summary(summary).signals(),
+                    );
+                    said.insert(
+                        "watcher".to_owned(),
+                        field(&sentence.replace("**", ""), FIELD_BYTES),
+                    );
                 }
-                if let Some(flag) = summary["flag"]["text"].as_str() {
-                    said["flag"] = field(&flag.replace("**", ""), FIELD_BYTES);
+                if let Some(flag) = Summary(summary).flag().text().as_str() {
+                    said.insert(
+                        "flag".to_owned(),
+                        field(&flag.replace("**", ""), FIELD_BYTES),
+                    );
                 }
             }
             Ok(None) => {}
             Err(error) => {
-                said["monitor"] = field(&format!("unavailable: {error:#}"), FIELD_BYTES);
+                said.insert(
+                    "monitor".to_owned(),
+                    field(&format!("unavailable: {error:#}"), FIELD_BYTES),
+                );
             }
         }
         if let Some(result) = &run.result_markdown {
-            said["result"] = field(result, RESULT_BYTES);
+            said.insert("result".to_owned(), field(result, RESULT_BYTES));
         }
         if !whole {
-            if let Some(said) = said.as_object_mut() {
-                said.retain(|key, _| {
-                    matches!(
-                        key.as_str(),
-                        "run" | "experiment" | "parent" | "status" | "measures"
-                    ) || key == "figure" && !report.read
-                });
-            }
+            said.retain(|key, _| {
+                matches!(
+                    key.as_str(),
+                    "run" | "experiment" | "parent" | "status" | "measures"
+                ) || key == "figure" && !report.read
+            });
         }
-        runs.push(said);
+        runs.push(Value::Object(said));
     }
     Ok(json!({
         "locale": crate::telemetry::dashboard_locale().unwrap_or_else(|| "en".into()),
@@ -1047,13 +1064,13 @@ impl Known {
         let listed = ["runs", "notices"]
             .into_iter()
             .flat_map(|key| inputs[key].as_array().into_iter().flatten())
-            .filter_map(|item| item["run"].as_str());
+            .filter_map(|item| Charted(item).run().as_str());
         known.runs.extend(listed.map(str::to_owned));
         for item in ["runs", "notices"]
             .into_iter()
             .flat_map(|key| inputs[key].as_array().into_iter().flatten())
         {
-            if let Some(run) = item["run"].as_str() {
+            if let Some(run) = Charted(item).run().as_str() {
                 // The parent's name and the watcher's comparisons with it hold numbers that are not
                 // this run's results.
                 let mut own = item.clone();
@@ -1066,14 +1083,14 @@ impl Known {
                 known.by_run.entry(run.to_owned()).or_default().extend(own);
             }
         }
-        let previous = tags(inputs["report"].as_str().unwrap_or_default(), "<run");
+        let previous = tags(Inputs(inputs).report().as_str().unwrap_or_default(), "<run");
         known.tagged = previous
             .filter_map(|tag| Some((attr(tag, "id")?.to_owned(), attr(tag, "label")?.to_owned())))
             .collect();
-        let charted = inputs["runs"].as_array().into_iter().flatten();
-        let charted = charted.filter(|run| run["figure"] == true);
+        let charted = Inputs(inputs).runs().as_array().into_iter().flatten();
+        let charted = charted.filter(|run| Charted(run).figure() == true);
         known.figures = charted
-            .filter_map(|run| run["run"].as_str().map(str::to_owned))
+            .filter_map(|run| Charted(run).run().as_str().map(str::to_owned))
             .collect();
         known.numbers = numbers_in(inputs);
         let mut stack = vec![inputs];

@@ -3,6 +3,7 @@
 //! stops a run. Looks run in `orx up` only.
 
 mod digest;
+mod doc;
 pub(super) mod reply;
 pub(crate) mod report;
 
@@ -13,6 +14,7 @@ use std::time::Duration;
 use futures::StreamExt;
 use serde_json::{json, Map, Value};
 
+use super::view::doc::*;
 use super::{lock, ByteRange, LogPage, Phase};
 use crate::error::{anyhow, Result};
 use crate::local::harness::{
@@ -22,6 +24,7 @@ use crate::store::{
     LookResult, Store, StoredChatSession, StoredRun, StoredUiState, WatchCount, WatchLook,
     WatchLookRun,
 };
+use doc::*;
 
 /// Ceilings on silence after a stage starts, in seconds: a look at least this often while the run
 /// keeps printing, ending in the experiment's `maxGapS`.
@@ -179,8 +182,13 @@ pub(crate) fn watch_routes(catalog: &Value, ui: &StoredUiState) -> Result<Option
     let mut catalog = catalog.clone();
     model_routes::filter_agents(&mut catalog, &ui.hidden_agents, None).map_err(|e| anyhow!(e))?;
     let mut routes = Vec::new();
-    for entry in catalog["harnesses"].as_array().into_iter().flatten() {
-        let Some(harness) = entry["id"].as_str() else {
+    for entry in Catalog(&catalog)
+        .harnesses()
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let Some(harness) = Harness(entry).id().as_str() else {
             continue;
         };
         if !crate::local::harness::chat_harness(harness)
@@ -188,18 +196,19 @@ pub(crate) fn watch_routes(catalog: &Value, ui: &StoredUiState) -> Result<Option
         {
             continue;
         }
-        if entry["catalogPending"] == true {
+        if Harness(entry).catalog_pending() == true {
             return Ok(None);
         }
-        if entry["agentReady"] != true {
+        if Harness(entry).agent_ready() != true {
             continue;
         }
         let profile = entry
             .pointer("/profile/id")
             .and_then(Value::as_str)
             .map(str::to_owned);
-        for model in entry["models"].as_array().into_iter().flatten() {
-            let Some(id) = model["id"]
+        for model in Harness(entry).models().as_array().into_iter().flatten() {
+            let Some(id) = Model(model)
+                .id()
                 .as_str()
                 .filter(|id| crate::local::harness::concrete_model(id))
             else {
@@ -212,8 +221,8 @@ pub(crate) fn watch_routes(catalog: &Value, ui: &StoredUiState) -> Result<Option
             let name = model_routes::parse(
                 harness,
                 id,
-                model["displayName"].as_str(),
-                model["resolvedModel"].as_str(),
+                Model(model).display_name().as_str(),
+                Model(model).resolved_model().as_str(),
             );
             if ui.hidden_models.contains(&name.key) {
                 continue;
@@ -501,14 +510,14 @@ fn paced_ms(seconds: u64) -> i64 {
 
 /// The experiment's gaps, as `watch` in its config gives them, paced like every timer.
 fn gaps(settings: &Value) -> (i64, i64) {
-    let (min, max) = gap_seconds(&settings["watch"]);
+    let (min, max) = gap_seconds(Settings(settings).watch());
     (paced_ms(min), paced_ms(max))
 }
 
 pub(super) fn gap_seconds(watch: &Value) -> (u64, u64) {
     (
-        watch["minGapS"].as_u64().unwrap_or(MIN_GAP_S),
-        watch["maxGapS"].as_u64().unwrap_or(MAX_GAP_S),
+        Gap(watch).min_gap_s().as_u64().unwrap_or(MIN_GAP_S),
+        Gap(watch).max_gap_s().as_u64().unwrap_or(MAX_GAP_S),
     )
 }
 
@@ -549,15 +558,19 @@ impl Now {
         let kept_at = |flag: &Value| {
             events
                 .iter()
-                .find(|e| e.kind == "choice" && e.body["flagId"] == *flag && e.body["c"] == "keep")
+                .find(|e| {
+                    e.kind == "choice"
+                        && EventBody(&e.body).flag_id() == flag
+                        && EventBody(&e.body).c() == "keep"
+                })
                 .map(|e| e.at)
         };
         let mut noted: Vec<Value> = events
             .iter()
             .filter(|e| {
-                e.kind == "noted" && kept_at(&e.body["flagId"]).is_some_and(|at| at > weighed)
+                e.kind == "noted" && kept_at(EventBody(&e.body).flag_id()).is_some_and(|at| at > weighed)
             })
-            .map(|e| json!({"said": e.body["text"], "evidence": e.body["evidence"]}))
+            .map(|e| json!({"said": EventBody(&e.body).text(), "evidence": EventBody(&e.body).evidence()}))
             .collect();
         noted.drain(..noted.len().saturating_sub(NOTED));
         Ok(Self {
@@ -594,12 +607,17 @@ impl Now {
 
     /// Its stage, and how many stages have ended.
     fn stage(&self) -> (String, usize) {
-        let name = self.summary["stage"]["name"]
+        let name = Summary(&self.summary)
+            .stage()
+            .name()
             .as_str()
             .unwrap_or_default()
             .to_owned();
-        let ended = self.body["phases"].as_array().map_or(0, |phases| {
-            phases.iter().filter(|p| p["endedAt"].is_number()).count()
+        let ended = Monitor(&self.body).phases().as_array().map_or(0, |phases| {
+            phases
+                .iter()
+                .filter(|p| Stage(p).ended_at().is_number())
+                .count()
         });
         (name, ended)
     }
@@ -617,7 +635,8 @@ impl Now {
 
     /// Each table's rows, by name.
     fn rows(&self) -> impl Iterator<Item = (&String, &Vec<Value>)> {
-        self.body["rows"]
+        Monitor(&self.body)
+            .rows()
             .as_object()
             .into_iter()
             .flatten()
@@ -742,22 +761,31 @@ async fn instrumentation(
     now: i64,
 ) -> Result<Option<Instrumentation>> {
     let ended = super::Phase::parse(&run.run.status).is_some_and(super::Phase::is_terminal);
-    if !ended && (run.run.status != "running" || run.body["availability"]["state"] != "live") {
+    if !ended
+        && (run.run.status != "running" || Monitor(&run.body).availability().state() != "live")
+    {
         return Ok(None);
     }
     // Step zero may be validation before the first training loss.
-    let data = run.body["series"].as_object().is_some_and(|series| {
-        series
-            .values()
-            .any(|points| points.as_array().is_some_and(|points| points.len() > 1))
-    }) || (run.body["latest"]
+    let data = Monitor(&run.body)
+        .series()
         .as_object()
-        .is_some_and(|latest| !latest.is_empty())
-        && (run.body["progress"]["done"]
-            .as_f64()
-            .is_some_and(|done| done > 0.0)
-            || run.summary["stage"]["of"].is_null()))
-        || run.body["rows"].as_object().is_some_and(|tables| {
+        .is_some_and(|series| {
+            series
+                .values()
+                .any(|points| points.as_array().is_some_and(|points| points.len() > 1))
+        })
+        || (Monitor(&run.body)
+            .latest()
+            .as_object()
+            .is_some_and(|latest| !latest.is_empty())
+            && (Monitor(&run.body)
+                .progress()
+                .done()
+                .as_f64()
+                .is_some_and(|done| done > 0.0)
+                || Summary(&run.summary).stage().of().is_null()))
+        || Monitor(&run.body).rows().as_object().is_some_and(|tables| {
             tables
                 .values()
                 .any(|rows| rows.as_array().is_some_and(|rows| !rows.is_empty()))
@@ -815,7 +843,7 @@ async fn instrumentation(
     }
     if snapshot
         .as_ref()
-        .is_some_and(|snapshot| run.body["generation"] != snapshot.generation)
+        .is_some_and(|snapshot| *Monitor(&run.body).generation() != snapshot.generation)
     {
         return Ok(None);
     }
@@ -826,18 +854,24 @@ async fn instrumentation(
     {
         return Ok(None);
     }
-    let at = run.body["asOf"].as_i64().unwrap_or(now);
+    let at = Monitor(&run.body).as_of().as_i64().unwrap_or(now);
     let key = (
         hash,
-        format!("{}:{}", run.body["generation"], run.body["view"]),
+        format!(
+            "{}:{}",
+            Monitor(&run.body).generation(),
+            Monitor(&run.body).view().0
+        ),
         std::iter::once(ended)
             .chain(
-                run.body["phases"]
+                Monitor(&run.body)
+                    .phases()
                     .as_array()
                     .into_iter()
                     .flatten()
                     .map(|phase| {
-                        phase["startedAt"]
+                        Stage(phase)
+                            .started_at()
                             .as_i64()
                             .is_some_and(|start| at.saturating_sub(start) >= 120_000)
                     }),
@@ -1249,9 +1283,9 @@ async fn scan(store: &Mutex<Store>, seen: &mut Seen, run: &Now) -> Vec<CountAdva
     let entry = seen.scan.get_or_insert_with(Scan::default);
     if entry.look != look || entry.ident.is_none() {
         *entry = Scan {
-            ident: cursor["ident"].as_str().map(str::to_owned),
+            ident: Cursor(cursor).ident().as_str().map(str::to_owned),
             look,
-            offset: cursor["to"].as_u64().unwrap_or(0),
+            offset: Cursor(cursor).to().as_u64().unwrap_or(0),
             lines: 0,
             novel: BTreeSet::new(),
             // Kept across looks: a tripwire raises a kind of error once its run's open flag settles.
@@ -1261,7 +1295,8 @@ async fn scan(store: &Mutex<Store>, seen: &mut Seen, run: &Now) -> Vec<CountAdva
             progress: entry.progress.take(),
         };
     }
-    let families: BTreeSet<String> = cursor["families"]
+    let families: BTreeSet<String> = Cursor(cursor)
+        .families()
         .as_array()
         .into_iter()
         .flatten()
@@ -1525,15 +1560,15 @@ async fn flag_evidence(
     if lines.is_empty() {
         let again = noted
             .iter()
-            .map(|noted| &noted["evidence"])
+            .map(|noted| Noted(noted).evidence())
             .find(|evidence| {
                 cited.iter().any(|(from, to)| {
-                    evidence["byteFrom"].as_u64().is_some_and(|at| at < *to)
-                        && evidence["byteTo"].as_u64().is_some_and(|end| *from < end)
+                    evidence.byte_from().as_u64().is_some_and(|at| at < *to)
+                        && evidence.byte_to().as_u64().is_some_and(|end| *from < end)
                 })
             });
         if let Some(evidence) = again {
-            return evidence.clone();
+            return evidence.0.clone();
         }
     }
     evidence_of(run, log.ident.as_deref(), &lines).await
@@ -1694,7 +1729,7 @@ fn turned(points: &[(f64, f64)], index: usize, spreads: f64) -> bool {
 }
 
 fn series(body: &Value, name: &str) -> Vec<(f64, f64)> {
-    body["series"][name]
+    Monitor(body).series()[name]
         .as_array()
         .into_iter()
         .flatten()
@@ -1703,13 +1738,14 @@ fn series(body: &Value, name: &str) -> Vec<(f64, f64)> {
 }
 
 fn in_setup(body: &Value) -> bool {
-    body["setup"].is_object()
+    Monitor(body).setup().is_object()
 }
 
 /// The run's question leads; an open flag keeps its sentence's evidence in view.
 fn bound_signals(body: &Value, summary: &Value) -> Vec<String> {
-    let view = &body["view"];
-    let headline: Vec<String> = view["headline"]
+    let view = Monitor(body).view();
+    let headline: Vec<String> = view
+        .headline()
         .as_array()
         .into_iter()
         .flatten()
@@ -1717,14 +1753,16 @@ fn bound_signals(body: &Value, summary: &Value) -> Vec<String> {
         .collect();
     let mut names: Vec<String> = headline
         .iter()
-        .filter(|name| !body["latest"][*name].is_null())
+        .filter(|name| !Monitor(body).latest()[*name].is_null())
         .cloned()
         .collect();
 
     if names.is_empty() {
-        for block in view["blocks"].as_array().into_iter().flatten() {
-            if block["phase"].is_null() || block["phase"] == summary["stage"]["name"] {
-                for name in block["chart"].as_array().into_iter().flatten() {
+        for block in view.blocks().as_array().into_iter().flatten() {
+            if Block(block).phase().is_null()
+                || Block(block).phase() == Summary(summary).stage().name()
+            {
+                for name in Block(block).chart().as_array().into_iter().flatten() {
                     if let Some(name) = name.as_str() {
                         if !names.iter().any(|kept| kept == name) {
                             names.push(name.to_owned());
@@ -1739,9 +1777,12 @@ fn bound_signals(body: &Value, summary: &Value) -> Vec<String> {
     }
 
     let mut retained = Vec::new();
-    let flags = body["flags"].as_array().map_or(&[][..], Vec::as_slice);
+    let flags = Monitor(body)
+        .flags()
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
     if let Some(flag) = super::flags::open(flags) {
-        let flagged = flag["template"].as_str();
+        let flagged = Flag(flag).template().as_str();
         for (_, token) in flagged
             .and_then(|text| reply::tokens(text, false).ok())
             .unwrap_or_default()
@@ -1778,7 +1819,7 @@ fn basis_of(run: &Now, template: Option<&str>, first: bool) -> Value {
     let mut signals = Map::new();
     let mut parent = Map::new();
     let mut counts = Map::new();
-    let specs = &run.body["view"]["signals"];
+    let specs = Monitor(&run.body).view().signals();
     for name in bound_signals(&run.body, &run.summary) {
         let last = series(&run.body, &name).last().map(|(x, _)| *x);
         if first || last.is_some() {
@@ -1786,13 +1827,13 @@ fn basis_of(run: &Now, template: Option<&str>, first: bool) -> Value {
         }
     }
     for (name, spec) in specs.as_object().into_iter().flatten() {
-        let vs = &run.body["versus"]["step"][name];
+        let vs = &Monitor(&run.body).versus().step()[name];
         if first {
             parent.insert(name.clone(), json!({"far": false}));
         } else {
             parent.insert(
                 name.clone(),
-                json!({"d": vs["d"], "far": far_worse(vs, spec)}),
+                json!({"d": Vs(vs).d(), "far": far_worse(vs, spec)}),
             );
         }
     }
@@ -1816,7 +1857,7 @@ fn basis_of(run: &Now, template: Option<&str>, first: bool) -> Value {
         "counts": counts,
         "stage": stage,
         "ended": ended,
-        "pace": if first { Value::Null } else { run.body["pace"]["times"].clone() },
+        "pace": if first { Value::Null } else { Monitor(&run.body).pace().times().clone() },
         "points": if first { 0 } else { run.points() },
         "rows": run
             .rows()
@@ -1827,16 +1868,22 @@ fn basis_of(run: &Now, template: Option<&str>, first: bool) -> Value {
 }
 
 fn count_of(run: &Now, pattern: &str) -> Option<u64> {
-    run.body["counts"][pattern].as_u64()
+    Monitor(&run.body).counts()[pattern].as_u64()
 }
 
 /// The monitor bindings and any counts this look just backfilled.
 fn bindings(run: &Now) -> Value {
-    let mut bindings = run.summary["bindings"]
+    let mut bindings = Summary(&run.summary)
+        .bindings()
         .as_object()
         .cloned()
         .unwrap_or_default();
-    for (pattern, count) in run.body["counts"].as_object().into_iter().flatten() {
+    for (pattern, count) in Monitor(&run.body)
+        .counts()
+        .as_object()
+        .into_iter()
+        .flatten()
+    {
         bindings.insert(
             format!("count:{}", Value::from(pattern.as_str())),
             count.clone(),
@@ -1864,13 +1911,19 @@ fn changes(seen: &mut Seen, run: &Now, now: i64) -> Vec<String> {
     if !run.noted.is_empty() {
         why.push("a finding noted under a flag someone kept going after".into());
     }
-    let signals = &run.body["view"]["signals"];
-    let label = |name: &str| signals[name]["label"].as_str().unwrap_or(name).to_owned();
+    let signals = Monitor(&run.body).view().signals();
+    let label = |name: &str| {
+        Spec(&signals[name])
+            .label()
+            .as_str()
+            .unwrap_or(name)
+            .to_owned()
+    };
     let bound = bound_signals(&run.body, &run.summary);
     // Each point since the look against the points just before it.
     for name in &bound {
-        let kept = &basis["signals"][name];
-        let x0 = kept["x"].as_f64().unwrap_or(f64::NEG_INFINITY);
+        let kept = &Basis(basis).signals()[name];
+        let x0 = Kept(kept).x().as_f64().unwrap_or(f64::NEG_INFINITY);
         let points = series(&run.body, name);
         let first = points
             .iter()
@@ -1891,18 +1944,18 @@ fn changes(seen: &mut Seen, run: &Now, now: i64) -> Vec<String> {
         }
     }
     for (name, spec) in signals.as_object().into_iter().flatten() {
-        let kept = &basis["parent"][name];
-        let vs = &run.body["versus"]["step"][name];
-        let Some(d) = vs["d"].as_f64() else {
+        let kept = &Basis(basis).parent()[name];
+        let vs = &Monitor(&run.body).versus().step()[name];
+        let Some(d) = Vs(vs).d().as_f64() else {
             continue;
         };
-        if bound.contains(name) && kept["d"].as_f64().is_some_and(|was| was * d < 0.0) {
+        if bound.contains(name) && Kept(kept).d().as_f64().is_some_and(|was| was * d < 0.0) {
             why.push(format!("{} crossed the parent", label(name)));
-        } else if kept["far"] != true && far_worse(vs, spec) {
+        } else if Kept(kept).far() != true && far_worse(vs, spec) {
             why.push(format!("{} is far worse than the parent", label(name)));
         }
     }
-    for (pattern, kept) in basis["counts"].as_object().into_iter().flatten() {
+    for (pattern, kept) in Basis(basis).counts().as_object().into_iter().flatten() {
         let (was, now) = (
             kept.as_u64().unwrap_or(0),
             count_of(run, pattern).unwrap_or(0),
@@ -1915,7 +1968,7 @@ fn changes(seen: &mut Seen, run: &Now, now: i64) -> Vec<String> {
     }
     // A row whose value falls to zero, or stops being a number, in a column that began above it.
     for (table, rows) in run.rows() {
-        let from = basis["rows"][table].as_u64().unwrap_or(0) as usize;
+        let from = Basis(basis).rows()[table].as_u64().unwrap_or(0) as usize;
         let collapsed = rows.iter().enumerate().skip(from).find_map(|(index, row)| {
             let column = row.as_object()?.iter().find_map(|(column, value)| {
                 let fell = value.as_f64() == Some(0.0)
@@ -1938,8 +1991,8 @@ fn changes(seen: &mut Seen, run: &Now, now: i64) -> Vec<String> {
         }
     }
     let (name, ended) = stage;
-    if ended as u64 != basis["ended"].as_u64().unwrap_or(0)
-        || basis["stage"].as_str() != Some(name.as_str())
+    if ended as u64 != Basis(basis).ended().as_u64().unwrap_or(0)
+        || Basis(basis).stage().as_str() != Some(name.as_str())
     {
         why.push(match name.as_str() {
             "" => "its stage changed".to_owned(),
@@ -1952,8 +2005,8 @@ fn changes(seen: &mut Seen, run: &Now, now: i64) -> Vec<String> {
             why.push(format!("a new kind of log line: {}", kinds.join("; ")));
         }
     }
-    if let Some(times) = run.body["pace"]["times"].as_f64() {
-        let was = basis["pace"].as_f64();
+    if let Some(times) = Monitor(&run.body).pace().times().as_f64() {
+        let was = Basis(basis).pace().as_f64();
         if was.is_none_or(|was| times >= was + 1.0) {
             why.push(format!("{times}× slower than the run it is compared with"));
         }
@@ -2151,7 +2204,7 @@ fn material(seen: Option<&Seen>, run: &Now) -> bool {
     let Some((_, last)) = run.answered() else {
         return run.points() > 0 || printed;
     };
-    printed || run.points() as u64 > last.basis["points"].as_u64().unwrap_or(0)
+    printed || run.points() as u64 > Basis(&last.basis).points().as_u64().unwrap_or(0)
 }
 
 fn active_owned(store: &Store, chat: &str) -> Result<Vec<StoredRun>> {
@@ -2300,15 +2353,16 @@ fn filled(template: &str, summary: bool, text_of: impl Fn(&reply::Token) -> Stri
 
 /// One token's value as the line shows it.
 fn render(run: &Now, token: &reply::Token) -> String {
-    let signals = &run.body["view"]["signals"];
+    let signals = Monitor(&run.body).view().signals();
     match token {
         reply::Token::Label(_) => run.label.clone(),
         reply::Token::Signal(_, name) => {
-            super::monitor::value_text(&run.body["latest"][name], &signals[name])
+            super::monitor::value_text(&Monitor(&run.body).latest()[name], &signals[name])
         }
-        reply::Token::Versus(_, name) => {
-            versus_text(run.summary["bindings"].get(token.binding()), &signals[name])
-        }
+        reply::Token::Versus(_, name) => versus_text(
+            Summary(&run.summary).bindings().get(token.binding()),
+            &signals[name],
+        ),
         reply::Token::Count(_, pattern) => {
             count_of(run, pattern).map_or_else(|| "—".into(), |n| n.to_string())
         }
@@ -2321,12 +2375,13 @@ fn moving(run: &Now) -> Vec<f64> {
     if !run.live() {
         return Vec::new();
     }
-    let specs = &run.body["view"]["signals"];
-    let mut values: Vec<f64> = run.body["latest"]
+    let specs = Monitor(&run.body).view().signals();
+    let mut values: Vec<f64> = Monitor(&run.body)
+        .latest()
         .as_object()
         .into_iter()
         .flatten()
-        .filter(|(name, _)| specs[name.as_str()]["labels"].is_null())
+        .filter(|(name, _)| Spec(&specs[name.as_str()]).labels().is_null())
         .filter_map(|(name, value)| Some((name, value.as_f64()?)))
         .filter(|(name, value)| {
             // An outcome column (only ever 0 or 1) or a value unchanged since the run first
@@ -2335,7 +2390,8 @@ fn moving(run: &Now) -> Vec<f64> {
                 .into_iter()
                 .map(|(_, y)| y)
                 .chain(
-                    run.body["rows"]
+                    Monitor(&run.body)
+                        .rows()
                         .as_object()
                         .into_iter()
                         .flatten()
@@ -2351,18 +2407,20 @@ fn moving(run: &Now) -> Vec<f64> {
         .map(|(_, value)| value)
         .collect();
     values.extend(
-        run.body["counts"]
+        Monitor(&run.body)
+            .counts()
             .as_object()
             .into_iter()
             .flatten()
             .filter_map(|(_, n)| n.as_f64()),
     );
     // A step count under ten is as often a fact the run states, a depth or a shard, as its progress.
-    let stage = &run.summary["stage"];
+    let stage = Summary(&run.summary).stage();
     values.extend(
-        stage["done"]
+        stage
+            .done()
             .as_f64()
-            .filter(|done| *done >= 10.0 && stage["of"].as_f64().is_none_or(|of| *done < of)),
+            .filter(|done| *done >= 10.0 && stage.of().as_f64().is_none_or(|of| *done < of)),
     );
     values
 }
@@ -2460,7 +2518,7 @@ async fn take(id: i64) -> Result<()> {
                 if row.template.is_none() {
                     said.clear();
                 }
-                if row.basis["setup"] == true && !in_setup(&run.body) {
+                if Basis(&row.basis).setup() == true && !in_setup(&run.body) {
                     continue;
                 }
                 if let (Some(template), Some(text)) = (&row.template, &row.text) {
@@ -2476,7 +2534,7 @@ async fn take(id: i64) -> Result<()> {
         .filter_map(|run| {
             Some((
                 run.run.id.clone(),
-                run.settings["brief"].as_object()?.clone(),
+                Settings(&run.settings).brief().as_object()?.clone(),
             ))
         })
         .collect();
@@ -2484,9 +2542,9 @@ async fn take(id: i64) -> Result<()> {
         let store = Store::open()?;
         runs.iter()
             .filter_map(|run| {
-                let parent = run.body["parent"]["runId"].as_str()?;
+                let parent = Monitor(&run.body).parent().run_id().as_str()?;
                 let published = store.run_monitor_state(parent).ok().flatten()?;
-                let summary = &published["published"]["summary"];
+                let summary = Published(&published).published().summary();
                 let experiment = store.get_run(parent).ok().flatten().and_then(|row| {
                     store
                         .get_local_experiment(&row.experiment_id)
@@ -2495,17 +2553,17 @@ async fn take(id: i64) -> Result<()> {
                 });
                 let said = json!({
                     "label": experiment.map(|e| e.display_name().to_owned()),
-                    "state": summary["tone"],
+                    "state": summary.tone(),
                 });
                 Some((run.run.id.clone(), said))
             })
             .collect()
     };
     for run in &runs {
-        let Some(parent) = run.body["parent"]["runId"].as_str() else {
+        let Some(parent) = Monitor(&run.body).parent().run_id().as_str() else {
             continue;
         };
-        let Some(said) = parents.get_mut(&run.run.id) else {
+        let Some(said) = parents.get_mut(&run.run.id).and_then(Value::as_object_mut) else {
             continue;
         };
         let cursor = Store::open()?
@@ -2523,19 +2581,29 @@ async fn take(id: i64) -> Result<()> {
                         .chain(&read.lines)
                         .filter_map(|line| digest::family(&line.text)),
                 );
-                said["warningKinds"] = json!(kinds.into_iter().take(FAMILIES).collect::<Vec<_>>());
-                said["warningLogUnreadBytes"] = json!(read.unread);
+                said.insert(
+                    "warningKinds".to_owned(),
+                    json!(kinds.into_iter().take(FAMILIES).collect::<Vec<_>>()),
+                );
+                said.insert("warningLogUnreadBytes".to_owned(), json!(read.unread));
             }
             Err(error) => {
-                said["warningKinds"] = cursor["families"].clone();
-                said["warningLogUnavailable"] = json!(format!("{error:#}"));
+                said.insert(
+                    "warningKinds".to_owned(),
+                    Cursor(&cursor).families().clone(),
+                );
+                said.insert(
+                    "warningLogUnavailable".to_owned(),
+                    json!(format!("{error:#}")),
+                );
             }
         }
     }
     let counts: BTreeMap<String, BTreeMap<String, u64>> = runs
         .iter()
         .map(|run| {
-            let counts = run.body["counts"]
+            let counts = Monitor(&run.body)
+                .counts()
                 .as_object()
                 .into_iter()
                 .flatten()
@@ -2637,7 +2705,8 @@ async fn take(id: i64) -> Result<()> {
     let versus: BTreeMap<&str, BTreeSet<String>> = keyed
         .iter()
         .map(|(key, run)| {
-            let names = run.summary["bindings"]
+            let names = Summary(&run.summary)
+                .bindings()
                 .as_object()
                 .into_iter()
                 .flatten()
@@ -2670,22 +2739,27 @@ async fn take(id: i64) -> Result<()> {
     let fixed = system.len() + DIGEST_PREAMBLE.len();
     let digest = digest::build(&shared, &digest_runs, digest::room(fixed + MAX_CORRECTION));
     let digest_text = digest.body.to_string();
-    let bindable: Vec<reply::Bindable> = digest.body["runs"]
+    let bindable: Vec<reply::Bindable> = DigestBody(&digest.body)
+        .runs()
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|shown| {
-            let key = shown["key"].as_str()?;
+            let key = DigestRun(shown).key().as_str()?;
             let run = keyed.get(key)?;
             Some(reply::Bindable {
                 key,
-                signals: &run.body["view"]["signals"],
+                signals: Monitor(&run.body).view().signals(),
                 versus: &versus[key],
-                shown_signals: &shown["signals"],
+                shown_signals: DigestRun(shown).signals(),
                 live: run.live(),
                 counts: &counted[key],
                 moving: &movings[key],
-                step: run.summary["stage"]["done"].as_f64().filter(|_| run.live()),
+                step: Summary(&run.summary)
+                    .stage()
+                    .done()
+                    .as_f64()
+                    .filter(|_| run.live()),
                 excerpts: digest.excerpts.get(key).map_or(&[][..], Vec::as_slice),
                 sentence: previous[&run.run.id]
                     .last()
@@ -2898,20 +2972,26 @@ async fn take(id: i64) -> Result<()> {
             }
         };
         let mut cursor = cursor;
-        if let Some(cursor) = cursor.as_object_mut() {
-            cursor.remove("withheld");
-            cursor.remove("omitted");
-        }
+        let mut left_out = Map::new();
         let notes = withheld_notes(run, &row.key, sent, read_log).await;
         if !notes.is_empty() {
-            cursor["withheld"] = json!(notes);
+            left_out.insert("withheld".to_owned(), json!(notes));
         }
         if let Some(cut) = sent.first().and_then(|digest| digest.omitted.get(&row.key)) {
-            cursor["omitted"] = json!(format!(
+            let omitted = format!(
                 "To keep this look within {} tokens it left out {}.",
                 digest::MAX_TOKENS,
                 cut.join("; "),
-            ));
+            );
+            left_out.insert("omitted".to_owned(), json!(omitted));
+        }
+        if cursor.is_null() && !left_out.is_empty() {
+            cursor = json!({});
+        }
+        if let Some(cursor) = cursor.as_object_mut() {
+            cursor.remove("withheld");
+            cursor.remove("omitted");
+            cursor.extend(left_out);
         }
         // A new count is counted from the log's start before its sentence is kept, so the
         // sentence never reads a count that is not there yet.
@@ -2935,23 +3015,27 @@ async fn take(id: i64) -> Result<()> {
             }
             if !fresh.is_empty() {
                 counted_run = run.clone();
-                let counts = &mut counted_run.body["counts"];
-                if !counts.is_object() {
-                    *counts = json!({});
+                let mut counts = Monitor(&run.body)
+                    .counts()
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default();
+                counts.extend(fresh.clone());
+                if counted_run.body.is_null() {
+                    counted_run.body = json!({});
                 }
-                counts
-                    .as_object_mut()
-                    .into_iter()
-                    .for_each(|counts| counts.extend(fresh.clone()));
+                if let Some(body) = counted_run.body.as_object_mut() {
+                    body.insert("counts".to_owned(), Value::Object(counts));
+                }
                 run = &counted_run;
             }
         }
         let text = template.as_deref().map(|t| fill(t, &keyed, Some(run)));
-        let whole = run.summary["whole"].as_f64().or_else(|| {
+        let whole = Summary(&run.summary).whole().as_f64().or_else(|| {
             // Without a plan the bar is the stage's own, and a tick stands where the stage was.
-            let stage = &run.summary["stage"];
+            let stage = Summary(&run.summary).stage();
             Some(
-                (stage["done"].as_f64()? / stage["of"].as_f64().filter(|of| *of > 0.0)?)
+                (stage.done().as_f64()? / stage.of().as_f64().filter(|of| *of > 0.0)?)
                     .clamp(0.0, 1.0),
             )
         });
@@ -3068,18 +3152,20 @@ fn kept_after(store: &Store, run: &str) -> Result<Vec<Value>> {
     let events = store.run_flag_events(run)?;
     let mut kept: Vec<Value> = events
         .iter()
-        .filter(|event| event.kind == "choice" && event.body["c"] == "keep")
+        .filter(|event| event.kind == "choice" && EventBody(&event.body).c() == "keep")
         .filter_map(|choice| {
-            let flag = events
-                .iter()
-                .find(|event| event.kind == "flag" && event.body["id"] == choice.body["flagId"])?;
-            let said = flag.body["text"]
+            let flag = events.iter().find(|event| {
+                event.kind == "flag"
+                    && EventBody(&event.body).id() == EventBody(&choice.body).flag_id()
+            })?;
+            let said = EventBody(&flag.body)
+                .text()
                 .as_str()
-                .or(flag.body["template"].as_str())?;
+                .or(EventBody(&flag.body).template().as_str())?;
             Some(json!({
                 "flagged": said.replace("**", ""),
-                "keptBy": choice.body["by"],
-                "why": choice.body["reason"],
+                "keptBy": EventBody(&choice.body).by(),
+                "why": EventBody(&choice.body).reason(),
             }))
         })
         .collect();
@@ -3164,7 +3250,13 @@ async fn withheld_notes(
     let told: BTreeSet<&str> = run
         .looks
         .iter()
-        .flat_map(|(_, row)| row.cursor["withheld"].as_array().into_iter().flatten())
+        .flat_map(|(_, row)| {
+            Cursor(&row.cursor)
+                .withheld()
+                .as_array()
+                .into_iter()
+                .flatten()
+        })
         .filter_map(Value::as_str)
         .collect();
     let mut seen = BTreeSet::new();
@@ -3175,8 +3267,8 @@ async fn withheld_notes(
 /// The run's new log since `cursor`: its head, and the new part's first and last bytes when it
 /// is longer than a look reads.
 async fn log_since(run: &str, cursor: &Value) -> Result<digest::LogRead> {
-    let ident = cursor["ident"].as_str();
-    let from = cursor["to"].as_u64().unwrap_or(0);
+    let ident = Cursor(cursor).ident().as_str();
+    let from = Cursor(cursor).to().as_u64().unwrap_or(0);
     let (head_ident, head, ..) = read_lines(run, None, 0, 16 * 1024).await?;
     let head: Vec<digest::Line> = head
         .into_iter()
@@ -3187,7 +3279,7 @@ async fn log_since(run: &str, cursor: &Value) -> Result<digest::LogRead> {
         .collect();
     let same = ident == Some(head_ident.as_str());
     let from = if same { from } else { 0 };
-    let head_shown = same && cursor["headShown"] == true;
+    let head_shown = same && Cursor(cursor).head_shown() == true;
     let (_, mut lines, mut to, len) =
         read_lines(run, Some(&head_ident), from, READ_HEAD + READ_TAIL).await?;
     let mut unread = 0;
@@ -3214,7 +3306,8 @@ async fn log_since(run: &str, cursor: &Value) -> Result<digest::LogRead> {
     lines.retain(|line| {
         !line.text.trim_start().starts_with("::orx::") && !line.text.trim().is_empty()
     });
-    let families = cursor["families"]
+    let families = Cursor(cursor)
+        .families()
         .as_array()
         .into_iter()
         .flatten()
@@ -3320,12 +3413,15 @@ fn read_facts(
     let events = store.run_flag_events(&run.id)?;
     let noted_under = |look: i64| {
         let look = look.to_string();
-        let noted = events
-            .iter()
-            .find(|event| event.kind == "noted" && event.body["lookId"].as_str() == Some(&look))?;
+        let noted = events.iter().find(|event| {
+            event.kind == "noted" && EventBody(&event.body).look_id().as_str() == Some(&look)
+        })?;
         events
             .iter()
-            .find(|event| event.kind == "flag" && event.body["id"] == noted.body["flagId"])
+            .find(|event| {
+                event.kind == "flag"
+                    && EventBody(&event.body).id() == EventBody(&noted.body).flag_id()
+            })
             .map(|flag| flag.at)
     };
     for (look, row) in &looks {
@@ -3353,7 +3449,7 @@ fn read_facts(
         if matches!(row.result.as_deref(), Some("line" | "same" | "flag")) {
             previous = row.template.clone();
             sentence = row.template.as_ref().map(|template|
-                json!({"template": template, "t": look.done_at.unwrap_or(look.created_at), "lookId": look.id.to_string(), "setup": row.basis["setup"]})
+                json!({"template": template, "t": look.done_at.unwrap_or(look.created_at), "lookId": look.id.to_string(), "setup": Basis(&row.basis).setup()})
             );
         }
         error = match said {
@@ -3373,12 +3469,12 @@ fn read_facts(
                 .or_else(|| look.error.clone().filter(|_| matches!(said, "error" | "interrupted")))
                 .unwrap_or_default(),
             "template": row.template,
-            "bindings": row.basis["bindings"],
+            "bindings": Basis(&row.basis).bindings(),
             "with": others,
             "why": look.reason,
-            "stage": row.basis["stage"],
-            "withheld": row.cursor["withheld"].as_array().cloned().unwrap_or_default(),
-            "omitted": row.cursor["omitted"],
+            "stage": Basis(&row.basis).stage(),
+            "withheld": Cursor(&row.cursor).withheld().as_array().cloned().unwrap_or_default(),
+            "omitted": Cursor(&row.cursor).omitted(),
             "notedUnder": noted_under(look.id),
         }));
     }
@@ -3434,26 +3530,28 @@ fn read_facts(
 /// the summary of the other runs its last look covered; else why the run is not watched.
 pub(crate) fn status_lines(watch: &Value, bindings: &Value, signals: &Value) -> Vec<String> {
     let mut lines = Vec::new();
-    let model = watch["model"].as_str().unwrap_or("the watcher");
-    let looks = watch["looks"].as_array().map_or(0, Vec::len);
-    match watch["sentence"]["template"].as_str() {
+    let model = WatchStatus(watch).model().as_str().unwrap_or("the watcher");
+    let looks = WatchStatus(watch).looks().as_array().map_or(0, Vec::len);
+    match WatchStatus(watch).sentence().template().as_str() {
         Some(template) => {
             let filled = fill_values(template, bindings, signals).replace("**", "");
-            let at = watch["sentence"]["t"]
+            let at = WatchStatus(watch)
+                .sentence()
+                .t()
                 .as_i64()
                 .map(super::monitor::clock_text)
                 .unwrap_or_default();
             lines.push(format!("said     {filled} ({model}, look {looks} at {at})"));
         }
-        None if watch["state"] == "on" => lines.push(if looks == 0 {
+        None if WatchStatus(watch).state() == "on" => lines.push(if looks == 0 {
             format!("watch    {model} watches this run; it has not looked yet.")
         } else {
             format!("watch    {model} watches this run; it has no current sentence.")
         }),
         None => {}
     }
-    if let Some(why) = watch["why"].as_str() {
-        if watch["state"] == "no_model" {
+    if let Some(why) = WatchStatus(watch).why().as_str() {
+        if WatchStatus(watch).state() == "no_model" {
             lines.push(format!(
                 "watch    {}",
                 not_watched(&Watching::Unavailable(why.into()))
@@ -3462,23 +3560,26 @@ pub(crate) fn status_lines(watch: &Value, bindings: &Value, signals: &Value) -> 
             lines.push(format!("watch    {why}"));
         }
     }
-    if let Some(with) = watch["with"].as_object() {
-        let others = with["others"].as_u64().unwrap_or(0);
-        let at = with["at"]
+    let with = WatchStatus(watch).with();
+    if with.0.is_object() {
+        let others = with.others().as_u64().unwrap_or(0);
+        let at = with
+            .at()
             .as_i64()
             .map(super::monitor::clock_text)
             .unwrap_or_default();
         let runs = if others == 1 { "run" } else { "runs" };
-        let summary = with["summary"]
+        let summary = with
+            .summary()
             .as_str()
             .map(|text| format!(": {}", text.replace("**", "")))
             .unwrap_or_default();
         lines.push(format!(
             "watch    Watched with {others} other {runs} in this chat{summary} (look {}, {at}).",
-            with["look"]
+            with.look()
         ));
     }
-    if let Some(message) = watch["error"]["message"].as_str() {
+    if let Some(message) = WatchStatus(watch).error().message().as_str() {
         lines.push(format!("watch    The last look did not finish: {message}"));
     }
     lines
@@ -3503,17 +3604,17 @@ pub(super) fn versus_text(vs: Option<&Value>, spec: &Value) -> String {
     let Some(vs) = vs.filter(|vs| vs.is_object()) else {
         return "—".into();
     };
-    if vs["flat"] == true {
+    if Vs(vs).flat() == true {
         return "level with the parent".into();
     }
-    let mag = vs["mag"].as_f64().unwrap_or_default();
-    let mag = match spec["digits"].as_u64() {
+    let mag = Vs(vs).mag().as_f64().unwrap_or_default();
+    let mag = match Spec(spec).digits().as_u64() {
         Some(digits) => super::monitor::fixed(mag, digits as usize, &json!({})),
         None => super::monitor::measure(mag, &json!({})),
     };
     format!(
         "{mag} {} than the parent",
-        if vs["good"] == true {
+        if Vs(vs).good() == true {
             "better"
         } else {
             "worse"
@@ -3525,14 +3626,14 @@ pub(super) fn versus_text(vs: Option<&Value>, spec: &Value) -> String {
 /// least half again the better, or, where the better is not above zero, apart by half the
 /// parent's size.
 fn far_worse(vs: &Value, spec: &Value) -> bool {
-    let (Some(d), Some(theirs)) = (vs["d"].as_f64(), vs["parent"].as_f64()) else {
+    let (Some(d), Some(theirs)) = (Vs(vs).d().as_f64(), Vs(vs).parent().as_f64()) else {
         return false;
     };
-    if vs["good"] != false || vs["flat"] == true {
+    if Vs(vs).good() != false || Vs(vs).flat() == true {
         return false;
     }
     let mine = theirs + d;
-    let (worse, better) = if spec["better"] == "lower" {
+    let (worse, better) = if Spec(spec).better() == "lower" {
         (mine, theirs)
     } else {
         (theirs, mine)
