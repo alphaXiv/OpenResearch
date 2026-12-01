@@ -448,14 +448,13 @@ test("the run heading says a failed exit code, and Git shows the command the sho
   const monitor = pipeline();
   const failed = run("r2", { status: "failed", exitCode: 3, endedAt: now, command: "python pipeline.py --seed 2", monitor: summary(monitor, { tone: "failed" }) });
   const { container } = await overview([failed], () => monitor);
-  const section = (name) => [...container.querySelectorAll("section")].find((each) => each.querySelector("h2")?.textContent === name);
-  assert.ok(text(section(m.experiment_latest_run()).querySelector("h2").parentElement).includes(`${m.experiment_overview_exit()} 3`));
-  assert.ok(!text(section(m.experiment_latest_run())).includes("$ python"), "the command is said once, under Git");
-  assert.ok(text(section("Git")).includes("$ python pipeline.py --seed 2"));
+  const section = (root, name) => [...root.querySelectorAll("section")].find((each) => each.querySelector("h2")?.textContent === name);
+  assert.ok(text(section(container, m.experiment_latest_run()).querySelector("h2").parentElement).includes(`${m.experiment_overview_exit()} 3`));
+  assert.ok(!text(section(container, m.experiment_latest_run())).includes("$ python"), "the command is said once, under Git");
+  assert.ok(text(section(container, "Git")).includes("$ python pipeline.py --seed 2"));
 
   const bare = await overview([run("r3", { command: null })], () => monitor);
-  const git = [...bare.container.querySelectorAll("section")].find((each) => each.querySelector("h2")?.textContent === "Git");
-  assert.ok(text(git).includes(`$ ${experiment.runCommand}`), "a run that recorded none shows the experiment's");
+  assert.ok(text(section(bare.container, "Git")).includes(`$ ${experiment.runCommand}`), "a run that recorded none shows the experiment's");
 });
 
 test("run history says why each failed run failed: the provider's words, else the log's last error", async () => {

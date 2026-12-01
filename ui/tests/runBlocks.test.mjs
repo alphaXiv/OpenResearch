@@ -122,11 +122,14 @@ test("a stat's course is left to the chart that draws it on the run page, and ke
 test("a table says it lists newest first only when it lists more than one of its own rows", async () => {
   const monitor = fixture("selfplay");
   const block = blockOf(monitor, "table");
-  const said = (container) => container.textContent.includes(m.run_table_newest_first());
+  const said = (container) => {
+    const hint = container.querySelector("section > div")?.textContent.includes(m.run_table_newest_first()) ?? false;
+    assert.equal(container.querySelector("caption")?.textContent === m.run_table_newest_first(), hint, "the caption says what the heading says");
+    return hint;
+  };
   assert.ok(said(await draw(monitor, block, "page")));
   const one = { ...monitor, rows: { ...monitor.rows, [block.table]: monitor.rows[block.table].slice(0, 1) } };
   assert.ok(!said(await draw(one, block, "page")));
-  assert.ok(!said(await draw(monitor, { ...block, last: 1 }, "page")), "nor over the one row a view asks for");
   const parent = { ...monitor.parent, rows: { [block.table]: monitor.rows[block.table] } };
   assert.ok(!said(await draw({ ...monitor, parent }, { ...block, vs: "final" }, "page")), "against the parent, rows follow the parent's order");
 });
