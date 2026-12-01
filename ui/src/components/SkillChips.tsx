@@ -6,7 +6,7 @@ import { Fragment, useContext, useLayoutEffect, useState, type CSSProperties, ty
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import { useWorkspace } from "../workspace";
 import { createPortal } from "react-dom";
-import { type SkillInfo } from "../api";
+import type { SkillInfo } from "../api";
 import { CITED_ID } from "../agentMessages";
 import { PAPER_LINK } from "../fileMentions";
 import { CitedRef, PaperPill } from "./ChatLinks";

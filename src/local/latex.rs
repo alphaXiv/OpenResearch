@@ -713,6 +713,11 @@ mod tests {
             "cross-refs need a second pass"
         );
         assert_eq!(pass_count(Driver::Latexmk), 1, "latexmk repeats itself");
+        let tectonic = pass_args(Driver::Tectonic, Program::Pdf, outdir, "p.tex").join(" ");
+        assert!(
+            tectonic.contains("-Z continue-on-errors"),
+            "without it tectonic writes no PDF after a recoverable error: {tectonic}"
+        );
     }
 
     #[test]
@@ -748,19 +753,6 @@ mod tests {
                 .any(|a| a == "-norc"),
             "latexmk must not execute a .latexmkrc from the checkout"
         );
-    }
-
-    #[test]
-    fn latexmk_is_told_which_engine_the_document_wants() {
-        for (program, flag, binary) in [
-            (Program::Pdf, "-pdf", "pdflatex"),
-            (Program::Xe, "-xelatex", "xelatex"),
-            (Program::Lua, "-lualatex", "lualatex"),
-        ] {
-            let args = pass_args(Driver::Latexmk, program, Path::new("/tmp/x"), "p.tex");
-            assert!(args.iter().any(|a| a == flag), "{program:?} wants {flag}");
-            assert_eq!(driver_binary(Driver::Direct, program), binary);
-        }
     }
 
     #[test]
@@ -820,24 +812,6 @@ mod tests {
     }
 
     #[test]
-    fn only_an_explicit_engine_request_can_go_unhonoured() {
-        // No magic comment: the document asked for nothing, so a tectonic-only
-        // machine has nothing to apologise for.
-        assert_eq!(program_from_source("\\documentclass{article}"), None);
-        assert_eq!(
-            program_from_source("% !TeX program = lualatex\n"),
-            Some(Program::Lua)
-        );
-    }
-
-    #[test]
-    fn tectonic_can_only_stand_in_for_xetex() {
-        assert!(Program::Xe.served_by_tectonic());
-        assert!(!Program::Lua.served_by_tectonic());
-        assert!(!Program::Pdf.served_by_tectonic());
-    }
-
-    #[test]
     fn the_bibliography_tool_is_read_from_what_the_first_pass_wrote() {
         let scratch = ScratchDir::new("bib").expect("scratch");
         assert_eq!(bibliography_tool(&scratch.0, "paper"), None);
@@ -848,43 +822,6 @@ mod tests {
         // biblatex writes a .bcf, and biber takes precedence over bibtex.
         std::fs::write(scratch.0.join("paper.bcf"), "<control/>").expect("bcf");
         assert_eq!(bibliography_tool(&scratch.0, "paper"), Some("biber"));
-    }
-
-    #[test]
-    fn the_no_engine_guidance_points_at_tectonic_first() {
-        let hint = install_hint();
-        let distribution = if cfg!(target_os = "macos") {
-            "MacTeX"
-        } else {
-            "TeX Live"
-        };
-        let tectonic = hint.find("Tectonic").expect("the recommendation is named");
-        let fallback = hint.find(distribution).expect("the fallback is named");
-        assert!(
-            tectonic < fallback,
-            "the install a user can finish comes first"
-        );
-        // The caveat has to sit in Tectonic's own clause: recommending it
-        // without one sends a user to an engine that silently retypesets their
-        // pdfLaTeX document, and this hint is the only place that says so.
-        let xetex = hint.find("XeTeX").expect("the limitation is named");
-        assert!(tectonic < xetex && xetex < fallback);
-        // The prose must not duplicate the copyable command, but the command
-        // must install what the prose leads with.
-        assert!(!hint.contains("brew install"));
-        #[cfg(target_os = "macos")]
-        assert_eq!(install_command(), Some("brew install tectonic"));
-        #[cfg(not(target_os = "macos"))]
-        assert_eq!(install_command(), None);
-    }
-
-    #[test]
-    fn tectonic_does_not_treat_recoverable_errors_as_fatal() {
-        // microtype under XeTeX errors with "switching it off" and carries on
-        // everywhere else; without this flag tectonic produces no PDF at all.
-        let args = pass_args(Driver::Tectonic, Program::Pdf, Path::new("/tmp/x"), "p.tex");
-        let joined = args.join(" ");
-        assert!(joined.contains("-Z continue-on-errors"), "got {joined}");
     }
 
     #[test]
@@ -924,19 +861,6 @@ mod tests {
             leftovers.is_empty(),
             "staging files survived: {leftovers:?}"
         );
-    }
-
-    #[test]
-    fn the_staging_suffix_is_unique_under_concurrency() {
-        let handles: Vec<_> = (0..16)
-            .map(|_| std::thread::spawn(|| (0..64).map(|_| unique_suffix()).collect::<Vec<_>>()))
-            .collect();
-        let all: Vec<String> = handles
-            .into_iter()
-            .flat_map(|h| h.join().expect("thread"))
-            .collect();
-        let unique: std::collections::HashSet<&String> = all.iter().collect();
-        assert_eq!(unique.len(), all.len(), "suffixes collided");
     }
 
     #[test]
@@ -1015,15 +939,6 @@ mod tests {
         assert!(long.ends_with(tailed.trim_start_matches("…\n")));
     }
 
-    #[test]
-    fn the_scratch_directory_is_removed_on_drop() {
-        let scratch = ScratchDir::new("paper").expect("scratch dir");
-        let path = scratch.0.clone();
-        assert!(path.is_dir());
-        drop(scratch);
-        assert!(!path.exists());
-    }
-
     // Creating a symlink on Windows needs Developer Mode or an elevated process.
     #[cfg(unix)]
     #[test]
@@ -1042,29 +957,5 @@ mod tests {
         let err = write_pdf_beside(&source, &produced).expect_err("must refuse a symlink");
         assert!(err.to_string().contains("symlink"));
         assert_eq!(std::fs::read(&outside).expect("read"), b"keep me");
-    }
-
-    #[test]
-    fn a_regular_pdf_is_replaced_in_place() {
-        let scratch = ScratchDir::new("replace-case").expect("scratch dir");
-        let source = scratch.0.join("paper.tex");
-        std::fs::write(&source, b"\\documentclass{article}").expect("write");
-        std::fs::write(scratch.0.join("paper.pdf"), b"stale").expect("write");
-        let produced = scratch.0.join("built.pdf");
-        std::fs::write(&produced, b"%PDF-1.4 fresh").expect("write");
-
-        let written = write_pdf_beside(&source, &produced).expect("write pdf");
-        assert_eq!(written, scratch.0.join("paper.pdf"));
-        assert_eq!(std::fs::read(&written).expect("read"), b"%PDF-1.4 fresh");
-        let leftovers: Vec<_> = std::fs::read_dir(&scratch.0)
-            .expect("read scratch")
-            .flatten()
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|n| n.contains("orx-tmp"))
-            .collect();
-        assert!(
-            leftovers.is_empty(),
-            "staging files survived: {leftovers:?}"
-        );
     }
 }

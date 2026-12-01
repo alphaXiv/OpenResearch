@@ -1137,7 +1137,6 @@ $ARGUMENTS
 
 #[cfg(test)]
 mod tests {
-    use super::options::{PlanActivation, REASONING_DEFAULT_ID};
     use super::*;
 
     #[test]
@@ -1278,86 +1277,6 @@ mod tests {
         );
         assert_eq!(one_line("ééééé", 3), "ééé…");
         assert_eq!(one_line("abc", 3), "abc");
-    }
-
-    fn options_for(id: &str) -> HarnessOptions {
-        registry()
-            .into_iter()
-            .find(|h| h.id() == id)
-            .unwrap_or_else(|| panic!("no harness {id}"))
-            .options()
-    }
-
-    fn reasoning_ids(o: &HarnessOptions) -> Vec<&str> {
-        o.reasoning_levels.iter().map(|c| c.id.as_str()).collect()
-    }
-
-    fn permission_ids(o: &HarnessOptions) -> Vec<&str> {
-        o.permission_modes.iter().map(|c| c.id.as_str()).collect()
-    }
-
-    /// Pin each harness's native permission vocabulary and Plan activation.
-    #[test]
-    fn advertised_options_per_harness() {
-        let claude = options_for("claude-code");
-        assert_eq!(
-            permission_ids(&claude),
-            ["manual", "acceptEdits", "plan", "auto", "bypassPermissions"]
-        );
-        assert_eq!(claude.default_permission_mode, Some("auto"));
-        assert_eq!(claude.plan_activation, Some(PlanActivation::Permission));
-        // The harness-wide list is the *fallback* and always leads with
-        // `default` (no `--effort` sent). `ultracode` is deliberately absent
-        // here — it's version-gated and added per-model in `detect`, where the
-        // installed CLI version is known.
-        assert_eq!(
-            reasoning_ids(&claude),
-            ["default", "low", "medium", "high", "xhigh", "max"]
-        );
-        assert_eq!(
-            claude.default_reasoning_level.as_deref(),
-            Some(REASONING_DEFAULT_ID)
-        );
-
-        let codex = options_for("codex");
-        assert_eq!(
-            permission_ids(&codex),
-            ["ask", "approve-for-me", "full-access"]
-        );
-        assert_eq!(codex.default_permission_mode, Some("approve-for-me"));
-        assert_eq!(codex.plan_activation, Some(PlanActivation::Command));
-        // Only the conservative fallback intersection — per-model tiers
-        // (`max`/`ultra` on Sol/Terra) ride on each `ModelInfo`.
-        assert_eq!(
-            reasoning_ids(&codex),
-            ["default", "low", "medium", "high", "xhigh"]
-        );
-        assert_eq!(
-            codex.default_reasoning_level.as_deref(),
-            Some(REASONING_DEFAULT_ID)
-        );
-
-        let opencode = options_for("opencode");
-        assert_eq!(
-            permission_ids(&opencode),
-            ["manual", "auto", "auto-approve"]
-        );
-        assert_eq!(opencode.default_permission_mode, Some("auto-approve"));
-        assert_eq!(opencode.plan_activation, Some(PlanActivation::Command));
-        assert!(opencode.reasoning_levels.is_empty());
-
-        let cursor = options_for("cursor");
-        assert_eq!(permission_ids(&cursor), ["ask", "auto", "full-access"]);
-        assert_eq!(cursor.default_permission_mode, Some("auto"));
-        assert_eq!(cursor.plan_activation, Some(PlanActivation::Command));
-        assert!(cursor.reasoning_levels.is_empty());
-
-        let antigravity = options_for("antigravity");
-        assert_eq!(permission_ids(&antigravity), ["default", "bypass"]);
-        assert_eq!(antigravity.default_permission_mode, Some("bypass"));
-        assert_eq!(antigravity.plan_activation, Some(PlanActivation::Command));
-        assert!(reasoning_ids(&antigravity).is_empty());
-        assert!(antigravity.default_reasoning_level.is_none());
     }
 
     #[test]

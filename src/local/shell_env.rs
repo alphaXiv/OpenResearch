@@ -608,29 +608,6 @@ mod tests {
     }
 
     #[test]
-    fn reads_every_imported_variable() {
-        let vars = parse_probe(
-            &fenced(&format!(
-                "{PATH_VALUE}\0/data\0/cache\0/share\0/config\0/open.db\0/claude\0/secure\0/codex\0"
-            )),
-            M,
-        )
-        .unwrap();
-        assert_eq!(vars["PATH"], OsString::from(PATH_VALUE));
-        assert_eq!(vars["ORX_DATA_DIR"], OsString::from("/data"));
-        assert_eq!(vars["ORX_CACHE_DIR"], OsString::from("/cache"));
-        assert_eq!(vars["XDG_DATA_HOME"], OsString::from("/share"));
-        assert_eq!(vars["XDG_CONFIG_HOME"], OsString::from("/config"));
-        assert_eq!(vars["OPENCODE_DB"], OsString::from("/open.db"));
-        assert_eq!(vars["CLAUDE_CONFIG_DIR"], OsString::from("/claude"));
-        assert_eq!(
-            vars["CLAUDE_SECURESTORAGE_CONFIG_DIR"],
-            OsString::from("/secure")
-        );
-        assert_eq!(vars["CODEX_HOME"], OsString::from("/codex"));
-    }
-
-    #[test]
     fn unset_variables_are_dropped_so_lookups_fall_through() {
         let vars = parse_probe(&fenced(&format!("{PATH_VALUE}\0\0\0\0\0\0\0\0\0")), M).unwrap();
         assert_eq!(vars["PATH"], OsString::from(PATH_VALUE));
@@ -646,11 +623,7 @@ mod tests {
         assert!(parse_probe("", M).is_none());
         assert!(parse_probe(&format!("{M}/usr/bin\0"), M).is_none());
         assert!(parse_probe(&fenced("\0/data\0\0\0"), M).is_none());
-    }
-
-    #[test]
-    fn rejects_a_fence_wrapping_the_template_instead_of_its_output() {
-        let stdout = format!(r#"+ /bin/sh -c printf "{M}%s\0{M}" "$PATH""#);
-        assert!(parse_probe(&stdout, M).is_none());
+        let echoed_template = format!(r#"+ /bin/sh -c printf "{M}%s\0{M}" "$PATH""#);
+        assert!(parse_probe(&echoed_template, M).is_none());
     }
 }

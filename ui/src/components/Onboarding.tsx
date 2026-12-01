@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import { useWorkspace } from "../workspace";
 import { useMachines } from "../machineSelection";
@@ -84,10 +84,10 @@ export function Onboarding(props: OnboardingProps) {
   const alphaXivLinked = !!user && alphaXivMe.isSuccess;
 
   const [step, setStep] = useState<0 | 1 | 2>(remote ? 1 : 0);
-  useEffect(() => {
-    const name = ONBOARDING_STEP_NAMES[step];
-    if (name && !remote) captureUiEvent({ name: "onboarding_step_viewed", step: name });
-  }, [step]);
+  const stepViewed = useEffectEvent((name: OnboardingStep) => {
+    if (!remote) captureUiEvent({ name: "onboarding_step_viewed", step: name });
+  });
+  useEffect(() => stepViewed(ONBOARDING_STEP_NAMES[step]), [step]);
   const harnessQuery = useQuery(getHarnessesQuery());
   const providersQuery = useQuery(getOpenCodeProvidersQuery());
   const endpointsQuery = useQuery(getLocalModelsQuery());
@@ -122,7 +122,7 @@ export function Onboarding(props: OnboardingProps) {
   const savedAgent = savedHarness && agentFor(agents, savedHarness, preferredAgent.model);
   // The first chat starts on the agent picked while it is ready and on, else on the saved choice, else on the first agent ready.
   const picked = ready.find(({ agent }) => agent.key === pickedKey)?.selection;
-  const start = picked ?? (ready.find(({ agent }) => agent === savedAgent) ?? ready[0])?.selection;
+  const start = picked ?? (ready.find(({ agent }) => agent === savedAgent) ?? ready.at(0))?.selection;
   // An agent signed in while the install runs outranks the free models it was waiting for.
   const latestPicked = useRef(picked);
   latestPicked.current = picked;
@@ -151,7 +151,8 @@ export function Onboarding(props: OnboardingProps) {
       })
       .finally(() => fresh() && setChecking(false));
   };
-  useEffect(() => load(false), []);
+  const loadOnMount = useEffectEvent(() => load(false));
+  useEffect(() => loadOnMount(), []);
   const gitInstall = useMutate(mutInstallGit);
   const gitInstallPrompt = (
     <GitInstallPrompt
@@ -162,8 +163,9 @@ export function Onboarding(props: OnboardingProps) {
     />
   );
   const readyKeys = ready.map(({ agent }) => agent.key).join("\n");
+  const isReady = useEffectEvent((key: string) => ready.some(({ agent }) => agent.key === key));
   useEffect(() => {
-    if (!pendingKey || !ready.some(({ agent }) => agent.key === pendingKey)) return;
+    if (!pendingKey || !isReady(pendingKey)) return;
     setPickedKey(pendingKey);
     setPendingKey(null);
   }, [readyKeys, pendingKey]);
@@ -227,12 +229,13 @@ export function Onboarding(props: OnboardingProps) {
     return task;
   };
 
+  const startFreeModelsInstall = useEffectEvent(() => void installFreeModels().catch(() => {}));
   useEffect(() => {
     // Wait out a pending snapshot: an install detection still in flight must
     // not read as "not installed" and trigger an unattended setup.
     if (remote || installStarted.current || anyPending || !opencodeMissing) return;
-    void installFreeModels().catch(() => {});
-  }, [harnesses, remote]);
+    startFreeModelsInstall();
+  }, [harnesses, remote, anyPending, opencodeMissing]);
 
   const startingChoice = async () => {
     const installed = startsOnFreeModels ? await installFreeModels() : null;
@@ -443,7 +446,7 @@ function selectionFor(harness: Harness, model: string): AgentSelection {
 /** What a first chat on `agent` runs: the agent's own default, else the first model the picker lists for it. */
 function startingSelection(agent: PickerAgent): AgentSelection | null {
   const offers = agentOffers(agent);
-  const [first] = groupModelLines(offers);
+  const first = groupModelLines(offers).at(0);
   const offer = offers.find(({ model }) => model.id === agent.harness.defaultModel) ?? (first && defaultOffer(first.offers));
   return offer ? selectionFor(agent.harness, offer.model.id) : null;
 }
@@ -473,6 +476,7 @@ function GitInstallPrompt({
   disabled: boolean;
   onInstall: () => void;
 }) {
+  const message = error instanceof Error ? error.message : String(error);
   return (
     <div className="flex flex-col items-start gap-2.5">
       <p className={GIT_RETRY_HINT_CLASS_NAME}>{m.onboarding_install_git_for_windows()}</p>
@@ -480,7 +484,7 @@ function GitInstallPrompt({
         {pending && <Spinner />}
         {pending ? m.onboarding_installing_git() : m.onboarding_install_git()}
       </Button>
-      {error != null && <p className="text-accent-red text-sm m-0">{error instanceof Error ? error.message : String(error)}</p>}
+      {error != null && <p className="text-accent-red text-sm m-0">{message}</p>}
     </div>
   );
 }

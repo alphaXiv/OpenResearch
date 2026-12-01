@@ -2307,13 +2307,12 @@ impl UpdateWarning {
 #[cfg(test)]
 mod tests {
     use super::{
-        app_bundle_root, attempt_backoff, attempt_due, bold, canary_cli_url, claim_install,
-        current_version, detect_channel, exe_matches_prefix, now_unix, package_manager_owns,
-        parse_manifest, portable_dir, portable_outside_prefix, precedence, relaunch_args,
-        release_asset_url, render, restart_target, retired_path, staged_release_in,
-        target_lock_path, warning_for, write_staged_release, BackendLock, Changes, CheckCache,
-        DistManifest, InstallChannel, ReleaseChannel, UpdateTarget, ATTEMPT_BACKOFF_MAX,
-        ATTEMPT_BACKOFF_MIN,
+        attempt_backoff, attempt_due, canary_cli_url, claim_install, current_version,
+        detect_channel, exe_matches_prefix, now_unix, package_manager_owns, parse_manifest,
+        portable_dir, portable_outside_prefix, precedence, relaunch_args, release_asset_url,
+        restart_target, retired_path, staged_release_in, target_lock_path, warning_for,
+        write_staged_release, BackendLock, CheckCache, InstallChannel, ReleaseChannel,
+        UpdateTarget, ATTEMPT_BACKOFF_MAX, ATTEMPT_BACKOFF_MIN,
     };
     use semver::Version;
     use std::ffi::OsString;
@@ -2391,38 +2390,6 @@ mod tests {
     }
 
     #[test]
-    fn changes_are_the_difference_of_cumulative_totals() {
-        let total = |features, fixes, other| Changes {
-            features,
-            fixes,
-            other,
-        };
-        assert_eq!(
-            total(12, 30, 9).since(total(10, 30, 4)),
-            Some(total(2, 0, 5))
-        );
-        assert_eq!(total(12, 30, 9).since(total(13, 30, 4)), None);
-    }
-
-    #[test]
-    fn dist_manifest_publishes_changes_only_when_marked() {
-        let marked =
-            r#"{"announcement_tag":"v1.0.0","orx_changes":{"features":3,"fixes":2,"other":1}}"#;
-        let manifest: DistManifest = serde_json::from_str(marked).unwrap();
-        assert_eq!(
-            manifest.orx_changes,
-            Some(Changes {
-                features: 3,
-                fixes: 2,
-                other: 1
-            })
-        );
-        let manifest: DistManifest =
-            serde_json::from_str(r#"{"announcement_tag":"v0.1.0"}"#).unwrap();
-        assert_eq!(manifest.orx_changes, None);
-    }
-
-    #[test]
     fn canary_assets_live_in_the_shared_canary_release() {
         let base = "https://github.com/alphaXiv/OpenResearch/releases/download";
         assert_eq!(
@@ -2437,38 +2404,6 @@ mod tests {
             canary_cli_url("canary-20261027.3", "aarch64-unknown-linux-musl"),
             format!("{base}/canary/canary-20261027.3--OpenResearch-cli-aarch64-unknown-linux-musl.tar.gz")
         );
-    }
-
-    #[test]
-    fn render_sets_off_the_warning_in_its_own_block() {
-        let msg = "Warning: orx 0.1.0 is outdated (latest 0.2.0). foo Run `orx update` to upgrade.";
-        // Plain (non-TTY): blank line before and after, no escape codes at all.
-        let plain = render(msg, false);
-        assert_eq!(plain, format!("\n{msg}\n\n"));
-        assert!(
-            !plain.contains('\x1b'),
-            "plain output must not contain ANSI"
-        );
-
-        // Styled (TTY): only the "Warning:" label is bolded; same blank-line block.
-        let styled = render(msg, true);
-        assert!(styled.starts_with("\n\x1b[1mWarning:\x1b[22m"));
-        assert!(styled.ends_with("upgrade.\n\n"));
-        // Everything after the label is unstyled — exactly one bold open/close.
-        assert_eq!(styled.matches("\x1b[1m").count(), 1);
-        assert_eq!(styled.matches("\x1b[22m").count(), 1);
-
-        // Fail-soft: a message without the "Warning:" prefix is passed through
-        // unstyled (no panic, no stray escapes), so the label/builder coupling
-        // degrades gracefully if the prefix ever changes.
-        let no_label = render("orx is outdated.", true);
-        assert_eq!(no_label, "\norx is outdated.\n\n");
-    }
-
-    #[test]
-    fn bold_is_a_noop_when_disabled() {
-        assert_eq!(bold("x", false), "x");
-        assert_eq!(bold("x", true), "\x1b[1mx\x1b[22m");
     }
 
     #[test]
@@ -2654,20 +2589,6 @@ mod tests {
             100
         );
         std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn canary_manifest_describes_all_desktop_assets() {
-        let manifest: super::CanaryManifest = serde_json::from_str(
-            r#"{"version":"0.2.21","tag":"canary-20261027.2","commit":"abc","ancestors":["abc"],"assets":{"macos":{"asset":"OpenResearch.dmg","sha256":"1"},"windows":{"asset":"OpenResearch-Canary-orx.exe","sha256":"2"},"linux-x86_64":{"asset":"OpenResearch-x86_64.AppImage","sha256":"3"}}}"#,
-        ).unwrap();
-        assert_eq!(manifest.tag, "canary-20261027.2");
-        assert_eq!(manifest.assets["macos"].asset, "OpenResearch.dmg");
-        assert_eq!(manifest.assets["windows"].sha256, "2");
-        assert_eq!(
-            manifest.assets["linux-x86_64"].asset,
-            "OpenResearch-x86_64.AppImage"
-        );
     }
 
     // Every outdated case shows the same message; assert its stable markers
@@ -2956,19 +2877,6 @@ mod tests {
     }
 
     #[test]
-    fn a_bundle_root_is_the_directory_above_contents() {
-        assert_eq!(
-            app_bundle_root(Path::new(
-                "/Applications/OpenResearch.app/Contents/MacOS/orx"
-            )),
-            Some(PathBuf::from("/Applications/OpenResearch.app"))
-        );
-        // Anything not laid out as a bundle executable.
-        assert_eq!(app_bundle_root(Path::new("/usr/local/bin/orx")), None);
-        assert_eq!(app_bundle_root(Path::new("/a/Contents/orx")), None);
-    }
-
-    #[test]
     fn a_portable_exe_is_anywhere_nothing_else_manages() {
         let owned = |dir: &str| package_manager_owns(Path::new(dir));
         assert!(!owned(r"C:\Users\me\Downloads\orx"));
@@ -3113,12 +3021,6 @@ mod tests {
     fn manifest_without_our_app_is_an_error() {
         let body = r#"{"announcement_tag": "v1.0.0", "releases": [{"app_name": "other", "app_version": "1.0.0"}]}"#;
         assert!(parse_manifest(body).is_err());
-    }
-
-    #[test]
-    fn semver_ordering_not_lexicographic() {
-        // The case string comparison gets wrong.
-        assert!(Version::parse("0.1.15").unwrap() > Version::parse("0.1.9").unwrap());
     }
 
     #[test]

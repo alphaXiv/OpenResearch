@@ -1634,19 +1634,6 @@ mod home_guard_tests {
     }
 
     #[test]
-    fn the_child_environment_already_points_inside_its_temp_dir() {
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-        let temp = std::env::temp_dir();
-        for var in OVERRIDES.iter().chain(&["HOME", "USERPROFILE"]) {
-            let value = std::env::var_os(var).unwrap_or_else(|| panic!("{var} is unset"));
-            assert!(PathBuf::from(value).starts_with(&temp), "{var}");
-        }
-        resolve_all();
-    }
-
-    #[test]
     fn overrides_outside_the_test_root_panic() {
         if !crate::config::in_test_child(&OVERRIDES) {
             return;

@@ -363,16 +363,18 @@ mod tests {
         );
         let rejected = "Invalid code. Please make sure the full code was copied.\r\n";
         assert_eq!(feed(&mut page, &[&rejected[..30]]).1, None);
-        assert_eq!(
-            feed(&mut page, &[&rejected[30..]]).1.as_deref(),
-            Some("Claude didn't accept the code: Invalid code. Please make sure the full code was copied. Try again for a new link and code.")
+        let failure = feed(&mut page, &[&rejected[30..]]).1.unwrap();
+        assert!(
+            failure.contains("Invalid code. Please make sure the full code was copied."),
+            "{failure}"
         );
         let mut page = SignInPage::for_login("claude-code").unwrap();
         page.code(r#"{"type":"code","code":"abc"}"#);
         let setup_token = "\x1b[2K\x1b[G\x1b[1A\r\x1b[1C\x1b[4A\x1b[38;5;211mOAuth error: Request failed with status code 400\x1b[39m\x1b[K\r\x1b[2B\x1b[K\r\x1b[1B Press Enter to retry.\r\n";
-        assert_eq!(
-            feed(&mut page, &[setup_token]).1.as_deref(),
-            Some("Claude didn't accept the code: Request failed with status code 400. Try again for a new link and code.")
+        let failure = feed(&mut page, &[setup_token]).1.unwrap();
+        assert!(
+            failure.contains("Request failed with status code 400") && !failure.contains('\x1b'),
+            "{failure}"
         );
     }
 

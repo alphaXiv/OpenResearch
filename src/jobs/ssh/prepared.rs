@@ -617,27 +617,25 @@ mod tests {
     }
 
     #[test]
-    fn unresolved_key_names_the_ssh_binary_and_version() {
-        assert_eq!(
-            unresolved_message(
-                "controlpath",
-                Some(Path::new("/home/me/bin/ssh")),
-                Some("ssh-wrapper 1.0")
-            ),
-            "OpenSSH did not resolve controlpath (ssh: /home/me/bin/ssh, version: ssh-wrapper 1.0); a non-OpenSSH `ssh` earlier on PATH is the likely cause"
+    fn unresolved_key_names_the_ssh_binary_and_blames_only_a_non_openssh_one() {
+        let wrapper = unresolved_message(
+            "controlpath",
+            Some(Path::new("/home/me/bin/ssh")),
+            Some("ssh-wrapper 1.0"),
         );
-        assert_eq!(
-            unresolved_message("controlpath", None, None),
-            "OpenSSH did not resolve controlpath (ssh: not found on PATH, version: unknown); a non-OpenSSH `ssh` earlier on PATH is the likely cause"
+        assert!(wrapper.contains("/home/me/bin/ssh"), "{wrapper}");
+        assert!(wrapper.contains("ssh-wrapper 1.0"), "{wrapper}");
+        assert!(wrapper.contains("non-OpenSSH"), "{wrapper}");
+
+        let missing = unresolved_message("controlpath", None, None);
+        assert!(missing.contains("not found on PATH"), "{missing}");
+
+        let openssh = unresolved_message(
+            "controlpath",
+            Some(Path::new("/usr/bin/ssh")),
+            Some("OpenSSH_9.6p1 Ubuntu-3ubuntu13"),
         );
-        assert_eq!(
-            unresolved_message(
-                "controlpath",
-                Some(Path::new("/usr/bin/ssh")),
-                Some("OpenSSH_9.6p1 Ubuntu-3ubuntu13")
-            ),
-            "OpenSSH did not resolve controlpath (ssh: /usr/bin/ssh, version: OpenSSH_9.6p1 Ubuntu-3ubuntu13)"
-        );
+        assert!(!openssh.contains("non-OpenSSH"), "{openssh}");
     }
 
     #[tokio::test]

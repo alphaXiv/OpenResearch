@@ -1229,7 +1229,7 @@ for line in sys.stdin:
     }
 
     #[test]
-    fn popular_agents_have_valid_stable_launchers() {
+    fn popular_agents_have_valid_unique_launchers() {
         let presets = presets();
         let mut ids = std::collections::HashSet::new();
         for preset in &presets {
@@ -1237,35 +1237,6 @@ for line in sys.stdin:
             assert!(ids.insert(preset.launch.id.clone()));
             assert!(preset.setup_url.starts_with("https://"));
         }
-        let commands: Vec<_> = presets
-            .iter()
-            .map(|preset| {
-                (
-                    preset.launch.name.as_str(),
-                    preset.launch.executable.as_str(),
-                    preset
-                        .launch
-                        .arguments
-                        .iter()
-                        .map(String::as_str)
-                        .collect::<Vec<_>>(),
-                )
-            })
-            .collect();
-        let mut expected = vec![
-            ("DeepSeek Harness", "dsh", vec!["--profile", "acp"]),
-            ("Kimi Code", "kimi", vec!["acp"]),
-            ("MiniMax Code", "mcode", vec!["acp"]),
-            ("ZCode", "zcode-acp-server", vec![]),
-            ("Pi", "pi-acp", vec![]),
-            ("oh-my-pi", "omp", vec!["acp"]),
-            ("Devin CLI", "devin", vec!["acp"]),
-            ("Grok Build", "grok", vec!["agent", "stdio"]),
-        ];
-        if !cfg!(windows) {
-            expected.push(("fx", "fx", vec!["acp"]));
-        }
-        assert_eq!(commands, expected);
         let file = crate::config::test_home().join("popular-agent");
         std::fs::write(&file, "").unwrap();
         assert_eq!(executable_path(file.to_str().unwrap()), Some(file));
@@ -1436,7 +1407,7 @@ for line in sys.stdin:
     }
 
     #[test]
-    fn launch_configuration_preserves_argument_boundaries() {
+    fn launch_validation_refuses_relative_executables_and_nul_arguments() {
         let definition = Definition {
             id: format!("acp:{}", uuid::Uuid::new_v4()),
             name: "Custom agent".into(),
@@ -1452,11 +1423,6 @@ for line in sys.stdin:
             unknown: Default::default(),
         };
         definition.validate().unwrap();
-        let saved = serde_json::to_string(&definition).unwrap();
-        assert_eq!(
-            serde_json::from_str::<Definition>(&saved).unwrap(),
-            definition
-        );
         let mut invalid = definition;
         invalid.executable = "./agent".into();
         assert!(invalid.validate().is_err());

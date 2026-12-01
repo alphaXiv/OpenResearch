@@ -1,9 +1,8 @@
 # Real SSH test support
 
 `orx-test-support` is a Unix-only path dev-dependency shared by binary unit tests
-and integration tests. `cargo test --locked` runs its unit test and the
-`tests/sshd.rs` integration suite; no Docker, root, running SSH service, or
-pre-existing SSH keys are required. Debian/Ubuntu needs `openssh-server`
+and integration tests. `cargo test --locked` runs its unit test; no Docker, root, running SSH
+service, or pre-existing SSH keys are required. Debian/Ubuntu needs `openssh-server`
 (`sudo apt-get install -y openssh-server`); macOS uses `/usr/sbin/sshd`.
 
 ```rust
@@ -73,6 +72,7 @@ The auth_log format is checked against upstream
 [8.9p1](https://github.com/openssh/openssh-portable/blob/V_8_9_P1/auth.c), and
 [9.6p1](https://github.com/openssh/openssh-portable/blob/V_9_6_P1/auth.c).
 
-`host_binaries()` honors `CARGO_TARGET_DIR` for its nested host build; without it,
-it uses `target`. The nested build lives in its `test-hooks` subdirectory.
+`host_binaries()` returns `ORX_TEST_HOST_BIN_DIR` when set (used by CI to
+pre-build once before nextest starts); otherwise it honors `CARGO_TARGET_DIR`
+for its nested `host-test` build in `test-hooks` (defaulting to `target`).
 The opt-in seeded chaos tier is documented in [its module](../../src/engine/runtime/chaos.rs).

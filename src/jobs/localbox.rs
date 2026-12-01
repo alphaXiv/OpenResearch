@@ -582,16 +582,13 @@ mod tests {
     }
 
     #[test]
-    fn nvidia_smi_csv_two_gpus() {
+    fn nvidia_smi_csv_keeps_every_gpu() {
         let parsed =
             parse_nvidia_smi_csv("NVIDIA A100-SXM4-80GB, 81920\nNVIDIA A100-SXM4-80GB, 81920\n");
         assert_eq!(parsed.len(), 2);
         assert_eq!(parsed[0].name, "NVIDIA A100-SXM4-80GB");
         assert_eq!(parsed[0].mem_mib, Some(81920));
-    }
 
-    #[test]
-    fn nvidia_smi_csv_empty_and_malformed() {
         assert!(parse_nvidia_smi_csv("").is_empty());
         assert!(parse_nvidia_smi_csv("\n  \n").is_empty());
         let odd = parse_nvidia_smi_csv("Tesla T4");

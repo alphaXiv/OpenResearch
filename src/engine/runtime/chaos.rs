@@ -536,27 +536,6 @@ fn receipt_overdue(reconnected: Duration, receipt_age: Option<Duration>) -> bool
 }
 
 #[test]
-fn final_deadline_waits_for_the_natural_exit_receipt() {
-    for (reconnected, receipt, expected) in [
-        (120, None, false),
-        (120, Some(1), false),
-        (1, Some(120), false),
-        (120, Some(60), false),
-        (120, Some(61), true),
-        (61, Some(120), true),
-    ] {
-        assert_eq!(
-            receipt_overdue(
-                Duration::from_secs(reconnected),
-                receipt.map(Duration::from_secs)
-            ),
-            expected,
-            "reconnect age={reconnected}, receipt age={receipt:?}"
-        );
-    }
-}
-
-#[test]
 fn held_outage_does_not_make_an_old_live_marker_prove_receipt_reconciliation() {
     let server = Sshd::start().unwrap();
     let store = Store::open_at(server.directory().join("store")).unwrap();

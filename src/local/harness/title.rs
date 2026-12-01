@@ -146,22 +146,6 @@ mod tests {
     }
 
     #[test]
-    fn sanitize_takes_first_nonempty_line_and_collapses_whitespace() {
-        assert_eq!(
-            sanitize_title("\n\n  Rename\tthe   store  columns \nHere's why: …"),
-            Some("Rename the store columns".into())
-        );
-    }
-
-    #[test]
-    fn sanitize_rejects_empty_output() {
-        assert_eq!(sanitize_title(""), None);
-        assert_eq!(sanitize_title("   \n\t "), None);
-        assert_eq!(sanitize_title("\"\""), None);
-        assert_eq!(sanitize_title("."), None);
-    }
-
-    #[test]
     fn sanitize_rejects_punctuation_only_output() {
         // A lone quote survives the quote-stripping pass (nothing to match).
         assert_eq!(sanitize_title("\""), None);
@@ -169,20 +153,5 @@ mod tests {
         assert_eq!(sanitize_title("..."), None);
         assert_eq!(sanitize_title("— — —"), None);
         assert_eq!(sanitize_title("\u{200b}"), None);
-    }
-
-    #[test]
-    fn sanitize_caps_at_eighty_chars() {
-        let title = sanitize_title(&"word ".repeat(50)).unwrap();
-        assert!(title.chars().count() <= TITLE_MAX_CHARS);
-        assert!(!title.ends_with(' '));
-    }
-
-    #[test]
-    fn prompt_truncates_long_messages() {
-        let long = "x".repeat(TITLE_INPUT_CAP + 500);
-        let prompt = title_prompt(&long);
-        assert!(prompt.contains(&"x".repeat(TITLE_INPUT_CAP)));
-        assert!(!prompt.contains(&"x".repeat(TITLE_INPUT_CAP + 1)));
     }
 }

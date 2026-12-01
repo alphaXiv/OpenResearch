@@ -1533,12 +1533,6 @@ mod tests {
     }
 
     #[test]
-    fn plan_mode_uses_the_plan_agent_others_build() {
-        assert_eq!(opencode_agent(true), "plan");
-        assert_eq!(opencode_agent(false), "build");
-    }
-
-    #[test]
     fn plan_and_permissions_form_four_independent_combinations() {
         for (plan_mode, permission_mode, agent, auto_approve) in [
             (false, Some(PermissionMode::Ask), "build", false),

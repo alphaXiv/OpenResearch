@@ -32,6 +32,7 @@ const COLORS: Record<AgentIconColor, { label: () => string; tile: string; fill: 
   purple: { label: m.icon_color_purple, tile: "border-accent-purple/25 bg-accent-purple/12 text-accent-purple", solid: "bg-accent-purple", fill: "bg-accent-purple/20 text-accent-purple", cell: "aria-checked:border-accent-purple/40 aria-checked:bg-accent-purple/14 aria-checked:text-accent-purple" },
   pink: { label: m.icon_color_pink, tile: "border-accent-pink/25 bg-accent-pink/12 text-accent-pink", solid: "bg-accent-pink", fill: "bg-accent-pink/20 text-accent-pink", cell: "aria-checked:border-accent-pink/40 aria-checked:bg-accent-pink/14 aria-checked:text-accent-pink" },
 };
+const STORED_COLORS: Partial<Record<string, (typeof COLORS)[AgentIconColor]>> = COLORS;
 
 /** Stored by id, so an id once offered keeps its glyph. */
 const GLYPHS: [id: string, label: () => string, Icon: LucideIcon][] = [
@@ -134,7 +135,7 @@ export function IconPicker({ value, brand, brandLabel, logo, tabs, repo, fileUrl
   const [imageError, setImageError] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const color = value?.color;
-  const cell = cn(CELL, (color && COLORS[color] || PLAIN).cell);
+  const cell = cn(CELL, (color && STORED_COLORS[color] || PLAIN).cell);
   const tint = (next?: AgentIconColor) => {
     if (!value) return;
     const { color: _, ...mark } = value;

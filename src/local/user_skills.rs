@@ -1675,6 +1675,14 @@ mod tests {
         assert!(parse_frontmatter("no frontmatter here").is_err());
         assert!(parse_frontmatter("---\ndescription: x\n---\nb").is_err());
         assert!(parse_frontmatter("---\nname: x\n---\nb").is_err());
+        let quoted =
+            "---\nname: \"data-cleaner\"\ndescription: Clean CSVs. Use when asked.\n---\nbody\n";
+        assert_eq!(parse_frontmatter(quoted).unwrap().name, "data-cleaner");
+
+        let long = "Sprawls on. ".repeat(400);
+        let fm = parse_frontmatter(&skill_md_desc("verbose", &long)).unwrap();
+        assert_eq!(fm.description.chars().count(), MAX_DESCRIPTION_LEN);
+        assert!(fm.description.starts_with("Sprawls on."));
     }
 
     #[test]
@@ -1755,6 +1763,13 @@ mod tests {
         assert!(is_reserved("lit-review"));
         assert!(is_reserved("plan"));
         assert!(!is_reserved("haiku-writer"));
+
+        let root = temp_root();
+        assert!(save_skill_md_in(&root, skill_md("orx-compute").as_bytes()).is_err());
+        assert!(save_skill_md_in(&root, skill_md("lit-review").as_bytes()).is_err());
+        let bad = "---\nname: Bad_Name\ndescription: nope. Use.\n---\nbody\n";
+        assert!(save_skill_md_in(&root, bad.as_bytes()).is_err());
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1843,16 +1858,6 @@ mod tests {
     }
 
     #[test]
-    fn rejects_reserved_and_bad_names() {
-        let root = temp_root();
-        assert!(save_skill_md_in(&root, skill_md("orx-compute").as_bytes()).is_err());
-        assert!(save_skill_md_in(&root, skill_md("lit-review").as_bytes()).is_err());
-        let bad = "---\nname: Bad_Name\ndescription: nope. Use.\n---\nbody\n";
-        assert!(save_skill_md_in(&root, bad.as_bytes()).is_err());
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
     fn save_zip_preserves_folder() {
         let root = temp_root();
         let md = skill_md("packager");
@@ -1867,14 +1872,8 @@ mod tests {
         assert!(root.join("global/packager/scripts/run.py").exists());
         // The __MACOSX junk was skipped, not written under the skill.
         assert!(!root.join("global/packager/__MACOSX").exists());
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn save_zip_requires_a_skill_md() {
-        let root = temp_root();
-        let zip = make_zip(&[("foo/readme.txt", b"hi")]);
-        assert!(save_zip_in(&root, &zip).is_err());
+        let no_skill_md = make_zip(&[("foo/readme.txt", b"hi")]);
+        assert!(save_zip_in(&root, &no_skill_md).is_err());
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -2579,15 +2578,6 @@ mod tests {
     }
 
     #[test]
-    fn a_long_description_is_kept_and_truncated_not_dropped() {
-        let long = "Sprawls on. ".repeat(400);
-        let fm = parse_frontmatter(&skill_md_desc("verbose", &long)).unwrap();
-        assert_eq!(fm.name, "verbose");
-        assert_eq!(fm.description.chars().count(), MAX_DESCRIPTION_LEN);
-        assert!(fm.description.starts_with("Sprawls on."));
-    }
-
-    #[test]
     fn an_unreadable_upload_does_not_shadow_a_working_mirrored_skill() {
         let root = temp_root();
         let agent_dir = temp_root();
@@ -2719,16 +2709,6 @@ mod tests {
             entries.push((n.as_str(), b.as_slice()));
         }
         assert!(save_zip_in(&root, &make_zip(&entries)).is_err());
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn quoted_frontmatter_name_is_accepted() {
-        let root = temp_root();
-        let md =
-            "---\nname: \"data-cleaner\"\ndescription: Clean CSVs. Use when asked.\n---\nbody\n";
-        let saved = save_skill_md_in(&root, md.as_bytes()).unwrap();
-        assert_eq!(saved.name, "data-cleaner");
         let _ = fs::remove_dir_all(&root);
     }
 }

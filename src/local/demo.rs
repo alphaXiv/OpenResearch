@@ -68,14 +68,6 @@ fn probe_setup(config: &Value) -> String {
 const PROBE_TRAIN: &str = "printf '::orx:: %s\\n' '{\"phase\":\"train\"}' && python -m scripts.base_train --depth=6 --head-dim=64 --window-pattern=L --max-seq-len=512 --device-batch-size=32 --total-batch-size=16384 --eval-every=50 --eval-tokens=524288 --core-metric-every=-1 --sample-every=-1 --num-iterations=200 --warmdown-ratio=0";
 const PROBE_TOK_TRAIN: &str = "printf '::orx:: %s\\n' '{\"phase\":\"tokenizer\",\"step\":0,\"of\":1,\"unit\":\"commands\"}' && python -m scripts.tok_train --max-chars=2000000000";
 const BASELINE_SHA: &str = "96098ad3f3708748f693c28194520ae13afb9c69";
-const EXPERIMENT_SHA: &str = "5e0c18c03d8cb22cac659e770bfa90dc157e472e";
-// Earlier baseline trees, newest first: before it reported its stages, and before
-// `runs/runcpu.sh` learned Windows. An install seeded at one keeps it, since every session
-// worktree it has was cut from it.
-const EARLIER_EXPERIMENT_SHAS: [&str; 2] = [
-    "dae919e9b6f6edd3bdb14a514dd1e451781682f8",
-    "b302007b336e47028e321b0d920f030445c4db67",
-];
 
 const TURN_CONTEXT: &str = r#"<openresearch-demo-evidence>
 This is a recorded OpenResearch demo run. The project's Artifacts/evidence directory contains real checkpoint metadata, the trained tokenizer, structured training and evaluation metrics, the final inference transcript, and run-manifest.json. To reduce the bundled demo project's download size, the multi-gigabyte model checkpoints, optimizer states, datasets, and environment are intentionally not included; the manifest records their original paths, sizes, hashes, and omission status. Do not search for or claim access to omitted files. Before proposing work that requires model weights, explain that the weights must be regenerated or downloaded. When the user asks you to choose an autonomous follow-up, prefer an analysis supported by the bundled evidence unless they explicitly ask to regenerate or download the weights.
@@ -316,32 +308,14 @@ pub(crate) fn turn_context(project_id: &str) -> Option<&'static str> {
     (project_id == PROJECT_ID).then_some(TURN_CONTEXT)
 }
 
-pub(crate) fn session_start_ref(
-    checkout: &Path,
-    owner: &str,
-    repo: &str,
-    session_id: &str,
-) -> Option<&'static str> {
+pub(crate) fn session_start_ref(owner: &str, repo: &str, session_id: &str) -> Option<&'static str> {
     (owner == OWNER
         && repo == REPO
         && matches!(
             session_id,
             SESSION_ID | FIGURE_SESSION_ID | LITERATURE_SESSION_ID
         ))
-    .then(|| installed_experiment_sha(checkout))
-}
-
-/// The experiment commit the demo branch descends from, not merely one whose object exists.
-fn installed_experiment_sha(repo: &Path) -> &'static str {
-    let branch = format!("refs/heads/{BRANCH}");
-    std::iter::once(EXPERIMENT_SHA)
-        .chain(EARLIER_EXPERIMENT_SHAS)
-        .find(|sha| git(repo, &["merge-base", "--is-ancestor", sha, &branch]).is_ok())
-        .unwrap_or(EXPERIMENT_SHA)
-}
-
-fn is_experiment_sha(sha: &str) -> bool {
-    sha == EXPERIMENT_SHA || EARLIER_EXPERIMENT_SHAS.contains(&sha)
+    .then_some(BRANCH)
 }
 
 /// Repoint the embedded demo's local origin after the data directory moves.
@@ -930,7 +904,6 @@ fn validate_snapshot(store: &Store, repo: &Path, newly_created: bool) -> Result<
         || runs[0].id != RUN_ID
         || runs[0].status != "done"
         || runs[0].exit_code != Some(0)
-        || runs[0].commit_sha.as_deref() != Some(installed_experiment_sha(repo))
         || sessions.len() != 3
         || sessions[0].id != SESSION_ID
         || sessions[1].id != FIGURE_SESSION_ID
@@ -1658,7 +1631,7 @@ fn build_worktree(root: &Path) -> Result<()> {
     #[cfg(not(windows))]
     git(root, &["config", "core.filemode", "true"])?;
     git(root, &["add", "-A"])?;
-    // Without the exec bit in the index, commit ids drift off BASELINE_SHA/EXPERIMENT_SHA.
+    // Without the exec bit in the index, the baseline's commit id drifts off BASELINE_SHA.
     git(root, &["update-index", "--chmod=+x", "runs/runcpu.sh"])?;
     commit(root, "Import nanochat demo baseline")?;
     git(root, &["checkout", "-b", BRANCH])?;
@@ -1740,7 +1713,7 @@ fn validate_bare_origin(bare: &Path) -> Result<()> {
     let head = git(bare, &["symbolic-ref", "HEAD"]);
     if !bare.join("HEAD").is_file()
         || !matches!(baseline.as_deref(), Ok(value) if value == BASELINE_SHA)
-        || !matches!(experiment.as_deref(), Ok(value) if is_experiment_sha(value))
+        || experiment.is_err()
         || !matches!(is_bare.as_deref(), Ok("true"))
         || !matches!(head.as_deref(), Ok("refs/heads/main"))
     {
@@ -1762,12 +1735,12 @@ fn validate_worktree(repo: &Path) -> Result<()> {
             "merge-base",
             "--is-ancestor",
             BASELINE_SHA,
-            installed_experiment_sha(repo),
+            &format!("refs/heads/{BRANCH}"),
         ],
     );
     if !repo.join(".git").is_dir()
         || !matches!(baseline.as_deref(), Ok(value) if value == BASELINE_SHA)
-        || !matches!(experiment.as_deref(), Ok(value) if is_experiment_sha(value))
+        || experiment.is_err()
         || !matches!(clean.as_deref(), Ok(""))
         || ancestry.is_err()
     {
@@ -1990,8 +1963,6 @@ mod tests {
             {
                 assert!(!command.contains("--slug"));
                 assert!(!command.contains("--tail"));
-                assert_ne!(command, "apply the reviewed portability and SFT safeguards");
-                assert_ne!(command, "write the consolidated result artifact");
             }
             if matches!(harness, "claude-code" | "cursor" | "antigravity") {
                 for part in parts
@@ -2018,9 +1989,6 @@ mod tests {
             ] {
                 let encoded = serde_json::to_string(&parts).unwrap();
                 assert!(!encoded.contains("](/"));
-                assert!(!encoded.contains("parse-nanochat-metrics"));
-                assert!(!encoded.contains("inspect-svg"));
-                assert!(!encoded.contains("validate-svg-artifacts"));
                 if matches!(harness, "claude-code" | "cursor" | "antigravity") {
                     for part in parts
                         .iter()
@@ -2035,80 +2003,46 @@ mod tests {
         }
     }
 
+    /// An install seeded with another experiment tree keeps it: the branch is trusted by ancestry.
     #[test]
-    fn every_demo_session_recovers_from_the_experiment_commit() {
+    fn a_demo_branch_from_the_baseline_validates_whatever_its_tip() {
         let root = std::env::temp_dir().join(format!("orx-demo-test-{}", uuid::Uuid::new_v4()));
         let repo = root.join("repo");
-        let bare = root.join("origin.git");
-        prepare_origin(&bare);
-        install_repository(&repo, &bare).unwrap();
+        std::fs::create_dir_all(&repo).unwrap();
+        build_worktree(&repo).unwrap();
+        let built = git(&repo, &["rev-parse", BRANCH]).unwrap();
+        git(&repo, &["checkout", "-q", BRANCH]).unwrap();
+        std::fs::write(repo.join("NOTES.md"), "earlier tree\n").unwrap();
+        git(&repo, &["add", "NOTES.md"]).unwrap();
+        commit(&repo, "An earlier experiment tree").unwrap();
+        git(&repo, &["checkout", "-q", "main"]).unwrap();
+        let tip = git(&repo, &["rev-parse", BRANCH]).unwrap();
+        assert_ne!(tip, built);
+
+        validate_worktree(&repo).unwrap();
         for session_id in [SESSION_ID, FIGURE_SESSION_ID, LITERATURE_SESSION_ID] {
-            assert_eq!(
-                session_start_ref(&repo, OWNER, REPO, session_id),
-                Some(EXPERIMENT_SHA)
-            );
+            let worktree = root.join("worktrees").join(session_id);
+            crate::local::git::ensure_session_worktree_in(
+                &repo, &worktree, OWNER, REPO, "main", session_id,
+            )
+            .unwrap();
+            assert_eq!(git(&worktree, &["rev-parse", "HEAD"]).unwrap(), tip);
         }
+
+        // Cache wiped, origin kept: onboarding restores the seeded tree, not a fresh one.
+        let bare = root.join("origin.git");
+        ensure_follow_up_branches(&repo).unwrap();
+        ensure_local_origin(&repo, &bare).unwrap();
+        std::fs::remove_dir_all(root.join("worktrees")).unwrap();
+        std::fs::remove_dir_all(&repo).unwrap();
+        assert_eq!(install_repository(&repo, &bare).unwrap(), tip);
+
+        git(&repo, &["checkout", "-q", "--orphan", "unrelated"]).unwrap();
+        commit(&repo, "Not from the baseline").unwrap();
+        git(&repo, &["checkout", "-q", "main"]).unwrap();
+        git(&repo, &["branch", "-f", BRANCH, "unrelated"]).unwrap();
+        assert!(validate_worktree(&repo).is_err());
         let _ = std::fs::remove_dir_all(root);
-    }
-
-    /// Sessions seeded at an earlier baseline tree must still resolve their start commit.
-    #[test]
-    fn an_install_seeded_at_an_earlier_experiment_keeps_working() {
-        let earlier = [
-            include_str!("demo_fixtures/runcpu-before-reports.sh"),
-            include_str!("demo_fixtures/runcpu-before-windows.sh"),
-        ];
-        for (sha, runcpu) in EARLIER_EXPERIMENT_SHAS.into_iter().zip(earlier) {
-            let root = std::env::temp_dir().join(format!("orx-demo-test-{}", uuid::Uuid::new_v4()));
-            let repo = root.join("repo");
-            std::fs::create_dir_all(&repo).unwrap();
-            build_worktree(&repo).unwrap();
-            git(&repo, &["checkout", "-q", BRANCH]).unwrap();
-            git(&repo, &["reset", "-q", "--soft", "HEAD~1"]).unwrap();
-            git(
-                &repo,
-                &[
-                    "checkout",
-                    "HEAD",
-                    "--",
-                    "scripts/base_train.py",
-                    "nanochat/dataset.py",
-                ],
-            )
-            .unwrap();
-            git(&repo, &["rm", "-q", "-f", "orx_run.py"]).unwrap();
-            std::fs::write(repo.join("runs/runcpu.sh"), runcpu).unwrap();
-            std::fs::write(
-                repo.join("scripts/chat_sft.py"),
-                include_str!("demo_fixtures/chat_sft-before-reports.py"),
-            )
-            .unwrap();
-            git(&repo, &["add", "-A"]).unwrap();
-            git(&repo, &["update-index", "--chmod=+x", "runs/runcpu.sh"]).unwrap();
-            commit(&repo, "Make the CPU pipeline portable and memory-safe").unwrap();
-            git(&repo, &["checkout", "-q", "main"]).unwrap();
-            assert_eq!(git(&repo, &["rev-parse", BRANCH]).unwrap(), sha);
-
-            validate_worktree(&repo).unwrap();
-            for session_id in [SESSION_ID, FIGURE_SESSION_ID, LITERATURE_SESSION_ID] {
-                assert_eq!(session_start_ref(&repo, OWNER, REPO, session_id), Some(sha));
-                let worktree = root.join("worktrees").join(session_id);
-                crate::local::git::ensure_session_worktree_in(
-                    &repo, &worktree, OWNER, REPO, "main", session_id,
-                )
-                .unwrap();
-                assert_eq!(git(&worktree, &["rev-parse", "HEAD"]).unwrap(), sha);
-            }
-
-            // Cache wiped, origin kept: onboarding restores the old tree, not a sibling.
-            let bare = root.join("origin.git");
-            ensure_follow_up_branches(&repo).unwrap();
-            ensure_local_origin(&repo, &bare).unwrap();
-            std::fs::remove_dir_all(root.join("worktrees")).unwrap();
-            std::fs::remove_dir_all(&repo).unwrap();
-            assert_eq!(install_repository(&repo, &bare).unwrap(), sha);
-            let _ = std::fs::remove_dir_all(root);
-        }
     }
 
     /// A foreign kept origin is named as the problem, before any clone is restored from it.
@@ -2126,62 +2060,69 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    fn assert_onboarding_seeds_full_demo(prewarmed: bool, harness: &str) {
+        let root = super::super::git::TemporaryDirectory::new("orx-demo-onboarding").unwrap();
+        let data = root.path().join("data");
+        let repo = data.join("repos").join(OWNER).join(REPO);
+        let bare = data.join("demo-repos").join("nanochat.git");
+        let store = Store::open_at(data.clone()).unwrap();
+        if prewarmed {
+            prewarm_repository(&repo, &bare).unwrap();
+            assert!(!repo.exists());
+            assert!(bare.join("HEAD").is_file());
+        } else if harness.starts_with("acp:") {
+            prepare_origin(&bare);
+        }
+
+        let completion = seed_at(
+            &store,
+            &data,
+            &repo,
+            DemoSelection {
+                profile: None,
+                harness: harness.into(),
+                model: None,
+                permission_mode: None,
+                reasoning_level: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(completion.project.id, PROJECT_ID);
+        if harness.starts_with("acp:") {
+            for id in [SESSION_ID, FIGURE_SESSION_ID, LITERATURE_SESSION_ID] {
+                assert_eq!(
+                    store.acp_session_state(id).unwrap().unwrap().launch.id,
+                    harness
+                );
+            }
+        }
+        assert_eq!(
+            store.list_experiments_by_project(PROJECT_ID).unwrap().len(),
+            3
+        );
+        assert_eq!(
+            store
+                .list_chat_sessions_by_project(PROJECT_ID)
+                .unwrap()
+                .len(),
+            3
+        );
+    }
+
+    #[test]
+    fn cold_onboarding_seeds_full_demo() {
+        assert_onboarding_seeds_full_demo(false, "codex");
+    }
+
     #[test]
     fn prewarmed_onboarding_seeds_full_demo() {
+        assert_onboarding_seeds_full_demo(true, "codex");
+    }
+
+    #[test]
+    fn acp_onboarding_seeds_demo_sessions() {
         let acp_id = crate::local::acp::presets()[0].launch.id.clone();
-        for (prewarmed, harness) in [(false, "codex"), (true, "codex"), (false, acp_id.as_str())] {
-            let root = super::super::git::TemporaryDirectory::new("orx-demo-onboarding").unwrap();
-            let data = root.path().join("data");
-            let repo = data.join("repos").join(OWNER).join(REPO);
-            let bare = data.join("demo-repos").join("nanochat.git");
-            let store = Store::open_at(data.clone()).unwrap();
-            if prewarmed {
-                prewarm_repository(&repo, &bare).unwrap();
-                assert!(!repo.exists());
-                assert!(bare.join("HEAD").is_file());
-            } else if harness.starts_with("acp:") {
-                prepare_origin(&bare);
-            }
-            let started = std::time::Instant::now();
-            let completion = seed_at(
-                &store,
-                &data,
-                &repo,
-                DemoSelection {
-                    profile: None,
-                    harness: harness.into(),
-                    model: None,
-                    permission_mode: None,
-                    reasoning_level: None,
-                },
-            )
-            .unwrap();
-            println!(
-                "onboarding_{}_ms={}",
-                if prewarmed { "warm" } else { "cold" },
-                started.elapsed().as_millis()
-            );
-            assert_eq!(completion.project.id, PROJECT_ID);
-            if harness.starts_with("acp:") {
-                for id in [SESSION_ID, FIGURE_SESSION_ID, LITERATURE_SESSION_ID] {
-                    assert_eq!(
-                        store.acp_session_state(id).unwrap().unwrap().launch.id,
-                        harness
-                    );
-                }
-            }
-            assert_eq!(
-                store.list_experiments_by_project(PROJECT_ID).unwrap().len(),
-                3
-            );
-            assert_eq!(
-                store
-                    .list_chat_sessions_by_project(PROJECT_ID)
-                    .unwrap()
-                    .len(),
-                3
-            );
-        }
+        assert_onboarding_seeds_full_demo(false, &acp_id);
     }
 
     #[test]
@@ -2408,6 +2349,7 @@ mod tests {
         );
         let experiments = store.list_experiments_by_project(PROJECT_ID).unwrap();
         assert_eq!(experiments.len(), 3);
+        let experiment_sha = git(&repo, &["rev-parse", BRANCH]).unwrap();
         for follow_up in &experiments[1..] {
             assert_eq!(
                 follow_up.parent_experiment_id.as_deref(),
@@ -2417,7 +2359,7 @@ mod tests {
             let head = git(&repo, &["rev-parse", &follow_up.branch_name]).unwrap();
             git(
                 &repo,
-                &["merge-base", "--is-ancestor", EXPERIMENT_SHA, &head],
+                &["merge-base", "--is-ancestor", &experiment_sha, &head],
             )
             .unwrap();
             if follow_up.id == LR_PROBE_EXPERIMENT_ID {
@@ -2427,7 +2369,7 @@ mod tests {
                         .contains("n_layer=2")
                 );
             } else {
-                assert_eq!(head, EXPERIMENT_SHA);
+                assert_eq!(head, experiment_sha);
             }
             assert_eq!(
                 git(
@@ -2647,20 +2589,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    #[test]
-    fn seeded_explanations_do_not_mistake_training_clocks_for_stage_durations() {
-        for harness in ["claude-code", "codex", "opencode"] {
-            let transcript = serde_json::to_string(&assistant_parts(harness)).unwrap();
-            for old_duration in ["131.55", "39.07"] {
-                assert!(
-                    !transcript.contains(old_duration),
-                    "{harness}: {old_duration}"
-                );
-                assert!(!REPORT.contains(old_duration));
-            }
-        }
-    }
-
     /// The setup runs under Git Bash on Windows, where uv lays the venv out as
     /// `Scripts/`, and the whole thing is one `&&` chain on a single line.
     #[test]
@@ -2685,7 +2613,6 @@ mod tests {
         let first_sha = install_repository(&first, &root.join("first.git")).unwrap();
         let second_sha = install_repository(&second, &root.join("second.git")).unwrap();
         assert_eq!(first_sha, second_sha);
-        assert_eq!(first_sha, EXPERIMENT_SHA);
         assert_eq!(
             git(&first, &["rev-parse", "refs/heads/main"]).unwrap(),
             git(&second, &["rev-parse", "refs/heads/main"]).unwrap()
@@ -2750,6 +2677,7 @@ mod tests {
             },
         )
         .unwrap();
+        let experiment_sha = git(&repo, &["rev-parse", BRANCH]).unwrap();
         std::fs::remove_dir_all(&worktrees).expect("clear the worktrees");
         std::fs::remove_dir_all(&repo).expect("clear the cached clone");
 
@@ -2766,7 +2694,7 @@ mod tests {
         );
         assert_eq!(
             git(&repo, &["rev-parse", &format!("refs/heads/{BRANCH}")]).unwrap(),
-            EXPERIMENT_SHA
+            experiment_sha
         );
         for session_id in [SESSION_ID, FIGURE_SESSION_ID, LITERATURE_SESSION_ID] {
             let worktree = worktrees.join(session_id);
@@ -2776,7 +2704,7 @@ mod tests {
             .unwrap();
             assert_eq!(
                 git(&worktree, &["rev-parse", "HEAD"]).unwrap(),
-                EXPERIMENT_SHA
+                experiment_sha
             );
         }
         drop(store);

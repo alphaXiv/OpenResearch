@@ -407,17 +407,20 @@ pub(crate) fn paced(wait: std::time::Duration) -> std::time::Duration {
 /// directory per process, so no test reads or writes the user's config or data.
 /// Its name stays short: fixtures nest git objects under it, within Windows' 260-character paths.
 #[cfg(test)]
+static TEST_HOME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+#[cfg(test)]
 pub(crate) fn test_home() -> PathBuf {
-    static HOME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    HOME.get_or_init(|| {
-        let home = std::env::temp_dir().join(format!(
-            "orx-test-{}",
-            &uuid::Uuid::new_v4().simple().to_string()[..8]
-        ));
-        std::fs::create_dir_all(&home).unwrap();
-        home
-    })
-    .clone()
+    TEST_HOME
+        .get_or_init(|| {
+            let home = std::env::temp_dir().join(format!(
+                "orx-test-{}",
+                &uuid::Uuid::new_v4().simple().to_string()[..8]
+            ));
+            std::fs::create_dir_all(&home).unwrap();
+            home
+        })
+        .clone()
 }
 
 #[cfg(test)]
@@ -432,6 +435,54 @@ pub(crate) fn in_test_child(cleared: &[&str]) -> bool {
     let thread = std::thread::current();
     let test = thread.name().expect("libtest names each test's thread");
     if std::env::var_os(TEST_CHILD).is_some_and(|child| child == test) {
+        return true;
+    }
+    // Under cargo-nextest each test already runs in its own OS process; apply
+    // the same isolation in-process when no test home or multi-thread Tokio
+    // runtime has started yet, avoiding a redundant debug-binary re-exec.
+    static IN_PROCESS_ISOLATED: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+    let multi_thread_runtime = tokio::runtime::Handle::try_current().is_ok_and(|handle| {
+        matches!(
+            handle.runtime_flavor(),
+            tokio::runtime::RuntimeFlavor::MultiThread
+        )
+    });
+    if std::env::var_os("NEXTEST_RUN_ID").is_some()
+        && TEST_HOME.get().is_none()
+        && !multi_thread_runtime
+        && IN_PROCESS_ISOLATED
+            .compare_exchange(
+                false,
+                true,
+                std::sync::atomic::Ordering::AcqRel,
+                std::sync::atomic::Ordering::Acquire,
+            )
+            .is_ok()
+    {
+        struct TempDirGuard(PathBuf);
+        impl Drop for TempDirGuard {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        thread_local! {
+            static IN_PROCESS_TEMP: std::cell::RefCell<Option<TempDirGuard>> =
+                const { std::cell::RefCell::new(None) };
+        }
+        let temp = std::env::temp_dir().join(format!("orx-test-child-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&temp).unwrap();
+        IN_PROCESS_TEMP.with(|slot| *slot.borrow_mut() = Some(TempDirGuard(temp.clone())));
+        std::env::set_var(TEST_CHILD, test);
+        for var in ["TMPDIR", "TMP", "TEMP"] {
+            std::env::set_var(var, &temp);
+        }
+        for (var, path) in home_vars(&temp.join("home")) {
+            std::env::set_var(var, path);
+        }
+        for var in REDIRECT_VARS.iter().chain(&PROVIDER_VARS).chain(cleared) {
+            std::env::remove_var(var);
+        }
         return true;
     }
     let temp = std::env::temp_dir().join(format!("orx-test-child-{}", uuid::Uuid::new_v4()));

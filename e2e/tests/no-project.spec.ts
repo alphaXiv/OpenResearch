@@ -15,7 +15,7 @@ async function nameOf(page: Page, orx: { url: string }, project: { id: string })
   return (await projectsOf(page, orx)).find((candidate) => candidate.id === project.id)!.name
 }
 
-test('a new project becomes the project its agent proposes', async ({ page, project, agent, orx }, info) => {
+test('a new project becomes the project its agent proposes', async ({ page, project, agent, orx }) => {
   const folder = path.join(orx.root, 'kept', 'tokenizer-probes')
   agent.script('Jot down some ideas.', [
     { run: `printf 'ideas\\n' > notes.md && printf 'draft\\n' > draft.md && git add notes.md && ${commit} 'Add notes'` },
@@ -52,7 +52,6 @@ test('a new project becomes the project its agent proposes', async ({ page, proj
     const dialog = page.getByRole('dialog')
     await expect(dialog.getByRole('textbox', { name: 'Project name' })).toHaveValue('Tokenizer probes')
     await expect(dialog.getByRole('textbox', { name: 'Project location' })).toHaveValue(folder)
-    await page.screenshot({ path: info.outputPath('review.png') })
     await dialog.getByRole('button', { name: 'Create project' }).click()
     await expect(dialog).toBeHidden()
     await expect(page.getByText('Created', { exact: true })).toBeVisible()

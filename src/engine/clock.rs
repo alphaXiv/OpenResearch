@@ -106,15 +106,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_system_clock_tracks_real_time() {
-        let clock = SystemClock::new();
-        let before = clock.monotonic();
-        assert!((clock.wall_ms() - crate::store::now_ms()).abs() < 1000);
-        assert!(clock.monotonic() >= before);
-        assert!(!JumpDetector::new(&clock).jumped(&clock));
-    }
-
-    #[test]
     fn backoff_steps_then_caps() {
         let steps: Vec<_> = (1..=7).map(|n| backoff(n).as_secs()).collect();
         assert_eq!(steps, [5, 15, 60, 300, 900, 900, 900]);

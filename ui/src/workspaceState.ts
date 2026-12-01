@@ -46,7 +46,7 @@ export interface GlobalWorkspace {
 export const settingsTabs = ["settings", "agents", "compute", "integrations", "openresearch", "instances", "environment", "storage", "project"] as const;
 export type SettingsSection = typeof settingsTabs[number];
 /** Sections earlier versions linked to and saved as the last location. */
-const renamedSettingsSections: Record<string, SettingsSection> = { harnesses: "agents", projects: "integrations" };
+const renamedSettingsSections: Record<string, SettingsSection | undefined> = { harnesses: "agents", projects: "integrations" };
 export const isSettingsSection = (value: unknown): value is SettingsSection =>
   settingsTabs.some((tab) => tab === value);
 
@@ -104,7 +104,7 @@ export function parseDestination(pathname: string): Destination | null {
   let projectId: string;
   let leaf: string;
   try { projectId = decodeURIComponent(parts[2]); leaf = decodeURIComponent(parts[4] ?? ""); } catch { return null; }
-  const validId = (id: string) => id.length > 0 && id !== "." && id !== ".." && !/[\\/?#\u0000-\u001f\u007f-\u009f]/.test(id);
+  const validId = (id: string) => id.length > 0 && id !== "." && id !== ".." && !/[\\/?#\p{Cc}]/u.test(id);
   if (!validId(projectId)) return null;
   if (parts.length === 3 || (parts.length === 4 && parts[3] === "")) return { kind: "resume", projectId };
   if (parts.length === 4 && parts[3] === "skills") return { kind: "skills", projectId };
@@ -117,7 +117,7 @@ export function parseDestination(pathname: string): Destination | null {
 }
 
 export function safeLocation(value: unknown): string | null {
-  if (typeof value !== "string" || !value.startsWith("/") || value.startsWith("//") || /[\\#\u0000-\u001f\u007f-\u009f]/.test(value)) return null;
+  if (typeof value !== "string" || !value.startsWith("/") || value.startsWith("//") || /[\\#\p{Cc}]/u.test(value)) return null;
   const delimiter = value.indexOf("?");
   const pathname = delimiter === -1 ? value : value.slice(0, delimiter);
   const query = delimiter === -1 ? "" : value.slice(delimiter + 1);
@@ -151,7 +151,7 @@ export function createWorkspaceWriter<T>(save: (value: T, unloading: boolean) =>
     if (running || pending === undefined) return;
     running = true;
     const value = pending;
-    pending = undefined;
+    pending = undefined as T | undefined;
     const keepalive = unloadPending;
     unloadPending = false;
     try { await save(value, keepalive); failed = undefined; }

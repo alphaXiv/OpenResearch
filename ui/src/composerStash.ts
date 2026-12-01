@@ -109,7 +109,7 @@ export function mergeFailedComposer(current: ComposerStash, failed: ComposerStas
   const annotations = [...current.annotations];
   for (const annotation of failed.annotations) {
     if (annotations.some((item) => item.id === annotation.id && item.text === annotation.text)) continue;
-    let id = annotation.id;
+    let { id } = annotation;
     while (annotations.some((item) => item.id === id)) id += ":recovered";
     annotations.unshift(id === annotation.id ? annotation : { ...annotation, id });
   }

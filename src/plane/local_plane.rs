@@ -363,9 +363,8 @@ impl LocalPlane {
             DescInput::Get => match exp.description.as_deref().filter(|d| !d.trim().is_empty()) {
                 Some(d) => println!("{d}"),
                 None => eprintln!(
-                    "No description set. Add one with `orx exp desc {} --set \"…\"` \
-                     or pipe a file: `cat notes.md | orx exp desc {} --stdin`.",
-                    exp.id, exp.id
+                    "No description set. Add one with `orx exp desc {} --set \"…\"`.",
+                    exp.id
                 ),
             },
         }

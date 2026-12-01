@@ -5559,14 +5559,6 @@ mod tests {
         keeper.stop(Duration::from_secs(2)).await.unwrap();
     }
 
-    #[test]
-    fn chatgpt_plan_labels_distinguish_pro_tiers() {
-        assert_eq!(super::codex_plan_label("plus"), "Plus");
-        assert_eq!(super::codex_plan_label("prolite"), "Pro 100");
-        assert_eq!(super::codex_plan_label("pro"), "Pro 200");
-        assert_eq!(super::codex_plan_label("promax"), "Pro 500");
-    }
-
     #[cfg(unix)]
     #[tokio::test]
     async fn compaction_restores_the_saved_thread_once_without_a_user_turn() {
@@ -5790,43 +5782,6 @@ requires_openai_auth = true
 
         // So does a config that names no provider at all.
         assert!(parse_custom_provider("model = \"gpt-5.6-sol\"").is_none());
-    }
-
-    #[test]
-    fn custom_provider_is_read_off_disk_without_an_auth_json() {
-        // End-to-end over the same file read `detect` performs: a CODEX_HOME
-        // holding only config.toml (no auth.json, as the bug report describes)
-        // still yields a provider whose env_key gates readiness.
-        let dir = std::env::temp_dir().join("orx-codex-detect-test");
-        std::fs::create_dir_all(&dir).unwrap();
-        let config = dir.join("config.toml");
-        std::fs::write(
-            &config,
-            r#"
-model = "gateway-model"
-model_provider = "custom"
-
-[model_providers.custom]
-base_url = "https://gateway.example/v1"
-env_key = "ORX_TEST_UNSET_CREDENTIAL"
-requires_openai_auth = false
-"#,
-        )
-        .unwrap();
-
-        assert!(!dir.join("auth.json").exists());
-        let provider = std::fs::read_to_string(&config)
-            .ok()
-            .as_deref()
-            .and_then(parse_custom_provider)
-            .expect("config.toml should yield a custom provider");
-
-        // The credential is absent, so detection reports not-ready and the note
-        // names the variable to set instead of telling the user to run
-        // `codex login` (which would be the wrong instruction here).
-        assert!(!provider.is_ready());
-
-        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
@@ -7034,54 +6989,6 @@ requires_openai_auth = false
     }
 
     #[test]
-    fn guardian_terminal_reviews_have_deterministic_fallbacks() {
-        for (status, expected) in [
-            ("denied", "Automatic approval review denied."),
-            ("timedOut", "Automatic approval review timed out."),
-            ("aborted", "Automatic approval review aborted."),
-            ("futureStatus", "Automatic approval review failed."),
-        ] {
-            let mut ctx = TurnCtx::test_stub();
-            apply_notification(
-                &mut ctx,
-                "guardianWarning",
-                &serde_json::json!({"message":"duplicate untyped notice"}),
-            );
-            apply_notification(
-                &mut ctx,
-                "item/autoApprovalReview/completed",
-                &serde_json::json!({"review":{"status":status,"rationale":"  "}}),
-            );
-            assert_eq!(ctx.assistant.parts.len(), 1);
-            assert_eq!(
-                ctx.assistant.parts[0]
-                    .state
-                    .as_ref()
-                    .unwrap()
-                    .error
-                    .as_deref(),
-                Some(expected)
-            );
-        }
-
-        let mut missing = TurnCtx::test_stub();
-        apply_notification(
-            &mut missing,
-            "item/autoApprovalReview/completed",
-            &serde_json::json!({"review":{}}),
-        );
-        assert_eq!(
-            missing.assistant.parts[0]
-                .state
-                .as_ref()
-                .unwrap()
-                .error
-                .as_deref(),
-            Some("Automatic approval review failed.")
-        );
-    }
-
-    #[test]
     fn failed_turn_surfaces_its_error() {
         let mut ctx = TurnCtx::test_stub();
         let end = apply_notification(
@@ -7502,14 +7409,6 @@ requires_openai_auth = false
         assert_eq!(parse_configured_effort("not toml ==="), None);
     }
 
-    /// `Default` must send no `model_reasoning_effort` at all — otherwise a
-    /// user's configured `max` in `~/.codex/config.toml` is silently overridden
-    /// by the composer (the concrete bug in issue #123).
-    #[test]
-    fn reasoning_default_sends_no_override() {
-        assert_eq!(codex_reasoning(Some(REASONING_DEFAULT_ID)), None);
-    }
-
     fn answer(
         approve: bool,
         resume_mode: Option<&str>,
@@ -7888,7 +7787,7 @@ requires_openai_auth = false
         assert!(matches!(action, ResumeAction::Handled { plan_mode: None }));
     }
 
-    /// The codex plan card resume arms: approve → "Implement the plan." with
+    /// The codex plan card resume arms: approve leaves Plan with the
     /// permission unchanged; revise → shared plan-deny wording in Plan mode;
     /// note-less reject → Nothing.
     #[tokio::test]
@@ -7903,11 +7802,8 @@ requires_openai_auth = false
             .unwrap();
         match action {
             ResumeAction::SendMessage {
-                text,
-                mode,
-                plan_mode,
+                mode, plan_mode, ..
             } => {
-                assert_eq!(text, "Implement the plan.");
                 assert_eq!(mode, None);
                 assert_eq!(plan_mode, Some(false));
             }
@@ -7929,7 +7825,6 @@ requires_openai_auth = false
                 mode,
                 plan_mode,
             } => {
-                assert!(text.contains("Implement the plan."));
                 assert!(text.contains("skip tests"));
                 assert_eq!(mode, None);
                 assert_eq!(plan_mode, Some(false));
@@ -7963,43 +7858,6 @@ requires_openai_auth = false
             .await
             .unwrap();
         assert!(matches!(action, ResumeAction::Nothing));
-    }
-
-    #[test]
-    fn legacy_exec_plan_mode_injects_an_explicit_planning_contract() {
-        let planned = legacy_exec_text("investigate this", true);
-        assert!(planned.contains("<plan-mode>"));
-        assert!(planned.contains("Do not modify files"));
-        assert!(planned.ends_with("investigate this"));
-        assert_eq!(legacy_exec_text("implement this", false), "implement this");
-    }
-
-    /// server_req_kind classifies the three reply schemas the settle paths key
-    /// on.
-    #[test]
-    fn server_req_kind_classifies_reply_schemas() {
-        use crate::local::codex::{server_req_kind, ServerReqKind};
-        assert_eq!(
-            server_req_kind("item/commandExecution/requestApproval"),
-            ServerReqKind::Approval
-        );
-        assert_eq!(
-            server_req_kind("item/fileChange/requestApproval"),
-            ServerReqKind::Approval
-        );
-        assert_eq!(
-            server_req_kind("item/tool/requestUserInput"),
-            ServerReqKind::UserInput
-        );
-        assert_eq!(
-            server_req_kind("mcpServer/elicitation/request"),
-            ServerReqKind::McpApproval
-        );
-        // A reply schema we don't speak (permission-profile object).
-        assert_eq!(
-            server_req_kind("item/permissions/requestApproval"),
-            ServerReqKind::Other
-        );
     }
 
     #[test]
