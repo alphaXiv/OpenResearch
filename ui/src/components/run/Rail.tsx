@@ -1,4 +1,4 @@
-import { TONE_BG, TONE_INK, type RunModel } from "../../runMonitor/model";
+import { TONE_BG, type RunModel } from "../../runMonitor/model";
 import { Tooltip } from "../ui";
 import { cn } from "../ui/cn";
 
@@ -13,7 +13,7 @@ export function Rail({ model, kind, hover = false }: { model: RunModel; kind: "e
   const ticks = kind === "bar" ? model.ticks : [];
   const fill = bar.frozen || model.settingUp ? "bg-subtext" : TONE_BG[model.tone];
   const pin = (flag: boolean) => (
-    <span className={cn("group/pin flex h-full w-3 flex-col items-center", flag ? "text-mark-amber" : TONE_INK[model.tone])}>
+    <span className={cn("group/pin flex h-full w-6 flex-col items-center", flag ? "text-mark-amber" : "text-subtext")}>
       <i className="size-[7px] shrink-0 rounded-full border-[1.5px] border-current bg-background group-hover/pin:bg-current" />
       <i className="w-px flex-1 bg-[repeating-linear-gradient(to_bottom,currentColor_0_1px,transparent_1px_3px)] opacity-60" />
     </span>

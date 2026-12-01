@@ -94,7 +94,7 @@ export function RunPage({ run, name, chatSessionId, now }: { run: Run; name: str
       {monitor && !model.pre && !model.neverStarted && (!incomplete || blocks.length > 0) && (
         <div className={cn("mt-6 flex flex-col gap-6", !data && "min-h-40")} aria-busy={monitor.status === "loading"}>
           {!data && monitor.status === "loading" && <HeadlineStat model={model} />}
-          {data && blocks.map((block, index) => <Block key={index} monitor={data} block={block} size="page" tone={model.tone} live={model.live} />)}
+          {data && blocks.map((block, index) => <Block key={index} monitor={data} block={block} size="page" tone={model.tone} live={model.live} wholeView />)}
           {empty && <p className="m-0 text-sm text-ink-subtext">{empty}</p>}
         </div>
       )}

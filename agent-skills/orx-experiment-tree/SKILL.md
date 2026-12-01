@@ -15,9 +15,10 @@ dependency updates.
 
 ## Cardinal rules
 
-1. **Never edit a node once a run has answered it.** Its branch is the code that
-   result came from; branch a child instead. A run that answered nothing (a
-   crash, an OOM, a missing dep) leaves the node provisional: fix it in place
+1. **Never change a node's code once a run has answered it.** Its branch is the
+   code that result came from; branch a child instead. Its description still
+   takes what the run taught (references/notes.md). A run that answered nothing
+   (a crash, an OOM, a missing dep) leaves the node provisional: fix it in place
    and re-run the same node.
 2. **The run command and environment are a fixed contract.** Children inherit
    them; never rewrite them or give siblings different commands or env vars.
@@ -37,7 +38,7 @@ dependency updates.
    it changes (references/notes.md):
    ```sh
    orx create-experiment --parent <parentId> --title "LR 3e-5" \
-     --description "Does a higher LR converge faster without diverging? Set the LR in config.yaml to 3e-5."
+     --description "Is the default LR too high? Set the LR in config.yaml to 3e-5."
    ```
 4. Commit the change on the printed branch (`orx/<slug>`); leave the run command
    alone.
@@ -67,5 +68,5 @@ prints it.
 - references/loop.md — driving a project toward a goal: each loop step in full, with examples and the four moves after a result
 - references/repair.md — a run failed, or ended without answering its node
 - references/tree-shape.md — choosing a new node's parent, or checking the tree's shape at the start of a round
-- references/notes.md — writing an experiment's description: why it exists, then what it taught
+- references/notes.md — reading or writing an experiment's description: why it exists, then what it taught
 - references/restructure.md — before moving, archiving, unarchiving or deleting an experiment

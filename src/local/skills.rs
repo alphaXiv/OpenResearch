@@ -69,9 +69,8 @@ in this chat. When one arrives, reconcile every newly terminal run with
 Give each node a short `orx exp desc`: the claim it tests and, once answered,
 an honest assessment against the paper's number in a sentence or two. Record the
 paper number, observed number, scale or substitutions, sample size, scoring
-method and runtime in the report. Repair a
-node in place when a run answers nothing; branch a child after a meaningful
-result.
+method and runtime in the local report below. Repair a node in place when a run
+answers nothing; branch a child after a meaningful result.
 
 Produce a self-contained local report under the project's Artifacts directory,
 with figures in an adjacent `images/` folder. Open with the strongest result,

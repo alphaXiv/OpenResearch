@@ -41,11 +41,10 @@ const EXPERIMENT_OVERVIEW_SECTION_CLASS_NAME = [
 ].join(" ");
 
 function fmtDate(ms: number): string {
-  const date = new Date(ms);
-  return date.toLocaleString(getLocale(), {
+  return new Date(ms).toLocaleString(getLocale(), {
     month: "short",
     day: "numeric",
-    year: date.getFullYear() === new Date().getFullYear() ? undefined : "numeric",
+    year: "numeric",
     hour: "numeric",
     minute: "2-digit",
   });
@@ -168,10 +167,10 @@ export function ExperimentOverview({
         )}
 
         <section className={EXPERIMENT_OVERVIEW_SECTION_CLASS_NAME}>
-          <div className="mb-3.5 flex items-baseline justify-between gap-4 text-sm [&_svg]:text-muted">
+          <div className="mb-3.5 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-sm [&_svg]:text-muted">
             <h2 className="mb-0!">{runHeading}</h2>
             {run && (
-              <span className="flex items-center gap-3.5">
+              <span className="flex min-w-0 items-center gap-3.5">
                 {run.exitCode != null && run.exitCode !== 0 && <span>{m.experiment_overview_exit()} {run.exitCode}</span>}
                 <BackendBadge backend={run.backend} />
               </span>
@@ -180,7 +179,7 @@ export function ExperimentOverview({
           {run && (
             <>
               <RunPage key={run.id} run={run} name={experiment.slug} chatSessionId={experiment.chatSessionId} now={now} />
-              {attentionRun && !((run.monitor || run.status === "failed") && attentionRun.id === run.id) && <RunContactNotice run={attentionRun} className="mt-4" />}
+              {attentionRun && !((run.monitor || run.status === "failed") && attentionRun.id === run.id) && <RunContactNotice run={attentionRun} className="mt-3" />}
               {result && (
                 <div
                   className={`experiment-overview-result mt-6 [&.failed]:text-accent-red ${run.status === "failed" ? "failed" : ""}`}
@@ -195,7 +194,7 @@ export function ExperimentOverview({
         {runs.length > 0 && (
           <section className={`${EXPERIMENT_OVERVIEW_SECTION_CLASS_NAME} @container`}>
             <h2>{m.experiment_overview_run_history()}</h2>
-            <div className="experiment-run-history -my-3 divide-y divide-border-variant [&_button]:-mx-1.5 [&_button]:w-[calc(100%+0.75rem)] [&_button]:grid [&_button]:grid-cols-[minmax(56px,_0.5fr)_minmax(100px,_0.9fr)_minmax(0,_2.2fr)_minmax(64px,_0.6fr)_60px_16px] [&_button]:items-center [&_button]:gap-3.5 [&_button]:py-3 [&_button]:px-1.5 [&_button]:rounded-sm [&_button]:text-text [&_button]:text-start [&_button]:text-sm [&_button:hover]:bg-surface @max-lg:[&_button]:grid-cols-[48px_minmax(0,_1fr)_40px_16px] @max-lg:[&_button]:gap-y-1">
+            <div className="experiment-run-history -my-3 divide-y divide-border-variant [&_button]:relative [&_button]:isolate [&_button]:w-full [&_button]:grid [&_button]:grid-cols-[minmax(56px,_0.5fr)_minmax(100px,_0.9fr)_minmax(0,_2.2fr)_minmax(64px,_0.6fr)_60px_16px] [&_button]:items-center [&_button]:gap-3.5 [&_button]:py-3 [&_button]:px-0.5 [&_button]:rounded-sm [&_button]:before:absolute [&_button]:before:inset-y-0 [&_button]:before:-inset-x-1.5 [&_button]:before:-z-10 [&_button]:before:rounded-sm [&_button]:text-text [&_button]:text-start [&_button]:text-sm [&_button:hover]:before:bg-surface @max-lg:[&_button]:grid-cols-[48px_minmax(0,_1fr)_40px_16px] @max-lg:[&_button]:gap-y-1">
               {runs.map((attempt, index) => (
                 <button
                   key={attempt.id}

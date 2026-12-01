@@ -1,7 +1,7 @@
 # The auto-research loop
 
 To drive a project toward a goal (e.g. "best convergence for d=8"), this is the
-intended flow. Never edit a frozen node or rewrite the run command.
+intended flow. Never edit a frozen node's branch or rewrite the run command.
 
 1. **Read the baseline's code.** You already sit in a private Git worktree of the
    project's repository. Check out the branch and read it with your normal tools
@@ -78,5 +78,6 @@ intended flow. Never edit a frozen node or rewrite the run command.
    Once a run answers a node, add what it taught to its description
    (references/notes.md); that note is the only edit an answered node takes.
 
-   Frozen nodes stay untouched throughout: promotion moves the *focal parent*
-   down the tree, it never rewrites a node that already measured something.
+   Frozen branches stay untouched throughout: promotion moves the *focal
+   parent* down the tree, it never rewrites the code of a node that already
+   measured something.

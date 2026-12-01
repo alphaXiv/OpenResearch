@@ -6,6 +6,7 @@ import { ExperimentOverview } from "../src/components/ExperimentOverview.tsx";
 import { renderChat, session } from "./chat.mjs";
 import { fmtClock } from "../src/i18n.ts";
 import { m } from "../src/paraglide/messages.js";
+import { runDuration } from "../src/runDisplay.ts";
 import { capitalized } from "../src/runMonitor/words.ts";
 import { createWorkspace } from "../src/workspace.tsx";
 import { find, render, serveApp, settle } from "./render.mjs";
@@ -437,7 +438,8 @@ test("a Ray run that failed between polls keeps its metric charts and duration",
   assert.ok(text(latest).includes(failed.resultMarkdown));
   assert.ok(!text(latest).includes(m.run_page_never_started()));
   assert.ok(latest.querySelector('section[aria-label="Train loss"] svg[role="img"]'));
-  assert.ok(latest.querySelector(`[title="${m.experiment_overview_duration()}"]`));
+  const row = text(container.querySelector(".experiment-run-history button"));
+  assert.ok(row.endsWith(runDuration(failed, now)), row);
 });
 
 test("run history says why each failed run failed: the provider's words, else the log's last error", async () => {

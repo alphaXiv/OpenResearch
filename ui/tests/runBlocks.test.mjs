@@ -111,6 +111,17 @@ test("stats show each latest value with its course, and say in words whether it 
   assert.equal((await draw(monitor, block, "strip")).textContent, "");
 });
 
+test("a stat's course is left to the chart that draws it on the run page, and kept where only the stats are cited", async () => {
+  const monitor = fixture("finetune");
+  const block = blockOf(monitor, "stats");
+  const courses = (container) => [...container.querySelectorAll("dl > div")].filter((stat) => stat.querySelector("svg polyline")).map((stat) => stat.querySelector("dt").textContent);
+  serveApp();
+  const page = await render(createElement(Block, { ...props(monitor, block, "page", true), wholeView: true }));
+  await settle();
+  assert.deepEqual(courses(page.container), ["Speed"]);
+  assert.equal(courses(await draw(monitor, block, "page")).length, block.stats.length);
+});
+
 test("a stat asked for its best shows the best the server names, and the latest, labelled so, when it names none", async () => {
   const monitor = fixture("ddpm");
   const block = blockOf(monitor, "stats");
@@ -318,12 +329,12 @@ test("media shows the newest files under their names, each at its version, and s
   assert.ok(text(status).includes(m.run_media_skipped()));
 });
 
-test("text shows a dash until its latest value arrives and keeps the author's bold treatment", async () => {
+test("text shows a muted dash until its latest value arrives, then the author's bold value", async () => {
   const monitor = { ...fixture("running"), view: outcomeView, latest: {} };
   const block = outcomeView.blocks.find((entry) => "text" in entry);
   const view = await live(monitor, block);
   assert.equal(text(view.container), "Loss is —. Lower is better.");
-  assert.equal(text(view.container.querySelector("strong")), "—");
+  assert.equal(view.container.querySelector("strong"), null, "a value still pending isn't drawn as a result");
   await view.update({ ...monitor, latest: { val_loss: 2.3 } });
   assert.equal(text(view.container), "Loss is 2.30. Lower is better.");
   assert.equal(text(view.container.querySelector("strong")), "2.30");

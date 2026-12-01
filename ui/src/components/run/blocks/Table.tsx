@@ -79,7 +79,7 @@ function arrivedAfter(rows: Row[], newest: Row | undefined): number {
   return rows.length;
 }
 
-type Columns = { columns: string[]; signals: Signals; vs: boolean };
+type Columns = { columns: string[]; signals: Signals; vs: boolean; newest: boolean };
 type PageColumns = Columns & { showChange: boolean };
 
 function hasChange(lines: Line[], column: string) {
@@ -116,26 +116,28 @@ const PageRow = memo(function PageRow({ row, parent, pending, index, columns, si
   );
 });
 
-function Head({ columns, signals, vs, showChange }: PageColumns) {
+function Head({ columns, signals, vs, showChange, newest }: PageColumns) {
   const label = (column: string) => signals[column]?.label ?? column;
   return (
-    <thead className="sticky top-0 z-[1] bg-background">
-      <tr className="text-xs text-ink-subtext" aria-rowindex={1}>
-        {columns.map((column, index) => (
-          <th key={column} scope="col" className={cn("pb-1.5 font-normal", index ? "ps-3 text-end" : "text-start", index === 0 && columns.length === 2 && showChange && "w-1/3")}>{label(column)}</th>
-        ))}
-        {vs && <th scope="col" className="pb-1.5 ps-3 text-end font-normal">{m.run_chart_parent()}</th>}
-        {showChange && <th scope="col" className="pb-1.5 ps-3 text-end font-normal">{m.run_table_change()}</th>}
-      </tr>
-    </thead>
+    <>
+      {newest && <caption className="sr-only">{m.run_table_newest_first()}</caption>}
+      <thead className="sticky top-0 z-[1] bg-background">
+        <tr className="text-xs text-ink-subtext" aria-rowindex={1}>
+          {columns.map((column, index) => (
+            <th key={column} scope="col" className={cn("pb-1.5 font-normal", index ? "ps-3 text-end" : "text-start", index === 0 && columns.length === 2 && showChange && "w-1/3")}>{label(column)}</th>
+          ))}
+          {vs && <th scope="col" className="pb-1.5 ps-3 text-end font-normal">{m.run_chart_parent()}</th>}
+          {showChange && <th scope="col" className="pb-1.5 ps-3 text-end font-normal">{m.run_table_change()}</th>}
+        </tr>
+      </thead>
+    </>
   );
 }
 
-/** Whether a page table lists its own rows newest first, as against the parent's rows in the parent's order. */
-export function newestFirst(monitor: RunMonitor, block: TableBlock): boolean {
-  const vs = block.vs !== undefined && monitor.parent?.rows?.[block.table] != null;
-  return !vs && (monitor.rows[block.table]?.length ?? 0) > 1;
-}
+const parentRowsOf = (monitor: RunMonitor, block: TableBlock) => block.vs ? monitor.parent?.rows?.[block.table] ?? null : null;
+
+/** Whether a page table lists more than one of its own rows, newest first, rather than the parent's rows in its order. */
+export const newestFirst = (monitor: RunMonitor, block: TableBlock) => parentRowsOf(monitor, block) === null && (monitor.rows[block.table]?.length ?? 0) > 1;
 
 /** Height a row is guessed at before it is measured. */
 const ROW_HEIGHT = 37;
@@ -221,7 +223,7 @@ export function Table({ monitor, block, size, live, title }: { monitor: RunMonit
   const [all, setAll] = useState(false);
   const { signals } = monitor.view;
   const rows = monitor.rows[block.table] ?? [];
-  const parentRows = block.vs ? monitor.parent?.rows?.[block.table] ?? null : null;
+  const parentRows = parentRowsOf(monitor, block);
   const vs = parentRows !== null;
   const by: VersusBy = block.vs === "step" || block.vs === "final" ? block.vs : live ? "step" : "final";
   const lines: Line[] = vs ? compared(rows, parentRows, block.columns[0], block.columns[1], by)
@@ -256,7 +258,7 @@ export function Table({ monitor, block, size, live, title }: { monitor: RunMonit
   const newest = Math.max(1, block.last ?? NEWEST);
   const shown = lines.slice(0, newest);
   const showChange = hasChange(shown, block.columns[1]);
-  const columns = { columns: block.columns, signals, vs };
+  const columns = { columns: block.columns, signals, vs, newest: newestFirst(monitor, block) };
   return (
     <div>
       {all ? <AllRows lines={lines} rows={rows} title={title} {...columns} /> : (
