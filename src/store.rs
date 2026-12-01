@@ -5403,7 +5403,7 @@ impl Store {
         native_id: Option<&str>,
         fork_at: Option<&str>,
         marker: &StoredChatMessage,
-        plan_mode: bool,
+        (plan_mode, plan_reset_pending): (bool, bool),
     ) -> Result<()> {
         let tx = rusqlite::Transaction::new_unchecked(
             &self.conn,
@@ -5421,7 +5421,7 @@ impl Store {
              permission_mode = ?5, reasoning_level = ?6, native_session_id = ?7,
              context_usage_json = NULL, active_leaf_id = ?8,
              plan_mode = ?9,
-             plan_reset_pending = (?2 = 'codex' AND ?7 IS NOT NULL AND NOT ?9),
+             plan_reset_pending = ?13,
              updated_at = ?10, native_fork_at = ?11, profile_id = ?12 WHERE id = ?1",
             params![
                 id,
@@ -5436,6 +5436,7 @@ impl Store {
                 now_ms(),
                 fork_at,
                 agent.profile,
+                plan_reset_pending,
             ],
         )?;
         tx.commit()?;
@@ -14426,7 +14427,7 @@ pub(crate) mod tests {
                 session.native_session_id.as_deref(),
                 Some("native-point"),
                 &marker,
-                false,
+                (false, false),
             )
             .unwrap();
         let switched = store.get_chat_session(&session.id).unwrap().unwrap();
@@ -14438,7 +14439,7 @@ pub(crate) mod tests {
         marker.id = "cross-agent-switch".into();
         marker.parent_id = Some("profile-switch".into());
         store
-            .switch_chat_agent(&session.id, &selection, None, None, &marker, false)
+            .switch_chat_agent(&session.id, &selection, None, None, &marker, (false, false))
             .unwrap();
         let switched = store.get_chat_session(&session.id).unwrap().unwrap();
         assert_eq!(switched.profile_id, selection.profile);

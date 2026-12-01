@@ -1196,7 +1196,7 @@ impl AgentHost {
                 SummarizeOutcome::Compacted => return Ok(()),
                 SummarizeOutcome::NoModel => {
                     return Err(anyhow!(
-                        "Select an OpenCode model before compacting this chat"
+                        "Select a model for OpenCode before compacting this chat."
                     ));
                 }
                 SummarizeOutcome::NoServer | SummarizeOutcome::ModelChanged => {}
@@ -1209,7 +1209,9 @@ impl AgentHost {
                         !provider.trim().is_empty() && !id.trim().is_empty()
                     })
                 })
-                .ok_or_else(|| anyhow!("Select an OpenCode model before compacting this chat"))?;
+                .ok_or_else(|| {
+                    anyhow!("Select a model for OpenCode before compacting this chat.")
+                })?;
             let saved_id = native_id.to_string();
             let native =
                 tokio::task::spawn_blocking(move || native_store::opencode_session(&saved_id))
@@ -1814,7 +1816,7 @@ mod tests {
                 .compact(&sample_project(), "cold-chat", "native", model)
                 .await
                 .unwrap_err();
-            assert!(error.to_string().contains("Select an OpenCode model"));
+            assert!(error.to_string().contains("Select a model for OpenCode"));
             assert!(host.inner.lock().await.is_empty());
             assert!(host.starting.lock().unwrap().is_empty());
         }

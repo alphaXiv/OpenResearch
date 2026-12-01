@@ -433,7 +433,8 @@ pub trait Harness: Send + Sync {
     }
 
     /// Generate a short (1-4 word) session title from the session's first user
-    /// message with a short-lived child, using the session model for OpenCode.
+    /// message with a short-lived child: on the session model when
+    /// [`Self::one_shot_needs_model`], otherwise on the agent's cheap one-shot model.
     /// `None` = failed; the caller keeps the first-line placeholder.
     ///
     /// Default: the shared title one-shot, sanitized; a harness without
@@ -445,7 +446,7 @@ pub trait Harness: Send + Sync {
         model: Option<&str>,
         profile: Option<&str>,
     ) -> Option<String> {
-        let model = if self.id() == "opencode" {
+        let model = if self.one_shot_needs_model() {
             Some(model.filter(|model| !model.trim().is_empty())?)
         } else {
             None
@@ -478,6 +479,11 @@ pub trait Harness: Send + Sync {
     /// should not vary the key for a harness that ignores it.
     fn one_shot_honours_model(&self) -> bool {
         true
+    }
+
+    /// Whether `one_shot` fails without `OneShot::model`: the agent has no model of its own to use.
+    fn one_shot_needs_model(&self) -> bool {
+        false
     }
 
     /// Whether [`Self::one_shot_without_tools`] can promise a child with no tools at all.
@@ -659,14 +665,18 @@ pub fn registry() -> Vec<Box<dyn Harness>> {
     registry_with_acp(crate::local::acp::registered_definitions())
 }
 
-fn registry_with_acp(definitions: Vec<crate::local::acp::Definition>) -> Vec<Box<dyn Harness>> {
-    let mut harnesses: Vec<Box<dyn Harness>> = vec![
+fn builtins() -> Vec<Box<dyn Harness>> {
+    vec![
         Box::new(claude::ClaudeCode),
         Box::new(codex::Codex),
         Box::new(opencode::OpenCode),
         Box::new(cursor::Cursor),
         Box::new(antigravity::Antigravity),
-    ];
+    ]
+}
+
+fn registry_with_acp(definitions: Vec<crate::local::acp::Definition>) -> Vec<Box<dyn Harness>> {
+    let mut harnesses = builtins();
     harnesses.extend(
         definitions
             .into_iter()
@@ -892,7 +902,13 @@ pub enum CompactOutcome {
 
 /// The chat-capable harness with this id, if any (used by chat dispatch).
 pub fn chat_harness(id: &str) -> Option<Box<dyn Harness>> {
-    registry()
+    // Only ACP agents are read from settings, so looking up a built-in skips that read.
+    let harnesses = if id.starts_with("acp:") {
+        registry()
+    } else {
+        builtins()
+    };
+    harnesses
         .into_iter()
         .find(|h| h.id() == id && h.supports_chat())
 }
@@ -901,6 +917,35 @@ pub fn chat_harness(id: &str) -> Option<Box<dyn Harness>> {
 /// agents and Antigravity (`agy acp`).
 pub fn runs_on_acp_host(id: &str) -> bool {
     id.starts_with("acp:") || id == "antigravity"
+}
+
+/// How a chat's agent continues from the branch the chat moves to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BranchResume {
+    /// Claude Code forks a new session at its newest reply on the branch, or starts fresh.
+    Fork,
+    /// An ACP agent starts a new session, and orx hands it the branch as context.
+    Replay,
+    /// The agent resumes the native session the branch ended at.
+    Rewind,
+}
+
+/// Read from the id rather than a [`Harness`], so a chat whose ACP agent was removed still
+/// changes branch.
+pub fn branch_resume(id: &str) -> BranchResume {
+    if id == "claude-code" {
+        BranchResume::Fork
+    } else if id.starts_with("acp:") {
+        BranchResume::Replay
+    } else {
+        BranchResume::Rewind
+    }
+}
+
+/// Whether the agent has to be told it left Plan: a Codex thread keeps planning until a
+/// turn carries the default collaboration mode.
+pub fn needs_plan_reset(id: &str) -> bool {
+    id == "codex"
 }
 
 /// Harnesses a test registers by id, which `session_harness` serves before the registry's.
@@ -934,7 +979,7 @@ pub fn session_harness(id: &str, session_id: &str) -> Option<Box<dyn Harness>> {
 
 /// True if `id` names a chat-capable harness (create-session allowlist).
 pub fn is_chat_harness(id: &str) -> bool {
-    registry().iter().any(|h| h.id() == id && h.supports_chat())
+    chat_harness(id).is_some()
 }
 
 async fn detect_one(harness: &dyn Harness, snapshot: bool) -> Option<HarnessInfo> {
@@ -1207,18 +1252,25 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn title_uses_only_the_selected_opencode_model() {
+    async fn title_uses_the_selected_model_only_where_one_shots_need_one() {
+        for harness in registry() {
+            let needs = harness.id() == "opencode";
+            assert_eq!(harness.one_shot_needs_model(), needs, "{}", harness.id());
+        }
         struct TitleHarness {
-            id: &'static str,
+            needs_model: bool,
             calls: std::sync::Mutex<Vec<Option<String>>>,
         }
         #[async_trait]
         impl Harness for TitleHarness {
             fn id(&self) -> &str {
-                self.id
+                "title-fixture"
             }
             fn name(&self) -> &str {
-                self.id
+                "Title fixture"
+            }
+            fn one_shot_needs_model(&self) -> bool {
+                self.needs_model
             }
             async fn run_one_shot(&self, request: OneShot<'_>) -> Result<String> {
                 self.calls
@@ -1229,7 +1281,7 @@ mod tests {
             }
         }
         let harness = TitleHarness {
-            id: "opencode",
+            needs_model: true,
             calls: Default::default(),
         };
         for model in [None, Some(""), Some(" \t")] {
@@ -1253,16 +1305,23 @@ mod tests {
                 Some(&Some(model.to_owned()))
             );
         }
-        for id in ["claude-code", "codex", "cursor"] {
-            let harness = TitleHarness {
-                id,
-                calls: Default::default(),
-            };
-            harness
-                .generate_title("hello", Some("selected/model"), None)
-                .await
-                .unwrap();
-            assert_eq!(*harness.calls.lock().unwrap(), vec![None]);
+        let harness = TitleHarness {
+            needs_model: false,
+            calls: Default::default(),
+        };
+        harness
+            .generate_title("hello", Some("selected/model"), None)
+            .await
+            .unwrap();
+        assert_eq!(*harness.calls.lock().unwrap(), vec![None]);
+    }
+
+    #[test]
+    fn chat_lookups_find_every_registered_harness() {
+        for harness in registry() {
+            let found = chat_harness(harness.id()).map(|found| found.id().to_owned());
+            assert_eq!(found.as_deref(), Some(harness.id()));
+            assert!(is_chat_harness(harness.id()), "{}", harness.id());
         }
     }
 

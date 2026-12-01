@@ -187,6 +187,10 @@ impl Harness for OpenCode {
         Ok(self.one_shot_without_tools(request).await?.text)
     }
 
+    fn one_shot_needs_model(&self) -> bool {
+        true
+    }
+
     /// OpenCode's generate route sends the model one request that declares no tools, and runs no
     /// agent loop that could call one; a model that answers with a tool call anyway answers no text.
     fn runs_without_tools(&self) -> bool {
@@ -827,7 +831,7 @@ fn provider_enabled(config: &Value, id: &str) -> bool {
 fn selected_generation_model(model: Option<&str>) -> Result<&str> {
     model
         .filter(|model| !model.trim().is_empty())
-        .ok_or_else(|| anyhow!("Select an OpenCode model before generating text."))
+        .ok_or_else(|| anyhow!("Select a model for OpenCode before generating text."))
 }
 
 /// Session reasoning id → opencode's top-level `variant` value.
@@ -1125,7 +1129,7 @@ mod tests {
                 })
                 .await
                 .unwrap_err();
-            assert!(error.to_string().contains("Select an OpenCode model"));
+            assert!(error.to_string().contains("Select a model for OpenCode"));
         }
     }
 

@@ -33,7 +33,7 @@ use sha2::{Digest as _, Sha256};
 use tokio::sync::{broadcast, mpsc, watch, Mutex};
 
 use crate::error::{anyhow, Result};
-use crate::local::harness::ResumeAction;
+use crate::local::harness::{BranchResume, ResumeAction};
 use crate::local::model::LocalProject;
 use crate::local::opencode::AgentHost;
 use crate::store::{
@@ -2414,11 +2414,19 @@ impl ChatHost {
                     crate::local::harness::permission_mode_for(&session.harness, mode)
                 }) == Some(crate::local::harness::PermissionMode::Plan)
             };
-        if plan_mode && agent.harness == "claude-code" {
-            agent.permission_mode = Some("plan".into());
+        let command_plan =
+            plan_mode && crate::local::harness::supports_command_plan(&agent.harness);
+        if plan_mode && !command_plan {
+            if let Some(plan) = crate::local::harness::permission_id_for_mode(
+                &agent.harness,
+                crate::local::harness::PermissionMode::Plan,
+            ) {
+                agent.permission_mode = Some(plan);
+            }
         }
         let messages = store.list_chat_messages(session_id)?;
-        let (resume, fork_at) = if agent.harness == "claude-code" {
+        let forks = crate::local::harness::branch_resume(&agent.harness) == BranchResume::Fork;
+        let (resume, fork_at) = if forks {
             claude_resume_point(&messages, session.active_leaf_id.as_deref()).unzip()
         } else {
             let path = session
@@ -2465,15 +2473,16 @@ impl ChatHost {
             result_native_message_id: None,
             native_harness: Some(session.harness.clone()),
         };
-        let command_plan =
-            plan_mode && crate::local::harness::supports_command_plan(&agent.harness);
+        let reset_pending = !command_plan
+            && resume.is_some()
+            && crate::local::harness::needs_plan_reset(&agent.harness);
         store.switch_chat_agent(
             session_id,
             &agent,
             resume.as_deref(),
             fork_at.as_deref(),
             &marker,
-            command_plan,
+            (command_plan, reset_pending),
         )?;
         drop(store);
         self.end_agents(session_id).await;
@@ -2507,7 +2516,8 @@ impl ChatHost {
         if !harness.supports_compaction() {
             return Err(anyhow!("Compaction is not supported by {}", harness.name()));
         }
-        if session.harness == "opencode"
+        // OpenCode can still compact natively on the model its running server already has.
+        if harness.one_shot_needs_model()
             && session
                 .model
                 .as_deref()
@@ -2516,7 +2526,8 @@ impl ChatHost {
                 || self.opencode.resident_model(session_id).await.is_none())
         {
             return Err(anyhow!(
-                "Select an OpenCode model before compacting this chat"
+                "Select a model for {} before compacting this chat.",
+                harness.name()
             ));
         }
         // Taken before the progress row exists, so the summary never describes
@@ -2832,14 +2843,15 @@ impl ChatHost {
         harness: &dyn crate::local::harness::Harness,
         snapshot: &str,
     ) -> Result<String> {
-        if harness.id() == "opencode"
+        if harness.one_shot_needs_model()
             && session
                 .model
                 .as_deref()
                 .is_none_or(|model| model.trim().is_empty())
         {
             return Err(anyhow!(
-                "Select an OpenCode model before compacting this chat"
+                "Select a model for {} before compacting this chat.",
+                harness.name()
             ));
         }
         let prompt = format!("<orx-transcript>\n{snapshot}\n</orx-transcript>");
@@ -5438,7 +5450,7 @@ impl ChatHost {
     }
 
     /// Ends the chat's agent, whichever harness runs it.
-    async fn end_agents(&self, session_id: &str) {
+    pub(crate) async fn end_agents(&self, session_id: &str) {
         self.claude.kill_session(session_id).await;
         self.codex.kill_session(session_id).await;
         self.opencode.kill_session(session_id).await;
@@ -6574,9 +6586,7 @@ impl ChatHost {
             if let Some(plan_mode) = overrides.plan_mode {
                 if let Ok(store) = Store::open() {
                     if let Ok(Some(current)) = store.get_chat_session(session_id) {
-                        let reset_pending = !plan_mode
-                            && current.harness == "codex"
-                            && (current.plan_mode || current.plan_reset_pending);
+                        let reset_pending = plan_reset_pending(&current, plan_mode);
                         if store
                             .set_chat_session_plan_state(session_id, plan_mode, reset_pending)
                             .is_ok()
@@ -7165,12 +7175,9 @@ impl ChatHost {
                 if !store.reset_chat_turn_for_retry(turn_id, assistant.created_at)? {
                     return Err(anyhow!("this recovery action is no longer available"));
                 }
-                let plan_state = settings.plan_mode.map(|plan_mode| {
-                    let reset_pending = !plan_mode
-                        && session.harness == "codex"
-                        && (session.plan_mode || session.plan_reset_pending);
-                    (plan_mode, reset_pending)
-                });
+                let plan_state = settings
+                    .plan_mode
+                    .map(|plan_mode| (plan_mode, plan_reset_pending(&session, plan_mode)));
                 let persist_retry = store
                     .set_chat_session_recovery_settings(
                         session_id,
@@ -7445,22 +7452,21 @@ impl ChatHost {
         let session = store
             .get_chat_session(session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))?;
-        let claude = session.harness == "claude-code";
-        let acp = session.harness.starts_with("acp:");
+        let resume = crate::local::harness::branch_resume(&session.harness);
+        let forks = resume == BranchResume::Fork;
         let foreign = anchor
             .native_harness
             .as_deref()
             .is_some_and(|harness| harness != session.harness);
-        let rewind = if claude {
-            None
-        } else if acp || foreign {
-            Some(None)
-        } else {
-            rewind_target(anchor)
+        let rewind = match resume {
+            BranchResume::Fork => None,
+            BranchResume::Replay => Some(None),
+            BranchResume::Rewind if foreign => Some(None),
+            BranchResume::Rewind => rewind_target(anchor),
         };
         self.leave_branch(&session).await?;
         store.set_chat_session_active_leaf(session_id, leaf.as_deref())?;
-        if claude {
+        if forks {
             fork_claude_branch(&store, session_id, &messages, leaf.as_deref())?;
         } else if let Some(native) = &rewind {
             store.set_chat_session_native_id(session_id, native.as_deref())?;
@@ -7492,7 +7498,7 @@ impl ChatHost {
         // rewind is worse than either end state.
         let started = matches!(&submitted, Ok(TurnSubmission::Started(_)));
         if !started {
-            if claude || rewind.is_some() {
+            if forks || rewind.is_some() {
                 let _ = store.set_chat_session_native_fork(
                     session_id,
                     session.native_session_id.as_deref(),
@@ -7531,30 +7537,32 @@ impl ChatHost {
             .ok_or_else(|| anyhow!("chat session not found"))?;
         self.leave_branch(&session).await?;
         store.set_chat_session_active_leaf(session_id, Some(&tip.id))?;
-        if session.harness == "claude-code" {
-            fork_claude_branch(&store, session_id, &messages, Some(&tip.id))?;
-        } else if session.harness.starts_with("acp:") {
-            store.set_chat_session_native_id(session_id, None)?;
-        } else {
-            // The id this branch ended at lives on its newest assistant message;
-            // a branch tipped by an unanswered user message resumes from that
-            // turn's own base.
-            let resume = active_path(&messages, Some(tip.id.as_str()))
-                .into_iter()
-                .rev()
-                .find(|message| {
-                    message.native_harness.as_deref() == Some(&session.harness)
-                        || (message.native_harness.is_none()
-                            && (message.result_native_session_id.is_some()
-                                || message.base_native_session_id.is_some()))
-                })
-                .and_then(|message| {
-                    message
-                        .result_native_session_id
-                        .clone()
-                        .or_else(|| message.base_native_session_id.clone())
-                });
-            store.set_chat_session_native_id(session_id, resume.as_deref())?;
+        match crate::local::harness::branch_resume(&session.harness) {
+            BranchResume::Fork => {
+                fork_claude_branch(&store, session_id, &messages, Some(&tip.id))?;
+            }
+            BranchResume::Replay => store.set_chat_session_native_id(session_id, None)?,
+            BranchResume::Rewind => {
+                // The id this branch ended at lives on its newest assistant message;
+                // a branch tipped by an unanswered user message resumes from that
+                // turn's own base.
+                let resume = active_path(&messages, Some(tip.id.as_str()))
+                    .into_iter()
+                    .rev()
+                    .find(|message| {
+                        message.native_harness.as_deref() == Some(&session.harness)
+                            || (message.native_harness.is_none()
+                                && (message.result_native_session_id.is_some()
+                                    || message.base_native_session_id.is_some()))
+                    })
+                    .and_then(|message| {
+                        message
+                            .result_native_session_id
+                            .clone()
+                            .or_else(|| message.base_native_session_id.clone())
+                    });
+                store.set_chat_session_native_id(session_id, resume.as_deref())?;
+            }
         }
         self.emit(
             "chat.branch",
@@ -7566,10 +7574,10 @@ impl ChatHost {
     /// Stops the chat's resident agent before its branch moves, so the next
     /// turn resumes the selected fork. Call while holding the turn slot.
     async fn leave_branch(&self, session: &StoredChatSession) -> Result<()> {
-        if session.harness == "claude-code" {
-            self.claude.stop_idle(&session.id).await?;
-        } else if session.harness.starts_with("acp:") {
-            self.acp.stop(&session.id).await;
+        match crate::local::harness::branch_resume(&session.harness) {
+            BranchResume::Fork => self.claude.stop_idle(&session.id).await?,
+            BranchResume::Replay => self.acp.stop(&session.id).await,
+            BranchResume::Rewind => {}
         }
         Ok(())
     }
@@ -7807,9 +7815,7 @@ impl ChatHost {
                         let current = store
                             .get_chat_session(session_id)?
                             .ok_or_else(|| anyhow!("chat session not found"))?;
-                        let reset_pending = !plan_mode
-                            && current.harness == "codex"
-                            && (current.plan_mode || current.plan_reset_pending);
+                        let reset_pending = plan_reset_pending(&current, plan_mode);
                         // Every busy send carries the composer's plan state, so
                         // only write when it actually moves.
                         if current.plan_mode != plan_mode
@@ -7919,12 +7925,9 @@ impl ChatHost {
             false
         };
         if replace_settings {
-            let plan_state = overrides.plan_mode.map(|plan_mode| {
-                let reset_pending = !plan_mode
-                    && session.harness == "codex"
-                    && (session.plan_mode || session.plan_reset_pending);
-                (plan_mode, reset_pending)
-            });
+            let plan_state = overrides
+                .plan_mode
+                .map(|plan_mode| (plan_mode, plan_reset_pending(&session, plan_mode)));
             store.set_chat_session_recovery_settings(
                 session_id,
                 overrides.model.as_deref(),
@@ -8041,9 +8044,7 @@ impl ChatHost {
                 requested_plan_mode,
                 overrides.plan_revision,
             );
-            let reset_pending = !plan_mode
-                && current.harness == "codex"
-                && (current.plan_mode || current.plan_reset_pending);
+            let reset_pending = plan_reset_pending(&current, plan_mode);
             if current.plan_mode != plan_mode || current.plan_reset_pending != reset_pending {
                 store.set_chat_session_plan_state(&session.id, plan_mode, reset_pending)?;
             }
@@ -9650,9 +9651,7 @@ impl ChatHost {
             let revision = changes
                 .get(session_id)
                 .map_or(1, |(revision, _)| revision + 1);
-            let reset_pending = !plan_mode
-                && session.harness == "codex"
-                && (session.plan_mode || session.plan_reset_pending);
+            let reset_pending = plan_reset_pending(&session, plan_mode);
             store.set_chat_session_plan_state(session_id, plan_mode, reset_pending)?;
             changes.insert(session_id.to_string(), (revision, plan_mode));
             if let Some(items) = self.queued.lock().unwrap().get_mut(session_id) {
@@ -10385,6 +10384,13 @@ fn stamp_turn_revisions(
             overrides.permission_revision = Some(revision);
         }
     }
+}
+
+/// Whether the chat's next turn has to take its agent out of Plan once `plan_mode` applies.
+fn plan_reset_pending(session: &StoredChatSession, plan_mode: bool) -> bool {
+    !plan_mode
+        && crate::local::harness::needs_plan_reset(&session.harness)
+        && (session.plan_mode || session.plan_reset_pending)
 }
 
 fn resolve_plan_change(
@@ -15340,6 +15346,7 @@ mod bridge_tests {
                             let claude = host.set_agent(&session.id, agent.clone()).await.unwrap();
                             assert_eq!(claude.permission_mode.as_deref(), Some("plan"));
                             assert!(!claude.plan_mode);
+                            assert!(!claude.plan_reset_pending);
                             host.set_permission_mode(&session.id, "auto").await.unwrap();
                             let codex = host
                                 .set_agent(&session.id, source_agent)
@@ -15354,6 +15361,7 @@ mod bridge_tests {
                         store.set_chat_session_native_id(&session.id, None).unwrap();
                         let empty = host.set_agent(&session.id, agent).await.unwrap();
                         assert!(empty.native_session_id.is_none());
+                        assert!(!empty.plan_reset_pending);
                         assert!(!handoff::context(&store, &empty, None, None, None).unwrap().contains("Original plan."));
                     }
                 }
@@ -15648,8 +15656,76 @@ mod bridge_tests {
                 .compaction_summary(&session, harness.as_ref(), "history")
                 .await
                 .unwrap_err();
-            assert!(error.to_string().contains("Select an OpenCode model"));
+            assert!(error.to_string().contains("Select a model for OpenCode"));
         }
+    }
+
+    #[tokio::test]
+    async fn leaving_plan_resets_only_an_agent_that_keeps_planning() {
+        let host = test_host();
+        let store = Store::open().unwrap();
+        for harness in ["codex", "opencode", "cursor", "antigravity"] {
+            let mut session = bare_session();
+            session.id = format!("ses_{}", uuid::Uuid::new_v4());
+            session.harness = harness.into();
+            store.create_chat_session(&session).unwrap();
+            host.set_plan_mode(&session.id, true).await.unwrap();
+            let left = host
+                .set_plan_mode(&session.id, false)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(!left.plan_mode, "{harness}");
+            assert_eq!(left.plan_reset_pending, harness == "codex", "{harness}");
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_chat_whose_acp_agent_was_removed_still_changes_branch() {
+        if !crate::config::in_test_child(&[]) {
+            return;
+        }
+        let mut launch = crate::local::acp::presets().remove(0).launch;
+        launch.id = format!("acp:{}", uuid::Uuid::new_v4());
+        crate::local::acp::save(launch.clone(), true).unwrap();
+        let store = Store::open().unwrap();
+        let mut session = bare_session();
+        session.harness = launch.id.clone();
+        session.native_session_id = Some("native".into());
+        store.create_chat_session(&session).unwrap();
+        crate::local::acp::remove(&launch.id).unwrap();
+        for (id, role, parent, native_harness) in [
+            ("claude", "assistant", None, Some("claude-code")),
+            ("ask", "user", Some("claude"), None),
+            ("one", "assistant", Some("ask"), None),
+            ("two", "assistant", Some("ask"), None),
+        ] {
+            store
+                .upsert_chat_message(&StoredChatMessage {
+                    id: id.into(),
+                    session_id: session.id.clone(),
+                    role: role.into(),
+                    parts_json: serde_json::to_string(&[WirePart::text("text", id)]).unwrap(),
+                    created_at: 1,
+                    completed_at: Some(1),
+                    parent_id: parent.map(str::to_string),
+                    base_native_session_id: None,
+                    result_native_session_id: (role == "assistant").then(|| format!("{id}-native")),
+                    result_native_message_id: (role == "assistant").then(|| format!("{id}-end")),
+                    native_harness: native_harness.map(str::to_string),
+                })
+                .unwrap();
+        }
+        store
+            .set_chat_session_active_leaf(&session.id, Some("two"))
+            .unwrap();
+        Arc::new(test_host())
+            .select_branch(&session.id, "one")
+            .await
+            .unwrap();
+        let moved = store.get_chat_session(&session.id).unwrap().unwrap();
+        assert_eq!(moved.active_leaf_id.as_deref(), Some("one"));
+        assert_eq!(moved.native_session_id, None);
     }
 
     #[test]
@@ -15791,7 +15867,7 @@ mod bridge_tests {
                     let before = store.list_chat_messages(&session.id).unwrap();
                     let error = host.compact_session(&session.id).await.unwrap_err();
                     assert!(
-                        error.to_string().contains("Select an OpenCode model"),
+                        error.to_string().contains("Select a model for OpenCode"),
                         "{error}"
                     );
                     let after = store.list_chat_messages(&session.id).unwrap();
