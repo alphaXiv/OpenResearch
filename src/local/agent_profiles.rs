@@ -39,9 +39,7 @@ pub fn harness_of(id: &str) -> Option<&'static str> {
 }
 
 pub fn validate_icon(icon: &Value) -> Result<()> {
-    let object = icon
-        .as_object()
-        .ok_or_else(|| anyhow!("Choose an agent icon"))?;
+    let object = icon.as_object().ok_or_else(|| anyhow!("Choose an icon"))?;
     // Without a color, the mark sits in a plain outline.
     let color = object.get("color");
     let known = color.is_none_or(|color| {

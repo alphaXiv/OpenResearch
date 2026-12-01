@@ -37,7 +37,7 @@ export function statusStyle(status: string): StatusStyle {
   return STATUS_STYLES[status] ?? STATUS_STYLES.idle;
 }
 
-const STATUS_LABELS: Record<string, () => string> = {
+const STATUS_LABELS: Partial<Record<string, () => string>> = {
   done: m.status_done,
   failed: m.status_failed,
   submitting: m.status_submitting,

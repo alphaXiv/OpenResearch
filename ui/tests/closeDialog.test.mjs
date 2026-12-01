@@ -203,7 +203,7 @@ test("agents that go on with their turn after a restart are neither listed nor s
   pending = { agents: [agent("Tune the schedule", { resumesAfterRestart: true })], runs: [] };
   await restart();
   assert.ok(!dialog());
-  assert.deepEqual(restarts, [{ stopAgents: false }]);
+  assert.deepEqual(restarts, [{ stopAgents: true }]);
 
   window.ipc = { postMessage: () => {} };
   await ask(pending);
@@ -212,6 +212,13 @@ test("agents that go on with their turn after a restart are neither listed nor s
 
 test("experiments carry on through a restart, so they alone never ask", async () => {
   const restarts = await restartable({ agents: [], runs: [run("lr-sweep", "needsApp", "local_job"), run("baseline", "continues")] });
+  await restart();
+  assert.ok(!dialog());
+  assert.deepEqual(restarts, [{ stopAgents: true }]);
+});
+
+test("a restart whose list of agents fails to load leaves the server to refuse if one is working", async () => {
+  const restarts = await restartable(Response.json({ error: "store busy" }, { status: 500 }));
   await restart();
   assert.ok(!dialog());
   assert.deepEqual(restarts, [{ stopAgents: false }]);

@@ -40,7 +40,7 @@ export const capitalized = (text: string) =>
  * The caption under a strip: the stage and how far, unless the sentence already `said` it, then the share of the whole
  * bar, or, given the run's time limit when how much of it remains is unknown, how much of the limit it has used.
  */
-export function captionProgress(progress: Progress, phases: Phase[], openLimitMs: number | null, elapsedMs: number, said: boolean): string {
+export function captionProgress(progress: Progress, phases: readonly (Phase | undefined)[], openLimitMs: number | null, elapsedMs: number, said: boolean): string {
   const phase = phases[progress.phase];
   const where = said ? null : progress.done === null ? (phase?.name ? autoDir(phase.name) : null) : stageWords(phase, progress.done);
   const share = openLimitMs !== null

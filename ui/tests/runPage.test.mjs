@@ -6,6 +6,7 @@ import { ExperimentOverview } from "../src/components/ExperimentOverview.tsx";
 import { renderChat, session } from "./chat.mjs";
 import { fmtClock } from "../src/i18n.ts";
 import { m } from "../src/paraglide/messages.js";
+import { runDuration } from "../src/runDisplay.ts";
 import { capitalized } from "../src/runMonitor/words.ts";
 import { createWorkspace } from "../src/workspace.tsx";
 import { find, render, serveApp, settle } from "./render.mjs";
@@ -437,7 +438,24 @@ test("a Ray run that failed between polls keeps its metric charts and duration",
   assert.ok(text(latest).includes(failed.resultMarkdown));
   assert.ok(!text(latest).includes(m.run_page_never_started()));
   assert.ok(latest.querySelector('section[aria-label="Train loss"] svg[role="img"]'));
-  assert.ok(latest.querySelector(`[title="${m.experiment_overview_duration()}"]`));
+  const loss = [...latest.querySelectorAll("dl > div")].find((stat) => stat.querySelector("dt").textContent === monitor.view.signals.loss.label);
+  assert.ok(loss && !loss.querySelector("polyline"), "the loss stat leaves its course to the chart above it");
+  const row = text(container.querySelector(".experiment-run-history button"));
+  assert.ok(!row.endsWith("—") && row.endsWith(runDuration(failed, now)), row);
+});
+
+test("the run heading says a failed exit code, and Git shows the commit and command the shown run ran", async () => {
+  const monitor = pipeline();
+  const failed = run("r2", { status: "failed", exitCode: 3, endedAt: now, command: "python pipeline.py --seed 2", commitSha: "4f9c2a1e0b7d", monitor: summary(monitor, { tone: "failed" }) });
+  const { container } = await overview([failed], () => monitor);
+  const section = (root, name) => [...root.querySelectorAll("section")].find((each) => each.querySelector("h2")?.textContent === name);
+  assert.ok(text(section(container, m.experiment_latest_run()).querySelector("h2").parentElement).includes(`${m.experiment_overview_exit()} 3`));
+  assert.ok(!text(section(container, m.experiment_latest_run())).includes("$ python"), "the command is said once, under Git");
+  assert.ok(text(section(container, "Git")).includes("$ python pipeline.py --seed 2"));
+  assert.ok(text(section(container, "Git")).includes("4f9c2a1"), "which commit produced the shown run");
+
+  const bare = await overview([run("r3", { command: null })], () => monitor);
+  assert.ok(text(section(bare.container, "Git")).includes(`$ ${experiment.runCommand}`), "a run that recorded none shows the experiment's");
 });
 
 test("run history says why each failed run failed: the provider's words, else the log's last error", async () => {

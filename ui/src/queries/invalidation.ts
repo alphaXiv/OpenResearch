@@ -67,23 +67,26 @@ export function createInvalidation(client: WorkspaceClient) {
         // Keep cold-read callers alive, then repair their pre-gap snapshot once it lands.
         repairAgain = queryClient.getQueryCache().findAll({ queryKey: scope, type: "active" }).some((query) =>
           liveFamilies.includes(String(query.queryKey[2])) && !isImmutableQuery(query) && query.state.data === undefined && query.state.fetchStatus === "fetching");
-        await invalidateFamilies(liveFamilies, scope);
+        await queryClient.invalidateQueries(familyFilters(liveFamilies, scope));
       }
     })().finally(() => { repairing = undefined; });
     return repairing;
   }
 
+  const familyFilters = (families: readonly string[], scope = workspaceScope(), predicate?: QueryFilters["predicate"]) => ({
+    queryKey: scope,
+    predicate: (query: Query) => families.includes(String(query.queryKey[2])) && !isImmutableQuery(query) && (!predicate || predicate(query)),
+  });
+
+  // Neither call rejects: a failed refetch lands on its query, where the view that reads it reports it.
   function invalidateFamilies(families: readonly string[], scope = workspaceScope(), predicate?: QueryFilters["predicate"], cancelReads = false) {
     if (!isCurrentScope(scope)) return;
-    const filters = {
-      queryKey: scope,
-      predicate: (query: Query) => families.includes(String(query.queryKey[2])) && !isImmutableQuery(query) && (!predicate || predicate(query)),
-    };
+    const filters = familyFilters(families, scope, predicate);
     if (cancelReads) {
       void queryClient.cancelQueries(filters).then(() => {
         if (isCurrentScope(scope)) void queryClient.invalidateQueries(filters);
       });
-    } else return queryClient.invalidateQueries(filters);
+    } else void queryClient.invalidateQueries(filters);
   }
 
   function invalidateProjectFiles(

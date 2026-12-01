@@ -229,6 +229,7 @@ impl Store {
         identity.validate()?;
         let tx = self.begin_immediate()?;
         let owner: Option<String> = self.conn.query_row("SELECT id FROM chat_sessions WHERE harness = ?1 AND (id = ?2 OR native_session_id = ?2)", params![identity.harness, session_id], |row| row.get(0)).optional()?;
+        self.prune_unowned_invocations()?;
         self.conn.execute("INSERT INTO native_invocation_identities (harness, call_id, identity_json, session_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(harness, call_id) DO NOTHING", params![identity.harness, call_id, serde_json::to_string(identity)?, owner, now_ms()])?;
         if self
             .native_invocation_identity(&identity.harness, call_id)?
@@ -249,7 +250,17 @@ impl Store {
         identity: &InvocationIdentity,
     ) -> Result<()> {
         identity.validate()?;
+        self.prune_unowned_invocations()?;
         self.conn.execute("INSERT INTO native_invocation_identities (harness, call_id, identity_json, session_id, created_at) VALUES (?1, ?2, ?3, NULL, ?4) ON CONFLICT(harness, call_id) DO UPDATE SET identity_json = excluded.identity_json", params![identity.harness, call_id, serde_json::to_string(identity)?, now_ms()])?;
+        Ok(())
+    }
+
+    /// Identities no chat owns are kept for a week.
+    fn prune_unowned_invocations(&self) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM native_invocation_identities WHERE session_id IS NULL AND created_at < ?1",
+            [now_ms() - 7 * 24 * 60 * 60 * 1000],
+        )?;
         Ok(())
     }
 
@@ -1365,8 +1376,9 @@ mod tests {
                 .unwrap(),
             None
         );
-        drop(store);
-        let store = Store::open_at(dir.clone()).unwrap();
+        store
+            .record_native_invocation("next-call", &identity, None)
+            .unwrap();
         assert_eq!(
             store
                 .native_invocation_identity("claude-code", "legacy-call")

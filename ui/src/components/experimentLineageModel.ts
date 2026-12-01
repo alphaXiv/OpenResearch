@@ -130,7 +130,7 @@ export function subtreeOf(node: HistoryNode): HistoryNode[] {
 /** "D2", or the label cut to `max` characters when the title has no code. */
 export function shortName(node: HistoryNode, max = 22): string {
   if (node.code) return node.code;
-  return node.label.length > max ? node.label.slice(0, max - 1).trimEnd() + "…" : node.label;
+  return node.label.length > max ? `${node.label.slice(0, max - 1).trimEnd()}…` : node.label;
 }
 
 /** Where an experiment came from, as the row and the detail pane say it. */

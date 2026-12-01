@@ -127,6 +127,7 @@ test("a table citation tells the reader its most recent reports come first", asy
   const { container } = await message({ monitor });
   const table = container.querySelector("table");
   assert.equal(table.caption?.textContent, m.run_table_newest_first());
+  assert.ok(container.querySelector('section[aria-label="Eval"] > div').textContent.includes(m.run_table_newest_first()), "the order is said beside the title");
   assert.deepEqual([...table.querySelectorAll("tbody tr")].map((row) => row.cells[0].textContent.replace(/[⁦-⁩]/g, "")), ["boolq", "piqa", "arc"]);
 });
 

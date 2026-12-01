@@ -17,7 +17,7 @@ const ARXIV_ID = /^\d{4}\.\d{4,5}(v\d+)?$|\//;
 /** Where an `openresearch://reproduce` link lands: a new project for the paper,
  * confirmed by the user, whose first chat opens with a reproduce prompt. */
 export function ReproducePage({ paperId }: { paperId: string | null }) {
-  const { seedComposer } = useWorkspace().composers;
+  const { composers } = useWorkspace();
   const { showCustomDialog } = useWorkspace().dialogs;
 
   const { listProjectsQuery, getUiStateQuery, resolvePaperQuery } = useWorkspace().queries;
@@ -52,7 +52,7 @@ export function ReproducePage({ paperId }: { paperId: string | null }) {
           if (project.paperId === paperId.replace(VERSION_SUFFIX, "$1")) {
             const title = queryClient.getQueryData(resolvePaperQuery(paperId).queryKey)?.title?.trim() || project.name;
             const source = ARXIV_ID.test(paperId) ? `arXiv:${paperId}` : `alphaxiv.org/abs/${paperId}`;
-            seedComposer(project.id, m.reproduce_paper_prompt({ title, source }));
+            composers.seedComposer(project.id, m.reproduce_paper_prompt({ title, source }));
           }
           void navigate({
             href: `/projects/${encodeURIComponent(project.id)}${publicationError ? "/settings/project" : ""}`,
@@ -64,7 +64,7 @@ export function ReproducePage({ paperId }: { paperId: string | null }) {
       onConfirm: () => {},
       onCancel: () => { void navigate({ to: "/", replace: true }); },
     });
-  }, [paperId, projects, state, onboarding, error, runtime.kind, navigate, queryClient]);
+  }, [paperId, projects, state, onboarding, error, runtime.kind, navigate, queryClient, composers, showCustomDialog, resolvePaperQuery]);
   if (error) return <RouteFailure error={error} reset={retry} />;
   if (!paperId || !projects || !state || onboarding) return <RoutePending />;
   return <div className="app flex flex-col h-full bg-background" />;

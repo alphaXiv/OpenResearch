@@ -36,7 +36,7 @@ interface HastNode {
 
 function classNames(element: HastNode): string[] {
   const value = element.properties?.["className"];
-  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+  return Array.isArray(value) ? value.filter((item: unknown): item is string => typeof item === "string") : [];
 }
 
 function textContent(node: HastNode): string {
@@ -138,8 +138,8 @@ const TEXT_ESCAPES: Record<string, string> = {
 };
 
 function asErroredText(prefix: string, remainder: string): string {
-  const escaped = [...remainder].map((char) => TEXT_ESCAPES[char] ?? char).join("");
-  const separate = /[A-Za-z0-9)\]}]/.test(prefix.at(-1) ?? "") && /[A-Za-z0-9\\]/.test(remainder[0] ?? "");
+  const escaped = Array.from(remainder).map((char) => TEXT_ESCAPES[char] ?? char).join("");
+  const separate = /[A-Za-z0-9)\]}]/.test(prefix.at(-1) ?? "") && /[A-Za-z0-9\\]/.test(remainder.at(0) ?? "");
   return `\\text{${separate ? " " : ""}${escaped}}`;
 }
 

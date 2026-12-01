@@ -8,7 +8,7 @@ import { ltr } from "../i18n";
 import { RefreshCw, X } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { type Changes, type UpdateStatus } from "../api";
+import type { Changes, UpdateStatus } from "../api";
 import type { Workspace } from "../workspace";
 import { getLocale } from "../paraglide/runtime.js";
 import { mutRestartApp } from "../queries/settings";
@@ -89,7 +89,7 @@ export function useRestartApp(status: UpdateStatus | null): RestartState {
     const retired = () => unmounted.current || !isCurrentScope(options.queryKey);
     asking.current = true;
     void (async () => {
-      // Uncounted work restarts plainly, and the server refuses while an agent it would stop is working.
+      // The next server resumes what a restart stops; only a list that failed to load lets the server refuse.
       const work = await queryClient.fetchQuery({ ...getPendingWorkQuery(), staleTime: 0 }).catch(() => null);
       const agents = stoppedByRestart(work?.agents ?? []);
       const open = (href: string) => void router.navigate({ href });
@@ -114,9 +114,10 @@ export function useRestartApp(status: UpdateStatus | null): RestartState {
         stopped = true;
       };
       window.addEventListener("orx:server-stopped", onStopped);
+      const isStopped = () => stopped;
       const done = () => stopped || retired();
       try {
-        await mutRestartApp.runAsHeadlessPromise(workspace, agents.length > 0, {});
+        await mutRestartApp.runAsHeadlessPromise(workspace, work !== null, {});
         if (done()) return;
         const deadline = Date.now() + RESTART_TIMEOUT_MS;
         while (Date.now() < deadline) {
@@ -131,7 +132,7 @@ export function useRestartApp(status: UpdateStatus | null): RestartState {
         }
         throw new Error(m.update_banner_restart_timed_out());
       } catch (e) {
-        if (stopped) return;
+        if (isStopped()) return;
         window.orxUpdateOverlay?.end();
         if (retired()) return;
         setError(e instanceof Error ? e.message : String(e));

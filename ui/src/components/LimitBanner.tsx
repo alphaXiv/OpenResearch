@@ -8,6 +8,7 @@ import { mutSetChatLimitTimer } from "../queries/chat";
 import { useWorkspace } from "../workspace";
 import { useSpendReset } from "./Usage";
 import { Button } from "./ui";
+import { errorText } from "../errorText";
 
 /** Docked above the composer while the chat's account is out of usage, or while a stopped
  * timer still holds its queue after the reset. Without `sessionId` it speaks for a new chat. */
@@ -48,7 +49,7 @@ export function LimitBanner({ agent, resetAt, sessionId, stopped, queued, plan }
         <p className="m-0 font-medium">{resetAt === null ? m.chat_limit_back_title({ agent }) : m.chat_limit_title({ agent })}</p>
         <p className="m-0 text-subtext">{detail}</p>
         {timer.error !== undefined && (
-          <p role="alert" dir="auto" className="m-0 text-accent-red">{timer.error instanceof Error ? timer.error.message : String(timer.error)}</p>
+          <p role="alert" dir="auto" className="m-0 text-accent-red">{errorText(timer.error)}</p>
         )}
       </div>
       {(wait || resets || toggle) && (

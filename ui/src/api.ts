@@ -228,6 +228,8 @@ export interface UiState {
   seenNudges?: string[];
   /** When this copy first opened its store, in ms; null for one older than the field, absent from a server too old to say. */
   createdAt?: number | null;
+  /** The icon the user gave this machine; null for none, absent from a server too old to keep one. */
+  machineIcon?: AgentIcon | null;
 }
 
 /** What openresearch.sh features in the model picker, as `orx up` last fetched it. */
@@ -1381,7 +1383,7 @@ export function reasoningFor(
       ? modelDefault
       : choices.some((c) => c.id === REASONING_DEFAULT_ID)
         ? REASONING_DEFAULT_ID
-        : (harness?.options?.defaultReasoningLevel ?? choices[0]?.id ?? null);
+        : (harness?.options?.defaultReasoningLevel ?? choices.at(0)?.id ?? null);
   return { choices, defaultId };
 }
 
@@ -1549,7 +1551,7 @@ export interface Harness {
   models: HarnessModel[];
   /** The `models` id a new chat starts on, from the agent's own setting; set only when it's ready and lists a model. */
   defaultModel?: string;
-  options: HarnessOptions;
+  options?: HarnessOptions;
 }
 
 export interface HarnessSetupCommands {
@@ -2054,6 +2056,7 @@ export interface QueuedMessage {
   text: string;
   orx?: OrxSource | null;
   planMode?: boolean;
+  canSteer?: boolean;
   dispatchState?: "queued" | "retrying" | "blocked" | "steering";
   nextRetryAt?: number | null;
   error?: string | null;
@@ -2309,7 +2312,7 @@ export function createApi(
       const ErrorType = res.status >= 400 && res.status < 500 ? RejectedResponseError : Error;
       throw new ErrorType(message || `HTTP ${res.status}`);
     }
-    const data: T = await res.json();
+    const data = await (res.json() as Promise<T>);
     if (!isCurrentScope(workspaceScope()))
       throw new DOMException("Workspace changed", "AbortError");
     return data;
@@ -2393,9 +2396,9 @@ export function createApi(
   const runImageUrl = (runId: string, path: string, version: string) =>
     url(`/api/runs/${encodeURIComponent(runId)}/media?path=${encodeURIComponent(path)}&v=${encodeURIComponent(version)}`);
 
-  /** Image parts store a server-minted file name; this is where it's served. */
+  /** Image parts store a server-minted `<id>/<name>` (older ones a bare name); this is where it's served. */
   const chatAttachmentUrl = (name: string) =>
-    url(`/api/chat/attachments/${encodeURIComponent(name)}`);
+    url(`/api/chat/attachments/${name.split("/").map(encodeURIComponent).join("/")}`);
 
   const listProjects = (signal?: AbortSignal) =>
     get<{ projects: Project[] }>("/api/projects", signal).then((r) => r.projects);
@@ -2432,6 +2435,8 @@ export function createApi(
     runWatching?: boolean;
     statusForNewChats?: boolean;
     seenNudges?: string[];
+    /** Null clears it. */
+    machineIcon?: AgentIcon | null;
   }) => post<UiState>("/api/settings/ui-state", body);
 
   const completeOnboarding = (selection: OnboardingSelection) =>
@@ -2489,7 +2494,10 @@ export function createApi(
   /** Cancels the waiting move requested at `requestedAt`, not one that replaced it since. */
   const cancelChatProjectMove = (sessionId: string, requestedAt?: number) =>
     writeResponse(`/api/chat/sessions/${sessionId}/project${requestedAt == null ? "" : `?requestedAt=${requestedAt}`}`, { method: "DELETE" }).then(async (r) => {
-      if (!r.ok) throw new Error((await r.json().catch(() => null))?.error ?? `cancel failed (${r.status})`);
+      if (!r.ok) {
+        const body: unknown = await r.json().catch(() => null);
+        throw new Error(typeof body === "object" && body !== null && "error" in body && typeof body.error === "string" ? body.error : `cancel failed (${r.status})`);
+      }
     });
 
   const updateProject = (projectId: string, body: { runCommand?: string; name?: string; icon?: ProjectIcon | null }) =>
@@ -2521,10 +2529,11 @@ export function createApi(
 
   const deleteProject = (projectId: string, deleteArtifacts = false) =>
     writeResponse(`/api/projects/${projectId}?deleteArtifacts=${deleteArtifacts}`, { method: "DELETE" }).then(async (r) => {
-      const body = await r.json().catch(() => null);
-      if (!r.ok) throw new Error(body?.error ?? `delete failed (${r.status})`);
+      const body: unknown = await r.json().catch(() => null);
+      const fields = typeof body === "object" && body !== null ? body : {};
+      if (!r.ok) throw new Error("error" in fields && typeof fields.error === "string" ? fields.error : `delete failed (${r.status})`);
       removeProject(projectId);
-      return typeof body?.artifactsError === "string" ? body.artifactsError : undefined;
+      return "artifactsError" in fields && typeof fields.artifactsError === "string" ? fields.artifactsError : undefined;
     });
 
   const listExperiments = (projectId: string, signal?: AbortSignal) =>
@@ -3139,9 +3148,12 @@ export function createApi(
     });
     if (!res.ok) return json<never>(res);
     const header = res.headers.get("x-orx-share");
-    const summary: { skipped: string[] } = header ? JSON.parse(decodeURIComponent(header)) : { skipped: [] };
+    const summary: unknown = header ? JSON.parse(decodeURIComponent(header)) : null;
+    const skipped = typeof summary === "object" && summary !== null && "skipped" in summary && Array.isArray(summary.skipped)
+      ? summary.skipped.filter((path: unknown): path is string => typeof path === "string")
+      : [];
     const fileName = decodeURIComponent(/filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "project.orx");
-    return { file: await res.blob(), fileName, skipped: summary.skipped };
+    return { file: await res.blob(), fileName, skipped };
   }
 
   /** Whether the machine running the project can publish, and the project's link if it has one. */
@@ -3262,9 +3274,7 @@ export function createApi(
 
   const getSkillContent = (name: string, projectId?: string, signal?: AbortSignal, harness?: string | null) =>
     get<{ content: string }>(
-      `/api/skills/${encodeURIComponent(name)}${
-        `?${new URLSearchParams({ ...(projectId ? { project: projectId } : {}), ...(harness ? { harness } : {}) })}`
-      }`,
+      `/api/skills/${encodeURIComponent(name)}?${new URLSearchParams({ ...(projectId ? { project: projectId } : {}), ...(harness ? { harness } : {}) })}`,
       signal,
     ).then((r) => r.content);
 
@@ -3401,6 +3411,12 @@ export function createApi(
   const retryQueuedMessage = (sessionId: string, itemId: string) =>
     post<{ ok: boolean; retried: boolean }>(
       `/api/chat/sessions/${sessionId}/queue/${encodeURIComponent(itemId)}`,
+    );
+
+  /** Promote a parked queued message into the running turn as a live steer. */
+  const steerQueuedMessage = (sessionId: string, itemId: string) =>
+    post<{ ok: boolean; steered: boolean }>(
+      `/api/chat/sessions/${sessionId}/queue/${encodeURIComponent(itemId)}/steer`,
     );
 
   /** Returns immediately; the turn streams over /api/events (chat.* events). */
@@ -3790,6 +3806,7 @@ export function createApi(
     getChatMessages,
     cancelQueuedMessage,
     retryQueuedMessage,
+    steerQueuedMessage,
     sendChatMessage,
     getChatSubmission,
     compactChatSession,

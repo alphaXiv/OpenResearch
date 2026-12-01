@@ -95,7 +95,7 @@ export function WorktreeTab({
   const load = useCallback(() => {
     if (sessionId) void queryClient.invalidateQueries(getSessionWorktreeQuery(sessionId));
     void queryClient.invalidateQueries({ queryKey: workspaceKey("getCodeTree", projectId), predicate: (query) => !isImmutableQuery(query) });
-  }, [sessionId, projectId]);
+  }, [sessionId, projectId, queryClient, workspaceKey, getSessionWorktreeQuery]);
   const wasBusy = useRef(busy);
   useEffect(() => {
     if (wasBusy.current && !busy) load();
