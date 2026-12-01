@@ -300,6 +300,7 @@ export function FileViewer({
           const asset = target && documentAssetTarget(target.path, child, isAbsolute);
           return asset ? rawFileUrl(asset.path) + asset.hash : null;
         },
+        resolveLink: (href) => (target && documentAssetTarget(target.path, href, isAbsolute)?.path) ?? null,
       }];
     },
     [isAbsolute, parentFolder, rawFileUrl, resolveAssetSrc],
@@ -316,6 +317,13 @@ export function FileViewer({
       intent: TabOpenIntent,
     ) => onOpenFileRef.current?.(path, sessionId, gitRef, intent),
     [gitRef, sessionId],
+  );
+  const openHtmlLink = useCallback(
+    (href: string) => {
+      const target = resolveMarkdownFilePath(href);
+      if (target) onOpenFileRef.current?.(artifactsMode ? `artifacts/${target}` : target, sessionId, gitRef, "preview");
+    },
+    [artifactsMode, gitRef, resolveMarkdownFilePath, sessionId],
   );
   const mediaKind = mediaPreviewKind(data?.presentation);
   const viaArtifacts = loaded?.source === "artifact" && !isArtifacts;
@@ -940,6 +948,7 @@ export function FileViewer({
             url={rawUrl}
             name={filePath}
             resolveSrc={resolveAssetSrc}
+            onOpenLink={onOpenFile && openHtmlLink}
           />
         ) : isCsv && !showSource ? (
           <CsvTable

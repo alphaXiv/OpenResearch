@@ -10,7 +10,7 @@ import { useLocale } from "../locale";
 // can cite the code and the run behind a claim.
 
 import { Check, Copy, ScrollText } from "lucide-react";
-import { createContext, memo, useContext, useMemo, useState, type ImgHTMLAttributes, type ReactNode } from "react";
+import { createContext, memo, useContext, useMemo, useRef, useState, type ImgHTMLAttributes, type ReactNode } from "react";
 import { Markdown as StreamingMarkdown } from "@clo/react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -57,6 +57,10 @@ export function ChatImageScope({ projectId, sessionId, children }: {
         if (absolute?.source === "absolute") return url(absolute);
         const asset = documentAssetTarget(target.path, child, true);
         return asset ? url({ ...target, path: asset.path, hash: asset.hash }) : null;
+      },
+      resolveLink: (href: string) => {
+        const linked = documentAssetTarget(target.path, href, target.source === "absolute");
+        return linked && (target.source === "artifact" ? `artifacts/${linked.path}` : linked.path);
       },
     }));
   }, [projectId, sessionId]);
@@ -410,13 +414,16 @@ export const Md = memo(function Md({
   const chatImageSrc = useContext(ImageResolverContext);
   const inStatus = useContext(InStatus);
   const imageSrc = resolveImageSrc ?? chatImageSrc;
+  const onOpenFileRef = useRef(onOpenFile);
+  onOpenFileRef.current = onOpenFile;
   // Callers pass fresh callbacks; a new `img` type would remount every image.
   const img = useMemo(() => function MarkdownImg({ node: _node, src, alt, className, ...rest }: any) {
-    const sources = useMemo(() => typeof src === "string" && src ? imageSrc?.(src) ?? [{ url: src, resolveAsset: () => null }] : [], [src, imageSrc]);
+    const sources = useMemo(() => typeof src === "string" && src ? imageSrc?.(src) ?? [{ url: src, resolveAsset: () => null, resolveLink: () => null }] : [], [src, imageSrc]);
     const resolved = sources[0]?.url;
     if (!resolved) return null;
     if (imageSrc && chatImageTarget(src)?.path.match(/\.html?$/i)) {
-      return <InlineHtmlFigure key={resolved} candidates={sources} name={alt || src} />;
+      return <InlineHtmlFigure key={resolved} candidates={sources} name={alt || src}
+        onOpenFile={(...args) => onOpenFileRef.current?.(...args)} />;
     }
     return (
       <MarkdownImage

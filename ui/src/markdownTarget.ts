@@ -65,10 +65,12 @@ export function documentAssetTarget(documentPath: string, src: string, preserveL
   return resolveMarkdownTarget(documentPath.split("/").slice(0, -1).join("/"), src, preserveLeadingSlash);
 }
 
-/** One place an image may load from; `resolveAsset` serves an HTML document's assets from that same place. */
+/** One place an image may load from; `resolveAsset` serves an HTML document's assets from that same place,
+ * and `resolveLink` names the file a relative link in it opens. */
 export interface ImageCandidate {
   url: string;
   resolveAsset: (src: string) => string | null;
+  resolveLink: (href: string) => string | null;
 }
 
 /** A cited file link's path; `resolveFilePath` takes the still-encoded target. */

@@ -22,7 +22,7 @@ test("external assets bypass the local resolver; relative ones keep the MIME gat
   assert.deepEqual(resolved, ["chart.png", "key.txt"]);
   assert.deepEqual(fetched, ["/root/chart.png", "/root/key.txt"]);
   const frame = new DOMParser().parseFromString(container.querySelector("iframe").getAttribute("srcdoc"), "text/html");
-  assert.deepEqual([...frame.querySelectorAll("img, script")].map((element) => element.getAttribute("src")), [
+  assert.deepEqual([...frame.querySelectorAll("img, script[src]")].map((element) => element.getAttribute("src")), [
     "https://cdn.example/a.png", "https://cdn.example/b.png", "https://cdn.example/x.js", "data:image/png;base64,ZGF0YQ==", "key.txt",
   ]);
 });

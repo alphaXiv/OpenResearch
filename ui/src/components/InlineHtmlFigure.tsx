@@ -2,14 +2,17 @@ import { useQuery } from "@tanstack/react-query";
 import { useWorkspace } from "../workspace";
 import { m } from "../paraglide/messages.js";
 import type { ImageCandidate } from "../markdownTarget";
+import type { OpenFile } from "./FileReference";
 import { HtmlPreview } from "./HtmlPreview";
 
 export function InlineHtmlFigure({
   candidates,
   name,
+  onOpenFile,
 }: {
   candidates: ImageCandidate[];
   name: string;
+  onOpenFile: OpenFile;
 }) {
   const { workspaceKey, request } = useWorkspace();
   const document = useQuery({
@@ -42,6 +45,10 @@ export function InlineHtmlFigure({
           url={candidate.url}
           name={name}
           resolveSrc={candidate.resolveAsset}
+          onOpenLink={(href) => {
+            const path = candidate.resolveLink(href);
+            if (path) onOpenFile(path, undefined, undefined, undefined, "preview");
+          }}
           fitContent
         />
       ) : (

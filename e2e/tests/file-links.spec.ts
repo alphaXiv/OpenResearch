@@ -67,3 +67,46 @@ test("an experiment's description opens the files it cites", async ({ page, proj
   await page.getByRole('button', { name: /report\.md/ }).click()
   await expect(page.getByText('Loss fell to 0.42.', { exact: true })).toBeVisible()
 })
+
+test('links in an HTML artifact open its files and outside pages', async ({ page, project, agent, orx }) => {
+  const listing = await page.request.get(`${orx.url}/api/projects/${project.id}/files`)
+  await expect(listing).toBeOK()
+  const { dir } = await listing.json()
+  agent.script('Build the dashboard.', [
+    { run: [
+      `mkdir -p '${dir}/reports' '${dir}/papers'`,
+      `printf '# Paper\\n\\nAttention is enough.\\n' > '${dir}/papers/p.md'`,
+      `printf '<a href="#end">contents</a> <a href="../papers/p.md">paper</a> <a href="https://example.com/">site</a><p id="end" style="margin-top:200vh">end</p>' > '${dir}/reports/dash.html'`,
+    ].join(' && ') },
+    { say: 'Built <file path="reports/dash.html" />.\n\n![dashboard](artifacts/reports/dash.html)' },
+  ])
+  await page.context().route('https://example.com/', (route) => route.fulfill({ body: '<script>document.title = origin</script>', contentType: 'text/html' }))
+  await project.open(page)
+  await send(page, 'Build the dashboard.')
+
+  const message = page.locator('.md').filter({ hasText: 'Built' })
+  const paper = page.getByText('Attention is enough.', { exact: true })
+  await test.step('a relative link in the file pane opens its file', async () => {
+    await message.getByRole('button', { name: /dash\.html/ }).click()
+    const pane = page.getByRole('region', { name: /^dash\.html/ }).frameLocator('iframe')
+    await expect(pane.getByText('end', { exact: true })).toBeAttached()
+    await expect(pane.getByText('end', { exact: true })).not.toBeInViewport()
+    await pane.getByRole('link', { name: 'contents' }).click()
+    await expect(pane.getByText('end', { exact: true })).toBeInViewport()
+    await pane.getByRole('link', { name: 'paper' }).click()
+    await expect(paper).toBeVisible()
+  })
+  const figure = message.frameLocator('iframe')
+  await test.step('a relative link in a chat figure opens its file', async () => {
+    await message.getByRole('button', { name: /dash\.html/ }).click()
+    await expect(paper).toBeHidden()
+    await figure.getByRole('link', { name: 'paper' }).click()
+    await expect(paper).toBeVisible()
+  })
+  await test.step('an outside link opens in a tab of its own', async () => {
+    const tab = page.context().waitForEvent('page')
+    await figure.getByRole('link', { name: 'site' }).click()
+    // A popup that inherited the sandbox would have the opaque origin "null".
+    await expect(await tab).toHaveTitle('https://example.com')
+  })
+})
