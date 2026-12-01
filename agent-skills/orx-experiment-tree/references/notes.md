@@ -18,7 +18,6 @@ orx exp desc <expId>                          # print the description to stdout 
 orx exp desc <expId> --set "Is the default LR too high? Set it to 3e-5.
 
 Learned: 3e-5 converges 20% faster with no instability; the next round builds on it."
-cat notes.md | orx exp desc <expId> --stdin   # overwrite from stdin
 ```
 
 - **Read** prints the text to **stdout** (pipe/redirect-friendly); when empty, a

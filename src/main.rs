@@ -591,7 +591,7 @@ pub enum ExpCommand {
         /// Overwrite the description with this value.
         #[arg(long)]
         set: Option<String>,
-        /// Overwrite the description with the whole of stdin (for multi-line text).
+        /// Overwrite the description with the whole of stdin (e.g. text from a file).
         #[arg(long)]
         stdin: bool,
     },

@@ -136,8 +136,9 @@ function Head({ columns, signals, vs, showChange, byNewest }: PageColumns) {
 
 const parentRowsOf = (monitor: RunMonitor, block: TableBlock) => block.vs ? monitor.parent?.rows?.[block.table] ?? null : null;
 
-/** Whether a page table lists more than one of its own rows, newest first, rather than the parent's rows in its order. */
-export const newestFirst = (monitor: RunMonitor, block: TableBlock) => parentRowsOf(monitor, block) === null && (monitor.rows[block.table]?.length ?? 0) > 1;
+/** Whether a page table shows more than one of its own rows, newest first, rather than the parent's rows in its order. */
+export const newestFirst = (monitor: RunMonitor, block: TableBlock) =>
+  parentRowsOf(monitor, block) === null && Math.min(monitor.rows[block.table]?.length ?? 0, Math.max(1, block.last ?? NEWEST)) > 1;
 
 /** Height a row is guessed at before it is measured. */
 const ROW_HEIGHT = 37;

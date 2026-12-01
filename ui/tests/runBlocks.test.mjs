@@ -17,9 +17,9 @@ for (const size of ["clientHeight", "clientWidth", "offsetHeight", "offsetWidth"
 const text = (element) => element.textContent.replace(/[⁦-⁩]/g, "");
 const props = (monitor, block, size, live) => ({ monitor, block, size, tone: live ? "running" : "done", live });
 
-async function draw(monitor, block, size, { live = true } = {}) {
+async function draw(monitor, block, size, { live = true, wholeView = false } = {}) {
   serveApp();
-  const view = await render(createElement(Block, props(monitor, block, size, live)));
+  const view = await render(createElement(Block, { ...props(monitor, block, size, live), wholeView }));
   await settle();
   return view.container;
 }
@@ -115,10 +115,7 @@ test("a stat's course is left to the chart that draws it on the run page, and ke
   const monitor = fixture("finetune");
   const block = blockOf(monitor, "stats");
   const courses = (container) => [...container.querySelectorAll("dl > div")].filter((stat) => stat.querySelector("svg polyline")).map((stat) => stat.querySelector("dt").textContent);
-  serveApp();
-  const page = await render(createElement(Block, { ...props(monitor, block, "page", true), wholeView: true }));
-  await settle();
-  assert.deepEqual(courses(page.container), ["Speed"]);
+  assert.deepEqual(courses(await draw(monitor, block, "page", { wholeView: true })), ["Speed"]);
   assert.equal(courses(await draw(monitor, block, "page")).length, block.stats.length);
 });
 
@@ -129,6 +126,7 @@ test("a table says it lists newest first only when it lists more than one of its
   assert.ok(said(await draw(monitor, block, "page")));
   const one = { ...monitor, rows: { ...monitor.rows, [block.table]: monitor.rows[block.table].slice(0, 1) } };
   assert.ok(!said(await draw(one, block, "page")));
+  assert.ok(!said(await draw(monitor, { ...block, last: 1 }, "page")), "nor over the one row a view asks for");
   const parent = { ...monitor.parent, rows: { [block.table]: monitor.rows[block.table] } };
   assert.ok(!said(await draw({ ...monitor, parent }, { ...block, vs: "final" }, "page")), "against the parent, rows follow the parent's order");
 });

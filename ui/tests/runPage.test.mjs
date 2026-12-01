@@ -438,9 +438,24 @@ test("a Ray run that failed between polls keeps its metric charts and duration",
   assert.ok(text(latest).includes(failed.resultMarkdown));
   assert.ok(!text(latest).includes(m.run_page_never_started()));
   assert.ok(latest.querySelector('section[aria-label="Train loss"] svg[role="img"]'));
-  assert.equal(latest.querySelector("dl polyline"), null, "the loss stat leaves its course to the chart above it");
+  const loss = [...latest.querySelectorAll("dl > div")].find((stat) => stat.querySelector("dt").textContent === monitor.view.signals.loss.label);
+  assert.ok(loss && !loss.querySelector("polyline"), "the loss stat leaves its course to the chart above it");
   const row = text(container.querySelector(".experiment-run-history button"));
   assert.ok(!row.endsWith("—") && row.endsWith(runDuration(failed, now)), row);
+});
+
+test("the run heading says a failed exit code, and Git shows the command the shown run ran", async () => {
+  const monitor = pipeline();
+  const failed = run("r2", { status: "failed", exitCode: 3, endedAt: now, command: "python pipeline.py --seed 2", monitor: summary(monitor, { tone: "failed" }) });
+  const { container } = await overview([failed], () => monitor);
+  const section = (name) => [...container.querySelectorAll("section")].find((each) => each.querySelector("h2")?.textContent === name);
+  assert.ok(text(section(m.experiment_latest_run()).querySelector("h2").parentElement).includes(`${m.experiment_overview_exit()} 3`));
+  assert.ok(!text(section(m.experiment_latest_run())).includes("$ python"), "the command is said once, under Git");
+  assert.ok(text(section("Git")).includes("$ python pipeline.py --seed 2"));
+
+  const bare = await overview([run("r3", { command: null })], () => monitor);
+  const git = [...bare.container.querySelectorAll("section")].find((each) => each.querySelector("h2")?.textContent === "Git");
+  assert.ok(text(git).includes(`$ ${experiment.runCommand}`), "a run that recorded none shows the experiment's");
 });
 
 test("run history says why each failed run failed: the provider's words, else the log's last error", async () => {

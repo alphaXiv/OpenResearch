@@ -359,7 +359,7 @@ impl LocalPlane {
                 Some(d) => println!("{d}"),
                 None => eprintln!(
                     "No description set. Add one with `orx exp desc {} --set \"…\"`.",
-                    exp.id, exp.id
+                    exp.id
                 ),
             },
         }
