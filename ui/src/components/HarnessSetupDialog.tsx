@@ -102,14 +102,15 @@ export function HarnessSetup({ harness, commands, action: forced, profile, onRea
 
   // `full` re-probes every agent. After `complete` the server has published this
   // one, so a plain read suffices unless an older sweep or auth check overtook it.
+  const isCancelled = () => cancelled.current;
   const verify = async (full = true): Promise<void> => {
-    if (cancelled.current) return;
+    if (isCancelled()) return;
     setPhase("checking");
     // Drop the previous attempt's message; this re-check replaces it.
     setError(null);
     try {
       const harnesses = full ? await refreshHarnesses(true, true) : await readHarnesses();
-      if (cancelled.current) return;
+      if (isCancelled()) return;
       // An account's own entry decides its sign-in; the agent's says only that it's installed.
       const current = selectionHarness(harnesses, { harness: harness.id, profile });
       setNeedsRepair(current?.needsConfigRepair ?? false);
@@ -139,7 +140,7 @@ export function HarnessSetup({ harness, commands, action: forced, profile, onRea
         setPhase("error");
       }
     } catch (cause) {
-      if (cancelled.current) return;
+      if (isCancelled()) return;
       setError(cause instanceof Error ? cause.message : String(cause));
       setPhase("error");
     }
@@ -275,7 +276,7 @@ function InstallProgress({ path, agent, running, onComplete, onError }: {
       socket.onclose = null;
       socket.close();
     };
-  }, [path]);
+  }, [path, socketUrl]);
 
   if (!running) return null;
   return (

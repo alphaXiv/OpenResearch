@@ -4,9 +4,9 @@ import { useQuery } from "@tanstack/react-query";
 import { m } from "../paraglide/messages.js";
 import { useRef, useState } from "react";
 import { FileArchive, FolderOpen, Plus } from "lucide-react";
-import { type AgentSelection, type Project, type SharedSource } from "../api";
+import type { AgentSelection, Project, SharedSource } from "../api";
 
-import { type DialogContentProps } from "../dialog";
+import type { DialogContentProps } from "../dialog";
 import { NewProjectForm } from "./NewProjectForm";
 import { OpenSharedProjectForm, reportMissingBranches } from "./OpenSharedProject";
 import { Button, DialogContent, DialogTitle } from "./ui";

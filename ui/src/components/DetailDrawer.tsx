@@ -227,7 +227,7 @@ function TerminalView({
                   <MenuItem
                     key={r.id}
                     className="justify-start"
-                    active={r.id === selectedRun?.id}
+                    active={r.id === selectedRun.id}
                     onClick={() => {
                       onSelectRun(r.id);
                       setHistoryOpen(false);

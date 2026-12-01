@@ -1176,13 +1176,39 @@ fn safe_attachment_name(original: Option<&str>, ext: &str) -> String {
     }
 }
 
-/// Matches the `att-<uuid>__<name>[.<ext>]` names `save_images` mints.
+const ATTACHMENT_ID_LEN: usize = 12;
+
+/// Whether `name` stays inside the attachments dir: one or two parts of ASCII
+/// alphanumerics, `_`, `-` and `.`, none empty or starting with a dot.
+pub(crate) fn stays_in_attachments_dir(name: &str) -> bool {
+    let parts: Vec<&str> = name.split('/').collect();
+    parts.len() <= 2
+        && parts.iter().all(|part| {
+            !part.is_empty()
+                && !part.starts_with('.')
+                && part
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+        })
+}
+
+/// Matches the `<id>/<name>[.<ext>]` names `save_images` mints, and the
+/// `att-<uuid>__<name>[.<ext>]` names earlier versions did.
 pub(crate) fn is_attachment_name(name: &str) -> bool {
-    name.starts_with("att-")
-        && !name.contains("..")
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+    if !stays_in_attachments_dir(name) {
+        return false;
+    }
+    match name.split_once('/') {
+        None => name.starts_with("att-"),
+        Some((id, _)) => id.len() == ATTACHMENT_ID_LEN && id.bytes().all(|b| b.is_ascii_hexdigit()),
+    }
+}
+
+/// The path of an attachment `file_name` in `dir`, with this platform's separators.
+pub(crate) fn attachment_path(dir: &std::path::Path, file_name: &str) -> std::path::PathBuf {
+    file_name
+        .split('/')
+        .fold(dir.to_path_buf(), |path, part| path.join(part))
 }
 
 #[cfg(test)]
@@ -1220,7 +1246,110 @@ mod attachment_name_tests {
             );
             assert_eq!(std::fs::read(&attachment.path).unwrap(), b"# Notes\n");
         }
-        assert!(saved[0].file_name.ends_with("__notes.md"));
+        assert!(saved[0].file_name.ends_with("/notes.md"));
+        assert_ne!(saved[0].file_name, saved[1].file_name);
+    }
+
+    #[test]
+    fn a_saved_attachment_sits_in_a_short_folder_under_its_own_name() {
+        let upload = ImageAttachment {
+            media_type: "image/png".into(),
+            data_base64: base64::engine::general_purpose::STANDARD.encode(b"png"),
+            name: Some("image.png".into()),
+        };
+        let saved = save_images(&[upload.clone(), upload]).unwrap();
+        for attachment in &saved {
+            let folder = attachment.path.parent().unwrap();
+            assert_eq!(attachment.path.file_name().unwrap(), "image.png");
+            assert_eq!(folder.parent().unwrap(), super::attachments_dir().unwrap());
+            assert_eq!(folder.file_name().unwrap().len(), super::ATTACHMENT_ID_LEN);
+            assert_eq!(
+                super::attachment_path(&super::attachments_dir().unwrap(), &attachment.file_name),
+                attachment.path
+            );
+        }
+        assert_ne!(saved[0].path, saved[1].path);
+    }
+
+    #[test]
+    fn a_retried_turn_finds_attachments_under_either_name() {
+        let dir = super::attachments_dir().unwrap();
+        std::fs::write(dir.join("att-1__old.png"), b"old").unwrap();
+        std::fs::create_dir_all(dir.join("3f8fc1977462")).unwrap();
+        std::fs::write(dir.join("3f8fc1977462/my__new.png"), b"new").unwrap();
+        let part = |name: &str| super::WirePart::image(name, name);
+        let parts = [
+            part("att-1__old.png"),
+            part("3f8fc1977462/my__new.png"),
+            part("3f8fc1977462/missing.png"),
+            part("../att-1__old.png"),
+            part("/att-1__old.png"),
+        ];
+
+        let saved = super::replayed_attachments(&parts).unwrap();
+
+        let found: Vec<_> = saved
+            .iter()
+            .map(|attachment| {
+                (
+                    attachment.file_name.as_str(),
+                    attachment.display_name.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("att-1__old.png", "old.png"),
+                ("3f8fc1977462/my__new.png", "my__new.png")
+            ]
+        );
+    }
+
+    #[test]
+    fn minted_and_earlier_names_are_attachment_names() {
+        assert!(is_attachment_name("3f8fc1977462/image.png"));
+        assert!(is_attachment_name("att-6f1c__image.png"));
+        for name in [
+            "",
+            "image.png",
+            "3f8fc1977462",
+            "3f8fc1977462/",
+            "3f8fc197746/image.png",
+            "3f8fc19774zz/image.png",
+            "att-6f1c/image.png",
+            "3f8fc1977462/a/b.png",
+            "3f8fc1977462/.hidden",
+            "../3f8fc1977462/image.png",
+            "/3f8fc1977462/image.png",
+            "3f8fc1977462//image.png",
+            "3f8fc1977462/..",
+            "3f8fc1977462/a b.png",
+        ] {
+            assert!(!is_attachment_name(name), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn a_served_name_cannot_leave_the_attachments_dir() {
+        for name in ["notes.txt", "att-1__a.png", "3f8fc1977462/image.png"] {
+            assert!(super::stays_in_attachments_dir(name), "{name}");
+        }
+        for name in [
+            "",
+            "/",
+            "/etc/passwd",
+            "../x",
+            "a/../x",
+            "a/b/c",
+            "a//b",
+            "a/",
+            ".",
+            "a/.",
+            "a\\b",
+        ] {
+            assert!(!super::stays_in_attachments_dir(name), "{name:?}");
+        }
     }
 
     fn saved_name(media_type: &str, original: &str) -> String {
@@ -1243,15 +1372,15 @@ mod attachment_name_tests {
         assert_eq!(saved_name("", "evil.m d"), "evil");
         assert_eq!(saved_name("", "../../x.%2e"), "x");
         for name in ["notes v2.md", "../../x.%2e", "résumé.pdf", "a.b.c.d"] {
-            let saved = format!("att-00__{}", saved_name("", name));
+            let saved = format!("000000000000/{}", saved_name("", name));
             assert!(is_attachment_name(&saved), "{saved}");
         }
     }
 }
 
-/// Decode pasted/uploaded attachments to the attachments dir. The original file
-/// name (when present) is preserved after a `__` marker so the transcript and the
-/// agent see a meaningful name; the uuid prefix keeps names collision-free.
+/// Decode pasted/uploaded attachments to the attachments dir, each in a folder
+/// of its own so the file keeps its original name (when present) and the agent
+/// sees a short, meaningful path: `<id>/<name>`.
 fn save_images(images: &[ImageAttachment]) -> Result<Vec<SavedAttachment>> {
     if images.is_empty() {
         return Ok(Vec::new());
@@ -1264,10 +1393,17 @@ fn save_images(images: &[ImageAttachment]) -> Result<Vec<SavedAttachment>> {
             .decode(img.data_base64.as_bytes())
             .map_err(|e| anyhow!("bad attachment data: {e}"))?;
         let safe = safe_attachment_name(img.name.as_deref(), &ext);
-        let file_name = format!("att-{}__{safe}", uuid::Uuid::new_v4());
-        let path = dir.join(&file_name);
-        std::fs::write(&path, bytes)
-            .map_err(|e| anyhow!("Could not write {}: {}", path.display(), e))?;
+        let id = uuid::Uuid::new_v4().simple().to_string()[..ATTACHMENT_ID_LEN].to_string();
+        let folder = dir.join(&id);
+        // Not `create_dir_all`: an id already in use is an error, not a shared folder.
+        std::fs::create_dir(&folder)
+            .map_err(|e| anyhow!("Could not create {}: {}", folder.display(), e))?;
+        let path = folder.join(&safe);
+        if let Err(e) = std::fs::write(&path, bytes) {
+            let _ = std::fs::remove_dir(&folder);
+            return Err(anyhow!("Could not write {}: {}", path.display(), e));
+        }
+        let file_name = format!("{id}/{safe}");
         // Original basename, minus control chars so it can't break out of the
         // <attached-files> block it's injected into; falls back to the safe name.
         let display_name = img
@@ -3608,6 +3744,7 @@ pub struct SteerReceiver {
     rx: mpsc::UnboundedReceiver<SteerMessage>,
     host: Arc<ChatHost>,
     session_id: String,
+    _route: Option<SteerRoute>,
 }
 
 impl SteerReceiver {
@@ -3628,6 +3765,7 @@ impl SteerReceiver {
             rx,
             host,
             session_id: session_id.into(),
+            _route: None,
         };
         (tx, receiver)
     }
@@ -3654,7 +3792,7 @@ struct SteerSink {
 
 /// The composer selections a turn started with, in the wire vocabulary a send
 /// carries.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct TurnSettings {
     model: Option<String>,
     service_tier: Option<String>,
@@ -3706,6 +3844,58 @@ impl TurnSettings {
             && overrides
                 .plan_mode
                 .is_none_or(|mode| mode == self.plan_mode)
+    }
+
+    /// Whether a queued message would run under the same settings as this live
+    /// turn. Queuing strips `plan_mode` and `permission_mode` onto the session
+    /// row, so compare the effective settings (queued overrides over session).
+    fn accept_queued(&self, session: &StoredChatSession, overrides: &TurnOverrides) -> bool {
+        let effective = TurnOverrides {
+            model: if overrides.clear_model {
+                None
+            } else {
+                overrides
+                    .model
+                    .clone()
+                    .filter(|value| !value.is_empty())
+                    .or_else(|| session.model.clone().filter(|value| !value.is_empty()))
+            },
+            clear_model: overrides.clear_model,
+            service_tier: overrides
+                .service_tier
+                .clone()
+                .filter(|value| !value.is_empty())
+                .or_else(|| {
+                    session
+                        .service_tier
+                        .clone()
+                        .filter(|value| !value.is_empty())
+                }),
+            permission_mode: overrides
+                .permission_mode
+                .clone()
+                .filter(|value| !value.is_empty())
+                .or_else(|| {
+                    session
+                        .permission_mode
+                        .clone()
+                        .filter(|value| !value.is_empty())
+                }),
+            permission_revision: overrides.permission_revision,
+            plan_mode: Some(overrides.plan_mode.unwrap_or(session.plan_mode)),
+            plan_revision: overrides.plan_revision,
+            reasoning_level: overrides
+                .reasoning_level
+                .clone()
+                .filter(|value| !value.is_empty())
+                .or_else(|| {
+                    session
+                        .reasoning_level
+                        .clone()
+                        .filter(|value| !value.is_empty())
+                }),
+        };
+        self.accept(&effective)
     }
 }
 
@@ -4129,6 +4319,40 @@ fn queued_label(m: &QueuedMessage) -> String {
     format!("{n} attachment{}", if n == 1 { "" } else { "s" })
 }
 
+fn queued_steer_ineligible_reason(
+    m: &QueuedMessage,
+    session: Option<&StoredChatSession>,
+    settings: Option<&TurnSettings>,
+) -> Option<&'static str> {
+    if m.dispatch_error.is_some() {
+        return Some("This queued message must be retried or removed.");
+    }
+    if !m.images.is_empty() || !m.annotations.is_empty() {
+        return Some("Messages with attachments wait for the next turn.");
+    }
+    if m.agent.is_some() {
+        return Some("Messages that switch agents wait for the next turn.");
+    }
+    if m.text.trim().is_empty() || m.orx.len() > 1 || m.transcript_text.as_deref() == Some("") {
+        return Some("This queued message cannot steer the current turn.");
+    }
+    let Some(settings) = settings else {
+        return Some("No running turn can be steered right now.");
+    };
+    let Some(session) = session else {
+        return Some("Could not verify this chat's current settings.");
+    };
+    if !settings.accept_queued(session, &m.overrides) {
+        return Some("This queued message changes turn settings and waits for the next turn.");
+    }
+    None
+}
+
+pub enum SteerQueuedOutcome {
+    Steered,
+    Conflict(&'static str),
+}
+
 fn reset_exhausted_queued_message(message: &QueuedMessage) -> Option<QueuedMessage> {
     if !queued_delivery_exhausted(message) {
         return None;
@@ -4344,12 +4568,28 @@ struct SteerRoute {
 
 impl Drop for SteerRoute {
     fn drop(&mut self) {
-        let mut steering = self.host.steering.lock().unwrap();
-        if steering
-            .get(&self.session_id)
-            .is_some_and(|sink| sink.tx.same_channel(&self.tx))
+        let removed = {
+            let mut steering = self.host.steering.lock().unwrap();
+            if steering
+                .get(&self.session_id)
+                .is_some_and(|sink| sink.tx.same_channel(&self.tx))
+            {
+                steering.remove(&self.session_id);
+                true
+            } else {
+                false
+            }
+        };
+        if removed
+            && self
+                .host
+                .queued
+                .lock()
+                .unwrap()
+                .get(&self.session_id)
+                .is_some_and(|q| !q.is_empty())
         {
-            steering.remove(&self.session_id);
+            self.host.emit_queued(&self.session_id);
         }
     }
 }
@@ -5302,6 +5542,25 @@ impl ChatHost {
     /// Parked messages in run order, then steers the running turn's agent has
     /// not read yet (`dispatchState: "steering"`).
     pub fn queued_items(&self, session_id: &str) -> Vec<Value> {
+        let settings = self
+            .steering
+            .lock()
+            .unwrap()
+            .get(session_id)
+            .map(|sink| sink.settings.clone());
+        let has_queued = self
+            .queued
+            .lock()
+            .unwrap()
+            .get(session_id)
+            .is_some_and(|q| !q.is_empty());
+        let session = if settings.is_some() && has_queued {
+            Store::open()
+                .ok()
+                .and_then(|store| store.get_chat_session(session_id).ok().flatten())
+        } else {
+            None
+        };
         let mut items: Vec<Value> = self
             .queued
             .lock()
@@ -5318,6 +5577,7 @@ impl ChatHost {
                             "id": m.id,
                             "text": queued_label(m),
                             "planMode": m.overrides.plan_mode,
+                            "canSteer": queued_steer_ineligible_reason(m, session.as_ref(), settings.as_ref()).is_none(),
                             "dispatchState": if error.is_some() {
                                 if m.next_retry_at.is_some() { "retrying" } else { "blocked" }
                             } else { "queued" },
@@ -5506,6 +5766,15 @@ impl ChatHost {
                 settings,
             },
         );
+        if self
+            .queued
+            .lock()
+            .unwrap()
+            .get(session_id)
+            .is_some_and(|q| !q.is_empty())
+        {
+            self.emit_queued(session_id);
+        }
         SteerRoute {
             host: self.clone(),
             session_id: session_id.to_string(),
@@ -5663,17 +5932,6 @@ impl ChatHost {
             .is_some_and(|at| *at >= since)
     }
 
-    /// The oldest pending steer the agent was sent as `text`.
-    pub fn pending_steer_sent_as(&self, session_id: &str, text: &str) -> Option<SteerMessage> {
-        self.pending_steers
-            .lock()
-            .unwrap()
-            .get(session_id)?
-            .iter()
-            .find(|steer| steer.text == text)
-            .cloned()
-    }
-
     /// The agent read the steer and the transcript holds it, so its queued row
     /// goes. False when the row could not be deleted and is still pending.
     pub fn forget_steer(&self, session_id: &str, steer_id: &str) -> bool {
@@ -5682,7 +5940,7 @@ impl ChatHost {
             return true;
         }
         if let Err(error) =
-            Store::open().and_then(|store| store.delete_queued_chat_message(steer_id))
+            Store::open().and_then(|store| store.consume_queued_steer_message(steer_id))
         {
             eprintln!(
                 "orx up: could not remove read steer {steer_id} in chat {session_id}: {error}"
@@ -5698,6 +5956,27 @@ impl ChatHost {
     pub fn release_steer(self: &Arc<Self>, session_id: &str, steer_id: &str) {
         if self.take_pending_steer(session_id, steer_id) {
             self.requeue_released_steers(session_id);
+        }
+    }
+
+    /// Releases every pending steer of `session_id` whose id is not in `keep`.
+    pub(crate) fn release_steers_except(
+        self: &Arc<Self>,
+        session_id: &str,
+        keep: &HashSet<String>,
+    ) {
+        let to_release: Vec<String> = self
+            .pending_steers
+            .lock()
+            .unwrap()
+            .get(session_id)
+            .into_iter()
+            .flatten()
+            .filter(|steer| !keep.contains(&steer.id))
+            .map(|steer| steer.id.clone())
+            .collect();
+        for id in to_release {
+            self.release_steer(session_id, &id);
         }
     }
 
@@ -5906,6 +6185,178 @@ impl ChatHost {
         );
         self.resume_persisted_queues();
         Ok(true)
+    }
+
+    /// Promote a parked queued message into the running turn as a live steer.
+    pub async fn steer_queued(
+        self: &Arc<Self>,
+        session_id: &str,
+        item_id: &str,
+    ) -> Result<SteerQueuedOutcome> {
+        let lock = self
+            .submission_locks
+            .lock()
+            .await
+            .entry(session_id.to_string())
+            .or_default()
+            .clone();
+        let _submission = lock.lock().await;
+        if self.steer_pending(session_id, item_id) {
+            return Ok(SteerQueuedOutcome::Steered);
+        }
+        let item = {
+            let queued = self.queued.lock().unwrap();
+            let Some(item) = queued
+                .get(session_id)
+                .and_then(|q| q.iter().find(|m| m.id == item_id))
+                .cloned()
+            else {
+                return Ok(SteerQueuedOutcome::Conflict(
+                    "This queued message is no longer waiting.",
+                ));
+            };
+            item
+        };
+        let store = Store::open()?;
+        let session = store
+            .get_chat_session(session_id)?
+            .ok_or_else(|| anyhow!("chat session not found"))?;
+        let settings = self
+            .steering
+            .lock()
+            .unwrap()
+            .get(session_id)
+            .map(|sink| sink.settings.clone());
+        if let Some(reason) =
+            queued_steer_ineligible_reason(&item, Some(&session), settings.as_ref())
+        {
+            return Ok(SteerQueuedOutcome::Conflict(reason));
+        }
+        let project = store.get_local_project(&session.project_id)?;
+        let worktree = project
+            .as_ref()
+            .map(|project| {
+                crate::local::git::existing_session_worktree_path(&store, project, session_id)
+            })
+            .transpose()?;
+        let orx = item.orx.first().cloned();
+        if orx.is_none() {
+            if let (Some(project), Some(worktree)) = (&project, &worktree) {
+                prepare_project_slash_worktree(project, &item.text, session_id, worktree).await;
+            }
+        }
+        let expanded_text = if orx.is_some() {
+            item.text.clone()
+        } else {
+            project
+                .map(|project| {
+                    let text = expand_slash_skills(
+                        &project,
+                        &item.text,
+                        Some(&session.harness),
+                        worktree.as_deref(),
+                    );
+                    delegation::expand_refs(&store, &text).unwrap_or(text)
+                })
+                .unwrap_or_else(|| item.text.clone())
+        };
+        let display = orx.as_ref().map_or_else(
+            || {
+                item.transcript_text
+                    .clone()
+                    .unwrap_or_else(|| item.text.clone())
+            },
+            |orx| orx.text.clone(),
+        );
+        let message = SteerMessage {
+            id: item.id.clone(),
+            text: expanded_text,
+            display,
+            client_turn_id: Some(item.client_turn_id.clone()),
+            orx: orx.map(|orx| orx.source),
+            sent_at: now_ms(),
+        };
+
+        let sink_tx = {
+            let _mutation = self.queue_persistence.lock().unwrap();
+            if self.steer_pending(session_id, item_id) {
+                return Ok(SteerQueuedOutcome::Steered);
+            }
+            if self
+                .queue_dispatch_in_flight
+                .lock()
+                .unwrap()
+                .get(session_id)
+                .map(String::as_str)
+                == Some(item_id)
+            {
+                return Ok(SteerQueuedOutcome::Conflict(
+                    "This queued message is already starting.",
+                ));
+            }
+            if self
+                .queue_dispatch_cancelled
+                .lock()
+                .unwrap()
+                .contains(session_id)
+                || self.deleting_sessions.lock().unwrap().contains(session_id)
+            {
+                return Ok(SteerQueuedOutcome::Conflict(
+                    "This queued message is no longer waiting.",
+                ));
+            }
+            let sink = {
+                let steering = self.steering.lock().unwrap();
+                steering
+                    .get(session_id)
+                    .map(|sink| (sink.tx.clone(), sink.settings.clone()))
+            };
+            let current_session = Store::open()?.get_chat_session(session_id)?;
+            let mut queued = self.queued.lock().unwrap();
+            let Some(q) = queued.get_mut(session_id) else {
+                return Ok(SteerQueuedOutcome::Conflict(
+                    "This queued message is no longer waiting.",
+                ));
+            };
+            let Some(pos) = q.iter().position(|m| m.id == item_id) else {
+                return Ok(SteerQueuedOutcome::Conflict(
+                    "This queued message is no longer waiting.",
+                ));
+            };
+            if let Some(reason) = queued_steer_ineligible_reason(
+                &q[pos],
+                current_session.as_ref(),
+                sink.as_ref().map(|(_, settings)| settings),
+            ) {
+                return Ok(SteerQueuedOutcome::Conflict(reason));
+            }
+            let (tx, _) = sink.expect("checked in queued_steer_ineligible_reason");
+            q.remove(pos);
+            if q.is_empty() {
+                queued.remove(session_id);
+            }
+            drop(queued);
+            self.pending_steers
+                .lock()
+                .unwrap()
+                .entry(session_id.to_string())
+                .or_default()
+                .push(message.clone());
+            self.last_steered_at
+                .lock()
+                .unwrap()
+                .insert(session_id.to_string(), now_ms());
+            self.emit_queued(session_id);
+            tx
+        };
+
+        if sink_tx.send(message).is_err() {
+            self.release_steer(session_id, item_id);
+            return Ok(SteerQueuedOutcome::Conflict(
+                "No running turn can be steered right now.",
+            ));
+        }
+        Ok(SteerQueuedOutcome::Steered)
     }
 
     /// Dispatch the oldest parked message into a slot its releaser left
@@ -6486,9 +6937,16 @@ impl ChatHost {
         orx: Option<OrxDisplay>,
     ) -> Result<SendMessageResult> {
         if let Some(id) = client_turn_id.as_deref().filter(|id| !id.trim().is_empty()) {
-            if let Some((hash, _)) = Store::open()?.steer_receipt(session_id, id)? {
+            if let Some((hash, delivered)) = Store::open()?.steer_receipt(session_id, id)? {
                 if hash != message_request_hash(&text, &overrides, &images, &annotations)? {
                     return Err(client_turn_conflict());
+                }
+                if delivered {
+                    return Ok(SendMessageResult {
+                        turn_id: id.to_string(),
+                        queued: false,
+                        existing: true,
+                    });
                 }
                 return Err(anyhow!(
                     "This message was submitted as steering; delivery could not be confirmed"
@@ -7962,15 +8420,16 @@ impl ChatHost {
         }
         let message_id = ctx.assistant.id.clone();
         let active_turn_id = turn_id.clone();
-        let steer_route = crate::local::harness::supports_steering(&ctx.harness).then(|| {
+        if crate::local::harness::supports_steering(&ctx.harness) {
             let (tx, rx) = mpsc::unbounded_channel();
+            let route = self.register_steering(&sid, tx, TurnSettings::of(&ctx));
             ctx.steering = Some(SteerReceiver {
                 rx,
                 host: self.clone(),
                 session_id: sid.clone(),
+                _route: Some(route),
             });
-            self.register_steering(&sid, tx, TurnSettings::of(&ctx))
-        });
+        }
         if !resumed {
             Store::open()?.begin_usage_execution(
                 &ctx.usage_execution_id,
@@ -8013,7 +8472,6 @@ impl ChatHost {
                     }
                 }
             };
-            drop(steer_route);
             drop(ctx.steering.take());
             let failure = match result {
                 Err(error) => {
@@ -8397,6 +8855,9 @@ impl ChatHost {
         let settlement = tokio::spawn(async move {
             host.cancel_pending_permissions(&session_id);
             let mut read_steers = Vec::new();
+            let mut retained_steers = Vec::new();
+            let mut unknown_steers = Vec::new();
+            let mut unknown_reason = None;
             let native_shutdown = async {
                 if let Ok(store) = Store::open() {
                     if let Ok(Some(session)) = store.get_chat_session(&session_id) {
@@ -8412,17 +8873,29 @@ impl ChatHost {
                                     .map(|steer| steer.id.clone())
                                     .collect();
                                 match host.opencode.interrupt(&session_id, nid, &steers).await {
-                                    Ok(read) => {
-                                        read_steers = host
+                                    Ok(outcome) => {
+                                        let pending: Vec<SteerMessage> = host
                                             .pending_steers
                                             .lock()
                                             .unwrap()
                                             .get(&session_id)
-                                            .into_iter()
-                                            .flatten()
-                                            .filter(|steer| read.contains(&steer.id))
+                                            .cloned()
+                                            .unwrap_or_default();
+                                        read_steers = pending
+                                            .iter()
+                                            .filter(|steer| outcome.read.contains(&steer.id))
                                             .cloned()
                                             .collect();
+                                        retained_steers = pending
+                                            .iter()
+                                            .filter(|steer| outcome.retained.contains(&steer.id))
+                                            .cloned()
+                                            .collect();
+                                        unknown_steers = pending
+                                            .into_iter()
+                                            .filter(|steer| outcome.unknown.contains(&steer.id))
+                                            .collect();
+                                        unknown_reason = outcome.unknown_reason;
                                     }
                                     Err(error) => eprintln!(
                                         "orx up: stopping OpenCode in chat {session_id}: {error:#}"
@@ -8434,7 +8907,34 @@ impl ChatHost {
                         } else if session.harness == "claude-code" {
                             host.claude.interrupt_session(&session_id).await;
                         } else if crate::local::harness::runs_on_acp_host(&session.harness) {
-                            host.acp.stop(&session_id).await;
+                            let steers: Vec<String> = host
+                                .pending_steers
+                                .lock()
+                                .unwrap()
+                                .get(&session_id)
+                                .into_iter()
+                                .flatten()
+                                .map(|steer| steer.id.clone())
+                                .collect();
+                            let outcome =
+                                host.acp.stop_and_settle_steers(&session_id, &steers).await;
+                            let pending: Vec<SteerMessage> = host
+                                .pending_steers
+                                .lock()
+                                .unwrap()
+                                .get(&session_id)
+                                .cloned()
+                                .unwrap_or_default();
+                            read_steers = pending
+                                .iter()
+                                .filter(|steer| outcome.read.contains(&steer.id))
+                                .cloned()
+                                .collect();
+                            unknown_steers = pending
+                                .into_iter()
+                                .filter(|steer| outcome.unknown.contains(&steer.id))
+                                .collect();
+                            unknown_reason = outcome.unknown_reason;
                         }
                     }
                 }
@@ -8449,10 +8949,6 @@ impl ChatHost {
                     .ok()
                     .flatten()
             };
-            // Read before the stop, so the queue must not run them again.
-            for steer in &read_steers {
-                host.forget_steer(&session_id, &steer.id);
-            }
             if let Some(active) = active {
                 let _ = active.handle.await;
                 if mode == StopMode::Shutdown {
@@ -8465,8 +8961,6 @@ impl ChatHost {
                         );
                     }
                 }
-                // A steer the aborted turn was still handing over runs next instead.
-                host.release_steers(&session_id);
                 let _ = Store::open().and_then(|store| {
                     store.finalize_turn_usage(
                         &active.turn_id,
@@ -8486,11 +8980,84 @@ impl ChatHost {
                 if let Some(message) = message {
                     host.emit("chat.message", message_json(&message, &session_id));
                 }
-                if !read_steers.is_empty() {
-                    host.record_read_steers(&session_id, &active.message_id, &read_steers);
+                let recorded_notices = if !read_steers.is_empty()
+                    || !retained_steers.is_empty()
+                    || !unknown_steers.is_empty()
+                {
+                    host.record_stop_steers(
+                        &session_id,
+                        &active.message_id,
+                        &read_steers,
+                        &retained_steers,
+                        &unknown_steers,
+                        unknown_reason.as_deref(),
+                    )
+                } else {
+                    true
+                };
+                // Surface retained/unknown steers on the stopped turn before removing their
+                // queued copies so nothing vanishes silently and OpenCode cannot run them twice.
+                for steer in &read_steers {
+                    host.forget_steer(&session_id, &steer.id);
+                }
+                if recorded_notices {
+                    for steer in retained_steers.iter().chain(&unknown_steers) {
+                        host.forget_steer(&session_id, &steer.id);
+                    }
+                    // A steer the aborted turn was still handing over runs next instead.
+                    host.release_steers(&session_id);
+                } else {
+                    // Recording the stop notice failed: durably mark retained/unknown rows as
+                    // blocked so a restart cannot reload them as dispatchable queue entries.
+                    let mut still_held = HashSet::new();
+                    for steer in &retained_steers {
+                        let reason = format!(
+                            "OpenCode kept this steered message in its inbox after stop; do not resend unless you confirm it did not run: \"{}\"",
+                            steer.display
+                        );
+                        if !host.block_stop_steer(&session_id, &steer.id, &reason) {
+                            still_held.insert(steer.id.clone());
+                        }
+                    }
+                    for steer in &unknown_steers {
+                        let detail = unknown_reason
+                            .as_deref()
+                            .map(|reason| format!(" ({reason})"))
+                            .unwrap_or_default();
+                        let reason = format!(
+                            "Could not confirm whether the agent received or cancelled this steered message after stop{detail}: \"{}\"",
+                            steer.display
+                        );
+                        if !host.block_stop_steer(&session_id, &steer.id, &reason) {
+                            still_held.insert(steer.id.clone());
+                        }
+                    }
+                    host.release_steers_except(&session_id, &still_held);
                 }
                 let _ = std::fs::remove_file(target_event_path(&session_id, &active.message_id));
                 remove_target_pointer_if_matches(&session_id, &active.message_id);
+            } else {
+                for steer in &read_steers {
+                    host.forget_steer(&session_id, &steer.id);
+                }
+                for steer in &retained_steers {
+                    let reason = format!(
+                        "OpenCode kept this steered message in its inbox after stop; do not resend unless you confirm it did not run: \"{}\"",
+                        steer.display
+                    );
+                    let _ = host.block_stop_steer(&session_id, &steer.id, &reason);
+                }
+                for steer in &unknown_steers {
+                    let detail = unknown_reason
+                        .as_deref()
+                        .map(|reason| format!(" ({reason})"))
+                        .unwrap_or_default();
+                    let reason = format!(
+                        "Could not confirm whether the agent received or cancelled this steered message after stop{detail}: \"{}\"",
+                        steer.display
+                    );
+                    let _ = host.block_stop_steer(&session_id, &steer.id, &reason);
+                }
             }
             // Settle dead native requests after the final flush, before a new turn can start.
             let _ = host.resolve_stale_prompts(&session_id, true);
@@ -8549,28 +9116,123 @@ impl ChatHost {
 
     /// Adds steers the agent read just before a stop to the stopped turn's reply, where the
     /// turn itself would have shown them.
-    fn record_read_steers(&self, session_id: &str, message_id: &str, steers: &[SteerMessage]) {
+    /// Durably marks a pending steer's persisted queue row as blocked (non-dispatchable)
+    /// when a stop notice could not be written to the transcript, so a restart cannot reload
+    /// it as a dispatchable entry.
+    pub(crate) fn block_stop_steer(&self, session_id: &str, steer_id: &str, reason: &str) -> bool {
+        let _mutation = self.queue_persistence.lock().unwrap();
+        let blocked = Store::open().and_then(|store| {
+            let Some(row) = store
+                .list_queued_chat_messages_for_session(session_id)?
+                .into_iter()
+                .find(|row| row.id == steer_id)
+            else {
+                return Ok(());
+            };
+            let mut item: QueuedMessage = serde_json::from_str(&row.payload_json)?;
+            item.dispatch_error = Some(reason.to_string());
+            item.next_retry_at = None;
+            store.update_queued_chat_message(&row.id, &serde_json::to_string(&item)?)?;
+            Ok(())
+        });
+        match blocked {
+            Ok(()) => {
+                self.take_pending_steer(session_id, steer_id);
+                let _ = Store::open()
+                    .and_then(|store| self.refresh_persisted_queue_locked(session_id, &store));
+                true
+            }
+            Err(error) => {
+                eprintln!(
+                    "orx up: could not block unsettled steer {steer_id} in chat {session_id}: {error:#}"
+                );
+                false
+            }
+        }
+    }
+
+    fn record_stop_steers(
+        &self,
+        session_id: &str,
+        message_id: &str,
+        read: &[SteerMessage],
+        retained: &[SteerMessage],
+        unknown: &[SteerMessage],
+        unknown_reason: Option<&str>,
+    ) -> bool {
         let recorded = Store::open().and_then(|store| {
             let _write = self.msg_write.lock().unwrap();
-            let stored = store
-                .get_chat_message(message_id)?
-                .ok_or_else(|| anyhow!("the stopped reply {message_id} is gone"))?;
+            let (stored, existed) = match store.get_chat_message(message_id)? {
+                Some(stored) => (stored, true),
+                None => (
+                    StoredChatMessage {
+                        id: message_id.to_string(),
+                        session_id: session_id.to_string(),
+                        role: "assistant".into(),
+                        parts_json: "[]".into(),
+                        created_at: now_ms(),
+                        completed_at: Some(now_ms()),
+                        parent_id: None,
+                        base_native_session_id: None,
+                        result_native_session_id: None,
+                        result_native_message_id: None,
+                        native_harness: None,
+                    },
+                    false,
+                ),
+            };
             let mut message = stored_to_wire(&stored);
-            message.parts.extend(steers.iter().map(|steer| WirePart {
+            message.parts.extend(read.iter().map(|steer| WirePart {
                 orx: steer.orx.clone(),
                 ..WirePart::steer(format!("steer-{}", uuid::Uuid::new_v4()), &steer.display)
             }));
-            store.upsert_chat_message(&StoredChatMessage {
+            for steer in retained {
+                message.parts.push(WirePart::tool(
+                    format!("steer-retained-{}", uuid::Uuid::new_v4()),
+                    "error",
+                    "error",
+                    Some(format!(
+                        "OpenCode kept a steered message in its inbox after stop; it will run on the next turn: \"{}\"",
+                        steer.display
+                    )),
+                ));
+            }
+            for steer in unknown {
+                let detail = unknown_reason
+                    .map(|reason| format!(" ({reason})"))
+                    .unwrap_or_default();
+                message.parts.push(WirePart::tool(
+                    format!("steer-unknown-{}", uuid::Uuid::new_v4()),
+                    "error",
+                    "error",
+                    Some(format!(
+                        "Could not confirm whether the agent received or cancelled a steered message after stop{detail}: \"{}\"",
+                        steer.display
+                    )),
+                ));
+            }
+            let updated = StoredChatMessage {
                 parts_json: serde_json::to_string(&message.parts)?,
                 ..stored
-            })?;
+            };
+            if existed {
+                store.upsert_chat_message(&updated)?;
+            } else {
+                message.parent_id = store.upsert_chat_message_on_branch(&updated)?;
+            }
             Ok(message)
         });
         match recorded {
-            Ok(message) => self.emit("chat.message", message_json(&message, session_id)),
-            Err(error) => eprintln!(
-                "orx up: could not show the steers read before chat {session_id} stopped: {error:#}"
-            ),
+            Ok(message) => {
+                self.emit("chat.message", message_json(&message, session_id));
+                true
+            }
+            Err(error) => {
+                eprintln!(
+                    "orx up: could not show the steers settled before chat {session_id} stopped: {error:#}"
+                );
+                false
+            }
         }
     }
 
@@ -8895,6 +9557,16 @@ impl ChatHost {
             "chat.session",
             json!({ "session": self.session_json(&session, busy).await }),
         );
+        if self.steering.lock().unwrap().contains_key(&session.id)
+            && self
+                .queued
+                .lock()
+                .unwrap()
+                .get(&session.id)
+                .is_some_and(|q| !q.is_empty())
+        {
+            self.emit_queued(&session.id);
+        }
         Some(session)
     }
 
@@ -9962,10 +10634,13 @@ fn rebase_prepared_attachment_paths(input: &str) -> String {
             let Some((_, file_name)) = normalized.rsplit_once("/chat-attachments/") else {
                 return line.to_string();
             };
-            if file_name.is_empty() || file_name.contains('/') {
+            if !stays_in_attachments_dir(file_name) {
                 return line.to_string();
             }
-            format!("{label} — {}", current_dir.join(file_name).display())
+            format!(
+                "{label} — {}",
+                attachment_path(&current_dir, file_name).display()
+            )
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -10576,11 +11251,30 @@ impl TurnCtx {
 
     /// Record a steer at the point the agent read it, without waiting for the
     /// flush interval. Its queued row goes once the reply is saved.
+    /// The oldest pending steer sent as `text` that this turn has not already recorded.
+    pub fn pending_steer_sent_as(&self, text: &str) -> Option<SteerMessage> {
+        self.host
+            .pending_steers
+            .lock()
+            .unwrap()
+            .get(&self.session_id)?
+            .iter()
+            .find(|steer| steer.text == text && !self.read_steers.contains(&steer.id))
+            .cloned()
+    }
+
     pub fn record_steer(&mut self, steer: &SteerMessage) {
-        self.upsert_part(WirePart {
+        self.record_steer_at(steer, self.assistant.parts.len());
+    }
+
+    pub fn record_steer_at(&mut self, steer: &SteerMessage, index: usize) {
+        self.clear_retry_status();
+        let part = WirePart {
             orx: steer.orx.clone(),
             ..WirePart::steer(format!("steer-{}", uuid::Uuid::new_v4()), &steer.display)
-        });
+        };
+        let pos = index.min(self.assistant.parts.len());
+        self.assistant.parts.insert(pos, part);
         self.read_steers.push(steer.id.clone());
         // Read from output a checkpoint covers, so it commits with the next one.
         if self.checkpointed {
@@ -11192,19 +11886,22 @@ fn replayed_attachments(parts: &[WirePart]) -> Result<Vec<SavedAttachment>> {
         let Some(file_name) = part.text.clone() else {
             continue;
         };
-        // Names are server-minted (`att-<uuid>__<name>`); anything with a path
-        // separator did not come from `save_images`.
-        if file_name.contains('/') || file_name.contains('\\') || file_name.contains("..") {
+        // Names are server-minted; anything that could leave the attachments
+        // dir did not come from `save_images`.
+        if !stays_in_attachments_dir(&file_name) {
             continue;
         }
-        let path = dir.join(&file_name);
+        let path = attachment_path(&dir, &file_name);
         if !path.exists() {
             continue;
         }
-        let display_name = file_name
-            .split_once("__")
-            .map(|(_, name)| name.to_string())
-            .unwrap_or_else(|| file_name.clone());
+        let display_name = match file_name.rsplit_once('/') {
+            Some((_, name)) => name,
+            None => file_name
+                .split_once("__")
+                .map_or(file_name.as_str(), |(_, name)| name),
+        }
+        .to_string();
         saved.push(SavedAttachment {
             file_name,
             path,
@@ -16511,13 +17208,13 @@ for line in sys.stdin:
 
     #[test]
     fn prepared_attachment_paths_rebase_after_data_directory_moves() {
-        let input =
-            "<attached-files>\n- paper — /old/data/chat-attachments/file.pdf\n</attached-files>";
+        let input = "<attached-files>\n- paper — /old/data/chat-attachments/file.pdf\n- image.png — /old/data/chat-attachments/3f8fc1977462/image.png\n</attached-files>";
         let rebased = rebase_prepared_attachment_paths(input);
+        let dir = attachments_dir().unwrap();
+        assert!(rebased.contains(&dir.join("file.pdf").display().to_string()));
         assert!(rebased.contains(
-            &attachments_dir()
-                .unwrap()
-                .join("file.pdf")
+            &dir.join("3f8fc1977462")
+                .join("image.png")
                 .display()
                 .to_string()
         ));
@@ -19107,7 +19804,14 @@ pub(crate) mod steering_tests {
             })
             .unwrap();
 
-        host.record_read_steers("owner", "answer", &[steer("use the smaller model")]);
+        host.record_stop_steers(
+            "owner",
+            "answer",
+            &[steer("use the smaller model")],
+            &[],
+            &[],
+            None,
+        );
 
         let parts = stored_to_wire(&store.get_chat_message("answer").unwrap().unwrap()).parts;
         let shown: Vec<_> = parts
@@ -19271,6 +19975,7 @@ pub(crate) mod steering_tests {
             rx,
             host: test_host(),
             session_id: "owner".into(),
+            _route: None,
         });
         tx.send(steer("go")).unwrap();
         tokio::select! {
@@ -19305,6 +20010,7 @@ pub(crate) mod steering_tests {
             rx,
             host: host.clone(),
             session_id: "owner".into(),
+            _route: None,
         };
         let turn = tokio::spawn(async move {
             let _route = route;

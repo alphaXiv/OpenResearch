@@ -25,12 +25,14 @@ type OpenRun = (runId: string, intent: TabOpenIntent, seek?: LogSeek) => void;
 const ANNOUNCED_MS = 2_000;
 
 /** What a screen reader hears when a run's words, state or freshness change; a number refilling is never news. */
+type Announced = { tone: string; words: string; stale: string | null; waiting: string | null };
+
 function useAnnouncement(models: RunModel[], names: string[] | null): string {
-  const seen = useRef<Map<string, { tone: string; words: string; stale: string | null; waiting: string | null }> | null>(null);
+  const seen = useRef<Map<string, Announced> | null>(null);
   const [announcement, setAnnouncement] = useState("");
   useEffect(() => {
     const first = seen.current === null;
-    const previous = seen.current ?? new Map();
+    const previous = seen.current ?? new Map<string, Announced>();
     const news: string[] = [];
     for (const [index, model] of models.entries()) {
       const before = previous.get(model.run.id);
@@ -58,7 +60,7 @@ function useAnnouncement(models: RunModel[], names: string[] | null): string {
     const left = [...previous.keys()].some((id) => !seen.current?.has(id));
     if (news.length > 0) setAnnouncement(news.join(" "));
     else if (left) setAnnouncement("");
-  });
+  }, [models, names]);
   useEffect(() => {
     if (!announcement) return;
     const timer = window.setTimeout(() => setAnnouncement(""), ANNOUNCED_MS);
@@ -87,7 +89,7 @@ export function RunBanner({ sessionId, agent, onOpenRun, onOpenRunPage }: {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => {
     try {
       const stored: unknown = JSON.parse(sessionStorage.getItem(collapseKey) ?? "[]");
-      if (Array.isArray(stored)) return new Set(stored.filter((id): id is string => typeof id === "string"));
+      if (Array.isArray(stored)) return new Set(stored.filter((id: unknown): id is string => typeof id === "string"));
     } catch {}
     return new Set();
   });
@@ -163,8 +165,11 @@ export function RunBanner({ sessionId, agent, onOpenRun, onOpenRunPage }: {
   }, [live]);
 
   const waitingKey = waiting.join(" ");
+  const waitingRef = useRef(waiting);
+  waitingRef.current = waiting;
   useEffect(() => {
     if (!waitingKey) return;
+    const waiting = waitingRef.current;
     setLevel(null);
     setListed(null);
     setCollapsed((ids) => waiting.some((id) => ids.has(id)) ? new Set([...ids].filter((id) => !waiting.includes(id))) : ids);

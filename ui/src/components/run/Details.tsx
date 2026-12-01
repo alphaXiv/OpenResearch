@@ -1,10 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
-import { type Run } from "../../api";
+import type { Run } from "../../api";
 import { autoDir } from "../../i18n";
 import { m } from "../../paraglide/messages.js";
 import { runActive } from "../../runDisplay";
-import type { BriefLabel } from "../../runMonitor/types";
+import type { BriefLabel, RunMonitor } from "../../runMonitor/types";
 import { useWorkspace } from "../../workspace";
 import { cn } from "../ui/cn";
 import { Rules } from "./Rules";
@@ -25,7 +25,8 @@ export function RunDetails({ run, className }: { run: Run; className?: string })
   const { getRunMonitorQuery } = useWorkspace().queries;
   const { data: monitor, isError } = useQuery({ ...getRunMonitorQuery(run.id), enabled: false });
   if (!monitor) return null;
-  const told = (monitor.brief ?? []).filter((line) => Object.hasOwn(BRIEF, line.label));
+  const fromServer: Partial<Pick<RunMonitor, "brief">> = monitor;
+  const told = (fromServer.brief ?? []).filter((line) => Object.hasOwn(BRIEF, line.label));
   return (
     <details className={cn("group text-sm", className)}>
       <summary className="inline-flex min-h-6 cursor-pointer list-none items-center gap-1 rounded-sm text-ink-subtext hover:text-text focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus [&::-webkit-details-marker]:hidden">

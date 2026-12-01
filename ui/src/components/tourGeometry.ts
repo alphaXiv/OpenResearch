@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 export type Bounds = { x: number; y: number; width: number; height: number } | null;
 
@@ -18,12 +18,12 @@ export function useTourBounds(selectors: string[]): Bounds {
   // Intentionally render-phase: setTracked diffs by selector and no-ops on
   // repeats, so this is idempotent and never calls setState.
   tracker?.setTracked(selectors);
+  const mountSelectors = useRef(selectors);
   useEffect(() => {
     const instance = new Tracker(() => setRerender({}));
-    instance.setTracked(selectors);
+    instance.setTracked(mountSelectors.current);
     setTracker(instance);
     return () => instance.dispose();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   return tracker?.bounds ?? null;
 }
