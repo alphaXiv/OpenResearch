@@ -48,7 +48,7 @@ Publish a polished GitHub artifact:
 - Account for `main` explicitly. If a formal experiment was ever launched from `main`, include `main` in the table with the exact command and result. If `main` is presentation-only, say `Not run as an experiment (publication surface)` rather than inventing a command.
 - Publish every reader-facing report on `main`, alongside the README and other small presentation artifacts. A report is not considered published if it exists only in the project artifacts directory, an `orx/*` experiment branch, or an internal run log. Copy or recreate the final report under a clear repository path such as `reports/<topic>/report.md` or `artifacts/<topic>/report.md`, then add a descriptive link to it in the README's top reproduction section. If several reports are produced, link every important one and briefly say what each contains.
 - Also publish a self-contained, tutorial-style marimo notebook on `main` that explains the central claim and opens with the already-produced evidence; do not make readers rerun expensive experiments to see the result. Validate it with `marimo check <notebook.py>`, embed small results or fetch them from public URLs instead of assuming repository-relative artifacts exist in Molab, and keep optional interactive work bounded and separate from formal reproduction evidence. If the repository is public—or the user explicitly requested public publication and its history is safe to expose—add and verify `[![Open in molab](https://marimo.io/molab-shield.svg)](https://molab.marimo.io/github/<owner>/<repo>/blob/main/<notebook.py>)` in the README. Otherwise preserve private visibility, omit the unusable Molab link, and include concise local `marimo edit <notebook.py>` and `marimo run <notebook.py>` instructions. Never change repository visibility without explicit authorization.
-- Include failed branches only when they explain the lineage to the successful result. Keep raw experiment and run IDs in `orx exp desc`, not in the README.
+- Include failed branches only when they explain the lineage to the successful result. Keep raw experiment and run IDs out of the README.
 - Keep the README current whenever another important branch is run or its assessment changes. A reader landing on GitHub should be able to understand what was tried and reproduce the command without inspecting the internal experiment database.
 "#;
 
@@ -66,8 +66,10 @@ Launch ready runs, then end your turn. Results and attention messages arrive
 in this chat. When one arrives, reconcile every newly terminal run with
 `orx runs <project-id>` and inspect the file located by `orx logs <run-id>`.
 
-Record the paper number, observed number, scale or substitutions, sample size,
-scoring method, runtime, and an honest assessment in `orx exp desc`. Repair a
+Give each node a short `orx exp desc`: the claim it tests and, once answered,
+an honest assessment against the paper's number in a sentence or two. Record the
+paper number, observed number, scale or substitutions, sample size, scoring
+method and runtime in the report. Repair a
 node in place when a run answers nothing; branch a child after a meaningful
 result.
 

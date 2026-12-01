@@ -12,7 +12,7 @@ import { Legend } from "./Legend";
 import { Media } from "./Media";
 import { seriesOf } from "./series";
 import { midSentence, Stats } from "./Stats";
-import { Table } from "./Table";
+import { newestFirst, Table } from "./Table";
 import { Text } from "./Text";
 
 type BlockSize = "strip" | "page";
@@ -89,6 +89,7 @@ export const Block = memo(function Block(props: BlockProps) {
           <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
             <h3 className="m-0 text-sm font-medium text-text">{autoDir(title)}</h3>
             {"chart" in props.block && <Legend series={seriesOf(props.monitor, props.block)} row />}
+            {"table" in props.block && newestFirst(props.monitor, props.block) && <span className="text-xs text-ink-subtext">{m.run_table_newest_first()}</span>}
           </div>
           {body}
         </section>

@@ -32,10 +32,12 @@ dependency updates.
    `orx exp status <expId>`.
 2. Form one round: the co-equal options of a single decision.
 3. Create each option as a sibling under the baseline (first round only) or the
-   previous round's winner. Short title, the setting that varies first:
+   previous round's winner. Short title, the setting that varies first; a
+   description of two or three sentences saying why the node exists and what
+   it changes (references/notes.md):
    ```sh
    orx create-experiment --parent <parentId> --title "LR 3e-5" \
-     --description "Set the LR in config.yaml to 3e-5; change nothing else."
+     --description "Does a higher LR converge faster without diverging? Set the LR in config.yaml to 3e-5."
    ```
 4. Commit the change on the printed branch (`orx/<slug>`); leave the run command
    alone.
@@ -44,6 +46,8 @@ dependency updates.
 6. On each message, reconcile every newly terminal run in `orx runs`,
    read its result from the file `orx logs <runId>` reports (`orx-results`
    interprets it), then **repair**, **refill**, **promote** the winner, or **stop**.
+   Once a run answers a node, add what it taught to the node's description
+   (references/notes.md).
 
 Stop when the goal is met, or after ~3 consecutive failed or regressed runs.
 When you stop, write up the tree as a descriptively named project artifact (see
@@ -63,5 +67,5 @@ prints it.
 - references/loop.md — driving a project toward a goal: each loop step in full, with examples and the four moves after a result
 - references/repair.md — a run failed, or ended without answering its node
 - references/tree-shape.md — choosing a new node's parent, or checking the tree's shape at the start of a round
-- references/notes.md — reading or writing an experiment's notes with `orx exp desc`
+- references/notes.md — writing an experiment's description: why it exists, then what it taught
 - references/restructure.md — before moving, archiving, unarchiving or deleting an experiment

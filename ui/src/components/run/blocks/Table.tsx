@@ -116,22 +116,25 @@ const PageRow = memo(function PageRow({ row, parent, pending, index, columns, si
   );
 });
 
-function Head({ columns, signals, vs, showChange, multiple }: PageColumns & { multiple: boolean }) {
+function Head({ columns, signals, vs, showChange }: PageColumns) {
   const label = (column: string) => signals[column]?.label ?? column;
   return (
-    <>
-      {!vs && multiple && <caption className="mb-1.5 text-start text-xs text-ink-subtext [.md_&]:px-3.5 [.md_&]:pt-1.5">{m.run_table_newest_first()}</caption>}
-      <thead className="sticky top-0 z-[1] bg-background">
-        <tr className="text-xs text-ink-subtext" aria-rowindex={1}>
-          {columns.map((column, index) => (
-            <th key={column} scope="col" className={cn("pb-1.5 font-normal", index ? "ps-3 text-end" : "text-start", index === 0 && columns.length === 2 && showChange && "w-1/3")}>{label(column)}</th>
-          ))}
-          {vs && <th scope="col" className="pb-1.5 ps-3 text-end font-normal">{m.run_chart_parent()}</th>}
-          {showChange && <th scope="col" className="pb-1.5 ps-3 text-end font-normal">{m.run_table_change()}</th>}
-        </tr>
-      </thead>
-    </>
+    <thead className="sticky top-0 z-[1] bg-background">
+      <tr className="text-xs text-ink-subtext" aria-rowindex={1}>
+        {columns.map((column, index) => (
+          <th key={column} scope="col" className={cn("pb-1.5 font-normal", index ? "ps-3 text-end" : "text-start", index === 0 && columns.length === 2 && showChange && "w-1/3")}>{label(column)}</th>
+        ))}
+        {vs && <th scope="col" className="pb-1.5 ps-3 text-end font-normal">{m.run_chart_parent()}</th>}
+        {showChange && <th scope="col" className="pb-1.5 ps-3 text-end font-normal">{m.run_table_change()}</th>}
+      </tr>
+    </thead>
   );
+}
+
+/** Whether a page table lists its own rows newest first, as against the parent's rows in the parent's order. */
+export function newestFirst(monitor: RunMonitor, block: TableBlock): boolean {
+  const vs = block.vs !== undefined && monitor.parent?.rows?.[block.table] != null;
+  return !vs && (monitor.rows[block.table]?.length ?? 0) > 1;
 }
 
 /** Height a row is guessed at before it is measured. */
@@ -188,7 +191,7 @@ function RowBox({ lines, rows, title, returned, onNewest, ...columns }: AllRowsP
         className="max-h-96 overflow-y-auto rounded-sm [overflow-anchor:none] focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus"
       >
         <table className="w-full table-fixed border-collapse text-sm" aria-rowcount={shown.length + 1}>
-          <Head {...columns} showChange={showChange} multiple={shown.length > 1} />
+          <Head {...columns} showChange={showChange} />
           <tbody>
             {before > 0 && <tr aria-hidden="true" style={{ height: before }} />}
             {items.map((item) => <PageRow key={item.key} {...shown[item.index]} {...columns} showChange={showChange} index={item.index} measure={virtualizer.measureElement} />)}
@@ -258,7 +261,7 @@ export function Table({ monitor, block, size, live, title }: { monitor: RunMonit
     <div>
       {all ? <AllRows lines={lines} rows={rows} title={title} {...columns} /> : (
         <table className="w-full table-fixed border-collapse text-sm">
-          <Head {...columns} showChange={showChange} multiple={shown.length > 1} />
+          <Head {...columns} showChange={showChange} />
           <tbody>
             {shown.map((line) => <PageRow key={keyOf(line.id)} {...line} {...columns} showChange={showChange} />)}
           </tbody>
