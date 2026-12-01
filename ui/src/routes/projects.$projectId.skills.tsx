@@ -8,6 +8,7 @@ export const Route = createFileRoute("/projects/$projectId/skills")({
     await Promise.all([
       queryClient.prefetchQuery(queries.getHarnessesQuery()),
       queryClient.prefetchQuery(queries.listUserSkillsQuery()),
+      queryClient.prefetchQuery(queries.listLatexTemplatesQuery()),
       queryClient.prefetchQuery(queries.getInstructionsQuery()),
     ]);
   },

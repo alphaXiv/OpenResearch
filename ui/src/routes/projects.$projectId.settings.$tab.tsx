@@ -30,6 +30,7 @@ export const Route = createFileRoute("/projects/$projectId/settings/$tab")({
         await Promise.all([
           queryClient.prefetchQuery(queries.getHarnessesQuery()),
           queryClient.prefetchQuery(queries.listUserSkillsQuery()),
+          queryClient.prefetchQuery(queries.listLatexTemplatesQuery()),
           queryClient.prefetchQuery(queries.getInstructionsQuery()),
         ]);
         return;
@@ -47,7 +48,10 @@ export const Route = createFileRoute("/projects/$projectId/settings/$tab")({
         ]);
         return;
       case "openresearch":
-        await queryClient.prefetchQuery(queries.getOpenResearchAccountQuery());
+        await Promise.all([
+          queryClient.prefetchQuery(queries.getOpenResearchAccountQuery()),
+          queryClient.prefetchQuery(queries.getOpenResearchSettingsQuery()),
+        ]);
         return;
       case "instances":
         await queryClient.prefetchQuery(queries.listRunsQuery(projectId));

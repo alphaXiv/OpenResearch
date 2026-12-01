@@ -30,7 +30,7 @@ function withSidebar(sessions, routes = {}) {
   };
 }
 
-test("switching chats holds the previous chat during a fast load instead of flashing a skeleton", async () => {
+test("switching chats holds the previous chat during a fast load instead of flashing a skeleton", async (t) => {
   const secondHistory = deferred();
   await renderChat("/projects/p/tasks/first", {
     ...withSidebar([session("first"), session("second")], {
@@ -40,7 +40,10 @@ test("switching chats holds the previous chat during a fast load instead of flas
   });
   assert.match(document.querySelector(".chat-thread")?.textContent ?? "", /first thread/);
 
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
   await click(rowFor("Chat second"));
+  await act(async () => t.mock.timers.tick(499));
+  await settle();
   // Still under defaultPendingMs (500ms): keep the previous conversation visible with no skeleton flash.
   assert.equal(document.querySelector(".chat-loading"), null);
   assert.match(document.querySelector(".chat-thread")?.textContent ?? "", /first thread/);
@@ -76,7 +79,7 @@ test("hovering a sidebar chat preloads its transcript so clicking opens immediat
   assert.equal(reads, 1);
 });
 
-test("a chat switch that takes longer than pendingMs shows the in-pane skeleton instead of a full-page spinner", async () => {
+test("a chat switch that takes longer than pendingMs shows the in-pane skeleton instead of a full-page spinner", async (t) => {
   const slow = deferred();
   await renderChat("/projects/p/tasks/first", {
     ...withSidebar([session("first"), session("second")], {
@@ -85,16 +88,19 @@ test("a chat switch that takes longer than pendingMs shows the in-pane skeleton 
     transcripts: { first: [userMessage("u1", "first thread")] },
   });
 
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
   await click(rowFor("Chat second"));
+  await act(async () => t.mock.timers.tick(499));
+  await settle();
   assert.equal(document.querySelector(".chat-loading"), null);
 
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 560)));
+  await act(async () => t.mock.timers.tick(1));
   await settle();
   assert.ok(document.querySelector(".chat-pane .chat-loading"), "in-pane skeleton appears after pendingMs");
   assert.ok(document.querySelector(".session-rail"), "sidebar stays mounted while chat loads");
 
   await slow.resolve({ messages: [userMessage("u2", "slow thread")], queued: [], activeLeafId: "u2" });
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 280)));
+  await act(async () => t.mock.timers.tick(250));
   await settle();
   assert.equal(document.querySelector(".chat-loading"), null);
   assert.match(document.querySelector(".chat-thread")?.textContent ?? "", /slow thread/);
