@@ -602,7 +602,13 @@ impl ClaudeClient {
     /// stream of output objects ending in a `result`.
     /// Hand a steer to the child, which owns it until it is read or the child exits.
     pub async fn send_steer(&self, steer: &crate::local::chat::SteerMessage) -> Result<()> {
-        self.steers.lock_or_recover().push(steer.id.clone());
+        {
+            let mut steers = self.steers.lock_or_recover();
+            if let Some(chat) = self.chat.upgrade() {
+                steers.retain(|id| chat.steer_pending(&self.session_id, id));
+            }
+            steers.push(steer.id.clone());
+        }
         self.send_user_message(&steer.text).await
     }
 

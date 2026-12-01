@@ -121,13 +121,17 @@ export function Onboarding(props: OnboardingProps) {
   const savedHarness = preferredAgent && selectionHarness(harnesses ?? [], preferredAgent);
   const savedAgent = savedHarness && agentFor(agents, savedHarness, preferredAgent.model);
   // The first chat starts on the agent picked while it is ready and on, else on the saved choice, else on the first agent ready.
-  const start = (ready.find(({ agent }) => agent.key === pickedKey) ?? ready.find(({ agent }) => agent === savedAgent) ?? ready[0])?.selection;
+  const picked = ready.find(({ agent }) => agent.key === pickedKey)?.selection;
+  const start = picked ?? (ready.find(({ agent }) => agent === savedAgent) ?? ready[0])?.selection;
+  // An agent signed in while the install runs outranks the free models it was waiting for.
+  const latestPicked = useRef(picked);
+  latestPicked.current = picked;
   const anyAgentReady = ready.length > 0;
   const anyPending = harnesses?.some((h) => h.catalogPending) ?? false;
   const opencode = harnesses?.find((h) => h.id === "opencode" && !h.profile);
   const opencodeMissing = Boolean(opencode && (!opencode.installed || opencode.installBroken));
   // With no agent ready, and none just added or still being checked, the first chat waits on the free models while OpenCode installs.
-  const startsOnFreeModels = !start && !pendingKey && !anyPending && !remote && opencodeMissing;
+  const startsOnFreeModels = !start && !pendingKey && !anyPending && opencodeMissing;
   const gitReady = remote || gitVersion != null;
 
   // Drops a slow probe whose answer a newer load has already superseded.
@@ -169,6 +173,7 @@ export function Onboarding(props: OnboardingProps) {
     installOutput.current = "";
     installStarted.current = true;
     setFreeModels({ installing: true, error: null });
+    setFinishError(null);
     const task = (async () => {
       await new Promise<void>((resolve, reject) => {
         const socket = new WebSocket(socketUrl("/api/harnesses/setup?harness=opencode&action=install&trigger=automatic"));
@@ -229,6 +234,13 @@ export function Onboarding(props: OnboardingProps) {
     void installFreeModels().catch(() => {});
   }, [harnesses, remote]);
 
+  const startingChoice = async () => {
+    const installed = startsOnFreeModels ? await installFreeModels() : null;
+    const selection = (installed && latestPicked.current) ?? (installed?.defaultModel ? selectionFor(installed, installed.defaultModel) : start);
+    if (!selection) throw new Error(m.harness_setup_not_ready());
+    return selection;
+  };
+
   const finishOnboarding = async () => {
     if (props.remote) return;
     if (finishing || !gitReady) return;
@@ -236,9 +248,7 @@ export function Onboarding(props: OnboardingProps) {
     setFinishError(null);
     setFinishErrorDetails("");
     try {
-      const installed = startsOnFreeModels ? await installFreeModels() : null;
-      const selection = installed?.defaultModel ? selectionFor(installed, installed.defaultModel) : start;
-      if (!selection) throw new Error(m.harness_setup_not_ready());
+      const selection = await startingChoice();
       const completion = await mutCompleteOnboarding.runAsHeadlessPromise(workspace, selection, {});
       props.onDone(completion.project, completion.selection);
     } catch (error) {
@@ -257,11 +267,11 @@ export function Onboarding(props: OnboardingProps) {
   const continueFromAgents = async () => {
     if (!props.remote) { setStep(2); return; }
     if (finishing) return;
-    if (!start) { setFinishError(m.harness_setup_not_ready()); return; }
     setFinishing(true);
     setFinishError(null);
     try {
-      props.onDone(await mutUpdateUiState.runAsHeadlessPromise(workspace, { preferredAgent: start }, {}));
+      const preferredAgent = await startingChoice();
+      props.onDone(await mutUpdateUiState.runAsHeadlessPromise(workspace, { preferredAgent }, {}));
     } catch (error) {
       setFinishError(error instanceof Error ? error.message : String(error));
     } finally {
@@ -359,7 +369,8 @@ export function Onboarding(props: OnboardingProps) {
                 {finishing && <Spinner />}{m.onboarding_continue()} <ArrowRight size={14} />
               </Button>
             </div>
-            {finishError && <p role="alert" className="text-sm text-accent-red">{finishError}</p>}
+            {/* The Free Models row shows its own install's failure, with Retry. */}
+            {finishError && finishError !== freeModels.error && <p role="alert" className="text-sm text-accent-red">{finishError}</p>}
             {continueHint && <p id={elementId("onboarding-continue-hint")} className="text-sm text-subtext">{continueHint}</p>}
           </>
         ) : (

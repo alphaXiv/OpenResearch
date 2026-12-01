@@ -399,6 +399,10 @@ impl Client {
         *self.idle_since.lock_or_recover() = Some(Instant::now());
     }
 
+    pub fn is_closed(&self) -> bool {
+        self.closed.borrow().is_some() || self.wire.eof.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     pub async fn request(
         &self,
         method: &str,
@@ -422,7 +426,14 @@ impl Client {
             self.io.replay.lock_or_recover().take();
         }
         if method == "session/prompt" {
-            self.wire.state.lock_or_recover().prompt_result = None;
+            let mut state = self.wire.state.lock_or_recover();
+            if !state
+                .outbound
+                .values()
+                .any(|pending| pending == "session/prompt")
+            {
+                state.prompt_result = None;
+            }
         }
         let request = self
             .connection
@@ -433,7 +444,11 @@ impl Client {
             tokio::select! {
                 biased;
                 result = request => {
-                    if method == "session/prompt" && result.is_err() && self.wire.state.lock_or_recover().prompt_result.is_none() {
+                    if method == "session/prompt"
+                        && result.is_err()
+                        && self.wire.eof.load(std::sync::atomic::Ordering::SeqCst)
+                        && self.wire.state.lock_or_recover().prompt_result.is_none()
+                    {
                         return Err(exited(method).into());
                     }
                     Ok(result?)
@@ -710,14 +725,38 @@ impl Host {
     }
 
     pub async fn stop(&self, session_id: &str) {
+        let _ = self.stop_and_settle_steers(session_id, &[]).await;
+    }
+
+    pub(crate) async fn stop_and_settle_steers(
+        &self,
+        session_id: &str,
+        steers: &[String],
+    ) -> crate::local::opencode::InterruptedSteers {
+        let mut outcome = crate::local::opencode::InterruptedSteers::default();
         let slot = self.clients.lock_or_recover().get(session_id).cloned();
         if let Some(slot) = slot {
             let mut saved = slot.lock().await;
             if let Some(client) = saved.take() {
+                if !steers.is_empty() {
+                    client.wire.fence_steers().await;
+                    for id in steers {
+                        match client.wire.settle_steer_state(id) {
+                            (Some(true), _) => outcome.read.push(id.clone()),
+                            (None, true) => outcome.unknown.push(id.clone()),
+                            (Some(false), _) | (None, false) => {}
+                        }
+                    }
+                    if !outcome.unknown.is_empty() {
+                        outcome.unknown_reason =
+                            Some("the turn was stopped before the agent answered".into());
+                    }
+                }
                 client.shutdown().await;
             }
         }
         self.prune_slots();
+        outcome
     }
 
     fn prune_slots(&self) {

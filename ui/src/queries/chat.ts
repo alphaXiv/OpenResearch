@@ -6,7 +6,8 @@ import type { WorkspaceClient } from "./client";
 import { readLiveSnapshot, mergeLiveList, markLiveUpdate } from "./live";
 import { mutations } from "./mutations";
 import type { Workspace } from "../workspace";
-import { CancelledError, infiniteQueryOptions, queryOptions, type InfiniteData, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import { CancelledError, InfiniteQueryObserver, infiniteQueryOptions, notifyManager, queryOptions, useQueryClient, type InfiniteData, type InfiniteQueryObserverResult, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import type * as api from "../api";
 import type { ShownRun } from "../runMonitor/types";
 
@@ -258,6 +259,28 @@ function inChatTurn<T>(id: string, ws: Workspace, sessionId: string, write: () =
 
 type SidebarFilter = "active" | "archived" | "all";
 type SidebarList = InfiniteData<SidebarChatPage>;
+
+/** `useInfiniteQuery` of each workspace's sidebar list, for a set of workspaces that changes. */
+export function useSidebarLists(lists: { workspace: Workspace; enabled: boolean }[], filter: SidebarFilter) {
+  const queryClient = useQueryClient();
+  const options = lists.map(({ workspace, enabled }) => ({ ...workspace.queries.listSidebarChatSessionsQuery(filter), enabled }));
+  const identities = lists.map(({ workspace }) => workspace.identity).join("\0");
+  const observers = useMemo(() => options.map((option) => new InfiniteQueryObserver(queryClient, option)), [queryClient, identities]);
+  useEffect(() => observers.forEach((observer, index) => observer.setOptions(options[index])));
+
+  const snapshot = useRef<InfiniteQueryObserverResult<SidebarList>[]>([]);
+  const read = () => {
+    const next = observers.map((observer) => observer.getCurrentResult());
+    const same = next.length === snapshot.current.length && next.every((result, index) => result === snapshot.current[index]);
+    if (!same) snapshot.current = next;
+    return snapshot.current;
+  };
+  const subscribe = useCallback((onChange: () => void) => {
+    const offs = observers.map((observer) => observer.subscribe(notifyManager.batchCalls(onChange)));
+    return () => offs.forEach((off) => off());
+  }, [observers]);
+  return useSyncExternalStore(subscribe, read, read);
+}
 type PendingWrite = { fields: Partial<ChatSession>; moving: boolean };
 
 /**
@@ -301,7 +324,7 @@ function putSidebarRow(data: SidebarList, filter: SidebarFilter, id: string, row
 }
 
 /** Whether `a` lists after `b`, in the server's newest-first order. */
-const sortsAfter = (a: { updatedAt: number; id: string }, b: { updatedAt: number; id: string }) =>
+export const sortsAfter = (a: { updatedAt: number; id: string }, b: { updatedAt: number; id: string }) =>
   a.updatedAt < b.updatedAt || a.updatedAt === b.updatedAt && a.id < b.id;
 
 /** The server's counts with the moves in flight that it has not shown yet. */
@@ -648,6 +671,27 @@ export const mutRetryQueuedMessage = mutations.define({
   },
   key: ({ args: [ws, sessionId] }) => [ws.identity, sessionId],
   describe: "retry the queued message",
+  describeResult: null,
+});
+
+export const mutSteerQueuedMessage = mutations.define({
+  id: "chat/queue/steer",
+  mutate: (ws: Workspace, sessionId: string, itemId: string) => ws.api.steerQueuedMessage(sessionId, itemId),
+  optimistic({ helpers, args: [ws, sessionId, itemId] }) {
+    helpers(ws.queryClient).updateExisting(ws.queries.getChatMessagesQuery(sessionId), (snapshot) => {
+      const target = snapshot.queued.find((item) => item.id === itemId);
+      if (!target) return snapshot;
+      return {
+        ...snapshot,
+        queued: [
+          ...snapshot.queued.filter((item) => item.id !== itemId),
+          { ...target, dispatchState: "steering" as const, canSteer: false },
+        ],
+      };
+    });
+  },
+  key: ({ args: [ws, sessionId] }) => [ws.identity, sessionId],
+  describe: "steer with the queued message",
   describeResult: null,
 });
 

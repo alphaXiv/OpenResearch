@@ -2770,6 +2770,7 @@ mod tests {
             BEGIN SELECT RAISE(FAIL, 'store reopened'); END;",
         )
         .unwrap();
+        crate::store::tests::set_up_by_another_build(&dir);
         assert!(Store::open_at(dir.clone()).is_err());
         assert!(runtime
             .store()
@@ -4008,6 +4009,7 @@ mod tests {
         older
             .execute_batch("DROP TRIGGER IF EXISTS protect_remote_cleanup")
             .unwrap();
+        crate::store::tests::set_up_by_another_build(dir.path());
         assert_eq!(released_finish_and_enqueue(&mut older), 1);
         assert_eq!(released_cleanup_due(&older), ["run"]);
 
