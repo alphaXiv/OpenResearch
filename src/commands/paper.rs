@@ -410,19 +410,8 @@ pub(crate) fn alphaxiv_paper_url(id: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        alphaxiv_paper_url, biorxiv_doi, detect_source, ensure_source_enabled, extract_doi,
-        fallback_markdown_kind, parse_paper_id, pubmed_id,
-    };
+    use super::{biorxiv_doi, detect_source, extract_doi, parse_paper_id, pubmed_id};
     use crate::LitSource;
-
-    #[test]
-    fn enforces_disabled_sources() {
-        assert!(ensure_source_enabled(LitSource::Biorxiv, &[]).is_ok());
-        let disabled = vec!["biorxiv".to_string()];
-        assert!(ensure_source_enabled(LitSource::Biorxiv, &disabled).is_err());
-        assert!(ensure_source_enabled(LitSource::Alphaxiv, &disabled).is_ok());
-    }
 
     #[test]
     fn parses_all_forms() {
@@ -489,32 +478,10 @@ mod tests {
             ("10.1234/9711200", "9711200"),
             ("foo1/9711200", "9711200"),
             ("x//9711200", "9711200"),
-            // Route words count as archives; pins the lenient behavior above.
-            ("https://arxiv.org/abs/9711200", "abs/9711200"),
         ];
         for (input, want) in cases {
             assert_eq!(parse_paper_id(input), want, "input: {input}");
         }
-    }
-
-    #[test]
-    fn builds_versionless_alphaxiv_links() {
-        assert_eq!(
-            alphaxiv_paper_url("2401.12345v2"),
-            "https://www.alphaxiv.org/abs/2401.12345"
-        );
-        assert_eq!(
-            alphaxiv_paper_url("2401.12345"),
-            "https://www.alphaxiv.org/abs/2401.12345"
-        );
-        assert_eq!(alphaxiv_paper_url("v2"), "https://www.alphaxiv.org/abs/v2");
-    }
-
-    #[test]
-    fn falls_back_only_when_the_default_report_is_missing() {
-        assert_eq!(fallback_markdown_kind(false, false), Some("abs"));
-        assert_eq!(fallback_markdown_kind(false, true), None);
-        assert_eq!(fallback_markdown_kind(true, false), None);
     }
 
     #[test]

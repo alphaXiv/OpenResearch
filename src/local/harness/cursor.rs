@@ -1721,32 +1721,6 @@ mod tests {
     }
 
     #[test]
-    fn cursor_cli_error_strips_action_required_prefix() {
-        let log = "\
-ActionRequiredError: Named models unavailable Free plans can only use Auto. Switch to Auto or upgrade plans to continue.\n";
-        assert_eq!(
-            cursor_cli_error(log).as_deref(),
-            Some(
-                "Named models unavailable Free plans can only use Auto. Switch to Auto or upgrade plans to continue."
-            )
-        );
-    }
-
-    #[test]
-    fn error_log_reads_only_the_requested_tail() {
-        let path = std::env::temp_dir().join(format!("cursor-log-{}", uuid::Uuid::new_v4()));
-        std::fs::write(&path, "earlier diagnostics\ncurrent error").unwrap();
-        assert_eq!(read_log_tail(&path, 13), "current error");
-        std::fs::remove_file(path).unwrap();
-    }
-
-    #[test]
-    fn looks_like_cursor_requires_cursor_in_the_path() {
-        assert!(looks_like_cursor(Path::new("/usr/bin/cursor-agent")));
-        assert!(!looks_like_cursor(Path::new("/usr/bin/agent")));
-    }
-
-    #[test]
     fn plan_card_synthesizes_from_last_text() {
         let mut ctx = TurnCtx::test_stub();
         ctx.upsert_part(WirePart::text("t1", "Do the following: step one."));

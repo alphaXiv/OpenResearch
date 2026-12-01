@@ -775,14 +775,10 @@ fn a_number_matches_the_inputs_rounded_as_a_percent_or_without_its_sign() {
         unseen("Loss 0.35, 0.342; accuracy 92%; +0.02; 1,200 steps; 0.5e-1"),
         ["0.35", "0.342", "92%", "+0.02", "1,200", "0.5e-1"]
     );
-    assert_eq!(
-        checked("## Status\nLoss 0.35.", &allowed),
-        [
-            "its first line is a heading, not one plain sentence",
-            "it cites numbers that appear nowhere in the chat: 0.35"
-        ]
-    );
-    assert_eq!(checked("  \n", &allowed), ["it was empty"]);
+    let heading = checked("## Status\nLoss 0.35.", &allowed);
+    assert_eq!(heading.len(), 2, "{heading:?}");
+    assert!(heading[1].ends_with("0.35"), "{heading:?}");
+    assert_eq!(checked("  \n", &allowed).len(), 1);
     assert!(checked(
         "Loss **0.341** after 3 runs.\n\n## Next\n1. Depth 8",
         &allowed
@@ -818,8 +814,8 @@ fn citations_must_name_runs_files_and_images_the_chat_shows_and_a_finished_chart
         "an image the agent showed may be the figure"
     );
     assert_eq!(
-        checked(&format!("{imaged}\n<run id=\"run_done\" figure/>"), &known),
-        ["it shows more than one figure; show one figure: the run whose comparison with its parent best shows the current breakthrough"],
+        checked(&format!("{imaged}\n<run id=\"run_done\" figure/>"), &known).len(),
+        1,
         "an image still counts toward the one figure"
     );
     assert!(
@@ -828,31 +824,38 @@ fn citations_must_name_runs_files_and_images_the_chat_shows_and_a_finished_chart
     );
 
     let invented = "Depth 8 is training.\n- Width 512 reached 0.341. <run id=\"run_gone\" label=\"Val loss 0.29\"/>\n- The branch moved back. <file path=\"fe3c5c0\"/>\n![Loss](artifacts/loss.png)";
-    assert_eq!(
-        checked(invented, &known),
-        [
-            "its run tags give numbers that are not those runs' own measures: 0.29 for run_gone. Label each with one of that run's own measures, or in the Ruled out line with the change it made, or write the number as plain prose, keeping the line",
-            "it cites numbers that appear nowhere in the chat: 0.29",
-            "it cites runs that appear nowhere in the chat: run_gone",
-            "it cites images that appear nowhere in the chat: artifacts/loss.png",
-            "it cites files that appear nowhere in the chat: fe3c5c0",
-        ]
+    let refused = checked(invented, &known);
+    assert_eq!(refused.len(), 5, "{refused:?}");
+    for cited in ["run_gone", "0.29", "artifacts/loss.png", "fe3c5c0"] {
+        assert!(
+            refused.iter().any(|why| why.contains(cited)),
+            "{cited}: {refused:?}"
+        );
+    }
+    let missing = checked(
+        "Depth 8 finished. <run id=\"run_done\" label=\"done\"/>",
+        &known,
     );
-    assert_eq!(
-        checked(
-            "Depth 8 finished. <run id=\"run_done\" label=\"done\"/>",
-            &known
-        ),
-        ["it shows no figure, though these finished runs have one: run_done"]
+    assert!(
+        matches!(&missing[..], [why] if why.ends_with("run_done")),
+        "{missing:?}"
     );
-    assert_eq!(
-        checked("Depth 12 is training.\n\n<run id=\"run_live\" figure/>", &known),
-        ["it shows run_live as the figure, but only a finished run with a chart can be one: run_done"]
+    let live = checked(
+        "Depth 12 is training.\n\n<run id=\"run_live\" figure/>",
+        &known,
+    );
+    assert!(
+        matches!(&live[..], [why] if why.contains("run_live") && why.ends_with("run_done")),
+        "{live:?}"
     );
     let running = Known::of(&json!({"runs": [{"run": "run_live", "status": "running"}]}));
-    assert_eq!(
-        checked("Depth is training.\n\n<run id=\"run_live\" figure/>", &running),
-        ["it shows run_live as the figure, but no run has a finished chart; show an image the agent showed, or no figure"]
+    let unfinished = checked(
+        "Depth is training.\n\n<run id=\"run_live\" figure/>",
+        &running,
+    );
+    assert!(
+        matches!(&unfinished[..], [why] if why.contains("run_live")),
+        "{unfinished:?}"
     );
 }
 

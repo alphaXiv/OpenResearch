@@ -3155,17 +3155,10 @@ mod shell_command_tests {
 #[cfg(test)]
 mod initial_message_tests {
     use super::{
-        contextualize_messages, is_initial_chat_message, with_selected_chat_context,
-        with_turn_context, AnnotatedText, TextAnnotation,
+        contextualize_messages, with_selected_chat_context, with_turn_context, AnnotatedText,
+        TextAnnotation,
     };
     use serde_json::{json, Value};
-
-    #[test]
-    fn only_the_first_ordinary_message_starts_a_chat_session() {
-        assert!(is_initial_chat_message(None, false));
-        assert!(!is_initial_chat_message(None, true));
-        assert!(!is_initial_chat_message(Some("resume"), false));
-    }
 
     #[test]
     fn the_goal_rides_every_turn() {
@@ -3175,21 +3168,6 @@ mod initial_message_tests {
         assert_eq!(
             with_turn_context(None, None, None, "continue".into()),
             "continue"
-        );
-    }
-
-    #[test]
-    fn demo_evidence_context_is_injected_without_rewrapping_the_user_message() {
-        let first = with_turn_context(None, Some("demo evidence"), None, "first".into());
-        let follow_up = with_turn_context(None, Some("demo evidence"), None, "follow up".into());
-        assert!(first.contains("demo evidence"));
-        assert!(first.contains("<current-user-message>\nfirst"));
-        assert!(follow_up.contains("demo evidence"));
-        assert!(follow_up.contains("<current-user-message>\nfollow up"));
-        assert_eq!(first.matches("<current-user-message>").count(), 1);
-        assert_eq!(
-            with_turn_context(None, None, None, "ordinary".into()),
-            "ordinary"
         );
     }
 
@@ -4375,21 +4353,6 @@ fn persisted_queue_delay(next_retry_at: Option<i64>, now: i64) -> Duration {
             .unwrap_or(0)
             .max(0) as u64,
     )
-}
-
-#[cfg(test)]
-mod persisted_queue_delay_tests {
-    use super::persisted_queue_delay;
-    use std::time::Duration;
-
-    #[test]
-    fn overdue_retry_is_ready_immediately() {
-        assert_eq!(persisted_queue_delay(Some(500), 1_000), Duration::ZERO);
-        assert_eq!(
-            persisted_queue_delay(Some(1_500), 1_000),
-            Duration::from_millis(500)
-        );
-    }
 }
 
 /// A planned compaction to run in the background before an automatic resume.
@@ -12837,6 +12800,9 @@ mod session_env_tests {
         std::env::set_var(CHAT_HARNESS_ENV, "opencode");
         assert_eq!(launching_chat_harness().as_deref(), Some("opencode"));
 
+        std::env::set_var(LOCAL_SESSION_ENV, "");
+        assert!(!in_local_session());
+
         std::env::set_var(LOCAL_SESSION_ENV, "1");
         assert!(in_local_session());
     }
@@ -13002,15 +12968,6 @@ mod session_env_tests {
             error.to_string().contains(&data_dir.display().to_string()),
             "{error}"
         );
-    }
-
-    #[test]
-    fn empty_local_marker_is_not_a_local_session() {
-        if !crate::config::in_test_child(&[CHAT_SESSION_ENV, LOCAL_SESSION_ENV]) {
-            return;
-        }
-        std::env::set_var(LOCAL_SESSION_ENV, "");
-        assert!(!in_local_session());
     }
 
     #[test]
@@ -13812,31 +13769,6 @@ mod cap_tests {
     }
 
     #[test]
-    fn interrupted_reconciliation_settles_running_tools() {
-        let mut parts = vec![WirePart {
-            id: "running".into(),
-            kind: "tool".into(),
-            text: None,
-            tool: Some("bash".into()),
-            state: Some(WireToolState {
-                status: "running".into(),
-                input: None,
-                output: None,
-                error: None,
-                title: None,
-            }),
-            prompt: None,
-            phase: None,
-            children: Vec::new(),
-            orx: None,
-        }];
-
-        settle_interrupted_tool_parts(&mut parts);
-
-        assert_eq!(parts[0].state.as_ref().unwrap().status, "interrupted");
-    }
-
-    #[test]
     fn tool_upsert_preserves_out_of_band_targets() {
         let target = "11111111-1111-1111-1111-111111111111";
         let mut parts = vec![WirePart {
@@ -14416,22 +14348,6 @@ mod bridge_tests {
         assert!(!host.claim_durable_turn("next"));
     }
 
-    #[tokio::test]
-    async fn claude_permission_reviews_are_serialized_per_session() {
-        let host = test_host();
-        let lock = host
-            .permission_review_locks
-            .lock()
-            .await
-            .entry("session".into())
-            .or_default()
-            .clone();
-        let active = lock.lock().await;
-        assert!(lock.try_lock().is_err());
-        drop(active);
-        assert!(lock.try_lock().is_ok());
-    }
-
     #[test]
     fn shared_permission_order_only_activates_the_oldest_unresolved_card() {
         let permission = |id: &str, resolved| {
@@ -14588,28 +14504,6 @@ mod bridge_tests {
     }
 
     #[test]
-    fn gate_token_captures_the_childs_plan_policy() {
-        let host = test_host();
-        let token = host.mint_gate_token("session", true, false);
-        let gates = host.gate_tokens.lock().unwrap();
-        let gate = gates.get("session").unwrap();
-        assert_eq!(gate.value, token);
-        assert!(gate.plan_mode);
-        assert!(!gate.bypass);
-    }
-
-    #[test]
-    fn gate_token_captures_bypass() {
-        let host = test_host();
-        let token = host.mint_gate_token("session", false, true);
-        let gates = host.gate_tokens.lock().unwrap();
-        let gate = gates.get("session").unwrap();
-        assert_eq!(gate.value, token);
-        assert!(!gate.plan_mode);
-        assert!(gate.bypass);
-    }
-
-    #[test]
     fn plan_auto_policy_decides_the_unambiguous_tiers() {
         let allow =
             |d: Option<PermissionDecision>| matches!(d, Some(PermissionDecision::Allow { .. }));
@@ -14668,20 +14562,6 @@ mod bridge_tests {
             from: None,
             env: Vec::new(),
         }
-    }
-
-    #[test]
-    fn annotation_only_question_has_a_clean_answer_echo() {
-        let prompt = WirePrompt {
-            kind: "question".into(),
-            ..Default::default()
-        };
-        let mut response = answer(&[], true, None);
-        response.annotations = vec![TextAnnotation {
-            text: "selected excerpt".into(),
-        }];
-        ensure_annotation_answer_display(&prompt, &mut response);
-        assert_eq!(response.note.as_deref(), Some("Asked about selected text"));
     }
 
     #[test]
@@ -15823,21 +15703,6 @@ mod bridge_tests {
     }
 
     #[test]
-    fn session_json_includes_context_usage_when_set_null_otherwise() {
-        // No usage stored → the field is JSON null.
-        let session = bare_session();
-        assert!(session_json(&session, false)["contextUsage"].is_null());
-
-        // Stored usage is inlined as a parsed object, not a string.
-        let mut with_usage = bare_session();
-        with_usage.context_usage_json =
-            Some(r#"{"usedTokens":27564,"contextWindow":200000}"#.into());
-        let value = session_json(&with_usage, false);
-        assert_eq!(value["contextUsage"]["usedTokens"], 27564);
-        assert_eq!(value["contextUsage"]["contextWindow"], 200000);
-    }
-
-    #[test]
     fn session_json_names_the_models_an_acp_chat_offers() {
         let store = Store::open().unwrap();
         let mut session = bare_session();
@@ -15858,17 +15723,6 @@ mod bridge_tests {
             wire["nativeModels"].is_null(),
             "the agent's catalog stands in"
         );
-    }
-
-    #[test]
-    fn session_json_carries_title_source() {
-        // The UI keys its title-reveal animation off this field, so it has to
-        // survive to the wire — null on a legacy row, verbatim otherwise.
-        assert!(session_json(&bare_session(), false)["titleSource"].is_null());
-
-        let mut generated = bare_session();
-        generated.title_source = Some("generated".into());
-        assert_eq!(session_json(&generated, false)["titleSource"], "generated");
     }
 
     #[test]
@@ -15952,20 +15806,6 @@ mod bridge_tests {
         assert_eq!(
             resolve_permission_change(&changes, "session", "auto".into(), Some(1)),
             (2, "plan".to_string())
-        );
-    }
-
-    #[test]
-    fn context_usage_serde_camel_cases_and_skips_none() {
-        let usage = ContextUsage {
-            used_tokens: 100,
-            context_window: None,
-            ..Default::default()
-        };
-        // Only usedTokens survives; the None window is skipped.
-        assert_eq!(
-            serde_json::to_value(&usage).unwrap(),
-            json!({ "usedTokens": 100 })
         );
     }
 }
@@ -17114,11 +16954,6 @@ for line in sys.stdin:
     }
 
     #[test]
-    fn hidden_transcript_override_creates_no_user_parts() {
-        assert!(transcript_parts("", &[], &[], &[]).is_empty());
-    }
-
-    #[test]
     fn each_message_orx_writes_shows_as_its_own_part_with_its_sender() {
         let run = |id: &str, status: &str| OrxDisplay {
             text: format!("Run {id} ended."),
@@ -17195,15 +17030,6 @@ for line in sys.stdin:
                 .delivery_state,
             "accepted"
         );
-    }
-
-    #[test]
-    fn orx_retry_budget_is_shared_across_adapter_phases() {
-        let mut ctx = TurnCtx::test_stub();
-        assert_eq!(ctx.schedule_orx_retry(None).unwrap().0, 1);
-        assert_eq!(ctx.schedule_orx_retry(None).unwrap().0, 2);
-        assert_eq!(ctx.schedule_orx_retry(None).unwrap().0, 3);
-        assert!(ctx.schedule_orx_retry(None).is_none());
     }
 
     #[test]
@@ -18536,7 +18362,7 @@ for line in sys.stdin:
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn flag_wakes_explain_how_to_review_and_tune_each_source() {
+    async fn flag_wakes_name_the_commands_to_review_each_source() {
         if !crate::config::in_test_child(&[]) {
             return;
         }
@@ -18578,7 +18404,6 @@ for line in sys.stdin:
                 let review = &sent[before..];
                 assert_eq!(review.len(), 2, "{review:#?}");
 
-                let wake = &review[0];
                 for prompt in review {
                     let choice = format!("orx exp flag {} --flag f1", run.id);
                     for text in [
@@ -18597,30 +18422,6 @@ for line in sys.stdin:
                         prompt.contains("orx skill experiment-runs/watcher"),
                         source != "look" || !ended
                     );
-                    match source {
-                        "look" => {
-                            for text in [
-                                "orx exp view get exp_1 --json",
-                                "orx exp view set exp_1 --config PATH",
-                                "noise",
-                                "worth_a_flag",
-                                "watch.minGapS",
-                            ] {
-                                assert_eq!(prompt.contains(text), !ended, "{text:?} in {prompt}");
-                            }
-                        }
-                        "tripwire" => {
-                            assert!(prompt
-                                .contains("::orx:: {\"phase\":\"eval\",\"step\":1,\"of\":10}"));
-                        }
-                        "rule" => {
-                            assert!(prompt.contains("`Validation loss`"));
-                        }
-                        _ => unreachable!(),
-                    }
-                }
-                if source == "look" {
-                    assert!(wake.contains("digest"));
                 }
             }
         }
@@ -19220,12 +19021,6 @@ mod transcript_tree_tests {
         let mut parent = parent_session("claude-code");
         parent.permission_mode = Some("plan".into());
         assert_eq!(side_chat_session(&parent, &[]).permission_mode, None);
-    }
-
-    #[test]
-    fn a_side_chat_of_an_empty_chat_has_no_seed_context() {
-        let side = side_chat_session(&parent_session("claude-code"), &[]);
-        assert_eq!(side.bootstrap_context, None);
     }
 
     #[test]

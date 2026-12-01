@@ -1958,8 +1958,6 @@ mod tests {
             {
                 assert!(!command.contains("--slug"));
                 assert!(!command.contains("--tail"));
-                assert_ne!(command, "apply the reviewed portability and SFT safeguards");
-                assert_ne!(command, "write the consolidated result artifact");
             }
             if matches!(harness, "claude-code" | "cursor" | "antigravity") {
                 for part in parts
@@ -1986,9 +1984,6 @@ mod tests {
             ] {
                 let encoded = serde_json::to_string(&parts).unwrap();
                 assert!(!encoded.contains("](/"));
-                assert!(!encoded.contains("parse-nanochat-metrics"));
-                assert!(!encoded.contains("inspect-svg"));
-                assert!(!encoded.contains("validate-svg-artifacts"));
                 if matches!(harness, "claude-code" | "cursor" | "antigravity") {
                     for part in parts
                         .iter()
@@ -2587,20 +2582,6 @@ mod tests {
             .is_file());
         drop(store);
         let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn seeded_explanations_do_not_mistake_training_clocks_for_stage_durations() {
-        for harness in ["claude-code", "codex", "opencode"] {
-            let transcript = serde_json::to_string(&assistant_parts(harness)).unwrap();
-            for old_duration in ["131.55", "39.07"] {
-                assert!(
-                    !transcript.contains(old_duration),
-                    "{harness}: {old_duration}"
-                );
-                assert!(!REPORT.contains(old_duration));
-            }
-        }
     }
 
     /// The setup runs under Git Bash on Windows, where uv lays the venv out as

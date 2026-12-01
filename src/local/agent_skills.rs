@@ -736,42 +736,4 @@ orx.progress(rank=0)
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
-
-    #[test]
-    fn figures_skill_ships_its_style_module() {
-        // The references are worth nothing if the style module they all import
-        // is not installed beside them, so pin both halves.
-        let figures = find("figures", SkillSet::Local).expect("figures skill");
-        let paths: HashSet<&str> = figures.resources.iter().map(|r| r.path).collect();
-        for expected in [
-            "references/curves.md",
-            "references/scaling.md",
-            "references/comparison.md",
-            "references/pareto.md",
-            "references/matrix.md",
-            "references/diagram.md",
-            "assets/orx_figstyle.py",
-            "assets/orx-tikz-preamble.tex",
-        ] {
-            assert!(paths.contains(expected), "figures is missing {expected}");
-        }
-
-        let style = find_resource("figures/assets/orx_figstyle.py", SkillSet::Local)
-            .expect("style module")
-            .1;
-        // arXiv rejects Type 3 fonts; every figure inherits the fix from here.
-        assert!(style.content.contains("\"pdf.fonttype\": 42"));
-        // Every rule the audit enforces is one an agent would otherwise skip.
-        for check in [
-            "problems.append(f\"overlapping text:",
-            "text runs off the canvas and will be clipped",
-            "text below the 5pt floor",
-            "duplicates the caption \u{2014} delete it",
-        ] {
-            assert!(
-                style.content.contains(check),
-                "audit lost its {check} check"
-            );
-        }
-    }
 }

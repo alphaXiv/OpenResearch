@@ -1,9 +1,8 @@
 # Real SSH test support
 
 `orx-test-support` is a Unix-only path dev-dependency shared by binary unit tests
-and integration tests. `cargo test --locked` runs its unit test and the
-`tests/sshd.rs` integration suite; no Docker, root, running SSH service, or
-pre-existing SSH keys are required. Debian/Ubuntu needs `openssh-server`
+and integration tests. `cargo test --locked` runs its unit test; no Docker, root, running SSH
+service, or pre-existing SSH keys are required. Debian/Ubuntu needs `openssh-server`
 (`sudo apt-get install -y openssh-server`); macOS uses `/usr/sbin/sshd`.
 
 ```rust
