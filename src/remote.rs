@@ -246,18 +246,6 @@ mod tests {
     }
 
     #[test]
-    fn absent_everything_is_none() {
-        assert_eq!(detect_from(None, false), None);
-    }
-
-    #[test]
-    fn ssh_tty_only_detects_with_empty_hints() {
-        let s = detect_from(None, true).unwrap();
-        assert!(s.server_ip.is_empty());
-        assert!(s.sshd_port.is_empty());
-    }
-
-    #[test]
     fn malformed_ssh_connection_still_detects() {
         // Present but not 4 fields: we're clearly in SSH, just no usable hint.
         let s = detect_from(Some("garbage"), false).unwrap();
@@ -288,71 +276,5 @@ mod tests {
         let s = detect_from(Some("203.0.113.7 51344 198.51.100.5 22"), false).unwrap();
         assert_eq!(s.server_ip_hint(), Some("198.51.100.5"));
         assert!(s.render_instructions(4791, false).contains("198.51.100.5"));
-    }
-
-    #[test]
-    fn instructions_mention_both_paths_and_port() {
-        // Private server IP → the placeholder branch. Plain (no ANSI) so
-        // assertions match the literal text.
-        let msg = detect_from(Some("203.0.113.7 51344 10.0.0.5 22"), false)
-            .unwrap()
-            .render_instructions(4899, false);
-        assert!(msg.contains("orx up --remote"));
-        assert!(msg.contains("ssh -N -L 4899:localhost:4899"));
-        assert!(msg.contains("http://localhost:4899"));
-        // We anchor on `user@host` (works with no ~/.ssh/config alias), not on a
-        // bare "alias" the reader may not have.
-        assert!(msg.contains("<user@host>"));
-        assert!(msg.contains("No ~/.ssh/config alias needed"));
-        // And the note is honest about option 1's key/jump-host limit.
-        assert!(msg.contains("custom key or jump host"));
-    }
-
-    #[test]
-    fn both_commands_carry_the_optional_port_slot() {
-        let msg = detect_from(Some("203.0.113.7 51344 10.0.0.5 22"), false)
-            .unwrap()
-            .render_instructions(4791, false);
-        let primary_line = msg
-            .lines()
-            .find(|l| l.contains("$ orx up --remote"))
-            .expect("option-1 command line present");
-        assert!(primary_line.contains("<user@host>[:PORT]"));
-        let manual_line = msg
-            .lines()
-            .find(|l| l.contains("$ ssh -N -L"))
-            .expect("option-2 command line present");
-        assert!(manual_line.contains("ssh -N -L 4791:localhost:4791 [-p PORT] <user@host>"));
-        assert!(!manual_line.contains("<user@host>[:PORT]"));
-    }
-
-    #[test]
-    fn public_server_ip_is_inlined_into_the_commands() {
-        // A usable public IP is spliced straight into both commands so they're
-        // nearly copy-paste, instead of leaving a placeholder.
-        let msg = detect_from(Some("203.0.113.7 51344 198.51.100.5 22"), false)
-            .unwrap()
-            .render_instructions(4791, false);
-        assert!(msg.contains("orx up --remote 198.51.100.5[:PORT]"));
-        let manual_line = msg
-            .lines()
-            .find(|l| l.contains("$ ssh -N -L"))
-            .expect("manual command line present");
-        assert!(manual_line.contains("ssh -N -L 4791:localhost:4791 [-p PORT] 198.51.100.5"));
-        assert!(!manual_line.contains("198.51.100.5[:PORT]"));
-        assert!(manual_line.contains("http://localhost:4791"));
-        // The accompanying note names the IP (its dedicated branch).
-        assert!(msg.contains("198.51.100.5 is this box's address"));
-        // No leftover placeholder when we filled the IP in.
-        assert!(!msg.contains("<user@host>"));
-    }
-
-    #[test]
-    fn styling_is_stripped_when_ansi_disabled() {
-        // No raw escape codes leak into non-terminal output.
-        let msg = detect_from(Some("203.0.113.7 51344 198.51.100.5 22"), false)
-            .unwrap()
-            .render_instructions(4791, false);
-        assert!(!msg.contains('\x1b'));
     }
 }

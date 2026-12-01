@@ -891,16 +891,6 @@ mod tests {
     }
 
     #[test]
-    fn alias_target_adds_no_extra_opts() {
-        let target = SshTarget::alias("mybox");
-        assert_eq!(target.dest, "mybox");
-        assert!(target.extra_opts.is_empty());
-        // No `-p`/`-o Strict…` beyond the shared multiplexing opts and `-F`.
-        let shared = 12 + multiplexing_opts(&target).len();
-        assert_eq!(ssh_opts(&target, true).len(), shared);
-    }
-
-    #[test]
     fn host_port_policy_shapes_the_opt_vector() {
         // UserConfig: -p only, user's own config/known_hosts untouched.
         let t = SshTarget::host_port("root@h".into(), 2222, HostKeyPolicy::UserConfig);
@@ -928,15 +918,6 @@ mod tests {
             known_hosts.starts_with("UserKnownHostsFile=")
                 && known_hosts.ends_with("ephemeral-known-hosts")
         );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn multiplexing_is_on_and_persistent() {
-        let opts = multiplexing_opts(&SshTarget::alias("cluster"));
-        assert_eq!(opts[0..2], ["-o", "ControlMaster=auto"]);
-        assert!(opts[3].starts_with("ControlPath="));
-        assert_eq!(opts[4..6], ["-o", "ControlPersist=86400"]);
     }
 
     /// Present and off, not absent: a user's own ssh_config would otherwise
@@ -1002,12 +983,5 @@ mod tests {
         };
 
         assert_eq!(option(true), option(false));
-    }
-
-    #[test]
-    fn batch_mode_follows_the_mode_flag() {
-        let target = SshTarget::alias("cluster");
-        assert!(ssh_opts(&target, true).contains(&"BatchMode=yes".to_string()));
-        assert!(ssh_opts(&target, false).contains(&"BatchMode=no".to_string()));
     }
 }

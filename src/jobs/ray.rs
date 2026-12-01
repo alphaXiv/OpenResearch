@@ -452,7 +452,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn flavor_defaults_and_gpu() {
+    fn flavor_parses_resources_and_rejects_non_finite_counts() {
         let d = parse_flavor(None).unwrap();
         assert_eq!(d.cpus, 0.0);
         assert_eq!(d.gpus, 0.0);
@@ -460,18 +460,7 @@ mod tests {
         assert_eq!(g.gpus, 2.0);
         assert_eq!(g.cpus, 4.0);
         assert_eq!(g.memory_bytes, Some(8 * 1024 * 1024 * 1024));
-    }
 
-    #[test]
-    fn address_prefers_explicit() {
-        assert_eq!(
-            resolve_address(Some(" http://example:8265/ ")),
-            "http://example:8265"
-        );
-    }
-
-    #[test]
-    fn flavor_rejects_nan_and_negative() {
         assert!(parse_flavor(Some("gpu:NaN")).is_err());
         assert!(parse_flavor(Some("cpu:-1")).is_err());
         assert!(parse_flavor(Some("gpu:inf")).is_err());

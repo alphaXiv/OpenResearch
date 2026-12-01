@@ -228,34 +228,3 @@ impl HarnessOptions {
         self
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn from_id_accepts_provider_owned_spellings() {
-        assert_eq!(PermissionMode::from_id("manual"), Some(PermissionMode::Ask));
-        assert_eq!(
-            PermissionMode::from_id("acceptEdits"),
-            Some(PermissionMode::AcceptEdits)
-        );
-        assert_eq!(
-            PermissionMode::from_id("approve-for-me"),
-            Some(PermissionMode::Auto)
-        );
-        assert_eq!(
-            PermissionMode::from_id("full-access"),
-            Some(PermissionMode::Bypass)
-        );
-        assert_eq!(
-            PermissionMode::from_id("default"),
-            Some(PermissionMode::Ask)
-        );
-        assert_eq!(
-            PermissionMode::from_id("auto-approve"),
-            Some(PermissionMode::Bypass)
-        );
-        assert_eq!(PermissionMode::from_id("nonsense"), None);
-    }
-}

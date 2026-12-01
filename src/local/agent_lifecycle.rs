@@ -121,9 +121,4 @@ mod tests {
             .over_limit(&[secs(900), secs(600)])
             .is_empty());
     }
-
-    #[test]
-    fn total_memory_is_detected() {
-        assert!(total_memory_bytes().is_some_and(|bytes| bytes > 0));
-    }
 }

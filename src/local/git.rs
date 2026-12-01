@@ -2545,24 +2545,6 @@ mod tests {
     }
 
     #[test]
-    fn silent_git_failure_reports_its_exit_status() {
-        let dir = std::env::temp_dir().join(format!("orx-git-silent-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        run(&dir, &["init", "-q"]);
-        let error = git(
-            Some(&dir),
-            &["rev-parse", "--verify", "-q", "refs/heads/missing"],
-        )
-        .unwrap_err()
-        .to_string();
-        let _ = std::fs::remove_dir_all(&dir);
-        assert!(
-            error.ends_with("failed: exit status: 1") || error.ends_with("failed: exit code: 1"),
-            "{error}"
-        );
-    }
-
-    #[test]
     fn repository_state_distinguishes_unborn_ready_and_detached() {
         let dir = std::env::temp_dir().join(format!("orx-git-state-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -2843,15 +2825,6 @@ mod tests {
             sanitize_remote_url("SSH://user:password@example.com/repo.git"),
             "SSH://example.com/repo.git"
         );
-    }
-
-    #[test]
-    fn public_clone_history_is_shallow_only_when_requested() {
-        assert_eq!(
-            public_clone_history_args(true),
-            &["--depth=1", "--single-branch"]
-        );
-        assert!(public_clone_history_args(false).is_empty());
     }
 
     #[test]

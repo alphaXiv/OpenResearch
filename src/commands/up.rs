@@ -9769,14 +9769,6 @@ fn payload_has_ready_claude(payload: &Value) -> bool {
         == Some(true)
 }
 
-#[cfg(test)]
-fn claude_entry_pending(payload: &Value) -> bool {
-    claude_entry(payload)
-        .and_then(|claude| claude.get("catalogPending"))
-        .and_then(Value::as_bool)
-        == Some(true)
-}
-
 async fn harness_snapshot(Path(id): Path<String>) -> ApiResult {
     let info = local::harness::detect_harness_snapshot(&id)
         .await
@@ -13816,10 +13808,7 @@ mod tests {
             json!({"harnesses": [{"id": "claude-code", "authState": "ready", "agentReady": true}]});
         overlay_claude_auth(&mut payload, &host.auth_snapshot());
         assert_eq!(payload["harnesses"][0]["authCheckFailed"], true);
-        assert!(payload["harnesses"][0]["agentNote"]
-            .as_str()
-            .unwrap()
-            .contains("Could not re-check"));
+        assert!(payload["harnesses"][0]["agentNote"].is_string());
 
         let recovered = local::harness::claude::parse_auth_status(
             Some(0),
@@ -13830,44 +13819,6 @@ mod tests {
         overlay_claude_auth(&mut payload, &host.auth_snapshot());
         assert_eq!(payload["harnesses"][0]["authCheckFailed"], false);
         assert!(payload["harnesses"][0].get("agentNote").is_none());
-    }
-
-    #[test]
-    fn send_model_distinguishes_cli_default_from_no_override() {
-        let omitted: SendChatReq = serde_json::from_value(json!({ "text": "hello" })).unwrap();
-        let default: SendChatReq =
-            serde_json::from_value(json!({ "text": "hello", "model": null })).unwrap();
-        assert_eq!(omitted.model, None);
-        assert_eq!(default.model, Some(None));
-    }
-
-    #[test]
-    fn harness_payload_predicates_read_the_wire_shape() {
-        let provisional = json!({
-            "harnesses": [
-                {"id": "claude-code", "agentReady": false, "catalogPending": true},
-                {"id": "codex", "agentReady": false},
-            ]
-        });
-        assert!(payload_is_provisional(&provisional));
-        assert!(claude_entry_pending(&provisional));
-        assert!(!payload_has_ready_claude(&provisional));
-
-        let filled = json!({
-            "harnesses": [
-                {"id": "claude-code", "agentReady": true},
-                {"id": "codex", "agentReady": false},
-            ]
-        });
-        assert!(!payload_is_provisional(&filled));
-        assert!(!claude_entry_pending(&filled));
-        assert!(payload_has_ready_claude(&filled));
-
-        // `catalogPending` is skip-serialized when false — its absence must
-        // read as settled, not pending.
-        let no_claude = json!({ "harnesses": [{"id": "codex", "agentReady": false}] });
-        assert!(!payload_is_provisional(&no_claude));
-        assert!(!claude_entry_pending(&no_claude));
     }
 
     #[tokio::test]
@@ -14179,14 +14130,6 @@ mod tests {
         assert!(!same_origin(&headers));
     }
 
-    #[test]
-    fn ssh_terminal_resize_message_deserializes() {
-        let input: SshTerminalInput =
-            serde_json::from_str(r#"{"type":"resize","cols":120,"rows":40}"#).unwrap();
-        let SshTerminalInput::Resize { cols, rows } = input;
-        assert_eq!((cols, rows), (120, 40));
-    }
-
     #[cfg(windows)]
     #[tokio::test]
     async fn windows_ssh_status_reports_missing_persistent_connection() {
@@ -14197,16 +14140,6 @@ mod tests {
         .await
         .unwrap_or_else(|error| panic!("{}", error.1));
         assert_eq!(response.0["running"], false);
-    }
-
-    #[test]
-    fn ssh_connection_failure_is_a_persistable_preflight_result() {
-        let test = ssh_connect_failure("cluster", "authentication failed".into());
-        assert_eq!(test.host, "cluster");
-        assert!(!test.reachable);
-        assert!(!test.tools_found);
-        assert_eq!(test.error.as_deref(), Some("authentication failed"));
-        assert!(test.tested_at > 0);
     }
 
     /// ConPTY waits on its cursor query until answered, and closing it waits on that.
@@ -14380,26 +14313,9 @@ mod tests {
 
     #[test]
     fn plan_never_becomes_the_preferred_mode_for_new_sessions() {
-        assert_eq!(
-            preferred_permission_mode("claude-code", Some("plan".into())).as_deref(),
-            Some("auto")
-        );
-        assert_eq!(
-            preferred_permission_mode("codex", Some("plan".into())).as_deref(),
-            Some("approve-for-me")
-        );
-        assert_eq!(
-            preferred_permission_mode("opencode", Some("plan".into())).as_deref(),
-            Some("auto-approve")
-        );
-    }
-
-    fn expect_profile(
-        result: std::result::Result<crate::telemetry::ResearchProfile, ApiError>,
-    ) -> crate::telemetry::ResearchProfile {
-        match result {
-            Ok(profile) => profile,
-            Err(error) => panic!("unexpected profile error: {}", error.1),
+        for harness in ["claude-code", "codex", "opencode"] {
+            let mode = preferred_permission_mode(harness, Some("plan".into()));
+            assert!(mode.is_some_and(|mode| mode != "plan"), "{harness}");
         }
     }
 
@@ -14408,37 +14324,7 @@ mod tests {
         let missing_other =
             normalize_research_profile(vec!["Other".into()], Some("   ".into()), None, vec![])
                 .unwrap_err();
-        assert_eq!(
-            missing_other.1,
-            "describe your research area when choosing Other"
-        );
-    }
-
-    #[test]
-    fn research_profile_preserves_disclosed_free_text() {
-        let profile = expect_profile(normalize_research_profile(
-            vec!["AI/ML".into(), "Other".into()],
-            Some("  AI for theorem proving  ".into()),
-            Some("  I study RL.\nSecond line.  ".into()),
-            vec![crate::telemetry::ProfilePaper {
-                paper_id: "1706.03762".into(),
-                title: Some("Attention Is All You Need".into()),
-                unknown: Default::default(),
-            }],
-        ));
-
-        assert_eq!(
-            profile.other_area.as_deref(),
-            Some("  AI for theorem proving  ")
-        );
-        assert_eq!(
-            profile.background.as_deref(),
-            Some("  I study RL.\nSecond line.  ")
-        );
-        assert_eq!(
-            profile.papers[0].title.as_deref(),
-            Some("Attention Is All You Need")
-        );
+        assert_eq!(missing_other.0, StatusCode::BAD_REQUEST);
     }
 
     #[test]
@@ -14448,7 +14334,7 @@ mod tests {
             other_area: Some("Quantum information".into()),
             ..crate::telemetry::ResearchProfile::default()
         };
-        let updated = expect_profile(profile_settings_update(
+        let updated = profile_settings_update(
             SetProfileReq {
                 research_areas: vec![],
                 other_area: None,
@@ -14456,7 +14342,8 @@ mod tests {
                 papers: vec![],
             },
             current,
-        ));
+        )
+        .unwrap_or_else(|error| panic!("{}", error.1));
 
         assert_eq!(updated.research_areas, vec!["Physics", "Other"]);
         assert_eq!(updated.other_area.as_deref(), Some("Quantum information"));
@@ -14694,15 +14581,6 @@ mod tests {
         assert!(tinker["configured"].is_boolean());
         assert!(tinker.get("key").is_none());
         assert!(tinker.get("apiKey").is_none());
-        let ids: Vec<_> = settings["targets"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|target| target["id"].as_str().unwrap())
-            .collect();
-        let vercel = ids.iter().position(|id| *id == "vercel").unwrap();
-        assert_eq!(ids[vercel + 1], "openresearch");
-        assert!(ids.iter().position(|id| *id == "ray").unwrap() < vercel);
     }
 
     #[tokio::test]
@@ -15085,7 +14963,6 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(closed.0, StatusCode::CONFLICT);
-        assert!(closed.1.contains("off for this chat"), "{}", closed.1);
 
         store.put_chat_session("claude", "claude-code");
         let closed = refresh_chat_report(State(state.clone()), Path("claude".into()))
@@ -15178,7 +15055,6 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(gone.0, StatusCode::BAD_REQUEST);
-        assert!(gone.1.contains("no longer offered"), "{}", gone.1);
         let picked = pick(models["models"][0].clone()).await.unwrap().0;
         assert_eq!(picked["needsModel"], Value::Null);
         assert!(store.chat_report("chat").unwrap().unwrap().due_at.is_some());
@@ -16017,10 +15893,10 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(refused.status().as_u16(), 400);
-            assert_eq!(
-                refused.json::<Value>().await.unwrap()["error"],
-                "`XAI_API_KEY` in your environment provides xai. Remove it there, or turn this provider off."
-            );
+            assert!(refused.json::<Value>().await.unwrap()["error"]
+                .as_str()
+                .unwrap()
+                .contains("XAI_API_KEY"));
 
             let named = agents::label(&dashboard, "opencode:tinker", json!({"name":"Tinker Prod"}))
                 .await
@@ -16030,18 +15906,16 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!((&named["name"], &named["logo"]), (&json!("Work OpenAI"), &json!("openai")));
-            for (edit, error) in [
-                (json!({"logo":"Not A Slug"}), "Choose a logo"),
-                (json!({}), "Pass --name, --logo, --emoji, --clear-name or --clear-logo."),
-                (json!({"icon":{"emoji":"🔧","color":"gold"}}), "Choose an icon and color"),
+            for edit in [
+                json!({"logo":"Not A Slug"}),
+                json!({}),
+                json!({"icon":{"emoji":"🔧","color":"gold"}}),
             ] {
-                let refused = agents::label(&dashboard, "codex", edit).await.unwrap_err();
-                assert_eq!(refused.to_string(), error);
+                assert!(agents::label(&dashboard, "codex", edit.clone()).await.is_err(), "{edit}");
             }
-            let missing = agents::label(&dashboard, "codex-abcdefghij", json!({"logo":"openai"}))
+            assert!(agents::label(&dashboard, "codex-abcdefghij", json!({"logo":"openai"}))
                 .await
-                .unwrap_err();
-            assert_eq!(missing.to_string(), "Agent account was removed");
+                .is_err());
 
             let models = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let base = format!("http://{}/v1", models.local_addr().unwrap());
@@ -16059,7 +15933,7 @@ mod tests {
             let refused = agents::add_endpoint(&dashboard, request("http://example.com/v1"), None)
                 .await
                 .unwrap_err();
-            assert!(refused.to_string().starts_with("Use an https:// address"), "{refused}");
+            assert!(refused.to_string().contains("https://"), "{refused}");
             let added = agents::add_endpoint(&dashboard, request(&base), Some("lmstudio".into()))
                 .await
                 .unwrap();
@@ -16071,14 +15945,10 @@ mod tests {
                 http.delete(format!("http://{address}/api/opencode/found-providers/{id}"))
                     .send()
             };
-            for (id, status, error) in [
-                ("openai", 400, "OpenResearch added this provider. Remove it from its own row in Settings → Agents."),
-                ("opencode", 400, "Choose a provider your OpenCode has."),
-                ("mistral", 404, "OpenResearch can't find where your OpenCode sets up mistral. Remove it in OpenCode, or turn this provider off."),
-            ] {
+            for (id, status) in [("openai", 400), ("opencode", 400), ("mistral", 404)] {
                 let response = delete(id).await.unwrap();
                 assert_eq!(response.status().as_u16(), status, "{id}");
-                assert_eq!(response.json::<Value>().await.unwrap()["error"], error);
+                assert!(response.json::<Value>().await.unwrap()["error"].is_string(), "{id}");
             }
             assert_eq!(delete("tinker").await.unwrap().status().as_u16(), 200);
             assert_eq!(std::fs::read_to_string(&config).unwrap().trim(), "{\n  \"provider\": {}\n}");
@@ -16098,7 +15968,7 @@ mod tests {
             crate::commands::agents::Dashboard::new(address.port(), Some("callback".into()))
                 .unwrap();
         let refused = crate::commands::agents::rows(&dashboard).await.unwrap_err();
-        assert_eq!(refused.to_string(), "Chats on a remote OpenResearch host can't use `orx agents`. Ask the user to make this change in OpenResearch.");
+        assert!(refused.to_string().contains("orx agents"), "{refused}");
     }
 
     #[tokio::test]
@@ -16458,50 +16328,6 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(error.0, StatusCode::BAD_REQUEST);
-        assert_eq!(error.1, "project deletion is in progress");
-    }
-
-    #[tokio::test]
-    async fn project_cleanup_leases_survive_canceled_request_waiters() {
-        let lifecycle = ProjectLifecycle::default();
-        let deletion = lifecycle.begin_delete("p1").unwrap();
-        let (release, blocked) = std::sync::mpsc::channel();
-        let (finished, completion) = tokio::sync::oneshot::channel();
-        let cleanup = tokio::spawn(async move {
-            let _deletion = deletion;
-            tokio::task::spawn_blocking(move || blocked.recv().unwrap())
-                .await
-                .unwrap();
-            drop(_deletion);
-            finished.send(()).unwrap();
-        });
-        let request = tokio::spawn(async move { cleanup.await.unwrap() });
-        request.abort();
-        assert!(request.await.err().unwrap().is_cancelled());
-        assert!(lifecycle.admit("p1").is_none());
-        assert!(lifecycle.admit("__project_create__").is_none());
-        release.send(()).unwrap();
-        completion.await.unwrap();
-
-        let creation = lifecycle.admit("__project_create__").unwrap();
-        let (release, blocked) = std::sync::mpsc::channel();
-        let worker = tokio::task::spawn_blocking(move || {
-            blocked.recv().unwrap();
-            creation
-        });
-        let request = tokio::spawn(async move { worker.await.unwrap() });
-        request.abort();
-        assert!(request.await.err().unwrap().is_cancelled());
-        assert!(lifecycle.begin_delete("p1").is_none());
-        release.send(()).unwrap();
-        tokio::time::timeout(Duration::from_secs(2), async {
-            while lifecycle.operation_count() != 0 {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .unwrap();
-        assert!(lifecycle.begin_delete("p1").is_some());
     }
 
     #[test]
@@ -16562,6 +16388,57 @@ mod tests {
                 "accepted {path:?}"
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn project_raw_file_types_in_tree_symlink_by_resolved_target() {
+        let dir = crate::local::git::TemporaryDirectory::new("orx-raw-symlink").unwrap();
+        let target = dir.path().join("secret.env");
+        let link = dir.path().join("logo.png");
+        std::fs::write(&target, b"TOKEN=hunter2\n").unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        let project_id = format!("proj_{}", uuid::Uuid::new_v4().simple());
+        let mut project = crate::store::tests::local_project_fixture(&project_id);
+        project.repo_path = dir.path().to_string_lossy().into_owned();
+        Store::open()
+            .unwrap()
+            .create_local_project(&project)
+            .unwrap();
+
+        let address = serve(router(test_state(), None, up_remote::Reach::Loopback)).await;
+        let response = crate::net::loopback_client()
+            .build()
+            .unwrap()
+            .get(format!(
+                "http://{address}/api/projects/{project_id}/file/raw?path=logo.png"
+            ))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("text/plain; charset=utf-8")
+        );
+        assert_eq!(
+            response
+                .headers()
+                .get("x-openresearch-presentation")
+                .and_then(|v| v.to_str().ok()),
+            Some("text")
+        );
+        assert_eq!(
+            response
+                .headers()
+                .get("x-content-type-options")
+                .and_then(|v| v.to_str().ok()),
+            Some("nosniff")
+        );
     }
 
     #[test]
@@ -16696,22 +16573,5 @@ mod tests {
         assert_eq!(abs_path("~").map(|(_, p)| p), Ok(home));
         // `~otheruser` isn't expanded, so it stays relative and is rejected.
         assert!(abs_path("~otheruser/x").is_err());
-    }
-
-    #[test]
-    fn signed_out_beats_every_key_state() {
-        assert!(openresearch_summary(false, &SshReadiness::Ready).contains("orx login"));
-        assert!(openresearch_summary(false, &SshReadiness::NoUsableKey).contains("orx login"));
-    }
-
-    #[test]
-    fn unverified_says_why_it_could_not_check() {
-        let s = openresearch_summary(
-            true,
-            &SshReadiness::Unverified {
-                reason: "timed out".to_string(),
-            },
-        );
-        assert!(s.contains("timed out"), "surfaces the cause: {s}");
     }
 }

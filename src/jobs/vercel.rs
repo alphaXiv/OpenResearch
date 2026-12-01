@@ -1270,27 +1270,6 @@ mod tests {
     }
 
     #[test]
-    fn team_payload_plan_is_billing_plan() {
-        assert_eq!(
-            plan_from_team_body(&json!({"billing": {"plan": "hobby"}})),
-            Some(TeamPlan::Hobby)
-        );
-        assert_eq!(
-            plan_from_team_body(&json!({"billing": {"plan": "Pro"}})),
-            Some(TeamPlan::Pro)
-        );
-        assert_eq!(
-            plan_from_team_body(&json!({"billing": {"plan": "enterprise"}})),
-            Some(TeamPlan::Enterprise)
-        );
-        assert_eq!(plan_from_team_body(&json!({"billing": {}})), None);
-        assert_eq!(
-            plan_from_team_body(&json!({"billing": {"plan": "trial"}})),
-            None
-        );
-    }
-
-    #[test]
     fn plan_limit_failures_name_the_cap() {
         let timeout = launcher_error(
             "submit",

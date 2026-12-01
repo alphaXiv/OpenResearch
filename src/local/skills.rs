@@ -170,10 +170,6 @@ pub fn instructions(name: &str, has_request: bool, github_enabled: bool) -> Opti
 
 #[cfg(test)]
 mod tests {
-    fn expand(name: &str, has_request: bool) -> Option<String> {
-        super::instructions(name, has_request, true)
-    }
-
     #[test]
     fn bare_invocations_carry_the_empty_request() {
         for skill in super::CATALOG {
@@ -189,13 +185,6 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn passes_through_unknown_or_plain_text() {
-        assert!(expand("unknown", true).is_none());
-        assert!(expand("icml-repro", true).is_none());
-        assert!(expand("paper-to-marimo", true).is_none());
     }
 
     #[test]

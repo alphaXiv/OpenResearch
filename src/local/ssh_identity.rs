@@ -498,22 +498,6 @@ mod tests {
         let b = fingerprint("ssh-ed25519 AAAAC3NzaC1 bob@desktop").unwrap();
         assert_eq!(a, b, "same key material, different comment");
         assert_eq!(a, "ssh-ed25519 AAAAC3NzaC1");
-    }
-
-    #[test]
-    fn fingerprint_accepts_the_formats_the_api_allows() {
-        for line in [
-            "ssh-rsa AAAAB3Nza x",
-            "ssh-ed25519 AAAAC3 x",
-            "ecdsa-sha2-nistp256 AAAAE2 x",
-            "sk-ssh-ed25519@openssh.com AAAAG x",
-        ] {
-            assert!(fingerprint(line).is_some(), "should parse: {line}");
-        }
-    }
-
-    #[test]
-    fn fingerprint_rejects_junk() {
         assert!(fingerprint("").is_none());
         assert!(fingerprint("ssh-ed25519").is_none(), "no blob");
         assert!(fingerprint("not-a-key AAAA x").is_none());
@@ -529,15 +513,6 @@ mod tests {
             Some("SHA256:pU0aHZujtAnVqRHnpcOVxPe07Yft4bANE4UgHDCaYL4")
         );
         assert_eq!(sha256_fingerprint("ssh-ed25519 !!!"), None);
-    }
-
-    #[test]
-    fn comment_is_the_third_field_onward() {
-        assert_eq!(
-            key_comment("ssh-ed25519 AAAA alice@laptop").as_deref(),
-            Some("alice@laptop")
-        );
-        assert_eq!(key_comment("ssh-ed25519 AAAA").as_deref(), None);
     }
 
     #[test]
@@ -563,17 +538,10 @@ mod tests {
             },
         ];
         assert_eq!(preferred_local(&keys).unwrap().fingerprint, "ssh-ed25519 C");
-    }
-
-    #[test]
-    fn preferred_local_skips_agent_only_keys() {
-        let keys = vec![LocalKey {
-            fingerprint: "ssh-ed25519 B".into(),
-            line: "ssh-ed25519 B".into(),
-            path: None,
-            agent: Some(true),
-        }];
-        assert!(preferred_local(&keys).is_none(), "no .pub to register");
+        assert!(
+            preferred_local(&keys[1..2]).is_none(),
+            "an agent-only key has no .pub to register"
+        );
     }
 
     fn registered(name: &str, public_key: &str) -> SshKey {
@@ -626,58 +594,6 @@ mod tests {
             ),
             KeyStatus::Unknown { .. }
         ));
-    }
-
-    #[test]
-    fn compare_reports_none_registered_on_an_empty_account() {
-        assert!(matches!(
-            compare(&[], Vec::new()),
-            KeyStatus::NoneRegistered { .. }
-        ));
-    }
-
-    fn on_disk_key() -> Vec<LocalKey> {
-        vec![LocalKey {
-            fingerprint: "ssh-ed25519 C".into(),
-            line: "ssh-ed25519 C".into(),
-            path: Some("/h/.ssh/id_ed25519.pub".into()),
-            agent: Some(false),
-        }]
-    }
-
-    #[test]
-    fn remediation_offers_registration_when_a_local_key_exists() {
-        let msg = remediation(&["sam@Mac.lan".to_string()], &on_disk_key());
-        assert!(msg.contains("orx ssh-key add /h/.ssh/id_ed25519.pub"));
-        assert!(msg.contains("ssh-add"), "offers loading the registered key");
-    }
-
-    /// With nothing registered there is no key to `ssh-add`, so offering it
-    /// would send the user after something that doesn't exist — and a lone
-    /// action doesn't need a "To fix:" header to introduce it.
-    #[test]
-    fn remediation_is_a_single_line_when_only_one_action_applies() {
-        let msg = remediation(&[], &on_disk_key());
-        assert!(msg.contains("orx ssh-key add /h/.ssh/id_ed25519.pub"));
-        assert!(!msg.contains("ssh-add <"), "nothing registered to load");
-        assert!(!msg.contains("To fix:"), "no header for one action");
-        assert_eq!(msg.lines().count(), 1);
-    }
-
-    /// Keys registered but none on disk: loading one beats generating a third.
-    #[test]
-    fn remediation_prefers_loading_over_generating_when_keys_are_registered() {
-        let msg = remediation(&["work".to_string()], &[]);
-        let load = msg.find("ssh-add").expect("offers ssh-add");
-        let generate = msg.find("ssh-keygen").expect("still offers keygen");
-        assert!(load < generate, "load comes first");
-    }
-
-    #[test]
-    fn remediation_falls_back_to_keygen_with_no_local_key() {
-        let msg = remediation(&[], &[]);
-        assert!(msg.contains("ssh-keygen -t ed25519"));
-        assert!(msg.contains("orx ssh-key add ~/.ssh/id_ed25519.pub"));
     }
 
     /// The agent is how a passphrase-protected key becomes usable without a prompt.

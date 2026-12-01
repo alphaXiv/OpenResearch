@@ -320,38 +320,6 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
 
-    /// The typing contract `type_path` states: a symlink named `logo.png` must
-    /// not pass a `.env` off as an image. The HTML preview's inlining allow-list
-    /// reads this header to decide what it may hand an untrusted document.
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn types_a_symlink_by_the_path_it_resolved_to() {
-        let dir = std::env::temp_dir().join(format!("orx-http-link-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("secret.env"), b"TOKEN=1").unwrap();
-        std::os::unix::fs::symlink("secret.env", dir.join("logo.png")).unwrap();
-        let resolved = crate::paths::canonicalize(dir.join("logo.png")).unwrap();
-
-        let response = disk_response(
-            &resolved.to_string_lossy(),
-            std::fs::File::open(&resolved).unwrap(),
-            files::presentation_for_path(&resolved.to_string_lossy()),
-            &Method::GET,
-            &HeaderMap::new(),
-            "no-cache",
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            response.headers()[header::CONTENT_TYPE],
-            "text/plain; charset=utf-8"
-        );
-        assert_eq!(response.headers()["x-openresearch-presentation"], "text");
-        // The name asked for is what it would have been typed as.
-        assert_eq!(files::content_type_for_path("logo.png"), "image/png");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     #[tokio::test]
     async fn disk_responses_cover_full_head_range_and_empty_files() {
         let dir = std::env::temp_dir().join(format!("orx-http-file-{}", uuid::Uuid::new_v4()));
