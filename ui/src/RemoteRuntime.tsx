@@ -179,13 +179,26 @@ function RemoteSetup({
   const [repairTerminalOpen, setRepairTerminalOpen] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  useEffect(() => setPaths(session.installPaths), [
+  const installPathsRef = useRef(session.installPaths);
+  installPathsRef.current = session.installPaths;
+  useEffect(() => setPaths(installPathsRef.current), [
     session.installPaths?.binary,
     session.installPaths?.database,
     session.installPaths?.cache,
   ]);
 
   const settle = { onSettled: () => setBusy(false) };
+
+  async function copyRepairCommand() {
+    try {
+      await navigator.clipboard.writeText(session.repairCommand ?? "");
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setCopied(false);
+      showAlert(m.file_tree_clipboard_unavailable(), "error");
+    }
+  }
 
   function install() {
     if (!paths) return;
@@ -302,16 +315,7 @@ function RemoteSetup({
                     <Button
                       variant="ghost"
                       size="small"
-                      onClick={async () => {
-                        try {
-                          await navigator.clipboard.writeText(session.repairCommand ?? "");
-                          setCopied(true);
-                          window.setTimeout(() => setCopied(false), 1500);
-                        } catch {
-                          setCopied(false);
-                          showAlert(m.file_tree_clipboard_unavailable(), "error");
-                        }
-                      }}
+                      onClick={() => { void copyRepairCommand(); }}
                     >
                       {copied ? m.remote_repair_copied() : m.remote_repair_copy()}
                     </Button>
@@ -509,7 +513,7 @@ export function RuntimeRoot() {
         setRetriedInteractiveError(null);
       }
     }
-  }, [launchPlaceholder, runtimeQuery.data, runtimeQuery.error]);
+  }, [launchPlaceholder, runtimeQuery.data, runtimeQuery.error, replaceWorkspace]);
 
   useEffect(() => {
     const remote = runtime?.kind === "ssh";

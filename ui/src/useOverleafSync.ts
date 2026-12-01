@@ -103,7 +103,7 @@ export function useOverleafSync({
   const { startOverleafLive, stopOverleafLive, overleafUploadUrl } = workspace.api;
   const { onOverleafEvent } = workspace.events;
 
-  const options = useMemo(() => getOverleafStateQuery(projectId, filePath, { sessionId }), [projectId, filePath, sessionId]);
+  const options = useMemo(() => getOverleafStateQuery(projectId, filePath, { sessionId }), [getOverleafStateQuery, projectId, filePath, sessionId]);
   const stateQuery = useQuery({ ...options, enabled, subscribed: enabled });
   const hasToken = stateQuery.data?.hasToken ?? false;
   const hasSession = stateQuery.data?.hasSession ?? false;
@@ -174,7 +174,7 @@ export function useOverleafSync({
         });
       return true;
     },
-    [projectId, filePath, sessionId, hasToken, link],
+    [workspace, projectId, filePath, sessionId, hasToken, link],
   );
 
   // Once a paper is linked it stays in step on its own: linking syncs, and so
@@ -255,7 +255,7 @@ export function useOverleafSync({
         .then(() => stopOverleafLive(projectId, filePath, { sessionId }))
         .catch(() => undefined);
     };
-  }, [liveReady, liveAttempt, projectId, filePath, sessionId]);
+  }, [liveReady, liveAttempt, projectId, filePath, sessionId, startOverleafLive, stopOverleafLive]);
 
   // What the channel reports: its state, and the files Overleaf just changed.
   // A pull of this file is handled exactly as a git pull is — the buffer is
@@ -273,7 +273,7 @@ export function useOverleafSync({
       if (dirtyRef.current) setStaleOnDisk(true);
       else pulledRef.current(ev.paths);
     });
-  }, [filePath]);
+  }, [filePath, onOverleafEvent]);
 
   // And the other direction: ask whether Overleaf has moved, and sync when it
   // has. The marker is left alone — this is not a change on our side.
@@ -291,7 +291,7 @@ export function useOverleafSync({
         });
     }, POLL_MS);
     return () => clearInterval(timer);
-  }, [enabled, autoRun, loaded, hasToken, link, dirty, projectId, filePath, sessionId, sync, liveActive]);
+  }, [enabled, autoRun, loaded, hasToken, link, dirty, projectId, filePath, sessionId, sync, liveActive, queryClient, getOverleafStatusQuery]);
 
   // The live channel carries Overleaf's documents, not its figures. A slow
   // git sync alongside it keeps those moving on their own; slow because each

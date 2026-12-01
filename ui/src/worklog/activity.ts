@@ -66,9 +66,10 @@ export function inputString(input: Record<string, unknown>, ...keys: string[]): 
 function arrayInputString(input: Record<string, unknown>, key: string, field: string): string | null {
   const values = input[key];
   if (!Array.isArray(values)) return null;
-  for (const value of values) {
+  const list: readonly unknown[] = values;
+  for (const value of list) {
     if (!value || typeof value !== "object" || !(field in value)) continue;
-    const candidate = value[field];
+    const candidate: unknown = Reflect.get(value, field);
     if (typeof candidate === "string" && candidate) return candidate;
   }
   return null;
@@ -77,9 +78,11 @@ function arrayInputString(input: Record<string, unknown>, key: string, field: st
 function inputStringArray(input: Record<string, unknown>, key: string): string[] {
   const values = input[key];
   if (!Array.isArray(values)) return [];
+  const list: readonly unknown[] = values;
   const strings: string[] = [];
-  for (let index = 0; index < Math.min(values.length, TOOL_TARGET_INSPECTION_LIMIT); index++) {
-    if (typeof values[index] === "string") strings.push(values[index]);
+  for (let index = 0; index < Math.min(list.length, TOOL_TARGET_INSPECTION_LIMIT); index++) {
+    const value = list[index];
+    if (typeof value === "string") strings.push(value);
     if (strings.length >= TOOL_TARGET_LIMIT) break;
   }
   return strings;
@@ -110,7 +113,7 @@ function nativeOrxSkillPath(tool: string, skillName: string): string | null {
 }
 
 /** What loading each of orx's research guides prepares the agent to do. */
-const GUIDE_LABELS: Record<string, [done: () => string, progress: () => string]> = {
+const GUIDE_LABELS: Record<string, [done: () => string, progress: () => string] | undefined> = {
   "orx-agent-delegation": [m.activity_guide_delegation, m.activity_guide_delegation_progress],
   "orx-compute": [m.activity_guide_compute, m.activity_guide_compute_progress],
   "orx-create": [m.activity_guide_create, m.activity_guide_create_progress],
@@ -184,8 +187,9 @@ function editActivity(changes: Array<{ path: string; verb: EditVerb }>): ToolAct
 function codexChanges(input: Record<string, unknown>): Array<{ path: string; verb: EditVerb }> {
   const { changes } = input;
   if (!Array.isArray(changes)) return [];
+  const list: readonly unknown[] = changes;
   const result: Array<{ path: string; verb: EditVerb }> = [];
-  for (const change of changes) {
+  for (const change of list) {
     if (!change || typeof change !== "object" || !("path" in change) || typeof change.path !== "string") continue;
     const kind = "kind" in change ? change.kind : null;
     const type = kind && typeof kind === "object" && "type" in kind ? kind.type : null;

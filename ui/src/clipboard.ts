@@ -4,8 +4,9 @@ import { showAlert } from "./components/ui/Toast";
 /** Resolves whether the text was copied; a failure is shown here. */
 export async function writeClipboard(text: string) {
   try {
-    if (!navigator.clipboard) throw new Error(m.file_tree_clipboard_unavailable());
-    await navigator.clipboard.writeText(text);
+    const { clipboard } = navigator as Partial<Navigator>;
+    if (!clipboard) throw new Error(m.file_tree_clipboard_unavailable());
+    await clipboard.writeText(text);
     return true;
   } catch (error) {
     showAlert(error instanceof Error ? error.message : String(error), "error");
@@ -35,7 +36,8 @@ async function pngOf(image: HTMLImageElement): Promise<Blob> {
 
 /** Copies only the pixels: WebKit's own Copy Image adds a local URL other apps paste instead. */
 export async function copyImageToClipboard(image: HTMLImageElement) {
-  if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
+  const { clipboard } = navigator as { clipboard?: Partial<Clipboard> };
+  if (!clipboard?.write || typeof ClipboardItem === "undefined") {
     showAlert(m.file_tree_clipboard_unavailable(), "error");
     return;
   }
@@ -48,7 +50,7 @@ export async function copyImageToClipboard(image: HTMLImageElement) {
   png.catch(() => {});
   try {
     // WebKit needs the write started inside the click, with a pending blob, and accepts only image/png.
-    await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+    await clipboard.write([new ClipboardItem({ "image/png": png })]);
     showAlert(m.common_copied(), "success");
   } catch (error) {
     if (cause) showAlert(cause, "error");

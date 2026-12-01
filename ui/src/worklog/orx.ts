@@ -93,8 +93,8 @@ function assignedIdsBefore(command: string, variable: string, before: number, id
   );
   let resolved = "";
   for (const match of command.matchAll(assignment)) {
-    if ((match.index ?? 0) >= before) break;
-    resolved = match[1] ?? match[2] ?? match[3] ?? "";
+    if (match.index >= before) break;
+    resolved = match.at(1) ?? match.at(2) ?? match.at(3) ?? "";
   }
   return [...resolved.matchAll(new RegExp(idPattern, "gi"))].map((match) => match[0]);
 }
@@ -103,7 +103,7 @@ function loopIdsBefore(command: string, variable: string, before: number, idPatt
   const loop = new RegExp(`\\bfor\\s+${variable}\\s+in\\s+([\\s\\S]*?)(?:;|\\n)\\s*do\\b`, "gi");
   let values = "";
   for (const match of command.matchAll(loop)) {
-    const start = match.index ?? 0;
+    const start = match.index;
     if (start >= before) break;
     const headerEnd = start + match[0].length;
     if (headerEnd <= before && /\bdone\b/.test(command.slice(headerEnd, before))) continue;
@@ -243,7 +243,7 @@ export function orxShellActivity({ command, commandArgv, output, completed, runI
   const proposal = literatureInputs.map((input) => projectProposal(orxArgv(input))).find(Boolean);
   if (proposal) return proposed(proposal);
   const litCalls = literatureInputs.flatMap((input) => parseOrxLit(input) ?? []);
-  const litCall = litCalls[0] ?? null;
+  const litCall = litCalls.at(0) ?? null;
   const hasNonLiteratureOrx = literatureInputs.some((input) => {
     const argv = orxArgv(input);
     return argv !== null && argv[0] !== "discover" && argv[0] !== "paper";

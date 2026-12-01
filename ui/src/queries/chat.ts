@@ -7,7 +7,7 @@ import { readLiveSnapshot, mergeLiveList, markLiveUpdate } from "./live";
 import { mutations } from "./mutations";
 import type { Workspace } from "../workspace";
 import { CancelledError, InfiniteQueryObserver, infiniteQueryOptions, notifyManager, queryOptions, useQueryClient, type InfiniteData, type InfiniteQueryObserverResult, type QueryClient, type QueryKey } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import type * as api from "../api";
 import type { ShownRun } from "../runMonitor/types";
 
@@ -89,7 +89,7 @@ export function createChatQueries(
         signal.throwIfAborted();
         const current = client.getQueryData<Awaited<ReturnType<typeof api.getChatMessages>>>(queryKey);
         // A local turn or branch choice can precede its persisted server event.
-        const newUser = before !== undefined && data.messages.some((message) => message.role === "user" && !before?.messages.some((old) => old.id === message.id));
+        const newUser = before !== undefined && data.messages.some((message) => message.role === "user" && !before.messages.some((old) => old.id === message.id));
         const optimistic = newUser
           ? []
           : (current?.messages.filter((message) =>
@@ -265,7 +265,12 @@ export function useSidebarLists(lists: { workspace: Workspace; enabled: boolean 
   const queryClient = useQueryClient();
   const options = lists.map(({ workspace, enabled }) => ({ ...workspace.queries.listSidebarChatSessionsQuery(filter), enabled }));
   const identities = lists.map(({ workspace }) => workspace.identity).join("\0");
-  const observers = useMemo(() => options.map((option) => new InfiniteQueryObserver(queryClient, option)), [queryClient, identities]);
+  const createObservers = () => options.map((option) => new InfiniteQueryObserver(queryClient, option));
+  const created = useRef<{ queryClient: QueryClient; identities: string; observers: ReturnType<typeof createObservers> } | null>(null);
+  if (created.current?.queryClient !== queryClient || created.current.identities !== identities) {
+    created.current = { queryClient, identities, observers: createObservers() };
+  }
+  const { observers } = created.current;
   useEffect(() => observers.forEach((observer, index) => observer.setOptions(options[index])));
 
   const snapshot = useRef<InfiniteQueryObserverResult<SidebarList>[]>([]);
@@ -342,16 +347,18 @@ function withPendingMoves(identity: unknown, totals: SidebarChatTotals): Sidebar
 }
 
 function withCounts(data: SidebarList, filter: SidebarFilter, totals: SidebarChatTotals): SidebarList {
-  const [first, ...rest] = data.pages;
+  const first = data.pages.at(0);
   if (!first) return data;
+  const rest = data.pages.slice(1);
   const total = filter === "all" ? totals.active + totals.archived : totals[filter];
   return { ...data, pages: [{ ...first, total, totals }, ...rest] };
 }
 
 /** Moves one chat between the sections' counts; a server without `totals` counts each list on its own. */
 function shiftCounts(data: SidebarList, filter: SidebarFilter, archived: boolean): SidebarList {
-  const [first, ...rest] = data.pages;
+  const first = data.pages.at(0);
   if (!first) return data;
+  const rest = data.pages.slice(1);
   const step = archived ? 1 : -1;
   if (first.totals) return withCounts(data, filter, { active: first.totals.active - step, archived: first.totals.archived + step });
   if (first.total === undefined || filter === "all") return data;
@@ -376,7 +383,7 @@ function findSidebarRow(client: QueryClient, family: QueryKey, id: string) {
 }
 
 function withPending(identity: unknown, row: ChatSession) {
-  return Object.assign({ ...row }, ...(pendingIn(identity).get(row.id) ?? []).map((write) => write.fields));
+  return (pendingIn(identity).get(row.id) ?? []).reduce<ChatSession>((merged, write) => Object.assign(merged, write.fields), { ...row });
 }
 
 /** A card that shows a write's move means the server's counts include it. */

@@ -61,7 +61,7 @@ function markedText(node: SyntaxNode): { from: number; to: number } | null {
   const markName = node.name === "Link" ? "LinkMark" : DELIMITED[node.name]?.mark;
   if (!markName) return null;
   const marks = node.getChildren(markName);
-  const [open, close] = node.name === "Link" ? marks : [marks[0], marks[marks.length - 1]];
+  const [open, close] = node.name === "Link" ? marks : [marks.at(0), marks.at(-1)];
   if (!open || !close || close === open || close.from <= open.to) return null;
   return { from: open.to, to: close.from };
 }
@@ -217,8 +217,8 @@ function decorateDelimited(
   ranges: Range<Decoration>[],
 ): void {
   const marks = node.getChildren(markName);
-  const open = marks[0];
-  const close = marks[marks.length - 1];
+  const open = marks.at(0);
+  const close = marks.at(-1);
   const innerFrom = open ? open.to : node.from;
   const innerTo = close ? close.from : node.to;
   if (innerTo > innerFrom) ranges.push(Decoration.mark({ class: className }).range(innerFrom, innerTo));
@@ -229,7 +229,7 @@ function decorateDelimited(
   if (close && close !== open) ranges.push(decoration.range(close.from, close.to));
 }
 
-const DELIMITED: Record<string, { mark: string; className: string }> = {
+const DELIMITED: Record<string, { mark: string; className: string } | undefined> = {
   StrongEmphasis: { mark: "EmphasisMark", className: "cm-lp-strong" },
   Emphasis: { mark: "EmphasisMark", className: "cm-lp-em" },
   Strikethrough: { mark: "StrikethroughMark", className: "cm-lp-strike" },
@@ -264,7 +264,9 @@ function collectFormatting(state: EditorState, tree: Tree, ranges: Range<Decorat
       if (name === "Link") {
         // A reference link (`[a][b]`) has no definitions to resolve here, and adjacent attachment tokens parse as one.
         if (!nodeRef.node.getChild("URL")) return;
-        const [openBracket, closeBracket] = nodeRef.node.getChildren("LinkMark");
+        const linkMarks = nodeRef.node.getChildren("LinkMark");
+        const openBracket = linkMarks.at(0);
+        const closeBracket = linkMarks.at(1);
         if (!openBracket || !closeBracket) return;
         const textFrom = openBracket.to;
         const textTo = closeBracket.from;
@@ -345,7 +347,7 @@ function collectFormatting(state: EditorState, tree: Tree, ranges: Range<Decorat
             Decoration.mark({ class: revealed ? "cm-lp-fencemark" : "cm-lp-fencemark-hidden" }).range(marks[0].from, marks[0].to),
           );
         }
-        const close = marks[marks.length - 1];
+        const close = marks.at(-1);
         if (closed && close) {
           // Constant size in flow, toggled by opacity, so the foot row never changes height.
           const className = revealed ? "cm-lp-fencemark-foot cm-lp-fencemark-foot-shown" : "cm-lp-fencemark-foot";
@@ -362,7 +364,7 @@ const TEX_TOKEN = /\\[a-zA-Z]+|\\.|[{}]|\$\$?/g;
 
 function highlightTex(source: string, offset: number, ranges: Range<Decoration>[]): void {
   for (const match of source.matchAll(TEX_TOKEN)) {
-    const start = offset + (match.index ?? 0);
+    const start = offset + match.index;
     const className = match[0][0] === "$" ? "cm-tex-dollar" : match[0][0] === "\\" ? "cm-tex-cmd" : "cm-tex-brace";
     ranges.push(Decoration.mark({ class: className }).range(start, start + match[0].length));
   }

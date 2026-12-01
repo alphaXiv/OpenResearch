@@ -93,7 +93,7 @@ export function ProjectsPage() {
       <DesktopAppBanner />
       {error && (!projects || !state) ? <RouteFailure error={error} reset={retry} />
         : !projects || !state ? <RoutePending />
-          : agentSetup && runtime.kind === "ssh" ? (
+          : agentSetup ? (
             <Onboarding remote host={runtime.session.host} preferredAgent={state.preferredAgent}
               onDone={(next) => queryClient.setQueryData(getUiStateQuery().queryKey, next)} />
           ) : onboarding ? (

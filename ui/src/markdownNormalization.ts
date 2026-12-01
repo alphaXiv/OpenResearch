@@ -155,7 +155,7 @@ export function normalizeCurrencyDollars(
   for (let position = 0; position < dollars.length; position += 1) {
     const index = dollars[position];
     if (protectedMath.has(index)) continue;
-    const next = dollars[position + 1];
+    const next = dollars.at(position + 1);
     const amount = CURRENCY_AMOUNT.exec(text.slice(index + 1));
 
     if (!amount) {
