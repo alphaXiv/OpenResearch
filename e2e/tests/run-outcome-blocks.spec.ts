@@ -86,8 +86,18 @@ for (let i = 0; i < 24; i++) {
     for (const line of shown) expect(output).toContain(line)
 
     const runPage = page.locator('section', { has: page.getByRole('heading', { name: 'Latest run', exact: true }) })
-    await page.getByRole('button', { name: 'Experiments', exact: true }).click()
-    await page.getByRole('list', { name: 'Experiments' }).getByRole('button', { name: 'Benchmark results', exact: true }).click()
-    await expect(runPage).toContainText(visible)
+    for (const surface of ['citation', 'page'] as const) {
+      const target = surface === 'citation' ? citation : runPage
+      if (surface === 'page') {
+        await page.setViewportSize({ width: 1440, height: 950 })
+        await page.getByRole('button', { name: 'Experiments', exact: true }).click()
+        await page.getByRole('list', { name: 'Experiments' }).getByRole('button', { name: 'Benchmark results', exact: true }).click()
+      }
+      for (const width of [1440, 420]) {
+        await page.setViewportSize({ width, height: 950 })
+        await expect(target).toContainText(visible)
+        await expect(target).toBeInViewport({ ratio: 1 })
+      }
+    }
   })
 }
