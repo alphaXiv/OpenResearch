@@ -190,6 +190,7 @@ export interface UiState {
   seenNudges?: string[];
   createdAt?: number | null;
   machineIcon?: AgentIcon | null;
+  machineNames?: Record<string, string>;
 }
 
 export interface ModelFeed {
@@ -646,6 +647,7 @@ export interface SshHost {
   user?: string;
   port?: string;
   identityFile?: string;
+  command?: string;
   lastTest?: SshPreflight;
 }
 
@@ -852,6 +854,7 @@ export interface LocalMachine {
   chip: string | null;
   osName: string | null;
   model: string | null;
+  laptop?: boolean;
   cpuCount: number;
   memBytes: number | null;
   gpus: LocalGpu[];
@@ -2173,6 +2176,7 @@ export function createApi(
     statusForNewChats?: boolean;
     seenNudges?: string[];
     machineIcon?: AgentIcon | null;
+    machineNames?: Record<string, string>;
   }) => post<UiState>("/api/settings/ui-state", body);
 
   const completeOnboarding = (selection: OnboardingSelection) =>
@@ -2571,6 +2575,13 @@ export function createApi(
 
   const addRemoteHost = (command: string) =>
     post<{ host: string }>("/api/remote/hosts", { command }).then((r) => r.host);
+
+  const updateRemoteHost = (host: string, command: string) =>
+    writeResponse(`/api/remote/hosts/${encodeURIComponent(host)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ command }),
+    }).then((r) => json<{ host: string; changed: boolean }>(r));
 
   const removeRemoteHost = (host: string) =>
     writeResponse(`/api/remote/hosts/${encodeURIComponent(host)}`, { method: "DELETE" }).then((r) =>
@@ -3371,6 +3382,7 @@ export function createApi(
     removeComputeHost,
     listRemoteHosts,
     addRemoteHost,
+    updateRemoteHost,
     removeRemoteHost,
     getRuntime,
     listRemoteSessions,
