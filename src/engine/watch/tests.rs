@@ -1117,7 +1117,7 @@ async fn a_same_reply_keeps_the_sentence_and_leaves_the_change_threshold_alone()
 
 #[test]
 fn a_number_leaves_its_trend_when_it_turns_but_not_as_a_healthy_curve_bends() {
-    // The fault bed's healthy loss, noise and all (e2e/faults/payload.mjs).
+    // Exponentially decaying loss curve with deterministic noise.
     let noise = |step: f64| {
         let x = (step * 12.9898).sin() * 43758.5453;
         x - x.floor() - 0.5

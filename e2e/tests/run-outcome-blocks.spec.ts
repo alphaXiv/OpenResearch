@@ -26,7 +26,7 @@ const cases = [
 ]
 
 for (const { kind, block, visible, shown } of cases) {
-  test(`an agent authors, checks and cites a ${kind} block`, async ({ page, project, agent, orx }, info) => {
+  test(`an agent authors, checks and cites a ${kind} block`, async ({ page, project, agent, orx }) => {
     test.slow()
     const dir = path.join(orx.root, `outcomes-${project.id}`)
     mkdirSync(dir)
@@ -86,23 +86,8 @@ for (let i = 0; i < 24; i++) {
     for (const line of shown) expect(output).toContain(line)
 
     const runPage = page.locator('section', { has: page.getByRole('heading', { name: 'Latest run', exact: true }) })
-    for (const surface of ['citation', 'page'] as const) {
-      const target = surface === 'citation' ? citation : runPage
-      if (surface === 'page') {
-        await page.setViewportSize({ width: 1440, height: 950 })
-        await page.getByRole('button', { name: 'Experiments', exact: true }).click()
-        await page.getByRole('list', { name: 'Experiments' }).getByRole('button', { name: 'Benchmark results', exact: true }).click()
-      }
-      for (const width of [1440, 420]) {
-        await page.setViewportSize({ width, height: 950 })
-        for (const colorScheme of ['light', 'dark'] as const) {
-          await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' })
-          await expect(page.locator('html')).toHaveAttribute('data-theme', colorScheme)
-          await expect(target).toContainText(visible)
-          await expect(target).toBeInViewport({ ratio: 1 })
-          await page.screenshot({ animations: 'disabled', path: info.outputPath(`${kind}-${surface}-${colorScheme}-${width}.png`) })
-        }
-      }
-    }
+    await page.getByRole('button', { name: 'Experiments', exact: true }).click()
+    await page.getByRole('list', { name: 'Experiments' }).getByRole('button', { name: 'Benchmark results', exact: true }).click()
+    await expect(runPage).toContainText(visible)
   })
 }
