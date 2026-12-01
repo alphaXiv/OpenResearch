@@ -681,6 +681,27 @@ export const mutRetryQueuedMessage = mutations.define({
   describeResult: null,
 });
 
+export const mutSteerQueuedMessage = mutations.define({
+  id: "chat/queue/steer",
+  mutate: (ws: Workspace, sessionId: string, itemId: string) => ws.api.steerQueuedMessage(sessionId, itemId),
+  optimistic({ helpers, args: [ws, sessionId, itemId] }) {
+    helpers(ws.queryClient).updateExisting(ws.queries.getChatMessagesQuery(sessionId), (snapshot) => {
+      const target = snapshot.queued.find((item) => item.id === itemId);
+      if (!target) return snapshot;
+      return {
+        ...snapshot,
+        queued: [
+          ...snapshot.queued.filter((item) => item.id !== itemId),
+          { ...target, dispatchState: "steering" as const, canSteer: false },
+        ],
+      };
+    });
+  },
+  key: ({ args: [ws, sessionId] }) => [ws.identity, sessionId],
+  describe: "steer with the queued message",
+  describeResult: null,
+});
+
 /** Marks the resumed turn busy; the card stays mounted, holding its draft, until the server resolves it. Refetches the
  * transcript on success too: a stale card's answer no-ops server-side and nothing re-broadcasts. */
 export const mutRespondChat = mutations.define({

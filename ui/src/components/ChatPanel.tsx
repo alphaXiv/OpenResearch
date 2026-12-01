@@ -66,6 +66,7 @@ import {
   mutSelectChatBranch,
   mutSetChatConfiguration,
   mutSetChatReportEnabled,
+  mutSteerQueuedMessage,
   sortsAfter,
   useSidebarLists,
 } from "../queries/chat";
@@ -6148,15 +6149,18 @@ export function ChatPanel({
   }, [revising, pendingPlan, state.busySessions, activeId]);
 
   const pendingPermission = useMemo(() => firstPendingPermission(messages), [messages]);
-  // Enter hands the message to the running turn. Attachments still park (only
-  // a full turn builds their on-disk preamble). Held prompts must be answered first.
-  const steering =
+  // Held prompts must be answered before steering the running turn.
+  const canSteerTurn =
     busy &&
     !!activeHarness?.supportsSteering &&
     !!activeHarness.agentReady &&
     !pendingPlan &&
     !awaitingInput &&
-    !pendingPermission &&
+    !pendingPermission;
+  // Enter hands the message to the running turn. Attachments still park (only
+  // a full turn builds their on-disk preamble).
+  const steering =
+    canSteerTurn &&
     cited.attachments.length === 0 &&
     annotations.length === 0;
 
@@ -7081,6 +7085,14 @@ export function ChatPanel({
     setSettingsError(null);
     mutRetryQueuedMessage.runWithOptions(workspace, activeId, itemId, {
       onError: (error) => setSettingsError(m.chat_retry_queued_failed({ error: ltr(error instanceof Error ? error.message : String(error)) })),
+    });
+  }
+
+  function steerQueued(itemId: string) {
+    if (!activeId) return;
+    setSettingsError(null);
+    mutSteerQueuedMessage.runWithOptions(workspace, activeId, itemId, {
+      onError: (error) => setSettingsError(m.chat_steer_queued_failed({ error: ltr(error instanceof Error ? error.message : String(error)) })),
     });
   }
 
@@ -8412,14 +8424,26 @@ export function ChatPanel({
                       )}
                     </>
                   ) : (
-                    <button
-                      title={m.chat_panel_remove_queued_message()}
-                      aria-label={m.chat_panel_remove_queued_message()}
-                      onClick={() => cancelQueued(q.id)}
-                      className="shrink-0 inline-flex items-center justify-center w-4 h-4 p-0 border-0 rounded-full text-muted cursor-pointer [&:hover]:bg-text [&:hover]:text-background"
-                    >
-                      <X size={12} />
-                    </button>
+                    <>
+                      {canSteerTurn && (q.dispatchState ?? "queued") === "queued" && q.canSteer === true && (
+                        <Button
+                          type="button"
+                          size="compact"
+                          onClick={() => steerQueued(q.id)}
+                          aria-label={m.a11y_steer_queued_message({ text: autoDir(q.text) })}
+                        >
+                          {m.chat_queued_steer()}
+                        </Button>
+                      )}
+                      <button
+                        title={m.chat_panel_remove_queued_message()}
+                        aria-label={m.chat_panel_remove_queued_message()}
+                        onClick={() => cancelQueued(q.id)}
+                        className="shrink-0 inline-flex items-center justify-center w-4 h-4 p-0 border-0 rounded-full text-muted cursor-pointer [&:hover]:bg-text [&:hover]:text-background"
+                      >
+                        <X size={12} />
+                      </button>
+                    </>
                   )}
                 </div>
               ))}

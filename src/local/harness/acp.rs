@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use agent_client_protocol::schema::v1::{
@@ -6,11 +6,15 @@ use agent_client_protocol::schema::v1::{
     TextContent,
 };
 use async_trait::async_trait;
+use futures::future::BoxFuture;
+use futures::stream::FuturesUnordered;
+use futures::StreamExt;
 use serde_json::{json, Value};
 
 use super::options::OptionChoice;
 use super::{
-    Harness, HarnessInfo, HarnessOptions, ResumeAction, TurnFailure, TurnOutcome, TurnResult,
+    next_steer, Harness, HarnessInfo, HarnessOptions, ResumeAction, SteerMessage, TurnFailure,
+    TurnOutcome, TurnResult,
 };
 use crate::error::{anyhow, Result};
 use crate::local::acp::{
@@ -545,9 +549,17 @@ pub(crate) async fn open_session(
     })
 }
 
-/// Sends the session's prompt and folds the agent's updates into the turn until
-/// it answers; returns the prompt response.
-pub(crate) async fn prompt_session(ctx: &mut TurnCtx, session: &OpenSession) -> Result<Value> {
+/// Sends the session's prompt (and any mid-turn steers on harnesses that support
+/// steering via concurrent `session/prompt` requests, such as Antigravity) and
+/// folds the agent's updates into the turn until the last prompt answers.
+pub(crate) async fn prompt_session(ctx: &mut TurnCtx, session: &OpenSession) -> Result<Vec<Value>> {
+    enum Waited {
+        Prompt(u64, Result<Value>),
+        Steer(SteerMessage),
+        Watchdog,
+        Event(Option<Event>),
+    }
+
     let client = &session.client;
     client
         .wire
@@ -565,109 +577,413 @@ pub(crate) async fn prompt_session(ctx: &mut TurnCtx, session: &OpenSession) -> 
         .map(|resume| serde_json::from_value(resume.state["tools"].clone()))
         .transpose()?
         .unwrap_or_default();
+    let mut steers: Vec<(u64, SteerMessage, usize)> = Vec::new();
     if let Some(resume) = &resume {
         let mut state: crate::local::acp::wire::State =
             serde_json::from_value(resume.state["rpc"].clone())?;
-        state
-            .answered
-            .extend(client.wire.state.lock().unwrap().answered.clone());
+        let existing = client.wire.state.lock().unwrap().clone();
+        state.answered.extend(existing.answered);
+        state.steer_outcomes.extend(existing.steer_outcomes);
+        if state.prompt_result.is_none() {
+            state.prompt_result = existing.prompt_result;
+        }
+        if let Some(saved) = resume.state.get("steers").filter(|value| !value.is_null()) {
+            let saved: Vec<SteerMessage> = serde_json::from_value(saved.clone())?;
+            let saved_positions: Vec<usize> = resume
+                .state
+                .get("steerPositions")
+                .and_then(|value| serde_json::from_value(value.clone()).ok())
+                .unwrap_or_default();
+            let default_pos = ctx.assistant.parts.len();
+            let positions: HashMap<String, usize> = saved
+                .iter()
+                .enumerate()
+                .map(|(i, steer)| {
+                    (
+                        steer.id.clone(),
+                        saved_positions.get(i).copied().unwrap_or(default_pos),
+                    )
+                })
+                .collect();
+            match ctx.host.hold_steers(&ctx.session_id, saved) {
+                Ok(held) => {
+                    let held_ids: HashSet<&str> = held.iter().map(|s| s.id.as_str()).collect();
+                    // Merge only keeper steer requests for held steers that do not yet have a
+                    // settled outcome, so stale completed prompts are never resurrected.
+                    for (req_id, steer_id) in existing.steer_requests {
+                        if held_ids.contains(steer_id.as_str())
+                            && !state.steer_outcomes.contains_key(&steer_id)
+                        {
+                            if let Some(method) = existing.outbound.get(&req_id) {
+                                state
+                                    .outbound
+                                    .entry(req_id.clone())
+                                    .or_insert_with(|| method.clone());
+                            }
+                            state.steer_requests.entry(req_id).or_insert(steer_id);
+                        }
+                    }
+                    steers.extend(held.into_iter().map(|steer| {
+                        let pos = positions.get(&steer.id).copied().unwrap_or(default_pos);
+                        (0, steer, pos)
+                    }));
+                }
+                Err(error) => eprintln!(
+                    "orx up: could not hold the steers turn {} sent before the restart: {error:#}",
+                    ctx.turn_id
+                ),
+            }
+        }
         *client.wire.state.lock().unwrap() = state;
         client.wire.advance();
     } else {
         ctx.persist_delivery(DeliveryState::Unknown)?;
     }
-    let response = async {
-        if resume.is_some() {
-            return client.wire.resumed_response().await;
-        }
-        client
-            .request(
-                "session/prompt",
-                PromptRequest::new(
-                    session.native_id.clone(),
-                    vec![ContentBlock::Text(TextContent::new(session.prompt.clone()))],
-                ),
-            )
-            .await
-    };
-    tokio::pin!(response);
+
+    let mut prompts: FuturesUnordered<BoxFuture<'static, (u64, Result<Value>)>> =
+        FuturesUnordered::new();
+    let mut in_flight: BTreeSet<u64> = BTreeSet::new();
+    let mut next_seq: u64 = 0;
+    in_flight.insert(0);
+    {
+        let client = client.clone();
+        let native_id = session.native_id.clone();
+        let prompt = session.prompt.clone();
+        let resuming = resume.is_some();
+        prompts.push(Box::pin(async move {
+            let result = if resuming {
+                client.wire.resumed_response().await
+            } else {
+                client
+                    .request(
+                        "session/prompt",
+                        PromptRequest::new(
+                            native_id,
+                            vec![ContentBlock::Text(TextContent::new(prompt))],
+                        ),
+                    )
+                    .await
+            };
+            (0, result)
+        }));
+    }
+
     let mut approved_permissions = HashSet::new();
     let mut watchdog = tokio::time::interval(std::time::Duration::from_secs(5));
     let mut deadline = tokio::time::Instant::now() + super::TURN_WATCHDOG;
-    let result = loop {
-        tokio::select! {
-            // A completed turn cancels late permissions before any automatic decision.
-            biased;
-            result = &mut response => {
-                let result = result?;
-                while let Ok(event) = events.try_recv() {
-                    if !matches!(&event, Event::Permission { id, .. } if approved_permissions.remove(id)) {
+    let mut results = Vec::new();
+    let loop_result: Result<Vec<Value>> = async {
+        loop {
+            let waited = {
+                let steering = &mut ctx.steering;
+                tokio::select! {
+                    // A completed turn cancels late permissions before any automatic decision.
+                    biased;
+                    Some((seq, result)) = prompts.next() => Waited::Prompt(seq, result),
+                    steer = next_steer(steering) => Waited::Steer(steer),
+                    _ = watchdog.tick() => Waited::Watchdog,
+                    event = events.recv() => Waited::Event(event),
+                }
+            };
+            match waited {
+                Waited::Steer(steer) => {
+                    if !ctx.host.steer_pending(&ctx.session_id, &steer.id) {
+                        continue;
+                    }
+                    // Apply any already-buffered pre-steer agent updates before capturing the
+                    // steer's insertion point so pre-steer chunks never land after the bubble.
+                    while let Ok(event) = events.try_recv() {
+                        if matches!(&event, Event::Permission { id, .. } if approved_permissions.remove(id))
+                        {
+                            continue;
+                        }
+                        if let Event::Checkpoint = event {
+                            checkpoint(ctx, session, &tools, &steers)?;
+                            client.wire.advance();
+                        } else {
+                            apply_event(ctx, event, &mut tools)?;
+                        }
+                    }
+                    next_seq += 1;
+                    let seq = next_seq;
+                    tools.text_break = true;
+                    let insert_at = ctx.assistant.parts.len();
+                    steers.push((seq, steer.clone(), insert_at));
+                    in_flight.insert(seq);
+                    // Checkpointed before sending so a restart mid-steer still holds the steer.
+                    checkpoint(ctx, session, &tools, &steers)?;
+                    let client = client.clone();
+                    let native_id = session.native_id.clone();
+                    let text = steer.text.clone();
+                    let steer_id = steer.id.clone();
+                    prompts.push(Box::pin(async move {
+                        let mut meta = serde_json::Map::new();
+                        meta.insert("_orxSteerId".into(), Value::String(steer_id));
+                        let request = PromptRequest::new(
+                            native_id,
+                            vec![ContentBlock::Text(TextContent::new(text))],
+                        )
+                        .meta(meta);
+                        let result = client.request("session/prompt", request).await;
+                        (seq, result)
+                    }));
+                }
+                Waited::Prompt(seq, result) => {
+                    in_flight.remove(&seq);
+                    while let Ok(event) = events.try_recv() {
+                        if !matches!(&event, Event::Permission { id, .. } if approved_permissions.remove(id))
+                        {
+                            apply_event(ctx, event, &mut tools)?;
+                        }
+                    }
+                    let result = match result {
+                        Ok(result) => result,
+                        Err(error) => {
+                            // Only an explicit RPC rejection from a live agent proves the steer was
+                            // not taken; transport loss leaves delivery uncertain and must fail loudly.
+                            if is_explicit_rpc_rejection(client, &error) {
+                                if let Some(pos) = steers.iter().position(|(s, _, _)| *s == seq) {
+                                    if !in_flight.is_empty() || !results.is_empty() {
+                                        let (_, steer, _) = steers.remove(pos);
+                                        client.wire.take_steer_outcome(&steer.id);
+                                        ctx.host.release_steer(&ctx.session_id, &steer.id);
+                                        checkpoint(ctx, session, &tools, &steers)?;
+                                        client.wire.advance();
+                                        if !in_flight.is_empty() {
+                                            continue;
+                                        }
+                                        return Ok(results);
+                                    }
+                                }
+                            }
+                            return Err(error);
+                        }
+                    };
+                    ctx.persist_delivery(DeliveryState::Accepted)?;
+                    // Confirm only the steer(s) belonging to this prompt's own response.
+                    // Pre-restart steers (seq == 0) settle from their own recorded RPC outcome.
+                    let mut idx = 0;
+                    while idx < steers.len() {
+                        if steers[idx].0 != seq {
+                            idx += 1;
+                            continue;
+                        }
+                        let (_, steer, insert_at) = steers.remove(idx);
+                        let outcome = client.wire.take_steer_outcome(&steer.id);
+                        let succeeded = if seq == 0 {
+                            outcome == Some(true)
+                        } else {
+                            true
+                        };
+                        if succeeded {
+                            ctx.record_steer_at(&steer, insert_at);
+                            for (_, _, other_pos) in &mut steers {
+                                if *other_pos >= insert_at {
+                                    *other_pos += 1;
+                                }
+                            }
+                        } else {
+                            ctx.host.release_steer(&ctx.session_id, &steer.id);
+                        }
+                    }
+                    if let (Some(execution), Some(samples)) = (
+                        ctx.usage_execution_id(),
+                        prompt_token_usage(
+                            &client.initialized["agentInfo"],
+                            &result,
+                            session.restored,
+                        ),
+                    ) {
+                        if let Err(error) = Store::open().and_then(|store| {
+                            store.record_acp_prompt_usage(execution, &ctx.harness, &samples)
+                        }) {
+                            eprintln!("orx up: could not persist ACP token usage: {error}");
+                        }
+                    }
+                    results.push(result);
+                    if !in_flight.is_empty() {
+                        tools.text_break = true;
+                        checkpoint(ctx, session, &tools, &steers)?;
+                        client.wire.advance();
+                        continue;
+                    }
+                    return Ok(results);
+                }
+                Waited::Watchdog => {
+                    approved_permissions.extend(approve_permissions(ctx, client)?);
+                    // A command the agent runs reports nothing until it exits, however long it takes.
+                    if client.awaiting_permission()
+                        || client.running_a_command()
+                        || tools.command_running()
+                    {
+                        deadline = tokio::time::Instant::now() + super::TURN_WATCHDOG;
+                    } else if tokio::time::Instant::now() >= deadline {
+                        let silence = format!(
+                            "stopped responding for {} minutes",
+                            super::TURN_WATCHDOG.as_secs() / 60
+                        );
+                        return Err(anyhow!(client.end(Stop::Failure(silence)).await));
+                    }
+                }
+                Waited::Event(event) => {
+                    let Some(event) = event else {
+                        return Err(client.connection_error().await);
+                    };
+                    deadline = tokio::time::Instant::now() + super::TURN_WATCHDOG;
+                    ctx.mark_delivery(DeliveryState::Accepted);
+                    approved_permissions.extend(approve_permissions(ctx, client)?);
+                    if matches!(&event, Event::Permission { id, .. } if approved_permissions.remove(id))
+                    {
+                        continue;
+                    }
+                    if let Event::Checkpoint = event {
+                        checkpoint(ctx, session, &tools, &steers)?;
+                        client.wire.advance();
+                    } else {
                         apply_event(ctx, event, &mut tools)?;
                     }
                 }
-                ctx.persist_delivery(DeliveryState::Accepted)?;
-                if let (Some(execution), Some(samples)) = (
-                    ctx.usage_execution_id(),
-                    prompt_token_usage(&client.initialized["agentInfo"], &result, session.restored),
-                ) {
-                    if let Err(error) = Store::open().and_then(|store| {
-                        store.record_acp_prompt_usage(execution, &ctx.harness, &samples)
-                    }) {
-                        eprintln!("orx up: could not persist ACP token usage: {error}");
-                    }
-                }
-                if let (Some(execution), Some(cost)) = (ctx.usage_execution_id(), &tools.session_cost) {
-                    if let Err(error) = Store::open().and_then(|store| {
-                        store.record_acp_cost(execution, &ctx.harness, &session.native_id, cost, session.restored)
-                    }) {
-                        eprintln!("orx up: could not persist ACP cost: {error}");
-                    }
-                }
-                if result["stopReason"] == "cancelled" { return Err(anyhow!("Agent turn was cancelled")); }
-                break result;
-            }
-            _ = watchdog.tick() => {
-                approved_permissions.extend(approve_permissions(ctx, client)?);
-                // A command the agent runs reports nothing until it exits, however long it takes.
-                if client.awaiting_permission() || client.running_a_command() || tools.command_running() {
-                    deadline = tokio::time::Instant::now() + super::TURN_WATCHDOG;
-                } else if tokio::time::Instant::now() >= deadline {
-                    let silence = format!(
-                        "stopped responding for {} minutes",
-                        super::TURN_WATCHDOG.as_secs() / 60
-                    );
-                    return Err(anyhow!(client.end(Stop::Failure(silence)).await));
-                }
-            }
-            event = events.recv() => {
-                let Some(event) = event else {
-                    return Err(client.connection_error().await);
-                };
-                deadline = tokio::time::Instant::now() + super::TURN_WATCHDOG;
-                ctx.mark_delivery(DeliveryState::Accepted);
-                approved_permissions.extend(approve_permissions(ctx, client)?);
-                if matches!(&event, Event::Permission { id, .. } if approved_permissions.remove(id)) {
-                    continue;
-                }
-                if let Event::Checkpoint = event {
-                    checkpoint(ctx, session, &tools)?;
-                    client.wire.advance();
-                } else {
-                    apply_event(ctx, event, &mut tools)?;
-                }
             }
         }
+    }
+    .await;
+    drop(prompts);
+    let results = match loop_result {
+        Ok(results) => results,
+        Err(error) => {
+            if !crate::keep::handing_off() {
+                settle_steers_on_error(ctx, client, &mut steers).await;
+            }
+            return Err(error);
+        }
     };
-    checkpoint(ctx, session, &tools)?;
+    if let (Some(execution), Some(cost)) = (ctx.usage_execution_id(), &tools.session_cost) {
+        if let Err(error) = Store::open().and_then(|store| {
+            store.record_acp_cost(
+                execution,
+                &ctx.harness,
+                &session.native_id,
+                cost,
+                session.restored,
+            )
+        }) {
+            eprintln!("orx up: could not persist ACP cost: {error}");
+        }
+    }
+    if results
+        .last()
+        .is_some_and(|result| result["stopReason"] == "cancelled")
+    {
+        return Err(anyhow!("Agent turn was cancelled"));
+    }
+    checkpoint(ctx, session, &tools, &steers)?;
     client
         .wire
         .durable
         .store(false, std::sync::atomic::Ordering::SeqCst);
     client.wire.advance();
-    Ok(result)
+    Ok(results)
 }
 
-fn checkpoint(ctx: &mut TurnCtx, session: &OpenSession, tools: &ToolUpdates) -> Result<()> {
+/// Settles steers when the ACP prompt loop aborts on an error or disconnect:
+/// fences outgoing steer writes, classifies each popped steer under one lock,
+/// returns only proven-unsent or explicitly rejected steers to the queue, and
+/// records (or durably blocks if flush fails) steers the agent may have applied.
+async fn settle_steers_on_error(
+    ctx: &mut TurnCtx,
+    client: &crate::local::acp::host::Client,
+    steers: &mut Vec<(u64, SteerMessage, usize)>,
+) {
+    client.wire.fence_steers().await;
+    let mut touched = false;
+    let mut uncertain_or_done: Vec<(String, String)> = Vec::new();
+    while !steers.is_empty() {
+        let (_, steer, insert_at) = steers.remove(0);
+        let (outcome, sent) = client.wire.settle_steer_state(&steer.id);
+        match (outcome, sent) {
+            (Some(true), _) => {
+                ctx.record_steer_at(&steer, insert_at);
+                for (_, _, other_pos) in steers.iter_mut() {
+                    if *other_pos >= insert_at {
+                        *other_pos += 1;
+                    }
+                }
+                uncertain_or_done.push((
+                    steer.id.clone(),
+                    format!(
+                        "This steering message was already applied before the agent disconnected: \"{}\"",
+                        steer.display
+                    ),
+                ));
+                touched = true;
+            }
+            (Some(false), _) | (None, false) => {
+                ctx.host.release_steer(&ctx.session_id, &steer.id);
+            }
+            (None, true) => {
+                let reason = format!(
+                    "The agent disconnected before confirming whether this steering message was applied: \"{}\"",
+                    steer.display
+                );
+                ctx.record_steer_at(&steer, insert_at);
+                for (_, _, other_pos) in steers.iter_mut() {
+                    if *other_pos >= insert_at {
+                        *other_pos += 1;
+                    }
+                }
+                ctx.push_error(reason.clone());
+                uncertain_or_done.push((steer.id.clone(), reason));
+                touched = true;
+            }
+        }
+    }
+    let mut keep_held = HashSet::new();
+    if touched {
+        if let Err(error) = ctx.flush() {
+            eprintln!(
+                "orx up: could not save unsettled ACP steers in chat {}: {error}",
+                ctx.session_id
+            );
+        }
+        // Any steer that flush could not forget must be durably blocked (or kept held)
+        // so bulk release never requeues work the agent may already have applied.
+        for (id, reason) in uncertain_or_done {
+            if ctx.host.steer_pending(&ctx.session_id, &id)
+                && !ctx.host.block_stop_steer(&ctx.session_id, &id, &reason)
+            {
+                keep_held.insert(id);
+            }
+        }
+    }
+    // Release any remaining steers that were never popped by prompt_session (proven unsent).
+    ctx.host.release_steers_except(&ctx.session_id, &keep_held);
+}
+
+fn is_explicit_rpc_rejection(
+    client: &crate::local::acp::host::Client,
+    error: &crate::error::Error,
+) -> bool {
+    if client.is_closed() {
+        return false;
+    }
+    let Some(rpc) = error.downcast_ref::<agent_client_protocol::Error>() else {
+        return false;
+    };
+    let transport_closed = rpc
+        .data
+        .as_ref()
+        .and_then(|data| data.get("reason"))
+        .and_then(Value::as_str)
+        == Some(agent_client_protocol::INCOMING_TRANSPORT_CLOSED_REASON);
+    !transport_closed
+}
+
+fn checkpoint(
+    ctx: &mut TurnCtx,
+    session: &OpenSession,
+    tools: &ToolUpdates,
+    steers: &[(u64, SteerMessage, usize)],
+) -> Result<()> {
     let client = &session.client;
     let mut rpc = client.wire.state.lock().unwrap().clone();
     let pending: HashSet<_> = rpc
@@ -684,7 +1000,15 @@ fn checkpoint(ctx: &mut TurnCtx, session: &OpenSession, tools: &ToolUpdates) -> 
     for id in &answered {
         rpc.answered.remove(id);
     }
-    let state = json!({"tools": tools, "rpc": rpc, "restored": session.restored});
+    let pending_steers: Vec<&SteerMessage> = steers.iter().map(|(_, steer, _)| steer).collect();
+    let steer_positions: Vec<usize> = steers.iter().map(|(_, _, pos)| *pos).collect();
+    let state = json!({
+        "tools": tools,
+        "rpc": rpc,
+        "restored": session.restored,
+        "steers": pending_steers,
+        "steerPositions": steer_positions,
+    });
     let offset = client.wire.offset.load(std::sync::atomic::Ordering::SeqCst);
     ctx.flush_at(&client.wire.keeper, offset, &state)?;
     {
