@@ -103,7 +103,8 @@ export function createChatQueries(
         };
       },
       staleTime: Infinity,
-      refetchOnMount: "always",
+      // Skip the immediate mount refetch right after a route loader or hover preload just populated the cache.
+      refetchOnMount: (query) => (Date.now() - query.state.dataUpdatedAt > 2_000 ? "always" : false),
       refetchOnWindowFocus: "always",
     });
 
