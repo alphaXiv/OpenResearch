@@ -2,7 +2,7 @@ import type { KeyboardEvent } from "react";
 
 export function navigateKeyboardList(event: KeyboardEvent<HTMLElement>) {
   if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-  const target = event.target;
+  const { target } = event;
   if (!(target instanceof HTMLElement)) return;
   const item = target.hasAttribute("data-keyboard-item") ? target : null;
   if (!item && target !== event.currentTarget) return;
@@ -45,7 +45,7 @@ export function navigateKeyboardList(event: KeyboardEvent<HTMLElement>) {
 
 export function navigateKeyboardRow(event: KeyboardEvent<HTMLElement>) {
   if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-  const target = event.target;
+  const { target } = event;
   if (!(target instanceof HTMLElement) || !target.hasAttribute("data-keyboard-horizontal-item")) return;
   const items = [...event.currentTarget.querySelectorAll<HTMLElement>("[data-keyboard-horizontal-item]")].filter((element) =>
     element.getClientRects().length > 0 && !element.matches(":disabled, [aria-disabled='true']"));

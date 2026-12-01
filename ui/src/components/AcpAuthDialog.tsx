@@ -3,7 +3,7 @@ import type { DialogContentProps } from "../dialog";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Terminal } from "lucide-react";
-import { type Harness } from "../api";
+import type { Harness } from "../api";
 
 import { m } from "../paraglide/messages.js";
 import { mutSetEnvVar } from "../queries/settings";

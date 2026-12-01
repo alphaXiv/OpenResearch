@@ -22,7 +22,7 @@ import { useMachineState, WorkspaceConnection } from "./WorkspaceConnection";
 import { useLocale } from "../locale";
 
 /** The sidebar's footer: you and your agents' plans, then the machine and Settings. */
-export const StatusStrip = memo(function StatusStrip({ runtime, onDetails, settingsOpen, onSettings }: { runtime: RuntimeInfo; onDetails: () => void; settingsOpen: boolean; onSettings: () => void }) {
+export const StatusStrip = memo(({ runtime, onDetails, settingsOpen, onSettings }: { runtime: RuntimeInfo; onDetails: () => void; settingsOpen: boolean; onSettings: () => void }) => {
   useLocale();
   const { current, live } = useMachineState(runtime);
   const usage = useQuery(useWorkspace().queries.getUsageQuery());

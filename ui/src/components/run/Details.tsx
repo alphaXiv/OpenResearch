@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
-import { type Run } from "../../api";
+import type { Run } from "../../api";
 import { autoDir } from "../../i18n";
 import { m } from "../../paraglide/messages.js";
 import { runActive } from "../../runDisplay";

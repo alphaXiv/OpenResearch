@@ -110,7 +110,7 @@ export function useLatexCompile({
     setNote(null);
     compileLatex(projectId, filePath, { sessionId })
       .then((result) => {
-        const pdfPath = result.pdfPath;
+        const { pdfPath } = result;
         if (result.ok && pdfPath) {
           setCompiled((prev) => ({
             path: pdfPath,

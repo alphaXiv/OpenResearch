@@ -54,7 +54,7 @@ function shapesOf(monitor: RunMonitor, block: ChartBlock, rows: Row[], notes: st
   if (block.series?.length) return block.series.map((one) => ({ name: `${one.x} ${one.y}`, label: one.label ?? label(one.y), x: one.x, y: one.y, ghost: one.ghost }));
   if (!block.by) return block.chart.map((y) => ({ name: y, label: label(y), x, y }));
 
-  const by = block.by;
+  const { by } = block;
   const word = (value: SignalValue) => typeof value === "number"
     ? m.run_chart_by_value({ label: label(by), value: fmtSignal(signals[by], value) })
     : fmtSignal(signals[by], value);
@@ -103,7 +103,7 @@ export function chartOf(monitor: RunMonitor, block: ChartBlock): ChartData {
     }) : [];
     lines.unshift(...ghosts);
   } else {
-    const from = block.from;
+    const { from } = block;
     const rows = monitor.rows[from] ?? [];
     count = rows.length;
     const shapes = shapesOf(monitor, block, rows, notes);

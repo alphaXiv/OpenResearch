@@ -112,7 +112,7 @@ function status(overleaf: OverleafSync): string {
   if (overleaf.error) return m.overleaf_last_sync_failed();
   if (overleaf.syncing) return m.overleaf_syncing();
   if (overleaf.blocked) return m.overleaf_save_to_sync();
-  const last = overleaf.last;
+  const { last } = overleaf;
   if (!last) return m.overleaf_paper_stays_in_sync();
   if (last.pulled.length && last.pushed.length) return m.overleaf_pulled_and_pushed({ pulled: list(last.pulled), pushed: list(last.pushed) });
   if (last.pulled.length) return m.overleaf_pulled({ paths: list(last.pulled) });
@@ -205,7 +205,7 @@ function SessionForm({ overleaf, replacing }: { overleaf: OverleafSync; replacin
  * simply up is one quiet line; the rest carry a way back in. */
 function LiveSection({ overleaf }: { overleaf: OverleafSync }) {
   if (!overleaf.hasSession) return <SessionForm overleaf={overleaf} />;
-  const live = overleaf.live;
+  const { live } = overleaf;
   if (!live) return <p className="text-sm text-subtext">{m.overleaf_live_waiting()}</p>;
   // The cookie is the problem (expired, or for another site): the way back in
   // is a fresh one, not a retry with the same.

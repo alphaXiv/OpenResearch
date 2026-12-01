@@ -141,8 +141,8 @@ function parseTagAttrs(attrs: string): Record<string, string> {
 }
 
 function pointAt(value: string, start: MdastPoint, relativeOffset: number): MdastPoint {
-  let line = start.line;
-  let column = start.column;
+  let { line } = start;
+  let { column } = start;
   for (let i = 0; i < relativeOffset; i += 1) {
     if (value[i] === "\n") {
       line += 1;
@@ -234,7 +234,7 @@ function splitCitedIds(node: MdastNode): MdastNode[] | null {
 }
 
 function replaceMentions(parent: MdastNode) {
-  const children = parent.children;
+  const { children } = parent;
   if (!children) return;
   for (let i = 0; i < children.length; i += 1) {
     const child = children[i];
@@ -391,7 +391,7 @@ const stableComponents: Record<string, (props: any) => ReactNode> = {
  * and during streaming only the growing part's text actually changes — every
  * other Md in the transcript can skip the re-parse (memo compares `text` by
  * value; keep `onOpenFile` referentially stable at call sites). */
-export const Md = memo(function Md({
+export const Md = memo(({
   text,
   onOpenFile,
   onOpenRun,
@@ -407,7 +407,7 @@ export const Md = memo(function Md({
   resolveImageSrc?: (src: string) => ImageCandidate[];
   predict?: boolean;
   partId?: string;
-}) {
+}) => {
   useLocale();
   const chatImageSrc = useContext(ImageResolverContext);
   const inStatus = useContext(InStatus);
@@ -479,7 +479,7 @@ export const Md = memo(function Md({
     img,
     ...mdCodeComponents,
     code: (props) => {
-      const code = mdCodeComponents.code!(props);
+      const code = mdCodeComponents.code(props);
       const text = String(props.children ?? "");
       return onOpenFile && !props.className && looksLikeFilePath(text)
         ? <InlinePathCode text={text} fallback={code} onOpenFile={onOpenFile} />

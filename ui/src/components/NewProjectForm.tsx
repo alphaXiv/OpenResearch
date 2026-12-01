@@ -9,7 +9,7 @@ import { getLocale } from "../paraglide/runtime.js";
 import { ltr } from "../i18n";
 
 import { ChevronDown, ChevronRight, CircleAlert, FolderOpen } from "lucide-react";
-import { type PaperHit, type Project, type ResolvedPaper, type AgentSelection } from "../api";
+import type { PaperHit, Project, ResolvedPaper, AgentSelection } from "../api";
 import { Button, SEGMENTED_CLASS_NAME } from "./ui";
 import { PaperTitle } from "./PaperTitle";
 import { defaultSelection } from "./ModelPicker";

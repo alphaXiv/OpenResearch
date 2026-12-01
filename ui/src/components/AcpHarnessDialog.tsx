@@ -4,7 +4,7 @@ import { useWorkspace } from "../workspace";
 import type { DialogContentProps } from "../dialog";
 
 import { useQuery } from "@tanstack/react-query";
-import { type AcpDefinition } from "../api";
+import type { AcpDefinition } from "../api";
 
 import { formatAcpCommand, parseAcpCommand, validAcpLaunch } from "../acp";
 import { m } from "../paraglide/messages.js";

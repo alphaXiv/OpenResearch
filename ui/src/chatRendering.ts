@@ -52,7 +52,7 @@ export function agentTranscript(messages: ChatMessage[], eventId: string): ChatP
 
 export function hasPendingInput(messages: ChatMessage[], busy: boolean): boolean {
   return messages.some((message) => message.parts.some((part) => {
-    const prompt = part.prompt;
+    const { prompt } = part;
     return part.type === "prompt" && prompt && !prompt.resolved
       && (prompt.nativeId ? busy : prompt.kind === "question");
   }));
@@ -97,7 +97,7 @@ export function questionReplies(messages: ChatMessage[]): QuestionReplies {
       continue;
     }
     for (const part of message.parts) {
-      const prompt = part.prompt;
+      const { prompt } = part;
       if (prompt?.kind === "question" && prompt.question) {
         questionById.set(part.id, originalQuestions.get(prompt.question) ?? prompt.question);
       }
@@ -378,7 +378,7 @@ export function transcriptMarkdown(
     return [`## ${message.role === "user" ? labels.user : labels.assistant}\n\n${text}`];
   });
   if (sections.length === 0) return null;
-  return [`# ${title}`, ...sections].join("\n\n") + "\n";
+  return `${[`# ${title}`, ...sections].join("\n\n")}\n`;
 }
 
 export function transcriptFileName(title: string): string {

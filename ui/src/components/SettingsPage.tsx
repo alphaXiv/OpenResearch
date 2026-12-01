@@ -15,7 +15,7 @@ import {
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import { useWorkspace } from "../workspace";
 import { cn } from "./ui/cn";
-import { type DialogContentProps } from "../dialog";
+import type { DialogContentProps } from "../dialog";
 import { DialogContent, DialogTitle } from "./ui";
 import { SkillsTab } from "./SkillsTab";
 import { confirmDeleteProject } from "./ProjectInfoCard";
@@ -641,7 +641,7 @@ export function AgentList({ remote, onboarding, onOpenEnvVar }: {
       <Button size="small" onClick={openSignIn} aria-haspopup="dialog">{m.harness_setup_login()}</Button>
     );
     if (h.profile) {
-      const profile = h.profile;
+      const { profile } = h;
       const remove = () => confirmRemove(profile.name, () => api.removeAgentProfile(profile.id));
       const account = [h.accountName ?? h.account, h.plan].filter(Boolean).join(" · ") || status.label;
       return (
@@ -5080,7 +5080,7 @@ function StorageTab() {
                   {validation.sameFilesystem ? m.storage_same_disk() : ""}.
                 </p>
               )}
-              {validation && validation.ok === false && validation.error && (
+              {validation && ! validation.ok && validation.error && (
                 <div className="error">{validation.error}</div>
               )}
               {error && <div className="error">{error}</div>}
@@ -5378,7 +5378,7 @@ const SLURM_FIELDS = [
 function ProjectClusterDefaults({ compute, settings, save }: { compute: ComputeSettings; settings: ProjectSettings; save: (edit: ProjectSettingsEdit) => void }) {
   const { getSlurmSettingsQuery, getK8sSettingsQuery } = useWorkspace().queries;
   const own = settings.slurm ?? {};
-  const backend = (compute.projectDefault ?? machineDefault(compute)).backend;
+  const { backend } = (compute.projectDefault ?? machineDefault(compute));
   const showSlurm = backend === "slurm" || Object.keys(own).length > 0;
   const showK8s = backend === "k8s" || settings.k8sNamespace !== undefined;
   const slurm = useQuery({ ...getSlurmSettingsQuery(), enabled: showSlurm });

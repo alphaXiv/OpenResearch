@@ -9,7 +9,7 @@ export function PendingValue() {
 }
 
 export function HeadlineStat({ model }: { model: RunModel }) {
-  const headline = model.headline;
+  const { headline } = model;
   return (
     <div className="min-w-40 shrink-0">
       <div className="truncate text-xs text-ink-subtext">{headline ? autoDir(headline.label) : m.common_loading()}</div>

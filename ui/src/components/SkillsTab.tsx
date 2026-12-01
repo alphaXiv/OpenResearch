@@ -1,5 +1,5 @@
 import { useWorkspace } from "../workspace";
-import { type DialogContentProps } from "../dialog";
+import type { DialogContentProps } from "../dialog";
 import { useQuery } from "@tanstack/react-query";
 
 import { m } from "../paraglide/messages.js";
@@ -26,7 +26,7 @@ function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
-      const result = reader.result;
+      const { result } = reader;
       if (typeof result !== "string") {
         reject(new Error("could not read file"));
         return;

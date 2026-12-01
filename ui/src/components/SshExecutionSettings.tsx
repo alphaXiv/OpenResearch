@@ -1,7 +1,7 @@
 import { useWorkspace } from "../workspace";
 import { useId, useState } from "react";
 import { useMutate } from "@clo/react-mutation";
-import { type SshHost, type SshSettings } from "../api";
+import type { SshHost, SshSettings } from "../api";
 import { m } from "../paraglide/messages.js";
 import { mutAddComputeHost, mutRemoveComputeHost, mutSaveSshDefault, mutSaveSshHost } from "../queries/settings";
 import { OptionPicker } from "./ModelPicker";

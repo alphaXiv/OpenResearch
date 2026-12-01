@@ -120,7 +120,7 @@ export function CodeEditor({
       e.preventDefault();
       const ta = e.currentTarget;
       const { selectionStart, selectionEnd } = ta;
-      const next = value.slice(0, selectionStart) + "\t" + value.slice(selectionEnd);
+      const next = `${value.slice(0, selectionStart)}\t${value.slice(selectionEnd)}`;
       onChange(next);
       // Restore the caret just past the inserted tab once React re-renders.
       requestAnimationFrame(() => {

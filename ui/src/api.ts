@@ -3266,9 +3266,7 @@ export function createApi(
 
   const getSkillContent = (name: string, projectId?: string, signal?: AbortSignal, harness?: string | null) =>
     get<{ content: string }>(
-      `/api/skills/${encodeURIComponent(name)}${
-        `?${new URLSearchParams({ ...(projectId ? { project: projectId } : {}), ...(harness ? { harness } : {}) })}`
-      }`,
+      `/api/skills/${encodeURIComponent(name)}?${new URLSearchParams({ ...(projectId ? { project: projectId } : {}), ...(harness ? { harness } : {}) })}`,
       signal,
     ).then((r) => r.content);
 

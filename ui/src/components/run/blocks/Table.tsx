@@ -86,7 +86,7 @@ function hasChange(lines: Line[], column: string) {
   return lines.some(({ row, parent }) => typeof row[column] === "number" && typeof parent === "number");
 }
 
-const PageRow = memo(function PageRow({ row, parent, pending, index, columns, signals, vs, showChange, measure }: Line & PageColumns & { index?: number; measure?: (row: HTMLTableRowElement | null) => void }) {
+const PageRow = memo(({ row, parent, pending, index, columns, signals, vs, showChange, measure }: Line & PageColumns & { index?: number; measure?: (row: HTMLTableRowElement | null) => void }) => {
   const compare = columns[1];
   const value = row[compare];
   const spec = signals[compare];

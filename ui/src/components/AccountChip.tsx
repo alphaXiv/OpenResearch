@@ -6,7 +6,7 @@ import { Menu } from "@base-ui/react/menu";
 import { useContext, useEffect, useRef, useState } from "react";
 import { UserRound } from "lucide-react";
 import { Terminal as Xterm } from "@xterm/xterm";
-import { type DialogContentProps } from "../dialog";
+import type { DialogContentProps } from "../dialog";
 import { m } from "../paraglide/messages.js";
 import { confirmOpenResearchSignOut } from "./confirmOpenResearchSignOut";
 import { mutSignOutOpenResearch } from "../queries/settings";

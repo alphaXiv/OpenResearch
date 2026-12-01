@@ -554,7 +554,7 @@ function currentTranscriptSelection(root: HTMLElement): SelectionAction | null {
   const selection = window.getSelection();
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
   const range = selection.getRangeAt(0);
-  const focusNode = selection.focusNode;
+  const { focusNode } = selection;
   if (!focusNode) return null;
   const commonElement = elementForNode(range.commonAncestorContainer);
   const focusElement = elementForNode(focusNode);
@@ -622,7 +622,7 @@ function useTranscriptSelection(
     };
     const pointerDown = (event: PointerEvent) => {
       const root = rootRef.current;
-      const target = event.target;
+      const { target } = event;
       if (
         !event.isPrimary ||
         event.button !== 0 ||
@@ -658,7 +658,7 @@ function useTranscriptSelection(
   useEffect(() => {
     if (!action) return;
     const dismiss = (event: MouseEvent) => {
-      const target = event.target;
+      const { target } = event;
       if (target instanceof Element && target.closest(".chat-selection-action")) return;
       setAction(null);
     };
@@ -911,7 +911,7 @@ function riseIntoPlace(
     // A fast reply can drop the status line mid-rise, and the server's copy replaces the sent row; both keep rising.
     if (found) tail = found;
     const [lead, ...others] = tail?.rising ?? [];
-    if (!thread || !inner || !lead?.isConnected || settled === undefined) return stop();
+    if (!thread || !inner || !lead?.isConnected || settled === undefined) { stop(); return; }
     const rising = [lead, ...others.filter((element) => element.isConnected)];
 
     const progress = Math.min(1, (now - start) / 600);
@@ -1298,7 +1298,7 @@ function ToolRow({
 }) {
   const { id: elementId } = useContext(WorkspaceDomContext);
 
-  const state = part.state;
+  const { state } = part;
   const failed = state?.status === "error";
   const errorMessage = cleanToolError(state?.error || state?.output || "");
   const hasDetail = failed && Boolean(errorMessage);
@@ -2165,7 +2165,7 @@ function ForkControls({
   );
 }
 
-export const Message = memo(function Message({
+export const Message = memo(({
   message,
   responseMessages,
   replies,
@@ -2236,7 +2236,7 @@ export const Message = memo(function Message({
   revealNonce?: number;
   /** Only the tool group and error detail holding this part open on reveal. */
   revealPartId?: string;
-}) {
+}) => {
   const { chatAttachmentUrl } = useWorkspace().api;
   useLocale();
   // Editing re-asks as a new fork rather than rewriting history, so the original
@@ -2660,7 +2660,7 @@ function shellExchangePart(message: ChatMessage): ChatPart | null {
 /** A composer `!` command and what it printed: the user's own shell run, shown
  * where it happened on the branch. */
 function ShellExchangeCard({ part }: { part: ChatPart }) {
-  const state = part.state;
+  const { state } = part;
   const command = inputString(state?.input ?? {}, "command") ?? "";
   const running = state?.status === "running";
   const failed = state?.status === "error";
@@ -3072,7 +3072,7 @@ function latestToolStates(messages: ChatMessage[]): { messageId: string; states:
 function firstPendingPermission(messages: ChatMessage[]): { id: string; path: string; label: string } | null {
   const visit = (parts: ChatPart[], parent: string): { id: string; path: string; label: string } | null => {
     for (const part of parts) {
-      const prompt = part.prompt;
+      const { prompt } = part;
       if (part.type === "prompt" && prompt?.kind === "permission" && !prompt.resolved) {
         const toolInput = prompt.toolInput ?? {};
         const reason = inputString(toolInput, "reason", "description");
@@ -3183,7 +3183,7 @@ let openedSearchNonce: number | undefined;
 /** The opened request whose plan or subagent tab may replace the side pane that searched for it. */
 let handedOffSearchNonce: number | undefined;
 
-const Transcript = memo(function Transcript({
+const Transcript = memo(({
   messages: branch,
   scrollRef,
   scrollToEndRef,
@@ -3263,7 +3263,7 @@ const Transcript = memo(function Transcript({
   assistantLabel: string;
   /** Ctrl+End and Ctrl+Home leave the feed, forward or back. */
   onLeaveFeed: (forward: boolean) => void;
-}) {
+}) => {
   const { transcriptRowSizes, transcriptDisclosures: disclosures } = useWorkspace();
   useLocale();
   const messages = useMemo(() => questionsInPlace(branch), [branch]);
@@ -3999,7 +3999,7 @@ function SessionRow({
       scheduleClose(CARD_AIM_MS);
     };
     const move = (event: MouseEvent) => {
-      if (inTriangle({ x: event.clientX, y: event.clientY }, from, ...edge)) return hold();
+      if (inTriangle({ x: event.clientX, y: event.clientY }, from, ...edge)) { hold(); return; }
       aim.stop();
       if (keyboardHeld()) return;
       if (event.target instanceof Element && event.target.closest(".session-row")) closeCard();
@@ -4423,13 +4423,13 @@ function railEase(t: number) {
 
 // Sidebar rows skip the panel's per-keystroke renders: `actions` is a stable ref
 // the panel refreshes every render, so handlers still reach its current state.
-const SidebarProjectCard = memo(function SidebarProjectCard({
+const SidebarProjectCard = memo(({
   actions,
   project,
   ...card
 }: Omit<React.ComponentProps<typeof ProjectInfoCard>, "onToggleCollapsed" | "onPin" | "onRemoved" | "onNewChat" | "onOpenSettings"> & {
   actions: React.RefObject<SidebarActions>;
-}) {
+}) => {
   useLocale();
   return (
     <ProjectInfoCard
@@ -4472,7 +4472,7 @@ const retryList = (query: { isFetchNextPageError: boolean; fetchNextPage: () => 
 
 const projectSettingsLocation = (projectId: string) => `/projects/${encodeURIComponent(projectId)}/settings/project`;
 
-const SidebarSessionRow = memo(function SidebarSessionRow({
+const SidebarSessionRow = memo(({
   actions,
   project,
   markBelowDone,
@@ -4485,7 +4485,7 @@ const SidebarSessionRow = memo(function SidebarSessionRow({
   markBelowDone: boolean;
   /** The machine the chat is on, when it is not the sidebar's own. */
   machine: string | null;
-}) {
+}) => {
   useLocale();
   const { session } = row;
   const { unread, queries } = useWorkspace();
@@ -4547,10 +4547,10 @@ function readAttachment(file: File): Promise<string> {
     const reader = new FileReader();
     reader.onload = () => {
       const { result } = reader;
-      if (typeof result !== "string") return reject(new Error(`unexpected read result for ${file.name}`));
+      if (typeof result !== "string") { reject(new Error(`unexpected read result for ${file.name}`)); return; }
       // An empty file reads as a bare `data:`; the send path needs the comma before its (empty) base64.
-      if (!result.includes(",")) return resolve(`data:${file.type || "application/octet-stream"};base64,`);
-      if (!isPictureType(file.type)) return resolve(result);
+      if (!result.includes(",")) { resolve(`data:${file.type || "application/octet-stream"};base64,`); return; }
+      if (!isPictureType(file.type)) { resolve(result); return; }
       const preview = new Image();
       preview.src = result;
       // A failed decode still attaches; the chip shows whatever the browser can.
@@ -4718,7 +4718,7 @@ export function ChatPanel({
   } = useWorkspace().queries;
   const machineSelection = useMachines();
   // The alphaXiv account and library belong to the machine the app runs on.
-  const owner = machineSelection.owner;
+  const { owner } = machineSelection;
   const { setScopedQueryData, queryClient, isCurrentScope, deletedSessionIds } = useWorkspace();
   const workspace = useWorkspace();
   const { useChatState, serialize: queueSessionMutation } = workspace.chat;
@@ -5600,7 +5600,7 @@ export function ChatPanel({
   };
   /** Runs `then` once Claude may bypass permissions: as root that first needs the user's confirmation, kept per machine. */
   const withFullAccess = (bypass: boolean, then: () => void, cancel?: () => void) => {
-    if (!bypass || activeHarness?.id !== "claude-code" || !activeHarness.fullAccessNeedsRootConsent) return then();
+    if (!bypass || activeHarness?.id !== "claude-code" || !activeHarness.fullAccessNeedsRootConsent) { then(); return; }
     workspace.dialogs.showConfirmDialog({
       title: m.chat_root_bypass_title(),
       description: m.chat_root_bypass_description(),
@@ -6369,7 +6369,7 @@ export function ChatPanel({
       : undefined;
     // Attachments travel in the order the text cites them.
     const sending = citedAttachments(composerCommand ? composerCommand.prompt : originalText, attachments);
-    const text = sending.text;
+    const { text } = sending;
     const pending = sending.attachments;
     const attachmentsAtSend = attachments;
     const pendingAnnotations = annotations;
@@ -6393,7 +6393,7 @@ export function ChatPanel({
     let sourceSessionId = activeId;
     let sourceStashKey = stashKey;
     const inSourceScope = () => {
-      const current = composerScopeRef.current;
+      const { current } = composerScopeRef;
       return composerMountedRef.current && isCurrentScope(sessionsOptions.queryKey) && current.projectId === sourceProjectId
         && current.activeId === sourceSessionId
         && current.mainView === sourceView;
@@ -6780,7 +6780,7 @@ export function ChatPanel({
     const sourceScope = composerScopeRef.current;
     let sourceSessionId = activeId;
     const inSourceScope = () => {
-      const current = composerScopeRef.current;
+      const { current } = composerScopeRef;
       return current.projectId === sourceScope.projectId
         && current.activeId === sourceSessionId
         && current.mainView === sourceScope.mainView;
@@ -7593,7 +7593,7 @@ export function ChatPanel({
     },
     openSession: (s, project, machine) => {
       closeDone();
-      if (machine) return showOn(machine, taskLocation(project.id, s.id));
+      if (machine) { showOn(machine, taskLocation(project.id, s.id)); return; }
       onActiveSessionChange(s.id, { projectId: project.id });
       if (project.id === DEMO_PROJECT_ID) {
         markDemoSessionRead(s.id);
@@ -7631,7 +7631,7 @@ export function ChatPanel({
       if (target) showOn(target.id, taskLocation(project.id, s.id));
       showCreateProject(target?.workspace ?? workspace, project, s);
     },
-    remove: (s, machine) => void removeSession(s, sidebarMachine(machine)),
+    remove: (s, machine) => removeSession(s, sidebarMachine(machine)),
   };
   const openRuntimeDetails = useCallback(() => onSelectMainView("openresearch"), [onSelectMainView]);
   const openSettings = useCallback(() => onSelectMainView("settings"), [onSelectMainView]);
@@ -7770,7 +7770,7 @@ export function ChatPanel({
       return machine ? <WorkspaceContext value={machine.workspace}>{element}</WorkspaceContext> : element;
     };
     if (row.kind === "machine") return <MachineStatusRow key={sidebarRowKey(row)} index={index} machine={row.machine} onOpen={() => showOn(row.machine.id, "/")} />;
-    const project = row.project;
+    const { project } = row;
     const s = row.kind === "chat" || row.kind === "inbox" || row.kind === "done" ? row.session : null;
     return (
       <div
@@ -7859,7 +7859,7 @@ export function ChatPanel({
       <div className="relative flex-1 min-h-0"
         onKeyDown={(event) => {
           if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-          const target = event.target;
+          const { target } = event;
           if (!(target instanceof HTMLElement) || (target !== railBodyRef.current && !target.hasAttribute("data-sidebar-keyboard-row"))) return;
           const rows = sidebarScrollable ? sidebarRows : defaultRows;
           const indexes = rows.flatMap((row, index) => row.kind === "project" || row.kind === "chat" || row.kind === "inbox" || row.kind === "section" || row.kind === "done" ? [index] : []);
@@ -8030,7 +8030,7 @@ export function ChatPanel({
             </>}
           </div>
           {embedded && activeSession && (
-            <IconButton aria-label={m.side_chat_delete()} data-tip={m.side_chat_delete()} onClick={() => void removeSession(activeSession)}>
+            <IconButton aria-label={m.side_chat_delete()} data-tip={m.side_chat_delete()} onClick={() => removeSession(activeSession)}>
               <Trash2 size={16} />
             </IconButton>
           )}

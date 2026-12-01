@@ -34,7 +34,7 @@ import {
 import { createPortal } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 
-import { type CitedMessage, type HarnessId, type SkillInfo } from "../api";
+import type { CitedMessage, HarnessId, SkillInfo } from "../api";
 import { fmtBytes, ltr } from "../i18n";
 import { CITED_ID, refLabel } from "../agentMessages";
 import { commandDisplayName } from "../composerCommands";

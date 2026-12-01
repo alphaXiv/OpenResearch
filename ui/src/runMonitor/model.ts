@@ -295,7 +295,7 @@ export function runModel({ item, monitor: fetched, monitorFailed = false, shown,
   const logLine = setup?.line;
   const setupStage = settingUp && rawName.toLowerCase() !== setupName.toLowerCase() ? rawName : "";
   const setupDetail = setupStage ? m.run_stage_started({ stage: autoDir(setupStage) })
-      : logLine && !/^\s*(?:[{}\[\]]|["']?[\w.-]+["']?\s*[:=])/.test(logLine) ? quoted(logLine) : "";
+      : logLine && !/^\s*(?:[{}[\]]|["']?[\w.-]+["']?\s*[:=])/.test(logLine) ? quoted(logLine) : "";
   const detail = count ? setupStage : setupDetail;
   const stageSlots = { name: detail ? `${stageLabel} · ${autoDir(detail)}` : count ? `${stageLabel} ·` : stageLabel, count };
   const statusText = [stageSlots.name, count].filter(Boolean).join(" ");

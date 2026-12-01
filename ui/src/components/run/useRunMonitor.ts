@@ -19,7 +19,7 @@ export function useRunMonitors(runs: Run[], reads: (run: Run) => boolean): Strip
   const queries = useQueries({ queries: runs.map((run) => ({ ...getRunMonitorQuery(run.id), enabled: !!run.monitor && reads(run) })) });
 
   const behind = runs.flatMap((run, index) => {
-    const data = queries[index].data;
+    const { data } = queries[index];
     if (!data || !reads(run) || !monitorBehind(run.monitor, data)) return [];
     const regenerated = run.monitor!.generation !== data.generation;
     // Keyed by the monitor's own revision, so later summaries never push its reread back.

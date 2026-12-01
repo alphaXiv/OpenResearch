@@ -191,7 +191,7 @@ export function HtmlPreview({
   useEffect(() => {
     if (!fitContent) return;
     const resize = (event: MessageEvent) => {
-      const data: unknown = event.data;
+      const { data } = event;
       if (event.source !== frame.current?.contentWindow || typeof data !== "object" || data === null) return;
       if ("type" in data && data.type === "orx-html-size" && "height" in data) {
         const nextHeight = inlineHtmlHeight(data.height);
@@ -260,7 +260,7 @@ export function HtmlPreview({
     if (!element || !iframe) return;
     const resize = () => {
       const width = element.clientWidth;
-      const height = iframe.getBoundingClientRect().height;
+      const { height } = iframe.getBoundingClientRect();
       // A hidden workspace keeps the report's last usable viewport.
       if (width > 0) iframe.style.width = `${width}px`;
       if (!fitContent && height > 0) iframe.style.height = `${height}px`;

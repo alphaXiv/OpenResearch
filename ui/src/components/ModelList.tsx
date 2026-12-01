@@ -276,7 +276,7 @@ export function ModelList({
   };
 
   const toggle = (id: string, open = !isOpen(id)) => {
-    if (id === OLDER) return setOlderOpen(open);
+    if (id === OLDER) { setOlderOpen(open); return; }
     const next = new Set(collapsed);
     if (open) next.delete(id);
     else next.add(id);
@@ -437,7 +437,7 @@ function ModelRow({ line, agents, selected, entry, onLeave, currentAgent, select
   onPick: (line: PickerLine, agent: PickerAgent) => void;
   onToggleFavorite: (family: string, event: MouseEvent<HTMLElement>) => void;
 }) {
-  const free = line.offers[0].model.free;
+  const { free } = line.offers[0].model;
   const name = lineName(line);
   const spoken = free ? `${name}, ${m.model_picker_free()}` : name;
   const auto = autoAgent(line, agents, currentAgent);

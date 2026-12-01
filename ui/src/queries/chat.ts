@@ -254,7 +254,7 @@ function inChatTurn<T>(id: string, ws: Workspace, sessionId: string, write: () =
   const [turn, ...rest] = heldTurns.get(key) ?? [];
   if (rest.length) heldTurns.set(key, rest);
   else heldTurns.delete(key);
-  return turn!.run(write);
+  return turn.run(write);
 }
 
 type SidebarFilter = "active" | "archived" | "all";

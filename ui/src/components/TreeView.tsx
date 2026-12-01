@@ -225,7 +225,7 @@ function runSquareClass({ status, stale }: RunDisplay): string {
   return "other";
 }
 
-const ExpNode = memo(function ExpNode({ data }: NodeProps<ExpFlowNode>) {
+const ExpNode = memo(({ data }: NodeProps<ExpFlowNode>) => {
   const { useTrackioRuns } = useWorkspace().queries;
   const { trackioRunUrl } = useWorkspace().api;
 
@@ -366,7 +366,7 @@ const ExpNode = memo(function ExpNode({ data }: NodeProps<ExpFlowNode>) {
   );
 });
 
-const ArchivedNode = memo(function ArchivedNode({ data }: NodeProps<ArchivedFlowNode>) {
+const ArchivedNode = memo(({ data }: NodeProps<ArchivedFlowNode>) => {
   const { portalContainer } = useContext(WorkspaceDomContext);
 
   useLocale();
@@ -404,7 +404,7 @@ const ArchivedNode = memo(function ArchivedNode({ data }: NodeProps<ArchivedFlow
   );
 });
 
-const ElidedNode = memo(function ElidedNode({ data }: NodeProps<ElidedFlowNode>) {
+const ElidedNode = memo(({ data }: NodeProps<ElidedFlowNode>) => {
   useLocale();
   const { count, onShowProjectScope } = data;
   // A div, not a <button>: ReactFlow's <Handle> renders divs, which are
@@ -625,7 +625,7 @@ export function TreeView({
       nodesFocusable={false}
       onInit={(flow) => { flowRef.current = flow; }}
       onFocusCapture={(event) => {
-        const target = event.target;
+        const { target } = event;
         if (!(target instanceof HTMLElement) || !target.hasAttribute("data-keyboard-item") || !target.matches(":focus-visible")) return;
         const nodeElement = target.closest<HTMLElement>(".react-flow__node");
         const node = nodeElement?.dataset.id ? flowRef.current?.getNode(nodeElement.dataset.id) : undefined;

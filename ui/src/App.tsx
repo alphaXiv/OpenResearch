@@ -118,7 +118,7 @@ import { OfflineBanner } from "./components/OfflineBanner";
 import { NewProjectDialog } from "./components/ProjectsHome";
 import { ExperimentsTable } from "./components/ExperimentsTable";
 import { archiveActionsByExperiment } from "./components/ArchiveMenu";
-import { type HistoryOrder } from "./components/ExperimentLineage";
+import type { HistoryOrder } from "./components/ExperimentLineage";
 import { ChatImageScope, Md } from "./components/Md";
 import { SettingsView, type SettingsTab } from "./components/SettingsPage";
 import { DemoWelcomeModal } from "./components/Tour";
@@ -326,7 +326,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const navigationRef = useRef({ projectId, activeSessionId, pane, isTask: destination?.kind === "task" });
   navigationRef.current = { projectId, activeSessionId, pane, isTask: destination?.kind === "task" };
   const navigatePane = useCallback((next: Pane | undefined, replace = false) => {
-    const current = navigationRef.current;
+    const { current } = navigationRef;
     if (current.projectId) void router.navigate({ href: taskLocation(current.projectId, current.activeSessionId, next), replace });
   }, [router]);
   const setRightTab = useCallback((tab: RightTab) => {
@@ -415,7 +415,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     await mutCancelRun.runAsHeadlessPromise(workspace, { id: runId, projectId }, {});
   }, [projectId]);
   const restoreArchivedRegion = useCallback((id: string) => {
-    void archiveExperiment(id, effectiveScope === "agent" ? "taskRegion" : "region", false);
+    archiveExperiment(id, effectiveScope === "agent" ? "taskRegion" : "region", false);
   }, [archiveExperiment, effectiveScope]);
   // Runs are scoped by their experiment's owner, not by which session launched them.
   const scopedRuns = useMemo(() => {
@@ -623,7 +623,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   }, [retireRightTab, setContentTabOrder, setPreviewTab, navigatePane]);
 
   const promoteRightTab = useCallback((tab: RightTab) => {
-    const current = previewTabRef.current;
+    const { current } = previewTabRef;
     if (current && rightTabKey(current) === rightTabKey(tab)) setPreviewTab(null);
   }, [setPreviewTab]);
 
@@ -727,7 +727,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       for (const [key, position] of Object.entries(saved?.scroll ?? {})) fileScrollPositionsRef.current.set(key, position);
       Object.assign(sourceModesRef.current, saved?.sourceModes);
     }
-    const current = navigationRef.current;
+    const { current } = navigationRef;
     if (current.projectId) for (const tab of state.fileTabs) {
       const key = fileScrollKey(current.projectId, current.activeSessionId, tab);
       if (!intentionalFilesRef.current.has(key)) restoredFilesRef.current.add(key);
@@ -1358,7 +1358,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     void citedMessage(cited).then(({ projectId: owner, sessionId, messageId }) => {
       if (owner && owner !== projectId) onActiveSessionChange(sessionId, { projectId: owner });
       else if (sessionsQuery.data?.some((session) => session.id === sessionId)) openDelegate(sessionId);
-      else return missing();
+      else { missing(); return; }
       setRequestedFocus({ sessionId, messageId, nonce: Date.now() });
     }, missing);
   }, [projectId, sessionsQuery.data, openDelegate, onActiveSessionChange]);

@@ -17,7 +17,7 @@ import { useWorkspace } from "./workspace";
 import { useQuery } from "@tanstack/react-query";
 
 import { useCallback, useMemo, useEffect, useRef, useState } from "react";
-import { type OverleafLink, type OverleafLiveStatus, type OverleafResolution, type OverleafSyncResult } from "./api";
+import type { OverleafLink, OverleafLiveStatus, OverleafResolution, OverleafSyncResult } from "./api";
 import { mutImportOverleafSession, mutLinkOverleaf, mutSaveOverleafSession, mutSaveOverleafToken, mutSyncOverleaf, mutUnlinkOverleaf } from "./queries/overleaf";
 
 /** How often a linked paper asks whether Overleaf has moved. The question is

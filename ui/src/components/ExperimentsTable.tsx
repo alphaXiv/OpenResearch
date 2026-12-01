@@ -98,7 +98,7 @@ export function ExperimentsTable({
         {showLineage && <Rail placed={placed} height={lastPlaced ? lastPlaced.top + lastPlaced.height : 0} path={NO_HIGHLIGHT} selectedId={null} />}
         {rows.map((row) => {
           if (row.kind !== "experiment") return null;
-          const experiment = row.node.experiment;
+          const { experiment } = row.node;
           const experimentRuns = runsByExperiment.get(experiment.id) ?? [];
           const latestRun = experimentRuns[0] ?? null;
           const liveRun = experimentRuns.find((run) => runActive(run.status));

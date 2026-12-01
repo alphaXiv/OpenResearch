@@ -233,7 +233,7 @@ export function createLogFollower({ fetchPage, sink, publish, epoch, unstableMes
     try {
       for (;;) {
         if (view.len !== null && view.len - next > LOG_WINDOW) {
-          const start = lastWindow(view.len).start;
+          const { start } = lastWindow(view.len);
           token = restart(start);
         }
         const page = await read({ start: next, end: next + LOG_WINDOW }, token);
@@ -309,11 +309,11 @@ export function createLogFollower({ fetchPage, sink, publish, epoch, unstableMes
       if (event.generation !== undefined) {
         const changed = logGeneration !== undefined && event.generation !== logGeneration;
         logGeneration = event.generation;
-        if (changed) return replaced();
+        if (changed) { replaced(); return; }
       }
       const bytes = b64ToBytes(event.dataBase64);
       // An engine run announces its length with an empty delta; a shorter one means a new file.
-      if (bytes.length === 0 && view.len !== null && event.offset < view.len) return replaced();
+      if (bytes.length === 0 && view.len !== null && event.offset < view.len) { replaced(); return; }
 
       const end = event.offset + bytes.length;
       grow(end);

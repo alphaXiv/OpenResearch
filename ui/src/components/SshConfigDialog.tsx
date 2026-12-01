@@ -5,8 +5,8 @@ import { useQuery } from "@tanstack/react-query";
 
 import { X } from "lucide-react";
 
-import { type createDialogs, type DialogContentProps } from "../dialog";
-import { type SshConfigFile } from "../api";
+import type { createDialogs, DialogContentProps } from "../dialog";
+import type { SshConfigFile } from "../api";
 import { m } from "../paraglide/messages.js";
 import { mutSaveSshConfig } from "../queries/settings";
 import { CodeEditor } from "./CodeEditor";

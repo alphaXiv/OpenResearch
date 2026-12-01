@@ -72,7 +72,7 @@ function Body({ monitor, block, size, tone, live, title }: BlockProps & { title:
  * One block of a run's view at one size: on a page with a heading, in a strip bare. A kind this build doesn't know
  * draws nothing. It redraws when its data does, never on the clock of the page around it.
  */
-export const Block = memo(function Block(props: BlockProps) {
+export const Block = memo((props: BlockProps) => {
   if (!drawsAt(props.block, props.size)) return null;
   let title: string | null = null;
   try {

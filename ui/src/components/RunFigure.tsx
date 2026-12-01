@@ -97,7 +97,7 @@ export function StatusRunLink({ id, label, onOpenRun }: { id: string; label?: st
 function CompactChart({ run, monitor, onOpenRun }: { run: Run; monitor: RunMonitor; onOpenRun?: OpenRun }) {
   const cited = useCitedRuns(run.projectId);
   const lead = monitor.headline;
-  const parent = monitor.parent;
+  const { parent } = monitor;
   const compared = lead !== null && parent !== null && (parent.series[lead]?.length ?? 0) > 0;
   const first = monitor.view.blocks[0];
   const drawsLead = monitor.view.blocks.find((one): one is ChartBlock & ViewBlock => "chart" in one && one.from === undefined && one.chart.includes(lead ?? ""));

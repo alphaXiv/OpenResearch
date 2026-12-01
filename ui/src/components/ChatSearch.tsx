@@ -15,11 +15,11 @@ import { Button, IconButton, Spinner } from "./ui";
 
 const RESULT_HEIGHT = 76;
 
-const SearchSnippet = memo(function SearchSnippet({ hit }: { hit: ChatSearchHit }) {
+const SearchSnippet = memo(({ hit }: { hit: ChatSearchHit }) => {
   return <span className="chat-search-snippet">{chatSearchSnippet(hit.snippet)}</span>;
 });
 
-export const ChatSearch = memo(function ChatSearch({ projectId, sessionId, projects, assistantLabel, focusRequest, onOpen, onClose, branchReturn, pendingMessageId, embedded = false }: {
+export const ChatSearch = memo(({ projectId, sessionId, projects, assistantLabel, focusRequest, onOpen, onClose, branchReturn, pendingMessageId, embedded = false }: {
   projectId: string;
   sessionId: string | null;
   projects: Project[];
@@ -30,7 +30,7 @@ export const ChatSearch = memo(function ChatSearch({ projectId, sessionId, proje
   branchReturn?: () => void;
   pendingMessageId?: string;
   embedded?: boolean;
-}) {
+}) => {
   const locale = useLocale();
   const time = useMemo(() => new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }), [locale]);
   const [value, setValue] = useState(() => window.getSelection()?.toString().trim().slice(0, 256) ?? "");

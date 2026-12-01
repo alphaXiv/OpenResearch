@@ -193,7 +193,7 @@ export function Chart({ monitor, block, title, size, live, height = 160 }: { mon
   const { categories, notes, rows } = data;
   const table = rows !== null;
   const page = size === "page";
-  const width = box.width;
+  const { width } = box;
   const boxHeight = page ? height : box.height;
   const { signals } = monitor.view;
   const xLog = !categories && block.xScale === "log";

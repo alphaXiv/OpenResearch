@@ -1,7 +1,7 @@
 import { useWorkspace } from "../workspace";
 import { ChevronFirst, ChevronLast, ChevronLeft, ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
-import { type Run } from "../api";
+import type { Run } from "../api";
 import { hostForRun } from "../engineHosts";
 import { fmtBytes, fmtClock, ltr } from "../i18n";
 import { createLogFollower, INITIAL_LOG_VIEW, isKept, LOG_WINDOW, parsePosition, shouldRecover, type LogSeek } from "../logWindow";

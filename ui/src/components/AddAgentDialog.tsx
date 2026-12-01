@@ -531,7 +531,7 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
     setStep("name");
   });
   const connectEndpoint = () => run(async () => {
-    const request = endpoint.request;
+    const { request } = endpoint;
     if (!request) return;
     const { model, created } = await api.connectLocalModel(request);
     const id = model.slice(0, model.indexOf("/"));
@@ -1206,7 +1206,7 @@ function ModelList({ models, harness, owner }: { models: HarnessModel[]; harness
   const own = (model: HarnessModel) => owner && model.displayName?.endsWith(` · ${owner}`) ? { ...model, displayName: model.displayName.slice(0, -` · ${owner}`.length) } : model;
   const lines = agentModelLines(harness ?? "opencode", models.map(own));
   if (lines.length <= 1) {
-    const model = lines[0].offers[0].model;
+    const { model } = lines[0].offers[0];
     return <p className="m-0 flex items-center gap-2 text-sm wrap-anywhere"><ModelMark model={model} harness={harness} size={16} />{models.length === 1 ? harnessModelLabel(model) : tidyModelName(lines[0].label)}</p>;
   }
   const shown = lines.slice(0, 10);

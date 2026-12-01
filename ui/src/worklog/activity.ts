@@ -182,7 +182,7 @@ function editActivity(changes: Array<{ path: string; verb: EditVerb }>): ToolAct
 }
 
 function codexChanges(input: Record<string, unknown>): Array<{ path: string; verb: EditVerb }> {
-  const changes = input.changes;
+  const { changes } = input;
   if (!Array.isArray(changes)) return [];
   const result: Array<{ path: string; verb: EditVerb }> = [];
   for (const change of changes) {

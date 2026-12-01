@@ -260,7 +260,7 @@ function fileStatus(file: FileData): string {
 
 export function GitDiffExplorer({ diff, partial = false }: { diff: string; partial?: boolean }) {
   const parsed = useMemo(() => parseDiffFiles(diff, partial), [diff, partial]);
-  const files = parsed.files;
+  const { files } = parsed;
   const items = useMemo(
     () =>
       files.map((file, index) => ({

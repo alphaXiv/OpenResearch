@@ -7,7 +7,7 @@ import { forgetMachine, showRemoteHostDialog } from "./RemoteHostDialog";
 import { DirectionProvider } from "@base-ui/react/direction-provider";
 
 import { Check, ChevronsUpDown, CircleArrowUp, CloudOff, Info, Laptop, Plus, Power, Server, Trash2, Unplug } from "lucide-react";
-import { type RemoteSessionInfo, type RemoteSessionStatus, type RuntimeInfo } from "../api";
+import type { RemoteSessionInfo, RemoteSessionStatus, RuntimeInfo } from "../api";
 import { autoDir, ltr } from "../i18n";
 import { m } from "../paraglide/messages.js";
 import { mutDisconnectRemote, mutStopRemoteHost, mutUpdateRemote } from "../queries/settings";

@@ -242,11 +242,11 @@ export function FileViewer({
   useSyncExternalStore(bufferSession.subscribe, bufferSession.getRevision);
   const editState = bufferSession.getSnapshot();
   const updateEditState = bufferSession.set;
-  const saving = bufferSession.saving;
-  const setSaving = bufferSession.setSaving;
-  const saveRevision = bufferSession.saveRevision;
-  const saveError = bufferSession.saveError;
-  const setSaveError = bufferSession.setSaveError;
+  const { saving } = bufferSession;
+  const { setSaving } = bufferSession;
+  const { saveRevision } = bufferSession;
+  const { saveError } = bufferSession;
+  const { setSaveError } = bufferSession;
   const bodyRef = useRef<HTMLDivElement>(null);
   const selectableContentRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
