@@ -80,7 +80,7 @@ import { RemoteConnectionStrip, usable, useRemoteConnection } from "../RemoteRun
 
 import { LOCAL_ERROR_PART_ID, LOCAL_PREFIX, SHELL_TOOL, optimisticUserMessage } from "../queries/chatState";
 import { CancelledError, useQueries, useQuery } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouter } from "@tanstack/react-router";
 
 import {
   fileMentionContext,
@@ -3907,6 +3907,18 @@ function SessionRow({
   cardHover: React.RefObject<CardHover>;
 }) {
   const workspace = useWorkspace();
+  const router = useRouter();
+  const preloadSession = () => {
+    if (!machineName) {
+      void router.preloadRoute({
+        to: "/projects/$projectId/tasks/$sessionId",
+        params: { projectId: session.projectId, sessionId: session.id },
+      }).catch(() => {});
+    } else {
+      void workspace.queryClient.prefetchQuery(workspace.queries.getProjectUiStateQuery(session.projectId));
+      void workspace.queryClient.prefetchQuery(workspace.queries.getChatMessagesQuery(session.id));
+    }
+  };
   const ref = useRef<HTMLDivElement>(null);
   const inbox = variant === "inbox";
   const plain = variant === "list";
@@ -4111,6 +4123,7 @@ function SessionRow({
         dismissed.current = false;
         window.clearTimeout(closeTimer.current);
         if (!editing && !open) {
+          preloadSession();
           // Read what the card shows while the pointer settles, so it opens whole instead of growing as it loads.
           const { queryClient, queries } = workspace;
           void queryClient.prefetchQuery(queries.getSessionExperimentsQuery(session.id));
@@ -4137,6 +4150,7 @@ function SessionRow({
         else scheduleClose();
       }}
       onFocus={(event) => {
+        preloadSession();
         void workspace.queryClient.prefetchQuery(workspace.queries.getChatReportQuery(session.id));
         // A click focuses the row too; only the keyboard's focus opens the card.
         if (event.target === event.currentTarget && event.currentTarget.matches(":focus-visible")) showCard();
@@ -4686,7 +4700,7 @@ export function ChatPanel({
   find?: readonly [number | null, Dispatch<SetStateAction<number | null>>];
   /** Demo run currently executing, for the monitor-it hint above the composer. */
   activeSessionId: string | null;
-  onActiveSessionChange: (sessionId: string | null, options?: { replace?: boolean; projectId?: string }) => void;
+  onActiveSessionChange: (sessionId: string | null, options?: { replace?: boolean; projectId?: string; launching?: boolean }) => void;
   /** Database-backed selection used to seed new chat sessions. */
   preferredAgent: ModelSelection | null;
   /** Opens the main draft to start `agent`, which it starts with over the project's. */
@@ -4728,6 +4742,14 @@ export function ChatPanel({
   const { owner } = machineSelection;
   const { setScopedQueryData, queryClient, isCurrentScope, deletedSessionIds } = useWorkspace();
   const workspace = useWorkspace();
+  const router = useRouter();
+  const preloadSettingsTab = useCallback((tab: SettingsTab) => {
+    void router.preloadRoute({
+      to: "/projects/$projectId/settings/$tab",
+      params: { projectId, tab },
+    }).catch(() => {});
+  }, [router, projectId]);
+  const preloadSettings = useCallback(() => preloadSettingsTab("settings"), [preloadSettingsTab]);
   const { useChatState, serialize: queueSessionMutation } = workspace.chat;
   const patchSession = (session: Pick<ChatSession, "id" | "projectId">, changes: ChatSessionPatch) =>
     mutPatchChatSession.runAsHeadlessPromise(workspace, session, changes, {});
@@ -6796,7 +6818,7 @@ export function ChatPanel({
     if (isCurrentScope(sessionsOptions.queryKey) && projectVisitRef.current === visit && composerScopeRef.current === scope) {
       // Synchronous, so no frame shows the new route without the launch it continues.
       if (launchMessage) flushSync(() => setLaunch((current) => current?.message === launchMessage ? { ...current, sessionId: session.id } : current));
-      onActiveSessionChangeRef.current(session.id, { replace: true, projectId: session.projectId });
+      onActiveSessionChangeRef.current(session.id, { replace: true, projectId: session.projectId, launching: Boolean(launchMessage) });
       composerScopeRef.current = { ...scope, activeId: session.id };
     }
     return session;
@@ -7965,7 +7987,7 @@ export function ChatPanel({
         </div>
       )}
       </div>
-      <StatusStrip runtime={runtime} onDetails={openRuntimeDetails} settingsOpen={mainView !== "chat" && mainView !== "project"} onSettings={openSettings} />
+      <StatusStrip runtime={runtime} onDetails={openRuntimeDetails} settingsOpen={mainView !== "chat" && mainView !== "project"} onSettings={openSettings} onPreloadSettings={preloadSettings} />
     </aside>
   );
 
@@ -7998,7 +8020,7 @@ export function ChatPanel({
         {displayedRail}
         <section inert={contentInert} className="chat-pane flex-1 min-w-0 flex flex-col bg-background min-h-0">
           {mainView === "project" && (!railOpen || mobileRail) && <div className="mac-titlebar-spacer flex h-12 mac-titlebar:h-titlebar shrink-0 items-center">{railClosedControls}</div>}
-          {mainView !== "project" && <SettingsHeader active={mainView} onSelect={onSelectMainView} leading={railReopen} />}
+          {mainView !== "project" && <SettingsHeader active={mainView} onSelect={onSelectMainView} onPreload={preloadSettingsTab} leading={railReopen} />}
           {/* Keyed per view so no tab inherits the chat thread's or another tab's scroll offset. */}
           <div key={mainView} className="settings-view-scroll flex-1 min-h-0 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
             {contentError ? <div role="alert" className="p-6 text-subtext">{contentError}<Button onClick={onRetryContent}>{m.app_retry()}</Button></div>

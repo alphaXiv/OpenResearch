@@ -5313,7 +5313,7 @@ const SETTINGS_TABS: SettingsTabItem[] = [
   { id: "environment", label: m.settings_page_environment, activeTabs: ["environment"] },
 ];
 
-export function SettingsHeader({ active, onSelect, leading }: { active: Tab; onSelect: (tab: Tab) => void; leading: ReactNode }) {
+export function SettingsHeader({ active, onSelect, onPreload, leading }: { active: Tab; onSelect: (tab: Tab) => void; onPreload?: (tab: Tab) => void; leading: ReactNode }) {
   return (
     <header className="mx-auto flex w-full max-w-readable shrink-0 flex-col gap-2 px-8 pt-2">
       <div className="flex items-center gap-2">
@@ -5337,6 +5337,8 @@ export function SettingsHeader({ active, onSelect, leading }: { active: Tab; onS
               tabIndex={selected ? 0 : -1}
               data-keyboard-horizontal-item
               className={cn("relative inline-flex h-9 shrink-0 items-center whitespace-nowrap rounded-md px-3 text-sm hover:text-text focus-visible:outline-2 focus-visible:outline-focus focus-visible:-outline-offset-2", selected ? "font-medium text-text after:absolute after:inset-x-3 after:-bottom-1.25 after:h-0.5 after:bg-text" : "text-subtext")}
+              onMouseEnter={() => onPreload?.(item.id)}
+              onFocus={() => onPreload?.(item.id)}
               onClick={() => onSelect(item.id)}
             >
               {item.label()}

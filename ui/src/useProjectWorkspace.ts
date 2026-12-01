@@ -158,7 +158,12 @@ export function createProjectPersistence(
     );
     const [readError, setReadError] = useState<string | null>(null);
     const [attempt, setAttempt] = useState(0);
-    const [loadedProject, setLoadedProject] = useState<string | null>(null);
+    if (projectId && !projectCache.has(projectId)) {
+      const prefetched = queryClient.getQueryState(getProjectUiStateQuery(projectId).queryKey);
+      if (prefetched?.status === "success") projectCache.set(projectId, prefetched.data ?? emptyProjectWorkspace());
+    }
+    const [loadedProject, setLoadedProject] = useState<string | null>(() => (projectId && projectCache.has(projectId) ? projectId : null));
+    const projectLoaded = projectId === null || loadedProject === projectId || projectCache.has(projectId);
     const [renderedScope, setRenderedScope] = useState<string | null>(null);
     const appliedScope = useRef<string | null>(null);
     const appliedPane = useRef<string | null>(null);
@@ -203,7 +208,7 @@ export function createProjectPersistence(
         if (newTaskPromotions.get(previousProject) === taskKey) newTaskPromotions.delete(previousProject);
         committed.current = null;
       }
-      if (!projectId || loadedProject !== projectId) return;
+      if (!projectId || !projectLoaded) return;
       const document = projectCache.get(projectId);
       if (!document) return;
       workspace.current = document;
@@ -231,7 +236,7 @@ export function createProjectPersistence(
         committed.current = { projectId, taskKey, scope, location, pane, state: resolvedState };
       } else save(projectId, location);
       workspace.current = projectCache.get(projectId) ?? document;
-    }, [projectId, taskKey, location, pane, paneKey, isTask, firstDemoOpen, state, apply, getScroll, sourceModes, revision, loadedProject, scope, renderedScope, capture]);
+    }, [projectId, taskKey, location, pane, paneKey, isTask, firstDemoOpen, state, apply, getScroll, sourceModes, revision, projectLoaded, scope, renderedScope, capture]);
 
     useEffect(() => {
       const flush = (unloading: boolean) => {
@@ -250,7 +255,7 @@ export function createProjectPersistence(
       else void writers.get(projectId)?.retry();
     }, [projectId, readError]);
 
-    return { ready: projectId === null || (loadedProject === projectId && renderedScope === scope), loaded: projectId === null || loadedProject === projectId, error: readError ?? saveError, retry, capture, workspace };
+    return { ready: projectLoaded && (projectId === null || renderedScope === scope), loaded: projectLoaded, error: readError ?? saveError, retry, capture, workspace };
   }
 
   return {
