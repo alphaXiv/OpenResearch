@@ -42,11 +42,7 @@ def _warn(problems):
 
 
 class _Off:
-    """What a call that could not run returns: every use of it does nothing."""
-
     def __getattr__(self, name):
-        if name.startswith("__"):
-            raise AttributeError(name)
         return self
 
     def __call__(self, *args, **kwargs):
@@ -63,8 +59,6 @@ _OFF = _Off()
 
 
 def _guarded(function):
-    """A public entry point: a failure inside it is said once, and the run goes on."""
-
     @functools.wraps(function)
     def call(*args, **kwargs):
         try:
@@ -76,19 +70,17 @@ def _guarded(function):
     return call
 
 
-def _missing(owner, name, hint):
+def _missing(owner, name):
     # Private and dunder names stay real misses, so copy, pickle and a half-built reporter behave.
     if name.startswith("_"):
         raise AttributeError(name)
-    _say(f"{owner}.{name} does not exist, so this call does nothing; {hint}")
+    _say(f"{owner}.{name} does not exist, so this call does nothing; orx_run has plan() and "
+         "progress(); step, phase, row and spend are methods of the reporter progress() returns")
     return _OFF
 
 
 def __getattr__(name):
-    if name == "phase":
-        return _missing("orx_run", name, "use orx_run.progress(phase=...) or run.phase(...)")
-    return _missing("orx_run", name, "it has plan() and progress(); step, phase, row and spend "
-                                     "are methods of the reporter progress() returns")
+    return _missing("orx_run", name)
 
 
 def _shown(value):
@@ -140,17 +132,14 @@ def plan(stages, rank=None):
     plan(["install", {"phase": "train", "of": 5000, "unit": "steps"}, "eval"]).
     A stage that runs again is listed again where it recurs, never twice in a row.
     """
-    if isinstance(stages, str):
-        return _say(f"plan() dropped its plan: it takes a list of stages, got the text {_shown(stages)}")
     listed = []
     for stage in stages:
         stage = {"phase": stage} if isinstance(stage, str) else dict(stage)
         name = stage.get("phase")
         if not isinstance(name, str) or not name:
-            return _say(f"plan() dropped its plan: each stage needs a phase name, got {_shown(stage)}")
+            raise ValueError(f"each stage needs a phase name, got {stage!r}")
         if listed and listed[-1]["phase"] == name:
-            return _say(f"plan() dropped its plan: {name!r} is listed twice in a row; "
-                        "list it again only after another stage")
+            raise ValueError(f"{name!r} is listed twice in a row; list it again only after another stage")
         listed.append(stage)
 
     def problems():
@@ -177,8 +166,7 @@ class progress:
         self._enabled = rank == 0
         self._interval = max(0.0, float(interval))
         self._pending = None
-        self._lock = _lock
-        with self._lock:
+        with _lock:
             global _origin
             if _origin is None:
                 _origin = time.monotonic()
@@ -190,7 +178,7 @@ class progress:
         atexit.register(self.flush)
 
     def __getattr__(self, name):
-        return _missing("run", name, "a reporter has step, phase, row, spend and flush")
+        return _missing("run", name)
 
     def __enter__(self):
         return self
@@ -222,14 +210,14 @@ class progress:
 
     @_guarded
     def flush(self):
-        with self._lock:
+        with _lock:
             if self._pending is not None:
                 pending, self._pending = self._pending, None
                 self._write(pending)
 
     @_guarded
     def step(self, step, **metrics):
-        with self._lock:
+        with _lock:
             metrics = self._metrics(metrics)
             if self._enabled:
                 _warn(_cells(None, metrics))
@@ -244,7 +232,7 @@ class progress:
 
     @_guarded
     def phase(self, name, total=None, unit=None):
-        with self._lock:
+        with _lock:
             self.flush()
             if self._enabled:
                 _warn(f"{what}: {rule}" for what, rule in _stage_problems(name, total, unit))
@@ -253,7 +241,7 @@ class progress:
 
     @_guarded
     def row(self, name, **cells):
-        with self._lock:
+        with _lock:
             self.flush()
             cells = self._metrics(cells)
             if self._enabled:
@@ -262,6 +250,6 @@ class progress:
 
     @_guarded
     def spend(self, cumulative_usd):
-        with self._lock:
+        with _lock:
             self.flush()
             self._write({"spend": cumulative_usd})
