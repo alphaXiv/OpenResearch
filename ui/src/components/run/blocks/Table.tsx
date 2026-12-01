@@ -29,7 +29,7 @@ const keyOf = (row: object) => {
   return key;
 };
 
-function cellText(signals: Signals, column: string, value: SignalValue | undefined) {
+function cellText(signals: Partial<Signals>, column: string, value: SignalValue | undefined) {
   const word = labelOf(signals[column], value);
   if (word !== undefined) return autoDir(word);
   return typeof value === "string" && !["NaN", "Infinity", "-Infinity"].includes(value) ? autoDir(value) : ltr(fmtSignal(signals[column], value));
@@ -79,7 +79,7 @@ function arrivedAfter(rows: Row[], newest: Row | undefined): number {
   return rows.length;
 }
 
-type Columns = { columns: string[]; signals: Signals; vs: boolean };
+type Columns = { columns: string[]; signals: Partial<Signals>; vs: boolean };
 type PageColumns = Columns & { showChange: boolean };
 
 function hasChange(lines: Line[], column: string) {
@@ -173,8 +173,9 @@ function RowBox({ lines, rows, title, returned, onNewest, ...columns }: AllRowsP
     if (away && !held) setHeld({ lines, newest: rows.at(-1) });
     if (!away && held) setHeld(null);
   };
+  const returnedOnMount = useRef(returned);
   useEffect(() => {
-    if (returned) box.current?.focus();
+    if (returnedOnMount.current) box.current?.focus();
   }, []);
 
   return (
@@ -216,7 +217,7 @@ function RowBox({ lines, rows, title, returned, onNewest, ...columns }: AllRowsP
  */
 export function Table({ monitor, block, size, live, title }: { monitor: RunMonitor; block: TableBlock; size: "strip" | "page"; live: boolean; title: string }) {
   const [all, setAll] = useState(false);
-  const { signals } = monitor.view;
+  const { signals }: { signals: Partial<Signals> } = monitor.view;
   const rows = monitor.rows[block.table] ?? [];
   const parentRows = block.vs ? monitor.parent?.rows?.[block.table] ?? null : null;
   const vs = parentRows !== null;

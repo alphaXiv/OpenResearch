@@ -3,7 +3,7 @@ import { m } from "../../../paraglide/messages.js";
 import { getLocale } from "../../../paraglide/runtime.js";
 import { fmtMagnitude, fmtSignal } from "../../../runMonitor/format";
 import { versusOf } from "../../../runMonitor/model";
-import type { RunMonitor, VersusBy } from "../../../runMonitor/types";
+import type { RunMonitor, Signals, VersusBy } from "../../../runMonitor/types";
 import { Delta } from "../Delta";
 import { PendingValue } from "../HeadlineStat";
 import { Spark } from "./Spark";
@@ -16,10 +16,11 @@ export const midSentence = (label: string) => /^\p{Lu}{2}/u.test(label) ? label 
  * how the latest compares with the parent, the block's way or else each signal's own. A page block only.
  */
 export function Stats({ monitor, names, vs: by, live }: { monitor: RunMonitor; names: string[]; vs?: VersusBy; live: boolean }) {
+  const { signals }: { signals: Partial<Signals> } = monitor.view;
   return (
     <dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(9.5rem,1fr))] gap-x-8 gap-y-4">
       {names.map((name) => {
-        const spec = monitor.view.signals[name];
+        const spec = signals[name];
         const label = spec?.label ?? name;
         const best = spec?.pick === "best" ? monitor.best?.[name] : undefined;
         const vs = best !== undefined ? null : versusOf(monitor, name, live, by);

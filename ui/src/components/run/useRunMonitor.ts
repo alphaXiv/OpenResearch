@@ -28,7 +28,10 @@ export function useRunMonitors(runs: Run[], reads: (run: Run) => boolean): Strip
 
   const timers = useRef(new Map<string, number>());
   const behindKey = behind.map((entry) => entry.key).join(" ");
+  const behindRef = useRef(behind);
+  behindRef.current = behind;
   useEffect(() => {
+    const behind = behindRef.current;
     for (const [key, timer] of timers.current) {
       if (behind.some((entry) => entry.key === key)) continue;
       window.clearTimeout(timer);
@@ -40,7 +43,7 @@ export function useRunMonitors(runs: Run[], reads: (run: Run) => boolean): Strip
         void workspace.queryClient.refetchQueries({ queryKey: getRunMonitorQuery(runId).queryKey, exact: true });
       }, regenerated ? 0 : CATCH_UP_MS));
     }
-  }, [behindKey]);
+  }, [behindKey, workspace.queryClient, getRunMonitorQuery]);
   useEffect(() => () => timers.current.forEach((timer) => window.clearTimeout(timer)), []);
 
   return runs.map((run, index) => {

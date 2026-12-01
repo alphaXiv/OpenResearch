@@ -96,7 +96,8 @@ export function CodeEditor({
   // (scrollRequest) — which is also what makes it land: the first run sees the
   // draft before FileViewer's passive effect has seeded it, and clearing the
   // request re-runs this against real content.
-  useLayoutEffect(() => {
+  const parkCaret = useRef(() => {});
+  parkCaret.current = () => {
     const ta = taRef.current;
     if (!ta || !highlightLine || scrollRequest === undefined) return;
     const text = value.split("\n");
@@ -110,7 +111,8 @@ export function CodeEditor({
     if (row) ta.scrollTop = Math.max(0, row.offsetTop - ta.clientHeight / 2);
     syncScroll();
     onScrollRequestHandled?.();
-  }, [path, scrollRequest]);
+  };
+  useLayoutEffect(() => { parkCaret.current(); }, [path, scrollRequest]);
 
   useHotkey("Mod+S", onSave, { target: taRef, enabled: !readOnly });
 

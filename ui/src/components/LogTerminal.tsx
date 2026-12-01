@@ -39,10 +39,13 @@ export function LogTerminal({ run, seek = null, onSeekTaken }: {
     if (hostLive) hostEpoch.current += 1;
   }, [hostLive]);
 
+  const seekRef = useRef(seek);
+  seekRef.current = seek;
   useEffect(() => {
     const wrap = wrapRef.current;
     if (!wrap) return;
-    const { terminal: term, dispose } = mountTerminal(wrap, true);
+    const mounted = mountTerminal(wrap, true);
+    const term = mounted.terminal;
     const log = createLogFollower({
       unstableMessage: m.log_generation_unstable(),
       fetchPage: (span, ident) => fetchLogPage(runId, span.start, span.end, ident),
@@ -57,20 +60,22 @@ export function LogTerminal({ run, seek = null, onSeekTaken }: {
     });
     follower.current = log;
     const unsubscribe = onRunLog(runId, (event) => log.onLog(event));
-    if (!seek) log.follow();
+    if (!seekRef.current) log.follow();
 
     return () => {
       log.dispose();
       follower.current = null;
       unsubscribe();
-      dispose();
+      mounted.dispose();
     };
-  }, [runId]);
+  }, [runId, fetchLogPage, onRunLog]);
 
+  const onSeekTakenRef = useRef(onSeekTaken);
+  onSeekTakenRef.current = onSeekTaken;
   useEffect(() => {
     if (!seek) return;
     follower.current?.seek(seek);
-    onSeekTaken?.(seek);
+    onSeekTakenRef.current?.(seek);
   }, [seek]);
 
   useOrxEvents({ onRun: () => {}, onReconnect: () => follower.current?.onReconnect() });

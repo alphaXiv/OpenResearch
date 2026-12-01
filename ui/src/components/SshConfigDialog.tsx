@@ -62,7 +62,7 @@ export function SshConfigDialog({
   }, [fileQuery.data]);
 
   beforeCancel.current = () => {
-    if (savingRef.current) return Promise.reject();
+    if (savingRef.current) return Promise.reject(new Error("The SSH config is still saving"));
     if (!dirtyRef.current) return Promise.resolve();
 
     return new Promise<void>((resolve, reject) => {
@@ -71,7 +71,7 @@ export function SshConfigDialog({
         description: m.ssh_config_discard_changes(),
         destructive: true,
         onConfirm: resolve,
-        onCancel: () => { reject(); },
+        onCancel: () => { reject(new Error("Kept the unsaved SSH config")); },
       });
     });
   };

@@ -301,7 +301,7 @@ export function WorkspaceConnection({
                         }
                         closeOnClick={false}
                         disabled={loadingStopPreview}
-                        onClick={async () => {
+                        onClick={() => { void (async () => {
                           setLoadingStopPreview(true);
                           try {
                             const preview = await getRemoteStopPreview();
@@ -327,7 +327,7 @@ export function WorkspaceConnection({
                           } finally {
                             setLoadingStopPreview(false);
                           }
-                        }}
+                        })(); }}
                       >
                         <Power size={14} className="shrink-0" aria-hidden="true" />
                         {m.remote_stop_host()}
@@ -343,7 +343,7 @@ export function WorkspaceConnection({
                 aria-label={triggerName}
                 className={`flex min-w-0 items-center border text-start transition-[background,border-color] duration-120 ease-standard focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus focus-visible:outline-offset-2 ${triggerShape} ${triggerTone}`}
               >
-                {offline ? <CloudOff size={corner ? 14 : 16} className="shrink-0" aria-hidden="true" />
+                {offline ? <CloudOff size={16} className="shrink-0" aria-hidden="true" />
                   : current?.state === "connecting" || current?.state === "updating" ? <Spinner className={`${corner ? "size-3.5" : "size-4"} border-accent-blue-border border-t-accent-blue-strong`} />
                   : current?.state === "disconnected" ? <Unplug size={corner ? 14 : 16} className="shrink-0" aria-hidden="true" />
                     : runtime.kind === "ssh"

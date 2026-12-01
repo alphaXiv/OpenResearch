@@ -74,7 +74,7 @@ export function BackgroundTaskBanner({ sessionId, background }: { sessionId: str
     );
   }
 
-  const task = tasks[0];
+  const task = tasks.at(0);
   const name = task ? taskName(task) : "";
   return (
     <div className={`${className} flex min-w-0 flex-wrap items-center gap-2`}>

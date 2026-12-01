@@ -7,7 +7,7 @@ import { timeAgo } from "../api";
 import { m } from "../paraglide/messages.js";
 import { runActive } from "../runDisplay";
 import { runTone } from "../runMonitor/model";
-import type { ChartBlock, RunMonitor, ViewBlock } from "../runMonitor/types";
+import type { ChartBlock, Point, RunMonitor, Signals, ViewBlock } from "../runMonitor/types";
 import { useWorkspace } from "../workspace";
 import { FileScopeContext } from "./FileReference";
 import { Block, BlockBoundary, drawsAt } from "./run/blocks/Block";
@@ -98,14 +98,16 @@ function CompactChart({ run, monitor, onOpenRun }: { run: Run; monitor: RunMonit
   const cited = useCitedRuns(run.projectId);
   const lead = monitor.headline;
   const { parent } = monitor;
-  const compared = lead !== null && parent !== null && (parent.series[lead]?.length ?? 0) > 0;
-  const first = monitor.view.blocks[0];
+  const parentSeries: Partial<Record<string, Point[]>> | undefined = parent?.series;
+  const compared = lead !== null && parent !== null && (parentSeries?.[lead]?.length ?? 0) > 0;
+  const first = monitor.view.blocks.at(0);
   const drawsLead = monitor.view.blocks.find((one): one is ChartBlock & ViewBlock => "chart" in one && one.from === undefined && one.chart.includes(lead ?? ""));
   const block: ChartBlock | null = compared ? { chart: [lead], ghost: "parent", yScale: drawsLead?.yScale, xRange: drawsLead?.xRange } : first && "chart" in first ? first : null;
   if (!block) return null;
   const own = cited(run.id).name ?? m.tree_experiment();
   const parentRun = parent && cited(parent.runId);
-  const title = compared ? monitor.view.signals[lead]?.label ?? lead : own;
+  const { signals }: { signals: Partial<Signals> } = monitor.view;
+  const title = compared ? signals[lead]?.label ?? lead : own;
   const series = seriesOf(monitor, block);
   const live = runActive(run.status) && monitor.availability.state === "live";
 

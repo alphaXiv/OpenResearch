@@ -3,7 +3,7 @@ import { autoDir } from "../../../i18n";
 import { m } from "../../../paraglide/messages.js";
 import { getLocale } from "../../../paraglide/runtime.js";
 import type { Tone } from "../../../runMonitor/model";
-import type { RunMonitor, ViewBlock } from "../../../runMonitor/types";
+import type { RunMonitor, Signals, ViewBlock } from "../../../runMonitor/types";
 import { Boundary } from "../../ui/Boundary";
 import { Bars } from "./Bars";
 import { Cells } from "./Cells";
@@ -26,7 +26,8 @@ const kindOf = (block: ViewBlock) => KINDS.find((kind) => kind in block) ?? null
 /** A block's heading on a page: the agent's title, else one orx words from what the block shows. */
 function titleOf(block: ViewBlock, monitor: RunMonitor): string | null {
   if (block.title) return block.title;
-  const label = (name: string) => monitor.view.signals[name]?.label ?? name;
+  const { signals }: { signals: Partial<Signals> } = monitor.view;
+  const label = (name: string) => signals[name]?.label ?? name;
   if ("chart" in block) {
     const list = (names: string[]) => new Intl.ListFormat(getLocale(), { type: "conjunction" }).format(names.map((name, index) => index === 0 ? label(name) : midSentence(label(name))));
     if (block.from === undefined) return list(block.chart);

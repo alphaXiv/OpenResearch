@@ -1,7 +1,7 @@
 import { m } from "../../../paraglide/messages.js";
 import { getLocale } from "../../../paraglide/runtime.js";
 import { fmtSignal } from "../../../runMonitor/format";
-import type { ChartBlock, Point, RunMonitor, SignalValue } from "../../../runMonitor/types";
+import type { ChartBlock, Point, RunMonitor, Signals, SignalValue } from "../../../runMonitor/types";
 
 const COLORS = ["var(--mark-blue)", "var(--accent-orange)", "var(--accent-purple)", "var(--accent-teal)", "var(--accent-pink)", "var(--accent-amber)", "var(--accent-indigo)", "var(--accent-green)"];
 
@@ -48,7 +48,7 @@ const plural = (count: number, one: (inputs: { count: string }) => string, other
 
 /** Each line a table chart draws: explicit series, one per value of `by` and y, or one per y. */
 function shapesOf(monitor: RunMonitor, block: ChartBlock, rows: Row[], notes: string[]): Shape[] {
-  const { signals } = monitor.view;
+  const { signals }: { signals: Partial<Signals> } = monitor.view;
   const label = (name: string) => signals[name]?.label ?? name;
   const x = block.x ?? "step";
   if (block.series?.length) return block.series.map((one) => ({ name: `${one.x} ${one.y}`, label: one.label ?? label(one.y), x: one.x, y: one.y, ghost: one.ghost }));
@@ -84,7 +84,7 @@ function categoriesOf(lines: Line[], monitor: RunMonitor) {
 
 /** The samples a chart can show, and what was left out of them. */
 export function chartOf(monitor: RunMonitor, block: ChartBlock): ChartData {
-  const { signals } = monitor.view;
+  const { signals }: { signals: Partial<Signals> } = monitor.view;
   const notes: string[] = [];
   /** Columns no row gives as a number, already said; their cells aren't counted again. */
   const broken = new Set<string>();

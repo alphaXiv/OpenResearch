@@ -358,7 +358,7 @@ export function OverleafPanel({ overleaf }: { overleaf: OverleafSync }) {
   }
 
   return (
-    <form className="flex flex-col gap-1.5" onSubmit={submit}>
+    <form className="flex flex-col gap-1.5" onSubmit={(event) => { void submit(event); }}>
       <div className="pe-8 text-sm text-subtext">
         {needsToken
           ? m.overleaf_token_instructions()

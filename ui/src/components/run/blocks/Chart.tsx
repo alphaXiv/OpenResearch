@@ -5,7 +5,7 @@ import { m } from "../../../paraglide/messages.js";
 import { getLocale } from "../../../paraglide/runtime.js";
 import { fmtMagnitude, fmtMeasure, fmtSignal } from "../../../runMonitor/format";
 import { versusOf } from "../../../runMonitor/model";
-import type { ChartBlock, Point, RunMonitor, SignalSpec, ViewBlock } from "../../../runMonitor/types";
+import type { ChartBlock, Point, RunMonitor, Signals, SignalSpec, ViewBlock } from "../../../runMonitor/types";
 import { useBoxSize } from "../useBoxSize";
 import { chartOf, type ChartData, type Series } from "./series";
 import { ChartMenu } from "./ChartMenu";
@@ -63,7 +63,7 @@ function clip(points: Point[], lo: number, hi: number): Point[] {
   const at = (a: Point, b: Point, edge: number): Point => [edge, a[1] === null || b[1] === null ? null : a[1] + ((b[1] - a[1]) * (edge - a[0])) / (b[0] - a[0])];
   const out: Point[] = [];
   points.forEach((point, index) => {
-    const before = points[index - 1];
+    const before = index > 0 ? points[index - 1] : undefined;
     if (before && before[0] < lo && point[0] > lo) out.push(at(before, point, lo));
     if (point[0] >= lo && point[0] <= hi) out.push(point);
     if (before && before[0] < hi && point[0] > hi) out.push(at(before, point, hi));
@@ -126,8 +126,8 @@ function nearest(points: Point[], x: number): Point | undefined {
     if (points[mid][0] < x) lo = mid + 1;
     else hi = mid;
   }
-  const after = points[lo];
-  const before = points[lo - 1];
+  const after = lo < points.length ? points[lo] : undefined;
+  const before = lo > 0 ? points[lo - 1] : undefined;
   return before && after && Math.abs(before[0] - x) <= Math.abs(after[0] - x) ? before : after;
 }
 
@@ -195,7 +195,7 @@ export function Chart({ monitor, block, title, size, live, height = 160 }: { mon
   const page = size === "page";
   const { width } = box;
   const boxHeight = page ? height : box.height;
-  const { signals } = monitor.view;
+  const { signals }: { signals: Partial<Signals> } = monitor.view;
   const xLog = !categories && block.xScale === "log";
   const yLog = block.yScale === "log";
   const mark = categories ? "bars" : block.mark === "points" ? "points" : "line";
@@ -247,10 +247,13 @@ export function Chart({ monitor, block, title, size, live, height = 160 }: { mon
   const empty = blank && notes.length > 0 && rows !== 0 ? notes.join(" ") : nothing;
   const shownNotes = blank ? [] : notes;
   const owned = series.filter((line) => !line.ghost);
-  const lead = owned[0];
+  const lead = owned.at(0);
   /** What an axis reads by: the first signal its lines declare, unless two declare different units. */
   const axisSpec = (column: (line: Series) => string) => {
-    const specs = series.flatMap((line) => !line.ghost && signals[column(line)] ? [signals[column(line)]] : []);
+    const specs = series.flatMap((line) => {
+      const spec = line.ghost ? undefined : signals[column(line)];
+      return spec ? [spec] : [];
+    });
     return new Set(specs.map((spec) => spec.unit)).size <= 1 ? specs[0] : undefined;
   };
   const xSpec = table ? axisSpec((line) => line.x) : undefined;
@@ -343,7 +346,7 @@ export function Chart({ monitor, block, title, size, live, height = 160 }: { mon
   /** Each own line's first report and its best one, where the line has no parent to read against. */
   const landmarks = mark === "line" && !table && !series.some((line) => line.ghost) ? samples.flatMap((line) => {
     const values = known(line.points);
-    const first = values[0];
+    const first = values.at(0);
     if (!first) return [];
     const better = signals[line.y]?.better;
     const best = better && values.reduce((best, point) => (better === "lower" ? point[1] < best[1] : point[1] > best[1]) ? point : best, first);
@@ -364,7 +367,7 @@ export function Chart({ monitor, block, title, size, live, height = 160 }: { mon
     const height = pointer?.y ?? null;
     const reach = (one: (typeof landmarks)[number]) => [Math.abs(x(one.point[0]) - hover), Math.abs(y(one.point[1]) - height!)];
     const near = height === null ? [] : landmarks.filter((one) => reach(one).every((offset) => offset <= SNAP));
-    const landmark = near.sort((a, b) => Math.hypot(...reach(a)) - Math.hypot(...reach(b)))[0];
+    const landmark = near.sort((a, b) => Math.hypot(...reach(a)) - Math.hypot(...reach(b))).at(0);
     const target = landmark?.point[0] ?? at ?? (xLog ? Math.exp(Math.log(x0) + position * (Math.log(x1) - Math.log(x0))) : x0 + position * (x1 - x0));
     const hits = samples.flatMap((line, index) => {
       const point = landmark?.line === line ? landmark.point : at === null ? nearest(line.points, target) : barsBySeries.get(line)?.get(at)?.[0];

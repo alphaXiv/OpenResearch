@@ -14,7 +14,7 @@ const PROJECT_TABS = ["icons", "emoji", "image", "repo"] as const;
 /** Two letters for a name: the first of its first two words, else its first two. */
 export function projectInitials(name: string) {
   const words = name.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  const letters = words.length > 1 ? words.slice(0, 2).map((word) => [...word][0]) : [...(words[0] ?? "?")].slice(0, 2);
+  const letters = words.length > 1 ? words.slice(0, 2).map((word) => Array.from(word)[0]) : Array.from(words[0] ?? "?").slice(0, 2);
   return letters.join("").toUpperCase();
 }
 

@@ -2,7 +2,7 @@ import { useWorkspace } from "../workspace";
 import { useQuery } from "@tanstack/react-query";
 
 import { m } from "../paraglide/messages.js";
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 
 import { agentTranscript } from "../chatRendering";
 
@@ -63,7 +63,7 @@ export function SubagentTab({
   const { getSubagentTranscript } = useWorkspace().api;
 
   const query = useQuery(getChatMessagesQuery(sessionId));
-  const messages = query.data?.messages ?? (query.isError ? [] : null);
+  const messages = useMemo(() => query.data?.messages ?? (query.isError ? [] : null), [query.data?.messages, query.isError]);
   const selectedSpawn = agentTranscript(messages ?? [], spawnPartId);
   const nativeTranscript = useQuery({
     queryKey: workspaceKey("getSubagentTranscript", sessionId, spawnPartId, selectedSpawn?.state?.input?.nativeTranscript ?? null, selectedSpawn?.state?.output?.match(/\(sessionID: (ses_\w+)\)/)?.[1] ?? null),

@@ -60,7 +60,7 @@ export function ExperimentsTable({
     const elements = [...list.children].filter((child) => child instanceof HTMLDivElement);
     const measure = () => {
       setPlaced(rows.flatMap((row, index) => {
-        const element = elements[index];
+        const element = elements.at(index);
         if (!element) return [];
         const top = element.offsetTop;
         const height = element.offsetHeight;
@@ -100,7 +100,7 @@ export function ExperimentsTable({
           if (row.kind !== "experiment") return null;
           const { experiment } = row.node;
           const experimentRuns = runsByExperiment.get(experiment.id) ?? [];
-          const latestRun = experimentRuns[0] ?? null;
+          const latestRun = experimentRuns.at(0) ?? null;
           const liveRun = experimentRuns.find((run) => runActive(run.status));
           const logsRun = liveRun ?? latestRun;
           const display = logsRun ? runDisplay(logsRun) : { status: "idle" };

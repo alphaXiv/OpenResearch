@@ -214,7 +214,7 @@ export function FileViewer({
     revealFileInManager,
   } = useWorkspace().api;
 
-  const fileOptions = resolvedFileQuery(projectId, path, source ?? "repo", sessionId, gitRef);
+  const fileOptions = resolvedFileQuery(projectId, path, source, sessionId, gitRef);
   const fileQuery = useQuery({ ...fileOptions, enabled: !bufferSession.saving });
   const loaded = fileQuery.data ?? null;
   const error = fileQuery.error?.message ?? null;
@@ -277,7 +277,7 @@ export function FileViewer({
         : artifactsMode
           ? artifactUrl(projectId, target)
           : projectFileUrl(projectId, target, { sessionId, ref: gitRef }),
-    [artifactsMode, gitRef, isAbsolute, projectId, sessionId],
+    [artifactsMode, gitRef, isAbsolute, projectId, sessionId, absoluteFileUrl, artifactUrl, projectFileUrl],
   );
   const resolveAssetSrc = useCallback(
     (src: string) => {
@@ -329,7 +329,6 @@ export function FileViewer({
     sessionId != null && loaded?.source === "checkout" && loaded.file.root === "clone";
   const editableText =
     onDisk &&
-    data != null &&
     !data.binary &&
     !data.truncated &&
     !mediaKind &&
@@ -555,7 +554,7 @@ export function FileViewer({
       if (
         conflict &&
         (conflict.currentVersion !== current.conflict?.currentVersion ||
-          conflict.exists !== current.conflict?.exists)
+          conflict.exists !== current.conflict.exists)
       ) {
         updateEditState({ ...current, conflict });
       }
@@ -570,7 +569,7 @@ export function FileViewer({
       updateEditState(createFileBuffer(next.file.path, next.file.content, next.file.version));
       setSaveError(null);
     }
-  }, [loaded, bufferSession, sessionId, saving, saveRevision, editState]);
+  }, [loaded, bufferSession, sessionId, saving, saveRevision, editState, updateEditState, setSaveError]);
   const sourceKey = JSON.stringify(fileOptions.queryKey);
   const previousVersion = useRef({ sourceKey, nonce, artifactVersion, diskVersion });
   useEffect(() => {
@@ -579,9 +578,9 @@ export function FileViewer({
     if (previous.sourceKey !== sourceKey) return;
     if (previous.nonce !== nonce || (previous.diskVersion !== null && previous.diskVersion !== diskVersion)
       || (previous.artifactVersion != null && previous.artifactVersion !== artifactVersion)) {
-      void refreshFile(projectId, path, source ?? "repo", sessionId, gitRef);
+      void refreshFile(projectId, path, source, sessionId, gitRef);
     }
-  }, [sourceKey, nonce, artifactVersion, diskVersion, projectId, path, source, sessionId, gitRef]);
+  }, [sourceKey, nonce, artifactVersion, diskVersion, projectId, path, source, sessionId, gitRef, refreshFile]);
 
   // Stays a layout effect: the code views scroll to a `file:line` target in
   // passive effects, which run after this and so win over the restore.
@@ -737,7 +736,7 @@ export function FileViewer({
       </div>
       {/* Outside the scroll body, unlike its siblings: this state can be
           editable, and the editor's `h-full` would push it out of view. */}
-      {!error && viaCheckout && loaded?.source === "checkout" && (
+      {!error && viaCheckout && (
         <div className="file-view-note py-2.5 px-4 text-sm text-muted border-b border-b-border-variant shrink-0">
           {m.file_viewer_not_in_artifacts_showing_root({ root: loaded.file.root === "worktree" ? m.file_viewer_session_worktree() : m.file_viewer_project_clone() })}
         </div>
@@ -761,7 +760,7 @@ export function FileViewer({
               ? m.file_viewer_changed_on_disk()
               : m.file_viewer_deleted_on_disk()}
           </span>
-          {editState?.conflict?.exists && editState.conflict.currentVersion && (
+          {editState.conflict.exists && editState.conflict.currentVersion && (
             <Button
               disabled={saving}
               onPointerDown={(event) => event.preventDefault()}
@@ -868,7 +867,7 @@ export function FileViewer({
             value={draft}
             onChange={(next) => {
               const current = bufferSession.getSnapshot() ?? (
-                data && typeof data.version === "string"
+                typeof data.version === "string"
                   ? createFileBuffer(data.path, data.content, data.version)
                   : null
               );
