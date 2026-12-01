@@ -67,30 +67,23 @@ jobs:
       - name: Script tests
         run: |
           tests=()
-          for f in scripts/*.test.mjs; do
-            [ "$f" = "scripts/orx-chart.test.mjs" ] && continue
+          for f in scripts/*.test.ts; do
+            case "$f" in
+              scripts/dev.test.ts|scripts/orx-chart.test.ts) continue ;;
+            esac
             tests+=("$f")
           done
-          node --test "${tests[@]}"
+          node --test --experimental-strip-types "${tests[@]}"
       - name: Workflow lint
         run: |
           docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
           pipx run zizmor==1.31.1 --offline --format github .github
 
   frontend:
-    name: Frontend (${{ matrix.check }})
+    name: Frontend
     needs: changes
     if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - check: build
-          - check: test 1/2
-            shard: 1/2
-          - check: test 2/2
-            shard: 2/2
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -100,10 +93,8 @@ jobs:
         with:
           node-version: 22
       - name: Localization catalogs
-        if: matrix.check == 'build'
         run: node ui/scripts/check-i18n.mjs
       - name: Style tokens
-        if: matrix.check == 'build'
         run: node ui/scripts/check-styles.mjs
       - uses: pnpm/setup@5d160c5bc68a09337ad0d5654e237e03253b5879 # v1.0.0
         with:
@@ -113,22 +104,16 @@ jobs:
         working-directory: ui
         run: pnpm install --frozen-lockfile
       - name: Build UI
-        if: matrix.check == 'build'
         working-directory: ui
         run: pnpm exec vite build
       - name: UI typecheck
-        if: matrix.check == 'build'
         working-directory: ui
         run: pnpm typecheck
       - name: UI lint
-        if: matrix.check == 'build'
         working-directory: ui
         run: pnpm lint
       - name: UI unit tests
-        if: matrix.shard != ''
         working-directory: ui
-        env:
-          NODE_OPTIONS: --test-shard=${{ matrix.shard }}
         run: pnpm test
 
   helpers:
@@ -158,7 +143,7 @@ jobs:
           done
       - name: Embedded JavaScript tests
         if: needs.changes.outputs.rust == 'true'
-        run: node --test 'src/**/*.test.mjs'
+        run: node --test --experimental-strip-types 'src/**/*.test.ts'
       - name: Demo dataset progress tests
         if: needs.changes.outputs.rust == 'true'
         run: python3 scripts/test_demo_download.py
@@ -169,7 +154,7 @@ jobs:
         if: needs.changes.outputs.chart == 'true'
         run: |
           python3 scripts/test_orx_chart.py
-          node --test scripts/orx-chart.test.mjs
+          node --test --experimental-strip-types scripts/orx-chart.test.ts
       - name: Release notes composition
         if: needs.changes.outputs.release_notes == 'true'
         run: python3 scripts/test_release_notes.py
