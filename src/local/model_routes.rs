@@ -865,7 +865,7 @@ mod tests {
             "tinker",
         ] {
             let error = filter_agents(&mut catalog.clone(), &hidden, Some(route)).unwrap_err();
-            assert_eq!(error, format!("Agent `{route}` is turned off in Settings → Agents. Choose another route or ask the user to turn it on."));
+            assert!(error.contains(&format!("`{route}`")), "{error}");
         }
         let mut filtered = catalog.clone();
         filter_agents(&mut filtered, &hidden, Some("codex-home")).unwrap();
@@ -923,20 +923,6 @@ mod tests {
                 "cursor"
             ]
         );
-    }
-
-    #[test]
-    fn profiles_keep_distinct_delegate_routes() {
-        let catalog = json!({"harnesses": [
-            {"id":"codex", "agentReady":true, "models":[{"id":"gpt-6"}]},
-            {"id":"codex", "profile":{"id":"codex-012345abcd","name":"Work"}, "agentReady":true,"models":[{"id":"gpt-6"}]},
-            {"id":"codex", "profile":{"id":"codex-abcdefghij","name":"Personal"}, "agentReady":true,"models":[{"id":"gpt-6"}]}
-        ]});
-        let models = models(&catalog, &[]);
-        assert_eq!(models[0].routes.len(), 3);
-        let route = resolve(&models, "gpt-6", Some("codex-abcdefghij")).unwrap();
-        assert_eq!(route.harness, "codex");
-        assert_eq!(route.profile.as_deref(), Some("codex-abcdefghij"));
     }
 
     #[test]

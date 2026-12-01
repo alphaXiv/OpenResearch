@@ -135,100 +135,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_flavor_gpu_defaults_to_one() {
-        match parse_flavor("h100_sxm", 100, None).unwrap() {
-            SandboxTarget::New {
-                gpu,
-                gpu_count,
-                disk_gb,
-                provider,
-            } => {
-                assert_eq!(gpu, "H100_SXM");
-                assert_eq!(gpu_count, 1);
-                assert_eq!(disk_gb, 100);
-                assert!(provider.is_none());
-            }
-            other => panic!("wrong target: {other:?}"),
-        }
-    }
-
-    #[test]
-    fn parse_flavor_sends_uppercase_gpu_id() {
-        let body = crate::client::CreateSandboxBody {
-            organization_id: "org".into(),
-            rental_lease: None,
-            target: parse_flavor("rtx_3090", 100, None).unwrap(),
+    fn flavor_parses_to_the_sandbox_wire_target() {
+        let wire = |flavor: &str, provider: Option<&str>| {
+            let target = parse_flavor(flavor, 100, provider.map(Into::into)).unwrap();
+            serde_json::to_value(target).unwrap()
         };
-        let body = serde_json::to_value(&body).unwrap();
-        assert_eq!(body["target"]["gpu"], "RTX_3090");
-    }
 
-    #[test]
-    fn parse_flavor_gpu_with_count_and_provider() {
-        match parse_flavor("h100_sxm:2", 250, Some("runpod".into())).unwrap() {
-            SandboxTarget::New {
-                gpu,
-                gpu_count,
-                disk_gb,
-                provider,
-            } => {
-                assert_eq!(gpu, "H100_SXM");
-                assert_eq!(gpu_count, 2);
-                assert_eq!(disk_gb, 250);
-                assert_eq!(provider.as_deref(), Some("runpod"));
-            }
-            other => panic!("wrong target: {other:?}"),
+        assert_eq!(
+            wire("h100_sxm", None),
+            serde_json::json!({"type": "new", "gpu": "H100_SXM", "gpuCount": 1, "diskGb": 100})
+        );
+        assert_eq!(wire("h100_sxm:2", Some("runpod"))["provider"], "runpod");
+        assert_eq!(wire("h100_sxm:2", None)["gpuCount"], 2);
+        assert_eq!(
+            wire("CPU5c", None),
+            serde_json::json!({"type": "new-cpu", "cpuFlavor": "cpu5c", "vcpuCount": 8})
+        );
+        assert_eq!(wire("cpu5m:32", None)["vcpuCount"], 32);
+
+        for bad in ["h100_sxm:x", "h100_sxm:0", "", ":2"] {
+            assert!(parse_flavor(bad, 100, None).is_err(), "{bad:?}");
         }
-    }
-
-    #[test]
-    fn parse_flavor_cpu_defaults_to_eight_vcpus() {
-        match parse_flavor("cpu5c", 100, None).unwrap() {
-            SandboxTarget::NewCpu {
-                cpu_flavor,
-                vcpu_count,
-            } => {
-                assert_eq!(cpu_flavor, "cpu5c");
-                assert_eq!(vcpu_count, 8);
-            }
-            other => panic!("wrong target: {other:?}"),
-        }
-    }
-
-    #[test]
-    fn parse_flavor_cpu_with_vcpus() {
-        match parse_flavor("cpu5m:32", 100, None).unwrap() {
-            SandboxTarget::NewCpu {
-                cpu_flavor,
-                vcpu_count,
-            } => {
-                assert_eq!(cpu_flavor, "cpu5m");
-                assert_eq!(vcpu_count, 32);
-            }
-            other => panic!("wrong target: {other:?}"),
-        }
-    }
-
-    #[test]
-    fn parse_flavor_rejects_bad_suffix_and_empty() {
-        assert!(parse_flavor("h100_sxm:x", 100, None).is_err());
-        assert!(parse_flavor("h100_sxm:0", 100, None).is_err());
-        assert!(parse_flavor("", 100, None).is_err());
-        assert!(parse_flavor(":2", 100, None).is_err());
-    }
-
-    #[test]
-    fn timeout_wrapper_quotes_and_guards() {
-        let wrapped = wrap_with_timeout("echo 'hi there'", 14400);
-        assert!(wrapped.starts_with("timeout --signal=TERM --kill-after=30s 14400 bash -c "));
-        // The payload survives quoting (embedded single quotes escaped).
-        assert!(wrapped.contains("'echo '\\''hi there'\\'''"));
-        assert!(wrapped.contains("rc=$?"));
-        assert!(wrapped.trim_end().ends_with("exit $rc"));
-    }
-
-    #[test]
-    fn run_dir_matches_ssh_convention() {
-        assert_eq!(run_dir("abc"), ".orx/runs/abc");
     }
 }

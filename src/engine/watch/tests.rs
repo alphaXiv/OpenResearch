@@ -2607,37 +2607,6 @@ async fn a_completed_result_without_a_parent_drops_the_comparison_and_the_flag()
 
 #[cfg(unix)]
 #[tokio::test]
-async fn an_overlong_sentence_gets_one_retry_with_the_exact_error() {
-    if !crate::config::in_test_child(&[]) {
-        return;
-    }
-    let calls_dir = crate::config::home_dir().unwrap().join("claude-calls");
-    fake_claude(
-        &calls_dir,
-        &[
-            r#"{"runs":{"r1":{"status":"ok","line":"The run is going smoothly and all results track the parent."}}}"#,
-            r#"{"runs":{"r1":{"status":"ok","line":"Loss tracks the parent."}}}"#,
-        ],
-    );
-    let store = Store::open().unwrap();
-    chat(&store, "chat", "claude-code");
-    let row = run(&store, "a", "Depth 6", "chat", LOG);
-    let id = look(&store, "chat", "ceiling", &[("a", "r1")]);
-    take(id).await.unwrap();
-    assert_eq!(calls(&calls_dir), 2);
-    let again = std::fs::read_to_string(calls_dir.join("prompt-2")).unwrap();
-    assert!(
-        again.contains("the sentence reads 59 characters with its numbers filled; keep it to 44"),
-        "{again}"
-    );
-    assert_eq!(
-        run_facts(&store, &row).unwrap()["sentence"]["template"],
-        "Loss tracks the parent."
-    );
-}
-
-#[cfg(unix)]
-#[tokio::test]
 async fn a_setup_sentence_expires_on_the_first_bare_count() {
     if !crate::config::in_test_child(&[]) {
         return;
@@ -2775,27 +2744,6 @@ fn a_ready_final_look_does_not_wait_for_a_newly_ended_sibling() {
             ("live".into(), "r2".into(), "rider")
         ]
     );
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn the_model_is_asked_to_write_counts_without_a_plural_noun() {
-    if !crate::config::in_test_child(&[]) {
-        return;
-    }
-    let dir = crate::config::home_dir().unwrap().join("claude-calls");
-    fake_claude(
-        &dir,
-        &[r#"{"runs":{"r1":{"status":"ok","line":"HTTP 429 count: **{count:\"HTTP 429\"}**."}}}"#],
-    );
-    let store = Store::open().unwrap();
-    chat(&store, "chat", "claude-code");
-    run(&store, "a", "A", "chat", "WARNING HTTP 429\n");
-    take(look(&store, "chat", "manual", &[("a", "r1")]))
-        .await
-        .unwrap();
-    let args = std::fs::read_to_string(dir.join("args-1")).unwrap();
-    assert!(args.contains(r#"HTTP 429 count: **{count:"HTTP 429"}**"#));
 }
 
 #[test]

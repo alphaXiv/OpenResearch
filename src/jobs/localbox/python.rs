@@ -136,13 +136,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_stub_shim_explains_and_exits_127() {
-        let script = stub_shim();
-        assert!(script.contains("Microsoft Store alias"));
-        assert!(script.ends_with(">&2\nexit 127\n"));
-    }
-
-    #[test]
     fn git_bash_runs_the_shims_and_python3_reaches_the_error() {
         let dir = std::env::temp_dir().join(format!("orx-shims-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();

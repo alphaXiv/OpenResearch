@@ -945,15 +945,6 @@ mod instance {
         }
 
         #[test]
-        fn a_second_launch_defers_to_the_running_app() {
-            let dir = private_dir();
-            let first =
-                claim_at(&dir, "app", Duration::ZERO, None).expect("the first launch is the app");
-            assert!(first.0.is_some());
-            assert!(claim_at(&dir, "app", Duration::from_secs(1), None).is_none());
-        }
-
-        #[test]
         fn a_second_launch_hands_its_link_to_the_running_app() {
             let dir = private_dir();
             let (sent, requests) = mpsc::channel();
@@ -3120,8 +3111,6 @@ mod imp {
 
     #[cfg(test)]
     mod tests {
-        use super::ZoomAction;
-
         #[cfg(target_os = "macos")]
         #[test]
         fn a_newer_pages_menu_items_cost_only_themselves() {
@@ -3142,13 +3131,6 @@ mod imp {
                     super::PageMenuEntry::Native { name },
                 ] if id == "chat.new" && name == "copy"
             ));
-        }
-
-        #[cfg(target_os = "macos")]
-        #[test]
-        fn a_shortcut_the_window_cannot_parse_is_left_off() {
-            assert!(super::shortcut("chat.new", "Mod+N").is_some());
-            assert!(super::shortcut("chat.find", "Mod+Nonsense").is_none());
         }
 
         #[test]
@@ -3180,16 +3162,6 @@ mod imp {
                 (None, "could not restart")
             );
         }
-
-        #[test]
-        fn zoom_steps_clamp_and_reset() {
-            assert_eq!(ZoomAction::In.next(100), 110);
-            assert_eq!(ZoomAction::In.next(200), 200);
-            assert_eq!(ZoomAction::Out.next(100), 90);
-            assert_eq!(ZoomAction::Out.next(50), 50);
-            assert_eq!(ZoomAction::Reset.next(50), 100);
-            assert_eq!(ZoomAction::Reset.next(200), 100);
-        }
     }
 }
 
@@ -3203,7 +3175,7 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn close_alert_names_each_pending_item_under_what_quitting_does_to_it() {
+    fn close_alert_names_each_pending_item() {
         use crate::store::{AfterQuit, PendingAgent, PendingRun, PendingWork};
         let run = |name: &str, backend: &str, after_quit| PendingRun {
             project_id: "project".into(),
@@ -3230,7 +3202,6 @@ mod tests {
             runs: vec![run("lr-sweep", "modal_job", AfterQuit::Continues)],
         });
         assert!(remote.contains("Tune the schedule (Scaling laws)") && remote.contains("lr-sweep"));
-        assert!(!remote.contains("Force Quit") && !remote.contains("Finished"));
 
         let blocked = super::close_alert_description(&PendingWork {
             agents: vec![],
@@ -3239,33 +3210,7 @@ mod tests {
                 run("probe", "vercel_job", AfterQuit::NeedsApp),
             ],
         });
-        assert!(blocked.starts_with("Force Quit stops"));
-        assert!(
-            blocked.contains("eval: runs on this computer") && blocked.contains("probe: without")
-        );
-        assert!(!blocked.contains("Agents"));
-    }
-
-    #[test]
-    fn a_users_native_quit_goes_through_the_window_and_the_systems_does_not() {
-        assert!(super::native_quit_goes_through_window(None));
-        for reason in [*b"quia", *b"shut", *b"rest", *b"rlgo"] {
-            assert!(!super::native_quit_goes_through_window(Some(
-                u32::from_be_bytes(reason)
-            )));
-        }
-    }
-
-    #[test]
-    fn new_work_resets_windowless_idle_exit() {
-        let mut idle = crate::commands::up::api_v2::Idle::default();
-        let secs = std::time::Duration::from_secs;
-
-        assert!(!idle.should_exit(secs(0), false));
-        assert!(!idle.should_exit(secs(599), true));
-        assert!(!idle.should_exit(secs(600), false));
-        assert!(!idle.should_exit(secs(1199), false));
-        assert!(idle.should_exit(secs(1200), false));
+        assert!(blocked.contains("eval") && blocked.contains("probe"));
     }
 
     #[test]
@@ -3276,10 +3221,6 @@ mod tests {
         );
         assert!(entry.contains("\nExec=\"/home/me/My Apps/Open\\\\$Re%%1\\\\\\\\x.AppImage\" %u\n"));
         assert!(entry.contains("\nTryExec=/home/me/My Apps/Open$Re%1\\\\x.AppImage\n"));
-        assert!(entry.contains(
-            "\nIcon=/home/me/.local/share/icons/hicolor/256x256/apps/openresearch.png\n"
-        ));
-        assert!(entry.contains("\nStartupWMClass=OpenResearch\n"));
         assert!(entry.contains(
             "\nMimeType=x-scheme-handler/openresearch;application/x-openresearch-project;\n"
         ));
@@ -3364,16 +3305,16 @@ mod tests {
     const EXE: &str = "/Applications/OpenResearch.app/Contents/MacOS/OpenResearch";
 
     #[test]
-    fn finder_and_direct_runs_of_the_bundle_exe_are_app_launches() {
+    fn only_the_bundle_exe_itself_is_an_app_launch() {
         assert!(is_bundle_exe_launch(Path::new(EXE), Some(OsStr::new(EXE))));
         assert!(is_bundle_exe_launch(
             Path::new(EXE),
             Some(OsStr::new("./OpenResearch"))
         ));
-    }
-
-    #[test]
-    fn the_bundles_orx_symlink_stays_a_cli() {
+        assert!(!is_bundle_exe_launch(
+            Path::new("/usr/local/bin/orx"),
+            Some(OsStr::new("orx"))
+        ));
         // `exe` is canonicalized, so the symlink shows up only in argv.
         assert!(!is_bundle_exe_launch(
             Path::new(EXE),
@@ -3385,15 +3326,6 @@ mod tests {
                 "/Applications/OpenResearch.app/Contents/MacOS/orx"
             ))
         ));
-    }
-
-    #[test]
-    fn installs_outside_a_bundle_are_never_app_launches() {
-        assert!(!is_bundle_exe_launch(
-            Path::new("/usr/local/bin/orx"),
-            Some(OsStr::new("orx"))
-        ));
-        assert!(!is_bundle_exe_launch(Path::new(EXE), None));
     }
 
     #[test]

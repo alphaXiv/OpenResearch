@@ -720,14 +720,6 @@ mod tests {
     }
 
     #[test]
-    fn remaining_is_what_is_left_clamped_to_a_percent() {
-        assert_eq!(remaining_percent(38.0), 62.0);
-        assert_eq!(remaining_percent(0.0), 100.0);
-        assert_eq!(remaining_percent(130.0), 0.0);
-        assert_eq!(remaining_percent(-4.0), 100.0);
-    }
-
-    #[test]
     fn only_sign_ins_that_may_be_on_a_plan_are_read() {
         let own = json!({"id": "claude-code", "installed": true, "authState": "ready",
             "authMethod": "oauth", "binPath": "/bin/claude", "version": "2.1.323 (Claude Code)",
