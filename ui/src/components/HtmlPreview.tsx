@@ -179,7 +179,7 @@ export function HtmlPreview({
   resolveSrc: (src: string) => string | null;
   fitContent?: boolean;
 }) {
-  const prepared = useMemo<{ page: { source: string; partial: boolean } | null }>(() => ({ page: null }), [html, truncated, url, resolveSrc, fitContent]);
+  const prepared = useMemo<{ inputs: unknown[]; page: { source: string; partial: boolean } | null }>(() => ({ inputs: [html, truncated, url, resolveSrc, fitContent], page: null }), [html, truncated, url, resolveSrc, fitContent]);
   const [page, setPage] = useState<{ source: string; partial: boolean } | null>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
@@ -190,7 +190,7 @@ export function HtmlPreview({
 
   useEffect(() => {
     if (!fitContent) return;
-    const resize = (event: MessageEvent) => {
+    const resize = (event: MessageEvent<unknown>) => {
       const { data } = event;
       if (event.source !== frame.current?.contentWindow || typeof data !== "object" || data === null) return;
       if ("type" in data && data.type === "orx-html-size" && "height" in data) {
@@ -203,7 +203,8 @@ export function HtmlPreview({
         && "top" in data && typeof data.top === "number" && Number.isFinite(data.top)
         && "width" in data && typeof data.width === "number" && Number.isFinite(data.width) && data.width > 0) {
         const choices: { id: string; label: string }[] = [];
-        for (const choice of data.choices) {
+        const candidates: unknown[] = data.choices;
+        for (const choice of candidates) {
           if (typeof choice !== "object" || choice === null || !("id" in choice) || typeof choice.id !== "string"
             || !("label" in choice) || typeof choice.label !== "string") return;
           choices.push({ id: choice.id, label: choice.label });

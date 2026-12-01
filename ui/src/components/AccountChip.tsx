@@ -192,7 +192,7 @@ export function LoginSession({
       socket.binaryType = "arraybuffer";
       // ConPTY hard-wraps at the terminal's width, which would split the sign-in URL.
       socket.onopen = () => socket?.send(JSON.stringify({ type: "resize", cols: 1000, rows: 24 }));
-      socket.onmessage = (event) => {
+      socket.onmessage = (event: MessageEvent<unknown>) => {
         if (event.data instanceof ArrayBuffer) {
           terminal.write(new Uint8Array(event.data));
           output += new TextDecoder().decode(event.data);
@@ -200,16 +200,21 @@ export function LoginSession({
           if (url) show({ url, code: output.match(/approve the code (\S+):/)?.[1] });
           return;
         }
-        let value;
+        if (typeof event.data !== "string") return;
+        let value: unknown;
         try { value = JSON.parse(event.data); } catch { return; }
-        if (value.type === "authUrl" && /^https?:\/\//.test(value.url)) {
-          show({ url: value.url, code: value.code ?? undefined });
+        if (typeof value !== "object" || value === null || !("type" in value)) return;
+        if (value.type === "authUrl" && "url" in value && typeof value.url === "string" && /^https?:\/\//.test(value.url)) {
+          show({ url: value.url, code: "code" in value && typeof value.code === "string" ? value.code : undefined });
         } else if (value.type === "complete") {
           finished = true;
           callbacks.current.onComplete();
         } else if (value.type === "error") {
           finished = true;
-          callbacks.current.onError({ exitCode: value.exitCode, error: value.error });
+          callbacks.current.onError({
+            exitCode: "exitCode" in value && typeof value.exitCode === "number" ? value.exitCode : undefined,
+            error: "error" in value && typeof value.error === "string" ? value.error : undefined,
+          });
         }
       };
       socket.onclose = () => { if (!finished) callbacks.current.onError({}); };

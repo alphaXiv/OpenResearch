@@ -1369,7 +1369,7 @@ export function reasoningFor(
   modelId: string | null | undefined,
 ): { choices: OptionChoice[]; defaultId: string | null } {
   const model = harness?.models.find((m) => m.id === modelId);
-  const choices = model?.reasoningLevels ?? harness?.options?.reasoningLevels ?? [];
+  const choices = model?.reasoningLevels ?? harness?.options.reasoningLevels ?? [];
   // Preselection, in order of how much the CLI actually told us:
   //  1. the model's reported concrete default (codex) — a real tier, shown as
   //     the value that will run;
@@ -1383,7 +1383,7 @@ export function reasoningFor(
       ? modelDefault
       : choices.some((c) => c.id === REASONING_DEFAULT_ID)
         ? REASONING_DEFAULT_ID
-        : (harness?.options?.defaultReasoningLevel ?? choices[0]?.id ?? null);
+        : (harness?.options.defaultReasoningLevel ?? choices.at(0)?.id ?? null);
   return { choices, defaultId };
 }
 
@@ -2311,7 +2311,7 @@ export function createApi(
       const ErrorType = res.status >= 400 && res.status < 500 ? RejectedResponseError : Error;
       throw new ErrorType(message || `HTTP ${res.status}`);
     }
-    const data: T = await res.json();
+    const data = await (res.json() as Promise<T>);
     if (!isCurrentScope(workspaceScope()))
       throw new DOMException("Workspace changed", "AbortError");
     return data;
@@ -2493,7 +2493,10 @@ export function createApi(
   /** Cancels the waiting move requested at `requestedAt`, not one that replaced it since. */
   const cancelChatProjectMove = (sessionId: string, requestedAt?: number) =>
     writeResponse(`/api/chat/sessions/${sessionId}/project${requestedAt == null ? "" : `?requestedAt=${requestedAt}`}`, { method: "DELETE" }).then(async (r) => {
-      if (!r.ok) throw new Error((await r.json().catch(() => null))?.error ?? `cancel failed (${r.status})`);
+      if (!r.ok) {
+        const body: unknown = await r.json().catch(() => null);
+        throw new Error(typeof body === "object" && body !== null && "error" in body && typeof body.error === "string" ? body.error : `cancel failed (${r.status})`);
+      }
     });
 
   const updateProject = (projectId: string, body: { runCommand?: string; name?: string; icon?: ProjectIcon | null }) =>
@@ -2525,10 +2528,11 @@ export function createApi(
 
   const deleteProject = (projectId: string, deleteArtifacts = false) =>
     writeResponse(`/api/projects/${projectId}?deleteArtifacts=${deleteArtifacts}`, { method: "DELETE" }).then(async (r) => {
-      const body = await r.json().catch(() => null);
-      if (!r.ok) throw new Error(body?.error ?? `delete failed (${r.status})`);
+      const body: unknown = await r.json().catch(() => null);
+      const fields = typeof body === "object" && body !== null ? body : {};
+      if (!r.ok) throw new Error("error" in fields && typeof fields.error === "string" ? fields.error : `delete failed (${r.status})`);
       removeProject(projectId);
-      return typeof body?.artifactsError === "string" ? body.artifactsError : undefined;
+      return "artifactsError" in fields && typeof fields.artifactsError === "string" ? fields.artifactsError : undefined;
     });
 
   const listExperiments = (projectId: string, signal?: AbortSignal) =>
@@ -3143,9 +3147,12 @@ export function createApi(
     });
     if (!res.ok) return json<never>(res);
     const header = res.headers.get("x-orx-share");
-    const summary: { skipped: string[] } = header ? JSON.parse(decodeURIComponent(header)) : { skipped: [] };
+    const summary: unknown = header ? JSON.parse(decodeURIComponent(header)) : null;
+    const skipped = typeof summary === "object" && summary !== null && "skipped" in summary && Array.isArray(summary.skipped)
+      ? summary.skipped.filter((path: unknown): path is string => typeof path === "string")
+      : [];
     const fileName = decodeURIComponent(/filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "project.orx");
-    return { file: await res.blob(), fileName, skipped: summary.skipped };
+    return { file: await res.blob(), fileName, skipped };
   }
 
   /** Whether the machine running the project can publish, and the project's link if it has one. */

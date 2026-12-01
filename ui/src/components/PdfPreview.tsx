@@ -25,7 +25,7 @@ if (!(Symbol.asyncIterator in ReadableStream.prototype)) {
   Object.defineProperty(ReadableStream.prototype, Symbol.asyncIterator, {
     configurable: true,
     writable: true,
-    async *value (this: ReadableStream) {
+    async *value (this: ReadableStream<unknown>) {
       const reader = this.getReader();
       try {
         for (;;) {
@@ -147,7 +147,7 @@ export default function PdfPreview({
       resize.disconnect();
       // Cancels rendering and releases the text layers, which PDF.js otherwise
       // keeps in a module-level map. The typings don't admit null.
-      Reflect.apply(viewer.setDocument, viewer, [null]);
+      Reflect.apply(viewer.setDocument.bind(viewer), undefined, [null]);
       listeners.abort();
       void task.destroy();
       viewerRef.current = null;

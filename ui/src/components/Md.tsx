@@ -10,7 +10,8 @@ import { useLocale } from "../locale";
 // can cite the code and the run behind a claim.
 
 import { Check, Copy, ScrollText } from "lucide-react";
-import { createContext, memo, useContext, useMemo, useState, type ImgHTMLAttributes, type ReactNode } from "react";
+import { createContext, memo, useContext, useMemo, useState, type ComponentProps, type ImgHTMLAttributes, type ReactNode } from "react";
+import type { Components, ExtraProps } from "react-markdown";
 import { Markdown as StreamingMarkdown } from "@clo/react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -60,7 +61,7 @@ export function ChatImageScope({ projectId, sessionId, children }: {
         return asset ? url({ ...target, path: asset.path, hash: asset.hash }) : null;
       },
     }));
-  }, [projectId, sessionId]);
+  }, [projectId, sessionId, absoluteFileUrl, artifactUrl, projectFileUrl]);
   const files = useMemo(() => ({ projectId, sessionId }), [projectId, sessionId]);
   return <ImageResolverContext value={resolver}><FileScopeContext value={files}>{children}</FileScopeContext></ImageResolverContext>;
 }
@@ -70,7 +71,7 @@ function MarkdownImage({ sources, downloadName, alt = "", ...props }: ImgHTMLAtt
   const [expanded, setExpanded] = useState(false);
   const carousel = useContext(ImageCarouselContext);
   const changeExpanded = carousel?.setExpanded ?? setExpanded;
-  const displayedSrc = sources[attempt];
+  const displayedSrc = sources.at(attempt);
   return <>
     <ImageMenu src={displayedSrc ?? ""} name={downloadName}><img {...props} src={displayedSrc} alt={alt} role="button" tabIndex={0} aria-haspopup="dialog"
       onClick={(event) => { event.preventDefault(); event.stopPropagation(); changeExpanded(true); }}
@@ -135,7 +136,7 @@ function parseTagAttrs(attrs: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const attr of attrs.matchAll(/([\w-]+)(?:=(["'])(.*?)\2)?/g)) {
     const key = attr[1];
-    if (key && (attr[2] || key.toLowerCase() === "figure")) out[key.toLowerCase()] = attr[3] ?? "";
+    if (key && (attr[2] || key.toLowerCase() === "figure")) out[key.toLowerCase()] = attr.at(3) ?? "";
   }
   return out;
 }
@@ -175,8 +176,8 @@ function parseMentionHtml(node: MdastNode): MdastNode[] | null {
   let matched = false;
 
   for (const match of value.matchAll(regex)) {
-    const tag = (match[1] ?? "").toLowerCase();
-    const attrs = parseTagAttrs(match[2] ?? "");
+    const tag = match[1].toLowerCase();
+    const attrs = parseTagAttrs(match[2]);
     const required = tag === "run" ? "id" : "path";
     if (!attrs[required]) continue;
 
@@ -238,7 +239,6 @@ function replaceMentions(parent: MdastNode) {
   if (!children) return;
   for (let i = 0; i < children.length; i += 1) {
     const child = children[i];
-    if (!child) continue;
     if (child.type === "text" && parent.type !== "link") {
       const replacement = splitCitedIds(child);
       if (replacement) {
@@ -303,16 +303,17 @@ function RunChip({
 
 export const remarkMathOptions = { singleDollarTextMath: true };
 
-const markdownProcessor = unified()
-  .use(remarkParse)
-  .use(remarkGfm)
-  .use(remarkMath, remarkMathOptions)
-  .use(remarkFigures)
-  .use(remarkMentions)
-  .use(remarkRehype)
-  .use(rehypeNetworkImages)
-  .use(rehypeSafeUrls)
-  .use(rehypeKatexHealing);
+const markdownProcessor = unified().use([
+  remarkParse,
+  remarkGfm,
+  [remarkMath, remarkMathOptions],
+  remarkFigures,
+  remarkMentions,
+  remarkRehype,
+  rehypeNetworkImages,
+  rehypeSafeUrls,
+  rehypeKatexHealing,
+]);
 
 const StreamingContext = createContext(false);
 const InsideLinkContext = createContext(false);
@@ -356,9 +357,9 @@ function isFileHref(href: string): boolean {
  * highlighted CodeBlocks with a copy button; inline code stays a plain
  * <code> chip. The <pre> wrapper is handled inside CodeBlock, so
  * react-markdown's is unwrapped. Reused by the Artifacts markdown renderer. */
-export const mdCodeComponents: Record<string, (props: any) => ReactNode> = {
-  code: ({ node: _node, className, children, ...rest }: any) => {
-    const cls: string = className ?? "";
+export const mdCodeComponents = {
+  code: ({ node: _node, className, children, ...rest }: ComponentProps<"code"> & ExtraProps) => {
+    const cls = className ?? "";
     const match = /language-(\w+)/.exec(cls);
     const raw = String(children ?? "").replace(/\n$/, "");
     const isBlock = match != null || raw.includes("\n");
@@ -372,19 +373,19 @@ export const mdCodeComponents: Record<string, (props: any) => ReactNode> = {
     const lang = match ? resolveSyntaxLanguage(match[1]) : null;
     return <CodeBlock code={raw} lang={lang} />;
   },
-  pre: ({ children }: any) => <>{children}</>,
-};
+  pre: ({ children }: ComponentProps<"pre"> & ExtraProps) => <>{children}</>,
+} satisfies Components;
 
 function PaperFigure({ children }: { children: ReactNode }) {
   return <figure className="my-6 mx-auto max-w-full text-left [&_img]:mx-auto [&_img]:my-0 [&_img]:w-auto [&_img]:h-auto [&_img]:max-h-[min(480px,60vh)] [&_img]:object-contain [&_img]:border-0 [&_img]:rounded-none">{children}</figure>;
 }
 
-const stableComponents: Record<string, (props: any) => ReactNode> = {
-  "image-carousel": ({ children }) => <ImageCarousel>{children}</ImageCarousel>,
-  figure: ({ children }) => <PaperFigure>{children}</PaperFigure>,
-  figcaption: ({ children }) => <figcaption className="mt-3 text-sm italic leading-relaxed text-text">{children}</figcaption>,
-  th: ({ node: _node, ...rest }) => <th dir="auto" {...rest} />,
-  td: ({ node: _node, ...rest }) => <td dir="auto" {...rest} />,
+const stableComponents = {
+  "image-carousel": ({ children }: { children?: ReactNode }) => <ImageCarousel>{children}</ImageCarousel>,
+  figure: ({ children }: ComponentProps<"figure"> & ExtraProps) => <PaperFigure>{children}</PaperFigure>,
+  figcaption: ({ children }: ComponentProps<"figcaption"> & ExtraProps) => <figcaption className="mt-3 text-sm italic leading-relaxed text-text">{children}</figcaption>,
+  th: ({ node: _node, ...rest }: ComponentProps<"th"> & ExtraProps) => <th dir="auto" {...rest} />,
+  td: ({ node: _node, ...rest }: ComponentProps<"td"> & ExtraProps) => <td dir="auto" {...rest} />,
 };
 
 /** Memoized: markdown + KaTeX parsing is the expensive part of a chat render,
@@ -413,10 +414,10 @@ export const Md = memo(({
   const inStatus = useContext(InStatus);
   const imageSrc = resolveImageSrc ?? chatImageSrc;
   // Callers pass fresh callbacks; a new `img` type would remount every image.
-  const img = useMemo(() => function MarkdownImg({ node: _node, src, alt, className, ...rest }: any) {
-    const sources = useMemo(() => typeof src === "string" && src ? imageSrc?.(src) ?? [{ url: src, resolveAsset: () => null }] : [], [src, imageSrc]);
+  const img = useMemo(() => function MarkdownImg({ node: _node, src, alt, className, ...rest }: ComponentProps<"img"> & ExtraProps) {
+    const sources = useMemo(() => typeof src === "string" && src ? imageSrc?.(src) ?? [{ url: src, resolveAsset: () => null }] : [], [src]);
     const resolved = sources[0]?.url;
-    if (!resolved) return null;
+    if (!resolved || !src) return null;
     if (imageSrc && chatImageTarget(src)?.path.match(/\.html?$/i)) {
       return <InlineHtmlFigure key={resolved} candidates={sources} name={alt || src} />;
     }
@@ -432,23 +433,23 @@ export const Md = memo(({
      />
     );
   }, [imageSrc]);
-  const components: Record<string, (props: any) => ReactNode> = useMemo(() => ({
+  const components = useMemo(() => ({
     "katex-math": KatexMath,
-    "file-mention": (props) => {
+    "file-mention": (props: { path: string; lines?: string; exp?: string }) => {
       const cited = splitLineSuffix(props.path);
       const line = (props.lines && firstCitedLine(props.lines)) || cited.line;
       return onOpenFile
         ? <FileReference path={cited.path} line={line} exp={props.exp} optimistic fallback={<code>{cited.path}</code>} onOpenFile={onOpenFile} />
         : <FileChip path={cited.path} line={line} exp={props.exp} />;
     },
-    "run-mention": (props) => (
+    "run-mention": (props: { id: string; label?: string; figure?: string }) => (
       props.figure !== undefined
         ? <RunFigure id={props.id} onOpenRun={onOpenRun}><RunChip id={props.id} label={props.label} onOpenRun={onOpenRun} /></RunFigure>
         : inStatus ? <StatusRunLink id={props.id} label={props.label} onOpenRun={onOpenRun} />
         : <RunChip id={props.id} label={props.label} onOpenRun={onOpenRun} />
     ),
-    "cited-id": (props) => <CitedId cited={props.cited} code={props.kind === "code"} />,
-    a: ({ node: _node, href, children, "data-figure-src": figureSrc, "data-cited-href": citedHref, ...rest }) => {
+    "cited-id": (props: { cited: string; kind: string }) => <CitedId cited={props.cited} code={props.kind === "code"} />,
+    a: ({ node: _node, href, children, "data-figure-src": figureSrc, "data-cited-href": citedHref, ...rest }: ComponentProps<"a"> & ExtraProps & { "data-figure-src"?: unknown; "data-cited-href"?: unknown }) => {
       const figure = typeof figureSrc === "string" ? chatImageTarget(figureSrc) : null;
       if (figure && onOpenFile) {
         const localPath = figure.source === "artifact" ? `artifacts/${figure.path}` : figure.path;
@@ -478,7 +479,7 @@ export const Md = memo(({
     ...stableComponents,
     img,
     ...mdCodeComponents,
-    code: (props) => {
+    code: (props: ComponentProps<"code"> & ExtraProps) => {
       const code = mdCodeComponents.code(props);
       const text = String(props.children ?? "");
       return onOpenFile && !props.className && looksLikeFilePath(text)

@@ -404,7 +404,7 @@ export function createEvents(client: WorkspaceClient) {
           }
         });
         es.addEventListener("chat.sidebar", (e) => {
-          const d = parse<{ cards: SidebarCard[]; totals: SidebarChatTotals }>(e);
+          const d = parse<{ cards: SidebarCard[]; totals?: SidebarChatTotals }>(e);
           if (Array.isArray(d?.cards) && d.totals) emitChat({ type: "sidebar", cards: d.cards, totals: d.totals });
         });
         es.addEventListener("chat.session.deleted", (e) => {
@@ -433,11 +433,11 @@ export function createEvents(client: WorkspaceClient) {
           if (d?.sessionId) emitChat({ type: "background", sessionId: d.sessionId });
         });
         es.addEventListener("chat.usage", (e) => {
-          const d = parse<{ sessionId: string; usage: ContextUsage | null }>(e);
+          const d = parse<{ sessionId: string; usage?: ContextUsage | null }>(e);
           if (d?.sessionId && d.usage !== undefined) emitChat({ type: "usage", sessionId: d.sessionId, usage: d.usage });
         });
         es.addEventListener("chat.queued", (e) => {
-          const d = parse<{ sessionId: string; items: QueuedMessage[] }>(e);
+          const d = parse<{ sessionId: string; items?: QueuedMessage[] }>(e);
           if (d?.sessionId) emitChat({ type: "queued", sessionId: d.sessionId, items: d.items ?? [] });
         });
         es.addEventListener("chat.branch", (e) => {
@@ -446,7 +446,7 @@ export function createEvents(client: WorkspaceClient) {
             emitChat({ type: "branch", sessionId: d.sessionId, activeLeafId: d.activeLeafId ?? null });
         });
         es.addEventListener("chat.report", (e) => {
-          const d = parse<{ sessionId: string; report: ChatReport | null }>(e);
+          const d = parse<{ sessionId: string; report?: ChatReport | null }>(e);
           if (d?.sessionId && d.report !== undefined) emitChat({ type: "report", sessionId: d.sessionId, report: d.report });
         });
         es.addEventListener("harness.auth", (e) => {
@@ -474,7 +474,7 @@ export function createEvents(client: WorkspaceClient) {
           if (d) emitUpdateStatus(d);
         });
         es.addEventListener("overleaf.live", (e) => {
-          const d = parse<{ key: string; status: OverleafLiveStatus }>(e);
+          const d = parse<{ key: string; status?: OverleafLiveStatus }>(e);
           if (d?.key && d.status) emitOverleaf({ type: "live", key: d.key, status: d.status });
         });
         es.addEventListener("overleaf.pulled", (e) => {
