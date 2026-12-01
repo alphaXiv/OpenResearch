@@ -98,11 +98,7 @@ with run.phase("eval", total=22, unit="tasks") as p:          # starts the next 
 run.spend(cumulative_usd)                       # cumulative paid-service USD
 ```
 
-| Not this | Write |
-| --- | --- |
-| `orx.phase("eval")` | `orx.progress(phase="eval")`, or `run.phase("eval")` on a reporter |
-| `orx.step(…)`, `orx.row(…)`, `orx.spend(…)` | `run.step(…)`, `run.row(…)`, `run.spend(…)` |
-| `orx.log(…)`, `run.log(…)`, `run.log_metrics(…)` | `run.step(step, loss=loss)` |
+Read the vendored `orx_run.py` before you call it: that short file is the whole API.
 
 A wrong call warns once on stderr and does nothing, so the run goes on but
 reports less: read the run's stderr after its first minute.
