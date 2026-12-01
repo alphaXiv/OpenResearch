@@ -34,7 +34,7 @@ use serde_json::{json, Value};
 use sha2::{Digest as _, Sha256};
 use tokio::sync::{broadcast, mpsc};
 
-use crate::commands::remote_host::{DashboardLock, HostDescriptor, RemoteAuth};
+use crate::commands::remote_host::{DashboardLock, HostDescriptor, RemoteAuth, ServerMode};
 use crate::commands::up_remote::{self, RemoteSessionStatus};
 use crate::error::{anyhow, Result};
 use crate::local;
@@ -358,6 +358,15 @@ pub async fn run(args: UpArgs) -> Result<()> {
         version: env!("CARGO_PKG_VERSION").into(),
         proto: 2,
         token,
+        mode: Some(if persistent_host {
+            ServerMode::Persistent
+        } else if args.app_window {
+            ServerMode::App
+        } else if args.headless {
+            ServerMode::Headless
+        } else {
+            ServerMode::Dashboard
+        }),
     }
     .publish(&data_dir)?;
     if args.headless {
@@ -892,14 +901,15 @@ pub(crate) fn successor_stderr() -> std::process::Stdio {
         .map_or_else(std::process::Stdio::inherit, std::process::Stdio::from)
 }
 
-/// `node dev.ts restart` asks with SIGUSR2 for its next build to take this server's work back.
+/// SIGUSR2 asks this server to hand its work to the next one: `node dev.ts restart`'s next
+/// build, or the persistent host Connect to remote starts.
 async fn hand_off_signal() {
     #[cfg(unix)]
     if let Ok(mut signal) =
         tokio::signal::unix::signal(tokio::signal::unix::SignalKind::user_defined2())
     {
         signal.recv().await;
-        eprintln!("orx up: handing off to the next build");
+        eprintln!("orx up: handing off its work to the next OpenResearch server");
         return;
     }
     std::future::pending::<()>().await
