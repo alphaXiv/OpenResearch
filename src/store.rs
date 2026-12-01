@@ -6028,6 +6028,26 @@ impl Store {
         Ok(())
     }
 
+    /// Deletes a queued message consumed as a steer and records its original
+    /// submission id and request hash as a delivered steer receipt so a retry
+    /// of the original send cannot execute it a second time.
+    pub fn consume_queued_steer_message(&self, id: &str) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
+            "INSERT OR IGNORE INTO chat_steer_receipts (session_id, client_turn_id, request_hash, delivered)
+             SELECT session_id, client_turn_id, request_hash, 1
+             FROM chat_queued_messages
+             WHERE id = ?1",
+            params![id],
+        )?;
+        tx.execute(
+            "DELETE FROM chat_queued_messages WHERE id = ?1",
+            params![id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn delete_queued_chat_messages_for_session(&self, session_id: &str) -> Result<()> {
         self.conn.execute(
             "DELETE FROM chat_queued_messages WHERE session_id = ?1",

@@ -1576,6 +1576,10 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>, reach: up_remote::Re
             "/api/chat/sessions/{id}/queue/{itemId}",
             axum::routing::delete(cancel_queued_chat).post(retry_queued_chat),
         )
+        .route(
+            "/api/chat/sessions/{id}/queue/{itemId}/steer",
+            post(steer_queued_chat),
+        )
         .route("/api/chat/sessions/{id}/respond", post(respond_chat))
         // Internal: the `orx mcp` permission bridge's long-poll (plan
         // mode). Token-authenticated in the handler; blocks until the surfaced
@@ -12425,6 +12429,23 @@ async fn retry_queued_chat(
         ));
     }
     Ok(Json(json!({ "ok": true, "retried": retried })))
+}
+
+/// Promote one parked queued message into the running turn as a live steer.
+async fn steer_queued_chat(
+    State(state): State<AppState>,
+    Path((id, item_id)): Path<(String, String)>,
+) -> ApiResult {
+    reject_if_stopping(&state)?;
+    reject_if_moving(&state)?;
+    match state.chat.steer_queued(&id, &item_id).await? {
+        local::chat::SteerQueuedOutcome::Steered => {
+            Ok(Json(json!({ "ok": true, "steered": true })))
+        }
+        local::chat::SteerQueuedOutcome::Conflict(reason) => {
+            Err(ApiError(StatusCode::CONFLICT, reason.into()))
+        }
+    }
 }
 
 #[derive(Deserialize)]
