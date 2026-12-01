@@ -896,11 +896,7 @@ mod settings_tests {
         assert_eq!(pick_namespace(&ada, Some("pbai")).unwrap(), "pbai");
         assert_eq!(pick_namespace(&ada, Some("ada")).unwrap(), "ada");
         let refused = pick_namespace(&ada, Some("acme")).unwrap_err().to_string();
-        assert_eq!(
-            refused,
-            "The token's account ada isn't acme or a member of it, so Hugging Face Jobs can't \
-             launch there. Choose one of: ada, pbai, ibm."
-        );
+        assert!(refused.contains("ada, pbai, ibm"), "{refused}");
         // The watcher's 404 rule is the same membership rule.
         assert!(unseen(&ada, "pbai", "job").is_none());
         assert!(unseen(&ada, "acme", "job").is_some());

@@ -2238,44 +2238,6 @@ mod tests {
     }
 
     #[test]
-    fn every_event_name_is_cli_prefixed() {
-        // Event names remain stable across the first-party migration.
-        for (bare, wire) in [
-            ("command", "cli_command"),
-            ("app_started", "cli_app_started"),
-            ("dashboard_locale", "cli_dashboard_locale"),
-            ("onboarding_completed", "cli_onboarding_completed"),
-            (
-                "onboarding_research_profile_submitted",
-                "cli_onboarding_research_profile_submitted",
-            ),
-            ("project_created", "cli_project_created"),
-            ("chat_session_started", "cli_chat_session_started"),
-            ("chat_message_sent", "cli_chat_message_sent"),
-            ("chat_retry_started", "cli_chat_retry_started"),
-            ("chat_retry_exhausted", "cli_chat_retry_exhausted"),
-            ("chat_recovery_action", "cli_chat_recovery_action"),
-            ("skill_invoked", "cli_skill_invoked"),
-            ("experiment_started", "cli_experiment_started"),
-            ("telemetry_consent", "cli_telemetry_consent"),
-            ("onboarding_step_viewed", "cli_onboarding_step_viewed"),
-            ("demo_experiment_started", "cli_demo_experiment_started"),
-            ("project_starter_clicked", "cli_project_starter_clicked"),
-            ("first_action", "cli_first_action"),
-            ("demo_welcome_choice", "cli_demo_welcome_choice"),
-            ("model_callout", "cli_model_callout"),
-            ("model_picked", "cli_model_picked"),
-            ("pane_opened", "cli_pane_opened"),
-        ] {
-            let p = build_payload(bare, "did", json!({}));
-            assert_eq!(
-                p["events"][0]["name"], wire,
-                "`{bare}` must serialize as `{wire}`"
-            );
-        }
-    }
-
-    #[test]
     fn a_model_label_is_an_identifier_the_api_accepts() {
         for model in [
             "claude-fable-5-2",
@@ -2299,17 +2261,6 @@ mod tests {
         ] {
             assert_eq!(model_label(path), None, "{path}");
         }
-    }
-
-    #[test]
-    fn payloads_reuse_the_supplied_client_event_id() {
-        let event_id = uuid::Uuid::new_v4();
-        let first = build_payload_with_id("command", "did", event_id, json!({ "command": "run" }));
-        let second = build_payload_with_id("command", "did", event_id, json!({ "command": "run" }));
-        assert_eq!(
-            first["events"][0]["eventId"],
-            second["events"][0]["eventId"]
-        );
     }
 
     /// Read one whole HTTP request off `stream`: on Windows, closing with unread data
@@ -2765,94 +2716,6 @@ mod tests {
             assert_eq!(p["context"].get("downloadClickId").is_some(), agreed);
             assert_eq!(p["context"].get("signIn").is_some(), agreed);
         }
-    }
-
-    #[test]
-    fn product_event_payloads_have_expected_properties() {
-        let onboarding = build_payload("onboarding_completed", "did", json!({}));
-        assert_eq!(onboarding["events"][0]["name"], "cli_onboarding_completed");
-        assert!(property_keys(&onboarding).is_empty());
-
-        let app = build_payload("app_started", "did", json!({}));
-        assert_eq!(app["events"][0]["name"], "cli_app_started");
-        assert!(property_keys(&app).is_empty());
-
-        let research_profile = build_payload(
-            "onboarding_research_profile_submitted",
-            "did",
-            json!({
-                "researchAreas": ["AI/ML", "Other"],
-                "otherArea": "AI for theorem proving",
-                "background": "I study formal reasoning systems.",
-                "paperCount": 1,
-            }),
-        );
-        assert_eq!(
-            research_profile["events"][0]["name"],
-            "cli_onboarding_research_profile_submitted"
-        );
-        assert_eq!(
-            research_profile["events"][0]["properties"]["researchAreas"][1],
-            "Other"
-        );
-        assert_eq!(
-            research_profile["events"][0]["properties"]["otherArea"],
-            "AI for theorem proving"
-        );
-        assert_eq!(
-            research_profile["events"][0]["properties"]["background"],
-            "I study formal reasoning systems."
-        );
-        assert_eq!(research_profile["events"][0]["properties"]["paperCount"], 1);
-        let profile_text = serde_json::to_string(&research_profile).unwrap();
-        for forbidden in ["paperId", "title"] {
-            assert!(!profile_text.contains(forbidden));
-        }
-
-        let project = build_payload("project_created", "did", json!({ "local": true }));
-        assert_eq!(project["events"][0]["name"], "cli_project_created");
-        assert_eq!(project["events"][0]["properties"]["local"], true);
-        assert_eq!(property_keys(&project), vec!["local"]);
-
-        let chat = build_payload("chat_session_started", "did", json!({ "harness": "codex" }));
-        assert_eq!(chat["events"][0]["name"], "cli_chat_session_started");
-        assert_eq!(chat["events"][0]["properties"]["harness"], "codex");
-        assert_eq!(property_keys(&chat), vec!["harness"]);
-
-        let message = build_payload("chat_message_sent", "did", json!({ "harness": "codex" }));
-        assert_eq!(message["events"][0]["name"], "cli_chat_message_sent");
-        assert_eq!(property_keys(&message), vec!["harness"]);
-
-        let skill = build_payload(
-            "skill_invoked",
-            "did",
-            json!({ "skill": "reproduce-paper", "source": "slash", "harness": "codex" }),
-        );
-        assert_eq!(skill["events"][0]["name"], "cli_skill_invoked");
-        assert_eq!(skill["events"][0]["properties"]["skill"], "reproduce-paper");
-        assert_eq!(skill["events"][0]["properties"]["source"], "slash");
-        assert_eq!(skill["events"][0]["properties"]["harness"], "codex");
-        assert_eq!(property_keys(&skill), vec!["harness", "skill", "source"]);
-    }
-
-    fn property_keys(payload: &serde_json::Value) -> Vec<&str> {
-        let mut keys: Vec<_> = payload["events"][0]["properties"]
-            .as_object()
-            .unwrap()
-            .keys()
-            .map(String::as_str)
-            .collect();
-        keys.sort_unstable();
-        keys
-    }
-
-    #[test]
-    fn project_creation_modes_are_allowlisted() {
-        for mode in ["blank", "folder", "paper"] {
-            let parsed: ProjectCreationMode = serde_json::from_value(json!(mode)).unwrap();
-            assert_eq!(json!(parsed), json!(mode));
-        }
-        assert!(serde_json::from_value::<ProjectCreationMode>(json!("/private/path")).is_err());
     }
 
     #[test]

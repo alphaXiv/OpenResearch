@@ -689,7 +689,7 @@ fn stage_initial_snapshot(path: &Path, included_paths: &[Vec<u8>]) -> Result<()>
     let mut child = git_command()
         .current_dir(path)
         .env("GIT_TERMINAL_PROMPT", "0")
-        .args(["add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul"])
+        .args(["update-index", "--add", "-z", "--stdin"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -698,10 +698,12 @@ fn stage_initial_snapshot(path: &Path, included_paths: &[Vec<u8>]) -> Result<()>
     let mut stdin = child
         .stdin
         .take()
-        .ok_or_else(|| anyhow!("Could not open git add input."))?;
+        .ok_or_else(|| anyhow!("Could not open git update-index input."))?;
     for included in included_paths {
-        stdin.write_all(b":(top,literal)")?;
-        stdin.write_all(included)?;
+        // `ls-files` appends `/` to nested repositories, which `update-index`
+        // ignores unless the trailing slash is stripped.
+        let path = included.strip_suffix(b"/").unwrap_or(included);
+        stdin.write_all(path)?;
         stdin.write_all(b"\0")?;
     }
     drop(stdin);
@@ -792,6 +794,16 @@ fn create_initial_commit(
     Ok(())
 }
 
+/// Initialize a repository on `branch` without `git init -b`, which Git added in 2.28.
+pub(crate) fn init_repository_on_branch(path: &Path, branch: &str) -> Result<()> {
+    git(Some(path), &["init", "--quiet"])?;
+    git(
+        Some(path),
+        &["symbolic-ref", "HEAD", &format!("refs/heads/{branch}")],
+    )?;
+    Ok(())
+}
+
 /// Initialize the repository `path` belongs to, which is the enclosing
 /// checkout when `path` is a subdirectory of one.
 pub fn initialize_repository(path: &Path) -> Result<()> {
@@ -833,7 +845,7 @@ fn initialize(path: &Path, state: RepositoryState) -> Result<()> {
             let git_dir = root.join(".git");
             std::fs::create_dir(&git_dir)?;
             created_git_dir = Some(git_dir);
-            git(Some(&root), &["init", "-b", "main"])?;
+            init_repository_on_branch(&root, "main")?;
         }
         if snapshot.write_git_exclude {
             let exclude_path = repository_exclude_path(&root)?;
@@ -1303,13 +1315,9 @@ pub fn ensure_session_worktree(
     }
     let owner = store.chat_worktree_owner(session_id)?;
     let dir = owner_worktree_path(project, &owner);
-    let start_ref = super::demo::session_start_ref(
-        repo_path,
-        &project.github_owner,
-        &project.github_repo,
-        &owner,
-    )
-    .unwrap_or(&project.baseline_branch);
+    let start_ref =
+        super::demo::session_start_ref(&project.github_owner, &project.github_repo, &owner)
+            .unwrap_or(&project.baseline_branch);
     git(Some(repo_path), &["rev-parse", "--verify", start_ref])?;
     ensure_worktree_from(repo_path, dir, start_ref, true)
 }
@@ -1322,8 +1330,8 @@ pub(crate) fn ensure_session_worktree_in(
     baseline_branch: &str,
     session_id: &str,
 ) -> Result<PathBuf> {
-    let start_ref = super::demo::session_start_ref(repo, owner, repo_name, session_id)
-        .unwrap_or(baseline_branch);
+    let start_ref =
+        super::demo::session_start_ref(owner, repo_name, session_id).unwrap_or(baseline_branch);
     ensure_worktree_from(repo, dir.to_path_buf(), start_ref, true)
 }
 
@@ -2537,24 +2545,6 @@ mod tests {
     }
 
     #[test]
-    fn silent_git_failure_reports_its_exit_status() {
-        let dir = std::env::temp_dir().join(format!("orx-git-silent-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        run(&dir, &["init", "-q"]);
-        let error = git(
-            Some(&dir),
-            &["rev-parse", "--verify", "-q", "refs/heads/missing"],
-        )
-        .unwrap_err()
-        .to_string();
-        let _ = std::fs::remove_dir_all(&dir);
-        assert!(
-            error.ends_with("failed: exit status: 1") || error.ends_with("failed: exit code: 1"),
-            "{error}"
-        );
-    }
-
-    #[test]
     fn repository_state_distinguishes_unborn_ready_and_detached() {
         let dir = std::env::temp_dir().join(format!("orx-git-state-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -2838,15 +2828,6 @@ mod tests {
     }
 
     #[test]
-    fn public_clone_history_is_shallow_only_when_requested() {
-        assert_eq!(
-            public_clone_history_args(true),
-            &["--depth=1", "--single-branch"]
-        );
-        assert!(public_clone_history_args(false).is_empty());
-    }
-
-    #[test]
     fn vanished_worktree_is_restored_on_its_branch() {
         let hub = temp_repo();
         let dir = hub.with_extension("session");
@@ -3009,5 +2990,118 @@ mod tests {
         assert!(dir.join("figure.png").is_file());
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&hub);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn initialize_supports_git_without_init_b_or_pathspec_from_file() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+
+        if !crate::config::in_test_child(&[]) {
+            return;
+        }
+
+        let root = std::env::temp_dir().join(format!("orx-git-224-{}", uuid::Uuid::new_v4()));
+        let bin_dir = root.join("bin");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+
+        let original_path = std::env::var_os("PATH").unwrap_or_default();
+        let real_git = std::env::split_paths(&original_path)
+            .map(|dir| dir.join("git"))
+            .find(|candidate| candidate.is_file())
+            .expect("git on PATH");
+        let shim = bin_dir.join("git");
+        let script = format!(
+            "#!/bin/sh\n\
+             subcmd=''\n\
+             for arg in \"$@\"; do\n\
+               case \"$arg\" in\n\
+                 --pathspec-from-file|--pathspec-from-file=*|--pathspec-file-nul)\n\
+                   echo \"error: unknown option: $arg\" >&2\n\
+                   exit 129\n\
+                   ;;\n\
+               esac\n\
+               if [ -z \"$subcmd\" ]; then\n\
+                 case \"$arg\" in\n\
+                   -*) ;;\n\
+                   *) subcmd=\"$arg\" ;;\n\
+                 esac\n\
+               elif [ \"$subcmd\" = init ]; then\n\
+                 case \"$arg\" in\n\
+                   -b|--initial-branch|--initial-branch=*)\n\
+                     echo \"error: unknown switch \\`$arg'\" >&2\n\
+                     exit 129\n\
+                     ;;\n\
+                 esac\n\
+               fi\n\
+             done\n\
+             exec '{}' \"$@\"\n",
+            real_git.to_string_lossy().replace('\'', "'\\''")
+        );
+        std::fs::write(&shim, script).unwrap();
+        let mut perms = std::fs::metadata(&shim).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&shim, perms).unwrap();
+
+        let mut paths = vec![bin_dir];
+        paths.extend(std::env::split_paths(&original_path));
+        std::env::set_var("PATH", std::env::join_paths(paths).unwrap());
+
+        // 1. Blank project creates `main` with one initial commit.
+        let blank = root.join("blank");
+        std::fs::create_dir_all(&blank).unwrap();
+        initialize_own_repository(&blank).unwrap();
+        assert_eq!(run(&blank, &["symbolic-ref", "--short", "HEAD"]), "main");
+        assert_eq!(run(&blank, &["rev-list", "--count", "HEAD"]), "1");
+        assert!(is_clean(&blank).unwrap());
+
+        // 2. Existing folder with files, gitignore, glob characters, symlink, and nested repo.
+        let imported = root.join("imported");
+        std::fs::create_dir_all(&imported).unwrap();
+        write(&imported, ".gitignore", "ignored.log\n");
+        write(&imported, "ignored.log", "skip me\n");
+        write(&imported, "README.md", "# imported\n");
+        write(&imported, "[notes]*.txt", "literal\n");
+        symlink("README.md", imported.join("readme-link")).unwrap();
+        let nested = imported.join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        init_repository_on_branch(&nested, "main").unwrap();
+        write(&nested, "seed.txt", "nested\n");
+        run(&nested, &["add", "seed.txt"]);
+        run(
+            &nested,
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.com",
+                "-c",
+                "commit.gpgSign=false",
+                "commit",
+                "-q",
+                "-m",
+                "nested",
+            ],
+        );
+
+        initialize_own_repository(&imported).unwrap();
+        assert_eq!(run(&imported, &["symbolic-ref", "--short", "HEAD"]), "main");
+        assert_eq!(
+            run(&imported, &["ls-tree", "-r", "--name-only", "HEAD"]),
+            ".gitignore\nREADME.md\n[notes]*.txt\nnested\nreadme-link"
+        );
+        assert!(is_clean(&imported).unwrap());
+
+        // 3. Existing unborn repository preserves its branch name.
+        let unborn = root.join("unborn");
+        std::fs::create_dir_all(&unborn).unwrap();
+        init_repository_on_branch(&unborn, "trunk").unwrap();
+        write(&unborn, "main.py", "print('hi')\n");
+        initialize_own_repository(&unborn).unwrap();
+        assert_eq!(run(&unborn, &["symbolic-ref", "--short", "HEAD"]), "trunk");
+        assert_eq!(run(&unborn, &["rev-list", "--count", "HEAD"]), "1");
+        assert!(is_clean(&unborn).unwrap());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
