@@ -585,13 +585,13 @@ pub enum ExpCommand {
         json: bool,
     },
 
-    /// View the experiment's description/notes, or overwrite it with `--set` / `--stdin`.
+    /// View the experiment's description, or overwrite it with `--set` / `--stdin`.
     Desc {
         exp_id: String,
         /// Overwrite the description with this value.
         #[arg(long)]
         set: Option<String>,
-        /// Overwrite the description with the whole of stdin (for long markdown docs).
+        /// Overwrite the description with the whole of stdin (e.g. text from a file).
         #[arg(long)]
         stdin: bool,
     },
