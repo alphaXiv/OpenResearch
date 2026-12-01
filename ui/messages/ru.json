@@ -1083,6 +1083,8 @@
   "desktop_app_banner_text": "OpenResearch теперь — настольное приложение. Ваши проекты открываются в нём как есть, без терминала, который нужно держать запущенным.",
   "desktop_app_banner_download": "Скачать приложение",
   "desktop_app_banner_dismiss": "Скрыть",
+  "announcement_banner_dismiss": "Скрыть объявление",
+  "announcement_banner_dismiss_failed": "Не удалось скрыть объявление. {error}",
   "update_banner_complete": "OpenResearch {version} готов. Примените обновление без перезапуска.",
   "update_banner_canary_ready": "Готово новое обновление OpenResearch canary.",
   "update_changes_features_one": "Новые функции: {count}",

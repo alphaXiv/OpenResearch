@@ -316,7 +316,7 @@ export function UpdateBanner({ status, hasSidebar = false }: { status: UpdateSta
 
   return (
     <div
-      className={`update-banner flex items-center gap-2 shrink-0 min-h-11 py-1.5 px-3.5 ${hasSidebar ? "mac-titlebar:ps-titlebar-sidebar-controls" : "mac-titlebar:ps-titlebar-controls"} mac-titlebar:min-h-titlebar mac-titlebar:pt-px mac-titlebar:pb-0 win-titlebar:pe-win-controls text-sm text-text bg-accent-blue-subtle border-b border-b-accent-blue-border`}
+      className={`update-banner titlebar-banner flex items-center gap-2 shrink-0 min-h-11 py-1.5 px-3.5 ${hasSidebar ? "mac-titlebar:ps-titlebar-sidebar-controls" : "mac-titlebar:ps-titlebar-controls"} mac-titlebar:min-h-titlebar mac-titlebar:pt-px mac-titlebar:pb-0 win-titlebar:pe-win-controls text-sm text-text bg-accent-blue-subtle border-b border-b-accent-blue-border`}
       role="status"
     >
       <RefreshCw size={14} className={`shrink-0 text-accent-blue-strong${restarting ? " animate-spin" : ""}`} />

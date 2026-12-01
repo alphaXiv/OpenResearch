@@ -6,7 +6,7 @@
   transition: none;
 }
 
-.mac-titlebar .app > :is(.update-banner, .offline-banner, [role="alert"]) ~ .app-body .mac-titlebar-spacer {
+.mac-titlebar .app > :is(.titlebar-banner, [role="alert"]) ~ .app-body .mac-titlebar-spacer {
   display: none;
 }
 
@@ -488,19 +488,19 @@
   top: 2.75rem;
 }
 
-.win-titlebar .app:not(:has(> :is(.update-banner, .offline-banner, [role="alert"]))) .workspace-body:not(.workspace-card-visible):is(:not(:has(> .right-pane)), .flex-col) > .workspace-tools {
+.win-titlebar .app:not(:has(> :is(.titlebar-banner, [role="alert"]))) .workspace-body:not(.workspace-card-visible):is(:not(:has(> .right-pane)), .flex-col) > .workspace-tools {
   inset-inline-end: var(--spacing-win-controls);
 }
 
-.win-titlebar .app:not(:has(> :is(.update-banner, .offline-banner, [role="alert"]))) .workspace-body:not(.workspace-card-visible):is(:not(:has(> .right-pane)), .flex-col) > .chat-pane .chat-header {
+.win-titlebar .app:not(:has(> :is(.titlebar-banner, [role="alert"]))) .workspace-body:not(.workspace-card-visible):is(:not(:has(> .right-pane)), .flex-col) > .chat-pane .chat-header {
   padding-inline-end: calc(14.25rem + var(--spacing-win-controls));
 }
 
-.win-titlebar .app:not(:has(> :is(.update-banner, .offline-banner, [role="alert"]))) .settings-view-scroll:first-child {
+.win-titlebar .app:not(:has(> :is(.titlebar-banner, [role="alert"]))) .settings-view-scroll:first-child {
   margin-block-start: var(--spacing-win-caption);
 }
 
-.win-titlebar .app:not(:has(> :is(.update-banner, .offline-banner, [role="alert"]))) .workspace-body:not(.flex-col) > .right-pane > .tabs,
+.win-titlebar .app:not(:has(> :is(.titlebar-banner, [role="alert"]))) .workspace-body:not(.flex-col) > .right-pane > .tabs,
 .win-titlebar .right-pane.max > .tabs {
   padding-inline-end: var(--spacing-win-controls);
 }

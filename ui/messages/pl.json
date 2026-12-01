@@ -1083,6 +1083,8 @@
   "desktop_app_banner_text": "OpenResearch jest teraz aplikacją komputerową. Twoje projekty otwierają się w niej bez zmian i bez konieczności utrzymywania terminala.",
   "desktop_app_banner_download": "Pobierz aplikację",
   "desktop_app_banner_dismiss": "Zamknij",
+  "announcement_banner_dismiss": "Zamknij ogłoszenie",
+  "announcement_banner_dismiss_failed": "Nie udało się ukryć ogłoszenia. {error}",
   "update_banner_complete": "OpenResearch {version} jest gotowy. Zastosuj go bez ponownego uruchamiania.",
   "update_banner_canary_ready": "Nowa aktualizacja canary OpenResearch jest gotowa.",
   "update_changes_features_one": "Nowe funkcje: {count}",

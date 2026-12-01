@@ -1083,6 +1083,8 @@
   "desktop_app_banner_text": "OpenResearch はデスクトップアプリになりました。ターミナルを起動し続ける必要はなく、プロジェクトをそのままアプリで開けます。",
   "desktop_app_banner_download": "アプリをダウンロード",
   "desktop_app_banner_dismiss": "閉じる",
+  "announcement_banner_dismiss": "お知らせを閉じる",
+  "announcement_banner_dismiss_failed": "お知らせを非表示にできませんでした。{error}",
   "update_banner_complete": "OpenResearch {version} の準備ができました。再起動せずに適用できます。",
   "update_banner_canary_ready": "新しい OpenResearch canary アップデートの準備ができました。",
   "update_changes_features_one": "新機能 {count} 件",

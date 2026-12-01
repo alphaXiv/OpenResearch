@@ -1489,6 +1489,7 @@ pub(crate) const FIRST_ACTIONS: [&str; 7] = [
 
 pub(crate) const MODEL_CALLOUT_KINDS: [&str; 2] = ["release", "free"];
 pub(crate) const MODEL_CALLOUT_ACTIONS: [&str; 3] = ["shown", "opened", "dismissed"];
+pub(crate) const ANNOUNCEMENT_ACTIONS: [&str; 3] = ["shown", "clicked", "dismissed"];
 pub(crate) const MODEL_PICKER_SECTIONS: [&str; 5] = ["free", "favorites", "lab", "older", "search"];
 pub(crate) const WORKSPACE_PANES: [&str; 10] = [
     "search",
@@ -1503,10 +1504,14 @@ pub(crate) const WORKSPACE_PANES: [&str; 10] = [
     "active_experiment",
 ];
 
+pub(crate) const LABEL_CHARS: usize = 64;
+
 /// `text` as the API's bounded label, which a longer one would fail with the whole batch it rides in.
-fn bounded_label(text: &str) -> Option<&str> {
+pub(crate) fn bounded_label(text: &str) -> Option<&str> {
     let text = text.trim();
-    (1..=64).contains(&text.chars().count()).then_some(text)
+    (1..=LABEL_CHARS)
+        .contains(&text.chars().count())
+        .then_some(text)
 }
 
 /// `model` as the API accepts a model label: an identifier, never a path or URL, which would fail the whole
@@ -1543,6 +1548,20 @@ pub(crate) fn capture_model_callout(kind: &str, action: &str, model: &str, harne
     capture(
         "model_callout",
         json!({ "kind": kind, "action": action, "model": model, "harness": harness }),
+    );
+}
+
+/// openresearch.sh's banner, by its id: shown, its link clicked, or dismissed.
+pub(crate) fn capture_announcement(id: &str, action: &str) {
+    let Some(id) = bounded_label(id) else {
+        return;
+    };
+    if !ANNOUNCEMENT_ACTIONS.contains(&action) {
+        return;
+    }
+    capture(
+        "announcement",
+        json!({ "announcement": id, "action": action }),
     );
 }
 
@@ -2264,6 +2283,7 @@ mod tests {
             ("first_action", "cli_first_action"),
             ("demo_welcome_choice", "cli_demo_welcome_choice"),
             ("model_callout", "cli_model_callout"),
+            ("announcement", "cli_announcement"),
             ("model_picked", "cli_model_picked"),
             ("pane_opened", "cli_pane_opened"),
         ] {

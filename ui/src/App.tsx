@@ -113,6 +113,7 @@ import { confirmFileDiscard, FileBufferSession } from "./fileSync";
 import { RailHeader, SidebarToggle } from "./components/Header";
 import { UpdateBanner, useUpdateStatus } from "./components/UpdateBanner";
 import { DesktopAppBanner } from "./components/DesktopAppBanner";
+import { AnnouncementBanner } from "./components/AnnouncementBanner";
 import { OfflineBanner } from "./components/OfflineBanner";
 import { NewProjectDialog } from "./components/ProjectsHome";
 import { ExperimentsTable } from "./components/ExperimentsTable";
@@ -1994,6 +1995,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       </div>}
       {runtime.kind === "local" && <OfflineBanner hasSidebar={Boolean(projectId)} />}
       {runtime.kind === "local" && <UpdateBanner status={updateStatus} hasSidebar={Boolean(projectId)} />}
+      {runtime.kind === "local" && <AnnouncementBanner hasSidebar={Boolean(projectId)} />}
       {/* Pointing at the desktop app is noise on the dev server. */}
       {!import.meta.env.DEV && <DesktopAppBanner />}
       {workspaceError && <div role="alert" className="flex items-center gap-2 px-4 mac-titlebar:ps-titlebar-sidebar-controls mac-titlebar:min-h-titlebar win-titlebar:pe-win-controls py-2 text-subtext"><span>{workspaceError}</span><Button onClick={retryWorkspace}>{m.app_retry()}</Button></div>}

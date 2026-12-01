@@ -900,3 +900,70 @@ describe("terminal", () => {
     wrap.remove();
   });
 });
+
+describe("announcement banner", () => {
+  const live = { id: "2026-12-01-a1b2c3d4", message: "Tell us how you use OpenResearch", link: { label: "Book a call", url: "https://example.com/book" } };
+  const serveAnnouncement = (announcement: unknown, dismiss: () => unknown = () => ({ ok: true })) => {
+    const events: { name?: string; announcement?: string; action?: string }[] = [];
+    const dismissed: unknown[] = [];
+    serveApp({
+      "GET /api/announcement": () => ({ announcement }),
+      "POST /api/announcement/dismiss": (init) => { dismissed.push(JSON.parse(String(init.body))); return dismiss(); },
+      "POST /api/telemetry/event": (init) => { events.push(JSON.parse(String(init.body))); return { ok: true }; },
+    });
+    return { dismissed, reported: () => events.filter((event) => event.name === "announcement").map(({ action }) => action) };
+  };
+  const message = () => find("span", live.message);
+  const dismissButton = () => document.querySelector<HTMLButtonElement>(`button[aria-label="${m.announcement_banner_dismiss()}"]`);
+  const link = () => find<HTMLAnchorElement>("a", live.link.label);
+  // Each test's announcement has its own id: the banner reports each id shown once per page load.
+
+  test("shows the live announcement and dismissing it hides it for good", async () => {
+    const { dismissed, reported } = serveAnnouncement(live);
+    await renderApp("/");
+    assert.ok(message());
+    assert.equal(link()?.href, live.link.url);
+
+    await click(dismissButton());
+    assert.equal(message(), null);
+    assert.equal(dismissButton(), null);
+    assert.deepEqual(dismissed, [{ id: live.id }]);
+    assert.deepEqual(reported(), ["shown", "dismissed"]);
+  });
+
+  test("opening its link counts as dismissing it", async () => {
+    const { dismissed, reported } = serveAnnouncement({ ...live, id: "2026-12-01-linked" });
+    await renderApp("/");
+    link()?.addEventListener("click", (event) => event.preventDefault());
+    await click(link());
+    assert.equal(message(), null);
+    assert.deepEqual(dismissed, [{ id: "2026-12-01-linked" }]);
+    assert.deepEqual(reported(), ["shown", "clicked"]);
+  });
+
+  test("a dismissal that fails to save keeps the banner and says why", async () => {
+    serveAnnouncement({ ...live, id: "2026-12-01-failed" }, () => Response.json({ error: "The store is read-only." }, { status: 500 }));
+    await renderApp("/");
+    await click(dismissButton());
+    assert.ok(message());
+    assert.match(find('[role="alert"]', "The store is read-only.")?.textContent ?? "", /read-only/);
+  });
+
+  const day = (offset: number) => {
+    const date = new Date();
+    date.setDate(date.getDate() + offset);
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  };
+
+  test("an announcement still shows on its last day", async () => {
+    serveAnnouncement({ ...live, id: "2026-12-01-today", until: day(0) });
+    await renderApp("/");
+    assert.ok(message());
+  });
+
+  test("an announcement past its last day stays hidden", async () => {
+    serveAnnouncement({ ...live, id: "2026-12-01-yesterday", until: day(-1) });
+    await renderApp("/");
+    assert.equal(message(), null);
+  });
+});

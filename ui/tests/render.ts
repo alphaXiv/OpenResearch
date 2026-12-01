@@ -116,6 +116,7 @@ const emptyBackend: [RegExp, (init: RequestInit) => unknown][] = [
   [/^GET \/api\/projects$/, () => ({ projects: [] })],
   [/^GET \/api\/settings\/ui-state$/, () => ({ onboardingCompleted: true })],
   [/^GET \/api\/update$/, () => null],
+  [/^GET \/api\/announcement$/, () => ({ announcement: null })],
   [/^GET \/api\/remote\/sessions$/, () => ({ sessions: [] })],
   [/^POST \/api\/telemetry\/(locale|event)$/, (init) => JSON.parse(String(init.body))],
   [/^GET \/api\/chat\/sessions$/, () => ({ sessions: [] })],
