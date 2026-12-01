@@ -594,7 +594,7 @@ pub fn split_chat_project(
         let seeded = (|| -> Result<()> {
             crate::paths::create_dir_all(staged.parent().unwrap_or(&staged))?;
             std::fs::create_dir(&staged)?;
-            git::git(Some(&staged), &["init", "--quiet", "-b", "main"])?;
+            git::init_repository_on_branch(&staged, "main")?;
             std::fs::write(ownership_mark(&staged, &id), "")?;
             // Lets the push below check out what it brings into the empty folder.
             git::git(
