@@ -23,7 +23,7 @@ import { useLocale } from "../locale";
 import { errorText } from "../errorText";
 
 /** The sidebar's footer: you and your agents' plans, then the machine and Settings. */
-export const StatusStrip = memo(({ runtime, onDetails, settingsOpen, onSettings }: { runtime: RuntimeInfo; onDetails: () => void; settingsOpen: boolean; onSettings: () => void }) => {
+export const StatusStrip = memo(({ runtime, onDetails, settingsOpen, onSettings, onPreloadSettings }: { runtime: RuntimeInfo; onDetails: () => void; settingsOpen: boolean; onSettings: () => void; onPreloadSettings?: () => void }) => {
   useLocale();
   const { current, live } = useMachineState(runtime);
   const usage = useQuery(useWorkspace().queries.getUsageQuery());
@@ -54,6 +54,8 @@ export const StatusStrip = memo(({ runtime, onDetails, settingsOpen, onSettings 
           aria-label={m.settings_page_settings()}
           aria-current={settingsOpen ? "page" : undefined}
           aria-keyshortcuts="Meta+, Control+,"
+          onMouseEnter={onPreloadSettings}
+          onFocus={onPreloadSettings}
           onClick={onSettings}
         >
           <Settings size={17} aria-hidden="true" />
