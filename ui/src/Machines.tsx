@@ -167,6 +167,8 @@ function MachineWorkspaces({
     new URL(location.href).searchParams.get("machine"),
   );
   const [restoring, setRestoring] = useState(Boolean(requested));
+  const restoringRef = useRef(restoring);
+  restoringRef.current = restoring;
   // The tab sign-in reserves is gone in a moment, so it opens no machine.
   const [placeholder] = useState(() => location.pathname === "/remote-launch");
   useEffect(() => {
@@ -265,18 +267,19 @@ function MachineWorkspaces({
   // Every session gets a workspace, so the sidebar lists its chats before the user opens it.
   useEffect(() => {
     if (!sessionsQuery.data || placeholder) return;
+    const restoringNow = restoringRef.current;
     const live = new Set(sessionsQuery.data.map((session) => session.id));
     setWorkspaces((current) => {
       const kept = new Map(
         [...current].filter(([id]) => id === "local" || live.has(id)),
       );
       for (const id of live) {
-        if (!kept.has(id)) kept.set(id, createMachine(owner.queryClient, id, restoring && id === requested ? browserLocation() : "/"));
+        if (!kept.has(id)) kept.set(id, createMachine(owner.queryClient, id, restoringNow && id === requested ? browserLocation() : "/"));
       }
       return kept.size === current.size && [...kept.keys()].every((id) => current.has(id)) ? current : kept;
     });
     setActiveId((id) => (id === "local" || live.has(id) ? id : "local"));
-  }, [sessionsQuery.data]);
+  }, [sessionsQuery.data, placeholder, owner.queryClient, requested]);
 
   useEffect(() => {
     if (!restoring || !sessionsQuery.data || !requested) return;

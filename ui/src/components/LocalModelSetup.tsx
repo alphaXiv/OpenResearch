@@ -234,8 +234,10 @@ export function LocalModelGuide({ disabled, onFound }: { disabled: boolean; onFo
   const [picked, setPicked] = useState<string | null>(null);
   const detect = useLocalServers();
   const ready = detect.data?.find((answer) => answer.models.length > 0 || answer.needsKey);
+  const onFoundRef = useRef(onFound);
+  onFoundRef.current = onFound;
   useEffect(() => {
-    if (ready) onFound(ready);
+    if (ready) onFoundRef.current(ready);
   }, [ready]);
 
   if (detect.isPending || ready) {

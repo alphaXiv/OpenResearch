@@ -14,7 +14,7 @@ import { useWorkspace } from "../workspace";
 import { useQuery } from "@tanstack/react-query";
 
 import { timeAgo, type ChatSession, type NativeChat } from "../api";
-import { type DialogContentProps } from "../dialog";
+import type { DialogContentProps } from "../dialog";
 import { ltr } from "../i18n";
 import { m } from "../paraglide/messages.js";
 

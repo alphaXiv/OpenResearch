@@ -29,7 +29,7 @@ const keyOf = (row: object) => {
   return key;
 };
 
-function cellText(signals: Signals, column: string, value: SignalValue | undefined) {
+function cellText(signals: Partial<Signals>, column: string, value: SignalValue | undefined) {
   const word = labelOf(signals[column], value);
   if (word !== undefined) return autoDir(word);
   return typeof value === "string" && !["NaN", "Infinity", "-Infinity"].includes(value) ? autoDir(value) : ltr(fmtSignal(signals[column], value));
@@ -79,14 +79,14 @@ function arrivedAfter(rows: Row[], newest: Row | undefined): number {
   return rows.length;
 }
 
-type Columns = { columns: string[]; signals: Signals; vs: boolean; byNewest: boolean };
+type Columns = { columns: string[]; signals: Partial<Signals>; vs: boolean; byNewest: boolean };
 type PageColumns = Columns & { showChange: boolean };
 
 function hasChange(lines: Line[], column: string) {
   return lines.some(({ row, parent }) => typeof row[column] === "number" && typeof parent === "number");
 }
 
-const PageRow = memo(function PageRow({ row, parent, pending, index, columns, signals, vs, showChange, measure }: Line & PageColumns & { index?: number; measure?: (row: HTMLTableRowElement | null) => void }) {
+const PageRow = memo(({ row, parent, pending, index, columns, signals, vs, showChange, measure }: Line & PageColumns & { index?: number; measure?: (row: HTMLTableRowElement | null) => void }) => {
   const compare = columns[1];
   const value = row[compare];
   const spec = signals[compare];
@@ -137,7 +137,7 @@ function Head({ columns, signals, vs, showChange, byNewest }: PageColumns) {
 const parentRowsOf = (monitor: RunMonitor, block: TableBlock) => block.vs ? monitor.parent?.rows?.[block.table] ?? null : null;
 
 /** Whether a page table lists more than one of its own rows, newest first, rather than the parent's rows in its order. */
-export const newestFirst = (monitor: RunMonitor, block: TableBlock) => parentRowsOf(monitor, block) === null && (monitor.rows[block.table]?.length ?? 0) > 1;
+export const newestFirst = (monitor: RunMonitor, block: TableBlock) => parentRowsOf(monitor, block) === null && (monitor.rows[block.table] ?? []).length > 1;
 
 /** Height a row is guessed at before it is measured. */
 const ROW_HEIGHT = 37;
@@ -178,8 +178,9 @@ function RowBox({ lines, rows, title, returned, onNewest, ...columns }: AllRowsP
     if (away && !held) setHeld({ lines, newest: rows.at(-1) });
     if (!away && held) setHeld(null);
   };
+  const returnedOnMount = useRef(returned);
   useEffect(() => {
-    if (returned) box.current?.focus();
+    if (returnedOnMount.current) box.current?.focus();
   }, []);
 
   return (
@@ -221,7 +222,7 @@ function RowBox({ lines, rows, title, returned, onNewest, ...columns }: AllRowsP
  */
 export function Table({ monitor, block, size, live, title }: { monitor: RunMonitor; block: TableBlock; size: "strip" | "page"; live: boolean; title: string }) {
   const [all, setAll] = useState(false);
-  const { signals } = monitor.view;
+  const { signals }: { signals: Partial<Signals> } = monitor.view;
   const rows = monitor.rows[block.table] ?? [];
   const parentRows = parentRowsOf(monitor, block);
   const vs = parentRows !== null;

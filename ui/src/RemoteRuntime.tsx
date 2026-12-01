@@ -14,7 +14,7 @@ import {
 } from "react";
 import { Outlet, useLocation } from "@tanstack/react-router";
 import { WifiOff } from "lucide-react";
-import { type RemoteInstallPaths, type RemoteSessionInfo, type RemoteSessionStatus, type RuntimeInfo } from "./api";
+import type { RemoteInstallPaths, RemoteSessionInfo, RemoteSessionStatus, RuntimeInfo } from "./api";
 import { ltr } from "./i18n";
 import { setLocale, useLocale } from "./locale";
 import { m } from "./paraglide/messages.js";
@@ -28,8 +28,7 @@ import { ProgressBar } from "./components/ProgressBar";
 import { CommandTerminal, SshConnectTerminal, isComplete } from "./components/SshConnectTerminal";
 
 const REMOTE_FAVICON =
-  "data:image/svg+xml," +
-  encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="8" fill="#3b82f6"/><path d="M15.375 16.782v63.843a4 4 0 0 0 4 4h63.843c3.564 0 5.348-4.309 2.829-6.828L22.203 13.953c-2.52-2.52-6.828-.735-6.828 2.829" fill="#fff"/></svg>');
+  `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="8" fill="#3b82f6"/><path d="M15.375 16.782v63.843a4 4 0 0 0 4 4h63.843c3.564 0 5.348-4.309 2.829-6.828L22.203 13.953c-2.52-2.52-6.828-.735-6.828 2.829" fill="#fff"/></svg>')}`;
 
 const RuntimeContext = createContext<RuntimeInfo | null>(null);
 
@@ -180,13 +179,26 @@ function RemoteSetup({
   const [repairTerminalOpen, setRepairTerminalOpen] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  useEffect(() => setPaths(session.installPaths), [
+  const installPathsRef = useRef(session.installPaths);
+  installPathsRef.current = session.installPaths;
+  useEffect(() => setPaths(installPathsRef.current), [
     session.installPaths?.binary,
     session.installPaths?.database,
     session.installPaths?.cache,
   ]);
 
   const settle = { onSettled: () => setBusy(false) };
+
+  async function copyRepairCommand() {
+    try {
+      await navigator.clipboard.writeText(session.repairCommand ?? "");
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setCopied(false);
+      showAlert(m.file_tree_clipboard_unavailable(), "error");
+    }
+  }
 
   function install() {
     if (!paths) return;
@@ -303,16 +315,7 @@ function RemoteSetup({
                     <Button
                       variant="ghost"
                       size="small"
-                      onClick={async () => {
-                        try {
-                          await navigator.clipboard.writeText(session.repairCommand ?? "");
-                          setCopied(true);
-                          window.setTimeout(() => setCopied(false), 1500);
-                        } catch {
-                          setCopied(false);
-                          showAlert(m.file_tree_clipboard_unavailable(), "error");
-                        }
-                      }}
+                      onClick={() => { void copyRepairCommand(); }}
                     >
                       {copied ? m.remote_repair_copied() : m.remote_repair_copy()}
                     </Button>
@@ -510,7 +513,7 @@ export function RuntimeRoot() {
         setRetriedInteractiveError(null);
       }
     }
-  }, [launchPlaceholder, runtimeQuery.data, runtimeQuery.error]);
+  }, [launchPlaceholder, runtimeQuery.data, runtimeQuery.error, replaceWorkspace]);
 
   useEffect(() => {
     const remote = runtime?.kind === "ssh";

@@ -59,7 +59,7 @@ export function RunStatus({ model, label, descriptionId, onOpenRunPage, expanded
   const untimed = [...(data?.estimate?.untimed ?? model.run.monitor?.estimate?.untimed ?? [])].sort((a, b) => b.length - a.length);
   const footer = autoDir(model.settingUp || model.etaStage || !model.live ? time : m.run_whole_time({ time: autoDir(time) }));
   const footerNames = untimed.length ? new RegExp(`(${untimed.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "g") : null;
-  const stage = model.sentence.stage;
+  const { stage } = model.sentence;
   const wrapWarning = expanded && model.tone === "flag";
   const wrapSentence = wrapWarning || model.notice !== null;
   const sentence = wrapWarning && !stage && model.sentence.watcher

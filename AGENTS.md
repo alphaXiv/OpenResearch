@@ -34,7 +34,7 @@ OpenResearch turns the coding agents a researcher already has (Claude Code, Code
 
 ## Errors
 
-- **Every failure reaches someone who can act on it.** One the user can fix becomes a message where they are looking ([orx-copy](.agents/skills/orx-copy/SKILL.md), "Errors"); one only a developer can fix is logged with its context. Discard an error (`let _ =`, `.ok()`, `unwrap_or_default()`, `.catch(() => {})`) only for best-effort work whose failure no one would notice: telemetry, a cache, a refresh that will run again.
+- **Every failure reaches someone who can act on it.** One the user can fix becomes a message where they are looking ([orx-copy](.agents/skills/orx-copy/SKILL.md), "Errors"); one only a developer can fix is logged with its context. Discard an error (`let _ =`, `.ok()`, `unwrap_or_default()`, `.catch(() => {})`) only for best-effort work whose failure no one would notice: telemetry, a cache, a refresh that will run again. Never silence a lint rule to do it.
 - **Unknown is not absent.** Failing to read, parse, reach or inspect something is reported as that, never treated as missing, empty, stopped or signed out.
 - **Each cause gets its own error,** raised where the cause is known and carrying the specific thing: the path, host, command or status (`.with_context(|| …)`). Never one generic message for several causes.
 - **The API's message is the user's message.** `ApiError` sends `{"error": …}` and the UI shows it as is, so write it for the user; 4xx when the request or the user's setup is at fault, 5xx when orx is.
@@ -79,7 +79,9 @@ Test a UI change the way a user meets it: from its entry point (a tile, a menu, 
 
 ## Checks
 
-CI runs what the changed files need: `cargo fmt --all`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`; in `ui/`, `pnpm typecheck`, `pnpm lint:i18n`, `pnpm lint:styles`, `pnpm test`; `node --test scripts/*.test.mjs`, `node --test 'src/**/*.test.mjs'` and `node --test scripts/dev.test.ts`; `node e2e/run.ts` when `src/` or `ui/` change ([e2e/README.md](e2e/README.md)). `cargo fmt` is the only formatter: never run another, such as Prettier, and never reformat lines you didn't change. Release builds embed `ui/dist`: run `pnpm build` in `ui/` before `cargo build --release`.
+CI runs what the changed files need: `cargo fmt --all`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`; in `ui/`, `pnpm typecheck`, `pnpm lint` (Oxlint), `pnpm test`, and `node ui/scripts/check-i18n.mjs` and `node ui/scripts/check-styles.mjs`, which run locally as `pnpm lint:i18n` and `pnpm lint:styles`; `node --test scripts/*.test.mjs`, `node --test 'src/**/*.test.mjs'` and `node --test scripts/dev.test.ts`; `node e2e/run.ts` when `src/` or `ui/` change ([e2e/README.md](e2e/README.md)). `cargo fmt` is the only formatter: never run another, such as Prettier, and never reformat lines you didn't change. Release builds embed `ui/dist`: run `pnpm build` in `ui/` before `cargo build --release`.
+
+Lint rules have no exceptions. Never add a comment or attribute that silences one (`oxlint-disable`, `#[allow]`, `#[expect]`, `cfg_attr(…, allow(…))`), and never loosen, skip or turn off a rule to get a change through: fix the code so it passes.
 
 ## Tests
 

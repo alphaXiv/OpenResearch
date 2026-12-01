@@ -36,7 +36,7 @@ export interface RunRule {
 }
 
 export interface SignalSpec {
-  label: string;
+  label?: string;
   unit?: string;
   digits?: number;
   better?: "lower" | "higher";

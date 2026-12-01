@@ -120,6 +120,10 @@ jobs:
         if: matrix.check == 'build'
         working-directory: ui
         run: pnpm typecheck
+      - name: UI lint
+        if: matrix.check == 'build'
+        working-directory: ui
+        run: pnpm lint
       - name: UI unit tests
         if: matrix.shard != ''
         working-directory: ui

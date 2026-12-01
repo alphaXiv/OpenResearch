@@ -143,7 +143,7 @@ const flat = (text: string) => text.replace(/\s+/g, " ").replaceAll("*", "∗").
 /** A log line as one line of a sentence, shortened. */
 function quoted(line: string): string {
   const text = flat(line);
-  const chars = [...text];
+  const chars = Array.from(text);
   return ltr(chars.length > SETUP_LINE ? `${chars.slice(0, SETUP_LINE - 1).join("")}…` : text);
 }
 
@@ -295,7 +295,7 @@ export function runModel({ item, monitor: fetched, monitorFailed = false, shown,
   const logLine = setup?.line;
   const setupStage = settingUp && rawName.toLowerCase() !== setupName.toLowerCase() ? rawName : "";
   const setupDetail = setupStage ? m.run_stage_started({ stage: autoDir(setupStage) })
-      : logLine && !/^\s*(?:[{}\[\]]|["']?[\w.-]+["']?\s*[:=])/.test(logLine) ? quoted(logLine) : "";
+      : logLine && !/^\s*(?:[{}[\]]|["']?[\w.-]+["']?\s*[:=])/.test(logLine) ? quoted(logLine) : "";
   const detail = count ? setupStage : setupDetail;
   const stageSlots = { name: detail ? `${stageLabel} · ${autoDir(detail)}` : count ? `${stageLabel} ·` : stageLabel, count };
   const statusText = [stageSlots.name, count].filter(Boolean).join(" ");
@@ -366,8 +366,8 @@ export function runModel({ item, monitor: fetched, monitorFailed = false, shown,
   else if (pre) {
     etaElapsed = !monitor;
     eta = monitor ? m.run_eta_none() : m.run_elapsed({ duration: durationText(now - run.createdAt) });
-  } else if (settingUp && (setup?.startsAt != null || (!etaFloor && !estimate?.pending))) {
-    const startsAt = setup?.startsAt;
+  } else if (settingUp && (setup.startsAt != null || (!etaFloor && !estimate?.pending))) {
+    const { startsAt } = setup;
     eta = startsAt == null ? m.run_eta_none() : startsAt > now ? m.run_setup_starts_in({ duration: remainingText(startsAt - now) }) : m.run_setup_starting();
   } else if (open && limitEndsAt !== null) {
     eta = m.run_eta_to_limit({ duration: durationText(limitEndsAt - now) });
@@ -524,7 +524,7 @@ export function sessionRunMark(runs: readonly ShownRun[], sessionId: string): Se
  */
 export function sessionLeadRun(runs: readonly ShownRun[], sessionId: string, last: Run | null | undefined): ShownRun | null {
   const monitored = runs.filter((item) => item.run.monitor).sort((a, b) => b.run.createdAt - a.run.createdAt);
-  return monitored.find((item) => item.run.monitor!.flag) ?? monitored.find((item) => runActive(item.run.status)) ?? monitored[0]
+  return monitored.find((item) => item.run.monitor!.flag) ?? monitored.find((item) => runActive(item.run.status)) ?? monitored.at(0)
     // A live run is always among the shown ones; one listed live here is a stale read of a run that has since ended.
     ?? (last?.monitor && !runActive(last.status) ? { sessionId, run: last, experimentName: null } : null);
 }

@@ -96,7 +96,8 @@ export function CodeEditor({
   // (scrollRequest) — which is also what makes it land: the first run sees the
   // draft before FileViewer's passive effect has seeded it, and clearing the
   // request re-runs this against real content.
-  useLayoutEffect(() => {
+  const parkCaret = useRef(() => {});
+  parkCaret.current = () => {
     const ta = taRef.current;
     if (!ta || !highlightLine || scrollRequest === undefined) return;
     const text = value.split("\n");
@@ -110,8 +111,8 @@ export function CodeEditor({
     if (row) ta.scrollTop = Math.max(0, row.offsetTop - ta.clientHeight / 2);
     syncScroll();
     onScrollRequestHandled?.();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path, scrollRequest]);
+  };
+  useLayoutEffect(() => { parkCaret.current(); }, [path, scrollRequest]);
 
   useHotkey("Mod+S", onSave, { target: taRef, enabled: !readOnly });
 
@@ -121,7 +122,7 @@ export function CodeEditor({
       e.preventDefault();
       const ta = e.currentTarget;
       const { selectionStart, selectionEnd } = ta;
-      const next = value.slice(0, selectionStart) + "\t" + value.slice(selectionEnd);
+      const next = `${value.slice(0, selectionStart)}\t${value.slice(selectionEnd)}`;
       onChange(next);
       // Restore the caret just past the inserted tab once React re-renders.
       requestAnimationFrame(() => {

@@ -8,7 +8,7 @@ import { ltr } from "../i18n";
 import { RefreshCw, X } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { type Changes, type UpdateStatus } from "../api";
+import type { Changes, UpdateStatus } from "../api";
 import type { Workspace } from "../workspace";
 import { getLocale } from "../paraglide/runtime.js";
 import { mutRestartApp } from "../queries/settings";
@@ -114,6 +114,7 @@ export function useRestartApp(status: UpdateStatus | null): RestartState {
         stopped = true;
       };
       window.addEventListener("orx:server-stopped", onStopped);
+      const isStopped = () => stopped;
       const done = () => stopped || retired();
       try {
         await mutRestartApp.runAsHeadlessPromise(workspace, work !== null, {});
@@ -131,7 +132,7 @@ export function useRestartApp(status: UpdateStatus | null): RestartState {
         }
         throw new Error(m.update_banner_restart_timed_out());
       } catch (e) {
-        if (stopped) return;
+        if (isStopped()) return;
         window.orxUpdateOverlay?.end();
         if (retired()) return;
         setError(e instanceof Error ? e.message : String(e));

@@ -6,6 +6,7 @@ import {
   useContext,
   useCallback,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useRef,
@@ -15,7 +16,7 @@ import {
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import { useWorkspace } from "../workspace";
 import { cn } from "./ui/cn";
-import { type DialogContentProps } from "../dialog";
+import type { DialogContentProps } from "../dialog";
 import { DialogContent, DialogTitle } from "./ui";
 import { SkillsTab } from "./SkillsTab";
 import { confirmDeleteProject } from "./ProjectInfoCard";
@@ -641,7 +642,7 @@ export function AgentList({ remote, onboarding, onOpenEnvVar }: {
       <Button size="small" onClick={openSignIn} aria-haspopup="dialog">{m.harness_setup_login()}</Button>
     );
     if (h.profile) {
-      const profile = h.profile;
+      const { profile } = h;
       const remove = () => confirmRemove(profile.name, () => api.removeAgentProfile(profile.id));
       const account = [h.accountName ?? h.account, h.plan].filter(Boolean).join(" · ") || status.label;
       return (
@@ -1052,7 +1053,7 @@ function RecordRow({ expandable, expanded, controls, onToggle, icon, brand, logo
           <AgentIconTile icon={icon} brand={brand} outline={false} />
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="font-medium">{name}</span>
-            <span dir="auto" className={cn("wrap-anywhere text-sm", warn ? "text-accent-amber" : "text-subtext")}>{shownDetail}</span>
+            <span dir="auto" className="wrap-anywhere text-sm text-subtext">{shownDetail}</span>
           </span>
           {(action || onRemove) && (
             <div className="flex shrink-0 items-center gap-2">
@@ -1199,7 +1200,7 @@ function FreeModelsRow({ expandable = true, models, locked, install, onChange }:
   const slot = "\u0000";
   const sentence = m.settings_free_models_list({ first: slot, second: slot }).split(slot);
   const description = named.length === 2 ? sentence.flatMap((text, index) => {
-    const line = named[index];
+    const line = named.at(index);
     const model = line && (
       <span key={line.key} className="inline-flex items-center gap-1 align-bottom text-text">
         <ModelMark model={line.offers[0].model} harness="opencode" size={12} />{tidyModelName(line.label)}
@@ -1374,7 +1375,7 @@ function K8sSection({
       context === (previous.context ?? "") && namespace.trim() === previous.namespace
     ))) {
       setContext(settings.context ?? "");
-      setNamespace(settings.namespace ?? "");
+      setNamespace(settings.namespace);
     }
   }, [settings, context, namespace]);
 
@@ -1441,7 +1442,7 @@ function K8sSection({
           {unchanged && !checking && !saving && settings.preflight.error && (
             <p className={`${COMPUTE_DIAGNOSTIC_CLASS_NAME} break-words`}>{settings.preflight.error}</p>
           )}
-          <form className="mt-5 flex flex-col gap-4" onSubmit={submit}>
+          <form className="mt-5 flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
             <label className="flex flex-col gap-2 text-sm font-medium text-subtext">
               {m.settings_page_context()}
               <OptionPicker
@@ -1553,7 +1554,7 @@ function ModalSection() {
         </dl>
       )}
       {s?.processEnv && <p className="mt-2 mb-0 text-sm text-subtext">{m.settings_modal_env_override()}</p>}
-      <form className="mt-5 flex flex-col gap-4" onSubmit={submit}>
+      <form className="mt-5 flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
         <label className="flex flex-col gap-2 text-sm font-medium text-subtext">
           {s?.tokenConfigured ? m.settings_modal_replace_id() : m.settings_modal_token_id()}
           <Input type="password" value={tokenId} onChange={(event) => setTokenId(event.target.value)}
@@ -1685,7 +1686,7 @@ function VercelSection() {
       </dl>
       {locked && <p className={SETTINGS_NOTE_CLASS_NAME}>{m.settings_vercel_env_override()}</p>}
       {!locked && s.oidc && <p className={SETTINGS_NOTE_CLASS_NAME}>{m.settings_vercel_replaces_oidc()}</p>}
-      <form className="mt-5 flex flex-col gap-4" onSubmit={submit}>
+      <form className="mt-5 flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
         <label className="flex flex-col gap-2 text-sm font-medium text-subtext">
           {s.maskedToken ? m.settings_replace_token() : m.settings_vercel_access_token()}
           <Input
@@ -1838,8 +1839,8 @@ function SshSection() {
   const hostsOptions = getSshSettingsQuery();
   const hostsQuery = useQuery(hostsOptions);
   const hosts = hostsQuery.data?.hosts ?? (hostsQuery.isError ? [] : null);
-  const [tests, setTests] = useState<Record<string, SshExecutionPreflight>>({});
-  const [drafts, setDrafts] = useState<Record<string, string | null>>({});
+  const [tests, setTests] = useState<Partial<Record<string, SshExecutionPreflight>>>({});
+  const [drafts, setDrafts] = useState<Partial<Record<string, string | null>>>({});
   const activeAttempt = useRef(0);
   const [probing, setProbing] = useState(false);
   const [expandedHosts, setExpandedHosts] = useState<Record<string, boolean>>({});
@@ -1877,7 +1878,7 @@ function SshSection() {
     };
     take();
     return onHostConnectRequest(take);
-  }, []);
+  }, [takeHostConnect, onHostConnectRequest, elementId]);
 
   /** Retry and Test on key hosts: one request, its error shown under the host's row. */
   async function hostAction(host: string, action: () => Promise<void>) {
@@ -1930,7 +1931,8 @@ function SshSection() {
         <div className="border-y border-border-variant divide-y divide-border-variant">
           {hosts.map((h) => {
             // Session-local result wins; the persisted one covers restarts.
-            const reference = drafts[h.host] === undefined ? h.container ?? null : drafts[h.host];
+            const draft = drafts[h.host];
+            const reference = draft === undefined ? h.container ?? null : draft;
             const executionTest = tests[h.host];
             const containerTest = reference !== null && executionTest?.container?.reference === reference.trim()
               ? executionTest : undefined;
@@ -2133,7 +2135,7 @@ function SlurmSection() {
   const [requestOneTask, setRequestOneTask] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<string, string[]>>>({});
   const [test, setTest] = useState<SlurmPreflight | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [connectionFailed, setConnectionFailed] = useState(false);
@@ -2187,10 +2189,11 @@ function SlurmSection() {
   const launchOptions = settings?.sbatchArgs !== undefined;
 
   const previousSettings = useRef<SlurmSettings | null>(null);
+  const editsMatch = useEffectEvent(matchesSaved);
   useEffect(() => {
     const previous = previousSettings.current;
     previousSettings.current = settings;
-    if (settings && (!previous || matchesSaved(previous))) showSaved(settings);
+    if (settings && (!previous || editsMatch(previous))) showSaved(settings);
   }, [settings]);
 
   const unchanged = settings !== null && matchesSaved(settings);
@@ -2235,7 +2238,7 @@ function SlurmSection() {
       ) : (
         <>
           {!connecting && test?.error && <p className={COMPUTE_DIAGNOSTIC_CLASS_NAME}>{test.error}</p>}
-          <form className={FORM_CLASS_NAME} onSubmit={submit}>
+          <form className={FORM_CLASS_NAME} onSubmit={(e) => void submit(e)}>
             <div className="max-w-xl">
               <label>
                 {m.settings_page_login_node()}
@@ -2517,7 +2520,7 @@ function RaySection() {
       ) : (
         <>
           {preflight?.error && <p className={COMPUTE_DIAGNOSTIC_CLASS_NAME}>{preflight.error}</p>}
-          <form className={FORM_CLASS_NAME} onSubmit={submit}>
+          <form className={FORM_CLASS_NAME} onSubmit={(e) => void submit(e)}>
             <label>
               {m.settings_page_jobs_dashboard_url()}
               <Input
@@ -3250,7 +3253,7 @@ function ComputeTab({
     const open = () => { if (pendingHostConnect()) setSelectedTarget("ssh"); };
     open();
     return onHostConnectRequest(open);
-  }, []);
+  }, [pendingHostConnect, onHostConnectRequest]);
   const needsConnect = [...worstPerAlias(useEngineHosts() ?? []).values()].filter((host) => host.status === "needs_auth");
 
   // Preserve server order except for the selected default, which leads its section.
@@ -3290,7 +3293,7 @@ function ComputeTab({
           },
           onConfirm: () => {},
           onCancel: () => {
-            if (editState.saving) return Promise.reject();
+            if (editState.saving) return Promise.reject(new Error("Quick setup is still saving"));
             if (!editState.dirty) return;
             return new Promise<void>((resolve, reject) => showConfirmDialog({
               title: TARGET_LABELS[target.id](),
@@ -3419,7 +3422,7 @@ function TinkerSection({ target }: { target: ComputeTargetSummary }) {
         </p>
       )}
       {settings?.processEnv && <p className="mt-2 mb-0 text-sm text-subtext">{m.settings_tinker_env_override()}</p>}
-      <form className="mt-5 flex flex-col gap-4" onSubmit={submit}>
+      <form className="mt-5 flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
         <label className="flex flex-col gap-2 text-sm font-medium text-subtext">
           {target.configured || (settings !== null && settings.validationStatus !== "missing") ? m.settings_replace_key() : m.onboarding_api_key()}
           <Input
@@ -3618,7 +3621,7 @@ export function HfSection({ remote }: { remote: boolean }) {
           <CommandRunTerminal run={login.run} onComplete={() => void settingsQuery.refetch()} onClose={login.clear} />
         </>
       )}
-      <form className="mt-5 flex flex-col gap-4" onSubmit={submit}>
+      <form className="mt-5 flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
         <label className="flex flex-col gap-2 text-sm font-medium text-subtext">
           {settings?.configured ? m.settings_replace_token() : m.settings_new_token()}
           <Input
@@ -3792,8 +3795,8 @@ function EnvRow({
               disabled={saving}
             />
           )}
-          {plain && entry?.inProcessEnv && <Badge>{m.settings_page_overridden_by_env()}</Badge>}
-          {plain && !entry?.inProcessEnv && setInProject && <Badge>{m.settings_env_set_in_project()}</Badge>}
+          {plain && entry.inProcessEnv && <Badge>{m.settings_page_overridden_by_env()}</Badge>}
+          {plain && !entry.inProcessEnv && setInProject && <Badge>{m.settings_env_set_in_project()}</Badge>}
         </td>
         <td>
           {entry && !(plain && dirty && value.trim()) ? (
@@ -3925,7 +3928,7 @@ function EnvVarsSection({ project }: { project: Project | null }) {
     pendingEnvFocus = null;
     row?.focus({ preventScroll: true });
     row?.scrollIntoView({ block: "center" });
-  }, [loaded]);
+  }, [loaded, elementId]);
   const projectVars = settings?.projectVars ?? [];
   const loadError = settings ? null : varsQuery.error?.message ?? null;
   const [adding, setAdding] = useState(false);
@@ -4304,7 +4307,7 @@ function UpdatesTab() {
               <p>
                 {restart.error
                   ? m.update_banner_restart_failed({ error: restart.error })
-                  : m.settings_restart_version({ installed: ltr(status.installedVersion ?? "—"), current: ltr(status.current ?? status.installedVersion ?? "—") })}
+                  : m.settings_restart_version({ installed: ltr(status.installedVersion ?? "—"), current: ltr(status.current) })}
               </p>
             </div>
             {status.canRestart && (
@@ -4429,7 +4432,8 @@ function BugReportsRow() {
   const workspace = useWorkspace();
   const settings = useQuery(workspace.queries.getBugReportsQuery());
   const save = useMutate(mutSetBugReports);
-  const failure = save.error ?? settings.error;
+  const failure: unknown = save.error ?? settings.error;
+  const failureText = failure instanceof Error ? failure.message : String(failure);
   const label = m.settings_bug_reports_linear();
 
   return (
@@ -4437,7 +4441,7 @@ function BugReportsRow() {
       <div>
         <div className="project-default-title text-base font-medium">{label}</div>
         <p>{m.settings_bug_reports_linear_description()}</p>
-        {failure && <div className="error">{failure instanceof Error ? failure.message : String(failure)}</div>}
+        {failure ? <div className="error">{failureText}</div> : null}
       </div>
       <Switch
         type="button"
@@ -4456,8 +4460,9 @@ function TelemetryTab() {
   const settingsQuery = useQuery(workspace.queries.getTelemetryQuery());
   const settings = settingsQuery.data ?? null;
   const save = useMutate(mutSetTelemetry);
-  const failure = save.error ?? settingsQuery.error;
-  const error = failure ? (failure instanceof Error ? failure.message : String(failure)) : null;
+  const failure: unknown = save.error ?? settingsQuery.error;
+  const failureText = failure instanceof Error ? failure.message : String(failure);
+  const error = failure ? failureText : null;
 
   return (
     <>
@@ -4521,10 +4526,11 @@ function InstallCliRow({
           setResult(r);
           setNeedsForce(false);
         })
-        .catch((e) => {
+        .catch((e: unknown) => {
           // Only the PATH-collision refusal is retryable with force; an
           // unrelated failure must not relabel the button "Replace anyway".
-          setNeedsForce(!force && String(e?.message ?? e).includes("--force"));
+          const message: unknown = typeof e === "object" && e !== null && "message" in e ? e.message : undefined;
+          setNeedsForce(!force && String(message ?? e).includes("--force"));
           throw e;
         }),
     );
@@ -4576,8 +4582,9 @@ function GithubSettings({ remote }: { remote: boolean }) {
   useQuery({ ...githubAccountQuery(), enabled: Boolean(settings?.githubAuthenticated) });
   useQuery({ ...githubOrganizationsQuery(), enabled: Boolean(settings?.githubAuthenticated) });
   const save = useMutate(mutSetGithubForNewProjects);
-  const failure = save.error ?? settingsQuery.error;
-  const error = failure ? (failure instanceof Error ? failure.message : String(failure)) : null;
+  const failure: unknown = save.error ?? settingsQuery.error;
+  const failureText = failure instanceof Error ? failure.message : String(failure);
+  const error = failure ? failureText : null;
 
   const load = async () => {
     await settingsQuery.refetch({ cancelRefetch: false });
@@ -4928,7 +4935,7 @@ const DATA_DIR_SOURCE_LABEL: Record<DataDirSettings["source"], () => string> = {
   default: m.storage_source_default,
 };
 
-const MOVE_PHASE_LABELS: Record<string, () => string> = {
+const MOVE_PHASE_LABELS: Partial<Record<string, () => string>> = {
   preparing: m.storage_preparing,
   copying: m.storage_copying,
   verifying: m.storage_verifying,
@@ -4983,11 +4990,11 @@ function StorageTab() {
         setValidation(null);
         // The acknowledged snapshot seeds the new path.
         setPath("");
-      } else if (ev.type === "error") {
+      } else {
         setMove({ kind: "error", message: ev.error });
       }
     });
-  }, []);
+  }, [onDataDirMove]);
 
   const envForced = settings?.source === "env";
   const trimmed = path.trim();
@@ -5007,7 +5014,7 @@ function StorageTab() {
     }
   }
 
-  async function startMove(e: React.FormEvent) {
+  function startMove(e: React.FormEvent) {
     e.preventDefault();
     if (move.kind === "moving" || !trimmed || unchanged) return;
     setError(null);
@@ -5080,7 +5087,7 @@ function StorageTab() {
                   {validation.sameFilesystem ? m.storage_same_disk() : ""}.
                 </p>
               )}
-              {validation && validation.ok === false && validation.error && (
+              {validation && ! validation.ok && validation.error && (
                 <div className="error">{validation.error}</div>
               )}
               {error && <div className="error">{error}</div>}
@@ -5116,7 +5123,7 @@ function StorageTab() {
                 <Button
                   type="button"
 
-                  onClick={check}
+                  onClick={() => void check()}
                   disabled={checking || !trimmed || unchanged || move.kind === "moving"}
                 >
                   {checking ? m.common_checking() : m.settings_check()}
@@ -5378,7 +5385,7 @@ const SLURM_FIELDS = [
 function ProjectClusterDefaults({ compute, settings, save }: { compute: ComputeSettings; settings: ProjectSettings; save: (edit: ProjectSettingsEdit) => void }) {
   const { getSlurmSettingsQuery, getK8sSettingsQuery } = useWorkspace().queries;
   const own = settings.slurm ?? {};
-  const backend = (compute.projectDefault ?? machineDefault(compute)).backend;
+  const { backend } = (compute.projectDefault ?? machineDefault(compute));
   const showSlurm = backend === "slurm" || Object.keys(own).length > 0;
   const showK8s = backend === "k8s" || settings.k8sNamespace !== undefined;
   const slurm = useQuery({ ...getSlurmSettingsQuery(), enabled: showSlurm });
@@ -5400,7 +5407,7 @@ function ProjectClusterDefaults({ compute, settings, save }: { compute: ComputeS
                 key={key}
                 label={label()}
                 value={own[key] ?? ""}
-                placeholder={slurm.data?.[key] ?? m.settings_page_cluster_default()}
+                placeholder={slurm.data[key] ?? m.settings_page_cluster_default()}
                 onCommit={(value) => save({ slurm: { ...own, [key]: value || undefined } })}
               />
             ))}

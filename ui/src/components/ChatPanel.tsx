@@ -389,7 +389,7 @@ function preservePartialInlineContext(range: Range, container: HTMLElement): voi
 
 function pruneAnnotationSelection(container: HTMLElement): void {
   container.querySelectorAll("button").forEach((button) => {
-    button.replaceWith(document.createTextNode(button.textContent ?? ""));
+    button.replaceWith(document.createTextNode(button.textContent));
   });
   container
     .querySelectorAll("script, style, iframe, object, embed, input, textarea, select")
@@ -475,20 +475,20 @@ function markdownFromSelectionNode(node: Node): string {
     return Array.from(node.childNodes).map(markdownFromSelectionNode).join("");
   }
   if (node.matches(".katex-display")) {
-    const tex = node.querySelector("annotation[encoding='application/x-tex']")?.textContent?.trim();
+    const tex = node.querySelector("annotation[encoding='application/x-tex']")?.textContent.trim();
     return tex ? formatMath(tex, true) : "";
   }
   if (node.matches(".katex")) {
-    const tex = node.querySelector("annotation[encoding='application/x-tex']")?.textContent?.trim();
+    const tex = node.querySelector("annotation[encoding='application/x-tex']")?.textContent.trim();
     return tex ? formatMath(tex, false) : "";
   }
   if (node.tagName === "BR") return "\n";
   if (node.tagName === "TABLE") return markdownTable(node);
   if (node.matches("UL, OL")) return markdownList(node);
   if (node.tagName === "CODE" && node.parentElement?.tagName !== "PRE") {
-    return inlineCodeMarkdown(node.textContent ?? "");
+    return inlineCodeMarkdown(node.textContent);
   }
-  if (node.tagName === "PRE") return fencedCodeMarkdown(node.textContent ?? "");
+  if (node.tagName === "PRE") return fencedCodeMarkdown(node.textContent);
   const inner = Array.from(node.childNodes).map(markdownFromSelectionNode).join("");
   if (!inner) return "";
   if (node.matches("strong, b")) return `**${inner}**`;
@@ -539,7 +539,7 @@ function legacyAnnotationMarkdown(text: string, root: HTMLElement): string | und
       .map(annotationFingerprint);
     const match = fingerprints.find((candidate) => isLegacyFingerprintMatch(candidate, target));
     if (!match) continue;
-    const tex = katex.querySelector("annotation[encoding='application/x-tex']")?.textContent?.trim();
+    const tex = katex.querySelector("annotation[encoding='application/x-tex']")?.textContent.trim();
     if (!tex) continue;
     const display = Boolean(katex.closest(".katex-display"));
     const candidate = {
@@ -551,11 +551,14 @@ function legacyAnnotationMarkdown(text: string, root: HTMLElement): string | und
   return best?.markdown;
 }
 
+/** Absent outside a secure context, which the DOM types leave out. */
+const secureClipboard = (): Pick<Clipboard, "read"> | undefined => navigator.clipboard;
+
 function currentTranscriptSelection(root: HTMLElement): SelectionAction | null {
   const selection = window.getSelection();
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
   const range = selection.getRangeAt(0);
-  const focusNode = selection.focusNode;
+  const { focusNode } = selection;
   if (!focusNode) return null;
   const commonElement = elementForNode(range.commonAncestorContainer);
   const focusElement = elementForNode(focusNode);
@@ -623,7 +626,7 @@ function useTranscriptSelection(
     };
     const pointerDown = (event: PointerEvent) => {
       const root = rootRef.current;
-      const target = event.target;
+      const { target } = event;
       if (
         !event.isPrimary ||
         event.button !== 0 ||
@@ -654,12 +657,12 @@ function useTranscriptSelection(
       if (updateFrame !== null) window.cancelAnimationFrame(updateFrame);
       selectingWithPointer.current = false;
     };
-  }, [update]);
+  }, [update, rootRef]);
 
   useEffect(() => {
     if (!action) return;
     const dismiss = (event: MouseEvent) => {
-      const target = event.target;
+      const { target } = event;
       if (target instanceof Element && target.closest(".chat-selection-action")) return;
       setAction(null);
     };
@@ -911,8 +914,10 @@ function riseIntoPlace(
     }
     // A fast reply can drop the status line mid-rise, and the server's copy replaces the sent row; both keep rising.
     if (found) tail = found;
-    const [lead, ...others] = tail?.rising ?? [];
-    if (!thread || !inner || !lead?.isConnected || settled === undefined) return stop();
+    const risen = tail?.rising ?? [];
+    const lead = risen.at(0);
+    const others = risen.slice(1);
+    if (!thread || !inner || !lead?.isConnected || settled === undefined) { stop(); return; }
     const rising = [lead, ...others.filter((element) => element.isConnected)];
 
     const progress = Math.min(1, (now - start) / 600);
@@ -1110,7 +1115,7 @@ function squashToolParts(parts: ChatPart[]): SquashedToolPart[] {
   for (const part of parts) {
     const activity = toolActivity(part);
     const key = squashableToolPartKey(part, activity);
-    const previous = squashed[squashed.length - 1];
+    const previous = squashed.at(-1);
     if (key && previous && previousKey === key) {
       previous.count++;
     } else {
@@ -1224,7 +1229,7 @@ function TurnStatusRow({
       </div>
       {((fix && cause !== "sign_in") || recover) && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          {fix && fixLabel && cause !== "sign_in" && (
+          {fix && cause !== "sign_in" && (
             <Button type="button" size="small" variant="primary" disabled={busy || recovering} onClick={fix}>
               {fixLabel()}
             </Button>
@@ -1299,7 +1304,7 @@ function ToolRow({
 }) {
   const { id: elementId } = useContext(WorkspaceDomContext);
 
-  const state = part.state;
+  const { state } = part;
   const failed = state?.status === "error";
   const errorMessage = cleanToolError(state?.error || state?.output || "");
   const hasDetail = failed && Boolean(errorMessage);
@@ -1461,7 +1466,7 @@ function ToolGroup({
   // specific progress label already.
   const tailUnclassified = !!tailPart && tailPart.state?.status === "running" &&
     !rawPending?.progressLabel &&
-    (emptyToolInput(tailPart.state?.input) || (rawPending?.kind === "command" && !inputString(tailPart.state?.input ?? {}, "command", "cmd")));
+    (emptyToolInput(tailPart.state.input) || (rawPending?.kind === "command" && !inputString(tailPart.state.input ?? {}, "command", "cmd")));
   const pendingActivity = useDwelledActivity(rawPending, tailUnclassified);
   const shimmering = useDelayedToolShimmer(pendingActivity != null);
   const iconActivity = pendingActivity ?? leadActivity(activities) ?? { kind: "command", label: m.chat_panel_used_tools() };
@@ -1929,13 +1934,13 @@ function PromptCard({
             provides onOpenPlan): same action semantics as the strip. */}
         {!done && !docked && (
           <div className={PROMPT_ACTIONS_CLASS_NAME}>
-            <Button size="small" variant="primary" onClick={() => respond({ approve: true, resumeMode: "auto" })}>
+            <Button size="small" variant="primary" onClick={() => { void respond({ approve: true, resumeMode: "auto" }); }}>
               {m.chat_panel_accept_and_auto_mode()}
             </Button>
-            <Button size="small" onClick={() => respond({ approve: true, resumeMode: "bypassPermissions" })}>
+            <Button size="small" onClick={() => { void respond({ approve: true, resumeMode: "bypassPermissions" }); }}>
               {m.chat_panel_accept_and_bypass_all()}
             </Button>
-            <Button size="small" onClick={() => respond({ approve: false })}>
+            <Button size="small" onClick={() => { void respond({ approve: false }); }}>
               {m.chat_panel_reject()}
             </Button>
           </div>
@@ -1982,7 +1987,7 @@ function PromptCard({
           {!done && p.nativeChoices?.length ? (
             <div className="prompt-actions flex flex-wrap items-center justify-end gap-2 pt-0.5">
               {p.nativeChoices.map((choice) => (
-                <Button key={choice.id} size="small" onClick={() => respond({ answers: [choice.id], approve: choice.kind.startsWith("allow") })}>
+                <Button key={choice.id} size="small" onClick={() => { void respond({ answers: [choice.id], approve: choice.kind.startsWith("allow") }); }}>
                   {choice.label}
                 </Button>
               ))}
@@ -1996,7 +2001,7 @@ function PromptCard({
               <Button
                 size="small"
                 variant="ghost"
-                onClick={() => respond({ approve: false })}
+                onClick={() => { void respond({ approve: false }); }}
               >
                 {m.chat_panel_deny()}
               </Button>
@@ -2106,7 +2111,7 @@ function ForkControls({
 }) {
   const many = count > 1;
   const sentAt = new Date(createdAt);
-  const copy = () => copyToClipboard(text);
+  const copy = () => { void copyToClipboard(text); };
   return (
     <div
       className={`fork-controls flex items-center gap-0.5 transition-opacity duration-80 ease-standard ${
@@ -2166,7 +2171,7 @@ function ForkControls({
   );
 }
 
-export const Message = memo(function Message({
+export const Message = memo(({
   message,
   responseMessages,
   replies,
@@ -2237,7 +2242,7 @@ export const Message = memo(function Message({
   revealNonce?: number;
   /** Only the tool group and error detail holding this part open on reveal. */
   revealPartId?: string;
-}) {
+}) => {
   const { chatAttachmentUrl } = useWorkspace().api;
   useLocale();
   // Editing re-asks as a new fork rather than rewriting history, so the original
@@ -2661,7 +2666,7 @@ function shellExchangePart(message: ChatMessage): ChatPart | null {
 /** A composer `!` command and what it printed: the user's own shell run, shown
  * where it happened on the branch. */
 function ShellExchangeCard({ part }: { part: ChatPart }) {
-  const state = part.state;
+  const { state } = part;
   const command = inputString(state?.input ?? {}, "command") ?? "";
   const running = state?.status === "running";
   const failed = state?.status === "error";
@@ -2872,7 +2877,7 @@ function isSubagentPart(part: ChatPart): boolean {
  * async-launch acknowledgement is internal metadata, not a report — newly
  * stored parts omit it, and the prefix guard covers older transcripts. */
 function spawnFinalReport(part: ChatPart): string {
-  const output = part.state?.status === "completed" ? (part.state?.output ?? "") : "";
+  const output = part.state?.status === "completed" ? (part.state.output ?? "") : "";
   return output.startsWith("Async agent launched") || output.startsWith("The subagent is working in the background") ? "" : output;
 }
 
@@ -3073,7 +3078,7 @@ function latestToolStates(messages: ChatMessage[]): { messageId: string; states:
 function firstPendingPermission(messages: ChatMessage[]): { id: string; path: string; label: string } | null {
   const visit = (parts: ChatPart[], parent: string): { id: string; path: string; label: string } | null => {
     for (const part of parts) {
-      const prompt = part.prompt;
+      const { prompt } = part;
       if (part.type === "prompt" && prompt?.kind === "permission" && !prompt.resolved) {
         const toolInput = prompt.toolInput ?? {};
         const reason = inputString(toolInput, "reason", "description");
@@ -3184,7 +3189,7 @@ let openedSearchNonce: number | undefined;
 /** The opened request whose plan or subagent tab may replace the side pane that searched for it. */
 let handedOffSearchNonce: number | undefined;
 
-const Transcript = memo(function Transcript({
+const Transcript = memo(({
   messages: branch,
   scrollRef,
   scrollToEndRef,
@@ -3264,7 +3269,7 @@ const Transcript = memo(function Transcript({
   assistantLabel: string;
   /** Ctrl+End and Ctrl+Home leave the feed, forward or back. */
   onLeaveFeed: (forward: boolean) => void;
-}) {
+}) => {
   const { transcriptRowSizes, transcriptDisclosures: disclosures } = useWorkspace();
   useLocale();
   const messages = useMemo(() => questionsInPlace(branch), [branch]);
@@ -3285,9 +3290,6 @@ const Transcript = memo(function Transcript({
     },
     [messages, activePermissionId],
   );
-  // A later agent turn takes a failed turn's place; shell exchanges and local send errors start none.
-  let latestTurnRow = visibleMessages.length - 1;
-  while (latestTurnRow > 0 && !visibleMessages[latestTurnRow].some(startsTurn)) latestTurnRow--;
   // Each delegate sits under the turn that started it: the last row begun before it was.
   const delegatesByRow = useMemo(() => {
     const rows = new Map<number, DelegateRow[]>();
@@ -3526,6 +3528,9 @@ const Transcript = memo(function Transcript({
   const pendingTailTool = busy ? streamTailTool(messages) : null;
   const userLabel = m.chat_export_you();
   const headingPrefix = useId();
+  // A later agent turn takes a failed turn's place; shell exchanges and local send errors start none.
+  let latestTurnRow = visibleMessages.length - 1;
+  while (latestTurnRow > 0 && !visibleMessages[latestTurnRow].some(startsTurn)) latestTurnRow--;
   return (
     <>
       <span className="sr-only" role="status" aria-live="polite">
@@ -3539,7 +3544,7 @@ const Transcript = memo(function Transcript({
         className="relative"
         ref={setFeed}
         onKeyDown={(event) => {
-          const target = event.target;
+          const { target } = event;
           if (!(target instanceof HTMLElement) || target.isContentEditable || target.matches("input, textarea, select")) return;
           if (event.altKey || event.metaKey || event.shiftKey) return;
           if (event.ctrlKey && (event.key === "Home" || event.key === "End")) {
@@ -3804,29 +3809,29 @@ function InboxStatus({ status, unread }: { status: ChatStatus; unread: boolean }
   const [icon, label, tone, tip] = (() => {
     switch (status.kind) {
       case "input":
-        return [<HelpCircle size={12} />, m.chat_status_input(), "text-accent-purple", null];
+        return [<HelpCircle key="icon" size={12} />, m.chat_status_input(), "text-accent-purple", null];
       case "running":
         return [
-          <FlaskConical size={12} className="motion-safe:animate-[or-experiment-pulse_3s_ease-in-out_infinite]" />,
+          <FlaskConical key="icon" size={12} className="motion-safe:animate-[or-experiment-pulse_3s_ease-in-out_infinite]" />,
           m.chat_status_running({ duration: elapsed }), "text-accent-green",
           status.runs > 1 ? m.chat_status_experiments_running({ count: fmtNumber(status.runs) }) : m.chat_experiment_running(),
         ];
       case "queued":
-        return [<Clock size={12} />, m.chat_status_queued({ duration: elapsed }), "text-subtext", m.chat_status_waiting_compute()];
+        return [<Clock key="icon" size={12} />, m.chat_status_queued({ duration: elapsed }), "text-subtext", m.chat_status_waiting_compute()];
       case "working":
-        return [<span className="busy-dot" />, elapsed ? m.chat_status_working_for({ duration: elapsed }) : m.chat_status_working(), "text-subtext", null];
+        return [<span key="icon" className="busy-dot" />, elapsed ? m.chat_status_working_for({ duration: elapsed }) : m.chat_status_working(), "text-subtext", null];
       case "background":
         return [
-          <Hourglass size={12} />, m.chat_status_background({ duration: elapsed }), "text-accent-blue",
+          <Hourglass key="icon" size={12} />, m.chat_status_background({ duration: elapsed }), "text-accent-blue",
           status.tasks > 1 ? m.chat_status_background_tasks({ count: fmtNumber(status.tasks) }) : m.chat_status_background_task(),
         ];
       case "limited":
-        return [<Gauge size={12} />, m.chat_status_limited(), "text-accent-amber", null];
+        return [<Gauge key="icon" size={12} />, m.chat_status_limited(), "text-accent-amber", null];
       case "failed":
-        return [<TriangleAlert size={12} />, m.chat_status_failed(), "text-accent-red", status.error && cleanToolError(status.error)];
+        return [<TriangleAlert key="icon" size={12} />, m.chat_status_failed(), "text-accent-red", status.error && cleanToolError(status.error)];
       case "done":
         return unread
-          ? [<CircleCheck size={12} />, m.chat_status_done(), "text-accent-green", timeAgo(status.since)]
+          ? [<CircleCheck key="icon" size={12} />, m.chat_status_done(), "text-accent-green", timeAgo(status.since)]
           : [null, timeAgo(status.since), "text-muted", null];
     }
   })();
@@ -4000,7 +4005,7 @@ function SessionRow({
       scheduleClose(CARD_AIM_MS);
     };
     const move = (event: MouseEvent) => {
-      if (inTriangle({ x: event.clientX, y: event.clientY }, from, ...edge)) return hold();
+      if (inTriangle({ x: event.clientX, y: event.clientY }, from, ...edge)) { hold(); return; }
       aim.stop();
       if (keyboardHeld()) return;
       if (event.target instanceof Element && event.target.closest(".session-row")) closeCard();
@@ -4011,14 +4016,14 @@ function SessionRow({
     document.addEventListener("mousemove", move);
     hold();
   }
-  function stopAim() {
+  const stopAim = useCallback(() => {
     if (cardHover.current.aim?.owner === session.id) cardHover.current.aim.stop();
-  }
+  }, [cardHover, session.id]);
   useEffect(() => () => {
     window.clearTimeout(openTimer.current);
     window.clearTimeout(closeTimer.current);
     stopAim();
-  }, []);
+  }, [stopAim]);
   useEffect(() => {
     if (!anchor) return;
     const update = (event: Event) => {
@@ -4424,13 +4429,13 @@ function railEase(t: number) {
 
 // Sidebar rows skip the panel's per-keystroke renders: `actions` is a stable ref
 // the panel refreshes every render, so handlers still reach its current state.
-const SidebarProjectCard = memo(function SidebarProjectCard({
+const SidebarProjectCard = memo(({
   actions,
   project,
   ...card
 }: Omit<React.ComponentProps<typeof ProjectInfoCard>, "onToggleCollapsed" | "onPin" | "onRemoved" | "onNewChat" | "onOpenSettings"> & {
   actions: React.RefObject<SidebarActions>;
-}) {
+}) => {
   useLocale();
   return (
     <ProjectInfoCard
@@ -4473,7 +4478,7 @@ const retryList = (query: { isFetchNextPageError: boolean; fetchNextPage: () => 
 
 const projectSettingsLocation = (projectId: string) => `/projects/${encodeURIComponent(projectId)}/settings/project`;
 
-const SidebarSessionRow = memo(function SidebarSessionRow({
+const SidebarSessionRow = memo(({
   actions,
   project,
   markBelowDone,
@@ -4486,11 +4491,12 @@ const SidebarSessionRow = memo(function SidebarSessionRow({
   markBelowDone: boolean;
   /** The machine the chat is on, when it is not the sidebar's own. */
   machine: string | null;
-}) {
+}) => {
   useLocale();
   const { session } = row;
   const { unread, queries } = useWorkspace();
-  const unreadIds = useSyncExternalStore(unread.subscribe, unread.get, unread.get);
+  const subscribeUnread = useCallback((listener: () => void) => unread.subscribe(listener), [unread]);
+  const unreadIds = useSyncExternalStore(subscribeUnread, unread.get, unread.get);
   const { data: harnesses = EMPTY_HARNESSES } = useQuery(queries.getHarnessesQuery());
   const modelName = useModelName();
   const harness = sessionAcpHarness(session, selectionHarness(harnesses, session));
@@ -4548,10 +4554,10 @@ function readAttachment(file: File): Promise<string> {
     const reader = new FileReader();
     reader.onload = () => {
       const { result } = reader;
-      if (typeof result !== "string") return reject(new Error(`unexpected read result for ${file.name}`));
+      if (typeof result !== "string") { reject(new Error(`unexpected read result for ${file.name}`)); return; }
       // An empty file reads as a bare `data:`; the send path needs the comma before its (empty) base64.
-      if (!result.includes(",")) return resolve(`data:${file.type || "application/octet-stream"};base64,`);
-      if (!isPictureType(file.type)) return resolve(result);
+      if (!result.includes(",")) { resolve(`data:${file.type || "application/octet-stream"};base64,`); return; }
+      if (!isPictureType(file.type)) { resolve(result); return; }
       const preview = new Image();
       preview.src = result;
       // A failed decode still attaches; the chip shows whatever the browser can.
@@ -4719,7 +4725,7 @@ export function ChatPanel({
   } = useWorkspace().queries;
   const machineSelection = useMachines();
   // The alphaXiv account and library belong to the machine the app runs on.
-  const owner = machineSelection.owner;
+  const { owner } = machineSelection;
   const { setScopedQueryData, queryClient, isCurrentScope, deletedSessionIds } = useWorkspace();
   const workspace = useWorkspace();
   const { useChatState, serialize: queueSessionMutation } = workspace.chat;
@@ -4728,7 +4734,8 @@ export function ChatPanel({
   const agentSwitch = useMutate(mutPatchChatSession);
   // Covers a switch still waiting behind another write to the session, not only the request itself.
   const switchingAgent = agentSwitch.isOptimisticData;
-  const { composerStashes, mountedComposers, composerSeed, forgetComposerSeed } = useWorkspace().composers;
+  const { composers } = useWorkspace();
+  const { composerStashes, mountedComposers } = composers;
   const { onChatEvent } = useWorkspace().events;
   const { removeSession: removeCachedSession } = useWorkspace().invalidation;
 
@@ -4754,7 +4761,7 @@ export function ChatPanel({
   const [collapsedInbox, setCollapsedInbox] = useState<string[]>(() => {
     try {
       const stored: unknown = JSON.parse(localStorage.getItem("sidebar-inbox-collapsed") ?? '["done"]');
-      return Array.isArray(stored) ? stored.filter((id): id is string => typeof id === "string") : [];
+      return Array.isArray(stored) ? stored.filter((id: unknown): id is string => typeof id === "string") : [];
     } catch { return []; }
   });
   const machineSuffix = runtime.kind === "ssh" ? `:${encodeURIComponent(runtime.session.host)}` : "";
@@ -4763,13 +4770,13 @@ export function ChatPanel({
   const [pinnedProjects, setPinnedProjects] = useState<string[]>(() => {
     try {
       const stored: unknown = JSON.parse(localStorage.getItem(pinnedProjectsKey) ?? "[]");
-      return Array.isArray(stored) ? stored.filter((id): id is string => typeof id === "string") : [];
+      return Array.isArray(stored) ? stored.filter((id: unknown): id is string => typeof id === "string") : [];
     } catch { return []; }
   });
   const [collapsedProjects, setCollapsedProjects] = useState<string[]>(() => {
     try {
       const stored: unknown = JSON.parse(localStorage.getItem(collapsedProjectsKey) ?? "[]");
-      return Array.isArray(stored) ? stored.filter((id): id is string => typeof id === "string") : [];
+      return Array.isArray(stored) ? stored.filter((id: unknown): id is string => typeof id === "string") : [];
     } catch { return []; }
   });
   const [sessionFilter, setSessionFilter] = useState<SessionFilter>("active");
@@ -4855,7 +4862,7 @@ export function ChatPanel({
   const doneLists = useSidebarLists([workspace, ...otherMachines.map((machine) => machine.workspace)].map((listed, index) => ({
     workspace: listed,
     // Folded, Done loads only for its count, which a server sending `totals` already gives.
-    enabled: !embedded && sidebarGrouping === "inbox" && listReachable(index) && (doneExpanded || openLists[index].isSuccess && !openLists[index].data?.pages[0]?.totals),
+    enabled: !embedded && sidebarGrouping === "inbox" && listReachable(index) && (doneExpanded || openLists[index].isSuccess && !openLists[index].data.pages.at(0)?.totals),
   })), "archived");
   const sidebarMachines = otherMachines.map((machine, index): SidebarMachine => {
     const list = openLists[index + 1];
@@ -4881,7 +4888,7 @@ export function ChatPanel({
       if (listReachable(index)) void queryClient.prefetchInfiniteQuery(listed.queries.listSidebarChatSessionsQuery("archived"));
     });
   };
-  const sessionsOptions = useMemo(() => listChatSessionsQuery(projectId), [projectId]);
+  const sessionsOptions = useMemo(() => listChatSessionsQuery(projectId), [listChatSessionsQuery, projectId]);
   const { data: sessions = EMPTY_SESSIONS, isSuccess: sessionsLoaded } = useQuery(sessionsOptions);
   const setSessions = useCallback((value: React.SetStateAction<ChatSession[]>) => {
     setScopedQueryData(sessionsOptions.queryKey, (current) => {
@@ -4895,7 +4902,7 @@ export function ChatPanel({
       for (const id of previous.keys()) markLiveUpdate(queryClient, sessionsOptions.queryKey, id);
       return next;
     });
-  }, [sessionsOptions]);
+  }, [setScopedQueryData, queryClient, sessionsOptions]);
   const activeId = activeSessionId;
   // Session rows keep their identity across unrelated updates, so the memoized
   // transcript only re-renders when one of its delegates or their status changes.
@@ -4955,7 +4962,7 @@ export function ChatPanel({
   // nudge anchors to the first scope that had it — seeding it in every scope
   // would read as the draft bleeding across chats. A new project's seeded
   // prompt (an openresearch:// reproduce link) is offered the same way until it has a chat.
-  const seededPrompt = !embedded && sessionsLoaded && sessions.length === 0 ? composerSeed(projectId) : null;
+  const seededPrompt = !embedded && sessionsLoaded && sessions.length === 0 ? composers.composerSeed(projectId) : null;
   const composerPrefillOffer =
     projectId === DEMO_PROJECT_ID && !embedded &&
       sessions.length > 0 &&
@@ -4969,12 +4976,16 @@ export function ChatPanel({
     prefillScopesRef.current.set(projectId, stashKey);
   }
   useEffect(() => {
-    if (sessions.length > 0) forgetComposerSeed(projectId);
-  }, [projectId, sessions.length]);
+    if (sessions.length > 0) composers.forgetComposerSeed(projectId);
+  }, [composers, projectId, sessions.length]);
   const composerPrefill = stashKey === prefillScopesRef.current.get(projectId) ? composerPrefillOffer : null;
+  const stashOwner = { queryKey: sessionsOptions.queryKey, activeId, sideParentSessionId };
+  const stashOwnerRef = useRef(stashOwner);
+  stashOwnerRef.current = stashOwner;
   // Layout effect: the restore must land before paint or the outgoing chat's
   // draft flashes for a frame inside the incoming one.
   useLayoutEffect(() => {
+    const owner = stashOwnerRef.current;
     const restored = composerStashes.get(stashKey) ?? EMPTY_COMPOSER_STASH;
     // StrictMode double-invokes: the cleanup must see the restored value, not
     // the pre-restore render's.
@@ -4997,13 +5008,13 @@ export function ChatPanel({
     mountedComposers.set(stashKey, restoreFailed);
     return () => {
       if (mountedComposers.get(stashKey) === restoreFailed) mountedComposers.delete(stashKey);
-      if (!isCurrentScope(sessionsOptions.queryKey) || (activeId && deletedSessionIds.has(activeId))
-        || (sideParentSessionId && deletedSessionIds.has(sideParentSessionId))) return;
+      if (!isCurrentScope(owner.queryKey) || (owner.activeId && deletedSessionIds.has(owner.activeId))
+        || (owner.sideParentSessionId && deletedSessionIds.has(owner.sideParentSessionId))) return;
       const stashed = composerStashContent(composerLiveRef.current, composerPrefill);
       if (stashed) composerStashes.set(stashKey, stashed);
       else composerStashes.delete(stashKey);
     };
-  }, [stashKey, composerPrefill]);
+  }, [stashKey, composerPrefill, composerStashes, mountedComposers, isCurrentScope, deletedSessionIds]);
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const settingsMutationSeq = useRef(0);
   const planMutationSeq = useRef(0);
@@ -5019,15 +5030,17 @@ export function ChatPanel({
     const left = [...shownRunIds.current].some((id) => !ids.has(id));
     shownRunIds.current = ids;
     if (left) void queryClient.invalidateQueries({ queryKey: listSidebarChatSessionsQuery("active").queryKey });
-  }, [shownRuns]);
+  }, [shownRuns, queryClient, listSidebarChatSessionsQuery]);
   const runsBySession = runsBySessionOf(shownRuns);
   const [state, dispatch, historyQuery] = useChatState(projectId, mainView === "chat" ? activeId : null);
   const { data: harnesses = EMPTY_HARNESSES } = useQuery(getHarnessesQuery());
   const modelName = useModelName();
   const [selection, setSelection] = useState<ModelSelection | null>(preferredAgent);
   useEffect(() => setSelection(preferredAgent), [preferredAgent]);
+  const preferredAgentRef = useRef(preferredAgent);
+  preferredAgentRef.current = preferredAgent;
   // A new draft starts from the agent it was given, whatever an open chat was switched to.
-  useEffect(() => { if (activeId === null) setSelection(preferredAgent); }, [activeId]);
+  useEffect(() => { if (activeId === null) setSelection(preferredAgentRef.current); }, [activeId]);
   // Unsent composer tweaks (model/mode/reasoning) for the *open* session — the
   // session's harness is fixed, so these override only its mutable settings and
   // are applied (and persisted server-side) on the next send. Cleared when the
@@ -5061,7 +5074,7 @@ export function ChatPanel({
   const [findRequest, setFindRequest] = find ?? localFind;
   const [branchReturn, setBranchReturn] = useState<{ sessionId: string; leafId: string } | null>(null);
   const searchRegion = useSyncExternalStore(subscribeCommandRegion, commandRegion);
-  const openFind = useCallback(() => setFindRequest(Date.now()), []);
+  const openFind = useCallback(() => setFindRequest(Date.now()), [setFindRequest]);
   const closeFind = useCallback(() => {
     const anchor = threadRef.current?.querySelector<HTMLElement>("[data-search-target=true]");
     const top = anchor?.getBoundingClientRect().top;
@@ -5074,7 +5087,7 @@ export function ChatPanel({
       const target = pane?.querySelector<HTMLElement>("[data-search-target=true][data-part-id]") ?? pane?.querySelector<HTMLElement>("[data-search-target=true]");
       target?.focus({ preventScroll: true });
     });
-  }, []);
+  }, [setFindRequest]);
   const findOpen = findRequest !== null;
   const unmounting = useRef(false);
   useLayoutEffect(() => {
@@ -5116,13 +5129,15 @@ export function ChatPanel({
     composerRef.current?.focus();
   }, []);
   const transcriptSelection = useTranscriptSelection(threadInnerRef, addTranscriptSelection);
+  const { dismiss: dismissTranscriptSelection } = transcriptSelection;
+  const cancelResume = useCallback(() => resumeCancelRef.current?.(), []);
   useAnnotationHighlights(annotations, embedded ? SIDE_CHAT_ANNOTATION_HIGHLIGHT_NAME : CHAT_ANNOTATION_HIGHLIGHT_NAME);
 
   useEffect(() => {
-    resumeCancelRef.current?.();
-    transcriptSelection.dismiss();
-    return () => resumeCancelRef.current?.();
-  }, [activeId, projectId, transcriptSelection.dismiss]);
+    cancelResume();
+    dismissTranscriptSelection();
+    return cancelResume;
+  }, [activeId, projectId, dismissTranscriptSelection, cancelResume]);
 
   // Slash-skills: menu state is derived from the draft — open while the token
   // under the caret is an unfinished `/command` (no whitespace yet) with
@@ -5322,7 +5337,7 @@ export function ChatPanel({
     if (!mayContainImage || (hasText && !hasImageType)) {
       return;
     }
-    if (!navigator.clipboard?.read) {
+    if (!secureClipboard()?.read) {
       return;
     }
     e.preventDefault();
@@ -5601,7 +5616,7 @@ export function ChatPanel({
   };
   /** Runs `then` once Claude may bypass permissions: as root that first needs the user's confirmation, kept per machine. */
   const withFullAccess = (bypass: boolean, then: () => void, cancel?: () => void) => {
-    if (!bypass || activeHarness?.id !== "claude-code" || !activeHarness.fullAccessNeedsRootConsent) return then();
+    if (!bypass || activeHarness?.id !== "claude-code" || !activeHarness.fullAccessNeedsRootConsent) { then(); return; }
     workspace.dialogs.showConfirmDialog({
       title: m.chat_root_bypass_title(),
       description: m.chat_root_bypass_description(),
@@ -5850,6 +5865,27 @@ export function ChatPanel({
     composerRef.current?.setText(next.text, next.cursor);
   }
 
+  /** Drop every trace of a session — the local row, the open-thread selection,
+   * and the cached transcript. Used on delete (ours or another dashboard's). */
+  const forgetSession = useCallback((sessionId: string) => {
+    removeCachedSession(sessionId);
+    composerStashes.delete(`${stashScope}${sessionId}`);
+    composerStashes.delete(`${stashScope}side:${sessionId}`);
+    if (prefillScopesRef.current.get(projectId) === `${stashScope}${sessionId}`) prefillScopesRef.current.delete(projectId);
+    if (composerScopeRef.current.projectId === projectId
+      && composerScopeRef.current.activeId === sessionId
+      && composerScopeRef.current.mainView === "chat") {
+      // The session is gone — its composer dies with it. Cleared in the same
+      // batch as the navigation so the stash cleanup can't resurrect the key.
+      setDraft("");
+      setAttachments([]);
+      setAnnotations([]);
+      onActiveSessionChangeRef.current(null, { replace: true });
+    }
+    workspace.unread.forget(sessionId);
+    seenTitles.current.delete(sessionId);
+  }, [removeCachedSession, composerStashes, stashScope, projectId, workspace.unread]);
+
   // Reconcile deletions and title animations after missed session events.
   const syncSessionList = useCallback(async (force = false): Promise<ChatSession[] | null> => {
     // Snapshot BEFORE the fetch: a session created while the request is in
@@ -5870,7 +5906,7 @@ export function ChatPanel({
     } catch {
       return null;
     }
-  }, [projectId]);
+  }, [projectId, isCurrentScope, sessionsOptions, queryClient, deletedSessionIds, forgetSession]);
 
   const reseedSession = useCallback(
     async (sessionId: string) => {
@@ -5880,7 +5916,7 @@ export function ChatPanel({
         syncSessionList(true),
       ]).catch(() => {});
     },
-    [projectId, syncSessionList],
+    [projectId, isCurrentScope, sessionsOptions.queryKey, queryClient, getChatMessagesQuery, syncSessionList],
   );
 
   // Reset everything when the project changes.
@@ -5897,7 +5933,7 @@ export function ChatPanel({
     return () => {
       if (projectVisitRef.current === visit) projectVisitRef.current = { projectId };
     };
-  }, [projectId, syncSessionList]);
+  }, [projectId, syncSessionList, workspace.unread]);
 
   useEffect(() => {
     return onChatEvent((ev) => {
@@ -5939,11 +5975,11 @@ export function ChatPanel({
           break;
       }
     });
-  }, [projectId]);
+  }, [projectId, onChatEvent, deletedSessionIds, forgetSession]);
 
   useEffect(() => onChatEvent((event) => {
     if (event.type === "reconnected") void syncSessionList(true);
-  }), [syncSessionList]);
+  }), [onChatEvent, syncSessionList]);
 
   // Every fork stays loaded; only the branch on screen drives the transcript,
   // the streaming tail, and the pending-permission lookup.
@@ -5956,7 +5992,7 @@ export function ChatPanel({
     if (embedded) return;
     workspace.unread.view(viewedSessionId);
     return () => workspace.unread.view(null);
-  }, [embedded, viewedSessionId]);
+  }, [embedded, viewedSessionId, workspace.unread]);
 
   const busy = activeId ? state.busySessions.has(activeId) : false;
 
@@ -5964,7 +6000,7 @@ export function ChatPanel({
   // the next message would reread the whole chat at full price, so the composer offers to compact first.
   const contextUsage = openSession?.contextUsage;
   const cacheWarmUntil = (contextUsage?.usedTokens ?? 0) >= COLD_COMPACT_MIN_TOKENS
-    && contextUsage?.cacheTtlSecs && contextUsage?.cacheWarmedAt
+    && contextUsage?.cacheTtlSecs && contextUsage.cacheWarmedAt
     ? contextUsage.cacheWarmedAt + contextUsage.cacheTtlSecs * 1000
     : null;
   const [cacheCold, setCacheCold] = useState(false);
@@ -6059,7 +6095,7 @@ export function ChatPanel({
     return null;
   }, [messages]);
 
-  const knownCommand = (name: string) => {
+  const knownCommand = useCallback((name: string) => {
     if (bashMode) return false;
     const resolved = resolveComposerCommand(name);
     const command = commands.find((candidate) => candidate.name === canonicalSkillName(resolved ?? name));
@@ -6070,7 +6106,7 @@ export function ChatPanel({
       return resolved === "plan" || draft.trim().toLowerCase().startsWith(`/${name}`);
     }
     return draft.trim().toLowerCase() === `/${name}`;
-  };
+  }, [bashMode, commands, draft]);
 
   const draftRefs = useMemo(
     () => [...new Set(Array.from(draft.matchAll(CITED_ID), ([cited]) => cited).filter((cited) => cited.startsWith("msg_")))],
@@ -6089,8 +6125,7 @@ export function ChatPanel({
     skill: (name) => commands.find((command) => command.name === canonicalSkillName(name) && command.source !== "command"),
     isPath: (path) => !bashMode && mentionPaths.has(path),
     attachment: (id) => attachments.find((attachment) => attachment.id === id),
-    // `knownCommand` reads the draft, commands and bash mode.
-  }), [draft, commands, bashMode, mentionPaths, attachments, citedInDraft, chatInfo]);
+  }), [knownCommand, commands, bashMode, mentionPaths, attachments, citedInDraft, chatInfo]);
 
   /** Sent messages keep any command token as prose — it was never intercepted. */
   const transcriptSkills = useMemo(
@@ -6118,7 +6153,7 @@ export function ChatPanel({
   const canSteerTurn =
     busy &&
     !!activeHarness?.supportsSteering &&
-    !!activeHarness?.agentReady &&
+    !!activeHarness.agentReady &&
     !pendingPlan &&
     !awaitingInput &&
     !pendingPermission;
@@ -6169,13 +6204,15 @@ export function ChatPanel({
   // from one session's pickers onto another's. A hidden machine's effects rerun
   // when it is shown again, so only a real session change resets them.
   const overridesSession = useRef<string | null | undefined>(undefined);
+  const queuedBySessionRef = useRef(state.queuedBySession);
+  queuedBySessionRef.current = state.queuedBySession;
   useEffect(() => {
     if (overridesSession.current === activeId) return;
     overridesSession.current = activeId;
     setRecoveryOverrides(EMPTY_RECOVERY_OVERRIDES);
     settingsMutationSeq.current += 1;
     planMutationSeq.current += 1;
-    const queuedMode = (activeId ? state.queuedBySession[activeId] ?? [] : []).reduce<
+    const queuedMode = (activeId ? queuedBySessionRef.current[activeId] ?? [] : []).reduce<
       boolean | undefined
     >((mode, item) => item.planMode ?? mode, undefined);
     queuedPlanOverrideSeen.current = queuedMode !== undefined;
@@ -6191,7 +6228,8 @@ export function ChatPanel({
   if (launch && !launch.left && !launchHere) setLaunch({ ...launch, left: true });
   else if (launch?.sessionId && !launch.reached && activeId === launch.sessionId) setLaunch({ ...launch, reached: true });
   const launching = launch && !launch.left && launchHere ? launch : null;
-  const launchMessages = useMemo(() => launching ? [launching.message] : null, [launching?.message]);
+  const launchingMessage = launching?.message;
+  const launchMessages = useMemo(() => launchingMessage ? [launchingMessage] : null, [launchingMessage]);
   // A chat's first turn sets up its checkout before the agent says anything.
   const firstTurnStarting = launching !== null || (busy && allMessages.length === 1);
   const statusLine = firstTurnStarting ? (activeSession?.sideParentSessionId || sideParentSessionId ? m.chat_starting() : m.chat_setting_up_worktree())
@@ -6373,7 +6411,7 @@ export function ChatPanel({
       : undefined;
     // Attachments travel in the order the text cites them.
     const sending = citedAttachments(composerCommand ? composerCommand.prompt : originalText, attachments);
-    const text = sending.text;
+    const { text } = sending;
     const pending = sending.attachments;
     const attachmentsAtSend = attachments;
     const pendingAnnotations = annotations;
@@ -6397,7 +6435,7 @@ export function ChatPanel({
     let sourceSessionId = activeId;
     let sourceStashKey = stashKey;
     const inSourceScope = () => {
-      const current = composerScopeRef.current;
+      const { current } = composerScopeRef;
       return composerMountedRef.current && isCurrentScope(sessionsOptions.queryKey) && current.projectId === sourceProjectId
         && current.activeId === sourceSessionId
         && current.mainView === sourceView;
@@ -6556,7 +6594,7 @@ export function ChatPanel({
         dataBase64: a.dataUrl.slice(a.dataUrl.indexOf(",") + 1),
         name: a.name,
       }));
-      let submitted = false;
+      let submitted = false as boolean;
       try {
         const sendBusy = async () => {
           if (compactFirst) {
@@ -6614,7 +6652,7 @@ export function ChatPanel({
       return;
     }
     let sid = activeId;
-    let submitted = false;
+    let submitted = false as boolean;
     try {
       // Clear before the first await — once the scope can move, a stash
       // cleanup must never see the sent text still in the composer. Failure
@@ -6784,7 +6822,7 @@ export function ChatPanel({
     const sourceScope = composerScopeRef.current;
     let sourceSessionId = activeId;
     const inSourceScope = () => {
-      const current = composerScopeRef.current;
+      const { current } = composerScopeRef;
       return current.projectId === sourceScope.projectId
         && current.activeId === sourceSessionId
         && current.mainView === sourceScope.mainView;
@@ -6930,7 +6968,7 @@ export function ChatPanel({
         },
       });
     },
-    [workspace, activeId, projectId, busy, activeHarness?.agentReady, pinTranscriptToBottom],
+    [workspace, activeId, projectId, busy, activeHarness?.agentReady, pinTranscriptToBottom, dispatch],
   );
 
   /** Show a different fork. The server descends to that branch's newest tip and
@@ -6948,7 +6986,7 @@ export function ChatPanel({
         },
       });
     },
-    [workspace, activeId, busy],
+    [workspace, activeId, busy, dispatch],
   );
 
   const forkedForNonce = useRef<number | undefined>(undefined);
@@ -6974,7 +7012,7 @@ export function ChatPanel({
     setBranchReturn(null);
   }, [branchReturn, activeId, selectBranch]);
   const searchedPart = useMemo(() => {
-    if (focusedMessage?.sessionId !== activeId || !focusedMessage?.partId) return;
+    if (focusedMessage?.sessionId !== activeId || !focusedMessage.partId) return;
     const message = allMessages.find((message) => message.id === focusedMessage.messageId);
     return message && findPartById(message.parts, focusedMessage.partId);
   }, [focusedMessage, activeId, allMessages]);
@@ -7064,27 +7102,6 @@ export function ChatPanel({
     composerRef.current?.focus();
   }, { enabled: busy && mainView === "chat", preventDefault: true, stopPropagation: false, conflictBehavior: "allow" });
 
-  /** Drop every trace of a session — the local row, the open-thread selection,
-   * and the cached transcript. Used on delete (ours or another dashboard's). */
-  function forgetSession(sessionId: string) {
-    removeCachedSession(sessionId);
-    composerStashes.delete(`${stashScope}${sessionId}`);
-    composerStashes.delete(`${stashScope}side:${sessionId}`);
-    if (prefillScopesRef.current.get(projectId) === `${stashScope}${sessionId}`) prefillScopesRef.current.delete(projectId);
-    if (composerScopeRef.current.projectId === projectId
-      && composerScopeRef.current.activeId === sessionId
-      && composerScopeRef.current.mainView === "chat") {
-      // The session is gone — its composer dies with it. Cleared in the same
-      // batch as the navigation so the stash cleanup can't resurrect the key.
-      setDraft("");
-      setAttachments([]);
-      setAnnotations([]);
-      onActiveSessionChangeRef.current(null, { replace: true });
-    }
-    workspace.unread.forget(sessionId);
-    seenTitles.current.delete(sessionId);
-  }
-
   function setArchived(session: ChatSession, archived: boolean, working: boolean, machine: SidebarMachine | null = null) {
     const target = machine?.workspace ?? workspace;
     if (!archived || !working) {
@@ -7145,7 +7162,7 @@ export function ChatPanel({
     setSessionFilter("active");
     requestNewChatFocus(projectId);
     onActiveSessionChange(null);
-  }, [onActiveSessionChange, projectId]);
+  }, [onActiveSessionChange, projectId, requestNewChatFocus]);
   /** A new chat without a project gets a scratch project of its own. */
   const startScratchChat = useCallback(async () => {
     try {
@@ -7156,14 +7173,14 @@ export function ChatPanel({
     } catch (error) {
       showAlert(error instanceof Error ? error.message : String(error), "error");
     }
-  }, [onActiveSessionChange]);
+  }, [onActiveSessionChange, workspace, requestNewChatFocus]);
   /** A new chat in `target`; an unnamed project holds one chat, so it gets a new project instead. */
   const startChatIn = useCallback((target: string) => {
     if (sidebarProjects.find((project) => project.id === target)?.unnamed) return void startScratchChat();
     setSessionFilter("active");
     requestNewChatFocus(target);
     onActiveSessionChange(null, { projectId: target });
-  }, [onActiveSessionChange, sidebarProjects, startScratchChat]);
+  }, [onActiveSessionChange, sidebarProjects, startScratchChat, requestNewChatFocus]);
   /** The sidebar's New chat goes where work happened last. */
   const startNewTask = useCallback(async () => {
     try {
@@ -7174,7 +7191,7 @@ export function ChatPanel({
     } catch (error) {
       showAlert(error instanceof Error ? error.message : String(error), "error");
     }
-  }, [projectId, startChatIn]);
+  }, [projectId, startChatIn, queryClient, listProjectActivityQuery]);
 
   const openSpawnedSession = useCallback(
     async (sessionId: string) => {
@@ -7190,8 +7207,10 @@ export function ChatPanel({
         showAlert(error instanceof Error ? error.message : String(error), "error");
       }
     },
-    [onActiveSessionChange],
+    [onActiveSessionChange, getChatSession],
   );
+  const openSpawnedSessionInBackground = useCallback((sessionId: string) => { void openSpawnedSession(sessionId); }, [openSpawnedSession]);
+  const recoverFailedTurnInBackground = useCallback((turnId: string, action: "retry" | "continue") => { void recoverFailedTurn(turnId, action); }, [recoverFailedTurn]);
 
   const newTask = () => {
     if (commandRegion() === "right" && document.querySelector(".right-pane [data-side-chat]")) return;
@@ -7321,7 +7340,7 @@ export function ChatPanel({
     const shown = frontier ? chats.filter((chat) => (!chat.machine && chat.session.id === activeId) || chat.session.busy || atWork(chat) || !sortsAfter(chat.session, frontier)) : chats;
     return shown.sort((a, b) => b.session.updatedAt - a.session.updatedAt);
   };
-  const statusProject = currentProject ?? sidebarProjects[0];
+  const statusProject = currentProject ?? sidebarProjects.at(0);
   const pushListStatus = (query: typeof flatSessions, empty: boolean, emptyText?: string) => {
     if (statusProject && (empty || query.isFetchingNextPage || query.isError)) {
       sidebarRows.push({ kind: "status", project: statusProject, pending: query.isPending || query.isFetchingNextPage, error: query.isError, empty: emptyText,
@@ -7540,7 +7559,7 @@ export function ChatPanel({
     railReturns.current.clear();
 
     // A list that got shorter at its end clamps the scroll; leaving rows hold their place on screen.
-    const scrolled = previous ? previous.scrollTop - body.scrollTop : 0;
+    const scrolled = previous.scrollTop - body.scrollTop;
     for (const el of body.querySelectorAll<HTMLElement>("[data-rail-ghost]:not([data-fading])")) {
       el.dataset.fading = "";
       const key = el.dataset.railGhost!;
@@ -7569,14 +7588,16 @@ export function ChatPanel({
   });
   // The visible range, not the rendered rows: pinned headers are always rendered.
   const lastVisibleIndex = sidebarVirtualizer.range?.endIndex ?? -1;
+  const listReachableRef = useRef(listReachable);
+  listReachableRef.current = listReachable;
   useEffect(() => {
     if (!railOpen || embedded || sidebarGrouping === "projects") return;
     const page = (query: typeof flatSessions, end: number) => {
       if (lastVisibleIndex >= end - 6 && query.hasNextPage && !query.isFetching && !query.isError) void query.fetchNextPage();
     };
     // A folded inbox never grows, so paging it would only read every page.
-    if (sidebarGrouping !== "inbox" || !collapsedInbox.includes("inbox")) openLists.forEach((list, index) => { if (listReachable(index)) page(list, openEnd); });
-    if (doneExpanded) doneLists.forEach((list, index) => { if (listReachable(index)) page(list, sidebarRows.length); });
+    if (!collapsedInbox.includes("inbox")) openLists.forEach((list, index) => { if (listReachableRef.current(index)) page(list, openEnd); });
+    if (doneExpanded) doneLists.forEach((list, index) => { if (listReachableRef.current(index)) page(list, sidebarRows.length); });
   }, [sidebarGrouping, railOpen, embedded, lastVisibleIndex, openEnd, openLists, collapsedInbox, doneExpanded, doneLists, sidebarRows.length]);
   const sidebarMachine = (id: string | null) => sidebarMachines.find((machine) => machine.id === id) ?? null;
   /** Shows `href` on another machine, connecting to it first when it was disconnected. */
@@ -7605,7 +7626,7 @@ export function ChatPanel({
     },
     openSession: (s, project, machine) => {
       closeDone();
-      if (machine) return showOn(machine, taskLocation(project.id, s.id));
+      if (machine) { showOn(machine, taskLocation(project.id, s.id)); return; }
       onActiveSessionChange(s.id, { projectId: project.id });
       if (project.id === DEMO_PROJECT_ID) {
         markDemoSessionRead(s.id);
@@ -7643,7 +7664,7 @@ export function ChatPanel({
       if (target) showOn(target.id, taskLocation(project.id, s.id));
       showCreateProject(target?.workspace ?? workspace, project, s);
     },
-    remove: (s, machine) => void removeSession(s, sidebarMachine(machine)),
+    remove: (s, machine) => removeSession(s, sidebarMachine(machine)),
   };
   const openRuntimeDetails = useCallback(() => onSelectMainView("openresearch"), [onSelectMainView]);
   const openSettings = useCallback(() => onSelectMainView("settings"), [onSelectMainView]);
@@ -7782,7 +7803,7 @@ export function ChatPanel({
       return machine ? <WorkspaceContext value={machine.workspace}>{element}</WorkspaceContext> : element;
     };
     if (row.kind === "machine") return <MachineStatusRow key={sidebarRowKey(row)} index={index} machine={row.machine} onOpen={() => showOn(row.machine.id, "/")} />;
-    const project = row.project;
+    const { project } = row;
     const s = row.kind === "chat" || row.kind === "inbox" || row.kind === "done" ? row.session : null;
     return (
       <div
@@ -7850,7 +7871,7 @@ export function ChatPanel({
               <FolderPlus size={16} className="text-subtext" />
             </IconButton>
           </Tooltip>}
-          <Button variant="ghost" size="small" className="px-2 font-normal text-subtext hover:text-text" aria-label={m.chat_panel_new_chat()} onClick={startNewTask}>
+          <Button variant="ghost" size="small" className="px-2 font-normal text-subtext hover:text-text" aria-label={m.chat_panel_new_chat()} onClick={() => { void startNewTask(); }}>
             <SquarePen size={14} aria-hidden="true" />
             {/* Beside the new project button, a rail at its narrowest has room for the icon only. */}
             <span className={sidebarGrouping === "projects" ? "@max-[14.5rem]:hidden" : undefined}>{m.chat_panel_new_chat()}</span>
@@ -7871,7 +7892,7 @@ export function ChatPanel({
       <div className="relative flex-1 min-h-0"
         onKeyDown={(event) => {
           if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-          const target = event.target;
+          const { target } = event;
           if (!(target instanceof HTMLElement) || (target !== railBodyRef.current && !target.hasAttribute("data-sidebar-keyboard-row"))) return;
           const rows = sidebarScrollable ? sidebarRows : defaultRows;
           const indexes = rows.flatMap((row, index) => row.kind === "project" || row.kind === "chat" || row.kind === "inbox" || row.kind === "section" || row.kind === "done" ? [index] : []);
@@ -7966,7 +7987,7 @@ export function ChatPanel({
     <div className="flex items-center gap-1">
       {railReopen}
       <Tooltip interactive content={m.chat_panel_new_chat()} className="rounded-md">
-        <IconButton aria-label={m.chat_panel_new_chat()} onClick={startNewTask}><SquarePen size={16} /></IconButton>
+        <IconButton aria-label={m.chat_panel_new_chat()} onClick={() => { void startNewTask(); }}><SquarePen size={16} /></IconButton>
       </Tooltip>
     </div>
   );
@@ -8042,7 +8063,7 @@ export function ChatPanel({
             </>}
           </div>
           {embedded && activeSession && (
-            <IconButton aria-label={m.side_chat_delete()} data-tip={m.side_chat_delete()} onClick={() => void removeSession(activeSession)}>
+            <IconButton aria-label={m.side_chat_delete()} data-tip={m.side_chat_delete()} onClick={() => removeSession(activeSession)}>
               <Trash2 size={16} />
             </IconButton>
           )}
@@ -8193,7 +8214,7 @@ export function ChatPanel({
                   busy={busy}
                   onOpenFile={openFileInSession}
                   onOpenRun={onOpenRun}
-                  onOpenSpawnedSession={openSpawnedSession}
+                  onOpenSpawnedSession={openSpawnedSessionInBackground}
                   runExperimentName={runExperimentName}
                   onOpenExperiment={onOpenExperiment}
                   experimentName={experimentName}
@@ -8201,7 +8222,7 @@ export function ChatPanel({
                   onOpenPlan={openPlan}
                   onOpenSubagent={openSubagent}
                   recoveringTurnId={recoveringTurnId}
-                  onRecover={recoverFailedTurn}
+                  onRecover={recoverFailedTurnInBackground}
                   failure={failureActions}
                   skills={transcriptSkills}
                   delegates={delegates}
@@ -8340,21 +8361,21 @@ export function ChatPanel({
               agentLabel={assistantLabel}
               showResumeModes={activeSession?.harness === "claude-code"}
               onView={(intent) => openPlan?.(pendingPlan.plan, pendingPlan.promptId, intent)}
-              onApprove={(resumeMode) =>
-                respond({
+              onApprove={(resumeMode) => {
+                void respond({
                   promptId: pendingPlan.promptId,
                   approve: true,
                   ...(resumeMode ? { resumeMode } : {}),
-                })
-              }
+                });
+              }}
               // Plain rejection — no note; the model stops and waits.
-              onReject={() => respond({ promptId: pendingPlan.promptId, approve: false })}
+              onReject={() => { void respond({ promptId: pendingPlan.promptId, approve: false }); }}
               // The strip owns its own revise textarea (Claude-desktop style);
               // the note comes back on submit, always non-empty (note presence
               // is what distinguishes revise from reject on the wire).
               onRevise={(note) => {
                 if (activeId) setRevising({ sessionId: activeId, promptId: pendingPlan.promptId });
-                respond({ promptId: pendingPlan.promptId, approve: false, note });
+                void respond({ promptId: pendingPlan.promptId, approve: false, note });
               }}
             />
           )}
@@ -8576,7 +8597,7 @@ export function ChatPanel({
                   total={questions.total}
                   picked={questions.answer.picked}
                   disabled={questions.busy}
-                  hotkeys={mainView === "chat" && !contentInert && !contentLoading && !contentError && !historyLoading && connection === null
+                  hotkeys={!contentInert && !contentLoading && !contentError && !historyLoading && connection === null
                     && (embedded ? searchRegion === "right" : searchRegion !== "right")}
                   searchTarget={focusedMessage?.partId === questions.part.id}
                   onPick={questions.pick}
