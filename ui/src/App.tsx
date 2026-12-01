@@ -287,7 +287,13 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const { onChatEvent } = useWorkspace().events;
 
   const router = useRouter();
-  const location = useRouterState({ select: (state) => state.location });
+  // Hold the previous route during fast loads so defaultPendingMs suppresses skeleton flashes,
+  // then switch once the loader resolves or the router presents the pending lane.
+  const location = useRouterState({
+    select: (state) => (state.matches.some((match) => match.status === "pending")
+      ? state.location
+      : (state.resolvedLocation ?? state.location)),
+  });
   const destination = parseDestination(location.pathname);
   const mainView = destination?.kind === "skills" ? "agents" : destination?.kind === "settings" ? destination.section ?? "settings" : "chat";
   const rememberedSessionRef = useRef<string | null>(null);
@@ -744,7 +750,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     }
     previousTreeScope.current = { projectId, taskId: activeSessionId, scope: effectiveScope };
   }, [workspaceReady, experimentDataReady, destination?.kind, projectId, activeSessionId, effectiveScope]);
-  const onActiveSessionChange = useCallback((sessionId: string | null, options?: { replace?: boolean; projectId?: string }) => {
+  const onActiveSessionChange = useCallback((sessionId: string | null, options?: { replace?: boolean; projectId?: string; launching?: boolean }) => {
     // `/resume` reaches chats in other projects; everything below is per-project.
     const target = options?.projectId ?? projectId;
     if (!target) return;
@@ -758,7 +764,11 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     const saved = getTaskWorkspace(getCachedProjectWorkspace(target), sessionId ?? "new");
     const remembered = saved ? saved.active : (isDemoProjectId(target) ? defaultTaskWorkspace(sessionId ?? undefined, tourCompletedRef.current === false)?.active : undefined);
     const nextPane = sameProject && options?.replace && sessionId && activeSessionId === null ? navigationRef.current.pane : remembered;
-    void router.navigate({ href: taskLocation(target, sessionId, nextPane), replace: sameProject && options?.replace });
+    void router.navigate({
+      href: taskLocation(target, sessionId, nextPane),
+      replace: sameProject && options?.replace,
+      state: options?.launching ? { launching: true } : undefined,
+    });
   }, [router, projectId, activeSessionId, captureWorkspace, inheritNewTaskWorkspace, getCachedProjectWorkspace]);
   useEffect(() => {
     if (workspaceReady && destination?.kind !== "task" && !rememberedSessionRef.current && workspaceRef.current.lastTaskId && sessions?.includes(workspaceRef.current.lastTaskId)) {
