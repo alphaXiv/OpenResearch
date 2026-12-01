@@ -190,8 +190,29 @@ async fn connect_takes_over_a_dashboard_started_with_orx_up() {
     connect_takes_over(&[]).await;
 }
 
-async fn connect_takes_over(mode: &[&str]) {
-    let root = std::env::temp_dir().join(format!("orx-handover-{}", uuid::Uuid::new_v4()));
+/// Stops the host `remote-host ensure` detached, which no `Process` owns, even when a test fails.
+struct Sandbox(std::path::PathBuf);
+
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        orx_test_support::stop_server(&self.0.join("data"));
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn ensured_host(output: &std::process::Output) -> Value {
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .find_map(|line| line.strip_prefix("ORX_REMOTE_HOST="))
+        .map(|json| serde_json::from_str::<Value>(json).unwrap())
+        .unwrap_or_else(|| panic!("{output:?}"))
+}
+
+async fn connect_takes_over(args: &[&str]) {
+    let sandbox =
+        Sandbox(std::env::temp_dir().join(format!("orx-handover-{}", uuid::Uuid::new_v4())));
+    let root = &sandbox.0;
     fs::create_dir_all(root.join("config/openresearch")).unwrap();
     fs::create_dir_all(root.join(".ssh")).unwrap();
     fs::write(root.join(".ssh/config"), "").unwrap();
@@ -200,7 +221,7 @@ async fn connect_takes_over(mode: &[&str]) {
         .local_addr()
         .unwrap()
         .port();
-    let mut up = orx(&root);
+    let mut up = orx(root);
     up.args([
         "up",
         "--no-browser",
@@ -208,55 +229,36 @@ async fn connect_takes_over(mode: &[&str]) {
         "--port",
         &port.to_string(),
     ])
-    .args(mode);
+    .args(args);
     let mut server = Process::spawn(&mut up).unwrap();
-    #[allow(clippy::disallowed_methods)]
     let client = reqwest::Client::builder()
         .no_proxy()
         .timeout(Duration::from_secs(5))
         .build()
         .unwrap();
-    let hello = format!("http://127.0.0.1:{port}/api/v2/hello?nonce=n");
+    let hello = |port: &str| {
+        let request = client.get(format!("http://127.0.0.1:{port}/api/v2/hello?nonce=n"));
+        async move {
+            let response = request.send().await.ok()?;
+            let body: Value = response.error_for_status().ok()?.json().await.ok()?;
+            body["instance"].as_str().map(str::to_string)
+        }
+    };
     let deadline = Instant::now() + Duration::from_secs(45);
     let before = loop {
-        if let Ok(response) = client.get(&hello).send().await {
-            if let Ok(body) = response.json::<Value>().await {
-                break body;
-            }
+        if let Some(instance) = hello(&port.to_string()).await {
+            break instance;
         }
         assert!(Instant::now() < deadline, "{}", server.stderr().unwrap());
         tokio::time::sleep(Duration::from_millis(50)).await;
     };
 
-    let ensured = orx(&root).args(["remote-host", "ensure"]).output().unwrap();
-    assert!(ensured.status.success(), "{ensured:?}");
-    let descriptor: Value = String::from_utf8_lossy(&ensured.stdout)
-        .lines()
-        .find_map(|line| line.strip_prefix("ORX_REMOTE_HOST="))
-        .map(|json| serde_json::from_str(json).unwrap())
-        .unwrap();
-    assert!(server
-        .wait(Duration::from_secs(30))
-        .unwrap()
-        .status
-        .success());
-    let after: Value = client
-        .get(format!(
-            "http://127.0.0.1:{}/api/v2/hello?nonce=n",
-            descriptor["port"]
-        ))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_ne!(after["instance"], before["instance"]);
+    let host = ensured_host(&orx(root).args(["remote-host", "ensure"]).output().unwrap());
+    let exited = server.wait(Duration::from_secs(30)).unwrap();
+    assert!(exited.status.success(), "{exited:?}");
+    let after = hello(&host["port"].to_string()).await;
+    assert!(after.is_some_and(|after| after != before), "{host}");
 
-    let again = orx(&root).args(["remote-host", "ensure"]).output().unwrap();
-    assert!(again.status.success(), "{again:?}");
-    assert!(String::from_utf8_lossy(&again.stdout)
-        .contains(&format!("\"instanceId\":{}", descriptor["instanceId"])));
-    orx_test_support::stop_server(&root.join("data"));
-    fs::remove_dir_all(root).unwrap();
+    let again = ensured_host(&orx(root).args(["remote-host", "ensure"]).output().unwrap());
+    assert_eq!(again["instanceId"], host["instanceId"]);
 }

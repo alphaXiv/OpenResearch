@@ -349,6 +349,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let app = router(state.clone(), remote_auth.clone(), reach)
         .into_make_service_with_connect_info::<SocketAddr>();
     let url = format!("http://127.0.0.1:{actual_port}");
+    let hand_off_requested = hand_off_signal(persistent_host);
     crate::commands::remote_host::ServerDescriptor {
         instance,
         pid: std::process::id(),
@@ -486,7 +487,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         stop,
     ));
     let mut restarting = false;
-    // A development rebuild, or a window gone without quitting, hands off like an update and exits.
+    // SIGUSR2 or a window gone without quitting hands off like an update and exits.
     let mut handing_off = false;
     let mut explicit_stop = false;
     let served = tokio::select! {
@@ -496,7 +497,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
             Ok(())
         }
         _ = restart.notified() => { restarting = true; Ok(()) }
-        _ = hand_off_signal(), if !persistent_host => { handing_off = true; Ok(()) }
+        _ = hand_off_requested => { handing_off = true; Ok(()) }
         _ = window_closed(), if args.app_window => { handing_off = true; Ok(()) }
         _ = async {
             if persistent_host {
@@ -901,18 +902,25 @@ pub(crate) fn successor_stderr() -> std::process::Stdio {
         .map_or_else(std::process::Stdio::inherit, std::process::Stdio::from)
 }
 
-/// SIGUSR2 asks this server to hand its work to the next one: `node dev.ts restart`'s next
-/// build, or the persistent host Connect to remote starts.
-async fn hand_off_signal() {
+/// SIGUSR2 asks a server that isn't a host to hand its work to dev.ts's next build or Connect's
+/// host. It listens from the call, before the server publishes itself: the default action kills.
+#[cfg_attr(not(unix), allow(unused_variables))]
+fn hand_off_signal(persistent_host: bool) -> impl std::future::Future<Output = ()> {
     #[cfg(unix)]
-    if let Ok(mut signal) =
-        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::user_defined2())
-    {
-        signal.recv().await;
-        eprintln!("orx up: handing off its work to the next OpenResearch server");
-        return;
+    let signal = if persistent_host {
+        None
+    } else {
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::user_defined2()).ok()
+    };
+    async move {
+        #[cfg(unix)]
+        if let Some(mut signal) = signal {
+            signal.recv().await;
+            eprintln!("orx up: handing off its work to the next OpenResearch server");
+            return;
+        }
+        std::future::pending::<()>().await
     }
-    std::future::pending::<()>().await
 }
 
 async fn persistent_shutdown_signal() {

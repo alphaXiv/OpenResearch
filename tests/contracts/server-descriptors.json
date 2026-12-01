@@ -1,0 +1,22 @@
+{
+  "v0.2.30": {
+    "instance": "instance",
+    "pid": 0,
+    "starttime": 0,
+    "port": 1,
+    "version": "0.2.30",
+    "proto": 2,
+    "token": "token"
+  },
+  "future": {
+    "instance": "instance",
+    "pid": 0,
+    "starttime": 0,
+    "port": 1,
+    "version": "9.0.0",
+    "proto": 2,
+    "token": "token",
+    "mode": "somethingNew",
+    "somethingElse": true
+  }
+}

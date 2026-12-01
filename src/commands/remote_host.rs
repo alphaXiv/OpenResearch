@@ -562,11 +562,8 @@ async fn ensure(expected_instance: Option<String>) -> Result<()> {
         LiveHost::Stopping(_) | LiveHost::Missing => {}
     }
     if expected_instance.is_some() {
-        // Starting a new host, the user's choice, takes over a server that hands over.
-        if !ServerDescriptor::published(&data_dir)?
-            .as_ref()
-            .is_some_and(hands_over)
-        {
+        // A new host would take this server's work, so offer one rather than refusing.
+        if server_to_hand_over(&data_dir)?.is_none() {
             ensure_server_lock_free(&data_dir)?;
         }
         return Err(anyhow!(
@@ -574,6 +571,8 @@ async fn ensure(expected_instance: Option<String>) -> Result<()> {
         ));
     }
 
+    // Only before the spawn: a server that handed over stays published while it exits.
+    let mut before_spawn = true;
     let started = ensure_started(
         data_dir.clone(),
         START_TIMEOUT,
@@ -587,15 +586,22 @@ async fn ensure(expected_instance: Option<String>) -> Result<()> {
         ],
         move || {
             let data_dir = data_dir.clone();
+            let may_hand_over = before_spawn;
+            before_spawn = false;
             async move {
                 match live_descriptor(&data_dir).await? {
                     LiveHost::Running(descriptor) => Ok(Some(descriptor)),
                     LiveHost::Stopping(_) => {
-                        wait_for_server_lock_free(&data_dir).await?;
+                        wait_for_server_lock_free(&data_dir, || {
+                            anyhow!("Timed out waiting for the previous OpenResearch host to stop.")
+                        })
+                        .await?;
                         Ok(None)
                     }
                     LiveHost::Missing => {
-                        hand_over(&data_dir).await?;
+                        if may_hand_over {
+                            hand_over(&data_dir).await?;
+                        }
                         Ok(None)
                     }
                 }
@@ -606,34 +612,29 @@ async fn ensure(expected_instance: Option<String>) -> Result<()> {
     print_descriptor(&started)
 }
 
-/// Dashboards and headless servers hand their work to a host; a host, the desktop app and
-/// a server too old to say which it is are left alone.
-fn hands_over(server: &ServerDescriptor) -> bool {
-    matches!(
-        server.mode,
-        Some(ServerMode::Dashboard | ServerMode::Headless)
-    )
+/// The plain or headless `orx up` holding the engine lock. Hosts, the app and servers whose mode
+/// this version can't read are left alone: the signal would kill them or close the app's window.
+#[cfg(unix)]
+fn server_to_hand_over(data_dir: &Path) -> Result<Option<ServerDescriptor>> {
+    if !server_lock_is_held(data_dir)? {
+        return Ok(None);
+    }
+    Ok(ServerDescriptor::published(data_dir)?.filter(|server| {
+        matches!(
+            server.mode,
+            Some(ServerMode::Dashboard | ServerMode::Headless)
+        )
+    }))
 }
 
-/// Asks a server that hands over to give its work to the host about to start, as it would
-/// to a restart, and waits until it lets go of the engine lock.
+/// Asks that server to hand its work to the host about to start, as for a restart, and waits
+/// until it lets go of the engine lock.
 #[cfg(unix)]
 async fn hand_over(data_dir: &Path) -> Result<()> {
-    if !server_lock_is_held(data_dir)? {
-        return Ok(());
-    }
-    // A starting host has published itself before its control socket answers.
-    if !ServerDescriptor::published(data_dir)?
-        .as_ref()
-        .is_some_and(hands_over)
-    {
-        return Ok(());
-    }
-    let Some(server) = ServerDescriptor::live(data_dir).await?.filter(hands_over) else {
+    let Some(server) = server_to_hand_over(data_dir)? else {
         return Ok(());
     };
     let pid = server.pid;
-    // The signal `orx up` takes as a request to hand its work to the next server.
     if unsafe { libc::kill(pid as libc::pid_t, libc::SIGUSR2) } == -1 {
         let error = std::io::Error::last_os_error();
         if error.raw_os_error() != Some(libc::ESRCH) {
@@ -642,11 +643,14 @@ async fn hand_over(data_dir: &Path) -> Result<()> {
             ));
         }
     }
-    wait_for_server_lock_free(data_dir).await.map_err(|error| {
+    wait_for_server_lock_free(data_dir, || {
         anyhow!(
-            "OpenResearch (PID {pid}) did not hand over its work: {error} Stop it with `kill {pid}` and connect again."
+            "OpenResearch (PID {pid}) on {} did not hand over its work within {} seconds. Wait for it to exit, or end it with `kill -9 {pid}`, which keeps its agents, then connect again.",
+            hostname(),
+            START_TIMEOUT.as_secs()
         )
     })
+    .await
 }
 
 #[cfg(unix)]
@@ -815,7 +819,10 @@ fn server_lock_is_held(data_dir: &Path) -> Result<bool> {
 }
 
 #[cfg(unix)]
-async fn wait_for_server_lock_free(data_dir: &Path) -> Result<()> {
+async fn wait_for_server_lock_free(
+    data_dir: &Path,
+    timed_out: impl FnOnce() -> anyhow::Error,
+) -> Result<()> {
     tokio::time::timeout(START_TIMEOUT, async {
         loop {
             if !server_lock_is_held(data_dir)? {
@@ -825,7 +832,7 @@ async fn wait_for_server_lock_free(data_dir: &Path) -> Result<()> {
         }
     })
     .await
-    .map_err(|_| anyhow!("Timed out waiting for the previous OpenResearch host to stop."))?
+    .map_err(|_| timed_out())?
 }
 
 #[cfg(unix)]
@@ -926,13 +933,16 @@ pub(crate) fn prepare_readiness_pipe() -> Result<()> {
     Ok(())
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum ServerMode {
     Persistent,
     Headless,
     Dashboard,
     App,
+    /// A mode from a newer version, which keeps its server.json readable here.
+    #[serde(other)]
+    Unknown,
 }
 
 enum Readiness {
@@ -1116,33 +1126,36 @@ fn ensure_server_lock_free(data_dir: &Path) -> Result<()> {
         if !is_lock_conflict(&error) {
             return lock_error(&path, error);
         }
-        let host = descriptor_path(data_dir)
-            .ok()
-            .and_then(|path| read_descriptor(&path))
-            .map(|descriptor| descriptor.hostname)
-            .unwrap_or_else(|| "the remote machine".into());
         let Some(server) = ServerDescriptor::published(data_dir).ok().flatten() else {
+            let host = descriptor_path(data_dir)
+                .ok()
+                .and_then(|path| read_descriptor(&path))
+                .map(|descriptor| descriptor.hostname)
+                .unwrap_or_else(|| "the remote machine".into());
             return anyhow!(
                 "Another OpenResearch server is using this database on {host}. Stop it before starting a persistent host."
             );
         };
+        // A published server runs on this machine; host.json may name another sharing the home.
+        let host = hostname();
         let pid = server.pid;
+        let version = server.version;
         match server.mode {
             Some(ServerMode::App) => anyhow!(
                 "The OpenResearch app (PID {pid}) is using this database on {host}. Quit it there and connect again."
             ),
             Some(ServerMode::Persistent) => anyhow!(
-                "The persistent OpenResearch host (PID {pid}) on {host} is not answering on its control socket. Stop it with `kill {pid}` and connect again."
+                "The persistent OpenResearch host (PID {pid}) on {host} is not responding. End it with `kill -9 {pid}`, which keeps its agents, then connect again."
             ),
-            Some(ServerMode::Headless) => anyhow!(
-                "A headless OpenResearch server (PID {pid}) is using this database on {host}. Stop it with `kill {pid}` and connect again."
+            // Only one that started after the hand-over check.
+            Some(ServerMode::Headless | ServerMode::Dashboard) => anyhow!(
+                "OpenResearch (PID {pid}) started on {host} while connecting. Connect again to take it over."
             ),
-            Some(ServerMode::Dashboard) => anyhow!(
-                "OpenResearch (PID {pid}, started with `orx up`) is using this database on {host}. Stop it with `kill {pid}` and connect again."
+            Some(ServerMode::Unknown) => anyhow!(
+                "A newer OpenResearch server ({version}, PID {pid}) is using this database on {host}. Stop it with `kill {pid}` and connect again."
             ),
             None => anyhow!(
-                "OpenResearch {} (PID {pid}) is using this database on {host} and is too old to hand over its work. Stop it with `kill {pid}` and connect again.",
-                server.version
+                "OpenResearch {version} (PID {pid}) is using this database on {host} and is too old for Connect to take over. Stop it with `kill {pid}` and connect again."
             ),
         }
     })
@@ -1743,8 +1756,8 @@ mod tests {
         assert!(error.contains("no longer running"), "{error}");
     }
 
-    /// Each server names itself in place of handing over. Signalling this test process
-    /// would end it, so the refusals also prove none was asked to hand over.
+    /// Each server Connect must not signal is named instead, by its PID. Signalling this test
+    /// process would end it, so the refusals also prove none was asked to hand over.
     #[cfg(unix)]
     #[tokio::test]
     async fn a_server_that_cannot_hand_over_is_named_in_the_refusal() {
@@ -1754,55 +1767,52 @@ mod tests {
         let data = canonical_data_dir().unwrap();
         let _lock = DashboardLock::acquire(&data).unwrap();
         let pid = std::process::id();
-        for (mode, says) in [
-            (None, "too old to hand over"),
-            (Some(ServerMode::App), "Quit it there"),
-            (Some(ServerMode::Persistent), "not answering"),
-        ] {
-            ServerDescriptor {
-                instance: "instance".into(),
-                pid,
-                starttime: crate::engine::process::identity(pid).unwrap().starttime,
-                port: 1,
-                version: "0.2.27".into(),
-                proto: 2,
-                token: "token".into(),
-                mode,
-            }
-            .publish(&data)
+        let starttime = crate::engine::process::identity(pid).unwrap().starttime;
+        let fixtures: serde_json::Value = serde_json::from_str(include_str!(
+            "../../tests/contracts/server-descriptors.json"
+        ))
+        .unwrap();
+        let publish = |mut descriptor: serde_json::Value| {
+            descriptor["pid"] = pid.into();
+            descriptor["starttime"] = starttime.into();
+            crate::local::git::atomic_write_with_mode(
+                &runtime_path(&data, "server.json").unwrap(),
+                descriptor.to_string().as_bytes(),
+                Some(0o600),
+            )
             .unwrap();
-            let error = ensure(None).await.unwrap_err().to_string();
-            assert!(
-                error.contains(&format!("PID {pid}")) && error.contains(says),
-                "{error}"
-            );
-            let error = ensure(Some("instance".into()))
+        };
+        let with_mode = |mode: &str| {
+            let mut descriptor = fixtures["v0.2.30"].clone();
+            descriptor["version"] = env!("CARGO_PKG_VERSION").into();
+            descriptor["mode"] = mode.into();
+            descriptor
+        };
+        for (descriptor, quit_instead) in [
+            (fixtures["v0.2.30"].clone(), false),
+            (fixtures["future"].clone(), false),
+            (with_mode("persistent"), false),
+            (with_mode("app"), true),
+        ] {
+            publish(descriptor);
+            for expected in [None, Some("expected".to_string())] {
+                let error = ensure(expected).await.unwrap_err().to_string();
+                assert!(error.contains(&format!("PID {pid}")), "{error}");
+                assert_eq!(!error.contains(&format!("{pid}`")), quit_instead, "{error}");
+            }
+        }
+        // Reconnecting never takes over; it offers a new host, which would.
+        for mode in ["headless", "dashboard"] {
+            publish(with_mode(mode));
+            let error = ensure(Some("expected".into()))
                 .await
                 .unwrap_err()
                 .to_string();
-            assert!(error.contains(&format!("PID {pid}")), "{error}");
+            assert!(error.contains("no longer running"), "{error}");
         }
-        // Reconnecting never takes over; it offers a new host, which would.
-        ServerDescriptor {
-            instance: "instance".into(),
-            pid,
-            starttime: crate::engine::process::identity(pid).unwrap().starttime,
-            port: 1,
-            version: "0.2.31".into(),
-            proto: 2,
-            token: "token".into(),
-            mode: Some(ServerMode::Headless),
-        }
-        .publish(&data)
-        .unwrap();
-        let error = ensure(Some("instance".into()))
-            .await
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("no longer running"), "{error}");
         std::fs::remove_file(runtime_path(&data, "server.json").unwrap()).unwrap();
         let error = ensure(None).await.unwrap_err().to_string();
-        assert!(error.contains("Another OpenResearch server"), "{error}");
+        assert!(!error.contains("PID"), "{error}");
     }
 
     #[test]
