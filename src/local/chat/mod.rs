@@ -8907,7 +8907,34 @@ impl ChatHost {
                         } else if session.harness == "claude-code" {
                             host.claude.interrupt_session(&session_id).await;
                         } else if crate::local::harness::runs_on_acp_host(&session.harness) {
-                            host.acp.stop(&session_id).await;
+                            let steers: Vec<String> = host
+                                .pending_steers
+                                .lock()
+                                .unwrap()
+                                .get(&session_id)
+                                .into_iter()
+                                .flatten()
+                                .map(|steer| steer.id.clone())
+                                .collect();
+                            let outcome =
+                                host.acp.stop_and_settle_steers(&session_id, &steers).await;
+                            let pending: Vec<SteerMessage> = host
+                                .pending_steers
+                                .lock()
+                                .unwrap()
+                                .get(&session_id)
+                                .cloned()
+                                .unwrap_or_default();
+                            read_steers = pending
+                                .iter()
+                                .filter(|steer| outcome.read.contains(&steer.id))
+                                .cloned()
+                                .collect();
+                            unknown_steers = pending
+                                .into_iter()
+                                .filter(|steer| outcome.unknown.contains(&steer.id))
+                                .collect();
+                            unknown_reason = outcome.unknown_reason;
                         }
                     }
                 }
@@ -8998,7 +9025,7 @@ impl ChatHost {
                             .map(|reason| format!(" ({reason})"))
                             .unwrap_or_default();
                         let reason = format!(
-                            "Could not confirm whether OpenCode received or cancelled this steered message after stop{detail}: \"{}\"",
+                            "Could not confirm whether the agent received or cancelled this steered message after stop{detail}: \"{}\"",
                             steer.display
                         );
                         if !host.block_stop_steer(&session_id, &steer.id, &reason) {
@@ -9026,7 +9053,7 @@ impl ChatHost {
                         .map(|reason| format!(" ({reason})"))
                         .unwrap_or_default();
                     let reason = format!(
-                        "Could not confirm whether OpenCode received or cancelled this steered message after stop{detail}: \"{}\"",
+                        "Could not confirm whether the agent received or cancelled this steered message after stop{detail}: \"{}\"",
                         steer.display
                     );
                     let _ = host.block_stop_steer(&session_id, &steer.id, &reason);
@@ -9179,7 +9206,7 @@ impl ChatHost {
                     "error",
                     "error",
                     Some(format!(
-                        "Could not confirm whether OpenCode received or cancelled a steered message after stop{detail}: \"{}\"",
+                        "Could not confirm whether the agent received or cancelled a steered message after stop{detail}: \"{}\"",
                         steer.display
                     )),
                 ));

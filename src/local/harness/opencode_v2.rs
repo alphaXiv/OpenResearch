@@ -493,7 +493,7 @@ impl Turn<'_> {
                     continue;
                 }
                 Waited::Steer(steer) => {
-                    self.steer(ctx, steer).await;
+                    self.steer(ctx, steer).await?;
                     continue;
                 }
             };
@@ -600,19 +600,26 @@ impl Turn<'_> {
 
     /// Hands `steer` to the running execution, which reads it at its next step. An inbox
     /// OpenCode refuses sends it back to orx's queue.
-    async fn steer(&mut self, ctx: &mut TurnCtx, steer: SteerMessage) {
+    async fn steer(&mut self, ctx: &mut TurnCtx, steer: SteerMessage) -> Result<()> {
         if !ctx.host.steer_pending(&ctx.session_id, &steer.id) {
-            return;
+            return Ok(());
         }
         if self.endpoint.legacy_v2_api {
             ctx.host.release_steer(&ctx.session_id, &steer.id);
-            return;
+            return Ok(());
         }
         let inbox_id = steer_inbox_id(&steer.id);
         let body = json!({"id":inbox_id,"text":steer.text});
-        // Checkpointed before posting so a restart mid-POST still holds and reconciles the steer.
+        // Checkpoint must succeed before posting so a restart mid-POST still holds and reconciles
+        // the steer instead of letting the queue send it a second time.
         self.checkpoint.steers.push(steer.clone());
-        let _ = self.commit(ctx);
+        if let Err(error) = self.commit(ctx) {
+            self.checkpoint
+                .steers
+                .retain(|candidate| candidate.id != steer.id);
+            ctx.host.release_steer(&ctx.session_id, &steer.id);
+            return Err(error);
+        }
         match post_steer(self.endpoint, &format!("{}/prompt", self.path), &body).await {
             PostSteer::Admitted => {}
             PostSteer::Rejected(error) => {
@@ -624,7 +631,7 @@ impl Turn<'_> {
                     .steers
                     .retain(|candidate| candidate.id != steer.id);
                 ctx.host.release_steer(&ctx.session_id, &steer.id);
-                let _ = self.commit(ctx);
+                self.commit(ctx)?;
             }
             PostSteer::Uncertain(error) => {
                 // A transport/5xx failure may still have admitted it; settle_steers inspects
@@ -635,6 +642,7 @@ impl Turn<'_> {
                 );
             }
         }
+        Ok(())
     }
 
     /// Settles the steers posted to an execution that ended: one OpenCode delivered joins the
@@ -673,6 +681,7 @@ impl Turn<'_> {
 
         let mut delivered = false;
         let mut unresolved_error = None;
+        let mut retained_to_forget: Vec<(String, String)> = Vec::new();
         for (steer, cancelled) in std::mem::take(&mut self.checkpoint.steers)
             .into_iter()
             .zip(deleted)
@@ -699,11 +708,12 @@ impl Turn<'_> {
                             ctx.session_id
                         );
                     }
-                    ctx.host.forget_steer(&ctx.session_id, &steer.id);
-                    ctx.push_error(format!(
+                    let warning = format!(
                         "OpenCode kept a steered message in its inbox and could not cancel it; it will run on the next turn: \"{}\"",
                         steer.display
-                    ));
+                    );
+                    ctx.push_error(warning.clone());
+                    retained_to_forget.push((steer.id, warning));
                 }
                 // Export or inbox could not be read and DELETE did not confirm removal:
                 // resolve out of pending_steers so the chat never sticks on "Steering…" and never
@@ -727,7 +737,17 @@ impl Turn<'_> {
                 }
             }
         }
-        self.commit(ctx)?;
+        // Save warnings before consuming retained queue rows; if commit fails, durably block
+        // those rows instead of losing the warning or letting the queue re-send them.
+        if let Err(error) = self.commit(ctx) {
+            for (id, warning) in retained_to_forget {
+                let _ = ctx.host.block_stop_steer(&ctx.session_id, &id, &warning);
+            }
+            return Err(error);
+        }
+        for (id, _) in retained_to_forget {
+            ctx.host.forget_steer(&ctx.session_id, &id);
+        }
         if let Some(cause) = unresolved_error {
             return Err(anyhow!(
                 "Could not confirm OpenCode steering status: {cause}"

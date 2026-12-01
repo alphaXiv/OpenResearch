@@ -727,14 +727,38 @@ impl Host {
     }
 
     pub async fn stop(&self, session_id: &str) {
+        let _ = self.stop_and_settle_steers(session_id, &[]).await;
+    }
+
+    pub(crate) async fn stop_and_settle_steers(
+        &self,
+        session_id: &str,
+        steers: &[String],
+    ) -> crate::local::opencode::InterruptedSteers {
+        let mut outcome = crate::local::opencode::InterruptedSteers::default();
         let slot = self.clients.lock().unwrap().get(session_id).cloned();
         if let Some(slot) = slot {
             let mut saved = slot.lock().await;
             if let Some(client) = saved.take() {
+                if !steers.is_empty() {
+                    client.wire.fence_steers().await;
+                    for id in steers {
+                        match client.wire.settle_steer_state(id) {
+                            (Some(true), _) => outcome.read.push(id.clone()),
+                            (None, true) => outcome.unknown.push(id.clone()),
+                            (Some(false), _) | (None, false) => {}
+                        }
+                    }
+                    if !outcome.unknown.is_empty() {
+                        outcome.unknown_reason =
+                            Some("the turn was stopped before the agent answered".into());
+                    }
+                }
                 client.shutdown().await;
             }
         }
         self.prune_slots();
+        outcome
     }
 
     fn prune_slots(&self) {

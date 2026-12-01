@@ -963,8 +963,10 @@ impl AgentHost {
             Ok::<_, crate::error::Error>(
                 waiting["data"]
                     .as_array()
-                    .into_iter()
-                    .flatten()
+                    .ok_or_else(|| {
+                        anyhow!("OpenCode's inbox response for chat {session_id} is invalid")
+                    })?
+                    .iter()
                     .filter_map(|item| item["id"].as_str().map(str::to_owned))
                     .collect::<std::collections::HashSet<String>>(),
             )
@@ -1049,8 +1051,10 @@ impl AgentHost {
             Ok::<_, crate::error::Error>(
                 export["data"]["messages"]
                     .as_array()
-                    .into_iter()
-                    .flatten()
+                    .ok_or_else(|| {
+                        anyhow!("OpenCode's transcript response for chat {session_id} is invalid")
+                    })?
+                    .iter()
                     .filter_map(|message| message["id"].as_str().map(str::to_owned))
                     .collect(),
             )
