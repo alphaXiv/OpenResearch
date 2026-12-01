@@ -79,7 +79,7 @@ function arrivedAfter(rows: Row[], newest: Row | undefined): number {
   return rows.length;
 }
 
-type Columns = { columns: string[]; signals: Signals; vs: boolean };
+type Columns = { columns: string[]; signals: Signals; vs: boolean; byNewest: boolean };
 type PageColumns = Columns & { showChange: boolean };
 
 function hasChange(lines: Line[], column: string) {
@@ -116,11 +116,11 @@ const PageRow = memo(function PageRow({ row, parent, pending, index, columns, si
   );
 });
 
-function Head({ columns, signals, vs, showChange, multiple }: PageColumns & { multiple: boolean }) {
+function Head({ columns, signals, vs, showChange, byNewest }: PageColumns) {
   const label = (column: string) => signals[column]?.label ?? column;
   return (
     <>
-      {!vs && multiple && <caption className="mb-1.5 text-start text-xs text-ink-subtext [.md_&]:px-3.5 [.md_&]:pt-1.5">{m.run_table_newest_first()}</caption>}
+      {byNewest && <caption className="sr-only">{m.run_table_newest_first()}</caption>}
       <thead className="sticky top-0 z-[1] bg-background">
         <tr className="text-xs text-ink-subtext" aria-rowindex={1}>
           {columns.map((column, index) => (
@@ -133,6 +133,11 @@ function Head({ columns, signals, vs, showChange, multiple }: PageColumns & { mu
     </>
   );
 }
+
+const parentRowsOf = (monitor: RunMonitor, block: TableBlock) => block.vs ? monitor.parent?.rows?.[block.table] ?? null : null;
+
+/** Whether a page table lists more than one of its own rows, newest first, rather than the parent's rows in its order. */
+export const newestFirst = (monitor: RunMonitor, block: TableBlock) => parentRowsOf(monitor, block) === null && (monitor.rows[block.table]?.length ?? 0) > 1;
 
 /** Height a row is guessed at before it is measured. */
 const ROW_HEIGHT = 37;
@@ -188,7 +193,7 @@ function RowBox({ lines, rows, title, returned, onNewest, ...columns }: AllRowsP
         className="max-h-96 overflow-y-auto rounded-sm [overflow-anchor:none] focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus"
       >
         <table className="w-full table-fixed border-collapse text-sm" aria-rowcount={shown.length + 1}>
-          <Head {...columns} showChange={showChange} multiple={shown.length > 1} />
+          <Head {...columns} showChange={showChange} />
           <tbody>
             {before > 0 && <tr aria-hidden="true" style={{ height: before }} />}
             {items.map((item) => <PageRow key={item.key} {...shown[item.index]} {...columns} showChange={showChange} index={item.index} measure={virtualizer.measureElement} />)}
@@ -218,7 +223,7 @@ export function Table({ monitor, block, size, live, title }: { monitor: RunMonit
   const [all, setAll] = useState(false);
   const { signals } = monitor.view;
   const rows = monitor.rows[block.table] ?? [];
-  const parentRows = block.vs ? monitor.parent?.rows?.[block.table] ?? null : null;
+  const parentRows = parentRowsOf(monitor, block);
   const vs = parentRows !== null;
   const by: VersusBy = block.vs === "step" || block.vs === "final" ? block.vs : live ? "step" : "final";
   const lines: Line[] = vs ? compared(rows, parentRows, block.columns[0], block.columns[1], by)
@@ -253,12 +258,12 @@ export function Table({ monitor, block, size, live, title }: { monitor: RunMonit
   const newest = Math.max(1, block.last ?? NEWEST);
   const shown = lines.slice(0, newest);
   const showChange = hasChange(shown, block.columns[1]);
-  const columns = { columns: block.columns, signals, vs };
+  const columns = { columns: block.columns, signals, vs, byNewest: newestFirst(monitor, block) };
   return (
     <div>
       {all ? <AllRows lines={lines} rows={rows} title={title} {...columns} /> : (
         <table className="w-full table-fixed border-collapse text-sm">
-          <Head {...columns} showChange={showChange} multiple={shown.length > 1} />
+          <Head {...columns} showChange={showChange} />
           <tbody>
             {shown.map((line) => <PageRow key={keyOf(line.id)} {...line} {...columns} showChange={showChange} />)}
           </tbody>

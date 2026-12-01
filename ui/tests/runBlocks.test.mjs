@@ -17,9 +17,9 @@ for (const size of ["clientHeight", "clientWidth", "offsetHeight", "offsetWidth"
 const text = (element) => element.textContent.replace(/[⁦-⁩]/g, "");
 const props = (monitor, block, size, live) => ({ monitor, block, size, tone: live ? "running" : "done", live });
 
-async function draw(monitor, block, size, { live = true } = {}) {
+async function draw(monitor, block, size, { live = true, wholeView = false } = {}) {
   serveApp();
-  const view = await render(createElement(Block, props(monitor, block, size, live)));
+  const view = await render(createElement(Block, { ...props(monitor, block, size, live), wholeView }));
   await settle();
   return view.container;
 }
@@ -109,6 +109,29 @@ test("stats show each latest value with its course, and say in words whether it 
   assert.match(text(asked), /12 worse than where the parent ended/, "the block's own way wins over the signal's");
 
   assert.equal((await draw(monitor, block, "strip")).textContent, "");
+});
+
+test("a stat's course is left to the chart that draws it on the run page, and kept where only the stats are cited", async () => {
+  const monitor = fixture("finetune");
+  const block = blockOf(monitor, "stats");
+  const courses = (container) => [...container.querySelectorAll("dl > div")].filter((stat) => stat.querySelector("svg polyline")).map((stat) => stat.querySelector("dt").textContent);
+  assert.deepEqual(courses(await draw(monitor, block, "page", { wholeView: true })), ["Speed"]);
+  assert.equal(courses(await draw(monitor, block, "page")).length, block.stats.length);
+});
+
+test("a table says it lists newest first only when it lists more than one of its own rows", async () => {
+  const monitor = fixture("selfplay");
+  const block = blockOf(monitor, "table");
+  const said = (container) => {
+    const hint = container.querySelector("section > div")?.textContent.includes(m.run_table_newest_first()) ?? false;
+    assert.equal(container.querySelector("caption")?.textContent === m.run_table_newest_first(), hint, "the caption says what the heading says");
+    return hint;
+  };
+  assert.ok(said(await draw(monitor, block, "page")));
+  const one = { ...monitor, rows: { ...monitor.rows, [block.table]: monitor.rows[block.table].slice(0, 1) } };
+  assert.ok(!said(await draw(one, block, "page")));
+  const parent = { ...monitor.parent, rows: { [block.table]: monitor.rows[block.table] } };
+  assert.ok(!said(await draw({ ...monitor, parent }, { ...block, vs: "final" }, "page")), "against the parent, rows follow the parent's order");
 });
 
 test("a stat asked for its best shows the best the server names, and the latest, labelled so, when it names none", async () => {
@@ -318,12 +341,15 @@ test("media shows the newest files under their names, each at its version, and s
   assert.ok(text(status).includes(m.run_media_skipped()));
 });
 
-test("text shows a dash until its latest value arrives and keeps the author's bold treatment", async () => {
+test("text shows a muted dash until its latest value arrives, then the author's bold value", async () => {
   const monitor = { ...fixture("running"), view: outcomeView, latest: {} };
   const block = outcomeView.blocks.find((entry) => "text" in entry);
   const view = await live(monitor, block);
   assert.equal(text(view.container), "Loss is —. Lower is better.");
-  assert.equal(text(view.container.querySelector("strong")), "—");
+  assert.equal(view.container.querySelector("strong"), null, "a value still pending isn't drawn as a result");
+  await view.update({ ...monitor, latest: { val_loss: null } });
+  assert.equal(text(view.container), "Loss is —. Lower is better.");
+  assert.equal(view.container.querySelector("strong"), null, "nor is a value reported as null");
   await view.update({ ...monitor, latest: { val_loss: 2.3 } });
   assert.equal(text(view.container), "Loss is 2.30. Lower is better.");
   assert.equal(text(view.container.querySelector("strong")), "2.30");

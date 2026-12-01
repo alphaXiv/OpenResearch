@@ -12,10 +12,12 @@ import { Spark } from "./Spark";
 export const midSentence = (label: string) => /^\p{Lu}{2}/u.test(label) ? label : label.charAt(0).toLocaleLowerCase(getLocale()) + label.slice(1);
 
 /**
- * Each signal's latest value, or its best where the view asks and the server says which that is, with its course and
- * how the latest compares with the parent, the block's way or else each signal's own. A page block only.
+ * Each signal's latest value, or its best where the view asks and the server says which that is, with its course unless
+ * a chart beside it draws one, and how the latest compares with the parent, the block's way or else each signal's own.
+ * A page block only.
  */
-export function Stats({ monitor, names, vs: by, live }: { monitor: RunMonitor; names: string[]; vs?: VersusBy; live: boolean }) {
+export function Stats({ monitor, names, vs: by, live, wholeView }: { monitor: RunMonitor; names: string[]; vs?: VersusBy; live: boolean; wholeView: boolean }) {
+  const charted = new Set(wholeView ? monitor.view.blocks.flatMap((block) => "chart" in block && block.from === undefined ? block.chart : []) : []);
   return (
     <dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(9.5rem,1fr))] gap-x-8 gap-y-4">
       {names.map((name) => {
@@ -30,7 +32,7 @@ export function Stats({ monitor, names, vs: by, live }: { monitor: RunMonitor; n
             <dd className="m-0 mt-0.5 flex items-center gap-2">
               <span className="text-xl font-semibold leading-tight tabular-nums text-text">{best == null && monitor.latest[name] == null ? <PendingValue /> : ltr(fmtSignal(spec, best ?? monitor.latest[name]))}</span>
               {unit && <span className="text-xs text-ink-subtext">{unit}</span>}
-              <span className="ms-auto"><Spark points={monitor.series[name] ?? []} /></span>
+              {!charted.has(name) && <Spark points={monitor.series[name] ?? []} />}
             </dd>
             {vs && (
               <dd className="m-0 mt-1 text-xs text-ink-subtext">

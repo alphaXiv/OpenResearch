@@ -12,11 +12,15 @@ import { Legend } from "./Legend";
 import { Media } from "./Media";
 import { seriesOf } from "./series";
 import { midSentence, Stats } from "./Stats";
-import { Table } from "./Table";
+import { newestFirst, Table } from "./Table";
 import { Text } from "./Text";
 
 type BlockSize = "strip" | "page";
-type BlockProps = { monitor: RunMonitor; block: ViewBlock; size: BlockSize; tone: Tone; live: boolean };
+type BlockProps = {
+  monitor: RunMonitor; block: ViewBlock; size: BlockSize; tone: Tone; live: boolean;
+  /** The surface draws every block of the view, so a stat's course is already a chart elsewhere on it. */
+  wholeView?: boolean;
+};
 
 const KINDS = ["chart", "stats", "table", "bars", "cells", "media", "text"] as const;
 
@@ -56,7 +60,7 @@ export function drawsAt(block: ViewBlock, size: BlockSize): boolean {
   return kind !== null && (size === "page" || (kind !== "stats" && kind !== "text"));
 }
 
-function Body({ monitor, block, size, tone, live, title }: BlockProps & { title: string }) {
+function Body({ monitor, block, size, tone, live, title, wholeView = false }: BlockProps & { title: string }) {
   if ("chart" in block) {
     return <Chart monitor={monitor} block={block} title={title} size={size} live={live} height={block.chart.length > 1 || block.from !== undefined ? 200 : 160} />;
   }
@@ -64,7 +68,7 @@ function Body({ monitor, block, size, tone, live, title }: BlockProps & { title:
   if ("bars" in block) return <Bars monitor={monitor} block={block} size={size} live={live} />;
   if ("cells" in block) return <Cells rows={Object.hasOwn(monitor.rows, block.cells) ? monitor.rows[block.cells] : []} size={size} live={live} />;
   if ("media" in block) return <Media gallery={monitor.media[block.media]} glob={block.media} last={block.last} runId={monitor.runId} live={live} page={size === "page"} />;
-  if ("stats" in block) return <Stats monitor={monitor} names={block.stats} vs={block.vs} live={live} />;
+  if ("stats" in block) return <Stats monitor={monitor} names={block.stats} vs={block.vs} live={live} wholeView={wholeView} />;
   return <Text monitor={monitor} template={block.text} tone={tone} />;
 }
 
@@ -89,6 +93,7 @@ export const Block = memo(function Block(props: BlockProps) {
           <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
             <h3 className="m-0 text-sm font-medium text-text">{autoDir(title)}</h3>
             {"chart" in props.block && <Legend series={seriesOf(props.monitor, props.block)} row />}
+            {"table" in props.block && newestFirst(props.monitor, props.block) && <span aria-hidden="true" className="text-xs text-ink-subtext">{m.run_table_newest_first()}</span>}
           </div>
           {body}
         </section>
