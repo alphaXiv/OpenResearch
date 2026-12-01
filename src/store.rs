@@ -920,6 +920,74 @@ fn migrate_chat_spawns(tx: &rusqlite::Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
+/// Retired permission ids that shipped builds stored, and each harness's id for them now.
+const PERMISSION_RENAMES: &[(&str, &str, &str)] = &[
+    ("claude-code", "ask", "manual"),
+    ("claude-code", "default", "manual"),
+    ("claude-code", "accept-edits", "acceptEdits"),
+    ("claude-code", "bypass", "bypassPermissions"),
+    ("codex", "auto", "approve-for-me"),
+    ("codex", "bypass", "full-access"),
+    ("codex", "accept-edits", "ask"),
+    ("codex", "acceptEdits", "ask"),
+    ("opencode", "default", "auto-approve"),
+    ("opencode", "bypass", "auto-approve"),
+    ("opencode", "ask", "auto-approve"),
+    ("opencode", "accept-edits", "auto-approve"),
+    ("opencode", "acceptEdits", "auto-approve"),
+];
+
+/// What each listed harness's `options()` advertises, and its default for any other stored id.
+const PERMISSION_IDS: &[(&str, &[&str], &str)] = &[
+    (
+        "claude-code",
+        &["manual", "acceptEdits", "plan", "auto", "bypassPermissions"],
+        "auto",
+    ),
+    (
+        "codex",
+        &["ask", "approve-for-me", "full-access"],
+        "approve-for-me",
+    ),
+    (
+        "opencode",
+        &["manual", "auto", "auto-approve"],
+        "auto-approve",
+    ),
+];
+
+/// Renames retired ids, then resets any id its harness doesn't offer to the default;
+/// `keep_unset` leaves a never-chosen (NULL) preference alone.
+fn normalize_permission_ids(
+    tx: &rusqlite::Transaction<'_>,
+    table: &'static str,
+    harness_column: &'static str,
+    mode_column: &'static str,
+    keep_unset: bool,
+) -> Result<()> {
+    let mut rename = tx.prepare(&format!(
+        "UPDATE {table} SET {mode_column} = ?3 WHERE {harness_column} = ?1 AND {mode_column} = ?2"
+    ))?;
+    for &(harness, old, new) in PERMISSION_RENAMES {
+        rename.execute(params![harness, old, new])?;
+    }
+    let mut reset = tx.prepare(&format!(
+        "UPDATE {table} SET {mode_column} = ?3
+         WHERE {harness_column} = ?1
+           AND ({mode_column} NOT IN (SELECT value FROM json_each(?2))
+                OR ({mode_column} IS NULL AND NOT ?4))"
+    ))?;
+    for &(harness, ids, fallback) in PERMISSION_IDS {
+        reset.execute(params![
+            harness,
+            serde_json::to_string(ids)?,
+            fallback,
+            keep_unset
+        ])?;
+    }
+    Ok(())
+}
+
 /// Lock wait budget for opening the store and for each later SQLite statement.
 pub(crate) const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 
@@ -2086,47 +2154,12 @@ impl Store {
              WHERE harness = 'opencode' AND permission_mode = 'plan'",
             [],
         )?;
-        for (harness, old, new) in [
-            ("claude-code", "ask", "manual"),
-            ("claude-code", "default", "manual"),
-            ("claude-code", "accept-edits", "acceptEdits"),
-            ("claude-code", "bypass", "bypassPermissions"),
-            ("codex", "auto", "approve-for-me"),
-            ("codex", "bypass", "full-access"),
-            ("codex", "accept-edits", "ask"),
-            ("codex", "acceptEdits", "ask"),
-            ("opencode", "default", "auto-approve"),
-            ("opencode", "bypass", "auto-approve"),
-            ("opencode", "ask", "auto-approve"),
-            ("opencode", "accept-edits", "auto-approve"),
-            ("opencode", "acceptEdits", "auto-approve"),
-        ] {
-            schema.execute(
-                "UPDATE chat_sessions SET permission_mode = ?3
-                 WHERE harness = ?1 AND permission_mode = ?2",
-                params![harness, old, new],
-            )?;
-        }
-        schema.execute(
-            "UPDATE chat_sessions SET permission_mode = 'auto'
-             WHERE harness = 'claude-code'
-               AND (permission_mode IS NULL OR permission_mode NOT IN
-                    ('manual', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'))",
-            [],
-        )?;
-        schema.execute(
-            "UPDATE chat_sessions SET permission_mode = 'approve-for-me'
-             WHERE harness = 'codex'
-               AND (permission_mode IS NULL OR permission_mode NOT IN
-                    ('ask', 'approve-for-me', 'full-access'))",
-            [],
-        )?;
-        schema.execute(
-            "UPDATE chat_sessions SET permission_mode = 'auto-approve'
-             WHERE harness = 'opencode'
-               AND (permission_mode IS NULL OR permission_mode NOT IN
-                    ('manual', 'auto', 'auto-approve'))",
-            [],
+        normalize_permission_ids(
+            &schema,
+            "chat_sessions",
+            "harness",
+            "permission_mode",
+            false,
         )?;
         // Seed before normalizing preferences: on the first open of an older
         // database the latest session may itself carry a retired mode or Plan.
@@ -2165,40 +2198,12 @@ impl Store {
              WHERE preferred_harness = 'claude-code' AND preferred_permission_mode = 'plan'",
             [],
         )?;
-        for (harness, old, new) in [
-            ("claude-code", "ask", "manual"),
-            ("claude-code", "default", "manual"),
-            ("claude-code", "accept-edits", "acceptEdits"),
-            ("claude-code", "bypass", "bypassPermissions"),
-            ("codex", "auto", "approve-for-me"),
-            ("codex", "bypass", "full-access"),
-            ("opencode", "default", "auto-approve"),
-            ("opencode", "bypass", "auto-approve"),
-        ] {
-            schema.execute(
-                "UPDATE ui_state SET preferred_permission_mode = ?3
-                 WHERE preferred_harness = ?1 AND preferred_permission_mode = ?2",
-                params![harness, old, new],
-            )?;
-        }
-        schema.execute(
-            "UPDATE ui_state SET preferred_permission_mode = 'auto'
-             WHERE preferred_harness = 'claude-code'
-               AND preferred_permission_mode NOT IN
-                   ('manual', 'acceptEdits', 'plan', 'auto', 'bypassPermissions')",
-            [],
-        )?;
-        schema.execute(
-            "UPDATE ui_state SET preferred_permission_mode = 'approve-for-me'
-             WHERE preferred_harness = 'codex'
-               AND preferred_permission_mode NOT IN ('ask', 'approve-for-me', 'full-access')",
-            [],
-        )?;
-        schema.execute(
-            "UPDATE ui_state SET preferred_permission_mode = 'auto-approve'
-             WHERE preferred_harness = 'opencode'
-               AND preferred_permission_mode NOT IN ('manual', 'auto', 'auto-approve')",
-            [],
+        normalize_permission_ids(
+            &schema,
+            "ui_state",
+            "preferred_harness",
+            "preferred_permission_mode",
+            true,
         )?;
         // NOTE: `reasoning_level` deliberately has NO migration for issue #123,
         // unlike the permission modes above. Rows written by older builds carry
@@ -14461,53 +14466,145 @@ pub(crate) mod tests {
 
     #[test]
     fn permission_and_plan_migration_preserves_each_harness_native_contract() {
-        let dir =
-            std::env::temp_dir().join(format!("orx-store-plan-migrate-{}", uuid::Uuid::new_v4()));
-        {
-            let store = Store::open_at(dir.clone()).unwrap();
-            for (id, harness, mode) in [
-                ("claude_manual", "claude-code", "ask"),
-                ("claude_edits", "claude-code", "accept-edits"),
-                ("claude_plan", "claude-code", "plan"),
-                ("codex_plan", "codex", "plan"),
-                ("codex_auto", "codex", "auto"),
-                ("codex_bypass", "codex", "bypass"),
-                ("codex_invalid", "codex", "retired-mode"),
-                ("open_plan", "opencode", "plan"),
-                ("open_default", "opencode", "default"),
-                ("open_ask", "opencode", "ask"),
-                ("open_manual", "opencode", "manual"),
-                ("open_auto", "opencode", "auto"),
-                ("open_bypass", "opencode", "bypass"),
-                ("open_invalid", "opencode", "retired-mode"),
-            ] {
-                let mut session = chat_session_fixture(id);
-                session.harness = harness.into();
-                session.permission_mode = Some(mode.into());
-                store.create_chat_session(&session).unwrap();
-            }
-            set_up_by_another_build(store.data_dir());
+        // (harness, stored id, chat's id and Plan after setup, preference's id after setup)
+        let cases = [
+            ("claude-code", "ask", "manual", false, "manual"),
+            ("claude-code", "default", "manual", false, "manual"),
+            (
+                "claude-code",
+                "accept-edits",
+                "acceptEdits",
+                false,
+                "acceptEdits",
+            ),
+            (
+                "claude-code",
+                "bypass",
+                "bypassPermissions",
+                false,
+                "bypassPermissions",
+            ),
+            ("claude-code", "plan", "plan", false, "auto"),
+            ("claude-code", "retired-mode", "auto", false, "auto"),
+            ("codex", "plan", "ask", true, "ask"),
+            ("codex", "auto", "approve-for-me", false, "approve-for-me"),
+            ("codex", "bypass", "full-access", false, "full-access"),
+            ("codex", "accept-edits", "ask", false, "ask"),
+            ("codex", "acceptEdits", "ask", false, "ask"),
+            (
+                "codex",
+                "retired-mode",
+                "approve-for-me",
+                false,
+                "approve-for-me",
+            ),
+            ("opencode", "plan", "auto-approve", true, "auto-approve"),
+            ("opencode", "default", "auto-approve", false, "auto-approve"),
+            ("opencode", "ask", "auto-approve", false, "auto-approve"),
+            ("opencode", "manual", "manual", false, "manual"),
+            ("opencode", "auto", "auto", false, "auto"),
+            ("opencode", "bypass", "auto-approve", false, "auto-approve"),
+            (
+                "opencode",
+                "retired-mode",
+                "auto-approve",
+                false,
+                "auto-approve",
+            ),
+            // Harnesses without a table entry keep their ids, even ids another harness retired.
+            ("cursor", "ask", "ask", false, "ask"),
+            ("antigravity", "default", "default", false, "default"),
+        ];
+        let dir = crate::local::git::TemporaryDirectory::new("orx-store-plan-migrate").unwrap();
+        let open = || Store::open_at(dir.path().to_path_buf()).unwrap();
+        let mut store = open();
+        for (index, (harness, stored, ..)) in cases.into_iter().enumerate() {
+            let mut session = chat_session_fixture(&format!("chat_{index}"));
+            session.harness = harness.into();
+            session.permission_mode = Some(stored.into());
+            store.create_chat_session(&session).unwrap();
         }
-        let store = Store::open_at(dir.clone()).unwrap();
-        let state = |id: &str| {
-            let session = store.get_chat_session(id).unwrap().unwrap();
-            (session.permission_mode.unwrap(), session.plan_mode)
+        let mut unset = chat_session_fixture("chat_unset");
+        unset.harness = "codex".into();
+        unset.permission_mode = None;
+        store.create_chat_session(&unset).unwrap();
+        set_up_by_another_build(store.data_dir());
+        let assert_chats_normalized = |store: &Store| {
+            for (index, (harness, stored, mode, plan, _)) in cases.into_iter().enumerate() {
+                let session = store
+                    .get_chat_session(&format!("chat_{index}"))
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(
+                    (session.permission_mode.as_deref(), session.plan_mode),
+                    (Some(mode), plan),
+                    "chat on {harness} stored as {stored}"
+                );
+            }
+            let unset = store.get_chat_session("chat_unset").unwrap().unwrap();
+            assert_eq!(unset.permission_mode.as_deref(), Some("approve-for-me"));
         };
-        assert_eq!(state("claude_manual"), ("manual".into(), false));
-        assert_eq!(state("claude_edits"), ("acceptEdits".into(), false));
-        assert_eq!(state("claude_plan"), ("plan".into(), false));
-        assert_eq!(state("codex_plan"), ("ask".into(), true));
-        assert_eq!(state("codex_auto"), ("approve-for-me".into(), false));
-        assert_eq!(state("codex_bypass"), ("full-access".into(), false));
-        assert_eq!(state("codex_invalid"), ("approve-for-me".into(), false));
-        assert_eq!(state("open_plan"), ("auto-approve".into(), true));
-        assert_eq!(state("open_default"), ("auto-approve".into(), false));
-        assert_eq!(state("open_ask"), ("auto-approve".into(), false));
-        assert_eq!(state("open_manual"), ("manual".into(), false));
-        assert_eq!(state("open_auto"), ("auto".into(), false));
-        assert_eq!(state("open_bypass"), ("auto-approve".into(), false));
-        assert_eq!(state("open_invalid"), ("auto-approve".into(), false));
-        let _ = std::fs::remove_dir_all(&dir);
+        store = open();
+        assert_chats_normalized(&store);
+        let preferences = cases
+            .into_iter()
+            .map(|(harness, stored, _, _, preferred)| (harness, Some(stored), Some(preferred)));
+        for (harness, stored, preferred) in preferences.chain([("codex", None, None)]) {
+            store
+                .set_preferred_agent(&StoredAgentSelection {
+                    profile: None,
+                    harness: harness.into(),
+                    model: None,
+                    service_tier: None,
+                    permission_mode: stored.map(Into::into),
+                    reasoning_level: None,
+                })
+                .unwrap();
+            set_up_by_another_build(store.data_dir());
+            store = open();
+            let agent = store.ui_state().unwrap().preferred_agent.unwrap();
+            assert_eq!(
+                agent.permission_mode.as_deref(),
+                preferred,
+                "preference for {harness} stored as {stored:?}"
+            );
+        }
+        // Setup ran again for every preference case; the chats it already normalized must hold.
+        assert_chats_normalized(&store);
+    }
+
+    #[test]
+    fn permission_tables_match_what_each_harness_offers() {
+        for &(harness, ids, fallback) in PERMISSION_IDS {
+            let options = crate::local::harness::chat_harness(harness)
+                .unwrap_or_else(|| panic!("{harness} is not a chat harness"))
+                .options();
+            let mut offered: Vec<&str> = options
+                .permission_modes
+                .iter()
+                .map(|choice| choice.id.as_str())
+                .collect();
+            offered.sort_unstable();
+            let mut listed = ids.to_vec();
+            listed.sort_unstable();
+            assert_eq!(
+                (offered, options.default_permission_mode),
+                (listed, Some(fallback)),
+                "{harness}: PERMISSION_IDS must match options(); map each id it drops in PERMISSION_RENAMES"
+            );
+        }
+        for &(harness, old, new) in PERMISSION_RENAMES {
+            let Some((_, ids, _)) = PERMISSION_IDS
+                .iter()
+                .find(|(listed, ..)| *listed == harness)
+            else {
+                panic!("{harness} has renames but no PERMISSION_IDS entry");
+            };
+            assert!(
+                !ids.contains(&old) && ids.contains(&new),
+                "{harness}: {old} -> {new}"
+            );
+        }
     }
 
     #[test]
