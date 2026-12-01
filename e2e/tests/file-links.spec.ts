@@ -1,16 +1,20 @@
-import { send, test, expect } from '../src/test.ts'
+import { expect, send, test } from '../src/test.ts'
 
-test('file citations open the artifact they name and never a missing file', async ({ page, project, agent, orx }) => {
+test('file citations in chat and experiment descriptions open existing artifacts and never missing ones', async ({ page, project, agent, orx }) => {
   const listing = await page.request.get(`${orx.url}/api/projects/${project.id}/files`)
   await expect(listing).toBeOK()
   const { dir } = await listing.json()
   agent.script('Write the results.', [
     { run: [
+      'set -e',
       `mkdir -p '${dir}/exp1' '${dir}/.scratch'`,
       `printf 'kept\\n' > '${dir}/.scratch/notes.md'`,
       `printf '| lr | loss |\\n| --- | --- |\\n| 0.1 | 0.42 |\\n' > '${dir}/exp1/results_table.md'`,
       `printf '# Summary\\n\\nLoss fell to 0.42.\\n' > '${dir}/report.md'`,
-    ].join(' && ') },
+      `printf '# Experiment\\n\\nBaseline converged cleanly.\\n' > '${dir}/summary.md'`,
+      `id=$(orx create-experiment ${project.id} --title Baseline | sed -n 's/^ *id: *//p')`,
+      `orx exp desc "$id" --set 'Findings are in <file path="summary.md" />.'`,
+    ].join('\n') },
     { say: [
       'Results are in <file path="results_table.md" />, summarized in <file path="report.md" />.',
       'Hidden notes: <file path="artifacts/.scratch/notes.md" />.',
@@ -31,39 +35,19 @@ test('file citations open the artifact they name and never a missing file', asyn
     await expect(message.getByRole('button', { name: /missing_table\.md/ })).toHaveCount(0)
     await expect(message.getByRole('button', { name: /missing_plot\.png/ })).toHaveCount(0)
   })
-  await test.step('a top-level artifact opens directly', async () => {
+  await test.step('top-level, dotfile and nested artifacts open from chat', async () => {
     await report.click()
     await expect(page.getByText('Loss fell to 0.42.', { exact: true })).toBeVisible()
-  })
-  await test.step('a dotfile artifact the listing skips still opens', async () => {
     await expect(message.getByRole('button', { name: /notes\.md/ })).toBeVisible()
-  })
-  await test.step('a nested artifact is offered by its folder', async () => {
     await table.click()
     await page.getByRole('menuitem', { name: /artifacts\/exp1/ }).click()
     await expect(page.getByText('0.42', { exact: true })).toBeVisible()
   })
-})
-
-test("an experiment's description opens the files it cites", async ({ page, project, agent, orx }) => {
-  const listing = await page.request.get(`${orx.url}/api/projects/${project.id}/files`)
-  await expect(listing).toBeOK()
-  const { dir } = await listing.json()
-  agent.script('Describe the baseline.', [
-    { run: [
-      'set -e',
-      `printf '# Summary\\n\\nLoss fell to 0.42.\\n' > '${dir}/report.md'`,
-      `id=$(orx create-experiment ${project.id} --title Baseline | sed -n 's/^ *id: *//p')`,
-      `orx exp desc "$id" --set 'Findings are in <file path="report.md" />.'`,
-    ].join('\n') },
-    { say: 'Described the baseline.' },
-  ])
-  await project.open(page)
-  await send(page, 'Describe the baseline.')
-  await expect(page.getByText('Described the baseline.', { exact: true })).toBeVisible()
-
-  await page.getByRole('button', { name: 'Experiments' }).click()
-  await page.getByRole('list', { name: 'Experiments' }).getByRole('listitem').filter({ hasText: 'Baseline' }).click()
-  await page.getByRole('button', { name: /report\.md/ }).click()
-  await expect(page.getByText('Loss fell to 0.42.', { exact: true })).toBeVisible()
+  await test.step("an experiment's description opens the file it cites", async () => {
+    await page.getByRole('button', { name: 'Experiments' }).click()
+    await page.getByRole('list', { name: 'Experiments' }).getByRole('listitem').filter({ hasText: 'Baseline' }).click()
+    const description = page.locator('.md').filter({ hasText: 'Findings are in' })
+    await description.getByRole('button', { name: /summary\.md/ }).click()
+    await expect(page.getByText('Baseline converged cleanly.', { exact: true })).toBeVisible()
+  })
 })
