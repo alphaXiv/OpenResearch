@@ -41,6 +41,7 @@ export type ChatEvent =
   | { type: "queued"; sessionId: string; items: QueuedMessage[] }
   | { type: "branch"; sessionId: string; activeLeafId: string | null }
   | { type: "report"; sessionId: string; report: ChatReport | null }
+  | { type: "swarmUpdated"; swarmId: string; sessionId: string; projectId: string; status: string }
   | { type: "reconnected" };
 
 type ChatListener = (ev: ChatEvent) => void;
@@ -415,6 +416,13 @@ export function createEvents(client: WorkspaceClient) {
         es.addEventListener("chat.report", (e) => {
           const d = parse<{ sessionId: string; report?: ChatReport | null }>(e);
           if (d?.sessionId && d.report !== undefined) emitChat({ type: "report", sessionId: d.sessionId, report: d.report });
+        });
+        es.addEventListener("swarm.updated", (e) => {
+          const d = parse<{ swarmId: string; sessionId: string; projectId: string; status: string }>(e);
+          if (d?.swarmId) {
+            emitProjectActivityEvent();
+            emitChat({ type: "swarmUpdated", ...d });
+          }
         });
         es.addEventListener("harness.auth", (e) => {
           const d = parse<HarnessAuthEvent>(e);

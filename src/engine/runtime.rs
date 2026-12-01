@@ -153,6 +153,7 @@ impl Key {
     fn budget(&self) -> Duration {
         match self {
             Self::Ssh { .. } | Self::Slurm { .. } => Duration::from_secs(25),
+            Self::Api { provider, .. } if provider == "k8s_job" => Duration::from_secs(25),
             Self::Local => crate::config::paced(Duration::from_secs(1)),
             _ => Duration::from_secs(10),
         }
