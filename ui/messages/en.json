@@ -159,6 +159,7 @@
   "exp_hover_card_from": "from",
   "exp_hover_card_logs": "Logs",
   "experiment_overview_code": "Code",
+  "experiment_overview_commit": "Commit",
   "experiment_overview_created": "created",
   "experiment_overview_description": "Description",
   "experiment_overview_duration": "Duration",

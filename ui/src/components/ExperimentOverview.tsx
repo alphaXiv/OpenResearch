@@ -5,6 +5,7 @@ import {
   ArrowUpRight,
   ChartLine,
   FolderTree,
+  GitCommitHorizontal,
   GitCompareArrows,
   Terminal,
 } from "lucide-react";
@@ -233,6 +234,12 @@ export function ExperimentOverview({
               repo={project.githubEnabled ? project.githubRepo : ""}
               branch={experiment.branchName}
            />
+            {run?.commitSha && (
+              <span title={m.experiment_overview_commit()}>
+                <GitCommitHorizontal size={14} aria-hidden="true" />
+                <code>{run.commitSha.slice(0, 7)}</code>
+              </span>
+            )}
             {parentExperiment && (
               <span>
                 {m.experiment_overview_from()} <code>{parentExperiment.slug}</code>
