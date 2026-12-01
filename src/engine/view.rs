@@ -3476,13 +3476,42 @@ mod tests {
 
     #[test]
     fn each_mistake_says_where() {
-        let unknown = problem("<view><html/></view>");
-        assert_eq!((unknown.line, unknown.column), (1, 7));
-        let attribute = problem("<view>\n  <chart y=\"loss\" scale=\"log\"/>\n</view>");
-        assert_eq!((attribute.line, attribute.column), (2, 19));
-        assert!(problem(&format!("<view/>{}", " ".repeat(MAX_BYTES)))
-            .message
-            .starts_with("the view is"));
+        let cases = [
+            ("<view><html/></view>", 1, 7),
+            ("<view>\n  <chart y=\"loss\" scale=\"log\"/>\n</view>", 2, 19),
+            ("<signal name=\"loss\" digits=\"13\"/><view/>", 1, 21),
+            ("<signal name=\"loss\" better=\"down\"/><view/>", 1, 21),
+            ("<signal name=\"a\"/><signal name=\"a\"/><view/>", 1, 19),
+            ("<signal name=\"a\"/>", 1, 1),
+            ("<view/><view/>", 1, 8),
+            ("<chart y=\"a\"/><view/>", 1, 1),
+            ("<view><signal name=\"a\"/><chart y=\"a\"/></view>", 1, 7),
+            ("<view><series x=\"a\" y=\"b\"/></view>", 1, 7),
+            ("<view><chart/></view>", 1, 7),
+            ("<view><chart y=\"loss\" x=\"step\"/></view>", 1, 23),
+            ("<view><chart from=\"t\" y=\"a\"/></view>", 1, 7),
+            ("<view><chart y=\"a b c d e f g h i\"/></view>", 1, 14),
+            ("<view><chart y=\"val-loss\"/></view>", 1, 14),
+            ("<view>loss</view>", 1, 7),
+            ("<view><chart y=\"a\"></view>", 1, 20),
+            ("<!DOCTYPE x [<!ENTITY a \"b\">]><view/>", 1, 1),
+            ("<signal name=\"v\" values='{\"1\":\"valid\"}'/><view/>", 1, 18),
+            ("<signal name=\"v\" pick=\"best\"/><view/>", 1, 1),
+            ("<view><chart y=\"a\"><series x=\"b\" y=\"c\"/></chart></view>", 1, 7),
+            ("<view><chart><series x=\"b\" y=\"c\"/></chart></view>", 1, 14),
+            ("<view><chart from=\"t\" ghost=\"parent\"><series x=\"b\" y=\"c\" ghost=\"no\"/></chart></view>", 1, 58),
+            ("<view><chart from=\"t\" x=\"a\" y=\"b\" x-range=\"run\"/></view>", 1, 35),
+            ("<view><chart y=\"loss\" x-range=\"all\"/></view>", 1, 23),
+            ("<view><stats of=\"loss\" vs=\"parent\"/></view>", 1, 24),
+            ("<signal name=\"loss\" vs=\"best\"/><view/>", 1, 21),
+            ("<view><table name=\"t\" columns=\"a b\" vs=\"here\"/></view>", 1, 37),
+        ];
+        for (markup, line, column) in cases {
+            let problem = problem(markup);
+            assert_eq!((problem.line, problem.column), (line, column), "{markup}");
+        }
+        let oversized = problem(&format!("<view/>{}", " ".repeat(MAX_BYTES)));
+        assert_eq!((oversized.line, oversized.column), (1, 1));
     }
 
     #[test]

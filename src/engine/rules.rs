@@ -835,6 +835,44 @@ mod tests {
     }
 
     #[test]
+    fn invalid_rules_are_refused() {
+        let rule = json!({"name": "nan", "text": "t", "does": "stop", "when": {"kind": "nonFinite", "signal": "loss"}});
+        for rules in [
+            json!({}),
+            json!(vec![json!({"name": "r"}); 33]),
+            json!([rule, rule]),
+            json!([{"name": "nan", "does": "stop", "when": {"kind": "nonFinite", "signal": "loss"}}]),
+            json!([{"name": "", "text": "t", "does": "stop", "when": {}}]),
+            json!([{"name": "n", "text": "t", "does": "halt", "when": {}}]),
+            json!([{"name": "n", "text": "t", "does": "stop", "when": {}, "if": 1}]),
+        ] {
+            assert!(parse(&rules).is_err(), "{rules}");
+        }
+        for when in [
+            json!({"kind": "lossAbove", "value": 3}),
+            json!({"nonFinite": "loss"}),
+            json!({"kind": true}),
+            json!({"kind": "nonFinite", "signal": "loss", "noProgress": {"seconds": 1}}),
+            json!({"kind": "nonFinite", "signal": "a b"}),
+            json!({"kind": "nonFinite", "signal": "loss", "reports": 0}),
+            json!({"kind": "nonFinite", "signal": "loss", "reports": 257}),
+            json!({"kind": "compare", "signal": "a", "op": "eq", "value": 1}),
+            json!({"kind": "compare", "signal": "a", "op": "lt"}),
+            json!({"kind": "compare", "signal": "a", "op": "lt", "value": "NaN"}),
+            json!({"kind": "compare", "signal": "a", "op": "lt", "value": 1, "x": 1}),
+            json!({"kind": "noImprovement", "signal": "a", "min": 0, "reports": 3, "better": "up"}),
+            json!({"kind": "noImprovement", "signal": "a", "min": 0, "better": "lower"}),
+            json!({"kind": "noProgress", "seconds": 0}),
+            json!({"kind": "costAbove", "usd": 0}),
+            json!({"kind": "noProgress", "seconds": 600, "reports": 1}),
+            json!({"kind": "costAbove", "usd": 5, "reports": 1}),
+            json!({"kind": "projectedFinishPastLimit", "reports": 1}),
+        ] {
+            assert!(one(when.clone()).is_err(), "{when}");
+        }
+    }
+
+    #[test]
     fn a_rule_a_newer_orx_declared_stops_a_launch_with_what_to_do() {
         let settings = json!({"rules": [{"name": "r", "text": "t", "does": "stop", "when": {"kind": "lossAbove", "value": 3}}]});
         let error = freeze("exp", Some(&settings.to_string()), false)
