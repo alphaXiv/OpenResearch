@@ -1,10 +1,10 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import { useWorkspace } from "../workspace";
 import type { DialogContentProps } from "../dialog";
 
 import { useQuery } from "@tanstack/react-query";
-import { type AcpDefinition } from "../api";
+import type { AcpDefinition } from "../api";
 
 import { formatAcpCommand, parseAcpCommand, validAcpLaunch } from "../acp";
 import { m } from "../paraglide/messages.js";
@@ -43,7 +43,7 @@ export function AcpHarnessDialog({ definition, customOnly = false, cancel, confi
   const valid = parsed !== null && validAcpLaunch(name, parsed.executable, parsed.arguments);
   const invalidCommand = commandTouched && command.trim().length > 0 && !parsed;
   const launch = parsed ? { name, ...parsed } : null;
-  const changePreset = (id: string) => {
+  const changePreset = useCallback((id: string) => {
     const selected = presets.data?.find((option) => option.id === id);
     if (id !== "custom" && !selected) return;
     setPreset(id);
@@ -52,10 +52,10 @@ export function AcpHarnessDialog({ definition, customOnly = false, cancel, confi
     setCommandTouched(false);
     setConnected(null);
     setError(null);
-  };
+  }, [presets.data]);
   useEffect(() => {
     if (preset === null && presets.data?.[0]) changePreset(presets.data[0].id);
-  }, [preset, presets.data]);
+  }, [preset, presets.data, changePreset]);
   const run = async (test: boolean) => {
     if (busy || !valid || !launch) return;
     if (test) setBusy(true);

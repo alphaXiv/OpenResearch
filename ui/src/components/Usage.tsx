@@ -16,6 +16,7 @@ import { harnessLabel } from "./ModelPicker";
 import { harnessMark } from "./pickerAgents";
 import { Button, showAlert, Tooltip } from "./ui";
 import { cn } from "./ui/cn";
+import { errorText } from "../errorText";
 
 /** A window at or under this much left is low: amber, and its "left" rides on the composer's trigger. */
 export const LOW_PERCENT = 20;
@@ -162,7 +163,7 @@ export function PlanRows({ plan, agent, first, onUpdate }: {
       {plan.windows.length > 0 && plan.readAt && <span>{m.usage_as_of({ time: fmtClock(Date.parse(plan.readAt)) })}</span>}
       <Tooltip content={plan.error.message}><Info size={12} aria-hidden="true" /></Tooltip>
       <Button size="small" variant="ghost" className={ROW_ACTION} disabled={retry.isMutating} onClick={() => retry.run(workspace)}>{m.usage_try_again()}</Button>
-      {retry.error != null && <p role="alert" dir="auto" className="m-0 basis-full text-accent-red">{retry.error instanceof Error ? retry.error.message : String(retry.error)}</p>}
+      {retry.error != null && <p role="alert" dir="auto" className="m-0 basis-full text-accent-red">{errorText(retry.error)}</p>}
     </div>}
   </>;
 }

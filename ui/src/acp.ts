@@ -72,7 +72,7 @@ export function sessionAcpHarness(session: ChatSession | null | undefined, catal
     options: session.harnessOptions ?? catalog?.options ?? { permissionModes: [], reasoningLevels: [], defaultPermissionMode: null, defaultReasoningLevel: null },
   } : catalog;
   if (!harness?.id.startsWith("acp:")) return harness;
-  return { ...harness, options: { ...harness.options,
+  return { ...harness, options: { ...harness.options, reasoningLevels: harness.options?.reasoningLevels ?? [],
     permissionModes: (harness.options?.permissionModes ?? []).map((choice) => choice.id === "ask"
       ? { ...choice, label: m.acp_approval_ask(), description: m.acp_approval_ask_description() }
       : choice.id === "auto-approve"

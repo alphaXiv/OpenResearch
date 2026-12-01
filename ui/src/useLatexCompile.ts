@@ -110,7 +110,7 @@ export function useLatexCompile({
     setNote(null);
     compileLatex(projectId, filePath, { sessionId })
       .then((result) => {
-        const pdfPath = result.pdfPath;
+        const { pdfPath } = result;
         if (result.ok && pdfPath) {
           setCompiled((prev) => ({
             path: pdfPath,
@@ -121,7 +121,7 @@ export function useLatexCompile({
           setNote(result.note);
           // A document that built despite errors still shows the log — the
           // errors are usually why a reference or a float looks wrong.
-          if (result.hadErrors) setLog(result.log?.trim() || null);
+          if (result.hadErrors) setLog(result.log.trim() || null);
           showPdfPane(true);
           return;
         }
@@ -129,7 +129,7 @@ export function useLatexCompile({
         setBuiltWithErrors(false);
         setNote(result.note);
         setShowPdf(false);
-        setLog(result.log?.trim() || m.latex_no_pdf_or_log());
+        setLog(result.log.trim() || m.latex_no_pdf_or_log());
       })
       .catch((e: unknown) => {
         setCompiled(null);
@@ -142,7 +142,7 @@ export function useLatexCompile({
         compilingRef.current = false;
         setCompiling(false);
       });
-  }, [projectId, filePath, sessionId, showPdfPane]);
+  }, [compileLatex, projectId, filePath, sessionId, showPdfPane]);
 
   // Render the real document on open. Once per file: a compile that fails must
   // not spin, and the user can retry from the header.

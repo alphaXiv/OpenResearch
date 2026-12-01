@@ -1,2 +1,4 @@
 node_modules/
 dist/
+project.inlang/*
+!project.inlang/settings.json

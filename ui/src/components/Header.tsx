@@ -225,7 +225,7 @@ function DevCommit() {
     queryKey: ["dev-commit"],
     queryFn: async (): Promise<Commit> => {
       const res = await fetch("/__dev/commit", { headers: { accept: "application/json" } });
-      const body = await res.json();
+      const body = (await res.json()) as Commit & { error?: string };
       if (!res.ok) throw new Error(body.error);
       return body;
     },
@@ -242,7 +242,7 @@ function DevCommit() {
       <div className="flex items-center gap-3">
         <span className="text-subtext">{m.header_dev_commit()}</span>
         {commit.data && <span className="min-w-0 truncate font-mono text-xs text-subtext">{ltr([commit.data.id, commit.data.ref].filter(Boolean).join(" "))}</span>}
-        <IconButton size="small" className="ms-auto" aria-label={refreshLabel} disabled={commit.isFetching} onClick={() => commit.refetch()}>
+        <IconButton size="small" className="ms-auto" aria-label={refreshLabel} disabled={commit.isFetching} onClick={() => { void commit.refetch(); }}>
           <RefreshCw size={14} className={commit.isFetching ? "animate-spin" : undefined} />
         </IconButton>
       </div>

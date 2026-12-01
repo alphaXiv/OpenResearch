@@ -6,7 +6,8 @@ import type { WorkspaceClient } from "./client";
 import { readLiveSnapshot, mergeLiveList, markLiveUpdate } from "./live";
 import { mutations } from "./mutations";
 import type { Workspace } from "../workspace";
-import { CancelledError, infiniteQueryOptions, queryOptions, type InfiniteData, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import { CancelledError, InfiniteQueryObserver, infiniteQueryOptions, notifyManager, queryOptions, useQueryClient, type InfiniteData, type InfiniteQueryObserverResult, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import type * as api from "../api";
 import type { ShownRun } from "../runMonitor/types";
 
@@ -88,7 +89,7 @@ export function createChatQueries(
         signal.throwIfAborted();
         const current = client.getQueryData<Awaited<ReturnType<typeof api.getChatMessages>>>(queryKey);
         // A local turn or branch choice can precede its persisted server event.
-        const newUser = before !== undefined && data.messages.some((message) => message.role === "user" && !before?.messages.some((old) => old.id === message.id));
+        const newUser = before !== undefined && data.messages.some((message) => message.role === "user" && !before.messages.some((old) => old.id === message.id));
         const optimistic = newUser
           ? []
           : (current?.messages.filter((message) =>
@@ -253,11 +254,38 @@ function inChatTurn<T>(id: string, ws: Workspace, sessionId: string, write: () =
   const [turn, ...rest] = heldTurns.get(key) ?? [];
   if (rest.length) heldTurns.set(key, rest);
   else heldTurns.delete(key);
-  return turn!.run(write);
+  return turn.run(write);
 }
 
 type SidebarFilter = "active" | "archived" | "all";
 type SidebarList = InfiniteData<SidebarChatPage>;
+
+/** `useInfiniteQuery` of each workspace's sidebar list, for a set of workspaces that changes. */
+export function useSidebarLists(lists: { workspace: Workspace; enabled: boolean }[], filter: SidebarFilter) {
+  const queryClient = useQueryClient();
+  const options = lists.map(({ workspace, enabled }) => ({ ...workspace.queries.listSidebarChatSessionsQuery(filter), enabled }));
+  const identities = lists.map(({ workspace }) => workspace.identity).join("\0");
+  const createObservers = () => options.map((option) => new InfiniteQueryObserver(queryClient, option));
+  const created = useRef<{ queryClient: QueryClient; identities: string; observers: ReturnType<typeof createObservers> } | null>(null);
+  if (created.current?.queryClient !== queryClient || created.current.identities !== identities) {
+    created.current = { queryClient, identities, observers: createObservers() };
+  }
+  const { observers } = created.current;
+  useEffect(() => observers.forEach((observer, index) => observer.setOptions(options[index])));
+
+  const snapshot = useRef<InfiniteQueryObserverResult<SidebarList>[]>([]);
+  const read = () => {
+    const next = observers.map((observer) => observer.getCurrentResult());
+    const same = next.length === snapshot.current.length && next.every((result, index) => result === snapshot.current[index]);
+    if (!same) snapshot.current = next;
+    return snapshot.current;
+  };
+  const subscribe = useCallback((onChange: () => void) => {
+    const offs = observers.map((observer) => observer.subscribe(notifyManager.batchCalls(onChange)));
+    return () => offs.forEach((off) => off());
+  }, [observers]);
+  return useSyncExternalStore(subscribe, read, read);
+}
 type PendingWrite = { fields: Partial<ChatSession>; moving: boolean };
 
 /**
@@ -301,7 +329,7 @@ function putSidebarRow(data: SidebarList, filter: SidebarFilter, id: string, row
 }
 
 /** Whether `a` lists after `b`, in the server's newest-first order. */
-const sortsAfter = (a: { updatedAt: number; id: string }, b: { updatedAt: number; id: string }) =>
+export const sortsAfter = (a: { updatedAt: number; id: string }, b: { updatedAt: number; id: string }) =>
   a.updatedAt < b.updatedAt || a.updatedAt === b.updatedAt && a.id < b.id;
 
 /** The server's counts with the moves in flight that it has not shown yet. */
@@ -319,16 +347,18 @@ function withPendingMoves(identity: unknown, totals: SidebarChatTotals): Sidebar
 }
 
 function withCounts(data: SidebarList, filter: SidebarFilter, totals: SidebarChatTotals): SidebarList {
-  const [first, ...rest] = data.pages;
+  const first = data.pages.at(0);
   if (!first) return data;
+  const rest = data.pages.slice(1);
   const total = filter === "all" ? totals.active + totals.archived : totals[filter];
   return { ...data, pages: [{ ...first, total, totals }, ...rest] };
 }
 
 /** Moves one chat between the sections' counts; a server without `totals` counts each list on its own. */
 function shiftCounts(data: SidebarList, filter: SidebarFilter, archived: boolean): SidebarList {
-  const [first, ...rest] = data.pages;
+  const first = data.pages.at(0);
   if (!first) return data;
+  const rest = data.pages.slice(1);
   const step = archived ? 1 : -1;
   if (first.totals) return withCounts(data, filter, { active: first.totals.active - step, archived: first.totals.archived + step });
   if (first.total === undefined || filter === "all") return data;
@@ -353,7 +383,7 @@ function findSidebarRow(client: QueryClient, family: QueryKey, id: string) {
 }
 
 function withPending(identity: unknown, row: ChatSession) {
-  return Object.assign({ ...row }, ...(pendingIn(identity).get(row.id) ?? []).map((write) => write.fields));
+  return (pendingIn(identity).get(row.id) ?? []).reduce<ChatSession>((merged, write) => Object.assign(merged, write.fields), { ...row });
 }
 
 /** A card that shows a write's move means the server's counts include it. */
@@ -648,6 +678,27 @@ export const mutRetryQueuedMessage = mutations.define({
   },
   key: ({ args: [ws, sessionId] }) => [ws.identity, sessionId],
   describe: "retry the queued message",
+  describeResult: null,
+});
+
+export const mutSteerQueuedMessage = mutations.define({
+  id: "chat/queue/steer",
+  mutate: (ws: Workspace, sessionId: string, itemId: string) => ws.api.steerQueuedMessage(sessionId, itemId),
+  optimistic({ helpers, args: [ws, sessionId, itemId] }) {
+    helpers(ws.queryClient).updateExisting(ws.queries.getChatMessagesQuery(sessionId), (snapshot) => {
+      const target = snapshot.queued.find((item) => item.id === itemId);
+      if (!target) return snapshot;
+      return {
+        ...snapshot,
+        queued: [
+          ...snapshot.queued.filter((item) => item.id !== itemId),
+          { ...target, dispatchState: "steering" as const, canSteer: false },
+        ],
+      };
+    });
+  },
+  key: ({ args: [ws, sessionId] }) => [ws.identity, sessionId],
+  describe: "steer with the queued message",
   describeResult: null,
 });
 

@@ -78,7 +78,7 @@ URLs, and exits. desktop also opens the app window. restart rebuilds the backend
 The first run starts with onboarding done. A state flag replaces .dev/live, keeping the old one
 as .dev/states/previous:
   --onboarding   start empty, at onboarding
-  --copy         copy your installed app's database and run logs
+  --copy         copy your installed app's database, run logs and run signals
   --state NAME   load a state saved with \`save NAME\``
 
 const env = {
@@ -329,8 +329,10 @@ async function replaceLive(seed: Seed) {
     const source = installedDataDir()
     if (!existsSync(path.join(source, 'orx.db'))) throw new Error(`No database at ${source}`)
     await backupDatabase(path.join(source, 'orx.db'), path.join(next, 'data', 'orx.db'))
-    const runLogs = path.join(source, 'run-logs')
-    if (existsSync(runLogs)) await copyState(runLogs, path.join(next, 'data', 'run-logs'))
+    for (const runData of ['run-logs', 'run-signals']) {
+      const from = path.join(source, runData)
+      if (existsSync(from)) await copyState(from, path.join(next, 'data', runData))
+    }
   }
 
   const loaded = seed.kind === 'state' ? `Loaded ${seed.name}` : seed.kind === 'copy' ? "Copied your installed app's database" : 'Started fresh at onboarding'

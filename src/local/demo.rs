@@ -2121,62 +2121,69 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    fn assert_onboarding_seeds_full_demo(prewarmed: bool, harness: &str) {
+        let root = super::super::git::TemporaryDirectory::new("orx-demo-onboarding").unwrap();
+        let data = root.path().join("data");
+        let repo = data.join("repos").join(OWNER).join(REPO);
+        let bare = data.join("demo-repos").join("nanochat.git");
+        let store = Store::open_at(data.clone()).unwrap();
+        if prewarmed {
+            prewarm_repository(&repo, &bare).unwrap();
+            assert!(!repo.exists());
+            assert!(bare.join("HEAD").is_file());
+        } else if harness.starts_with("acp:") {
+            prepare_origin(&bare);
+        }
+
+        let completion = seed_at(
+            &store,
+            &data,
+            &repo,
+            DemoSelection {
+                profile: None,
+                harness: harness.into(),
+                model: None,
+                permission_mode: None,
+                reasoning_level: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(completion.project.id, PROJECT_ID);
+        if harness.starts_with("acp:") {
+            for id in [SESSION_ID, FIGURE_SESSION_ID, LITERATURE_SESSION_ID] {
+                assert_eq!(
+                    store.acp_session_state(id).unwrap().unwrap().launch.id,
+                    harness
+                );
+            }
+        }
+        assert_eq!(
+            store.list_experiments_by_project(PROJECT_ID).unwrap().len(),
+            3
+        );
+        assert_eq!(
+            store
+                .list_chat_sessions_by_project(PROJECT_ID)
+                .unwrap()
+                .len(),
+            3
+        );
+    }
+
+    #[test]
+    fn cold_onboarding_seeds_full_demo() {
+        assert_onboarding_seeds_full_demo(false, "codex");
+    }
+
     #[test]
     fn prewarmed_onboarding_seeds_full_demo() {
+        assert_onboarding_seeds_full_demo(true, "codex");
+    }
+
+    #[test]
+    fn acp_onboarding_seeds_demo_sessions() {
         let acp_id = crate::local::acp::presets()[0].launch.id.clone();
-        for (prewarmed, harness) in [(false, "codex"), (true, "codex"), (false, acp_id.as_str())] {
-            let root = super::super::git::TemporaryDirectory::new("orx-demo-onboarding").unwrap();
-            let data = root.path().join("data");
-            let repo = data.join("repos").join(OWNER).join(REPO);
-            let bare = data.join("demo-repos").join("nanochat.git");
-            let store = Store::open_at(data.clone()).unwrap();
-            if prewarmed {
-                prewarm_repository(&repo, &bare).unwrap();
-                assert!(!repo.exists());
-                assert!(bare.join("HEAD").is_file());
-            } else if harness.starts_with("acp:") {
-                prepare_origin(&bare);
-            }
-            let started = std::time::Instant::now();
-            let completion = seed_at(
-                &store,
-                &data,
-                &repo,
-                DemoSelection {
-                    profile: None,
-                    harness: harness.into(),
-                    model: None,
-                    permission_mode: None,
-                    reasoning_level: None,
-                },
-            )
-            .unwrap();
-            println!(
-                "onboarding_{}_ms={}",
-                if prewarmed { "warm" } else { "cold" },
-                started.elapsed().as_millis()
-            );
-            assert_eq!(completion.project.id, PROJECT_ID);
-            if harness.starts_with("acp:") {
-                for id in [SESSION_ID, FIGURE_SESSION_ID, LITERATURE_SESSION_ID] {
-                    assert_eq!(
-                        store.acp_session_state(id).unwrap().unwrap().launch.id,
-                        harness
-                    );
-                }
-            }
-            assert_eq!(
-                store.list_experiments_by_project(PROJECT_ID).unwrap().len(),
-                3
-            );
-            assert_eq!(
-                store
-                    .list_chat_sessions_by_project(PROJECT_ID)
-                    .unwrap()
-                    .len(),
-                3
-            );
-        }
+        assert_onboarding_seeds_full_demo(false, &acp_id);
     }
 
     #[test]

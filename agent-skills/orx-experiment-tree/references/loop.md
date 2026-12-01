@@ -1,7 +1,7 @@
 # The auto-research loop
 
 To drive a project toward a goal (e.g. "best convergence for d=8"), this is the
-intended flow. Never edit a frozen node or rewrite the run command.
+intended flow. Never edit a frozen node's branch or rewrite the run command.
 
 1. **Read the baseline's code.** You already sit in a private Git worktree of the
    project's repository. Check out the branch and read it with your normal tools
@@ -13,7 +13,8 @@ intended flow. Never edit a frozen node or rewrite the run command.
    from different rounds into one batch; that produces a flat fan.
 3. **Create the round as a bush, and pick its parent deliberately.** All of this
    round's options are **siblings under one parent**. The title is the idea, the
-   description is the concrete change you'll make on that node's branch. The
+   description says in two or three sentences why the node exists and the
+   change you'll make on its branch (references/notes.md). The
    user reads the title beside the run's progress, among its siblings: keep it
    short, the setting that varies first ("Depth 4 at 2e15 FLOPs", "LR 3e-4").
    The parent is:
@@ -25,13 +26,13 @@ intended flow. Never edit a frozen node or rewrite the run command.
    ```sh
    # Round 1: one decision (the LR), its options fanned off the baseline.
    orx create-experiment --parent <baseId> --title "LR 2e-5" \
-     --description "Set the LR in config.yaml to 2e-5; change nothing else."
+     --description "Is the default LR too high? Set the LR in config.yaml to 2e-5."
    orx create-experiment --parent <baseId> --title "LR 3e-5" \
-     --description "Set the LR in config.yaml to 3e-5; change nothing else."
+     --description "Is the default LR too high? Set the LR in config.yaml to 3e-5."
 
    # Round 2: LR 3e-5 won, so the next decision (architecture) descends onto it.
    orx create-experiment --parent <lr3e5WinnerId> --title "Wider MLP" \
-     --description "On top of the LR-3e-5 winner, widen the MLP hidden dim 1024→2048 in model.py."
+     --description "Is the model capacity-bound? On top of the LR-3e-5 winner, widen the MLP hidden dim 1024→2048 in model.py."
    ```
    The child inherits its parent's run command automatically. You don't set it,
    and you never give siblings different commands or env vars.
@@ -74,5 +75,9 @@ intended flow. Never edit a frozen node or rewrite the run command.
      produces a flat, sweep-only tree.
    - **Stop**: goal met, or the branch is exhausted.
 
-   Frozen nodes stay untouched throughout: promotion moves the *focal parent*
-   down the tree, it never rewrites a node that already measured something.
+   Once a run answers a node, add what it taught to its description
+   (references/notes.md).
+
+   Frozen branches stay untouched throughout: promotion moves the *focal
+   parent* down the tree, it never rewrites the code of a node that already
+   measured something.

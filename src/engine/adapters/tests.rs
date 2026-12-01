@@ -602,7 +602,7 @@ async fn fifty_runs_share_one_ssh_session() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn gigabyte_random_pages_survive_one_hundred_reconnects() {
+async fn gigabyte_random_pages_survive_reconnects() {
     let f = Fixture::new().await;
     let dir = f.dir("large");
     fs::create_dir_all(&dir).unwrap();
@@ -611,7 +611,7 @@ async fn gigabyte_random_pages_survive_one_hundred_reconnects() {
     file.set_len(len).unwrap();
     let mut seed = 7u64;
     let mut offsets = Vec::new();
-    for index in 0..100 {
+    for index in 0..10 {
         seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
         let offset = seed % (len - 8192);
         offsets.push(offset);

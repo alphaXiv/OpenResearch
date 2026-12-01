@@ -227,8 +227,8 @@ export function logoMark(pin: string | undefined): ((size: number) => ReactNode)
   return undefined;
 }
 
-const ACP_LOGOS: Record<string, Brand> = { dsh: "deepseek", kimi: "kimi", mcode: "minimax", "zcode-acp-server": "zcode", "pi-acp": "pi", devin: "devin", grok: "grok", omp: "oh-my-pi", fx: "fx" };
-const ACP_PRESET_LOGOS: Record<string, Brand> = {
+const ACP_LOGOS: Partial<Record<string, Brand>> = { dsh: "deepseek", kimi: "kimi", mcode: "minimax", "zcode-acp-server": "zcode", "pi-acp": "pi", devin: "devin", grok: "grok", omp: "oh-my-pi", fx: "fx" };
+const ACP_PRESET_LOGOS: Partial<Record<string, Brand>> = {
   "acp:dee4a440-fd64-4217-a4a7-1d4c148c0dd1": "deepseek",
   "acp:a8b48911-e95c-42cb-bc35-bab3aa83e5e2": "kimi",
   "acp:1dba9897-707b-4cd8-b595-c8c26115f563": "minimax",

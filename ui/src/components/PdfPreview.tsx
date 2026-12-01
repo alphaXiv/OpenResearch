@@ -2,7 +2,6 @@
 // Safari, WebKitGTK, and Chromium work; older engines fall back to the download link.
 import "pdfjs-dist/legacy/web/pdf_viewer.css";
 import { getDocument, PDFWorker, version } from "pdfjs-dist/legacy/build/pdf.mjs";
-import PdfWorker from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?worker";
 import {
   EventBus,
   LinkTarget,
@@ -25,7 +24,7 @@ if (!(Symbol.asyncIterator in ReadableStream.prototype)) {
   Object.defineProperty(ReadableStream.prototype, Symbol.asyncIterator, {
     configurable: true,
     writable: true,
-    value: async function* (this: ReadableStream) {
+    async *value (this: ReadableStream<unknown>) {
       const reader = this.getReader();
       try {
         for (;;) {
@@ -42,7 +41,7 @@ if (!(Symbol.asyncIterator in ReadableStream.prototype)) {
 
 // Passed to every load, so destroying one document's task leaves the worker to
 // the next; a task that made its own would tear it down with it.
-const worker = PDFWorker.create({ port: new PdfWorker() });
+const worker = PDFWorker.create({ port: new Worker(new URL("pdfjs-dist/legacy/build/pdf.worker.min.mjs", import.meta.url), { type: "module" }) });
 
 // Versioned because the server caches these unhashed files as immutable; see
 // the pdfjs plugin in vite.config.ts.
@@ -147,7 +146,7 @@ export default function PdfPreview({
       resize.disconnect();
       // Cancels rendering and releases the text layers, which PDF.js otherwise
       // keeps in a module-level map. The typings don't admit null.
-      Reflect.apply(viewer.setDocument, viewer, [null]);
+      Reflect.apply(viewer.setDocument.bind(viewer), undefined, [null]);
       listeners.abort();
       void task.destroy();
       viewerRef.current = null;

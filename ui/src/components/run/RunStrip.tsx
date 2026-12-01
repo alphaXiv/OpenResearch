@@ -25,8 +25,8 @@ type OpenRun = (runId: string, intent: TabOpenIntent, seek?: LogSeek) => void;
 export type StripMonitor = { status: "loading" } | { status: "error"; retry: () => void; data: RunMonitor | null } | { status: "ready"; data: RunMonitor } | null;
 
 /** The chart a live run is drawn by: the view's first in the current stage with a line of its own to draw. */
-export function liveChart(model: RunModel, data: RunMonitor | null): ChartBlock | undefined {
-  if (!model.live || !data) return undefined;
+export function liveChart(live: boolean, data: RunMonitor | null): ChartBlock | undefined {
+  if (!live || !data) return undefined;
   const phase = data.progress ? data.phases[data.progress.phase]?.name : undefined;
   return data.view.blocks.find((block): block is ChartBlock => "chart" in block
     && (!block.phase || block.phase === phase)
@@ -54,7 +54,8 @@ function Hero({ model, monitor, block }: { model: RunModel; monitor: RunMonitor 
 /** A contact notice's first action as a compact button, the rest in its menu. */
 function ContactActions({ actions }: { actions: ContactAction[] }) {
   const { portalContainer } = useContext(WorkspaceDomContext);
-  const [main, ...more] = actions;
+  const main = actions.at(0);
+  const more = actions.slice(1);
   if (!main) return null;
 
   const Icon = main.icon;
@@ -96,7 +97,7 @@ export function RunStrip({ model, monitor, agent, label, open, onToggle, onOpenR
   onOpenRunPage?: (run: Run, intent: TabOpenIntent) => void;
 }) {
   const data = monitor && monitor.status !== "loading" ? monitor.data : null;
-  const chart = useMemo(() => liveChart(model, data), [data, model.live]);
+  const chart = useMemo(() => liveChart(model.live, data), [data, model.live]);
   const flag = model.flag?.record;
   const contact = useRunContact(model.run);
   const shownContact = model.notice ? contact : null;

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { act } from "react";
 import { m } from "../src/paraglide/messages.js";
-import { renderApp, serveApp, settle, streams } from "./render.mjs";
+import { find, renderApp, serveApp, settle, streams } from "./render.mjs";
 
 // happy-dom lays nothing out; the rail draws only the rows that fit its height.
 for (const size of ["clientHeight", "clientWidth", "offsetHeight", "offsetWidth"]) {
@@ -341,6 +341,151 @@ test("two moves in flight shown in one card batch are counted once", { timeout: 
     for (const land of lands) await act(async () => land());
     await settle();
     assert.ok(doneHeader().textContent.includes("2") && !doneHeader().textContent.includes("3"));
+  } finally {
+    localStorage.clear();
+  }
+});
+
+const gateway = "/_orx/workspaces/s1";
+
+/** Serves this computer with chat "a" and one connected machine, gpu-box, with chat "r"; `remoteUi` is gpu-box's settings and `remoteChat` what it says of "r". */
+function serveTwoMachines({ remoteUi = {}, session: sessionFields = {}, remoteChat = { busy: true } } = {}) {
+  const session = {
+    id: "s1", host: "gpu-box", user: null, status: "connected", version: "test", buildId: null, dashboardProtocol: 9, gatewayUrl: gateway,
+    error: null, repairCommand: null, installPaths: null, uiPreferences: { theme: null, locale: null }, canStartNewHost: false, updateAvailable: false,
+    ...sessionFields,
+  };
+  const page = (sessions) => ({ sessions, next: null, total: sessions.length, totals: { active: sessions.length, archived: 0 } });
+  const sidebar = (sessions) => (_, url) => new URL(url, location.origin).searchParams.get("archived") === "true" ? page([]) : page(sessions);
+  const saved = [];
+  const reads = [];
+  serveApp({
+    "GET /api/projects": () => ({ projects: [{ id: "p", name: "Project", createdAt: Date.now() }] }),
+    "GET /api/chat/sessions": sidebar([chat("a", 3)]),
+    "GET /api/remote/sessions": () => ({ sessions: [session] }),
+    "GET /api/remote/hosts": () => ({ hosts: [{ host: "gpu-box" }] }),
+    [`GET ${gateway}/api/projects`]: () => ({ projects: [{ id: "rp", name: "Sweep", createdAt: Date.now() }] }),
+    [`GET ${gateway}/api/chat/sessions`]: (init, url) => {
+      reads.push(url);
+      return sidebar([{ ...chat("r", 2), projectId: "rp", ...remoteChat }])(init, url);
+    },
+    [`GET ${gateway}/api/chat/shown-runs`]: () => ({ runs: [], failedSessions: [] }),
+    [`GET ${gateway}/api/settings/ui-state`]: () => ({ onboardingCompleted: true, ...remoteUi }),
+    [`POST ${gateway}/api/settings/ui-state`]: (init) => {
+      saved.push(JSON.parse(init.body));
+      return Object.assign(remoteUi, JSON.parse(init.body));
+    },
+    [`GET ${gateway}/_orx/runtime`]: () => ({ kind: "ssh", version: "test", buildChannel: "stable", session }),
+  });
+  return { saved, reads };
+}
+
+const remoteKey = "s1\u0000r";
+const remoteRow = () => document.querySelector(`[data-machine="local"] .session-rail [data-rail-key="${remoteKey}"]`);
+
+test("a connected machine's chats list in this computer's inbox, stay live, and open on their machine", { timeout: 20_000 }, async () => {
+  serveTwoMachines();
+  try {
+    await openInbox();
+    assert.deepEqual(rail().filter((key) => !key.startsWith("section:")).toSorted(), ["a", remoteKey].toSorted());
+    assert.ok(remoteRow().textContent.includes("gpu-box"), "the card names the machine its chat is on");
+    assert.ok(!remoteRow().querySelector(".text-title-unread"));
+
+    const remoteStream = streams.find((stream) => stream.url.startsWith(gateway));
+    assert.ok(remoteStream, "the remote machine's events stream while it is hidden");
+    await act(async () => remoteStream.dispatchEvent(new MessageEvent("chat.busy", { data: JSON.stringify({ sessionId: "r", busy: false }) })));
+    await settle();
+    assert.ok(remoteRow().querySelector(".text-title-unread"), "a reply that finished on the remote reads as unread");
+
+    await act(async () => remoteRow().querySelector(".session-row").click());
+    await settle();
+    assert.equal(document.querySelector('[data-machine="s1"]').hidden, false);
+    assert.equal(document.querySelector('[data-machine="local"]').hidden, true);
+  } finally {
+    localStorage.clear();
+  }
+});
+
+test("a reply that finished while a machine's events were cut off reads as unread once its lists are read again", { timeout: 20_000 }, async () => {
+  const remoteChat = { busy: true };
+  serveTwoMachines({ remoteChat });
+  try {
+    await openInbox();
+    assert.ok(!remoteRow().querySelector(".text-title-unread"));
+
+    remoteChat.busy = false;
+    const remoteStream = streams.find((stream) => stream.url.startsWith(gateway));
+    await act(async () => remoteStream.dispatchEvent(new MessageEvent("resync.required", { data: "{}" })));
+    await settle();
+    assert.ok(remoteRow().querySelector(".text-title-unread"));
+  } finally {
+    localStorage.clear();
+  }
+});
+
+test("a disconnected machine offers Reconnect without reading through its gateway", { timeout: 20_000 }, async () => {
+  const { reads } = serveTwoMachines({ session: { status: "disconnected" } });
+  try {
+    await openInbox();
+    const machineRow = () => [...document.querySelectorAll('[data-machine="local"] .session-rail button')].find((button) => button.textContent === "Reconnect");
+    assert.ok(machineRow(), "the machine's row offers to reconnect");
+    await act(async () => doneHeader().dispatchEvent(new PointerEvent("pointerover", { bubbles: true })));
+    await settle();
+    assert.equal(reads.length, 0, "nothing is read through a gateway that isn't connected");
+    assert.ok(!remoteRow());
+  } finally {
+    localStorage.clear();
+  }
+});
+
+test("a machine's icon stands in for its name on its chats' cards", { timeout: 20_000 }, async () => {
+  serveTwoMachines({ remoteUi: { machineIcon: { emoji: "🛰️", color: "blue" } } });
+  try {
+    await openInbox();
+    assert.ok(remoteRow().textContent.includes("🛰️"));
+    const shown = remoteRow().cloneNode(true);
+    shown.querySelectorAll("[popover]").forEach((tooltip) => tooltip.remove());
+    assert.ok(!shown.textContent.includes("gpu-box"), "the icon replaces the host's name");
+    assert.ok(remoteRow().querySelector(".session-row").getAttribute("aria-label").includes("gpu-box"), "the card still names its machine");
+  } finally {
+    localStorage.clear();
+  }
+});
+
+/** Opens Connect to remote from the machine switcher, then gpu-box's icon picker. */
+async function openMachineIconPicker() {
+  await act(async () => document.querySelector('[data-machine="local"] [data-machine-switcher]').click());
+  await settle();
+  await act(async () => find('[role="menuitem"]', m.remote_dialog_title()).click());
+  await settle();
+  const dialog = document.querySelector('[role="dialog"]');
+  await act(async () => dialog.querySelector(`button[aria-label="${m.icon_change()}"]`).click());
+  await settle();
+}
+
+test("a machine's icon is chosen in Connect to remote and saved on the machine", { timeout: 20_000 }, async () => {
+  const { saved } = serveTwoMachines({ remoteUi: { machineIcon: null } });
+  try {
+    await openInbox();
+    await openMachineIconPicker();
+    await act(async () => document.querySelector(`[role="radio"][aria-label="${m.icon_glyph_lab()}"]`).click());
+    await settle();
+    assert.deepEqual(saved, [{ machineIcon: { glyph: "flask-conical" } }], "the pick is saved to gpu-box's own settings");
+    const shown = remoteRow().cloneNode(true);
+    shown.querySelectorAll("[popover]").forEach((tooltip) => tooltip.remove());
+    assert.ok(!shown.textContent.includes("gpu-box"), "its cards show the icon in place of the name");
+  } finally {
+    localStorage.clear();
+  }
+});
+
+test("a machine too old to keep an icon offers its update in the picker", { timeout: 20_000 }, async () => {
+  serveTwoMachines({ session: { updateAvailable: true } });
+  try {
+    await openInbox();
+    await openMachineIconPicker();
+    assert.ok(find("p", m.remote_icon_needs_update({ host: "gpu-box" }).slice(0, 10)), "it says why there are no icons");
+    assert.ok(find("button", m.remote_update()), "with the update that adds them");
   } finally {
     localStorage.clear();
   }
