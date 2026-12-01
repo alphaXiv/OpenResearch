@@ -93,7 +93,7 @@ export function defaultSelection(harnesses: Harness[]): ModelSelection | null {
     profile: ready.profile?.id ?? null,
     model,
     serviceTier: reconcileServiceTier(ready, model, null),
-    permissionMode: ready.options.defaultPermissionMode ?? null,
+    permissionMode: ready.options?.defaultPermissionMode ?? null,
     reasoningLevel: reasoningFor(ready, model).defaultId,
   };
 }
@@ -500,7 +500,7 @@ export function ModelPicker({
       profile: harness.profile?.id ?? null,
       model,
       serviceTier: reconcileServiceTier(harness, model, previous?.serviceTier),
-      permissionMode: previous ? previous.permissionMode : (harness.options.defaultPermissionMode ?? null),
+      permissionMode: previous ? previous.permissionMode : (harness.options?.defaultPermissionMode ?? null),
       reasoningLevel: reconcileReasoning(
         harness,
         model,

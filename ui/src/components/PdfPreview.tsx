@@ -2,7 +2,6 @@
 // Safari, WebKitGTK, and Chromium work; older engines fall back to the download link.
 import "pdfjs-dist/legacy/web/pdf_viewer.css";
 import { getDocument, PDFWorker, version } from "pdfjs-dist/legacy/build/pdf.mjs";
-import PdfWorker from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?worker";
 import {
   EventBus,
   LinkTarget,
@@ -42,7 +41,7 @@ if (!(Symbol.asyncIterator in ReadableStream.prototype)) {
 
 // Passed to every load, so destroying one document's task leaves the worker to
 // the next; a task that made its own would tear it down with it.
-const worker = PDFWorker.create({ port: new PdfWorker() });
+const worker = PDFWorker.create({ port: new Worker(new URL("pdfjs-dist/legacy/build/pdf.worker.min.mjs", import.meta.url), { type: "module" }) });
 
 // Versioned because the server caches these unhashed files as immutable; see
 // the pdfjs plugin in vite.config.ts.

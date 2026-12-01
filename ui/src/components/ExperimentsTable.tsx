@@ -41,7 +41,7 @@ export function ExperimentsTable({
   onOpenLogs: (experimentId: string, runId: string, intent: TabOpenIntent) => void;
   onOpenCode: (experimentId: string, intent: TabOpenIntent) => void;
   onArchive: (id: string, direction: "ancestors" | "descendants" | "only", archived: boolean) => void;
-  onDelete: (id: string) => void;
+  onDelete: (id: string) => void | Promise<void>;
   onCancel: (runId: string) => Promise<void>;
 }) {
   const { dialogs } = useWorkspace();

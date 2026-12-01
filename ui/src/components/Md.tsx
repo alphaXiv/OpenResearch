@@ -353,6 +353,15 @@ function isFileHref(href: string): boolean {
   return true;
 }
 
+/** What `String(children ?? "")` gives, spelled out per kind of node: arrays join with commas, other objects print as `[object …]`. */
+function childrenText(children: ReactNode): string {
+  if (children == null) return "";
+  if (typeof children === "object") {
+    return Array.isArray(children) ? children.map((child: ReactNode) => childrenText(child)).join(",") : Object.prototype.toString.call(children);
+  }
+  return String(children);
+}
+
 /** Shared `code`/`pre` renderers: fenced blocks (language-*) become
  * highlighted CodeBlocks with a copy button; inline code stays a plain
  * <code> chip. The <pre> wrapper is handled inside CodeBlock, so
@@ -361,7 +370,7 @@ export const mdCodeComponents = {
   code: ({ node: _node, className, children, ...rest }: ComponentProps<"code"> & ExtraProps) => {
     const cls = className ?? "";
     const match = /language-(\w+)/.exec(cls);
-    const raw = String(children ?? "").replace(/\n$/, "");
+    const raw = childrenText(children).replace(/\n$/, "");
     const isBlock = match != null || raw.includes("\n");
     if (!isBlock) {
       return (
@@ -481,7 +490,7 @@ export const Md = memo(({
     ...mdCodeComponents,
     code: (props: ComponentProps<"code"> & ExtraProps) => {
       const code = mdCodeComponents.code(props);
-      const text = String(props.children ?? "");
+      const text = childrenText(props.children);
       return onOpenFile && !props.className && looksLikeFilePath(text)
         ? <InlinePathCode text={text} fallback={code} onOpenFile={onOpenFile} />
         : code;

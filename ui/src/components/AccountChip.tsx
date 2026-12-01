@@ -196,7 +196,8 @@ export function LoginSession({
         if (event.data instanceof ArrayBuffer) {
           terminal.write(new Uint8Array(event.data));
           output += new TextDecoder().decode(event.data);
-          const url = output.match(/https?:\/\/[^\s\x1b]+(?=[\s\x1b])/)?.[0];
+          // ESC starts a terminal escape sequence, so it ends the URL as whitespace does.
+          const url = output.replaceAll("\u001b", " ").match(/https?:\/\/\S+(?=\s)/)?.[0];
           if (url) show({ url, code: output.match(/approve the code (\S+):/)?.[1] });
           return;
         }

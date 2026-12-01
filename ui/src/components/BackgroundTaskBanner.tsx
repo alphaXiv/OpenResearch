@@ -7,6 +7,7 @@ import { m } from "../paraglide/messages.js";
 import { mutStopBackgroundTask } from "../queries/chat";
 import { useWorkspace } from "../workspace";
 import { Button } from "./ui";
+import { errorText } from "../errorText";
 
 type BackgroundTask = NonNullable<NonNullable<ChatSession["background"]>["tasks"]>[number];
 
@@ -14,7 +15,7 @@ function BackgroundTaskStop({ sessionId, taskId, nameId }: { sessionId: string; 
   const workspace = useWorkspace();
   const stop = useMutate(mutStopBackgroundTask);
   const labelId = useId();
-  const error = stop.error === undefined ? null : stop.error instanceof Error ? stop.error.message : String(stop.error);
+  const error = stop.error === undefined ? null : errorText(stop.error);
   return (
     <>
       <Button

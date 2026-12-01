@@ -177,6 +177,6 @@ export function FileReference({ path, line, exp, optimistic, fallback, onOpenFil
   if (onDisk || hidden.data) return chip;
   // A truncated or failed artifacts listing can't rule the file out.
   const unsure = (unlisted && read.isPending) || hidden.isLoading || hidden.isError ||
-    (searchArtifacts && (artifacts.isPending || artifacts.isError ||  artifacts.data.truncated));
+    (searchArtifacts && (artifacts.isPending || artifacts.isError || artifacts.data.truncated));
   return optimistic && unsure ? chip : fallback;
 }

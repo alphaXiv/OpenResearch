@@ -1369,7 +1369,7 @@ export function reasoningFor(
   modelId: string | null | undefined,
 ): { choices: OptionChoice[]; defaultId: string | null } {
   const model = harness?.models.find((m) => m.id === modelId);
-  const choices = model?.reasoningLevels ?? harness?.options.reasoningLevels ?? [];
+  const choices = model?.reasoningLevels ?? harness?.options?.reasoningLevels ?? [];
   // Preselection, in order of how much the CLI actually told us:
   //  1. the model's reported concrete default (codex) — a real tier, shown as
   //     the value that will run;
@@ -1383,7 +1383,7 @@ export function reasoningFor(
       ? modelDefault
       : choices.some((c) => c.id === REASONING_DEFAULT_ID)
         ? REASONING_DEFAULT_ID
-        : (harness?.options.defaultReasoningLevel ?? choices.at(0)?.id ?? null);
+        : (harness?.options?.defaultReasoningLevel ?? choices.at(0)?.id ?? null);
   return { choices, defaultId };
 }
 
@@ -1551,7 +1551,7 @@ export interface Harness {
   models: HarnessModel[];
   /** The `models` id a new chat starts on, from the agent's own setting; set only when it's ready and lists a model. */
   defaultModel?: string;
-  options: HarnessOptions;
+  options?: HarnessOptions;
 }
 
 export interface HarnessSetupCommands {

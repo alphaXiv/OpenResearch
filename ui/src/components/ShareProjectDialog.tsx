@@ -13,6 +13,7 @@ import { useSignIn } from "./AccountChip";
 import { OperationProgressBar } from "./OperationProgressBar";
 import { Button, ButtonLink, DialogContent, DialogTitle, IconButton, Input, Spinner, showAlert } from "./ui";
 import { writeClipboard } from "../clipboard";
+import { errorText } from "../errorText";
 
 /** `share::MAX_FILE_BYTES` in the backend. */
 const SHARE_FILE_LIMIT_BYTES = 50 * 1024 * 1024;
@@ -44,7 +45,7 @@ export function ShareProjectDialog({ project, remote, returnFocus, cancel, confi
   const link = linkQuery.data?.sharedProject ?? null;
   const publish = useMutate(mutPublishProject);
   const [progress, setProgress] = useState<OperationProgress | null>(null);
-  const publishError = publish.error === undefined ? null : publish.error instanceof Error ? publish.error.message : String(publish.error);
+  const publishError = publish.error === undefined ? null : errorText(publish.error);
   const publishRef = useRef<HTMLButtonElement>(null);
   const busy = pending || publish.isMutating;
   // Without the chat list the file would quietly leave every chat out, so sharing waits for it.

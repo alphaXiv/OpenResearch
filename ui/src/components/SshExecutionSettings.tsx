@@ -7,6 +7,7 @@ import { mutAddComputeHost, mutRemoveComputeHost, mutSaveSshDefault, mutSaveSshH
 import { OptionPicker } from "./ModelPicker";
 import { showRemoteHostDialog } from "./RemoteHostDialog";
 import { Button, Input, Spinner } from "./ui";
+import { errorText } from "../errorText";
 
 /** Saves a compute host from a hostname or the ssh command the user already runs. */
 export function AddSshHost() {
@@ -25,7 +26,7 @@ export function AddSshHost() {
         setError(null);
         add.runWithOptions(workspace, typed, {
           onSuccessUi: () => setCommand(""),
-          onError: (failure) => setError(failure instanceof Error ? failure.message : String(failure)),
+          onError: (failure) => setError(errorText(failure)),
         });
       }}
     >
@@ -107,7 +108,7 @@ export function SshExecutionSettings({ host, connecting, reference, onChange }: 
         <Input id={`${id}-container`} value={reference} disabled={connecting} required
           onChange={(event) => change(event.target.value)} />
       </label>}
-      {failure != null && <p className="m-0 text-sm text-accent-red" role="status">{failure instanceof Error ? failure.message : String(failure)}</p>}
+      {failure != null && <p className="m-0 text-sm text-accent-red" role="status">{errorText(failure)}</p>}
       {host.saved && <Button variant="danger" size="small" className="justify-self-start" disabled={connecting || remove.isPending}
         onClick={() => remove.run(workspace, host.host)}>
         {m.ssh_remove_host()}

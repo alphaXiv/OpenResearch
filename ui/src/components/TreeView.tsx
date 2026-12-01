@@ -74,7 +74,7 @@ type ExpNodeData = {
     intent: TabOpenIntent,
   ) => void;
   onArchive: (id: string, direction: "ancestors" | "descendants" | "only", archived: boolean) => void;
-  onDelete: (id: string) => void;
+  onDelete: (id: string) => void | Promise<void>;
   actions: ArchiveActions;
 };
 type ExpFlowNode = Node<ExpNodeData, "exp">;
@@ -479,7 +479,7 @@ export function TreeView({
     intent: TabOpenIntent,
   ) => void;
   onArchive: (id: string, direction: "ancestors" | "descendants" | "only", archived: boolean) => void;
-  onDelete: (id: string) => void;
+  onDelete: (id: string) => void | Promise<void>;
   /** Current task scope: show only this chat session's experiments, eliding the rest.
    * Null = Entire project scope (the whole forest). */
   agentSessionId: string | null;

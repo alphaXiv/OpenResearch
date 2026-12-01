@@ -20,6 +20,7 @@ import { cn } from "./ui/cn";
 import { fmtEstimate, fmtMoney, leftTone, lowestWindow, LOW_PERCENT, PLAN_GRID, PlanMark, PlanRows, planSummary, Ring, UsageGauge, usePlanAgent, useUpdateAgent } from "./Usage";
 import { useMachineState, WorkspaceConnection } from "./WorkspaceConnection";
 import { useLocale } from "../locale";
+import { errorText } from "../errorText";
 
 /** The sidebar's footer: you and your agents' plans, then the machine and Settings. */
 export const StatusStrip = memo(({ runtime, onDetails, settingsOpen, onSettings }: { runtime: RuntimeInfo; onDetails: () => void; settingsOpen: boolean; onSettings: () => void }) => {
@@ -177,7 +178,7 @@ function UsagePanel({ report, machine, remote, stale, fetchedAt, failure }: {
       </span>
     </div>
     {failure}
-    {refresh.error != null && <p role="alert" dir="auto" className="mt-1 mb-0 text-xs text-accent-red">{refresh.error instanceof Error ? refresh.error.message : String(refresh.error)}</p>}
+    {refresh.error != null && <p role="alert" dir="auto" className="mt-1 mb-0 text-xs text-accent-red">{errorText(refresh.error)}</p>}
     {sections.map((section, index) => <div key={index} className={cn("py-2.5", index > 0 && "border-t border-border-variant")}>{section}</div>)}
   </div>;
 }
