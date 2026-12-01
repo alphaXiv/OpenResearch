@@ -50,7 +50,7 @@ orx create-experiment --title "Alternative baseline" --baseline
 - `--title` is what the user reads beside the node's progress among its
   siblings: short, the setting that varies first ("Depth 4 at 2e15 FLOPs").
 - `--description` says in two or three sentences why the node exists and the
-  change it makes (`orx-experiment-tree`, references/notes.md).
+  change it makes (see `orx-experiment-tree`).
 - Before a baseline's first run, declare its stages, report its measures and
   set its view (`orx-experiment-runs`).
 - Commit the node's branch before launching. Runs use an immutable archive of

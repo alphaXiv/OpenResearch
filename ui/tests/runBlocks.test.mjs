@@ -122,6 +122,17 @@ test("a stat's course is left to the chart that draws it on the run page, and ke
   assert.equal(courses(await draw(monitor, block, "page")).length, block.stats.length);
 });
 
+test("a table says it lists newest first only when it lists more than one of its own rows", async () => {
+  const monitor = fixture("selfplay");
+  const block = blockOf(monitor, "table");
+  const said = (container) => container.textContent.includes(m.run_table_newest_first());
+  assert.ok(said(await draw(monitor, block, "page")));
+  const one = { ...monitor, rows: { ...monitor.rows, [block.table]: monitor.rows[block.table].slice(0, 1) } };
+  assert.ok(!said(await draw(one, block, "page")));
+  const parent = { ...monitor.parent, rows: { [block.table]: monitor.rows[block.table] } };
+  assert.ok(!said(await draw({ ...monitor, parent }, { ...block, vs: "final" }, "page")), "against the parent, rows follow the parent's order");
+});
+
 test("a stat asked for its best shows the best the server names, and the latest, labelled so, when it names none", async () => {
   const monitor = fixture("ddpm");
   const block = blockOf(monitor, "stats");
@@ -335,6 +346,9 @@ test("text shows a muted dash until its latest value arrives, then the author's 
   const view = await live(monitor, block);
   assert.equal(text(view.container), "Loss is —. Lower is better.");
   assert.equal(view.container.querySelector("strong"), null, "a value still pending isn't drawn as a result");
+  await view.update({ ...monitor, latest: { val_loss: null } });
+  assert.equal(text(view.container), "Loss is —. Lower is better.");
+  assert.equal(view.container.querySelector("strong"), null, "nor is a value reported as null");
   await view.update({ ...monitor, latest: { val_loss: 2.3 } });
   assert.equal(text(view.container), "Loss is 2.30. Lower is better.");
   assert.equal(text(view.container.querySelector("strong")), "2.30");

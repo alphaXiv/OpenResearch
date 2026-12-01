@@ -16,8 +16,11 @@ import { newestFirst, Table } from "./Table";
 import { Text } from "./Text";
 
 type BlockSize = "strip" | "page";
-/** `wholeView`: the surface draws every block of the view, so a chart beside a stat already shows its course. */
-type BlockProps = { monitor: RunMonitor; block: ViewBlock; size: BlockSize; tone: Tone; live: boolean; wholeView?: boolean };
+type BlockProps = {
+  monitor: RunMonitor; block: ViewBlock; size: BlockSize; tone: Tone; live: boolean;
+  /** The surface draws every block of the view, so a stat's course is already a chart elsewhere on it. */
+  wholeView?: boolean;
+};
 
 const KINDS = ["chart", "stats", "table", "bars", "cells", "media", "text"] as const;
 

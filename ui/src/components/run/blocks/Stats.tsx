@@ -13,8 +13,7 @@ export const midSentence = (label: string) => /^\p{Lu}{2}/u.test(label) ? label 
 
 /**
  * Each signal's latest value, or its best where the view asks and the server says which that is, with its course and
- * how the latest compares with the parent, the block's way or else each signal's own. Drawn with the whole view, a signal
- * a chart draws gets no course. A page block only.
+ * how the latest compares with the parent, the block's way or else each signal's own. A page block only.
  */
 export function Stats({ monitor, names, vs: by, live, wholeView }: { monitor: RunMonitor; names: string[]; vs?: VersusBy; live: boolean; wholeView: boolean }) {
   const charted = new Set(wholeView ? monitor.view.blocks.flatMap((block) => "chart" in block && block.from === undefined ? block.chart : []) : []);

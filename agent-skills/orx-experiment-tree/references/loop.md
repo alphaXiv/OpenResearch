@@ -76,7 +76,7 @@ intended flow. Never edit a frozen node's branch or rewrite the run command.
    - **Stop**: goal met, or the branch is exhausted.
 
    Once a run answers a node, add what it taught to its description
-   (references/notes.md); that note is the only edit an answered node takes.
+   (references/notes.md).
 
    Frozen branches stay untouched throughout: promotion moves the *focal
    parent* down the tree, it never rewrites the code of a node that already

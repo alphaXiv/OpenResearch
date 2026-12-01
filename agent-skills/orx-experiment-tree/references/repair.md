@@ -7,7 +7,7 @@ you get it working.
 
 Once a run *does* answer the node (it produced the result the node was after,
 good, bad, or `nan`), the node is **frozen**. Its branch is the code that
-result came from: never edit it again, branch a child instead. That holds
+result came from: never edit that branch again, branch a child instead. That holds
 however the run ended, and it is permanent: a disappointing number is a
 result, not a reason to repair.
 

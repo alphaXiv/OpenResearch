@@ -79,7 +79,7 @@ function arrivedAfter(rows: Row[], newest: Row | undefined): number {
   return rows.length;
 }
 
-type Columns = { columns: string[]; signals: Signals; vs: boolean; newest: boolean };
+type Columns = { columns: string[]; signals: Signals; vs: boolean; byNewest: boolean };
 type PageColumns = Columns & { showChange: boolean };
 
 function hasChange(lines: Line[], column: string) {
@@ -116,11 +116,11 @@ const PageRow = memo(function PageRow({ row, parent, pending, index, columns, si
   );
 });
 
-function Head({ columns, signals, vs, showChange, newest }: PageColumns) {
+function Head({ columns, signals, vs, showChange, byNewest }: PageColumns) {
   const label = (column: string) => signals[column]?.label ?? column;
   return (
     <>
-      {newest && <caption className="sr-only">{m.run_table_newest_first()}</caption>}
+      {byNewest && <caption className="sr-only">{m.run_table_newest_first()}</caption>}
       <thead className="sticky top-0 z-[1] bg-background">
         <tr className="text-xs text-ink-subtext" aria-rowindex={1}>
           {columns.map((column, index) => (
@@ -258,7 +258,7 @@ export function Table({ monitor, block, size, live, title }: { monitor: RunMonit
   const newest = Math.max(1, block.last ?? NEWEST);
   const shown = lines.slice(0, newest);
   const showChange = hasChange(shown, block.columns[1]);
-  const columns = { columns: block.columns, signals, vs, newest: newestFirst(monitor, block) };
+  const columns = { columns: block.columns, signals, vs, byNewest: newestFirst(monitor, block) };
   return (
     <div>
       {all ? <AllRows lines={lines} rows={rows} title={title} {...columns} /> : (

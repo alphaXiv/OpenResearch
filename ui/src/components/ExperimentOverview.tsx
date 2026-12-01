@@ -100,6 +100,7 @@ export function ExperimentOverview({
   const chatSessionId = chatDeleted ? null : experiment.chatSessionId;
   const openFile: OpenFile = (path, line, exp, ref, intent) => onOpenFile(path, chatSessionId, line, exp, ref, intent);
   const hasTrackio = run !== null && trackioRunUrl(trackio, run.id) !== null;
+  const command = run?.command || experiment.runCommand;
 
   useEffect(() => {
     if (overview.current) overview.current.scrollTop = 0;
@@ -194,12 +195,12 @@ export function ExperimentOverview({
         {runs.length > 0 && (
           <section className={`${EXPERIMENT_OVERVIEW_SECTION_CLASS_NAME} @container`}>
             <h2>{m.experiment_overview_run_history()}</h2>
-            <div className="experiment-run-history -my-3 divide-y divide-border-variant [&_button]:relative [&_button]:isolate [&_button]:w-full [&_button]:grid [&_button]:grid-cols-[minmax(56px,_0.5fr)_minmax(100px,_0.9fr)_minmax(0,_2.2fr)_minmax(64px,_0.6fr)_60px_16px] [&_button]:items-center [&_button]:gap-3.5 [&_button]:py-3 [&_button]:px-0.5 [&_button]:rounded-sm [&_button]:before:absolute [&_button]:before:inset-y-0 [&_button]:before:-inset-x-1.5 [&_button]:before:-z-10 [&_button]:before:rounded-sm [&_button]:text-text [&_button]:text-start [&_button]:text-sm [&_button:hover]:before:bg-surface @max-lg:[&_button]:grid-cols-[48px_minmax(0,_1fr)_40px_16px] @max-lg:[&_button]:gap-y-1">
+            <div className="experiment-run-history -mt-2 -mb-3 divide-y divide-border-variant [&_button]:w-full [&_button]:grid [&_button]:grid-cols-[minmax(56px,_0.5fr)_minmax(100px,_0.9fr)_minmax(0,_2.2fr)_minmax(64px,_0.6fr)_60px_16px] [&_button]:items-center [&_button]:gap-3.5 [&_button]:py-3 [&_button]:px-0.5 [&_button]:text-text [&_button]:text-start [&_button]:text-sm @max-lg:[&_button]:grid-cols-[48px_minmax(0,_1fr)_40px_16px] @max-lg:[&_button]:gap-y-1">
               {runs.map((attempt, index) => (
                 <button
                   key={attempt.id}
                   aria-current={attempt.id === run?.id ? true : undefined}
-                  className="focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus focus-visible:-outline-offset-2"
+                  className="relative isolate outline-none before:absolute before:inset-y-0 before:-inset-x-1.5 before:-z-10 before:rounded-sm hover:before:bg-surface focus-visible:before:outline-2 focus-visible:before:outline-solid focus-visible:before:outline-focus focus-visible:before:-outline-offset-2"
                   {...tabOpenGestureHandlers<HTMLButtonElement>((intent) =>
                     onOpenRun(attempt.id, intent),
                   )}
@@ -241,9 +242,7 @@ export function ExperimentOverview({
               {m.experiment_overview_created()} {timeAgo(experiment.createdAt)}
             </span>
           </div>
-          {(run?.command || experiment.runCommand) && (
-            <code className="experiment-overview-command mt-3 block text-xs text-ink-subtext wrap-anywhere">$ {run?.command || experiment.runCommand}</code>
-          )}
+          {command && <code className="experiment-overview-command mt-3 block text-xs text-ink-subtext wrap-anywhere">$ {command}</code>}
         </section>
 
         {run?.monitor && <RunDetails key={`details:${run.id}`} run={run} className="mt-5.5 border-t border-t-border-variant pt-4.5" />}

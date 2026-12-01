@@ -438,8 +438,9 @@ test("a Ray run that failed between polls keeps its metric charts and duration",
   assert.ok(text(latest).includes(failed.resultMarkdown));
   assert.ok(!text(latest).includes(m.run_page_never_started()));
   assert.ok(latest.querySelector('section[aria-label="Train loss"] svg[role="img"]'));
+  assert.equal(latest.querySelector("dl polyline"), null, "the loss stat leaves its course to the chart above it");
   const row = text(container.querySelector(".experiment-run-history button"));
-  assert.ok(row.endsWith(runDuration(failed, now)), row);
+  assert.ok(!row.endsWith("—") && row.endsWith(runDuration(failed, now)), row);
 });
 
 test("run history says why each failed run failed: the provider's words, else the log's last error", async () => {
