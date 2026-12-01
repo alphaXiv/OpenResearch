@@ -2876,7 +2876,7 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
         Some("user") => {
             // The replay of a steer marks where the model read it.
             if let Some(text) = replayed_text(event).filter(|_| subagent_parent(event).is_none()) {
-                if let Some(steer) = ctx.host.pending_steer_sent_as(&ctx.session_id, text) {
+                if let Some(steer) = ctx.pending_steer_sent_as(text) {
                     ctx.record_steer(&steer);
                 }
                 return false;

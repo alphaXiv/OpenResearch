@@ -42,17 +42,46 @@ async fn post(endpoint: &AgentEndpoint, path: &str, body: &Value) -> Result<()> 
     Ok(())
 }
 
-/// Deletes what `path` names; one already gone counts as deleted.
-async fn delete(endpoint: &AgentEndpoint, path: &str) -> Result<()> {
+enum PostSteer {
+    Admitted,
+    Rejected(crate::error::Error),
+    Uncertain(crate::error::Error),
+}
+
+async fn post_steer(endpoint: &AgentEndpoint, path: &str, body: &Value) -> PostSteer {
+    match endpoint
+        .client
+        .post(format!("{}{path}", endpoint.base_url))
+        .json(body)
+        .send()
+        .await
+    {
+        Ok(response) => {
+            let status = response.status();
+            match response.error_for_status() {
+                Ok(_) => PostSteer::Admitted,
+                // A 4xx response rejected the steer before admitting it into OpenCode's inbox.
+                Err(error) if status.is_client_error() => PostSteer::Rejected(error.into()),
+                Err(error) => PostSteer::Uncertain(error.into()),
+            }
+        }
+        Err(error) => PostSteer::Uncertain(error.into()),
+    }
+}
+
+/// Deletes what `path` names. `Ok(true)` means OpenCode removed a waiting entry; `Ok(false)` means
+/// it was already absent (404).
+async fn delete(endpoint: &AgentEndpoint, path: &str) -> Result<bool> {
     let response = endpoint
         .client
         .delete(format!("{}{path}", endpoint.base_url))
         .send()
         .await?;
-    if response.status() != reqwest::StatusCode::NOT_FOUND {
-        response.error_for_status()?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(false);
     }
-    Ok(())
+    response.error_for_status()?;
+    Ok(true)
 }
 
 async fn reply_permission(endpoint: &AgentEndpoint, path: &str, decision: &str) -> Result<()> {
@@ -166,6 +195,7 @@ pub(super) async fn run_turn(
     let events = subscribe(&endpoint).await?;
     let checkpoint = Checkpoint {
         prompt_id: format!("msg_{}", uuid::Uuid::new_v4().simple()),
+        steers: Vec::new(),
     };
     ctx.persist_delivery(DeliveryState::Unknown)?;
     // A transport failure can follow durable admission. Never replay this POST.
@@ -181,11 +211,10 @@ pub(super) async fn run_turn(
     let mut turn = Turn {
         endpoint: &endpoint,
         keeper: &keeper,
-        checkpoint: &checkpoint,
+        checkpoint,
         native_id: &native_id,
         path: &path,
         delivered: false,
-        steers: Vec::new(),
         steps: Vec::new(),
         recorded: HashSet::new(),
         surfaced: HashSet::new(),
@@ -195,7 +224,11 @@ pub(super) async fn run_turn(
     turn.reconcile(ctx).await?;
     // A rejected prompt starts no execution, so no event would ever end this wait.
     let ended = admission.is_err() && turn.idle().await?;
-    turn.follow(ctx, events, answered, ended, admission).await
+    let outcome = turn.follow(ctx, events, answered, ended, admission).await;
+    if outcome.is_err() && !crate::keep::handing_off() {
+        let _ = turn.settle_steers(ctx).await;
+    }
+    outcome
 }
 
 /// What a turn checkpoints beside its transcript; the export and the pending requests hold the
@@ -204,6 +237,9 @@ pub(super) async fn run_turn(
 #[serde(rename_all = "camelCase")]
 struct Checkpoint {
     prompt_id: String,
+    /// Steers posted to OpenCode's inbox and not yet settled, so a restart still holds and reconciles them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    steers: Vec<SteerMessage>,
 }
 
 /// Goes on with a turn a previous server left running on this chat's kept server: its prompt's
@@ -223,8 +259,18 @@ pub(super) async fn resume_turn(ctx: &mut TurnCtx, resume: Resume) -> Result<()>
         .native_session_id
         .clone()
         .ok_or_else(|| anyhow!("This OpenCode turn has no session to resume"))?;
-    let checkpoint: Checkpoint = serde_json::from_value(resume.state)
+    let mut checkpoint: Checkpoint = serde_json::from_value(resume.state)
         .map_err(|error| anyhow!("This OpenCode turn has an unreadable checkpoint: {error}"))?;
+    let saved_steers = std::mem::take(&mut checkpoint.steers);
+    if !saved_steers.is_empty() {
+        match ctx.host.hold_steers(&ctx.session_id, saved_steers) {
+            Ok(held) => checkpoint.steers = held,
+            Err(error) => eprintln!(
+                "orx up: could not hold the steers turn {} sent before the restart: {error:#}",
+                ctx.turn_id
+            ),
+        }
+    }
     let path = format!("/api/session/{native_id}");
     // Subscribed before reading back, so nothing between the two is missed.
     let events = subscribe(&endpoint).await?;
@@ -237,11 +283,10 @@ pub(super) async fn resume_turn(ctx: &mut TurnCtx, resume: Resume) -> Result<()>
     let mut turn = Turn {
         endpoint: &endpoint,
         keeper: &keeper,
-        checkpoint: &checkpoint,
+        checkpoint,
         native_id: &native_id,
         path: &path,
         delivered: false,
-        steers: Vec::new(),
         steps: Vec::new(),
         recorded: HashSet::new(),
         surfaced,
@@ -250,8 +295,12 @@ pub(super) async fn resume_turn(ctx: &mut TurnCtx, resume: Resume) -> Result<()>
     // The stream no longer carries the delivery a previous server may have seen.
     let (projection, _) = turn.reconcile(ctx).await?;
     turn.delivered = turn.holds_prompt(&projection)?;
-    let ended = turn.idle().await?;
-    turn.follow(ctx, events, answered, ended, Ok(())).await
+    let ended = turn.idle().await? && !turn.settle_steers(ctx).await?;
+    let outcome = turn.follow(ctx, events, answered, ended, Ok(())).await;
+    if outcome.is_err() && !crate::keep::handing_off() {
+        let _ = turn.settle_steers(ctx).await;
+    }
+    outcome
 }
 
 const FINAL_READS: usize = 3;
@@ -393,13 +442,11 @@ struct Turn<'a> {
     endpoint: &'a AgentEndpoint,
     /// The server's keeper, which the turn checkpoints against.
     keeper: &'a KeptHandle,
-    checkpoint: &'a Checkpoint,
+    checkpoint: Checkpoint,
     native_id: &'a str,
     path: &'a str,
     /// Whether the event stream has said OpenCode took the prompt out of its inbox to run it.
     delivered: bool,
-    /// Steers posted to the session's inbox, recorded once OpenCode delivers them.
-    steers: Vec<SteerMessage>,
     steps: Vec<Value>,
     recorded: HashSet<String>,
     surfaced: HashSet<String>,
@@ -409,7 +456,7 @@ impl Turn<'_> {
     /// Commits the transcript with the turn's checkpoint. The server's own output carries
     /// nothing a turn applies, so the checkpoint sits where this attachment's output starts.
     fn commit(&self, ctx: &mut TurnCtx) -> Result<()> {
-        ctx.flush_at(self.keeper, self.keeper.start(), self.checkpoint)
+        ctx.flush_at(self.keeper, self.keeper.start(), &self.checkpoint)
     }
 
     /// Follows the session's events until the prompt's execution ends, then reads its outcome.
@@ -421,7 +468,6 @@ impl Turn<'_> {
         mut ended: bool,
         admission: Result<()>,
     ) -> Result<()> {
-        let prompt_id = self.checkpoint.prompt_id.as_str();
         let mut failure = None;
         let mut failure_retry_after = None;
         let mut stopped = false;
@@ -453,7 +499,7 @@ impl Turn<'_> {
                     continue;
                 }
                 Waited::Steer(steer) => {
-                    self.steer(ctx, steer).await;
+                    self.steer(ctx, steer).await?;
                     continue;
                 }
             };
@@ -477,16 +523,18 @@ impl Turn<'_> {
                 }
                 None if kind == "session.inbox.delivered" => {
                     let inbox = data["inboxID"].as_str();
-                    if inbox == Some(prompt_id) {
+                    if inbox == Some(self.checkpoint.prompt_id.as_str()) {
                         self.delivered = true;
                         stale = true;
                     } else if let Some(index) = self
+                        .checkpoint
                         .steers
                         .iter()
                         .position(|steer| inbox == Some(steer_inbox_id(&steer.id).as_str()))
                     {
-                        let steer = self.steers.remove(index);
+                        let steer = self.checkpoint.steers.remove(index);
                         ctx.record_steer(&steer);
+                        self.commit(ctx)?;
                         stale = true;
                     }
                 }
@@ -518,7 +566,7 @@ impl Turn<'_> {
                 self.reconcile(ctx).await?;
                 stale = false;
             }
-            ctx.maybe_flush_at(self.keeper, self.keeper.start(), self.checkpoint);
+            ctx.maybe_flush_at(self.keeper, self.keeper.start(), &self.checkpoint);
         }
         self.steps.clear();
         for read in 0..FINAL_READS {
@@ -558,60 +606,158 @@ impl Turn<'_> {
 
     /// Hands `steer` to the running execution, which reads it at its next step. An inbox
     /// OpenCode refuses sends it back to orx's queue.
-    async fn steer(&mut self, ctx: &mut TurnCtx, steer: SteerMessage) {
+    async fn steer(&mut self, ctx: &mut TurnCtx, steer: SteerMessage) -> Result<()> {
         if !ctx.host.steer_pending(&ctx.session_id, &steer.id) {
-            return;
+            return Ok(());
         }
         if self.endpoint.legacy_v2_api {
             ctx.host.release_steer(&ctx.session_id, &steer.id);
-            return;
+            return Ok(());
         }
         let inbox_id = steer_inbox_id(&steer.id);
         let body = json!({"id":inbox_id,"text":steer.text});
-        // A failed reply may still have admitted it, so the turn settles it like any other.
-        if let Err(error) = post(self.endpoint, &format!("{}/prompt", self.path), &body).await {
-            eprintln!(
-                "orx up: OpenCode may not have taken a steer for chat {}: {error:#}",
-                ctx.session_id
-            );
+        // Checkpoint must succeed before posting so a restart mid-POST still holds and reconciles
+        // the steer instead of letting the queue send it a second time.
+        self.checkpoint.steers.push(steer.clone());
+        if let Err(error) = self.commit(ctx) {
+            self.checkpoint
+                .steers
+                .retain(|candidate| candidate.id != steer.id);
+            ctx.host.release_steer(&ctx.session_id, &steer.id);
+            return Err(error);
         }
-        self.steers.push(steer);
-    }
-
-    /// Settles the steers posted to an execution that ended: one OpenCode delivered joins the
-    /// turn, one it never read goes back to orx's queue. Returns whether a delivered steer
-    /// still runs, so the turn goes on with it.
-    async fn settle_steers(&mut self, ctx: &mut TurnCtx) -> Result<bool> {
-        if self.steers.is_empty() {
-            return Ok(false);
-        }
-        // Cancelled first, so the transcript read after says which ones OpenCode read.
-        let mut cancelled = Vec::new();
-        for steer in &self.steers {
-            let path = format!("{}/inbox/{}", self.path, steer_inbox_id(&steer.id));
-            cancelled.push(delete(self.endpoint, &path).await);
-        }
-        let projection = get(self.endpoint, &self.endpoint.v2_export_path(self.native_id)).await?;
-        let mut delivered = false;
-        for (steer, cancelled) in std::mem::take(&mut self.steers).into_iter().zip(cancelled) {
-            let inbox_id = steer_inbox_id(&steer.id);
-            let exported = messages(&projection)?
-                .iter()
-                .any(|message| message["id"].as_str() == Some(inbox_id.as_str()));
-            if !exported && cancelled.is_ok() {
-                ctx.host.release_steer(&ctx.session_id, &steer.id);
-                continue;
-            }
-            // One still in the inbox reaches the agent with its next prompt; queueing it again
-            // would send it twice.
-            if let (false, Err(error)) = (exported, cancelled) {
+        match post_steer(self.endpoint, &format!("{}/prompt", self.path), &body).await {
+            PostSteer::Admitted => {}
+            PostSteer::Rejected(error) => {
                 eprintln!(
-                    "orx up: OpenCode kept steer {inbox_id} for chat {}: {error:#}",
+                    "orx up: OpenCode rejected steer {inbox_id} for chat {}: {error:#}",
+                    ctx.session_id
+                );
+                self.checkpoint
+                    .steers
+                    .retain(|candidate| candidate.id != steer.id);
+                ctx.host.release_steer(&ctx.session_id, &steer.id);
+                self.commit(ctx)?;
+            }
+            PostSteer::Uncertain(error) => {
+                // A transport/5xx failure may still have admitted it; settle_steers inspects
+                // both the export and the inbox before deciding.
+                eprintln!(
+                    "orx up: OpenCode may not have taken steer {inbox_id} for chat {}: {error:#}",
                     ctx.session_id
                 );
             }
-            ctx.record_steer(&steer);
-            delivered = true;
+        }
+        Ok(())
+    }
+
+    /// Settles the steers posted to an execution that ended: one OpenCode delivered joins the
+    /// turn, one confirmed absent from both transcript and inbox goes back to orx's queue, and
+    /// one still held in OpenCode's inbox is not requeued so it cannot run twice. Returns whether
+    /// a delivered steer still runs, so the turn goes on with it.
+    async fn settle_steers(&mut self, ctx: &mut TurnCtx) -> Result<bool> {
+        if self.checkpoint.steers.is_empty() {
+            return Ok(false);
+        }
+        // Cancel first so nothing new leaves the inbox while we inspect.
+        let mut deleted = Vec::with_capacity(self.checkpoint.steers.len());
+        for steer in &self.checkpoint.steers {
+            let path = format!("{}/inbox/{}", self.path, steer_inbox_id(&steer.id));
+            deleted.push(delete(self.endpoint, &path).await);
+        }
+        let inbox_ids: Result<HashSet<String>> = async {
+            let inbox = get(self.endpoint, &format!("{}/inbox", self.path)).await?;
+            Ok(inbox["data"]
+                .as_array()
+                .ok_or_else(|| anyhow!("OpenCode V2 inbox response is invalid"))?
+                .iter()
+                .filter_map(|item| item["id"].as_str().map(str::to_owned))
+                .collect())
+        }
+        .await;
+        let exported_ids: Result<HashSet<String>> = async {
+            let projection =
+                get(self.endpoint, &self.endpoint.v2_export_path(self.native_id)).await?;
+            Ok(messages(&projection)?
+                .iter()
+                .filter_map(|message| message["id"].as_str().map(str::to_owned))
+                .collect())
+        }
+        .await;
+
+        let mut delivered = false;
+        let mut unresolved_error = None;
+        let mut retained_to_forget: Vec<(String, String)> = Vec::new();
+        for (steer, cancelled) in std::mem::take(&mut self.checkpoint.steers)
+            .into_iter()
+            .zip(deleted)
+        {
+            let inbox_id = steer_inbox_id(&steer.id);
+            let in_export = exported_ids.as_ref().map(|ids| ids.contains(&inbox_id));
+            let in_inbox = inbox_ids.as_ref().map(|ids| ids.contains(&inbox_id));
+            match (in_export, in_inbox, cancelled) {
+                (Ok(true), _, _) => {
+                    ctx.record_steer(&steer);
+                    delivered = true;
+                }
+                // OpenCode 200-deleted the waiting entry before delivery, or neither its
+                // transcript nor its inbox holds the steer (e.g. POST never reached OpenCode).
+                (_, _, Ok(true)) | (Ok(false), Ok(false), _) => {
+                    ctx.host.release_steer(&ctx.session_id, &steer.id);
+                }
+                // Cancel failed and the steer still sits in OpenCode's inbox: OpenCode will run it
+                // on the next prompt, so do not requeue in orx and do not claim it already ran.
+                (Ok(false), Ok(true), cancel_result) => {
+                    if let Err(error) = cancel_result {
+                        eprintln!(
+                            "orx up: OpenCode kept steer {inbox_id} in its inbox for chat {}: {error:#}",
+                            ctx.session_id
+                        );
+                    }
+                    let warning = format!(
+                        "OpenCode kept a steered message in its inbox and could not cancel it; it will run on the next turn: \"{}\"",
+                        steer.display
+                    );
+                    ctx.push_error(warning.clone());
+                    retained_to_forget.push((steer.id, warning));
+                }
+                // Export or inbox could not be read and DELETE did not confirm removal:
+                // resolve out of pending_steers so the chat never sticks on "Steering…" and never
+                // runs the steer twice, and surface the uncertainty to the user.
+                (export_res, inbox_res, cancel_res) => {
+                    let cause = export_res
+                        .err()
+                        .or_else(|| inbox_res.err())
+                        .or_else(|| cancel_res.as_ref().err())
+                        .map(|error| format!("{error:#}"))
+                        .unwrap_or_else(|| "unknown error".into());
+                    eprintln!(
+                        "orx up: could not confirm OpenCode steer {inbox_id} for chat {}: {cause}",
+                        ctx.session_id
+                    );
+                    ctx.record_steer(&steer);
+                    ctx.push_error(format!(
+                        "OpenCode did not confirm whether this steering message was delivered ({cause})"
+                    ));
+                    unresolved_error = Some(cause);
+                }
+            }
+        }
+        // Save warnings before consuming retained queue rows; if commit fails, durably block
+        // those rows instead of losing the warning or letting the queue re-send them.
+        if let Err(error) = self.commit(ctx) {
+            for (id, warning) in retained_to_forget {
+                let _ = ctx.host.block_stop_steer(&ctx.session_id, &id, &warning);
+            }
+            return Err(error);
+        }
+        for (id, _) in retained_to_forget {
+            ctx.host.forget_steer(&ctx.session_id, &id);
+        }
+        if let Some(cause) = unresolved_error {
+            return Err(anyhow!(
+                "Could not confirm OpenCode steering status: {cause}"
+            ));
         }
         Ok(delivered && !self.idle().await?)
     }
@@ -620,6 +766,23 @@ impl Turn<'_> {
     async fn reconcile(&mut self, ctx: &mut TurnCtx) -> Result<(Value, bool)> {
         let projection = get(self.endpoint, &self.endpoint.v2_export_path(self.native_id)).await?;
         let exported = messages(&projection)?;
+        // Any checkpointed steer that already landed in OpenCode's transcript (e.g. while orx
+        // restarted or while the SSE stream dropped) joins the turn before its queued copy can run.
+        let mut recorded_steer = false;
+        let mut idx = 0;
+        while idx < self.checkpoint.steers.len() {
+            let inbox_id = steer_inbox_id(&self.checkpoint.steers[idx].id);
+            if exported
+                .iter()
+                .any(|message| message["id"].as_str() == Some(inbox_id.as_str()))
+            {
+                let steer = self.checkpoint.steers.remove(idx);
+                ctx.record_steer(&steer);
+                recorded_steer = true;
+            } else {
+                idx += 1;
+            }
+        }
         self.steps.retain(|step| {
             !exported.iter().any(|message| {
                 message["id"] == step["id"]
@@ -660,7 +823,7 @@ impl Turn<'_> {
         let surfaced = self.surfaced.len();
         prompts(ctx, self.endpoint, self.path, &mut self.surfaced).await?;
         // A card renders at once, and an answer orx gave is checkpointed after it was sent.
-        if self.surfaced.len() > surfaced {
+        if self.surfaced.len() > surfaced || recorded_steer {
             self.commit(ctx)?;
         }
         Ok((projection, answered))
@@ -2840,12 +3003,17 @@ mod restart_tests {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let read = format!("q_{}", uuid::Uuid::new_v4());
             let waiting = format!("q_{}", uuid::Uuid::new_v4());
+            let cancelled_ok = format!("q_{}", uuid::Uuid::new_v4());
             let cancelled = Arc::new(Mutex::new(Vec::<String>::new()));
             let export = json!({"data":{"messages":[
                 {"id":"msg_prompt","type":"user"},
                 {"id": steer_inbox_id(&read), "type":"user"}
             ]}});
-            let inbox = json!({"data":[{"id": steer_inbox_id(&waiting)}]});
+            let inbox = Arc::new(Mutex::new(vec![
+                steer_inbox_id(&waiting),
+                steer_inbox_id(&cancelled_ok),
+            ]));
+            let waiting_inbox_id = steer_inbox_id(&waiting);
             let app = Router::new()
                 .route(
                     "/api/session/native/interrupt",
@@ -2853,19 +3021,40 @@ mod restart_tests {
                 )
                 .route(
                     "/api/session/native/inbox",
-                    get(move || {
-                        let body = inbox.clone();
-                        async move { Json(body) }
+                    get({
+                        let inbox = inbox.clone();
+                        move || {
+                            let data: Vec<Value> = inbox
+                                .lock()
+                                .unwrap()
+                                .iter()
+                                .map(|id| json!({"id": id}))
+                                .collect();
+                            async move { Json(json!({"data": data})) }
+                        }
                     }),
                 )
                 .route(
                     "/api/session/native/inbox/{id}",
                     axum::routing::delete({
                         let cancelled = cancelled.clone();
+                        let inbox = inbox.clone();
+                        let waiting_inbox_id = waiting_inbox_id.clone();
                         move |axum::extract::Path(id): axum::extract::Path<String>| {
-                            cancelled.lock().unwrap().push(id);
-                            // A failed cancel must not hide which steers were read.
-                            async { StatusCode::INTERNAL_SERVER_ERROR }
+                            cancelled.lock().unwrap().push(id.clone());
+                            let fail = id == waiting_inbox_id;
+                            if !fail {
+                                inbox.lock().unwrap().retain(|entry| entry != &id);
+                            }
+                            async move {
+                                // A failed cancel leaves the steer in OpenCode's inbox, while
+                                // other inbox entries still cancel cleanly.
+                                if fail {
+                                    StatusCode::INTERNAL_SERVER_ERROR
+                                } else {
+                                    StatusCode::OK
+                                }
+                            }
                         }
                     }),
                 )
@@ -2886,19 +3075,32 @@ mod restart_tests {
                 .serve_for_test(&ctx.session_id, port, root.path())
                 .await;
 
-            let delivered = ctx
+            let outcome = ctx
                 .host
                 .opencode
-                .interrupt(&ctx.session_id, "native", &[read.clone(), waiting.clone()])
+                .interrupt(
+                    &ctx.session_id,
+                    "native",
+                    &[read.clone(), waiting.clone(), cancelled_ok.clone()],
+                )
                 .await
                 .unwrap();
 
             assert_eq!(
-                delivered,
+                outcome.read,
                 [read],
-                "only the steer OpenCode read is reported"
+                "only the steer OpenCode read is reported as read"
             );
-            assert_eq!(*cancelled.lock().unwrap(), [steer_inbox_id(&waiting)]);
+            assert_eq!(
+                outcome.retained,
+                [waiting],
+                "a steer whose cancel failed and still sits in OpenCode's inbox is retained so orx will not run it twice"
+            );
+            let mut seen = cancelled.lock().unwrap().clone();
+            seen.sort();
+            let mut expected = vec![waiting_inbox_id, steer_inbox_id(&cancelled_ok)];
+            expected.sort();
+            assert_eq!(seen, expected);
         });
     }
 

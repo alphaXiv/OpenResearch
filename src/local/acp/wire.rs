@@ -23,6 +23,12 @@ pub(crate) struct State {
     pub inbound: HashMap<String, Value>,
     pub answered: HashMap<String, Value>,
     pub prompt_result: Option<Value>,
+    /// Wire request id -> steer id for in-flight steered `session/prompt` calls.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub steer_requests: HashMap<String, String>,
+    /// Steer id -> whether its own `session/prompt` response succeeded (`true`) or errored (`false`).
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub steer_outcomes: HashMap<String, bool>,
 }
 
 pub(crate) struct Wire {
@@ -36,6 +42,11 @@ pub(crate) struct Wire {
     pub durable: std::sync::atomic::AtomicBool,
     pub response: Notify,
     checkpoint: Notify,
+    /// Set once the agent's stdout closes so in-flight requests can tell a dead child from an RPC error.
+    pub eof: std::sync::atomic::AtomicBool,
+    /// Fences outgoing steered `session/prompt` sends once error settlement begins.
+    steers_fenced: std::sync::atomic::AtomicBool,
+    send_gate: tokio::sync::Mutex<()>,
     /// The newest stdout that was not a message, for a failure's diagnostics.
     pub discarded: Mutex<String>,
 }
@@ -66,10 +77,30 @@ impl Wire {
         }
     }
 
+    pub fn take_steer_outcome(&self, steer_id: &str) -> Option<bool> {
+        self.state.lock().unwrap().steer_outcomes.remove(steer_id)
+    }
+
+    /// Prevents any buffered steered `session/prompt` from writing to stdin and
+    /// waits for any in-flight steer write to finish before classifying steers.
+    pub async fn fence_steers(&self) {
+        self.steers_fenced
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let _send = self.send_gate.lock().await;
+    }
+
+    /// Reads a steer's outcome and whether it was sent to the agent under one lock.
+    pub fn settle_steer_state(&self, steer_id: &str) -> (Option<bool>, bool) {
+        let mut state = self.state.lock().unwrap();
+        let outcome = state.steer_outcomes.remove(steer_id);
+        let sent = state.steer_requests.values().any(|id| id == steer_id);
+        (outcome, sent)
+    }
+
     pub async fn resumed_response(&self) -> Result<Value> {
         loop {
             let notified = self.response.notified();
-            if let Some(value) = self.state.lock().unwrap().prompt_result.clone() {
+            if let Some(value) = self.state.lock().unwrap().prompt_result.take() {
                 if let Some(error) = value.get("error") {
                     let error: agent_client_protocol::Error =
                         serde_json::from_value(error.clone())?;
@@ -111,6 +142,9 @@ pub(super) fn connect(
         durable: std::sync::atomic::AtomicBool::new(false),
         response: Notify::new(),
         checkpoint: Notify::new(),
+        eof: std::sync::atomic::AtomicBool::new(false),
+        steers_fenced: std::sync::atomic::AtomicBool::new(false),
+        send_gate: tokio::sync::Mutex::new(()),
         discarded: Mutex::new(String::new()),
     });
     let (library, bridge) = tokio::io::duplex(1024 * 1024);
@@ -145,12 +179,48 @@ pub(super) fn connect(
                 }
                 let mut answer = false;
                 let mut answered_id = None;
+                let mut _steer_send = None;
                 if let Some(id) = value.get("id").cloned() {
                     if value.get("method").is_some() {
                         let remapped = format!("{base}:{id}");
+                        let steer_id = if value["method"] == "session/prompt" {
+                            value
+                                .get_mut("params")
+                                .and_then(Value::as_object_mut)
+                                .and_then(|params| {
+                                    let steer_id = params
+                                        .get_mut("_meta")
+                                        .and_then(Value::as_object_mut)
+                                        .and_then(|meta| meta.remove("_orxSteerId"))
+                                        .and_then(|v| v.as_str().map(str::to_owned));
+                                    if params
+                                        .get("_meta")
+                                        .and_then(Value::as_object)
+                                        .is_some_and(serde_json::Map::is_empty)
+                                    {
+                                        params.remove("_meta");
+                                    }
+                                    steer_id
+                                })
+                        } else {
+                            None
+                        };
+                        if steer_id.is_some() {
+                            _steer_send = Some(outgoing.send_gate.lock().await);
+                            if outgoing
+                                .steers_fenced
+                                .load(std::sync::atomic::Ordering::SeqCst)
+                            {
+                                continue;
+                            }
+                        }
                         ids.lock().unwrap().insert(remapped.clone(), id);
                         value["id"] = Value::String(remapped.clone());
-                        outgoing.state.lock().unwrap().outbound.insert(
+                        let mut state = outgoing.state.lock().unwrap();
+                        if let Some(steer_id) = steer_id {
+                            state.steer_requests.insert(remapped.clone(), steer_id);
+                        }
+                        state.outbound.insert(
                             remapped,
                             value["method"]
                                 .as_str()
@@ -306,15 +376,44 @@ pub(super) fn connect(
                             .as_str()
                             .map(str::to_owned)
                             .unwrap_or_else(|| id.to_string());
-                        let pending = incoming.state.lock().unwrap().outbound.remove(&key);
-                        if pending
-                            .as_ref()
-                            .is_some_and(|method| method == "session/prompt")
-                        {
-                            incoming.state.lock().unwrap().prompt_result = Some(value.clone());
+                        let (original, notify) = {
+                            let mut ids = incoming_ids.lock().unwrap();
+                            let mut state = incoming.state.lock().unwrap();
+                            let original = ids.remove(&key);
+                            let pending = state.outbound.remove(&key);
+                            if pending.as_deref() == Some("session/prompt") {
+                                if let Some(steer_id) = state.steer_requests.remove(&key) {
+                                    state
+                                        .steer_outcomes
+                                        .insert(steer_id, value.get("error").is_none());
+                                }
+                            }
+                            let notify = if pending.as_deref() == Some("session/prompt") {
+                                let still_prompting = if original.is_none() {
+                                    state.outbound.iter().any(|(id, method)| {
+                                        method == "session/prompt" && !ids.contains_key(id)
+                                    })
+                                } else {
+                                    state
+                                        .outbound
+                                        .values()
+                                        .any(|method| method == "session/prompt")
+                                };
+                                if !still_prompting {
+                                    state.prompt_result = Some(value.clone());
+                                    true
+                                } else {
+                                    false
+                                }
+                            } else {
+                                false
+                            };
+                            (original, notify)
+                        };
+                        if notify {
                             incoming.response.notify_one();
                         }
-                        if let Some(original) = incoming_ids.lock().unwrap().remove(&key) {
+                        if let Some(original) = original {
                             value["id"] = original;
                         } else {
                             incoming.processed();
@@ -336,6 +435,9 @@ pub(super) fn connect(
                 incoming.keeper.id()
             );
         }
+        incoming
+            .eof
+            .store(true, std::sync::atomic::Ordering::SeqCst);
         // The input task still holds the bridge's other half, so only this ends the connection.
         let _ = writer.shutdown().await;
     });

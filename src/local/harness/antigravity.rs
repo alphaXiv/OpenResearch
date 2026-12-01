@@ -114,6 +114,7 @@ impl Antigravity {
         }
         info.agent_ready = info.ready();
         if info.agent_ready {
+            info.supports_steering = true;
             return Some(info);
         } else if info.install_broken {
             info.agent_note = Some(info.broken_note(AGY_REINSTALL));
@@ -145,6 +146,10 @@ impl Harness for Antigravity {
         true
     }
 
+    fn supports_steering(&self) -> bool {
+        true
+    }
+
     fn supports_compaction(&self) -> bool {
         true
     }
@@ -170,10 +175,16 @@ impl Harness for Antigravity {
     }
 
     async fn run_turn(&self, ctx: &mut TurnCtx) -> TurnResult {
-        match run_turn(ctx).await {
+        let mut prompted = false;
+        match run_turn(ctx, &mut prompted).await {
             Ok(()) => Ok(TurnOutcome::Completed),
             Err(error) => {
                 ctx.host.acp.stop(&ctx.session_id).await;
+                // Once prompt_session starts, it settles sent/unsent steers itself; before that,
+                // any queued steer was never sent and can safely return to the queue.
+                if !prompted && !crate::keep::handing_off() {
+                    ctx.host.release_steers(&ctx.session_id);
+                }
                 Err(TurnFailure::adapter(error, ctx.delivery_state()))
             }
         }
@@ -452,7 +463,7 @@ async fn prepare(
     Ok((definition, repo))
 }
 
-async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
+async fn run_turn(ctx: &mut TurnCtx, prompted: &mut bool) -> Result<()> {
     let log = log_path(&ctx.session_id);
     if ctx.host.acp.connected(&ctx.session_id).await.is_err() {
         // No process writes it: each one starts its own.
@@ -460,15 +471,15 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
     }
     let logged = std::fs::metadata(&log).map_or(0, |metadata| metadata.len());
     // Offline, agy blames a consequence (an empty catalog has no such model).
-    turn(ctx, &log, logged)
-        .await
-        .map_err(|error| match logged_network_failure(&log, logged) {
+    turn(ctx, &log, logged, prompted).await.map_err(|error| {
+        match logged_network_failure(&log, logged) {
             Some(cause) => anyhow!("{error}. Antigravity logged: {cause}"),
             None => error,
-        })
+        }
+    })
 }
 
-async fn turn(ctx: &mut TurnCtx, log: &Path, logged: u64) -> Result<()> {
+async fn turn(ctx: &mut TurnCtx, log: &Path, logged: u64, prompted: &mut bool) -> Result<()> {
     let resuming = ctx.resume.is_some();
     let session = if resuming {
         super::acp::resumed_session(ctx).await?
@@ -512,11 +523,22 @@ async fn turn(ctx: &mut TurnCtx, log: &Path, logged: u64) -> Result<()> {
     } else {
         crate::store::now_ms()
     };
-    let result = super::acp::prompt_session(ctx, &session).await?;
-    if let Some(usage) = turn_usage(&result) {
-        let model = turn_model(&ctx.session_id, started);
-        let sample = format!("antigravity-acp-{}", ctx.attempt_count_for_usage());
-        ctx.record_native_usage(&sample, model.as_deref(), None, usage, None);
+    *prompted = true;
+    let results = super::acp::prompt_session(ctx, &session).await?;
+    let mut model = None;
+    for (index, result) in results.iter().enumerate() {
+        if let Some(usage) = turn_usage(result) {
+            let model = model.get_or_insert_with(|| turn_model(&ctx.session_id, started));
+            let sample = if index == 0 {
+                format!("antigravity-acp-{}", ctx.attempt_count_for_usage())
+            } else {
+                format!(
+                    "antigravity-acp-{}-steer-{index}",
+                    ctx.attempt_count_for_usage()
+                )
+            };
+            ctx.record_native_usage(&sample, model.as_deref(), None, usage, None);
+        }
     }
     if take_notices(ctx) {
         let cause = read_stop_error(&ctx.session_id, &native_id)

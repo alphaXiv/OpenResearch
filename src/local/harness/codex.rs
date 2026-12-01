@@ -4060,6 +4060,10 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
     if state.finished {
         return Ok(());
     }
+    if state.parent_done {
+        ctx.steering = None;
+        ctx.host.release_steers(&ctx.session_id);
+    }
     let mut deadline = tokio::time::Instant::now() + TURN_WATCHDOG;
     loop {
         // Watchdog (see TURN_WATCHDOG for the false-positive trade-off).
@@ -4084,9 +4088,16 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
                     Ok(rx.recv().await)
                 }
             };
+            let can_steer = turn_id.is_some() && !state.parent_done;
             tokio::select! {
                 event = event => Waited::Event(event),
-                steer = super::next_steer(steering) => Waited::Steer(steer),
+                steer = async {
+                    if can_steer {
+                        super::next_steer(steering).await
+                    } else {
+                        std::future::pending().await
+                    }
+                } => Waited::Steer(steer),
                 _ = flush_due => Waited::Flush,
             }
         };
@@ -4241,6 +4252,8 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
                         // thread that never does. An interrupt ends everything.
                         if !interrupted && state.sub_threads.values().any(|s| s.live) {
                             state.parent_done = true;
+                            ctx.steering = None;
+                            ctx.host.release_steers(&ctx.session_id);
                             deadline =
                                 tokio::time::Instant::now() + turn_phase_quiet(state.parent_done);
                             ctx.flush_at(client.keeper(), offset, &state)?;
