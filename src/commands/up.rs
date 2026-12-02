@@ -11371,13 +11371,16 @@ async fn create_chat_session(
             .map_err(|e| ApiError::from(anyhow!("worktree task failed: {e}")))?
     };
     created?;
-    let stored = store.create_chat_session(&session).and_then(|()| {
-        disabled_lit_sources.as_ref().map_or(Ok(()), |disabled| {
-            store
-                .set_chat_lit_sources(&session.id, Some(disabled))
-                .map(drop)
-        })
-    });
+    // One transaction, so a failure leaves no chat behind the worktree it removes.
+    let stored = (|| -> crate::error::Result<()> {
+        let transaction = store.begin_immediate()?;
+        store.create_chat_session(&session)?;
+        if let Some(disabled) = &disabled_lit_sources {
+            store.set_chat_lit_sources(&session.id, Some(disabled))?;
+        }
+        transaction.commit()?;
+        Ok(())
+    })();
     if let Err(error) = stored {
         local::git::remove_session_worktree(&project, &session.id);
         return Err(error.into());

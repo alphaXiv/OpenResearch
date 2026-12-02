@@ -1397,10 +1397,27 @@ fn forget_vanished_worktree(repo: &Path, dir: &Path) {
     }
 }
 
-/// Creates a worktree at `dir`, which nothing else may touch until this returns. Checks
-/// out in a second step so a failed checkout leaves the folder for orx to roll back.
-/// False when the disk is full.
+/// Held while a worktree folder is created or restored: a chat and its side chats share a
+/// folder, and retries of one delegate create the same one. Striped, so other folders
+/// rarely wait.
+fn folder_lock(dir: &Path) -> std::sync::MutexGuard<'static, ()> {
+    use std::hash::{Hash, Hasher};
+    static LOCKS: [std::sync::Mutex<()>; 32] = [const { std::sync::Mutex::new(()) }; 32];
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    dir.hash(&mut hasher);
+    LOCKS[hasher.finish() as usize % LOCKS.len()]
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Creates a worktree at `dir`, or accepts the one an earlier attempt for the same chat
+/// made. Checks out in a second step so a failed checkout leaves the folder for orx to
+/// roll back. False when the disk is full.
 fn create_worktree(repo: &Path, dir: &Path, start_ref: &str) -> Result<bool> {
+    let _guard = folder_lock(dir);
+    if dir.join(".git").exists() {
+        return open_present(dir).map(|()| true);
+    }
     let parent = dir.parent().unwrap_or(dir);
     // Create the parent first so git and lost_worktree_head resolve symlinks to the registered path.
     std::fs::create_dir_all(parent)
@@ -1467,27 +1484,10 @@ fn out_of_space(error: &anyhow::Error, dir: &Path) -> bool {
 /// Opens the worktree at `dir`, recreating it at its last checkout if the folder vanished
 /// while Git still records it. False when Git has no record: it was never created.
 fn open_worktree(repo: &Path, dir: &Path) -> Result<bool> {
-    // A chat and its side chats share a folder and may notice it gone at once; the lock is
-    // taken only then, and striped so other folders rarely wait.
-    static LOCKS: [std::sync::Mutex<()>; 32] = [const { std::sync::Mutex::new(()) }; 32];
-    let _guard = (!dir.join(".git").exists()).then(|| {
-        use std::hash::{Hash, Hasher};
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        dir.hash(&mut hasher);
-        LOCKS[hasher.finish() as usize % LOCKS.len()]
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    });
-    // Checked under the lock: another caller may have restored it while this one waited.
+    // Under the lock, so a folder another caller is still checking out is never taken as done.
+    let _guard = folder_lock(dir);
     if dir.join(".git").exists() {
-        return if git(Some(dir), &["rev-parse", "--is-inside-work-tree"]).is_ok() {
-            Ok(true)
-        } else {
-            Err(anyhow!(
-                "Cannot open worktree {}. Its files have been preserved; repair its Git links before retrying.",
-                dir.display()
-            ))
-        };
+        return open_present(dir).map(|()| true);
     }
     // Create the parent first so git and lost_worktree_head resolve symlinks to the registered path.
     if let Some(parent) = dir.parent() {
@@ -1497,23 +1497,17 @@ fn open_worktree(repo: &Path, dir: &Path) -> Result<bool> {
     // An empty dir left at the path would make git refuse to treat the worktree as missing;
     // one with files fails to go and is moved aside below.
     let _ = std::fs::remove_dir(dir);
-    // Read the lost checkout before `forget_vanished_worktree` erases its registration.
     let Some(head) = lost_worktree_head(repo, dir)? else {
         return Ok(false);
     };
     // An agent that recreates its vanished worktree leaves files there that block `worktree add`.
     let stamp = crate::store::now_ms().to_string();
     let stray = set_aside_stray_dir(dir, &stamp)?;
-    forget_vanished_worktree(repo, dir);
-    // A commit sha checks out detached; a branch name checks out the branch.
-    let added = git(
-        Some(repo),
-        &["worktree", "add", &dir.to_string_lossy(), &head],
-    );
+    let restored = restore_worktree(repo, dir, &head);
     if let Some(stray) = stray {
-        settle_stray_dir(dir, &stray, &stamp, added.is_ok());
+        settle_stray_dir(dir, &stray, &stamp, restored.is_ok());
     }
-    added?;
+    restored?;
     eprintln!("orx: restored missing worktree {} at {head}", dir.display());
     let marker = dir.join(RESTORED_MARKER);
     if let Err(error) = marker
@@ -1527,6 +1521,38 @@ fn open_worktree(repo: &Path, dir: &Path) -> Result<bool> {
         );
     }
     Ok(true)
+}
+
+fn open_present(dir: &Path) -> Result<()> {
+    git(Some(dir), &["rev-parse", "--is-inside-work-tree"])
+        .map(drop)
+        .map_err(|_| {
+            anyhow!(
+                "Cannot open worktree {}. Its files have been preserved; repair its Git links before retrying.",
+                dir.display()
+            )
+        })
+}
+
+/// Recreates a vanished worktree on `head` (a branch, or a commit it checks out detached).
+/// `--force` reuses Git's stale record instead of removing it first, and a checkout that
+/// fails removes only the folder, so the record stays for the next attempt.
+fn restore_worktree(repo: &Path, dir: &Path, head: &str) -> Result<()> {
+    let target = dir.to_string_lossy();
+    git(
+        Some(repo),
+        &["worktree", "add", "--force", "--no-checkout", &target, head],
+    )?;
+    let Err(error) = git(Some(dir), &["reset", "--hard", "--quiet"]) else {
+        return Ok(());
+    };
+    std::fs::remove_dir_all(dir).map_err(|removal| {
+        anyhow!(
+            "{error}\nCould not remove the unfinished worktree at {}: {removal}. Remove the folder, then send the message again.",
+            dir.display()
+        )
+    })?;
+    Err(error)
 }
 
 fn set_aside_stray_dir(dir: &Path, stamp: &str) -> Result<Option<PathBuf>> {
@@ -3073,6 +3099,44 @@ mod tests {
         assert!(!siblings
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
             .any(|name| name.starts_with(&stray_prefix)));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&hub);
+    }
+
+    #[test]
+    fn a_failed_restore_keeps_gits_record_for_the_next_attempt() {
+        let hub = temp_repo();
+        let dir = hub.with_extension("session");
+        assert!(create_worktree(&hub, &dir, "main").unwrap());
+        run(&dir, &["switch", "-q", "-c", "exp/weights"]);
+        write(&dir, ".gitattributes", "*.bin filter=broken\n");
+        write(&dir, "weights.bin", "0\n");
+        run(&dir, &["add", "-A"]);
+        run(&dir, &["commit", "-q", "-m", "weights"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+        run(&hub, &["config", "filter.broken.smudge", "false"]);
+        run(&hub, &["config", "filter.broken.required", "true"]);
+
+        assert!(open_worktree(&hub, &dir).is_err());
+        assert!(!dir.exists());
+        assert_eq!(
+            lost_worktree_head(&hub, &dir).unwrap().as_deref(),
+            Some("exp/weights")
+        );
+        run(&hub, &["config", "--unset", "filter.broken.required"]);
+        run(&hub, &["config", "filter.broken.smudge", "cat"]);
+        assert!(open_worktree(&hub, &dir).unwrap());
+        assert_eq!(run(&dir, &["branch", "--show-current"]), "exp/weights");
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&hub);
+    }
+
+    #[test]
+    fn a_retried_creation_accepts_the_worktree_the_first_attempt_made() {
+        let hub = temp_repo();
+        let dir = hub.with_extension("session");
+        assert!(create_worktree(&hub, &dir, "main").unwrap());
+        assert!(create_worktree(&hub, &dir, "main").unwrap());
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&hub);
     }

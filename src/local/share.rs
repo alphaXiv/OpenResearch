@@ -805,6 +805,7 @@ fn import_staged(
         .as_deref()
         .map(|from| (json_text(from), json_text(&artifacts.to_string_lossy())));
 
+    let mut chats = Vec::new();
     for shared_chat in &manifest.chats {
         let harness = if known(&shared_chat.harness) {
             &shared_chat.harness
@@ -824,6 +825,7 @@ fn import_staged(
             continue;
         };
         store.create_chat_session(&session)?;
+        chats.push(session.id.clone());
         for message in &messages {
             store.upsert_chat_message(message)?;
         }
@@ -890,8 +892,17 @@ fn import_staged(
         &manifest,
         &run_ids,
         &mut placed,
-    );
+    )
+    .and_then(|()| {
+        // Each imported chat works in a worktree of its own, as a new chat does.
+        chats
+            .iter()
+            .try_for_each(|id| super::chat::create_chat_worktree(&project, id))
+    });
     if let Err(error) = files {
+        for id in &chats {
+            git::remove_session_worktree(&project, id);
+        }
         for path in &placed {
             let _ = std::fs::remove_file(path);
         }
@@ -1558,6 +1569,16 @@ mod tests {
             "the copy has no remote"
         );
         assert_eq!(imported.project.name, "Tiny LM");
+        let chats = recipient
+            .list_chat_sessions_by_project(&imported.project.id)
+            .unwrap();
+        assert_eq!(chats.len(), 1);
+        assert!(
+            git::session_worktree_path(&imported.project.id, &chats[0].id)
+                .join(".git")
+                .exists(),
+            "an imported chat works in a worktree of its own"
+        );
         let experiments = recipient
             .list_experiments_by_project(&imported.project.id)
             .unwrap();
