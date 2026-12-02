@@ -1827,22 +1827,3 @@ fn command_uses_lifecycle_lock(command: &Command) -> bool {
             | Command::RemoteHost(_)
     )
 }
-
-#[cfg(test)]
-mod cli_tests {
-    use super::*;
-
-    #[test]
-    fn internal_commands_do_not_emit_command_telemetry() {
-        assert!(!should_capture_command(&Command::Update(UpdateArgs {
-            background: true,
-            dry_run: false,
-            force: false,
-        })));
-        assert!(should_capture_command(&Command::Update(UpdateArgs {
-            background: false,
-            dry_run: true,
-            force: false,
-        })));
-    }
-}

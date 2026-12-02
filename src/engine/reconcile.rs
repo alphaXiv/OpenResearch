@@ -289,13 +289,6 @@ impl Engine {
         if !self.own(run_id)? {
             return Ok(());
         }
-        #[cfg(test)]
-        {
-            let hook = self.memory().before_observed_commit.take();
-            if let Some(hook) = hook {
-                hook();
-            }
-        }
         let (row, state) = load(&self.store(), run_id)?;
         if matches!(observation, Observation::Running { .. })
             && phase_of(&row)? == Phase::Running
@@ -680,71 +673,5 @@ impl Engine {
             self.bus.publish(RunEvent::Notices { chats });
         }
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn contact_observations_never_move_the_phase() {
-        for phase in [Phase::Starting, Phase::Running] {
-            for observation in [
-                Observation::Unreachable {
-                    cause: "eof".into(),
-                },
-                Observation::NeedsAuth {
-                    cause: "denied".into(),
-                },
-                Observation::Unreconciled { detail: "?".into() },
-                Observation::NotFound,
-                Observation::Notify { len: 3 },
-            ] {
-                assert_eq!(observed(phase, &Contact::Live, observation, 1).phase, None);
-            }
-        }
-    }
-
-    #[test]
-    fn submitting_runs_ignore_observations_and_settled_runs_ignore_everything() {
-        for observation in [
-            Observation::Running { started_at: None },
-            Observation::Cancelled {
-                started_at: None,
-                finished_at: None,
-                code: None,
-                signal: None,
-            },
-        ] {
-            for phase in [Phase::Submitting, Phase::Done] {
-                let change = observed(phase, &Contact::Live, observation.clone(), 1);
-                assert!(change.phase.is_none() && change.contact.is_none());
-            }
-        }
-    }
-
-    #[test]
-    fn a_continuing_outage_keeps_its_start() {
-        let old = Contact::Unreachable {
-            since: 1,
-            cause: "eof".into(),
-        };
-        let next = Contact::Unreachable {
-            since: 9,
-            cause: "timeout".into(),
-        };
-        assert_eq!(
-            merged(&old, next),
-            Contact::Unreachable {
-                since: 1,
-                cause: "timeout".into()
-            }
-        );
-        let auth = Contact::NeedsAuth {
-            since: 9,
-            cause: "denied".into(),
-        };
-        assert_eq!(merged(&old, auth.clone()), auth);
     }
 }

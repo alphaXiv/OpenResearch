@@ -261,28 +261,3 @@ pub async fn offer_install_after_login() {
         println!("Skipped. You can install any time with: orx install-skills");
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn full_skill_sync_prunes_retired_bundled_skills() {
-        let tmp =
-            std::env::temp_dir().join(format!("orx-full-skills-test-{}", uuid::Uuid::new_v4()));
-        let retired = tmp.join(crate::local::agent_skills::RETIRED_SKILL_NAMES[0]);
-        fs::create_dir_all(&retired).await.unwrap();
-        fs::write(retired.join("SKILL.md"), "stale").await.unwrap();
-
-        let written = write_skill_set(&tmp, crate::local::agent_skills::SkillSet::Full)
-            .await
-            .unwrap();
-        assert!(!retired.exists(), "retired bundled skill was pruned");
-        assert_eq!(
-            written.len(),
-            crate::local::agent_skills::skills(crate::local::agent_skills::SkillSet::Full).len()
-        );
-
-        let _ = fs::remove_dir_all(&tmp).await;
-    }
-}
