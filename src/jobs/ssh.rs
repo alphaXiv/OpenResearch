@@ -58,6 +58,7 @@ fn control_dir() -> PathBuf {
 fn control_dir_for(config_dir: &std::path::Path) -> PathBuf {
     use std::hash::{Hash as _, Hasher as _};
 
+    // SAFETY: geteuid takes no arguments, cannot fail and touches no memory.
     let uid = unsafe { libc::geteuid() };
     let mut namespace = std::collections::hash_map::DefaultHasher::new();
     config_dir.hash(&mut namespace);
@@ -76,6 +77,7 @@ fn prepare_control_dir() -> Result<()> {
     use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 
     let metadata = std::fs::symlink_metadata(&dir)?;
+    // SAFETY: geteuid takes no arguments, cannot fail and touches no memory.
     let uid = unsafe { libc::geteuid() };
     if !metadata.file_type().is_dir() || metadata.uid() != uid {
         return Err(anyhow!(

@@ -48,7 +48,10 @@ impl Process {
     pub fn wait(&mut self, timeout: Duration) -> Result<Output> {
         let deadline = Instant::now() + timeout;
         loop {
+            // SAFETY: siginfo_t is plain C data, for which all-zero bytes are a valid value.
             let mut info = unsafe { std::mem::zeroed::<libc::siginfo_t>() };
+            // SAFETY: `info` is a writable siginfo_t that outlives the call; WNOWAIT leaves the
+            // child unreaped, so `child.wait()` below still owns reaping it.
             let result = unsafe {
                 libc::waitid(
                     libc::P_PID,
@@ -60,6 +63,8 @@ impl Process {
             if result != 0 {
                 return Err(std::io::Error::last_os_error().into());
             }
+            // SAFETY: waitid succeeded, so `info` is initialized; with WNOHANG and no child
+            // ready it stays zeroed, which si_pid reads as 0.
             if unsafe { info.si_pid() } != 0 {
                 self.kill_group();
                 let status = self.child.wait()?;
@@ -88,7 +93,8 @@ impl Process {
     }
 
     fn kill_group(&self) {
-        // The unreaped child reserves this process-group ID; it cannot name an unrelated group.
+        // SAFETY: kill only sends a signal. The unreaped child reserves this process-group ID;
+        // it cannot name an unrelated group.
         unsafe {
             libc::kill(-(self.pid() as i32), libc::SIGKILL);
         }

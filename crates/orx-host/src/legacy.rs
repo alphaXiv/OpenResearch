@@ -86,6 +86,8 @@ pub fn cancel(
                 return Err(io::Error::other("legacy process identity changed"));
             }
         }
+        // SAFETY: `kill` takes no pointers; a recycled group id is the risk the starttime check
+        // above narrows, not a memory-safety concern.
         if unsafe { libc::kill(-(pid as i32), signal) } != 0 && signal == libc::SIGTERM {
             if let Some(original) = &original {
                 let _ = platform::signal(original, signal);
@@ -139,6 +141,7 @@ fn group(pgid: u32) -> io::Result<Vec<u32>> {
     let mut result = Vec::new();
     for pid in platform::pids()? {
         if let Ok(process) = platform::process(pid) {
+            // SAFETY: `getpgid` takes no pointers; a vanished pid returns -1, which never matches.
             if process.live() && unsafe { libc::getpgid(pid as i32) } == pgid as i32 {
                 result.push(pid);
             }

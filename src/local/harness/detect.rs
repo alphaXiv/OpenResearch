@@ -823,6 +823,9 @@ fn pe_version(bin: &Path) -> Option<String> {
         return None;
     }
     let wide: Vec<u16> = bin.as_os_str().encode_wide().chain(Some(0)).collect();
+    // SAFETY: `wide` and `root` are NUL-terminated and `data` is a buffer of the size Windows
+    // reported, all outliving the calls; VerQueryValueW points `info` into `data`, and the read
+    // below happens only after checking `info` is non-null with room for a VS_FIXEDFILEINFO.
     unsafe {
         let size = GetFileVersionInfoSizeW(wide.as_ptr(), std::ptr::null_mut());
         if size == 0 {

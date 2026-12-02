@@ -1805,9 +1805,11 @@ fn authenticated_git(repo_path: &Path, args: &[&str], timeout: Duration) -> Resu
 }
 
 fn terminate_git_process_tree(child: &mut Child) {
+    // Git owns this process group, including credential-bearing transport children.
+    // SAFETY: kill only sends a signal; git was spawned as its own group leader, so `-pid`
+    // names that group, and a still-unreaped child keeps the pid from being reused.
     #[cfg(unix)]
     unsafe {
-        // Git owns this process group, including credential-bearing transport children.
         libc::kill(-(child.id() as i32), libc::SIGKILL);
     }
     #[cfg(not(unix))]

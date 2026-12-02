@@ -6935,7 +6935,7 @@ async fn set_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq>
 /// Relocate the data dir to `path`, streaming `datadir.move.*` progress events
 /// over `/api/events`. Returns 202 immediately; the UI watches the SSE stream.
 ///
-/// Concurrency safety: sets `data_dir_move_in_progress` *first*, then refuses
+/// Concurrency: sets `data_dir_move_in_progress` *first*, then refuses
 /// (409) if a run or chat turn is already active. The substantive store-mutating
 /// handlers (`send`/`launch`, project/experiment/chat CRUD, file delete,
 /// `set_data_dir`) check the flag on entry and back off, so once the move is
