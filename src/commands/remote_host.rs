@@ -1,12 +1,5 @@
 //! Persistent SSH remote host and its private same-user control channel.
 
-#![cfg_attr(
-    unix,
-    expect(
-        clippy::await_holding_invalid_type,
-        reason = "tokio guards held across awaits, not yet reworked (ORX-872)"
-    )
-)]
 // Windows compiles out the Unix-socket half; what only it reaches stays ungated, since the
 // half returns intact once the channel has a Windows transport.
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]

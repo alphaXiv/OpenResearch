@@ -9,11 +9,6 @@
 //! Each server is kept (`crate::keep`): a restart hands it to the next `orx up`, which adopts it;
 //! a quit stops it.
 
-#![expect(
-    clippy::await_holding_invalid_type,
-    reason = "tokio guards held across awaits, not yet reworked (ORX-872)"
-)]
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -1183,13 +1178,12 @@ impl AgentHost {
 
     pub(crate) async fn retire_idle_children(&self) -> Result<()> {
         let mut children = self.inner.lock().await;
-        for session in children.keys().cloned().collect::<Vec<_>>() {
-            if let Some(agent) = children.get(&session) {
-                agent.stop().await.with_context(|| {
-                    format!("Could not stop the idle OpenCode server for chat {session}")
-                })?;
-                children.remove(&session);
-            }
+        while let Some((session, agent)) = children.iter().next() {
+            agent.stop().await.with_context(|| {
+                format!("Could not stop the idle OpenCode server for chat {session}")
+            })?;
+            let session = session.clone();
+            children.remove(&session);
         }
         Ok(())
     }

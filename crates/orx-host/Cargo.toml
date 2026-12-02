@@ -7,9 +7,6 @@ publish = false
 [package.metadata.dist]
 dist = false
 
-[lints]
-workspace = true
-
 [dependencies]
 orx-signals = { path = "../orx-signals" }
 fd-lock = "4"
@@ -25,3 +22,6 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [build-dependencies]
 cc = "1"
+
+[lints]
+workspace = true

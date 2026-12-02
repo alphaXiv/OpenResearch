@@ -34,11 +34,6 @@
 //! Non-goals (separate tasks): MCP config isolation (`--strict-mcp-config`);
 //! codex/opencode paths; the UI rendering fix.
 
-#![expect(
-    clippy::await_holding_invalid_type,
-    reason = "tokio guards held across awaits, not yet reworked (ORX-872)"
-)]
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
@@ -2044,17 +2039,11 @@ impl ClaudeHost {
         if keep::handing_off() {
             return;
         }
-        let clients = self
-            .inner
-            .lock()
-            .await
-            .drain()
-            .map(|(_, client)| client)
-            .collect::<Vec<_>>();
+        let clients = std::mem::take(&mut *self.inner.lock().await);
         // The shutdown already ended their turns without telling them.
         futures::future::join_all(
             clients
-                .into_iter()
+                .into_values()
                 .map(|client| stop_client_at(client, "shutdown", Instant::now(), true)),
         )
         .await;

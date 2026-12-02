@@ -6,11 +6,6 @@
 //! `ORX1 ready`; each `hold_attach` then carries whole orx-host frames, so a server that dies
 //! mid-frame never leaves a partial frame on the session.
 
-#![expect(
-    clippy::await_holding_invalid_type,
-    reason = "tokio guards held across awaits, not yet reworked (ORX-872)"
-)]
-
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;

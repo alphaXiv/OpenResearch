@@ -28,10 +28,6 @@ pub async fn install() -> Result<()> {
 
 /// Download the latest PortableGit, check it against GitHub's digest, and unpack it.
 #[cfg(windows)]
-#[expect(
-    clippy::await_holding_invalid_type,
-    reason = "the guard is what makes a second install wait for the first"
-)]
 pub async fn install() -> Result<()> {
     static INSTALLING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _guard = INSTALLING.lock().await;

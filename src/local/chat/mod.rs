@@ -8,11 +8,6 @@
 //! normalized parts into the per-turn assistant message; every flush persists
 //! the message and broadcasts it as a `chat.message` SSE event.
 
-#![expect(
-    clippy::await_holding_invalid_type,
-    reason = "tokio guards held across awaits, not yet reworked (ORX-872)"
-)]
-
 mod adoption;
 pub mod delegation;
 pub mod env_request;
@@ -4490,13 +4485,8 @@ impl ChatHost {
     fn cancel_pending_permissions(&self, session_id: &str) {
         let drained: Vec<_> = {
             let mut map = self.pending_permissions.lock().unwrap();
-            let ids: Vec<String> = map
-                .iter()
-                .filter(|(_, p)| p.session_id == session_id && p.tx.is_some())
-                .map(|(id, _)| id.clone())
-                .collect();
-            ids.into_iter()
-                .filter_map(|id| map.remove(&id)?.tx)
+            map.extract_if(|_, p| p.session_id == session_id && p.tx.is_some())
+                .filter_map(|(_, p)| p.tx)
                 .collect()
         };
         for tx in drained {

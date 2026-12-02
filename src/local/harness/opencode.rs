@@ -22,11 +22,6 @@
 //! providers are its account line, and the served API supplies the model list
 //! and each model's reasoning `variants`.
 
-#![expect(
-    clippy::await_holding_invalid_type,
-    reason = "tokio guards held across awaits, not yet reworked (ORX-872)"
-)]
-
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;

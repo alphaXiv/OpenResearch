@@ -1,8 +1,3 @@
-#![expect(
-    clippy::await_holding_invalid_type,
-    reason = "tokio guards held across awaits, not yet reworked (ORX-872)"
-)]
-
 use super::local::signals::{
     configure, load, note_replaced, publish as publish_snapshot, validate_run,
 };

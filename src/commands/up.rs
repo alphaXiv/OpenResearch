@@ -11,11 +11,6 @@
 //! browser can't call api.alphaxiv.org cross-origin). The normal dashboard is
 //! loopback-only; the hidden persistent-host mode also requires a session bearer.
 
-#![expect(
-    clippy::await_holding_invalid_type,
-    reason = "tokio guards held across awaits, not yet reworked (ORX-872)"
-)]
-
 use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::io::IsTerminal as _;

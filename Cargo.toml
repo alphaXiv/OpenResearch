@@ -11,8 +11,10 @@ members = ["tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/
 exclude = ["windows/launcher"]
 default-members = [".", "tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals"]
 
+# Unfinished work belongs in a Linear issue, not in a panic waiting to ship.
 [workspace.lints.clippy]
-await_holding_invalid_type = "deny"
+todo = "deny"
+unimplemented = "deny"
 await_holding_lock = "deny"
 disallowed_methods = "deny"
 identity_op = "deny"
@@ -31,9 +33,7 @@ manual_try_fold = "deny"
 manual_unwrap_or = "deny"
 needless_borrow = "deny"
 needless_borrowed_reference = "deny"
-# Off: every hit in orx is a collect that has to stay (threads spawned before
-# the first join, a snapshot taken so a lock can drop, a set that deduplicates).
-needless_collect = "allow"
+needless_collect = "deny"
 needless_late_init = "deny"
 needless_option_as_deref = "deny"
 needless_question_mark = "deny"

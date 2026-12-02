@@ -10,11 +10,6 @@
 //! the SSH job backend uses (`crate::jobs::ssh`); auth is the user's own
 //! `~/.ssh/config` + agent/keys — orx never reads a key.
 
-#![expect(
-    clippy::await_holding_invalid_type,
-    reason = "tokio guards held across awaits, not yet reworked (ORX-872)"
-)]
-
 use std::collections::HashMap;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};

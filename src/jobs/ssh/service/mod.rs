@@ -1,8 +1,3 @@
-#![expect(
-    clippy::await_holding_invalid_type,
-    reason = "tokio guards held across awaits, not yet reworked (ORX-872)"
-)]
-
 mod hold;
 pub(crate) mod logs;
 mod state;

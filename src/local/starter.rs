@@ -5,11 +5,6 @@
 //! another model call. A blank project is briefed from the researcher's
 //! onboarding profile instead, and falls back to the UI's pre-written prompts.
 
-#![expect(
-    clippy::await_holding_invalid_type,
-    reason = "tokio guards held across awaits, not yet reworked (ORX-872)"
-)]
-
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};

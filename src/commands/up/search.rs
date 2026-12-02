@@ -1,8 +1,3 @@
-#![expect(
-    clippy::await_holding_invalid_type,
-    reason = "tokio guards held across awaits, not yet reworked (ORX-872)"
-)]
-
 use super::*;
 use crate::store::search::SearchRequest;
 

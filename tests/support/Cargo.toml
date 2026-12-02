@@ -4,11 +4,11 @@ version = "0.0.0"
 edition = "2021"
 publish = false
 
-[lints]
-workspace = true
-
 [target.'cfg(unix)'.dependencies]
 anyhow = "1"
 libc = "0.2"
 socket2 = "0.6"
 tempfile = "3"
+
+[lints]
+workspace = true

@@ -1060,15 +1060,15 @@ fn parent(store: &Store, id: &str) -> Result<Option<(String, &'static str)>> {
 /// The chats `id` started; a delegate sharing its worktree counts as a delegate.
 fn children(store: &Store, id: &str) -> Result<Vec<(String, &'static str)>> {
     let delegates = store.chat_delegates_of(id)?;
-    let sides: Vec<String> = store
+    let sides = store
         .side_chats_of(id)?
         .into_iter()
         .filter(|side| !delegates.contains(side))
-        .collect();
+        .map(|id| (id, "side chat"));
     Ok(delegates
-        .into_iter()
-        .map(|id| (id, "delegate"))
-        .chain(sides.into_iter().map(|id| (id, "side chat")))
+        .iter()
+        .map(|id| (id.clone(), "delegate"))
+        .chain(sides)
         .collect())
 }
 
