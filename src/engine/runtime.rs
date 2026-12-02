@@ -984,9 +984,9 @@ impl Runtime {
             let signals_pending = self.store()?.signal_collection_pending(run_id)?;
             if self.store()?.log_collection_pending(run_id)? {
                 if signals_pending {
-                    let budget = crate::config::paced(EARLY_COLLECTION_BUDGET);
-                    let attempt = self.drive_signals(backend.as_ref(), &run, false, &SignalHost::Has, data_as_of, tokio::time::Instant::now() + budget);
-                    let recorded = match tokio::time::timeout(budget, attempt).await {
+                    let deadline = tokio::time::Instant::now() + crate::config::paced(EARLY_COLLECTION_BUDGET);
+                    let attempt = self.drive_signals(backend.as_ref(), &run, false, &SignalHost::Has, data_as_of, deadline);
+                    let recorded = match tokio::time::timeout(EARLY_COLLECTION_BUDGET, attempt).await {
                         Ok(Ok(_)) => Ok(()),
                         Ok(Err(error)) => match error.downcast_ref::<super::adapters::signals::HostGone>() {
                             Some(gone) => super::adapters::signals::host_gone(&self.data_dir, run_id, &gone.0),
@@ -1222,8 +1222,8 @@ impl Runtime {
         ) {
             SignalHost::Gone(format!("The machine that ran {} was released", run.id))
         } else {
-            let budget = crate::config::paced(EARLY_COLLECTION_BUDGET);
-            match tokio::time::timeout(budget, Self::log_info(backend, run)).await {
+            match tokio::time::timeout(EARLY_COLLECTION_BUDGET, Self::log_info(backend, run)).await
+            {
                 Ok(Ok(Some(_))) => SignalHost::Has,
                 Ok(Ok(None)) => {
                     SignalHost::Gone(format!("The host no longer has run {}'s log", run.id))
@@ -1232,10 +1232,11 @@ impl Runtime {
                 Err(_) => SignalHost::Unreachable("The host did not answer in time".into()),
             }
         };
-        let budget = crate::config::paced(EARLY_COLLECTION_BUDGET);
-        let deadline = tokio::time::Instant::now() + budget / 2;
+        // A kept fold yields at its paced deadline; the bound that calls a pass stuck is real I/O.
+        let deadline =
+            tokio::time::Instant::now() + crate::config::paced(EARLY_COLLECTION_BUDGET) / 2;
         let driven = self.drive_signals(backend, run, true, &host, data_as_of, deadline);
-        let next = match tokio::time::timeout(budget, driven).await {
+        let next = match tokio::time::timeout(EARLY_COLLECTION_BUDGET, driven).await {
             Ok(next) => next?,
             Err(_) if self.signal_progress(&run.id) != before => SignalNext::AskHost,
             Err(_) => bail!("Reading run {}'s signals made no progress in time", run.id),
