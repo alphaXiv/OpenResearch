@@ -185,14 +185,14 @@ fn report(settled: updates::Settled, current: &semver::Version, background: bool
     match settled {
         updates::Settled::Installed(version) => {
             if !background {
-                println!("✓ Updated orx {} → {}.", current, version);
+                println!("✓ Updated orx {current} → {version}.");
             }
             Outcome::Done
         }
         updates::Settled::Deferred(version) => ready(&version, background),
         updates::Settled::Superseded => {
             if !background {
-                println!("orx {} is up to date.", current);
+                println!("orx {current} is up to date.");
             }
             Outcome::Done
         }
