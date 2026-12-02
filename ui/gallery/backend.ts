@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { DiffPayload, EngineHost, Experiment, LocalMachine, UiState } from "../src/api";
 import { createWorkspace } from "../src/workspace";
-import { now, readError, sessionId, specimenGroups, type Specimen } from "../tests/fixtures/runMonitor/gallery";
+import { now, readError, sessionId, specimenGroups, type Specimen } from "./fixtures/gallery";
 
 const prefix = "/gallery-fixture/";
 export const groups = specimenGroups.map((group, index) => ({

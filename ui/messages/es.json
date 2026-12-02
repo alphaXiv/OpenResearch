@@ -1083,6 +1083,8 @@
   "desktop_app_banner_text": "OpenResearch ya es una aplicación de escritorio. Tus proyectos se abren tal como están, sin una terminal que mantener abierta.",
   "desktop_app_banner_download": "Descargar la aplicación",
   "desktop_app_banner_dismiss": "Descartar",
+  "announcement_banner_dismiss": "Descartar anuncio",
+  "announcement_banner_dismiss_failed": "No se pudo ocultar el anuncio. {error}",
   "update_banner_complete": "OpenResearch {version} está listo. Aplícalo sin reiniciar.",
   "update_banner_canary_ready": "Hay una nueva actualización canary de OpenResearch lista.",
   "update_changes_features_one": "{count} función nueva",

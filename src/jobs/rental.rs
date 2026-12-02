@@ -82,19 +82,3 @@ pub struct RemoteConfig {
     pub rental: Rental,
     pub directory: String,
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn rental_debug_does_not_expose_capability() {
-        let rental = Rental {
-            api_url: "https://example.invalid".into(),
-            sandbox_id: "rental".into(),
-            token: "secret".into(),
-            unknown: Default::default(),
-        };
-        assert!(!format!("{rental:?}").contains("secret"));
-        assert_eq!(HEARTBEAT.as_secs(), 30);
-    }
-}

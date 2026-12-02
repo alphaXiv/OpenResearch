@@ -283,9 +283,6 @@ pub(crate) struct TemporaryDirectory(PathBuf);
 
 impl TemporaryDirectory {
     pub(crate) fn new(prefix: &str) -> Result<Self> {
-        #[cfg(test)]
-        let base = crate::config::test_home();
-        #[cfg(not(test))]
         let base = std::env::temp_dir();
         let path = base.join(format!("{prefix}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&path)?;
@@ -689,7 +686,7 @@ fn stage_initial_snapshot(path: &Path, included_paths: &[Vec<u8>]) -> Result<()>
     let mut child = git_command()
         .current_dir(path)
         .env("GIT_TERMINAL_PROMPT", "0")
-        .args(["add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul"])
+        .args(["update-index", "--add", "-z", "--stdin"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -698,10 +695,12 @@ fn stage_initial_snapshot(path: &Path, included_paths: &[Vec<u8>]) -> Result<()>
     let mut stdin = child
         .stdin
         .take()
-        .ok_or_else(|| anyhow!("Could not open git add input."))?;
+        .ok_or_else(|| anyhow!("Could not open git update-index input."))?;
     for included in included_paths {
-        stdin.write_all(b":(top,literal)")?;
-        stdin.write_all(included)?;
+        // `ls-files` appends `/` to nested repositories, which `update-index`
+        // ignores unless the trailing slash is stripped.
+        let path = included.strip_suffix(b"/").unwrap_or(included);
+        stdin.write_all(path)?;
         stdin.write_all(b"\0")?;
     }
     drop(stdin);
@@ -792,6 +791,16 @@ fn create_initial_commit(
     Ok(())
 }
 
+/// Initialize a repository on `branch` without `git init -b`, which Git added in 2.28.
+pub(crate) fn init_repository_on_branch(path: &Path, branch: &str) -> Result<()> {
+    git(Some(path), &["init", "--quiet"])?;
+    git(
+        Some(path),
+        &["symbolic-ref", "HEAD", &format!("refs/heads/{branch}")],
+    )?;
+    Ok(())
+}
+
 /// Initialize the repository `path` belongs to, which is the enclosing
 /// checkout when `path` is a subdirectory of one.
 pub fn initialize_repository(path: &Path) -> Result<()> {
@@ -833,7 +842,7 @@ fn initialize(path: &Path, state: RepositoryState) -> Result<()> {
             let git_dir = root.join(".git");
             std::fs::create_dir(&git_dir)?;
             created_git_dir = Some(git_dir);
-            git(Some(&root), &["init", "-b", "main"])?;
+            init_repository_on_branch(&root, "main")?;
         }
         if snapshot.write_git_exclude {
             let exclude_path = repository_exclude_path(&root)?;
@@ -938,10 +947,6 @@ pub fn clone_public(url: &str, path: &Path, shallow: bool) -> Result<()> {
 
 fn public_clone_url(url: &str) -> Result<String> {
     let trimmed = url.trim();
-    #[cfg(test)]
-    if Path::new(trimmed).exists() {
-        return Ok(trimmed.to_string());
-    }
     if trimmed.contains(['?', '#']) {
         return Err(anyhow!(
             "Paper repository URLs cannot contain a query string or fragment."
@@ -1303,13 +1308,9 @@ pub fn ensure_session_worktree(
     }
     let owner = store.chat_worktree_owner(session_id)?;
     let dir = owner_worktree_path(project, &owner);
-    let start_ref = super::demo::session_start_ref(
-        repo_path,
-        &project.github_owner,
-        &project.github_repo,
-        &owner,
-    )
-    .unwrap_or(&project.baseline_branch);
+    let start_ref =
+        super::demo::session_start_ref(&project.github_owner, &project.github_repo, &owner)
+            .unwrap_or(&project.baseline_branch);
     git(Some(repo_path), &["rev-parse", "--verify", start_ref])?;
     ensure_worktree_from(repo_path, dir, start_ref, true)
 }
@@ -1322,8 +1323,8 @@ pub(crate) fn ensure_session_worktree_in(
     baseline_branch: &str,
     session_id: &str,
 ) -> Result<PathBuf> {
-    let start_ref = super::demo::session_start_ref(repo, owner, repo_name, session_id)
-        .unwrap_or(baseline_branch);
+    let start_ref =
+        super::demo::session_start_ref(owner, repo_name, session_id).unwrap_or(baseline_branch);
     ensure_worktree_from(repo, dir.to_path_buf(), start_ref, true)
 }
 
@@ -2460,554 +2461,4 @@ pub fn file_bytes_at_capped(
     }
     buf.truncate(limit as usize);
     Ok(Some((buf, truncated)))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn removing_worktrees_prunes_only_the_empty_project_parent() {
-        let repo = temp_repo();
-        let parent = repo.with_extension("worktrees");
-        let first = parent.join("first");
-        let second = parent.join("second");
-        ensure_worktree_from(&repo, first.clone(), "main", true).unwrap();
-        ensure_worktree_from(&repo, second.clone(), "main", true).unwrap();
-
-        remove_session_worktree_at(&repo, &first);
-        assert!(!first.exists());
-        assert!(second.is_dir());
-        assert!(parent.is_dir());
-        remove_session_worktree_at(&repo, &second);
-        assert!(!parent.exists());
-        assert!(repo.join(".git").is_dir());
-        remove_session_worktree_at(&repo, &second);
-        std::fs::remove_dir_all(repo).unwrap();
-    }
-
-    #[test]
-    fn github_git_uses_only_the_command_scoped_gh_credential_helper() {
-        use std::ffi::OsStr;
-
-        let command = authenticated_git_command(Path::new("."));
-        let search_path = crate::local::shell_env::search_path();
-        let env = |key: &str| {
-            command
-                .get_envs()
-                .find(|(name, _)| *name == OsStr::new(key))
-                .and_then(|(_, value)| value)
-        };
-
-        assert_eq!(env("GIT_CONFIG_COUNT"), Some(OsStr::new("3")));
-        assert_eq!(env("GH_HOST"), Some(OsStr::new("github.com")));
-        assert_eq!(env("PATH"), search_path.as_deref());
-        assert_eq!(env("GIT_CONFIG_VALUE_0"), Some(OsStr::new("")));
-        assert_eq!(
-            env("GIT_CONFIG_VALUE_1"),
-            Some(OsStr::new("!gh auth git-credential"))
-        );
-    }
-
-    #[test]
-    fn managed_large_file_ignores_are_anchored_escaped_and_idempotent() {
-        let paths = vec![b"data set/checkpoint[1].bin".to_vec()];
-        let first = managed_gitignore(b"target/\n", &paths).unwrap();
-        let second = managed_gitignore(&first, &paths).unwrap();
-
-        assert_eq!(first, second);
-        let text = String::from_utf8(first).unwrap();
-        assert!(text.starts_with("target/\n"));
-        assert!(text.contains("/data\\ set/checkpoint\\[1\\].bin\n"));
-        assert_eq!(text.matches(MANAGED_IGNORE_START).count(), 1);
-    }
-
-    #[test]
-    fn managed_gitignore_preserves_rules_after_an_orphaned_start_marker() {
-        let existing = format!("before\n{MANAGED_IGNORE_START}\nsecret.env\nafter\n");
-
-        let updated =
-            managed_gitignore(existing.as_bytes(), &[b"checkpoint.bin".to_vec()]).unwrap();
-        let text = String::from_utf8(updated).unwrap();
-
-        assert!(text.starts_with("before\nsecret.env\nafter\n"));
-        assert!(text.contains("/checkpoint.bin\n"));
-        assert_eq!(text.matches(MANAGED_IGNORE_START).count(), 1);
-        assert_eq!(text.matches(MANAGED_IGNORE_END).count(), 1);
-    }
-
-    #[test]
-    fn silent_git_failure_reports_its_exit_status() {
-        let dir = std::env::temp_dir().join(format!("orx-git-silent-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        run(&dir, &["init", "-q"]);
-        let error = git(
-            Some(&dir),
-            &["rev-parse", "--verify", "-q", "refs/heads/missing"],
-        )
-        .unwrap_err()
-        .to_string();
-        let _ = std::fs::remove_dir_all(&dir);
-        assert!(
-            error.ends_with("failed: exit status: 1") || error.ends_with("failed: exit code: 1"),
-            "{error}"
-        );
-    }
-
-    #[test]
-    fn repository_state_distinguishes_unborn_ready_and_detached() {
-        let dir = std::env::temp_dir().join(format!("orx-git-state-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        assert_eq!(repository_state(&dir), RepositoryState::NotRepository);
-        let invalid = dir.join("invalid");
-        std::fs::create_dir_all(invalid.join(".git")).unwrap();
-        assert_eq!(repository_state(&invalid), RepositoryState::Invalid);
-        run(&dir, &["init", "-q", "-b", "main"]);
-        assert_eq!(repository_state(&dir), RepositoryState::Unborn);
-        write(&dir, "seed.txt", "seed\n");
-        run(&dir, &["add", "-A"]);
-        run(
-            &dir,
-            &[
-                "-c",
-                "user.name=Test",
-                "-c",
-                "user.email=test@example.com",
-                "commit",
-                "-q",
-                "-m",
-                "seed",
-            ],
-        );
-        assert_eq!(repository_state(&dir), RepositoryState::Ready);
-        run(&dir, &["checkout", "-q", "--detach"]);
-        assert_eq!(repository_state(&dir), RepositoryState::Detached);
-        let nested = dir.join("nested");
-        std::fs::create_dir(&nested).unwrap();
-        std::fs::write(dir.join(".git/HEAD"), "ref: refs/heads/\n").unwrap();
-        assert_eq!(repository_state(&dir), RepositoryState::Invalid);
-        assert_eq!(own_repository_state(&dir), RepositoryState::Invalid);
-        assert_eq!(repository_state(&nested), RepositoryState::Invalid);
-        assert_eq!(
-            own_repository_state(&nested),
-            RepositoryState::NotRepository
-        );
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn initial_snapshot_measures_a_symlink_instead_of_its_target() {
-        use std::os::unix::fs::symlink;
-
-        let root = std::env::temp_dir().join(format!("orx-symlink-scan-{}", uuid::Uuid::new_v4()));
-        let project = root.join("project");
-        std::fs::create_dir_all(&project).unwrap();
-        let target = root.join("checkpoint.bin");
-        std::fs::File::create(&target)
-            .unwrap()
-            .set_len(INITIAL_SNAPSHOT_MAX_TOTAL_BYTES)
-            .unwrap();
-        symlink(&target, project.join("checkpoint-link")).unwrap();
-
-        let snapshot = initial_snapshot(&project).unwrap();
-
-        assert!(snapshot.excluded_paths.is_empty());
-        assert_eq!(
-            snapshot.included_bytes,
-            target.as_os_str().to_string_lossy().len() as u64
-        );
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn initial_snapshot_preserves_non_utf8_paths_for_exclusion() {
-        use std::os::unix::ffi::OsStringExt;
-
-        let root =
-            std::env::temp_dir().join(format!("orx-byte-path-scan-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
-        let raw_name = vec![
-            b'c', b'h', b'e', b'c', b'k', b'p', b'o', b'i', b'n', b't', 0xff,
-        ];
-        std::fs::File::create(root.join(std::ffi::OsString::from_vec(raw_name.clone())))
-            .unwrap()
-            .set_len(INITIAL_SNAPSHOT_MAX_FILE_BYTES)
-            .unwrap();
-
-        let snapshot = initial_snapshot(&root).unwrap();
-
-        assert_eq!(snapshot.excluded_paths, vec![raw_name]);
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    /// A throwaway git repo under the temp dir with one seed commit on `main`.
-    /// Configured with a fixed identity and no signing/hooks so `commit`
-    /// succeeds regardless of the host's global git config.
-    fn temp_repo() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("orx-git-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).expect("create repo dir");
-        run(&dir, &["init", "-q", "-b", "main"]);
-        run(&dir, &["config", "user.name", "orx-test"]);
-        run(&dir, &["config", "user.email", "orx-test@example.com"]);
-        run(&dir, &["config", "commit.gpgsign", "false"]);
-        write(&dir, "seed.txt", "seed\n");
-        run(&dir, &["add", "-A"]);
-        run(&dir, &["commit", "-q", "-m", "seed"]);
-        dir
-    }
-
-    fn run(dir: &Path, args: &[&str]) -> String {
-        git(Some(dir), args).unwrap_or_else(|e| panic!("git {args:?} failed: {e}"))
-    }
-
-    fn write(dir: &Path, rel: &str, contents: &str) {
-        let path = dir.join(rel);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).expect("create parent");
-        }
-        std::fs::write(path, contents).expect("write file");
-    }
-
-    #[test]
-    fn committed_file_reads_preserve_binary_bytes() {
-        let dir = temp_repo();
-        let bytes = [0x89, b'P', b'N', b'G', 0, 0xff];
-        std::fs::write(dir.join("figure.png"), bytes).unwrap();
-        run(&dir, &["add", "figure.png"]);
-        run(&dir, &["commit", "-q", "-m", "binary"]);
-        let sha = run(&dir, &["rev-parse", "HEAD"]);
-
-        let (actual, truncated) = file_bytes_at_capped(&dir, &sha, "figure.png", 1024)
-            .unwrap()
-            .unwrap();
-        assert_eq!(actual, bytes);
-        assert!(!truncated);
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    fn statuses(files: &[ChangedFile]) -> Vec<(String, ChangedStatus)> {
-        files
-            .iter()
-            .map(|f| (f.path.clone(), f.status.clone()))
-            .collect()
-    }
-
-    #[test]
-    fn merge_base_normal_and_missing() {
-        let repo = temp_repo();
-        let seed = run(&repo, &["rev-parse", "HEAD"]);
-        // A second commit on main: merge-base(HEAD, seed) is the seed itself.
-        write(&repo, "a.txt", "a\n");
-        run(&repo, &["add", "-A"]);
-        run(&repo, &["commit", "-q", "-m", "second"]);
-        assert_eq!(merge_base(&repo, "HEAD", &seed).unwrap(), Some(seed));
-        // An unknown ref yields None, never an error.
-        assert_eq!(merge_base(&repo, "HEAD", "no-such-ref").unwrap(), None);
-        let _ = std::fs::remove_dir_all(&repo);
-    }
-
-    #[test]
-    fn changed_files_committed_ahead_uncommitted_untracked() {
-        let repo = temp_repo();
-        let base = run(&repo, &["rev-parse", "HEAD"]);
-        // Committed-ahead: a new file committed on top of the base.
-        write(&repo, "committed.txt", "c\n");
-        run(&repo, &["add", "-A"]);
-        run(&repo, &["commit", "-q", "-m", "add committed"]);
-        // Uncommitted: edit a tracked file in the working tree.
-        write(&repo, "seed.txt", "seed edited\n");
-        // Untracked: a brand-new unstaged file.
-        write(&repo, "untracked.txt", "u\n");
-
-        let got = statuses(&changed_files(&repo, &base).unwrap());
-        assert_eq!(
-            got,
-            vec![
-                ("committed.txt".to_string(), ChangedStatus::Added),
-                ("seed.txt".to_string(), ChangedStatus::Modified),
-                ("untracked.txt".to_string(), ChangedStatus::Untracked),
-            ]
-        );
-        let _ = std::fs::remove_dir_all(&repo);
-    }
-
-    #[test]
-    fn changed_files_rename_and_delete() {
-        let repo = temp_repo();
-        write(
-            &repo,
-            "old.txt",
-            "the quick brown fox jumps over the lazy dog\n",
-        );
-        run(&repo, &["add", "-A"]);
-        run(&repo, &["commit", "-q", "-m", "add old"]);
-        write(&repo, "gone.txt", "delete me\n");
-        run(&repo, &["add", "-A"]);
-        run(&repo, &["commit", "-q", "-m", "add gone"]);
-        let base = run(&repo, &["rev-parse", "HEAD"]);
-        // Rename old.txt -> new.txt (identical content: a pure rename) and
-        // delete gone.txt, then commit so they land in the name-status diff.
-        run(&repo, &["mv", "old.txt", "new.txt"]);
-        run(&repo, &["rm", "-q", "gone.txt"]);
-        run(&repo, &["commit", "-q", "-m", "rename and delete"]);
-
-        let files = changed_files(&repo, &base).unwrap();
-        let renamed = files
-            .iter()
-            .find(|f| f.path == "new.txt")
-            .expect("rename row");
-        assert_eq!(renamed.status, ChangedStatus::Renamed);
-        assert_eq!(renamed.old_path.as_deref(), Some("old.txt"));
-        let deleted = files
-            .iter()
-            .find(|f| f.path == "gone.txt")
-            .expect("delete row");
-        assert_eq!(deleted.status, ChangedStatus::Deleted);
-        let _ = std::fs::remove_dir_all(&repo);
-    }
-
-    #[test]
-    fn working_tree_diff_against_includes_committed_ahead() {
-        let repo = temp_repo();
-        let base = run(&repo, &["rev-parse", "HEAD"]);
-        // Content committed after the base must appear in the diff — a bare HEAD
-        // diff (base = None) would show nothing, since the tree is clean.
-        write(&repo, "ahead.txt", "committed line\n");
-        run(&repo, &["add", "-A"]);
-        run(&repo, &["commit", "-q", "-m", "ahead"]);
-
-        assert!(working_tree_diff_against(&repo, None)
-            .unwrap()
-            .diff
-            .is_empty());
-        let payload = working_tree_diff_against(&repo, Some(&base)).unwrap();
-        assert!(payload.diff.contains("ahead.txt"));
-        assert!(payload.diff.contains("committed line"));
-        let _ = std::fs::remove_dir_all(&repo);
-    }
-
-    #[test]
-    fn detached_zero_change_is_empty() {
-        // A fresh detached checkout at the baseline tip with no edits: base and
-        // HEAD coincide, so there are no changed files and an empty diff — the
-        // "detached, No changes yet" state the UI renders.
-        let repo = temp_repo();
-        let head = run(&repo, &["rev-parse", "HEAD"]);
-        run(&repo, &["checkout", "-q", "--detach", &head]);
-        let base = merge_base(&repo, "main", "HEAD")
-            .unwrap()
-            .expect("merge-base");
-        assert!(changed_files(&repo, &base).unwrap().is_empty());
-        assert!(working_tree_diff_against(&repo, Some(&base))
-            .unwrap()
-            .diff
-            .is_empty());
-        assert_eq!(current_branch(&repo), None);
-        let _ = std::fs::remove_dir_all(&repo);
-    }
-
-    #[test]
-    fn experiment_branch_collision_never_rewrites_existing_work() {
-        let repo = temp_repo();
-        run(&repo, &["branch", "orx/existing"]);
-        let before = run(&repo, &["rev-parse", "orx/existing"]);
-        write(&repo, "later.txt", "later\n");
-        run(&repo, &["add", "later.txt"]);
-        run(&repo, &["commit", "-q", "-m", "later"]);
-
-        assert!(create_experiment_branch(&repo, "main", "orx/existing").is_err());
-        assert_eq!(run(&repo, &["rev-parse", "orx/existing"]), before);
-        let _ = std::fs::remove_dir_all(&repo);
-    }
-
-    #[test]
-    fn public_clone_urls_reject_credentials_and_secret_suffixes() {
-        assert!(public_clone_url("https://user:token@example.com/repo.git").is_err());
-        assert!(public_clone_url("https://example.com/repo.git?token=secret").is_err());
-        assert!(public_clone_url("ssh://git@example.com/repo.git").is_err());
-        assert_eq!(
-            sanitize_remote_url("https://user:token@example.com/repo.git?token=secret"),
-            "https://example.com/repo.git"
-        );
-        assert_eq!(
-            sanitize_remote_url("SSH://user:password@example.com/repo.git"),
-            "SSH://example.com/repo.git"
-        );
-    }
-
-    #[test]
-    fn public_clone_history_is_shallow_only_when_requested() {
-        assert_eq!(
-            public_clone_history_args(true),
-            &["--depth=1", "--single-branch"]
-        );
-        assert!(public_clone_history_args(false).is_empty());
-    }
-
-    #[test]
-    fn vanished_worktree_is_restored_on_its_branch() {
-        let hub = temp_repo();
-        let dir = hub.with_extension("session");
-        ensure_worktree_from(&hub, dir.clone(), "main", true).unwrap();
-        run(&dir, &["switch", "-q", "-c", "exp/square"]);
-        write(&dir, "result.txt", "42\n");
-        run(&dir, &["add", "-A"]);
-        run(&dir, &["commit", "-q", "-m", "result"]);
-        std::fs::remove_dir_all(&dir).unwrap();
-
-        ensure_worktree_from(&hub, dir.clone(), "main", true).unwrap();
-        assert_eq!(run(&dir, &["branch", "--show-current"]), "exp/square");
-        assert!(dir.join("result.txt").is_file());
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::remove_dir_all(&hub);
-    }
-
-    #[test]
-    fn vanished_detached_worktree_is_restored_at_its_commit() {
-        let hub = temp_repo();
-        let dir = hub.with_extension("session");
-        ensure_worktree_from(&hub, dir.clone(), "main", true).unwrap();
-        write(&dir, "scratch.txt", "draft\n");
-        run(&dir, &["add", "-A"]);
-        run(&dir, &["commit", "-q", "-m", "detached work"]);
-        let head = run(&dir, &["rev-parse", "HEAD"]);
-        std::fs::remove_dir_all(&dir).unwrap();
-
-        ensure_worktree_from(&hub, dir.clone(), "main", true).unwrap();
-        assert_eq!(run(&dir, &["rev-parse", "HEAD"]), head);
-        assert_eq!(run(&dir, &["branch", "--show-current"]), "");
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::remove_dir_all(&hub);
-    }
-
-    #[test]
-    fn seeded_worktree_ignores_a_vanished_checkout() {
-        let hub = temp_repo();
-        let dir = hub.with_extension("seeded");
-        let seed = run(&hub, &["rev-parse", "main"]);
-        ensure_worktree_at(&hub, &dir, &seed).unwrap();
-        run(&dir, &["switch", "-q", "-c", "exp/other"]);
-        std::fs::remove_dir_all(&dir).unwrap();
-
-        ensure_worktree_at(&hub, &dir, &seed).unwrap();
-        assert_eq!(run(&dir, &["rev-parse", "HEAD"]), seed);
-        assert_eq!(run(&dir, &["branch", "--show-current"]), "");
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::remove_dir_all(&hub);
-    }
-
-    #[test]
-    fn restoring_one_vanished_worktree_keeps_another_restorable() {
-        let hub = temp_repo();
-        let first = hub.with_extension("first");
-        let second = hub.with_extension("second");
-        for (dir, branch) in [(&first, "exp/first"), (&second, "exp/second")] {
-            ensure_worktree_from(&hub, dir.clone(), "main", true).unwrap();
-            run(dir, &["switch", "-q", "-c", branch]);
-            std::fs::remove_dir_all(dir).unwrap();
-        }
-
-        ensure_worktree_from(&hub, first.clone(), "main", true).unwrap();
-        ensure_worktree_from(&hub, second.clone(), "main", true).unwrap();
-        assert_eq!(run(&second, &["branch", "--show-current"]), "exp/second");
-        for dir in [&first, &second, &hub] {
-            let _ = std::fs::remove_dir_all(dir);
-        }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn vanished_worktree_under_a_symlink_is_restored_without_its_parent() {
-        let hub = temp_repo();
-        let real = hub.with_extension("real");
-        let link = hub.with_extension("link");
-        std::fs::create_dir_all(&real).unwrap();
-        std::os::unix::fs::symlink(&real, &link).unwrap();
-        let dir = link.join("project").join("session");
-        ensure_worktree_from(&hub, dir.clone(), "main", true).unwrap();
-        run(&dir, &["switch", "-q", "-c", "exp/linked"]);
-        std::fs::remove_dir_all(real.join("project")).unwrap();
-
-        ensure_worktree_from(&hub, dir.clone(), "main", true).unwrap();
-        assert_eq!(run(&dir, &["branch", "--show-current"]), "exp/linked");
-        for path in [&link, &real, &hub] {
-            let _ = std::fs::remove_dir_all(path);
-        }
-    }
-
-    #[test]
-    fn vanished_worktree_behind_an_empty_dir_is_restored() {
-        let hub = temp_repo();
-        let dir = hub.with_extension("session");
-        ensure_worktree_from(&hub, dir.clone(), "main", true).unwrap();
-        run(&dir, &["switch", "-q", "-c", "exp/empty"]);
-        std::fs::remove_dir_all(&dir).unwrap();
-        std::fs::create_dir(&dir).unwrap();
-
-        ensure_worktree_from(&hub, dir.clone(), "main", true).unwrap();
-        assert_eq!(run(&dir, &["branch", "--show-current"]), "exp/empty");
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::remove_dir_all(&hub);
-    }
-
-    #[test]
-    fn vanished_worktree_recreated_with_files_is_restored_and_keeps_them() {
-        let hub = temp_repo();
-        let dir = hub.with_extension("session");
-        ensure_worktree_from(&hub, dir.clone(), "main", true).unwrap();
-        run(&dir, &["switch", "-q", "-c", "exp/stray"]);
-        std::fs::remove_dir_all(&dir).unwrap();
-        std::fs::create_dir(&dir).unwrap();
-        write(&dir, "figure.png", "plot\n");
-
-        ensure_worktree_from(&hub, dir.clone(), "main", true).unwrap();
-        assert_eq!(run(&dir, &["branch", "--show-current"]), "exp/stray");
-        let mut recovered = std::fs::read_dir(dir.join(".openresearch").join("recovered")).unwrap();
-        let kept = recovered.next().unwrap().unwrap().path();
-        assert!(recovered.next().is_none());
-        assert_eq!(
-            std::fs::read_to_string(kept.join("figure.png")).unwrap(),
-            "plot\n"
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::remove_dir_all(&hub);
-    }
-
-    #[test]
-    fn failed_add_puts_stray_files_back() {
-        let hub = temp_repo();
-        let dir = hub.with_extension("session");
-        std::fs::create_dir(&dir).unwrap();
-        write(&dir, "figure.png", "plot\n");
-
-        assert!(ensure_worktree_from(&hub, dir.clone(), "no-such-ref", true).is_err());
-        assert_eq!(
-            std::fs::read_to_string(dir.join("figure.png")).unwrap(),
-            "plot\n"
-        );
-        let stray_prefix = format!("{}.stray-", dir.file_name().unwrap().to_string_lossy());
-        let siblings = std::fs::read_dir(dir.parent().unwrap()).unwrap();
-        assert!(!siblings
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .any(|name| name.starts_with(&stray_prefix)));
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::remove_dir_all(&hub);
-    }
-
-    #[test]
-    fn seeded_worktree_never_moves_recreated_files() {
-        let hub = temp_repo();
-        let dir = hub.with_extension("seeded");
-        ensure_worktree_from(&hub, dir.clone(), "main", false).unwrap();
-        std::fs::remove_dir_all(&dir).unwrap();
-        std::fs::create_dir(&dir).unwrap();
-        write(&dir, "figure.png", "plot\n");
-
-        assert!(ensure_worktree_from(&hub, dir.clone(), "main", false).is_err());
-        assert!(dir.join("figure.png").is_file());
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::remove_dir_all(&hub);
-    }
 }

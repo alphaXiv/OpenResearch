@@ -367,6 +367,14 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, events:
     refetchInterval: 300_000,
   });
 
+  const getAnnouncementQuery = () => queryOptions({
+    queryKey: workspaceKey("getAnnouncement"),
+    queryFn: ({ signal }) => api.getAnnouncement(signal),
+    // `orx up` fetches a new announcement hourly; this picks it up without a reload.
+    staleTime: 300_000,
+    refetchInterval: 600_000,
+  });
+
   const reportLocaleQuery = (locale: string) => queryOptions({
     queryKey: workspaceKey("reportLocale", locale),
     queryFn: ({ signal }) => api.reportLocale(locale, signal),
@@ -431,6 +439,7 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, events:
     getLocalModelsQuery,
     getOpenCodeProvidersQuery,
     getModelFeedQuery,
+    getAnnouncementQuery,
     reportLocaleQuery,
   };
 }

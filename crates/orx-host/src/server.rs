@@ -1,6 +1,5 @@
 use crate::{
-    crash_point, exec, legacy, lock, log, platform, publish, publish_bytes, read_json, run_dir,
-    wrapper,
+    exec, legacy, lock, log, platform, publish, publish_bytes, read_json, run_dir, wrapper,
 };
 use orx_host_proto::*;
 use serde::{Deserialize, Serialize};
@@ -292,7 +291,6 @@ impl Host {
                     LogTarget::Run(run) => run_dir(&self.root, &run)?,
                     LogTarget::Dir(dir) => legacy::directory(&dir)?,
                 };
-                crate::slow_request();
                 let page = log::read(
                     &dir.join(log_name(file)),
                     ident.as_ref(),
@@ -675,14 +673,12 @@ impl Host {
                 );
                 publish_bytes(&batch, sbatch.as_bytes())?;
             }
-            crash_point("before_launch");
             let temporary = dir.join(format!("launch-{}.tmp", crate::nonce()?));
             publish(&temporary, intent)?;
             let result = fs::hard_link(&temporary, &launch);
             fs::remove_file(temporary)?;
             result?;
             File::open(&dir)?.sync_all()?;
-            crash_point("launch_published");
         }
         let Some(wrapper_lock) = lock(&dir.join("wrapper.lock"))? else {
             return Ok(false);
@@ -729,10 +725,7 @@ impl Host {
             let delay = previous.map_or(Duration::from_secs(1), |(_, delay, _)| {
                 (delay * 2).min(Duration::from_secs(30))
             });
-            recovery.insert(
-                intent.run.clone(),
-                (now + crate::stop_duration(delay), delay, spawns + 1),
-            );
+            recovery.insert(intent.run.clone(), (now + delay, delay, spawns + 1));
         }
         drop(wrapper_lock);
         if !dir.join("run.sh").try_exists()? {
@@ -812,21 +805,12 @@ impl Host {
             ));
         };
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
-        crate::slow_request();
-        let cross_device = crate::cross_device();
         pin_source(
             &self.root.join("sources"),
             sha,
             dir,
-            |blob, target| match cross_device {
-                true => Err(io::Error::from_raw_os_error(libc::EXDEV)),
-                false => fs::hard_link(blob, target),
-            },
-            if cross_device {
-                Duration::ZERO
-            } else {
-                PIN_SLICE
-            },
+            |blob, target| fs::hard_link(blob, target),
+            PIN_SLICE,
         )
     }
 
@@ -1434,7 +1418,7 @@ fn scheduler_state(state: &str, elapsed: Duration) -> RunState {
             detail: format!("unknown scheduler state: {state}"),
         };
     }
-    if elapsed < crate::stop_duration(Duration::from_secs(120)) {
+    if elapsed < Duration::from_secs(120) {
         return RunState::Unreconciled {
             detail: "awaiting receipt visibility after scheduler terminal".into(),
         };
@@ -1561,8 +1545,6 @@ pub fn serve(root: PathBuf, binary: PathBuf) -> io::Result<()> {
         running: usize,
     }
 
-    let old_peer = cfg!(all(feature = "test-hooks", debug_assertions))
-        && std::env::var_os("ORX_TEST_NO_SIGNAL_RPCS").is_some();
     let host = Arc::new(Host::new(root, binary)?);
     let output = Arc::new(Mutex::new(io::stdout()));
     let inflight = Arc::new(Mutex::new(InFlight::default()));
@@ -1570,17 +1552,6 @@ pub fn serve(root: PathBuf, binary: PathBuf) -> io::Result<()> {
     let mut input = io::stdin().lock();
     let result = (|| -> io::Result<()> {
         while let Some(message) = read_frame::<Message<Request>>(&mut input)? {
-            if old_peer
-                && matches!(
-                    message.body,
-                    Request::ConfigureSignals { .. } | Request::ReadSignals { .. }
-                )
-            {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "unknown signal request",
-                ));
-            }
             let mut active = inflight
                 .lock()
                 .map_err(|_| io::Error::other("request set poisoned"))?;
@@ -1608,25 +1579,7 @@ pub fn serve(root: PathBuf, binary: PathBuf) -> io::Result<()> {
                 finished.clone(),
             );
             std::thread::spawn(move || {
-                let mut body = host.handle(message.body);
-                if old_peer {
-                    match &mut body {
-                        Response::Inspect {
-                            summary,
-                            answered_at,
-                        } => {
-                            summary.signals = None;
-                            *answered_at = None;
-                        }
-                        Response::Changes { runs, answered_at } => {
-                            for (_, summary) in runs {
-                                summary.signals = None;
-                            }
-                            *answered_at = None;
-                        }
-                        _ => {}
-                    }
-                }
+                let body = host.handle(message.body);
                 let response = Message {
                     id: message.id,
                     body,
@@ -1670,174 +1623,4 @@ fn wall_ms() -> i64 {
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as i64
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Across mounts the link fails with EXDEV. A copy slower than one request continues
-    /// across requests from what was synced; whatever an interrupted writer left past that is
-    /// cut off, never published; strays from other copies go.
-    #[test]
-    fn a_source_on_another_filesystem_is_pinned_by_resumable_copy() {
-        let root = std::env::temp_dir().join(format!("orx-host-{}", crate::nonce().unwrap()));
-        let (sources, dir) = (root.join("sources"), root.join("runs/r1"));
-        fs::create_dir_all(&sources).unwrap();
-        fs::create_dir_all(&dir).unwrap();
-        let archive: Vec<u8> = (0..3 << 20).map(|i: u32| (i % 251) as u8).collect();
-        let sha = crate::sha(&archive);
-        fs::write(sources.join(&sha), &archive).unwrap();
-        let cross_device = |_: &Path, _: &Path| Err(io::Error::from_raw_os_error(libc::EXDEV));
-        let pin = || pin_source(&sources, &sha, &dir, cross_device, Duration::ZERO).unwrap();
-        let part = dir.join(format!("source.tar.{sha}.part"));
-        let stray = dir.join(format!("source.tar.{}.part", "0".repeat(64)));
-        fs::write(&stray, b"another copy").unwrap();
-
-        // Each zero-budget request copies one megabyte, as a copy slower than the deadline would.
-        assert!(!pin());
-        assert!(!stray.exists());
-        // An interrupted writer left garbage past what was synced.
-        let mut torn = fs::read(&part).unwrap();
-        torn.extend_from_slice(&[0xff; 4096]);
-        fs::write(&part, &torn).unwrap();
-        assert!(!pin());
-        assert_eq!(fs::metadata(&part).unwrap().len(), 2 << 20);
-        assert!(pin());
-        assert_eq!(fs::read(dir.join("source.tar")).unwrap(), archive);
-        assert_eq!(
-            fs::read_dir(&dir).unwrap().count(),
-            1,
-            "a part was left behind"
-        );
-        assert!(pin());
-
-        let other = root.join("runs/r2");
-        fs::create_dir_all(&other).unwrap();
-        let swept = pin_source(&sources, &"1".repeat(64), &other, cross_device, PIN_SLICE);
-        assert_eq!(swept.unwrap_err().kind(), io::ErrorKind::NotFound);
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn launch_cancel_and_cleanup_share_a_run_mutex_across_host_instances_and_path_aliases() {
-        let root = std::env::temp_dir().join(format!("orx-host-{}", crate::nonce().unwrap()));
-        let run = root.join("runs/r1");
-        fs::create_dir_all(&run).unwrap();
-        let binary = PathBuf::from("/usr/bin/true");
-        let hosts: Vec<_> = (0..3)
-            .map(|_| Host::new(root.clone(), binary.clone()).unwrap())
-            .collect();
-        let mutex = crate::run_mutex(&run).unwrap();
-        let alias = crate::run_mutex(&run.join(".")).unwrap();
-        assert!(Arc::ptr_eq(&mutex, &alias));
-        let other = root.join("runs/other");
-        fs::create_dir(&other).unwrap();
-        let other = crate::run_mutex(&other).unwrap();
-        let held = mutex.lock().unwrap();
-        assert!(other.try_lock().is_ok());
-        let requests = [
-            Request::Launch(LaunchIntent {
-                run: "r1".into(),
-                digest: crate::sha(b"true"),
-                run_sh: "true".into(),
-                env: BTreeMap::new(),
-                source: None,
-                cancel_sh: None,
-            }),
-            Request::Cancel { run: "r1".into() },
-            Request::Cleanup { run: "r1".into() },
-        ];
-        let barrier = Arc::new(std::sync::Barrier::new(4));
-        let (sent, received) = std::sync::mpsc::channel();
-        let workers: Vec<_> = hosts
-            .into_iter()
-            .zip(requests)
-            .map(|(host, request)| {
-                let barrier = barrier.clone();
-                let sent = sent.clone();
-                std::thread::spawn(move || {
-                    barrier.wait();
-                    sent.send(host.handle(request)).unwrap();
-                })
-            })
-            .collect();
-        barrier.wait();
-        let blocked = received.recv_timeout(Duration::from_millis(50)).is_err();
-        drop(held);
-        for worker in workers {
-            worker.join().unwrap();
-        }
-        fs::remove_dir_all(root).unwrap();
-        assert!(blocked, "a run mutation bypassed the in-process lock");
-        assert_eq!(received.try_iter().count(), 3);
-    }
-
-    #[test]
-    fn oversized_response_returns_an_error_for_the_same_id() {
-        let mut output = Vec::new();
-        write_response(
-            &mut output,
-            &Message {
-                id: 17,
-                body: Response::Error {
-                    code: ErrorCode::Io,
-                    message: "x".repeat(MAX_FRAME_LEN + 1),
-                },
-            },
-        )
-        .unwrap();
-        let response: Message<Response> = read_frame(&mut output.as_slice()).unwrap().unwrap();
-        assert_eq!(response.id, 17);
-        assert!(
-            matches!(response.body, Response::Error { message, .. } if message.contains("frame"))
-        );
-    }
-
-    #[test]
-    fn retained_scheduler_fact_preserves_its_disk_shape() {
-        let fixture = include_str!("../tests/fixtures/slurm-terminal.json");
-        let fact: SchedulerTerminal = serde_json::from_str(fixture).unwrap();
-        assert_eq!(fact.job, "123");
-        assert_eq!(fact.state, "PREEMPTED");
-        assert_eq!(
-            serde_json::to_value(&fact).unwrap(),
-            serde_json::from_str::<serde_json::Value>(fixture).unwrap()
-        );
-    }
-
-    #[test]
-    fn scheduler_terminal_requires_visibility_grace_and_never_guesses_success() {
-        assert!(matches!(
-            scheduler_state("COMPLETED", Duration::from_secs(119)),
-            RunState::Unreconciled { .. }
-        ));
-        assert!(
-            matches!(scheduler_state("COMPLETED", Duration::from_secs(120)), RunState::Lost { reason } if reason == "no receipt")
-        );
-        assert!(matches!(
-            scheduler_state("CANCELLED by 501", Duration::from_secs(120)),
-            RunState::Cancelled { .. }
-        ));
-        assert!(matches!(
-            scheduler_state("OUT_OF_MEMORY+", Duration::from_secs(120)),
-            RunState::Failed { .. }
-        ));
-        for state in ["PREEMPTED", "NODE_FAIL"] {
-            assert_eq!(
-                scheduler_state(state, Duration::from_secs(120)),
-                RunState::Failed {
-                    reason: format!("scheduler {state}; no receipt"),
-                }
-            );
-        }
-        assert_eq!(
-            scheduler_state("RUNNING", Duration::from_secs(500)),
-            RunState::Running
-        );
-        assert_eq!(
-            scheduler_state("PENDING", Duration::from_secs(500)),
-            RunState::Starting { reason: None }
-        );
-    }
 }

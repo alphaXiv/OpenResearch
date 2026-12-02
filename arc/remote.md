@@ -53,7 +53,7 @@ The laptop and the remote run whatever versions they were last updated to, so **
 - **Control protocol** (`src/commands/remote_host.rs`): the control channel's level, which also only grows. A host below the laptop's level can't restart into an update, so the laptop asks to stop it first.
 - **Host protocol** (`crates/orx-host-proto`): Hello requires the exact version and binary SHA. The engine uploads its own `orx-host`, so `serve` never skews; only wrappers and files outlive a version.
 
-**A newer server never refuses an older client.** A field a request gains is optional, and its absence means what it meant to the version that omits it; the server takes that default instead of unwrapping, even once every current client sends it. Because an older server ignores a field it doesn't know, a change to what a request does gets a new route name rather than a new field, and the old route stays until the laptops calling it have aged out. `e2e/tests/api-contract.spec.ts` replays each call a protocol-8 dashboard makes, frozen in `tests/contracts/dashboard-api-8.json`, and fails when the current server lacks its route or refuses its body.
+**A newer server never refuses an older client.** A field a request gains is optional, and its absence means what it meant to the version that omits it; the server takes that default instead of unwrapping, even once every current client sends it. Because an older server ignores a field it doesn't know, a change to what a request does gets a new route name rather than a new field, and the old route stays until the laptops calling it have aged out.
 
 **A newer client asks less of an older server.** A response field added after 8 is optional in the UI's types, and the UI hides what needs it when it is missing. A new route the UI offers bumps `DASHBOARD_PROTOCOL`, and the UI shows its entry point only for a remote reporting that level (`dashboardProtocol` on the session), since an older server answers it with a bare 404; a field never needs a bump.
 
@@ -119,8 +119,6 @@ Workspace tunnels and probes take a separate path (`src/jobs/ssh.rs`): batch mod
 **Plain ssh can share an authenticated master.** On OpenSSH 8.4 and later, a live master is published through a managed file, `~/.ssh/openresearch_config`, which the user's SSH config may include; orx never adds that line (`src/jobs/ssh/sharing.rs`). A `Match … exec` check selects the socket only while its pinned route matches and the socket exists; without a live master, `ssh` authenticates as usual and never starts an engine login.
 
 **On Windows the SSH service holds the login,** because Win32-OpenSSH cannot multiplex. Connect starts each root's `ssh` inside the detached `orx ssh-service` (`src/jobs/ssh/service/hold.rs`), reached on loopback with the token in its owner-only directory, and `orx up` talks to orx-host through it. A restarted or updated server reattaches with no prompt while the control protocol matches; the older orx-host then serves, and wraps new runs, until the login ends. It ends when the user signs out of Windows, Connect replaces it, its route changes, or no server has attached for a long while. Plain `ssh` does not share it, and Connect still logs in the transports existing 0.2.x runs need, so a second MFA prompt may be required.
-
-A seeded chaos tier (`src/engine/runtime/chaos.rs`) holds the engine, transport and `orx-host` to these rules under faults over real SSH; its module comment says how to run and replay it.
 
 ## Advisory run signals
 
