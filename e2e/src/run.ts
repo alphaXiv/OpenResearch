@@ -53,7 +53,21 @@ export async function startRunScripts() {
       return
     }
     if (pathname.startsWith('/hold/')) {
-      const name = decodeURIComponent(pathname.slice('/hold/'.length))
+      const rest = pathname.slice('/hold/'.length)
+      const slash = rest.indexOf('/')
+      if (slash < 0) {
+        response.statusCode = 404
+        response.end()
+        return
+      }
+      const id = decodeURIComponent(rest.slice(0, slash))
+      const name = decodeURIComponent(rest.slice(slash + 1))
+      // Reject holds from runs whose test already finished so late processes exit cleanly.
+      if (!scripts.has(id)) {
+        response.statusCode = 410
+        response.end()
+        return
+      }
       const entry = hold(name)
       entry.reached.resolve()
       if (entry.pendingReleases > 0) {

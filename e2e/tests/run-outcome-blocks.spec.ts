@@ -62,6 +62,7 @@ test('an agent authors, checks and cites text, cells and bars outcome blocks', a
   const cellsPattern = /96.*correct.*48.*wrong.*24.*errors.*24.*not known/s
   const barsPattern = /algebra.*75%.*72.*of.*96.*geometry.*—.*0.*of.*0.*proofs.*33%.*24.*of.*72/s
   const citation = page.locator('.md').filter({ hasText: 'Evaluation results.' })
+  await expect(citation).toContainText(textPattern)
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
 
   const check = JSON.parse(readFileSync(path.join(dir, 'check.json'), 'utf8'))

@@ -236,8 +236,13 @@ test('a declared run shows its step, bar, NaN flag wake, restart catch-up, and c
 test('a run with a metric and virtualized rows follows live updates and holds scroll under the reader', async ({ page, project, agent, runs, orx }) => {
   const note = 'a free-text note long enough to wrap across its column in a narrow pane '.repeat(2)
   const makeRow = (i: number) => `::orx:: ${JSON.stringify({ step: i, t: i / 100, row: 'items', m: { item: i, name: `item ${i}`, note: i % 7 ? 'ok' : note, score: (i % 13) / 13 } })}\n`
-  let burst = '::orx:: {"step":0,"of":2060,"unit":"items","t":0}\n::orx:: {"step":1,"t":0.01,"m":{"loss":0.5}}\n::orx:: {"step":2,"t":0.02,"m":{"loss":0.25}}\n'
-  for (let i = 1; i <= 2000; i++) burst += makeRow(i)
+  let burst = '::orx:: {"step":0,"of":2060,"unit":"items","t":0}\n'
+  for (let i = 1; i <= 2000; i++) {
+    burst += makeRow(i)
+    if (i === 1 || i === 1000 || i === 2000) {
+      burst += `::orx:: ${JSON.stringify({ step: i, t: i / 100, m: { loss: Number((1 / i).toFixed(4)) } })}\n`
+    }
+  }
   let batch1 = ''
   for (let i = 2001; i <= 2030; i++) batch1 += makeRow(i)
   let batch2 = ''
