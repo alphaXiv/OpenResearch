@@ -48,7 +48,6 @@ test('a new project becomes the project its agent proposes', async ({ page, proj
     await expect(dialog).toBeHidden()
     await expect(page.getByText('Created', { exact: true })).toBeVisible()
     await expect(page.getByRole('complementary').getByText('Tokenizer probes', { exact: true })).toBeVisible()
-    // The folder gets what the chat committed; its unsaved draft stays with the chat.
     expect(readFileSync(path.join(folder, 'notes.md'), 'utf8')).toBe('ideas\n')
     expect(existsSync(path.join(folder, 'draft.md'))).toBe(false)
   })

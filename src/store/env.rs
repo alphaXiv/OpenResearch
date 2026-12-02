@@ -1,7 +1,5 @@
 use super::*;
 
-/// A variable saved for one project. For that project's agents and runs it
-/// overrides the same key in `~/.openresearch/env`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectEnvVar {
     pub key: String,
@@ -25,7 +23,6 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Saves `value`, keeping the key's description.
     pub fn set_project_env(&self, project_id: &str, key: &str, value: &str) -> Result<()> {
         self.conn.execute(
             "INSERT INTO project_env_vars (project_id, key, value, created_at)
@@ -44,7 +41,6 @@ impl Store {
         Ok(())
     }
 
-    /// Descriptions of the variables in `~/.openresearch/env`, by key.
     pub fn env_descriptions(&self) -> Result<std::collections::HashMap<String, String>> {
         let mut statement = self
             .conn
@@ -53,9 +49,6 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Describes a project's variable, or with no project one in
-    /// `~/.openresearch/env`. An empty description clears it. With
-    /// `only_if_missing`, an existing description is kept.
     pub fn describe_env(
         &self,
         project_id: Option<&str>,

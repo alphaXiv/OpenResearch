@@ -1,6 +1,3 @@
-// Shared source-code block: line-number gutter + refractor-highlighted
-// content, used by the repo file viewer and the Artifacts tab preview. Style
-// scoping note: syntax token colors apply under a `.file-view` ancestor.
 import { useEffect, useMemo, useRef } from "react";
 import {
   CODE_GUTTER_CLASS_NAME,
@@ -20,13 +17,10 @@ export function CodeView({
 }: {
   text: string;
   path: string;
-  /** 1-based line to scroll to and highlight (from a `file:line` chip). */
   highlightLine?: number;
   scrollRequest?: number;
   onScrollRequestHandled?: () => void;
 }) {
-  // A trailing newline ends a line, it doesn't start an empty one. Empty files
-  // render no rows at all — a lone gutter is just a stray bordered strip.
   const lines = useMemo(() => {
     if (!text) return [];
     // CR is a segment break under pre-wrap, so any CR-bearing file would
@@ -57,8 +51,6 @@ export function CodeView({
 
   const { ruleCh } = codeGutter(lines.length);
 
-  // Rows are memoized so an unrelated parent re-render (chat streaming) doesn't
-  // reconcile every line of the open file.
   const rows = useMemo(
     () =>
       lines.map((line, i) => (

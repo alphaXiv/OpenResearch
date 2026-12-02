@@ -1,8 +1,3 @@
-//! Making a chat a project of its own: a chat without a project becomes one, and
-//! a chat in a project moves into a new one. Both change where the chat's files
-//! live, so they wait until the chats involved are idle; a request made while one
-//! runs is kept in the store and carried out when its turn ends.
-
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -17,18 +12,13 @@ use crate::local::model::LocalProject;
 use crate::local::projects;
 use crate::store::Store;
 
-/// Takes a project for one change, or refuses while another change to it or a
-/// data-directory move is under way; the change lasts until the box drops.
 pub type ProjectChangeGuard = Box<dyn Fn(&str) -> Option<Box<dyn Send>> + Send + Sync>;
 
 use projects::MOVE_CANCELLED as CANCELLED;
 const CHANGED: &str =
     "This chat's project changed in another window; open the chat again to try again.";
-/// A chat started a turn, or the project another change, before the move could begin.
 const BUSY: &str = "A chat is busy.";
 
-/// The chats whose files move with `session_id`: every chat of a scratch
-/// project, else the chat and the side chats in its worktree.
 fn scope(store: &Store, session_id: &str) -> Result<(LocalProject, String, Vec<String>)> {
     let session = store
         .get_chat_session(session_id)?
@@ -47,12 +37,6 @@ fn scope(store: &Store, session_id: &str) -> Result<(LocalProject, String, Vec<S
 }
 
 impl ChatHost {
-    /// Makes `session_id`'s chat a project named `name` at `path` now if its
-    /// chats are idle, else once its turn ends, returning `None` meanwhile.
-    /// `seen`, when given, is the project the asker saw and whether it was a chat
-    /// without a project; a move made meanwhile elsewhere refuses the request
-    /// instead of moving the chat again. `proposal` is the agent proposal the
-    /// user confirmed, kept on the project.
     pub async fn move_to_new_project(
         self: &Arc<Self>,
         session_id: &str,
@@ -67,7 +51,6 @@ impl ChatHost {
         if seen.is_some_and(|seen| seen != (project.id.as_str(), project.is_scratch())) {
             return Err(anyhow!(CHANGED));
         }
-        // A second move of the same files would act on whatever the first left.
         for other in sessions.iter().filter(|id| *id != session_id) {
             if let Some(waiting) = store.chat_project_move(other)? {
                 return Err(anyhow!(
@@ -76,8 +59,6 @@ impl ChatHost {
                 ));
             }
         }
-        // Every move starts as a waiting one, which the move takes as it records
-        // itself, so a crash at any point leaves the request or the move.
         let requested_at = store.set_chat_project_move(
             session_id,
             &name,
@@ -86,20 +67,17 @@ impl ChatHost {
             Some(project.is_scratch()),
         )?;
         drop(store);
-        // Set before anything can stop this request, so a later pass finds the move.
         self.project_moves_waiting.store(true, Ordering::SeqCst);
         if !self.idle(&sessions).await? {
             self.emit_sessions(&sessions).await;
             return Ok(None);
         }
-        // Its own task, so a request that goes away doesn't let go of the chats mid-move.
         let host = self.clone();
         let id = session_id.to_string();
         let made = tokio::spawn(async move { host.make_project(&id, Some(requested_at)).await })
             .await
             .unwrap_or_else(|error| Err(anyhow!("The move stopped unexpectedly: {error}")));
         match made {
-            // A turn started first: wait for it like any request made mid-turn.
             Err(error) if error.to_string() == BUSY => {
                 self.emit_sessions(&sessions).await;
                 Ok(None)
@@ -108,8 +86,6 @@ impl ChatHost {
         }
     }
 
-    /// Whether there was a waiting move to cancel, the one requested at
-    /// `requested_at` when given; `false` once it has started or been replaced.
     pub async fn cancel_project_move(
         &self,
         session_id: &str,
@@ -122,10 +98,7 @@ impl ChatHost {
         Ok(cancelled)
     }
 
-    /// Carries out every waiting move whose chats are idle now: as a turn ends,
-    /// and when the dashboard starts.
     pub async fn apply_project_moves(self: &Arc<Self>) {
-        // Cleared first, so a move stored meanwhile sets it again.
         if !self.project_moves_waiting.swap(false, Ordering::SeqCst) {
             return;
         }
@@ -161,7 +134,6 @@ impl ChatHost {
             }
             let note = match self.make_project(&session_id, None).await {
                 Ok(project) => {
-                    // A chat split from a project leaves its experiments there.
                     let experiments = if project.id == source.id {
                         String::new()
                     } else {
@@ -176,7 +148,6 @@ impl ChatHost {
                     )
                 }
                 Err(error) if error.to_string() == CANCELLED => continue,
-                // A turn that started first keeps it waiting.
                 Err(error) if error.to_string() == BUSY => {
                     self.project_moves_waiting.store(true, Ordering::SeqCst);
                     continue;
@@ -221,28 +192,21 @@ impl ChatHost {
         Ok(true)
     }
 
-    /// Carries out the chat's waiting move once its chats can be held; with
-    /// `requested_at`, only that request, not one that replaced it.
     async fn make_project(
         self: &Arc<Self>,
         session_id: &str,
         requested_at: Option<i64>,
     ) -> Result<LocalProject> {
         let (guarded, _, checked) = scope(&Store::open()?, session_id)?;
-        // Held until the store names the new project; another change waits its turn like a busy chat.
         let _changing = match self.project_change.get() {
             Some(begin) => Some(begin(&guarded.id).ok_or_else(|| anyhow!(BUSY))?),
             None => None,
         };
-        // Each chat whose files move is held until they are in place, in a state
-        // Stop leaves alone; a message sent meanwhile is refused until it ends.
         let mut reserved = Vec::new();
         for id in &checked {
             let reservation = TurnGuard::claim_idle(self, id, TurnState::Switching);
             reserved.push(reservation.await.ok_or_else(|| anyhow!(BUSY))?);
         }
-        // Stopped so their next turn starts with the new project's playbook. A Claude
-        // child still owing a reply for background work would lose it, so the move waits.
         for id in &checked {
             if self.claude.stop_idle(id).await.is_err() {
                 return Err(anyhow!(BUSY));
@@ -261,7 +225,6 @@ impl ChatHost {
                     .filter(|request| requested_at.is_none_or(|at| at == request.requested_at))
                     .ok_or_else(|| anyhow!(CANCELLED))?;
                 let moved = (|| {
-                    // Read again: another move may have just changed it.
                     let (project, owner, sessions) = scope(&store, &session_id)?;
                     let unchanged = project.id == guarded
                         && sessions.len() == checked.len()
@@ -298,7 +261,6 @@ impl ChatHost {
                     }?;
                     Ok((created, sessions))
                 })();
-                // A move refused before it took its request takes it now, so it isn't tried again.
                 if moved
                     .as_ref()
                     .is_err_and(|error| error.to_string() != CANCELLED)

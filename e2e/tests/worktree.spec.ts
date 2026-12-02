@@ -36,7 +36,6 @@ test('a new chat has its worktree before its first turn, and one that vanished c
 
 test('a chat whose worktree cannot be made is not created, and its message stays in the composer', async ({ page, project, orx }) => {
   const repo = await repoOf(page, orx, project)
-  // A required smudge filter that fails stops git from checking the worktree out.
   writeFileSync(path.join(repo, '.gitattributes'), '*.bin filter=broken\n')
   writeFileSync(path.join(repo, 'weights.bin'), '0\n')
   git(repo, 'add', '-A')

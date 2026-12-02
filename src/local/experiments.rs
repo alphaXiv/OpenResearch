@@ -1,6 +1,3 @@
-//! Local experiment creation — slug, branch, row. Used by
-//! `orx create-experiment` through the local execution plane.
-
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -11,7 +8,6 @@ use super::git;
 use super::model::{LocalExperiment, LocalProject};
 use super::slugify;
 
-/// First free slug within the project: `base`, `base-2`, `base-3`, …
 fn unique_slug(store: &Store, project: &LocalProject, base: &str) -> Result<String> {
     let mut taken: HashSet<String> = store
         .list_experiments_by_project(&project.id)?
@@ -36,21 +32,13 @@ fn unique_slug(store: &Store, project: &LocalProject, base: &str) -> Result<Stri
     }
 }
 
-/// The project's active root experiment (parent NULL) — oldest first when several
-/// exist. `None` on a fresh project: the tree starts empty and the first
-/// no-parent create becomes the baseline. CLI creates without a parent attach
-/// here once a root exists (pass `--baseline` to add another root).
 pub fn project_root(store: &Store, project_id: &str) -> Result<Option<LocalExperiment>> {
-    // list is ordered created_at ASC, so `find` picks the oldest root.
     Ok(store
         .list_experiments_by_project(project_id)?
         .into_iter()
         .find(|e| e.parent_experiment_id.is_none() && !e.archived))
 }
 
-/// Warning for pre-orx/<slug>-baseline rows: roots created before baselines
-/// got their own branch ride the project's base branch, so that branch is an
-/// immutable experiment node. `None` for experiments created since.
 pub fn legacy_root_warning(project: &LocalProject, experiment: &LocalExperiment) -> Option<String> {
     (experiment.parent_experiment_id.is_none() && experiment.branch_name == project.baseline_branch)
         .then(|| {
@@ -173,12 +161,9 @@ fn archive_ids(
 pub struct DeletedExperiment {
     pub experiment: LocalExperiment,
     pub runs: usize,
-    /// The deleted branch's last commit, for recovery.
     pub branch_commit: Option<String>,
 }
 
-/// Permanently delete a childless experiment with no active runs: its `orx/` branch, its runs
-/// and their local artifacts; their remote dirs are queued for removal. Safe to retry.
 pub fn delete_experiment(store: &Store, id: &str) -> Result<DeletedExperiment> {
     let experiment = store
         .get_local_experiment(id)?
@@ -186,7 +171,6 @@ pub fn delete_experiment(store: &Store, id: &str) -> Result<DeletedExperiment> {
     let project = store
         .get_local_project(&experiment.project_id)?
         .ok_or_else(|| anyhow!("Project {} not found.", experiment.project_id))?;
-    // Legacy roots ride the project's base branch, which is never an experiment's to delete.
     let owns_branch = experiment.branch_name.starts_with("orx/")
         && experiment.branch_name != project.baseline_branch
         && !store
@@ -204,7 +188,6 @@ pub fn delete_experiment(store: &Store, id: &str) -> Result<DeletedExperiment> {
         Ok(())
     });
     if let Err(error) = deleted {
-        // The branch and its reflog are gone, so a retry could not report its commit.
         return Err(match &branch_commit {
             Some(sha) => anyhow!(
                 "{error} Branch {branch} was already deleted; restore it with `git branch {branch} {sha}`."
@@ -219,10 +202,7 @@ pub fn delete_experiment(store: &Store, id: &str) -> Result<DeletedExperiment> {
     })
 }
 
-/// Re-parent an experiment under `parent`, or make it a root when `None`.
-/// Returns the pre-move row.
 pub fn move_experiment(store: &Store, id: &str, parent: Option<&str>) -> Result<LocalExperiment> {
-    // Deletes hold this lock exclusively, so a node can't gain a child mid-delete.
     store.with_run_artifacts_shared(|| move_experiment_locked(store, id, parent))
 }
 
@@ -231,7 +211,6 @@ fn move_experiment_locked(
     id: &str,
     parent: Option<&str>,
 ) -> Result<LocalExperiment> {
-    // Concurrent moves must not both pass the cycle check against the same tree.
     let tx = store.begin_immediate()?;
     let selected = store
         .get_local_experiment(id)?
@@ -261,7 +240,6 @@ fn check_move(
     let Some(parent) = parent else {
         return Ok(());
     };
-    // A child on the base branch would lose the legacy-root warning and invert its diff.
     if selected.branch_name == project.baseline_branch {
         return Err(anyhow!(
             "Experiment {} rides the project's base branch '{}', so it must stay a root.",
@@ -286,7 +264,6 @@ fn check_move(
     Ok(())
 }
 
-/// The command a launch would run: the experiment's own, else the project default.
 pub fn effective_run_command<'a>(
     experiment: &'a LocalExperiment,
     project_command: Option<&'a str>,
@@ -296,11 +273,6 @@ pub fn effective_run_command<'a>(
         .or_else(|| project_command.filter(|c| !c.trim().is_empty()))
 }
 
-/// Create a local experiment. Every node gets its own `orx/<slug>` branch:
-/// a child forks off its parent's tip, a baseline/root off
-/// the project's base branch. The base branch itself is never an experiment
-/// node — it stays mutable (README, notebooks, publication surface) while
-/// `orx/*` branches hold the experiment nodes' recorded code.
 pub fn create_experiment(
     store: &Store,
     project: &LocalProject,
@@ -310,7 +282,6 @@ pub fn create_experiment(
     description: Option<String>,
     run_command: Option<String>,
 ) -> Result<LocalExperiment> {
-    // Deletes hold this lock exclusively, so neither the project nor the parent can be deleted before insert.
     store.with_run_artifacts_shared(|| {
         let project = store
             .get_local_project(&project.id)?
@@ -365,7 +336,6 @@ fn create_experiment_locked(
     let branch_name = format!("orx/{slug}");
     git::create_experiment_branch(repo, fork_point, &branch_name)?;
 
-    // Inherit: explicit > parent's command > project default > "".
     let run_command = run_command
         .filter(|c| !c.trim().is_empty())
         .or_else(|| {

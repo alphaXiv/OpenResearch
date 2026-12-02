@@ -13,7 +13,6 @@ const TONES: Record<StatusTone, string> = {
   neutral: "text-muted",
 };
 
-/** `stale` draws a hollow dot: the status is what was last seen, not live knowledge. */
 export function StatusIndicator({ tone = "neutral", live = false, stale = false, className, children, ...props }: HTMLAttributes<HTMLSpanElement> & { tone?: StatusTone; live?: boolean; stale?: boolean }) {
   return (
     <span

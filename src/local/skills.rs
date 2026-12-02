@@ -1,15 +1,7 @@
-//! Slash-skills for the `orx up` chat — canned prompt templates the user
-//! invokes as `/name <args>` from the composer. The UI lists them via
-//! `/api/skills`; expansion happens server-side in `ChatHost::send_message`
-//! so the transcript keeps the short `/name` form the user typed while the
-//! harness receives the full prompt. Works identically across all harnesses.
-
-/// One built-in slash workflow. Its template receives the shared user request.
 pub struct Skill {
     pub name: &'static str,
     pub description: &'static str,
     pub template: &'static str,
-    /// Substituted for `{request}` when slash tokens are the whole message.
     pub empty_request: &'static str,
 }
 
@@ -131,8 +123,6 @@ pub const CATALOG: &[Skill] = &[
     },
 ];
 
-/// Expand one selected workflow. The complete request is appended once by the
-/// chat layer, even when several workflows are selected.
 pub fn instructions(name: &str, has_request: bool, github_enabled: bool) -> Option<String> {
     let skill = CATALOG
         .iter()

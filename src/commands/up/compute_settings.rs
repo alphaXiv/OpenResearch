@@ -1,9 +1,5 @@
-//! Shared compute settings operations for the dashboard and standalone CLI.
-
 use super::*;
 use std::collections::BTreeMap;
-
-// --- HF token settings ------------------------------------------------------
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -15,18 +11,14 @@ pub(super) struct HfSettings {
     validation_error: Option<String>,
     username: Option<String>,
     jobs_write: Option<bool>,
-    /// Whether the token can create or read the bucket staging uploads each run's source to.
     source_staging: Option<bool>,
     source_staging_error: Option<String>,
-    /// Where jobs launch; the account itself unless a namespace was chosen.
     namespace: Option<String>,
-    /// `"env"` or `"syncedEnv"` for a chosen namespace, `None` for the account.
     namespace_source: Option<&'static str>,
     namespace_error: Option<String>,
     orgs: Vec<crate::jobs::huggingface::OrgSummary>,
 }
 
-/// Never the full token: first 3 chars + ellipsis + last 4.
 pub(super) fn mask_token(token: &str) -> String {
     let chars: Vec<char> = token.chars().collect();
     if chars.len() < 8 {
@@ -39,8 +31,6 @@ pub(super) fn mask_token(token: &str) -> String {
     )
 }
 
-/// Re-resolve the token and check it against whoami-v2. Uncached — cheap, and
-/// the UI calls it rarely.
 pub(super) async fn hf_token_status() -> HfSettings {
     let Ok((token, source)) = crate::jobs::huggingface::resolve_token_with_source() else {
         return hf_missing();
@@ -67,7 +57,6 @@ fn hf_missing() -> HfSettings {
     }
 }
 
-/// The status of `token`, from a whoami-v2 answer the caller already has.
 async fn hf_status(
     token: &str,
     source: crate::jobs::huggingface::TokenSource,
@@ -83,8 +72,6 @@ async fn hf_status(
     };
     match who {
         Ok(who) => {
-            // The dialog shows the picker beside this error and its own note for a namespace
-            // set in the process env, so the error is only the refusal, with no CLI command.
             let (namespace, namespace_error) =
                 match huggingface::pick_namespace(&who, saved.as_ref().map(|(n, _)| n.as_str())) {
                     Ok(namespace) => (Some(namespace), None),
@@ -214,7 +201,6 @@ pub(super) async fn set_hf_token(Json(req): Json<SetHfTokenReq>) -> ApiResult {
 
 #[derive(Deserialize)]
 pub(super) struct SetHfNamespaceReq {
-    /// An organization of the token's account; empty or absent launches in the account itself.
     namespace: Option<String>,
 }
 
@@ -222,8 +208,6 @@ pub(super) async fn set_hf_namespace(Json(req): Json<SetHfNamespaceReq>) -> ApiR
     configure_hf(None, Some(req.namespace)).await
 }
 
-/// whoami-v2 answers already fetched in this request, by token. whoami-v2 is heavily
-/// rate-limited, so each distinct token is asked once per change.
 #[derive(Default)]
 struct HfIdentities(Vec<(String, crate::jobs::huggingface::WhoAmI)>);
 
@@ -238,10 +222,6 @@ impl HfIdentities {
     }
 }
 
-/// A token and/or namespace change, from the Settings dialog or `orx compute configure hf`.
-/// Everything is checked before anything is saved, both values are saved in one write, and the
-/// status afterwards reuses the same whoami-v2 answer and checks the staging bucket once.
-/// `namespace`: `None` leaves it; `Some(None)` or an empty name launches in the account itself.
 async fn configure_hf(token: Option<String>, namespace: Option<Option<String>>) -> ApiResult {
     use crate::jobs::huggingface;
     let token = match token.map(|t| t.trim().to_string()) {
@@ -257,8 +237,6 @@ async fn configure_hf(token: Option<String>, namespace: Option<Option<String>>) 
         identities.get(token).await.map_err(bad_request)?;
     }
     if let Some(Some(namespace)) = &namespace {
-        // Checked against the token launches will use once this is saved: HF_TOKEN in the
-        // process env wins over a saved one.
         let effective = match (process_hf_token(), &token) {
             (Some(process), _) => process,
             (None, Some(token)) => token.clone(),
@@ -286,8 +264,6 @@ async fn configure_hf(token: Option<String>, namespace: Option<Option<String>>) 
     })
     .await
     .map_err(|e| anyhow!("env write task failed: {e}"))??;
-    // Freshly re-resolved: if HF_TOKEN is set in this process env, env still
-    // wins over the file — source says "env" and the UI explains it.
     let Ok((token, source)) = huggingface::resolve_token_with_source() else {
         return Ok(Json(json!(hf_missing())));
     };
@@ -314,18 +290,14 @@ fn hf_namespace_locked() -> Result<(), ApiError> {
     Ok(())
 }
 
-/// Empty or absent launches in the token's own account.
 fn hf_namespace_choice(namespace: Option<String>) -> Option<String> {
     namespace
         .map(|n| n.trim().to_string())
         .filter(|n| !n.is_empty())
 }
 
-// --- vercel settings ----------------------------------------------------------
-
 use crate::jobs::vercel;
 
-/// Credentials set in orx's own process environment override anything saved here.
 fn vercel_process_env() -> bool {
     [
         vercel::OIDC_TOKEN,
@@ -337,8 +309,6 @@ fn vercel_process_env() -> bool {
     .any(|key| matches!(vercel::credential(key), Some((_, "env"))))
 }
 
-/// The teams a token can use, the chosen team's projects, and which team was
-/// chosen: the requested one, else the saved one, else the account default.
 async fn vercel_scopes(token: &str, team_id: Option<String>) -> crate::error::Result<Value> {
     let api = vercel::Api::new(token)?;
     let teams = api.teams().await?;
@@ -391,7 +361,6 @@ pub(super) struct VercelScopesReq {
     team_id: Option<String>,
 }
 
-/// A token typed into Settings but not saved yet, or the saved one when absent.
 fn vercel_request_token(token: Option<String>) -> Result<String, ApiError> {
     token
         .map(|token| token.trim().to_string())
@@ -414,7 +383,6 @@ pub(super) async fn vercel_scopes_route(Json(req): Json<VercelScopesReq>) -> Api
 pub(super) struct SetVercelReq {
     token: Option<String>,
     team_id: String,
-    /// An existing project, or absent with `new_project` to create one.
     project_id: Option<String>,
     new_project: Option<String>,
 }
@@ -455,15 +423,12 @@ pub(super) async fn set_vercel(Json(req): Json<SetVercelReq>) -> ApiResult {
             (vercel::TEAM_ID, &team_id),
             (vercel::PROJECT_ID, &project_id),
         ])?;
-        // An OIDC token wins over the access token and expires within hours.
         crate::config::remove_synced_env_var(vercel::OIDC_TOKEN)
     })
     .await
     .map_err(|e| anyhow!("env write task failed: {e}"))??;
     Ok(Json(vercel_settings_json().await))
 }
-
-// --- modal settings -----------------------------------------------------------
 
 use crate::jobs::modal;
 
@@ -502,7 +467,6 @@ pub(super) async fn set_modal_token(Json(req): Json<SetModalTokenReq>) -> ApiRes
     {
         return Err(bad_request("Modal credentials are overridden by the process environment. Remove those overrides before replacing the token here."));
     }
-    // Modal loads and validates its profile file even when credentials come from env.
     modal::resolve_token().map_err(bad_request)?;
     let masked_id = mask_token(&id);
     let masked_secret = mask_token(&secret);
@@ -520,13 +484,8 @@ pub(super) async fn set_modal_token(Json(req): Json<SetModalTokenReq>) -> ApiRes
     })))
 }
 
-// --- kubernetes settings ------------------------------------------------------
-
 use crate::jobs::kubernetes as k8s;
 
-/// One payload powers the whole settings card: stored config plus live
-/// cluster health. Contexts come from the local kubeconfig. Resource shapes
-/// live in each experiment's committed manifest, not in settings.
 pub(super) async fn k8s_settings_json() -> Value {
     let settings = k8s::load_settings().ok().flatten();
     let configured = settings.is_some();
@@ -550,7 +509,6 @@ pub(super) async fn k8s_settings() -> ApiResult {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct SetK8sSettingsReq {
-    /// `None` leaves the field alone; `Some("")` clears it (kubectl default).
     context: Option<String>,
     namespace: Option<String>,
 }
@@ -572,9 +530,6 @@ pub(super) async fn set_k8s_settings(Json(req): Json<SetK8sSettingsReq>) -> ApiR
     Ok(Json(k8s_settings_json().await))
 }
 
-/// Compute hosts: those saved in OpenResearch (`saved`), then concrete Host
-/// entries from `~/.ssh/config` and the files it `Include`s (wildcard patterns
-/// skipped). An alias in both is the saved one, as ssh reads it. No keys are read.
 pub(super) fn list_ssh_hosts() -> Vec<Value> {
     let Some(home) = crate::config::home_dir() else {
         return Vec::new();
@@ -582,7 +537,6 @@ pub(super) fn list_ssh_hosts() -> Vec<Value> {
     ssh_hosts_in(&home)
 }
 
-/// Hosts saved for Connect to remote.
 pub(super) fn list_remote_hosts() -> Vec<Value> {
     let home = crate::config::home_dir().unwrap_or_default();
     let mut reader = SshHostReader::new(&home);
@@ -590,7 +544,6 @@ pub(super) fn list_remote_hosts() -> Vec<Value> {
     reader.hosts
 }
 
-/// OpenSSH's `READCONF_MAX_DEPTH`.
 const SSH_INCLUDE_MAX_DEPTH: usize = 16;
 
 fn ssh_hosts_in(home: &std::path::Path) -> Vec<Value> {
@@ -606,9 +559,7 @@ fn ssh_hosts_in(home: &std::path::Path) -> Vec<Value> {
 struct SshHostReader<'a> {
     home: &'a std::path::Path,
     hosts: Vec<Value>,
-    // Indices into `hosts` for the Host block currently being filled.
     current: Vec<usize>,
-    // Files being read, outermost first, to stop Include cycles.
     stack: Vec<std::path::PathBuf>,
 }
 
@@ -622,7 +573,6 @@ impl<'a> SshHostReader<'a> {
         }
     }
 
-    /// Unreadable or missing files are skipped, like ssh does for Include.
     fn read_file(&mut self, path: &std::path::Path) {
         let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         if self.stack.len() > SSH_INCLUDE_MAX_DEPTH || self.stack.contains(&key) {
@@ -632,8 +582,6 @@ impl<'a> SshHostReader<'a> {
             return;
         };
         self.stack.push(key);
-        // Each file starts in the block that included it, and ssh restores
-        // that block when the file ends.
         let enclosing = self.current.clone();
         for line in raw.lines() {
             let line = line.trim();
@@ -661,7 +609,6 @@ impl<'a> SshHostReader<'a> {
                     self.current = current;
                     continue;
                 }
-                // Match criteria aren't evaluated; its options belong to no listed host.
                 "match" => {
                     self.current.clear();
                     continue;
@@ -685,7 +632,6 @@ impl<'a> SshHostReader<'a> {
             };
             let value = args.join(" ");
             for &i in &self.current {
-                // First value wins, like ssh itself.
                 if self.hosts[i].get(field).is_none() {
                     self.hosts[i][field] = json!(value);
                 }
@@ -695,7 +641,6 @@ impl<'a> SshHostReader<'a> {
         self.stack.pop();
     }
 
-    /// Repeated Host blocks for one alias merge into a single entry.
     fn host_index(&mut self, name: &str) -> usize {
         if let Some(i) = self
             .hosts
@@ -709,7 +654,6 @@ impl<'a> SshHostReader<'a> {
     }
 }
 
-/// Relative Include paths are under `~/.ssh`, even in nested files.
 fn expand_ssh_include(home: &std::path::Path, pattern: &str) -> Vec<std::path::PathBuf> {
     use std::path::Path;
     let pattern = if let Some(rest) = pattern.strip_prefix('~') {
@@ -777,7 +721,6 @@ fn ssh_include_glob(pattern: &str) -> String {
         match c {
             '[' => in_class = true,
             ']' => in_class = false,
-            // OpenSSH glob has no recursive ** operator.
             '*' if !in_class => {
                 while chars.peek() == Some(&'*') {
                     chars.next();
@@ -822,7 +765,6 @@ fn ssh_user_home(user: &str) -> Option<std::path::PathBuf> {
     }
 }
 
-/// OpenSSH resolves the account SID's ProfileImagePath, not a guessed folder.
 #[cfg(windows)]
 fn ssh_user_home(user: &str) -> Option<std::path::PathBuf> {
     use windows_sys::Win32::Foundation::{LocalFree, ERROR_INSUFFICIENT_BUFFER};
@@ -832,7 +774,6 @@ fn ssh_user_home(user: &str) -> Option<std::path::PathBuf> {
 
     let name: Vec<u16> = user.encode_utf16().chain(Some(0)).collect();
     let (mut sid, mut domain) = (Vec::<u8>::new(), Vec::<u16>::new());
-    // The first call reports the sizes the second needs.
     loop {
         let (mut sid_bytes, mut domain_chars, mut kind) =
             (sid.len() as u32, domain.len() as u32, 0);
@@ -896,8 +837,6 @@ pub(super) async fn ssh_settings() -> ApiResult {
             host["remoteRoot"] = json!(options.remote_root);
             host["keepRemoteRuns"] = json!(options.keep_remote_runs);
         }
-        // Best-effort, like the preflight write: a store hiccup shouldn't take
-        // out the host listing — hosts just render as never tested.
         let tests: HashMap<String, SshHostTest> = Store::open()
             .and_then(|s| s.list_ssh_host_tests())
             .unwrap_or_else(|e| {
@@ -930,9 +869,7 @@ pub(super) async fn ssh_settings() -> ApiResult {
 pub(super) struct SaveSshSettingsReq {
     host: String,
     container: Option<String>,
-    /// Unlike `container`, `None` keeps the saved root (the UI never sends it); `Some("")` clears it.
     remote_root: Option<String>,
-    /// `None` keeps the saved value.
     keep_remote_runs: Option<bool>,
 }
 
@@ -1077,13 +1014,11 @@ pub(super) async fn ssh_master_status(Query(req): Query<SshPreflightReq>) -> Api
     Ok(Json(json!({ "running": running })))
 }
 
-/// Live check for one host: can we reach it and run bash/tar snapshots?
 pub(super) async fn ssh_preflight(Json(req): Json<SshPreflightReq>) -> ApiResult {
     let host = req.host.trim().to_string();
     if host.is_empty() {
         return Err(bad_request("host is required"));
     }
-    // A remote workspace's Connect ends with this check too.
     if let Err(error) = require_configured_ssh_host(&host).await {
         require_saved_remote(&host).await.map_err(|_| error)?;
     }
@@ -1120,7 +1055,6 @@ fn add_saved_host(list: crate::jobs::ssh::hosts::List, command: &str) -> ApiResu
     Ok(Json(json!({ "host": block.host })))
 }
 
-/// Forgets the alias's saved password once nothing reaches it by that name.
 fn remove_saved_host(list: crate::jobs::ssh::hosts::List, host: &str) -> ApiResult {
     if !crate::jobs::ssh::hosts::remove(list, host)? {
         return Err(not_found(host));
@@ -1224,8 +1158,6 @@ pub(super) async fn probe_ssh_host_preflight(host: String) -> SshHostTest {
 }
 
 pub(super) async fn record_ssh_host_test(test: &SshHostTest) {
-    // Best-effort persistence — the UI shows "last tested" across restarts,
-    // but a store hiccup shouldn't hide a test result that already ran.
     let record = test.clone();
     if let Err(e) =
         tokio::task::spawn_blocking(move || Store::open()?.upsert_ssh_host_test(&record))
@@ -1237,13 +1169,8 @@ pub(super) async fn record_ssh_host_test(test: &SshHostTest) {
     }
 }
 
-// --- slurm --------------------------------------------------------------------
-
 use crate::jobs::slurm;
 
-/// One payload powers the whole settings card: stored cluster defaults plus
-/// the ssh hosts to pick a login node from (same `~/.ssh/config` source as
-/// the ssh backend — a Slurm login node is just an ssh host).
 pub(super) fn slurm_settings_json() -> Value {
     let settings = slurm::load_settings().ok().flatten().unwrap_or_default();
     json!({
@@ -1271,24 +1198,19 @@ pub(super) async fn slurm_settings() -> ApiResult {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct SetSlurmSettingsReq {
-    /// `None` leaves the field alone; `Some("")` clears it (cluster default).
     host: Option<String>,
     partition: Option<String>,
     account: Option<String>,
     qos: Option<String>,
     time_limit: Option<String>,
-    /// Cores per job. `Some(0)` clears it (partition default).
     cpus_per_task: Option<u32>,
     mem: Option<String>,
     remote_root: Option<String>,
     keep_remote_runs: Option<bool>,
-    /// Replaces the saved list; blank entries are dropped.
     sbatch_args: Option<Vec<String>>,
     request_one_task: Option<bool>,
 }
 
-/// A rejected Slurm save, each message under the field it is about so the form can show it
-/// there; `error` joins them for the CLI and older dashboards.
 #[derive(Debug)]
 pub(super) enum SlurmSaveError {
     Fields(BTreeMap<&'static str, Vec<String>>),
@@ -1334,8 +1256,6 @@ impl IntoResponse for SlurmSaveError {
 pub(super) async fn set_slurm_settings(
     Json(req): Json<SetSlurmSettingsReq>,
 ) -> std::result::Result<Json<Value>, SlurmSaveError> {
-    // One spawn_blocking around the whole load→mutate→save→respond body
-    // (settings + ~/.ssh/config are sync fs I/O), like the git handlers.
     tokio::task::spawn_blocking(move || {
         let mut settings = slurm::load_settings()?.unwrap_or_default();
         let mut errors: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
@@ -1352,7 +1272,6 @@ pub(super) async fn set_slurm_settings(
         if let Some(a) = req.account {
             settings.account = norm(a);
         }
-        // Each check rejects a default that would fail every later launch.
         if let Some(q) = req.qos {
             settings.qos = norm(q);
             if let Some(Err(error)) = settings
@@ -1464,8 +1383,6 @@ pub(super) struct SlurmPreflightReq {
     host: String,
 }
 
-/// Live check for one login node: reachable, Slurm CLI + snapshot tools, and
-/// which partitions exist (feeds the partition picker).
 pub(super) async fn slurm_preflight(Json(req): Json<SlurmPreflightReq>) -> ApiResult {
     let host = req.host.trim().to_string();
     if host.is_empty() {
@@ -1486,8 +1403,6 @@ pub(super) fn slurm_preflight_value(p: &slurm::SlurmPreflight) -> Value {
         "error": p.error,
     })
 }
-
-// --- ray --------------------------------------------------------------------
 
 use crate::jobs::ray;
 
@@ -1516,7 +1431,6 @@ pub(super) async fn ray_settings() -> ApiResult {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct SetRaySettingsReq {
-    /// `None` leaves alone; `Some("")` clears (fall back to env / default).
     address: Option<String>,
 }
 
@@ -1526,7 +1440,6 @@ pub(super) async fn set_ray_settings(Json(req): Json<SetRaySettingsReq>) -> ApiR
         if let Some(a) = req.address {
             let a = Some(a.trim().to_string()).filter(|s| !s.is_empty());
             if let Some(a) = &a {
-                // Reject a default that would fail every later launch.
                 let url = reqwest::Url::parse(a)
                     .map_err(|e| bad_request(anyhow!("Invalid Jobs URL {a:?}: {e}")))?;
                 if !matches!(url.scheme(), "http" | "https") {
@@ -1549,7 +1462,6 @@ pub(super) struct RayPreflightReq {
     address: Option<String>,
 }
 
-/// Live check for a Ray Jobs / Dashboard endpoint.
 pub(super) async fn ray_preflight(Json(req): Json<RayPreflightReq>) -> ApiResult {
     let address = ray::resolve_address(req.address.as_deref());
     match ray::preflight(&address).await {
@@ -1568,7 +1480,6 @@ pub(super) async fn ray_preflight(Json(req): Json<RayPreflightReq>) -> ApiResult
     }
 }
 
-/// The project's Trackio dashboard and which runs have logged to it; never a token.
 pub(super) async fn trackio_project_runs(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -1580,11 +1491,9 @@ pub(super) async fn trackio_project_runs(
             .ok_or_else(|| not_found("project"))?;
         crate::local::trackio::project_for(&store, project)?
     };
-    // A gateway error, not a 200 with no runs, so the dashboard keeps an open embed through a blip.
     let mut runs = crate::local::trackio::project_runs(&state.trackio, project)
         .await
         .map_err(|error| ApiError(StatusCode::BAD_GATEWAY, error))?;
-    // An SSH workspace's browser cannot reach this host's loopback dashboard, so offer no embed.
     if state.remote_instance_id.is_some()
         && runs
             .dashboard_url
@@ -1596,7 +1505,6 @@ pub(super) async fn trackio_project_runs(
     Ok(Json(json!(runs)))
 }
 
-/// What one run logged to Trackio, each metric with a short series for a sparkline.
 pub(super) async fn trackio_run_metrics(
     State(state): State<AppState>,
     Path((id, run)): Path<(String, String)>,
@@ -1612,17 +1520,11 @@ pub(super) async fn trackio_run_metrics(
     Ok(Json(json!(metrics)))
 }
 
-/// Live check of the saved Trackio Space or server and its write access.
 pub(super) async fn trackio_preflight() -> ApiResult {
     let preflight = crate::local::trackio::check().await.map_err(bad_request)?;
     Ok(Json(json!(preflight)))
 }
 
-// --- compute targets (unified settings list + default) --------------------------
-
-/// Whether a box would accept this machine. Three-valued on purpose: the check
-/// needs the api, so "we couldn't ask" is a different answer from "no" and the
-/// badge shouldn't have to pick one of the two.
 #[derive(Clone, PartialEq)]
 pub(super) enum SshReadiness {
     Ready,
@@ -1633,7 +1535,6 @@ pub(super) enum SshReadiness {
 pub(super) async fn openresearch_ssh_readiness() -> SshReadiness {
     use crate::local::ssh_identity::KeyStatus;
     let Ok(Some(creds)) = crate::config::load_credentials().await else {
-        // Signed-out is reported by the row's own `or_logged_in`.
         return SshReadiness::NoUsableKey;
     };
     match crate::local::ssh_identity::check(&creds).await {
@@ -1658,11 +1559,6 @@ pub(super) fn openresearch_summary(logged_in: bool, ssh: &SshReadiness) -> Strin
     }
 }
 
-/// The whole payload for the Compute tab's collapsed list, in one round trip.
-/// CHEAP probes only — env vars and file reads, never a network call, kubectl,
-/// or the modal python import. `configured` means "worth trying", not
-/// "healthy"; deep health stays in each backend's own settings endpoint,
-/// fetched when a row is expanded.
 pub(super) fn compute_settings_json(ssh: SshReadiness) -> Value {
     let default = crate::config::compute_default();
     let (default_backend, default_flavor) = match &default {
@@ -1686,13 +1582,8 @@ pub(super) fn compute_settings_json(ssh: SshReadiness) -> Value {
         crate::jobs::ray::AddressSource::RayEnv => "RAY_DASHBOARD_URL",
         crate::jobs::ray::AddressSource::Default => "Default localhost:8265",
     };
-    // Presence of the credentials file only — whether the token still works is
-    // the expanded row's (network) question.
     let or_logged_in = crate::config::credentials_present().unwrap_or(false);
 
-    // Same spellings as the expanded rows' SOURCE_LABELS/MODAL_TOKEN_LABELS
-    // in the UI — the collapsed head stays visible above the open row, so the
-    // same fact must not read two different ways.
     let source_label = |s: &crate::jobs::huggingface::TokenSource| match s {
         crate::jobs::huggingface::TokenSource::Env => "HF_TOKEN env var",
         crate::jobs::huggingface::TokenSource::OpenresearchEnv => "Token from Environment tab",
@@ -1787,9 +1678,6 @@ pub(super) fn compute_settings_json(ssh: SshReadiness) -> Value {
         },
         {
             "id": "openresearch",
-            // Signed in alone would be a green light on a backend that can't
-            // connect — the box authorizes your *registered* keys, so one of
-            // them has to be on this machine too.
             "configured": or_logged_in && ssh == SshReadiness::Ready,
             "unverified": or_logged_in && matches!(ssh, SshReadiness::Unverified { .. }),
             "signedIn": or_logged_in,
@@ -1819,10 +1707,8 @@ pub(super) struct ComputeSettingsQuery {
     project_id: Option<String>,
 }
 
-/// The machine's compute targets and default, plus the project's own default when one is named.
 pub(super) async fn compute_settings(Query(query): Query<ComputeSettingsQuery>) -> ApiResult {
     let ssh = openresearch_ssh_readiness().await;
-    // fs/env probes only, but keep them off the async runtime anyway.
     let payload = tokio::task::spawn_blocking(move || -> Result<Value> {
         let mut payload = compute_settings_json(ssh);
         if let Some(project) = query.project_id {
@@ -1841,14 +1727,10 @@ pub(super) async fn compute_settings(Query(query): Query<ComputeSettingsQuery>) 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct SetComputeDefaultReq {
-    /// `None`/absent clears the default (and its flavor with it).
     backend: Option<String>,
     flavor: Option<String>,
 }
 
-/// Persist the machine's default compute target. An *unconfigured* backend is allowed
-/// (config state fluctuates outside orx; the UI warns instead) — only unknown
-/// backends and meaningless flavors are rejected.
 pub(super) async fn set_compute_default(Json(req): Json<SetComputeDefaultReq>) -> ApiResult {
     let backend = req
         .backend
@@ -1861,12 +1743,7 @@ pub(super) async fn set_compute_default(Json(req): Json<SetComputeDefaultReq>) -
     if let Some(b) = &backend {
         local::validate_compute_default(b, flavor.as_deref()).map_err(bad_request)?;
     }
-    // Picking openresearch as the default is the moment to answer "will this
-    // actually work?", so the row that comes back is honest about the SSH key.
     let ssh = openresearch_ssh_readiness().await;
-    // Validation already ran above, so a failure in here is a server-side
-    // fault (io error, corrupt settings.json refusal) — surface it as 500 via
-    // the plain ApiError conversion, not as a 400 blaming the request.
     let payload = tokio::task::spawn_blocking(move || -> Result<Value> {
         crate::config::set_compute_default(backend, flavor)?;
         Ok(compute_settings_json(ssh))
@@ -1876,8 +1753,6 @@ pub(super) async fn set_compute_default(Json(req): Json<SetComputeDefaultReq>) -
     Ok(Json(payload))
 }
 
-/// The "This machine" row's expanded detail: detected hardware. Subprocess
-/// probes (hostname, sysctl, nvidia-smi) — blocking, so spawned.
 pub(super) async fn local_machine_settings() -> ApiResult {
     let hw = tokio::task::spawn_blocking(crate::jobs::localbox::hardware_info)
         .await
@@ -1885,9 +1760,6 @@ pub(super) async fn local_machine_settings() -> ApiResult {
     Ok(Json(json!(hw)))
 }
 
-/// The OpenResearch row's expanded detail. Network calls are fine here (the
-/// row is open) but each is individually best-effort — an offline machine
-/// still renders "signed in, status unknown" instead of an error page.
 pub(super) async fn openresearch_settings() -> ApiResult {
     let Some(creds) = crate::config::load_credentials().await? else {
         return Ok(Json(json!({
@@ -1907,12 +1779,7 @@ pub(super) async fn openresearch_settings() -> ApiResult {
             None
         }
     };
-    // "Registered" alone is a misleading green: a key registered from another
-    // laptop leaves this machine unable to reach any box. Report whether the
-    // private half is actually here.
     use crate::local::ssh_identity::{preferred_local, tilde, KeyStatus};
-    // Hand back the .pub we actually found so the note can name a real file
-    // rather than guessing at ~/.ssh/id_ed25519.pub.
     let mut ssh_key_path: Option<String> = None;
     let mut note_key = |local: &[crate::local::ssh_identity::LocalKey]| {
         ssh_key_path = preferred_local(local)
@@ -1957,8 +1824,6 @@ pub(super) async fn openresearch_settings() -> ApiResult {
     })))
 }
 
-/// The compute settings' "Add SSH key": uploads the public half of
-/// `~/.ssh/id_ed25519`, creating the pair if missing.
 pub(super) async fn add_openresearch_ssh_key() -> ApiResult {
     let creds = crate::config::load_credentials()
         .await?
@@ -2017,7 +1882,6 @@ pub(crate) async fn status() -> Result<Value> {
     status_for(project.as_ref()).await
 }
 
-/// The compute status, naming the project whose default it reports.
 async fn status_for(project: Option<&crate::local::model::LocalProject>) -> Result<Value> {
     let query = ComputeSettingsQuery {
         project_id: project.map(|project| project.id.clone()),
@@ -2062,7 +1926,6 @@ pub(crate) async fn show(backend: &str) -> Result<Value> {
     Ok(value)
 }
 
-/// Sets or clears the current project's default, or the machine's with `machine` or outside a project.
 pub(crate) async fn default(
     backend: Option<String>,
     flavor: Option<String>,
@@ -2109,7 +1972,6 @@ pub(crate) async fn configure(backend: &str, body: Value) -> Result<Value> {
     }
     cli_result(match backend {
         "ssh" => {
-            // Validate both changes before persisting either.
             if let Some(host) = body.get("defaultHost").and_then(Value::as_str) {
                 require_configured_ssh_host(host)
                     .await
@@ -2119,7 +1981,6 @@ pub(crate) async fn configure(backend: &str, body: Value) -> Result<Value> {
                 .iter()
                 .any(|key| body.get(*key).is_some())
             {
-                // A change without --container keeps the host's saved container.
                 let container = match body.get("container") {
                     Some(container) => container.clone(),
                     None => {

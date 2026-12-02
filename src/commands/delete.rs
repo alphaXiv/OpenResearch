@@ -1,5 +1,3 @@
-//! Direct-human removal of the local SQLite database and/or CLI executable.
-
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
@@ -117,10 +115,6 @@ impl DeleteTargets {
             .then(std::env::current_exe)
             .transpose()?
             .map(|path| crate::paths::canonicalize(&path).unwrap_or(path));
-        // Canonicalizing means `orx delete --cli` run through the app's PATH
-        // link (see `orx install-cli`) resolves to the bundle's executable —
-        // deleting it would gut the app the user is running, from a command
-        // they think removes a CLI.
         if let Some(executable) = &executable {
             if let Ok(crate::updates::InstallChannel::AppBundle(root)) =
                 crate::updates::detect_channel(executable)

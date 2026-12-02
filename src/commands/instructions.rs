@@ -1,6 +1,3 @@
-//! `orx instructions`: print the user's OpenResearch instructions, or propose a
-//! new version on a card in the chat the agent runs in.
-
 use std::path::Path;
 
 use serde_json::{json, Value};

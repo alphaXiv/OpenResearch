@@ -1,7 +1,3 @@
-//! The engine as `orx up` runs it: one adapter per host or account, a loop observing each,
-//! a 5 s supervision tick (0.2.x adoption, submission recovery, outage and notify notices),
-//! final log collection, and the commands behind API v2.
-
 use std::collections::HashMap;
 use std::io::{Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -33,17 +29,13 @@ use crate::store::{
 use orx_host_proto::LogInfo;
 
 const DEFAULT_ROOT: &str = "~/.orx/engine";
-/// Logs up to this size are kept whole; larger ones keep the head and the tail.
 const KEEP_WHOLE: u64 = 1 << 30;
 const KEEP_HEAD: u64 = 64 << 20;
 const KEEP_TAIL: u64 = 256 << 20;
 const COLLECTION_BUDGET: Duration = Duration::from_secs(120);
-/// How long finishing runs' logs may hold up an adapter's observations so their notices can
-/// quote them.
 const EARLY_COLLECTION_BUDGET: Duration = Duration::from_secs(3);
 pub(super) const PREPARATION_BUDGET: Duration = Duration::from_secs(10 * 60);
 
-/// Engine run directories live beside, never inside, the 0.2.x `<root>/runs`.
 pub fn engine_root(remote_root: Option<&str>) -> String {
     remote_root.map_or_else(|| DEFAULT_ROOT.into(), |root| format!("{root}/engine"))
 }
@@ -54,7 +46,6 @@ fn box_alias(target: &SshTarget) -> Result<String> {
     Ok(format!("orx-box-{}", &hex(&Sha256::digest(identity))[..16]))
 }
 
-/// The alias an OpenResearch run's box is reached through, once the box has an endpoint.
 fn box_of(run: &StoredRun) -> Option<String> {
     match handle_of(run)? {
         Handle::OpenResearch { descriptor } | Handle::Legacy { descriptor }
@@ -66,7 +57,6 @@ fn box_of(run: &StoredRun) -> Option<String> {
     }
 }
 
-/// What one adapter instance serves.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) enum Key {
     Ssh {
@@ -88,7 +78,6 @@ pub(super) enum Key {
 }
 
 impl Key {
-    /// The adapter serving runs of `kind` on `target`: their host, namespace or address.
     fn of_kind(
         kind: &str,
         target: Option<String>,
@@ -161,7 +150,6 @@ impl Key {
         })
     }
 
-    /// How long one `observe` may wait: host feeds long-poll, API accounts pace themselves.
     fn budget(&self) -> Duration {
         match self {
             Self::Ssh { .. } | Self::Slurm { .. } => Duration::from_secs(25),
@@ -171,7 +159,6 @@ impl Key {
     }
 }
 
-/// A file the laptop kept is gone: reading again cannot bring it back.
 fn missing_file(error: &crate::error::Error) -> bool {
     error.chain().any(|cause| {
         cause
@@ -193,7 +180,6 @@ pub struct Runtime {
     clock: Arc<dyn Clock>,
     data_dir: PathBuf,
     store: OnceCell<Mutex<Store>>,
-    /// `ssh -F` for every configured host; tests point it at a hermetic sshd.
     ssh_config: Option<PathBuf>,
     me: Weak<Runtime>,
     conns: Mutex<HashMap<(String, String), HostCell>>,
@@ -202,11 +188,9 @@ pub struct Runtime {
     backends: Mutex<HashMap<Key, Arc<dyn Backend>>>,
     boxes: Mutex<HashMap<String, Arc<LegacyTransport>>>,
     watched: Mutex<HashMap<Key, watch::Sender<Vec<WatchedRun>>>>,
-    /// Runs whose price this process has started reading.
     quoting: Mutex<std::collections::HashSet<String>>,
     changed: Notify,
     collect_now: Notify,
-    /// Held while a local run is unfinished; a failure is kept so it is logged once.
     #[cfg(windows)]
     awake: Mutex<Option<std::io::Result<std::os::windows::io::OwnedHandle>>>,
 }
@@ -318,7 +302,6 @@ impl Runtime {
         .cloned()
     }
 
-    /// Ssh and Slurm keep separate feeds over the one connection to a host.
     fn ssh(&self, key: &Key) -> Result<Arc<Ssh>> {
         let (Key::Ssh { host, root } | Key::Slurm { host, root }) = key else {
             bail!("{key:?} is not an SSH host");
@@ -374,8 +357,6 @@ impl Runtime {
         Key::of_launch(&launch)
     }
 
-    /// An OpenResearch box is reached through a generated `ssh -F` file that layers its
-    /// endpoint over the user's own configuration.
     fn box_transport(&self, target: &SshTarget) -> Result<Arc<LegacyTransport>> {
         let alias = box_alias(target)?;
         if let Some(transport) = lock(&self.boxes).get(&alias) {
@@ -448,7 +429,6 @@ impl Runtime {
         self.engine.scan_legacy()?;
         self.engine.check_outages()?;
         let store = self.store()?;
-        // Deleted from the dashboard or the CLI alike.
         let deleted = |run: &str| store.get_run(run).is_ok_and(|row| row.is_none());
         let backends: Vec<_> = lock(&self.backends).values().cloned().collect();
         for backend in backends {
@@ -456,13 +436,11 @@ impl Runtime {
         }
         let runs = store.list_engine_runs()?;
         drop(store);
-        // A run no longer watched has ended; its price read, if any, goes on without it.
         lock(&self.quoting).retain(|id| runs.iter().any(|run| run.id == *id));
         let mut watch: HashMap<Key, Vec<WatchedRun>> = HashMap::new();
         #[cfg(windows)]
         let mut local_unfinished = false;
         for run in runs {
-            // 0.2.x rows are touched only once adoption holds their locks.
             if !is_engine_row(&run) && !self.engine.holds(&run.id) {
                 continue;
             }
@@ -570,8 +548,6 @@ impl Runtime {
         self.engine.store().migrate_run_wakeups()
     }
 
-    /// Stops dialing a box no unfinished run or pending log collection needs, and forgets its
-    /// connection state.
     fn retire_boxes(&self) -> Result<()> {
         // Taken before reading runs: a box connection exists only once its run's endpoint is stored.
         let open: Vec<String> = lock(&self.conns)
@@ -598,7 +574,6 @@ impl Runtime {
         lock(&self.boxes).retain(|alias, _| !retired.contains(alias));
         lock(&self.conns).retain(|(alias, _), _| !retired.contains(alias));
         lock(&self.auth).retain(|alias, _| !retired.contains(alias));
-        // A closing connection may save once more; the next tick forgets it again.
         let store = self.store()?;
         for alias in &retired {
             store.forget_engine_host(alias)?;
@@ -606,7 +581,6 @@ impl Runtime {
         Ok(())
     }
 
-    /// One loop per adapter. A changed watch set interrupts a pending long poll.
     async fn observe(self: Arc<Self>, key: Key, mut runs: watch::Receiver<Vec<WatchedRun>>) {
         let mut first_signal = 0;
         let mut overrunning = false;
@@ -646,7 +620,6 @@ impl Runtime {
                 .any(|(_, observation)| observation.ends_run());
             if finished {
                 let collecting = self.collect_logs(backend.as_ref(), &watched, &observations);
-                // Other runs' phases wait on this; what is left resumes in `collect_pending`.
                 let _ = tokio::time::timeout(EARLY_COLLECTION_BUDGET, collecting).await;
             }
             self.engine
@@ -665,13 +638,10 @@ impl Runtime {
             if finished {
                 self.changed.notify_one();
             }
-            // Adapters that are not yet due answer at once; never spin on them.
             tokio::time::sleep_until(started + crate::config::paced(Duration::from_secs(1))).await;
         }
     }
 
-    /// Reads the price of each run that has none, once per run while it is watched, with a few
-    /// retries. A run whose price can't be read stays unpriced; its launch never waits on it.
     fn quote(&self, backend: &Arc<dyn Backend>, watched: &[WatchedRun]) {
         for run in watched {
             if !lock(&self.quoting).insert(run.id.clone()) {
@@ -729,8 +699,6 @@ impl Runtime {
         }
     }
 
-    /// Prices, one at a time and at today's list price, the runs that finished before orx read
-    /// prices; one that fails is tried again when `orx up` next starts.
     async fn backfill_prices(self: Arc<Self>) {
         let runs = match self
             .store()
@@ -773,9 +741,6 @@ impl Runtime {
         }
     }
 
-    /// One turn of live collection, from `next` round the batch until `budget` runs out. A run
-    /// the budget did not finish keeps its availability and is first on the next tick; the
-    /// result says whether that happened.
     async fn collect_signals(
         &self,
         backend: &dyn Backend,
@@ -807,7 +772,6 @@ impl Runtime {
                 tokio::time::timeout(remaining, collect).await.ok()
             };
             let Some(collected) = collected else {
-                // Past the first turn, so a run slower than the whole budget cannot hold the rest.
                 *next = first + turn.max(1);
                 return true;
             };
@@ -826,8 +790,6 @@ impl Runtime {
         false
     }
 
-    /// Starts keeping the log of every run about to become terminal, so later reads need no
-    /// host. What the early budget leaves is finished by [`Self::collect_pending`].
     async fn collect_logs(
         &self,
         backend: &dyn Backend,
@@ -877,8 +839,6 @@ impl Runtime {
         }
     }
 
-    /// Retries finished runs' collection debts across restarts.
-    /// A starting engine retries them all at once.
     async fn collect_pending(self: Arc<Self>) {
         if let Err(error) = self
             .store()
@@ -929,7 +889,6 @@ impl Runtime {
                     _ = &mut tick => break,
                     _ = self.collect_now.notified() => break,
                     event = events.recv() => match event {
-                        // A run that just ended owes its final collection now, not at the next tick.
                         Ok(super::bus::RunEvent::Changed { phase, .. }) if phase.is_terminal() => break,
                         Ok(_) => {}
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => break,
@@ -1122,9 +1081,6 @@ impl Runtime {
         Ok(())
     }
 
-    /// Runs the end-of-run decision for a run's signals until it asks for something other than
-    /// reading: the release, a retry or a settlement. Every read must advance the checkpoint.
-    /// A kept fold reads until `deadline`, then answers `FoldKept` to be continued.
     async fn drive_signals(
         &self,
         backend: &dyn Backend,
@@ -1190,7 +1146,6 @@ impl Runtime {
                 if !busy {
                     return Err(error);
                 }
-                // Live collection may hold the checkpoint for a moment; a holder that stays is another process.
                 contended += 1;
                 if contended == 5 {
                     bail!(
@@ -1207,7 +1162,6 @@ impl Runtime {
         }
     }
 
-    /// After the release: settles the run's signal debt, or leaves it open to retry.
     async fn settle_signals(
         &self,
         backend: &dyn Backend,
@@ -1231,7 +1185,6 @@ impl Runtime {
                 Err(_) => SignalHost::Unreachable("The host did not answer in time".into()),
             }
         };
-        // A kept fold yields at its paced deadline; the bound that calls a pass stuck is real I/O.
         let deadline =
             tokio::time::Instant::now() + crate::config::paced(EARLY_COLLECTION_BUDGET) / 2;
         let driven = self.drive_signals(backend, run, true, &host, data_as_of, deadline);
@@ -1241,7 +1194,6 @@ impl Runtime {
             Err(_) => bail!("Reading run {}'s signals made no progress in time", run.id),
         };
         let cause = match next {
-            // A pass that made progress is due again at once, after the other runs' turns.
             SignalNext::AskHost | SignalNext::FoldKept => {
                 self.store()?.retry_signal_collections_now(Some(&run.id))?;
                 self.collect_now.notify_one();
@@ -1279,7 +1231,6 @@ impl Runtime {
         Ok(())
     }
 
-    /// Retries the deduplicated notice so a crash after the seventh attempt cannot skip it.
     fn defer_signals(&self, run: &WatchedRun, cause: &str) -> Result<()> {
         if self.store()?.defer_signal_collection(&run.id)? {
             let host = match Key::of_handle(&run.handle) {
@@ -1307,7 +1258,6 @@ impl Runtime {
             .join(format!("{run}.json"))
     }
 
-    /// The run's signal checkpoint, or why it cannot be read: one set aside as corrupt counts.
     fn held_signals(&self, run: &str) -> Result<Option<orx_signals::Snapshot>, String> {
         let path = self.signals_path(run);
         let held = super::adapters::local::signals::load(&path)
@@ -1386,9 +1336,6 @@ impl Runtime {
         Ok(true)
     }
 
-    /// Keeps the log by the keep policy, up to the length the host reported when collection
-    /// started. A partial range resumes from the length its marker records as synced, when it
-    /// was started for this generation at this offset; every page checks the generation.
     pub(crate) async fn collect_log(
         data_dir: &Path,
         backend: &dyn Backend,
@@ -1534,7 +1481,6 @@ impl Runtime {
         }
     }
 
-    /// The connection a host's runs use: SSH and Slurm keep their own engine roots.
     fn host_key(host: &str, slurm: bool) -> Result<Key> {
         Ok(if slurm {
             let settings = crate::jobs::slurm::load_settings()?.unwrap_or_default();
@@ -1568,8 +1514,6 @@ impl Commands for Runtime {
         let chat_session = args.launching_chat_session();
         let (durable, inserted) = tokio::sync::oneshot::channel::<()>();
         let submitted = crate::compute::submit(&args, |mut submission| async move {
-            // A saved container is resolved over the engine's own connection, so first
-            // contact follows the engine's authentication rules.
             if submission.launch.kind == "ssh_job" {
                 let mut options: super::adapters::ssh::LaunchOptions =
                     serde_json::from_value(submission.launch.options.clone())?;
@@ -1611,7 +1555,6 @@ impl Commands for Runtime {
                 .launch_inserted(backend.as_ref(), &submission.run_id)
                 .await
         });
-        // Only preparation is bounded; once the run is durable, recovery owns its launch.
         let unprepared = async {
             if tokio::time::timeout(PREPARATION_BUDGET, inserted)
                 .await
@@ -1635,8 +1578,6 @@ impl Commands for Runtime {
         self.backend_for(&self.key(run)?)
     }
 
-    /// Accepts a cancel for a run the engine owns, or records it for the 0.2.x supervisor
-    /// that does.
     async fn cancel(
         &self,
         run: &StoredRun,
@@ -1659,7 +1600,6 @@ impl Commands for Runtime {
                     .stop(backend.as_ref(), &run.id, reason, stop)
                     .await?;
             }
-            // The tick shows the run unreconciled with this error; delivery waits for an adapter.
             Err(_) => {
                 self.engine.accept_stop(&run.id, |store| {
                     store.accept_run_stop(&run.id, Some(reason), stop)
@@ -1742,7 +1682,6 @@ impl Commands for Runtime {
                 eprintln!("Host {host}: could not reset supervisor SSH backoff: {error:#}");
             }
             let connected = worst.map_or(Ok(()), |(_, error)| Err(error));
-            // The engine may have adopted the host's last 0.2.x run while the user authenticated.
             #[cfg(windows)]
             let connected = if supervised()? {
                 let saved = super::transport::askpass::Saved::new(&host);
@@ -1868,6 +1807,7 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 /// Master sockets need a short path; `/tmp` keeps them under the Unix socket limit.
 #[cfg(unix)]
 fn control_dir(data_dir: &Path) -> PathBuf {
+    // SAFETY: geteuid takes no arguments, cannot fail and touches no memory.
     let uid = unsafe { libc::geteuid() };
     let digest = hex(&Sha256::digest(data_dir.as_os_str().as_encoded_bytes()));
     PathBuf::from("/tmp").join(format!("orx-cm-{uid}-{}", &digest[..8]))

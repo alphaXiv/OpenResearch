@@ -33,10 +33,8 @@ type Glyph =
 
 type Tone = "blue" | "amber" | "orange" | "red" | "green" | "purple" | "teal" | "subtext" | "muted";
 
-// Compound selectors so tree rows' `[&_>_svg]:text-subtext` can't override the tone.
 const TONE_CLASS = "[&.blue]:text-accent-blue [&.amber]:text-accent-amber [&.orange]:text-accent-orange [&.red]:text-accent-red [&.green]:text-accent-green [&.purple]:text-accent-purple [&.teal]:text-accent-teal [&.subtext]:text-subtext [&.muted]:text-muted";
 
-// First match wins, so exact names and compound suffixes precede broad extension groups.
 const RULES: [RegExp, Glyph, Tone][] = [
   [/^\.git(ignore|attributes|modules|keep)$/i, "git", "orange"],
   [/(\.lockb?|^package-lock\.json|^pnpm-lock\.yaml)$/i, "lock", "muted"],
@@ -241,10 +239,8 @@ export function FileTypeIcon({ name }: { name: string }) {
   );
 }
 
-/** The card an attached file shows as in a sent message. */
 export const FILE_CARD_CLASS = "inline-flex h-14 max-w-64 items-center gap-2.5 rounded-lg border border-border bg-surface ps-2 pe-3";
 
-/** An attached file as a card: its icon on a tile, the name, and its type and size. */
 export function FileCardContent({ name, size }: { name: string; size?: string }) {
   const dot = name.lastIndexOf(".");
   const type = dot > 0 ? name.slice(dot + 1).toUpperCase() : "";

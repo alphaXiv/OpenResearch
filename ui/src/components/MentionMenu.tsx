@@ -7,7 +7,6 @@ import { FileTypeIcon } from "./FileTypeIcon";
 import { HarnessLogo } from "./HarnessLogo";
 import { LitSourceLogo } from "./LitSourceLogo";
 
-/** Something `@` adds to the draft as context. */
 export type MentionMatch =
   | ({ kind: "file" } & FileMentionMatch)
   | { kind: "paper"; paper: AlphaXivPaper }
@@ -47,7 +46,6 @@ function MentionRow({ match }: { match: MentionMatch }) {
   );
 }
 
-/** `@` dropdown above the composer: files, papers and chats. Like SkillMenu, ChatPanel owns its state. */
 export function MentionMenu({
   matches,
   activeIndex,
@@ -77,7 +75,6 @@ export function MentionMenu({
             ref={i === activeIndex ? activeRef : undefined}
             type="button"
             className={`file-mention-item flex items-center gap-2 w-full text-start py-1 px-2 rounded-sm text-sm font-normal text-text/80 [&.active]:bg-hover-muted [&.active]:text-text ${i === activeIndex ? "active" : ""}`}
-            // mousedown + preventDefault keeps the editor focused.
             onMouseDown={(e) => {
               e.preventDefault();
               onPick(match);

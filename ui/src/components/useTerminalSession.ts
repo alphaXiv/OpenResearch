@@ -22,7 +22,6 @@ export function useTerminalSession(
     const { current } = session;
     return () =>
       queueMicrotask(() => {
-        // Activity hides a workspace without ending its shell.
         if (!wrap.isConnected && session.current === current) {
           current.mounted.dispose();
           session.current = null;

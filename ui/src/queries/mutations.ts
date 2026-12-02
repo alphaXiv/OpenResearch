@@ -6,7 +6,6 @@ import { showAlert } from "../components/ui";
 
 type Helpers = ReturnType<ReturnType<typeof queryClientOptimisticHelpers>>;
 
-/** Mutations take the workspace they write to as their first argument, so one definition serves every machine. */
 export const mutations = new MutationClient({
   context: {},
   getOptimisticHelpers: (events) => {
@@ -17,6 +16,5 @@ export const mutations = new MutationClient({
       return helpers;
     };
   },
-  // `message` is the library's English "Could not …"; the API's own message is written for the user.
   reportError: (_message, error) => showAlert(error instanceof Error ? error.message : String(error), "error"),
 });

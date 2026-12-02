@@ -8,7 +8,6 @@ type StringClass<T> = Omit<T, "className"> & { className?: string };
 
 const DialogErrorContext = createContext(false);
 
-/** `error` replays a shake on the popup; toggle it false then true to retrigger. */
 export function Dialog({ error = false, open, children, ...props }: BaseDialog.Root.Props & { error?: boolean }) {
   // Base UI only plays the enter transition on a closed-to-open change, so a dialog mounted with `open` opens a frame later.
   const [mounted, setMounted] = useState(false);

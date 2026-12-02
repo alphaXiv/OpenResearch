@@ -51,7 +51,6 @@ export function MediaPreview({
   kind: MediaPreviewKind;
   url: string;
   name: string;
-  /** Off where the surrounding view already offers its own download control. */
   download?: boolean;
 }) {
   const [failed, setFailed] = useState(false);

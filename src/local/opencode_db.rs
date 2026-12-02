@@ -93,7 +93,6 @@ fn inspect_connection(connection: &Connection) -> Result<DatabaseState> {
             None => Ok(DatabaseState::V2Pending),
             Some(marker) => {
                 let value: serde_json::Value = serde_json::from_str(&marker)?;
-                // OpenCode 2.0.1 uses only these phases; unknown formats must not admit turns.
                 match value.get("phase").and_then(serde_json::Value::as_str) {
                     Some("completed") => Ok(DatabaseState::V2Ready),
                     Some("sessions") => Ok(DatabaseState::V2Pending),
@@ -146,7 +145,6 @@ pub(super) fn has_session(path: &Path, id: &str) -> Result<bool> {
     let legacy = table_has_session(&connection, "session", id)?;
     match state {
         DatabaseState::V1 => Ok(legacy),
-        // Locating a session allows startup to finish migration; it does not admit a turn.
         DatabaseState::V2Pending => Ok(legacy || table_has_session(&connection, "session_v2", id)?),
         DatabaseState::V2Ready => {
             let found = table_has_session(&connection, "session_v2", id)?;
@@ -173,15 +171,11 @@ pub(super) fn has_session(path: &Path, id: &str) -> Result<bool> {
     }
 }
 
-/// Keeps a copy from landing between the two deletes of [`sign_out_everywhere`].
 static CREDENTIALS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 const CREDENTIAL_COLUMNS: &str =
     "id, integration_id, label, value, connector_id, method_id, active, time_created, time_updated";
 
-/// Copies the user's OpenCode sign-ins into orx's database, where OpenCode 2 keeps them. A row takes
-/// whichever side was updated last, so a token either side refreshed survives; a provider orx
-/// already has its own sign-in for is left alone. Returns how many rows changed.
 pub fn copy_credentials(user: &Path, orx: &Path) -> Result<usize> {
     let _copying = CREDENTIALS
         .lock()
@@ -223,7 +217,6 @@ pub fn copy_credentials(user: &Path, orx: &Path) -> Result<usize> {
     Ok(updated + inserted)
 }
 
-/// The providers an OpenCode 2 database holds sign-ins for.
 pub fn credential_integrations(path: &Path) -> Result<Vec<String>> {
     if !std::fs::exists(path)? {
         return Ok(Vec::new());
@@ -239,8 +232,6 @@ pub fn credential_integrations(path: &Path) -> Result<Vec<String>> {
     Ok(ids.collect::<rusqlite::Result<_>>()?)
 }
 
-/// Signs `integration` out of orx's database and then the user's, so a failure leaves the user's
-/// sign-in to retry from.
 pub fn sign_out_everywhere(orx: &Path, user: &Path, integration: &str) -> Result<()> {
     let _removing = CREDENTIALS
         .lock()
@@ -313,7 +304,6 @@ fn delete_session_rows(
 ) -> Result<()> {
     let mut connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     connection.busy_timeout(std::time::Duration::from_secs(5))?;
-    // Zero deleted content in place so chat text does not linger in free pages.
     connection.execute_batch("PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;")?;
     let transaction =
         connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -346,7 +336,6 @@ fn delete_session_rows(
         }
     }
     for id in deleting {
-        // Explicit deletes also cover older stores without foreign-key cascades.
         for (table, column) in [
             ("event", "aggregate_id"),
             ("event_sequence", "aggregate_id"),
@@ -373,7 +362,6 @@ fn delete_session_rows(
     Ok(())
 }
 
-/// Top-level sessions untouched for `settle`; children go with their parent.
 pub(super) fn stale_root_sessions(
     path: &Path,
     settle: std::time::Duration,
@@ -398,7 +386,6 @@ pub(super) fn stale_root_sessions(
     Ok(ids)
 }
 
-/// Truncates the WAL without waiting on readers, then VACUUMs once free pages are a tenth of the file and no OpenCode holds it.
 pub(super) fn compact(path: &Path) -> Result<()> {
     if inspect(path)? == DatabaseState::Empty {
         return Ok(());
@@ -415,7 +402,6 @@ pub(super) fn compact(path: &Path) -> Result<()> {
     if free == 0 || free * 10 < pages {
         return Ok(());
     }
-    // orx's OpenCode children hold a shared lease, so an exclusive one means none is running.
     let lock = OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -547,8 +533,6 @@ impl std::fmt::Display for DatabaseBusy {
 
 impl std::error::Error for DatabaseBusy {}
 
-/// OpenCode 2 has started on this database, so OpenCode 1 must not open it; updating OpenCode
-/// is the way on.
 #[derive(Debug)]
 pub struct NeedsOpenCode2(String);
 

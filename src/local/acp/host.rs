@@ -90,7 +90,6 @@ fn exited(method: &str) -> agent_client_protocol::Error {
 }
 
 pub(crate) enum Stop {
-    /// `true` spares the commands the agent started in sessions of their own.
     Shutdown(bool),
     Failure(String),
 }
@@ -361,7 +360,6 @@ impl Client {
         Ok(())
     }
 
-    /// A throwaway one-shot session: no delegated tools, and no stored chat session to update.
     pub fn mark_one_shot(&self) {
         self.io
             .one_shot
@@ -525,7 +523,6 @@ impl Client {
         Ok(())
     }
 
-    /// Asks the agent to stop the session's running prompt.
     pub fn cancel(&self) {
         self.io.cancel_permissions();
         if let Some(native_id) = self.native_id() {
@@ -541,7 +538,6 @@ impl Client {
         self.end(Stop::Shutdown(false)).await;
     }
 
-    /// Ends the agent and says why it ended; a restart handing it off leaves it running.
     pub(crate) async fn end(&self, stop: Stop) -> String {
         if crate::keep::handing_off() {
             self.wire.keeper.detach();
@@ -774,7 +770,6 @@ impl Host {
         self.clients.lock().unwrap().retain(|_, slot| {
             Arc::strong_count(slot) > 1
                 || slot.try_lock().map_or(true, |saved| {
-                    // Kept until cleanup ends, so the chat cannot relaunch beside a stopping agent.
                     saved
                         .as_ref()
                         .is_some_and(|client| client.closed.has_changed().is_ok())
@@ -842,7 +837,6 @@ impl Host {
                 });
                 if idle {
                     if let Some(client) = saved.take() {
-                        // A dev server the agent started stays the user's.
                         client.end(Stop::Shutdown(true)).await;
                     }
                 }
@@ -851,7 +845,6 @@ impl Host {
     }
 }
 
-/// How long [`spawn`] waits for an agent to answer `initialize`.
 pub(super) const INITIALIZATION_BOUND: std::time::Duration = std::time::Duration::from_secs(60);
 
 pub(super) async fn spawn(
@@ -889,8 +882,6 @@ pub(super) async fn spawn(
     .await
 }
 
-/// [`spawn`] for a one-shot, a catalog read or a connection test: short work no later server
-/// takes over, so the agent is this server's own child, with no chat to call back into.
 pub(super) async fn spawn_here(
     definition: &Definition,
     cwd: &Path,
@@ -926,7 +917,6 @@ fn start_error(
     )
 }
 
-/// A kept agent's stderr log, which outlives the server that started it.
 fn stderr_path(definition: &Definition, session_id: &str) -> std::path::PathBuf {
     if definition.id == "antigravity" {
         crate::local::harness::antigravity::log_path(session_id)
@@ -935,11 +925,9 @@ fn stderr_path(definition: &Definition, session_id: &str) -> std::path::PathBuf 
     }
 }
 
-/// Where an agent's stderr goes; a failure reads back what it wrote since this connection began.
 struct StderrLog {
     path: std::path::PathBuf,
     start: u64,
-    /// Removed with this connection, for an agent no later server takes over.
     temporary: bool,
 }
 
@@ -953,7 +941,6 @@ impl StderrLog {
         }
     }
 
-    /// The newest [`MAX_OUTPUT_TAIL_BYTES`] written since this connection began.
     fn tail(&self) -> std::io::Result<Vec<u8>> {
         use std::io::{Read, Seek};
         let mut file = std::fs::File::open(&self.path)?;
@@ -990,7 +977,6 @@ fn owner(definition: &Definition, cwd: &Path, session_id: &str, skills: Option<u
     .to_value()
 }
 
-/// The agent's launch command, and the executable it runs.
 fn command(
     definition: &Definition,
     cwd: &Path,
@@ -1091,7 +1077,6 @@ async fn connect(
                             && notifications.owns(&notification.params)
                         {
                             let update = &notification.params["update"];
-                            // A one-shot session has no stored chat session to update.
                             let one_shot = notifications.one_shot.load(std::sync::atomic::Ordering::Relaxed);
                             if !one_shot && matches!(update["sessionUpdate"].as_str(), Some("config_option_update" | "current_mode_update")) {
                                 let store = crate::store::Store::open().map_err(|error| agent_client_protocol::Error::internal_error().data(error.to_string()))?;
@@ -1117,7 +1102,6 @@ async fn connect(
                         Ok(())
                     }
                     .await;
-                    // Even one that failed, or the agent's next message never arrives.
                     notification_wire.processed();
                     handled
                 },
@@ -1178,7 +1162,6 @@ async fn connect(
                             return responder.respond_with_error(agent_client_protocol::Error::invalid_params().data("Invalid native permission options"));
                         }
                     };
-                    // Keep lasting grants and agent mode switches behind a manual decision.
                     let auto_option = (request.params["toolCall"]["kind"] != "switch_mode")
                         .then(|| request.params["options"].as_array()?.iter()
                             .find(|option| option["kind"] == "allow_once")?["optionId"].as_str().map(str::to_owned))
@@ -1192,7 +1175,6 @@ async fn connect(
                         .lock()
                         .unwrap()
                         .insert(id.clone(), Permission { responder, options, auto_option });
-                    // A hand-off leaves it pending: the successor replays it from the keeper.
                     if !requests.emit(Event::Permission {
                         id: id.clone(),
                         request: request.params,
@@ -1230,7 +1212,6 @@ async fn connect(
         tokio::pin!(run);
         let run = std::future::poll_fn(|cx| {
             let mut result = std::task::Poll::Pending;
-            // Publish closure under the same lock readers use before a failed request can escape.
             closed_sender.send_if_modified(|reason| {
                 result = std::future::Future::poll(run.as_mut(), cx);
                 if result.is_ready() {
@@ -1260,7 +1241,6 @@ async fn connect(
                         anyhow!(error).context("closed its connection")
                     }
                     Err(error) => {
-                        // The SDK nests a cause under `data.data` (a failed task) or `data.error` (a bad reply).
                         let mut data = error.data.as_ref();
                         while let Some(Value::Object(fields)) = data {
                             data = fields.get("data").or_else(|| fields.get("error"));
@@ -1286,8 +1266,6 @@ async fn connect(
         }
         task_io.cancel_permissions();
         task_io.events.lock().unwrap().take();
-        // Only its own process group: Windows has no sessions to tell detached commands apart,
-        // so there the whole tree goes.
         if spare_detached && cfg!(unix) {
             task_wire.keeper.signal(crate::keep::Signal::Kill);
             let _ =

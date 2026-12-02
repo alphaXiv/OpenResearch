@@ -1,5 +1,3 @@
-//! V2 admits prompts before execution finishes. Its export holds finished steps; the event
-//! stream carries the step in flight.
 use std::pin::Pin;
 
 use futures::stream::BoxStream;
@@ -54,7 +52,6 @@ async fn post_steer(endpoint: &AgentEndpoint, path: &str, body: &Value) -> PostS
             let status = response.status();
             match response.error_for_status() {
                 Ok(_) => PostSteer::Admitted,
-                // A 4xx response rejected the steer before admitting it into OpenCode's inbox.
                 Err(error) if status.is_client_error() => PostSteer::Rejected(error.into()),
                 Err(error) => PostSteer::Uncertain(error.into()),
             }
@@ -63,8 +60,6 @@ async fn post_steer(endpoint: &AgentEndpoint, path: &str, body: &Value) -> PostS
     }
 }
 
-/// Deletes what `path` names. `Ok(true)` means OpenCode removed a waiting entry; `Ok(false)` means
-/// it was already absent (404).
 async fn delete(endpoint: &AgentEndpoint, path: &str) -> Result<bool> {
     let response = endpoint
         .client
@@ -149,7 +144,6 @@ pub(super) async fn run_turn(
         get(&endpoint, &format!("/api/session/{id}")).await?;
         id.clone()
     } else {
-        // The folder the turn prepared: the worktree, or the project's checkout without one.
         let (project, session_id) = (ctx.project.clone(), ctx.session_id.clone());
         let directory = tokio::task::spawn_blocking(move || {
             crate::local::git::ensure_session_worktree(
@@ -222,7 +216,6 @@ pub(super) async fn run_turn(
     turn.commit(ctx)?;
     let answered = ctx.host.prompt_answered.subscribe();
     turn.reconcile(ctx).await?;
-    // A rejected prompt starts no execution, so no event would ever end this wait.
     let ended = admission.is_err() && turn.idle().await?;
     let outcome = turn.follow(ctx, events, answered, ended, admission).await;
     if outcome.is_err() && !crate::keep::handing_off() {
@@ -231,20 +224,14 @@ pub(super) async fn run_turn(
     outcome
 }
 
-/// What a turn checkpoints beside its transcript; the export and the pending requests hold the
-/// rest.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Checkpoint {
     prompt_id: String,
-    /// Steers posted to OpenCode's inbox and not yet settled, so a restart still holds and reconciles them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     steers: Vec<SteerMessage>,
 }
 
-/// Goes on with a turn a previous server left running on this chat's kept server: its prompt's
-/// place in the export marks which messages are the turn's, and the transcript's cards are the
-/// requests already surfaced.
 pub(super) async fn resume_turn(ctx: &mut TurnCtx, resume: Resume) -> Result<()> {
     let (endpoint, keeper) = ctx
         .host
@@ -272,7 +259,6 @@ pub(super) async fn resume_turn(ctx: &mut TurnCtx, resume: Resume) -> Result<()>
         }
     }
     let path = format!("/api/session/{native_id}");
-    // Subscribed before reading back, so nothing between the two is missed.
     let events = subscribe(&endpoint).await?;
     let surfaced = ctx
         .assistant
@@ -292,7 +278,6 @@ pub(super) async fn resume_turn(ctx: &mut TurnCtx, resume: Resume) -> Result<()>
         surfaced,
     };
     let answered = ctx.host.prompt_answered.subscribe();
-    // The stream no longer carries the delivery a previous server may have seen.
     let (projection, _) = turn.reconcile(ctx).await?;
     turn.delivered = turn.holds_prompt(&projection)?;
     let ended = turn.idle().await? && !turn.settle_steers(ctx).await?;
@@ -305,8 +290,6 @@ pub(super) async fn resume_turn(ctx: &mut TurnCtx, resume: Resume) -> Result<()>
 
 const FINAL_READS: usize = 3;
 
-/// OpenCode's event bus. Text deltas and the step in flight reach only this stream; the export
-/// gains an assistant message when its step ends.
 async fn subscribe(endpoint: &AgentEndpoint) -> Result<Events> {
     use tokio::io::AsyncBufReadExt;
     let response = endpoint
@@ -340,14 +323,11 @@ async fn subscribe(endpoint: &AgentEndpoint) -> Result<Events> {
     }
 }
 
-/// What an event changed in the steps in flight.
 enum Folded<'a> {
     Text { part: String, delta: &'a str },
     Step(usize),
 }
 
-/// Folds this session's step events into the export's assistant message shape, so the step in
-/// flight renders with the part ids the export will give it.
 fn fold<'a>(steps: &mut Vec<Value>, native_id: &str, event: &'a Value) -> Option<Folded<'a>> {
     let data = &event["data"];
     if data["sessionID"].as_str() != Some(native_id) {
@@ -437,15 +417,12 @@ enum Waited {
     Steer(SteerMessage),
 }
 
-/// One prompt's view of its session: the export for finished steps, `steps` for those in flight.
 struct Turn<'a> {
     endpoint: &'a AgentEndpoint,
-    /// The server's keeper, which the turn checkpoints against.
     keeper: &'a KeptHandle,
     checkpoint: Checkpoint,
     native_id: &'a str,
     path: &'a str,
-    /// Whether the event stream has said OpenCode took the prompt out of its inbox to run it.
     delivered: bool,
     steps: Vec<Value>,
     recorded: HashSet<String>,
@@ -453,13 +430,10 @@ struct Turn<'a> {
 }
 
 impl Turn<'_> {
-    /// Commits the transcript with the turn's checkpoint. The server's own output carries
-    /// nothing a turn applies, so the checkpoint sits where this attachment's output starts.
     fn commit(&self, ctx: &mut TurnCtx) -> Result<()> {
         ctx.flush_at(self.keeper, self.keeper.start(), &self.checkpoint)
     }
 
-    /// Follows the session's events until the prompt's execution ends, then reads its outcome.
     async fn follow(
         &mut self,
         ctx: &mut TurnCtx,
@@ -490,8 +464,6 @@ impl Turn<'_> {
                     continue;
                 }
                 Waited::Answer(answer) => {
-                    // A local answer can activate a conditional form field; the card is resolved
-                    // only after the harness replies, so adopt it before looking again.
                     if !matches!(&answer, Ok(session) if *session != ctx.session_id) {
                         self.commit(ctx)?;
                         self.reconcile(ctx).await?;
@@ -553,7 +525,6 @@ impl Turn<'_> {
                         stopped = kind == "session.execution.interrupted";
                     }
                 }
-                // A failed step is only terminal once no retry follows, which the next event says.
                 None if kind == "session.step.failed" => stale = false,
                 None => {
                     stale |= event.get("durable").is_some()
@@ -570,7 +541,6 @@ impl Turn<'_> {
         }
         self.steps.clear();
         for read in 0..FINAL_READS {
-            // The export can trail the event that ended the execution.
             if read > 0 {
                 tokio::time::sleep(crate::config::paced(Duration::from_millis(100))).await;
             }
@@ -579,7 +549,6 @@ impl Turn<'_> {
             let outcome = projection
                 .pointer("/data/info/outcome")
                 .and_then(Value::as_str);
-            // Declining a permission or question interrupts the execution without an export outcome.
             if delivered
                 && answered
                 && (stopped || matches!(outcome, Some("succeeded" | "interrupted")))
@@ -589,7 +558,6 @@ impl Turn<'_> {
                 return Ok(());
             }
             if let (true, Some(message)) = (delivered, &failure) {
-                // Failures before a step (e.g. an unavailable model) leave no assistant message.
                 ctx.mark_native_retry_exhausted();
                 if let Some(wait) = failure_retry_after {
                     ctx.mark_usage_reset_at(crate::store::now_ms() + wait);
@@ -604,8 +572,6 @@ impl Turn<'_> {
         ))
     }
 
-    /// Hands `steer` to the running execution, which reads it at its next step. An inbox
-    /// OpenCode refuses sends it back to orx's queue.
     async fn steer(&mut self, ctx: &mut TurnCtx, steer: SteerMessage) -> Result<()> {
         if !ctx.host.steer_pending(&ctx.session_id, &steer.id) {
             return Ok(());
@@ -640,8 +606,6 @@ impl Turn<'_> {
                 self.commit(ctx)?;
             }
             PostSteer::Uncertain(error) => {
-                // A transport/5xx failure may still have admitted it; settle_steers inspects
-                // both the export and the inbox before deciding.
                 eprintln!(
                     "orx up: OpenCode may not have taken steer {inbox_id} for chat {}: {error:#}",
                     ctx.session_id
@@ -651,15 +615,10 @@ impl Turn<'_> {
         Ok(())
     }
 
-    /// Settles the steers posted to an execution that ended: one OpenCode delivered joins the
-    /// turn, one confirmed absent from both transcript and inbox goes back to orx's queue, and
-    /// one still held in OpenCode's inbox is not requeued so it cannot run twice. Returns whether
-    /// a delivered steer still runs, so the turn goes on with it.
     async fn settle_steers(&mut self, ctx: &mut TurnCtx) -> Result<bool> {
         if self.checkpoint.steers.is_empty() {
             return Ok(false);
         }
-        // Cancel first so nothing new leaves the inbox while we inspect.
         let mut deleted = Vec::with_capacity(self.checkpoint.steers.len());
         for steer in &self.checkpoint.steers {
             let path = format!("{}/inbox/{}", self.path, steer_inbox_id(&steer.id));
@@ -700,13 +659,9 @@ impl Turn<'_> {
                     ctx.record_steer(&steer);
                     delivered = true;
                 }
-                // OpenCode 200-deleted the waiting entry before delivery, or neither its
-                // transcript nor its inbox holds the steer (e.g. POST never reached OpenCode).
                 (_, _, Ok(true)) | (Ok(false), Ok(false), _) => {
                     ctx.host.release_steer(&ctx.session_id, &steer.id);
                 }
-                // Cancel failed and the steer still sits in OpenCode's inbox: OpenCode will run it
-                // on the next prompt, so do not requeue in orx and do not claim it already ran.
                 (Ok(false), Ok(true), cancel_result) => {
                     if let Err(error) = cancel_result {
                         eprintln!(
@@ -721,9 +676,6 @@ impl Turn<'_> {
                     ctx.push_error(warning.clone());
                     retained_to_forget.push((steer.id, warning));
                 }
-                // Export or inbox could not be read and DELETE did not confirm removal:
-                // resolve out of pending_steers so the chat never sticks on "Steering…" and never
-                // runs the steer twice, and surface the uncertainty to the user.
                 (export_res, inbox_res, cancel_res) => {
                     let cause = export_res
                         .err()
@@ -743,8 +695,6 @@ impl Turn<'_> {
                 }
             }
         }
-        // Save warnings before consuming retained queue rows; if commit fails, durably block
-        // those rows instead of losing the warning or letting the queue re-send them.
         if let Err(error) = self.commit(ctx) {
             for (id, warning) in retained_to_forget {
                 let _ = ctx.host.block_stop_steer(&ctx.session_id, &id, &warning);
@@ -762,12 +712,9 @@ impl Turn<'_> {
         Ok(delivered && !self.idle().await?)
     }
 
-    /// Merges the export and the steps it does not hold yet, then surfaces pending requests.
     async fn reconcile(&mut self, ctx: &mut TurnCtx) -> Result<(Value, bool)> {
         let projection = get(self.endpoint, &self.endpoint.v2_export_path(self.native_id)).await?;
         let exported = messages(&projection)?;
-        // Any checkpointed steer that already landed in OpenCode's transcript (e.g. while orx
-        // restarted or while the SSE stream dropped) joins the turn before its queued copy can run.
         let mut recorded_steer = false;
         let mut idx = 0;
         while idx < self.checkpoint.steers.len() {
@@ -791,9 +738,6 @@ impl Turn<'_> {
                         .is_some_and(|time| !time.is_null())
             })
         });
-        // The export orders steps by when they started but holds each only once it settles, so a
-        // step OpenCode finalizes late, like one a stopped server left running, lands before this
-        // prompt: only what follows the prompt is this turn's.
         let mut current: Vec<Value> = exported
             .iter()
             .skip_while(|message| message["id"].as_str() != Some(&self.checkpoint.prompt_id))
@@ -822,7 +766,6 @@ impl Turn<'_> {
         }
         let surfaced = self.surfaced.len();
         prompts(ctx, self.endpoint, self.path, &mut self.surfaced).await?;
-        // A card renders at once, and an answer orx gave is checkpointed after it was sent.
         if self.surfaced.len() > surfaced || recorded_steer {
             self.commit(ctx)?;
         }
@@ -835,9 +778,6 @@ impl Turn<'_> {
             .any(|message| message["id"].as_str() == Some(self.checkpoint.prompt_id.as_str())))
     }
 
-    /// Whether an execution's end is this prompt's. The export can hold the prompt before the
-    /// stream has delivered an earlier execution's end, so only the stream's own order, or a
-    /// prompt that never left the inbox's reach, says so.
     async fn finished(&mut self, ctx: &mut TurnCtx) -> Result<bool> {
         if self.delivered {
             return Ok(true);
@@ -954,8 +894,6 @@ async fn merge_projection(
     Ok(answered)
 }
 
-/// A native step's own model (a sub-agent's included) once output proves it ran, and its tokens
-/// once it completes; each state is recorded once.
 fn record_message_usage(ctx: &TurnCtx, message: &Value, recorded: &mut HashSet<String>) {
     let Some(id) = message["id"].as_str() else {
         return;
@@ -993,8 +931,6 @@ fn messages(projection: &Value) -> Result<&Vec<Value>> {
         .ok_or_else(|| anyhow!("OpenCode V2 history response is invalid"))
 }
 
-/// How long the provider asked to wait before trying again, read from the same structured error
-/// `error_text` reports.
 fn error_retry_after_ms(error: &Value) -> Option<i64> {
     ["/data/retryAfterMs", "/retryAfterMs"]
         .into_iter()
@@ -1084,9 +1020,6 @@ fn projected_parts(message: &Value) -> Vec<(WirePart, &Value)> {
 const REVIEW_TIMEOUT: Duration = Duration::from_secs(30);
 const REVIEW_TARGET_LIMIT: usize = 2000;
 
-/// Who reviews Auto's requests, in the order tried: the user's setting, then the
-/// chat's own model. A chat on a local model keeps its commands on this
-/// machine, so it never reaches the setting's.
 fn reviewers(chat: Option<&str>, configured: Option<&str>, chat_is_local: bool) -> Vec<String> {
     let configured = configured.filter(|_| !chat_is_local);
     configured
@@ -1096,9 +1029,6 @@ fn reviewers(chat: Option<&str>, configured: Option<&str>, chat_is_local: bool) 
         .collect()
 }
 
-/// Whether a model's provider is known to serve from another machine: the
-/// server lists it with a base URL that is not on loopback. Anything unknown
-/// keeps the chat's own model, so a local chat's commands stay local.
 async fn serves_remotely(endpoint: &AgentEndpoint, model: &str) -> bool {
     let Some((provider, _)) = model.split_once('/') else {
         return false;
@@ -1115,10 +1045,6 @@ async fn serves_remotely(endpoint: &AgentEndpoint, model: &str) -> bool {
         .is_some_and(|url| !is_loopback_url(url))
 }
 
-/// Auto's reviewer: whether the first of `models` that answers calls one
-/// request safe. A read-only shell command passes unasked; anything but a plain
-/// SAFE, a request too long to read whole, and any failure of every model,
-/// leaves the request to the user.
 async fn review(endpoint: &AgentEndpoint, models: &[String], user: &str, request: &Value) -> bool {
     let action = request["action"].as_str().unwrap_or_default();
     let target = request["metadata"]["input"]["command"]
@@ -1377,7 +1303,6 @@ pub(super) async fn reply(
         .await;
     }
     let (form_id, field_key): (String, String) = serde_json::from_str(id)?;
-    // A form field holds one value of its own type, with no room for a note.
     if !answer.answers.is_empty() && answer.note.as_deref().is_some_and(|n| !n.trim().is_empty()) {
         return Err(anyhow!(
             "This question takes a choice or a typed answer, not both. Remove one and submit again."
@@ -1535,11 +1460,9 @@ fn selectable_model(model: &Value, connected: &HashSet<&str>) -> bool {
     if model["enabled"] != true {
         return false;
     }
-    // V2 scopes the catalog to available providers; anonymous Zen must also be explicitly free.
     model["providerID"] != "opencode" || connected.contains("opencode") || free_model(model)
 }
 
-/// One of OpenCode's own models at no cost: what the free-models switch governs.
 fn free_model(model: &Value) -> bool {
     model["providerID"] == "opencode"
         && model["cost"].as_array().is_some_and(|tiers| {
@@ -1550,7 +1473,6 @@ fn free_model(model: &Value) -> bool {
         })
 }
 
-/// Unknown for an empty `capabilities.input`, which is V2's placeholder for uncatalogued models.
 fn image_input(model: &Value) -> Option<bool> {
     let input = model["capabilities"]["input"].as_array()?;
     (!input.is_empty()).then(|| input.iter().any(|modality| modality == "image"))
@@ -1577,7 +1499,6 @@ pub(super) async fn detect(
                     .ok_or_else(|| anyhow!("OpenCode database has no parent"))?,
             );
         let (mut child, endpoint) = crate::local::opencode::start_server(&binary, cmd).await?;
-        // A legacy V2 server can't steer, so its steers wait in orx's queue.
         let steers = !endpoint.legacy_v2_api;
         let result = discover_models(&endpoint).await;
         let _ = child.kill().await;
@@ -1717,8 +1638,6 @@ async fn discover_models_within(
         }
         loop {
             if !endpoint.legacy_v2_api {
-                // A plugin check the deadline cuts off counts as pending; an answer leaves what the
-                // catalogs last said.
                 let catalogs_pending = std::mem::replace(&mut plugins_pending, true);
                 if !endpoint.plugins_active(deadline).await? {
                     tokio::time::sleep(retry).await;
@@ -1773,7 +1692,6 @@ pub(super) async fn generate(
         .filter(|(provider, id)| !provider.trim().is_empty() && !id.trim().is_empty())
         .ok_or_else(|| anyhow!("OpenCode V2 needs a model in provider/model form."))?;
     let body = json!({"prompt":prompt,"model":{"providerID":provider,"id":id}});
-    // Inline, so a caller that gives up drops the server with it.
     async move {
         let db = native_store::prepare_opencode(NativeStore::Isolated)?;
         let lease = crate::local::opencode::prepare_database(&binary, &db).await?;
@@ -1806,9 +1724,7 @@ pub(super) async fn generate(
                 if status.is_success() {
                     break response;
                 }
-                // The body carries the provider's reason; the URL is a throwaway local port.
                 let body = response.text().await.unwrap_or_default();
-                // A fresh server loads its models on its first generation, which finds none yet.
                 if status == reqwest::StatusCode::NOT_FOUND
                     && body.contains("ModelNotFoundError")
                     && cold < 5

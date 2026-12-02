@@ -8,14 +8,8 @@ import { Delta } from "../Delta";
 import { PendingValue } from "../HeadlineStat";
 import { Spark } from "./Spark";
 
-/** A label as it reads after another word: lowercased, unless it is an acronym such as "FID". */
 export const midSentence = (label: string) => /^\p{Lu}{2}/u.test(label) ? label : label.charAt(0).toLocaleLowerCase(getLocale()) + label.slice(1);
 
-/**
- * Each signal's latest value, or its best where the view asks and the server says which that is, with its course unless
- * a chart beside it draws one, and how the latest compares with the parent, the block's way or else each signal's own.
- * A page block only.
- */
 export function Stats({ monitor, names, vs: by, live, wholeView }: { monitor: RunMonitor; names: string[]; vs?: VersusBy; live: boolean; wholeView: boolean }) {
   const { signals }: { signals: Partial<Signals> } = monitor.view;
   const charted = new Set(wholeView ? monitor.view.blocks.flatMap((block) => "chart" in block && block.from === undefined ? block.chart : []) : []);

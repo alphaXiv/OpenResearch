@@ -34,7 +34,6 @@ test('ACP approval defaults to asking, changes during a wait, survives restart, 
   await send(page, 'Verify the saved setting.')
   await expect(page.getByText('Saved approval setting worked.', { exact: true })).toBeVisible()
 
-  // Removing the ACP launch keeps the saved chat's permission mode visible and switchable back to Ask.
   const launches = await page.request.get(`${own.url}/api/harnesses/acp`)
   expect(launches.ok()).toBe(true)
   const [launch] = await launches.json()

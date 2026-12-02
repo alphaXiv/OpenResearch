@@ -18,16 +18,13 @@ import { Text } from "./Text";
 type BlockSize = "strip" | "page";
 type BlockProps = {
   monitor: RunMonitor; block: ViewBlock; size: BlockSize; tone: Tone; live: boolean;
-  /** The surface draws every block of the view, so a stat's course is already a chart elsewhere on it. */
   wholeView?: boolean;
 };
 
 const KINDS = ["chart", "stats", "table", "bars", "cells", "media", "text"] as const;
 
-/** What a block draws, when this build knows it; a newer server's kinds are skipped. */
 const kindOf = (block: ViewBlock) => KINDS.find((kind) => kind in block) ?? null;
 
-/** A block's heading on a page: the agent's title, else one orx words from what the block shows. */
 function titleOf(block: ViewBlock, monitor: RunMonitor): string | null {
   if (block.title) return block.title;
   const { signals }: { signals: Partial<Signals> } = monitor.view;
@@ -49,13 +46,11 @@ function titleOf(block: ViewBlock, monitor: RunMonitor): string | null {
   return null;
 }
 
-/** A block that throws says so in its place and the rest of the view keeps drawing. A newer revision tries it again. */
 export function BlockBoundary({ title, rev, children }: { title: string; rev: number; children: ReactNode }) {
   const failed = <p className="m-0 text-xs text-ink-subtext">{m.run_block_failed({ title: autoDir(title) })}</p>;
   return <Boundary name="run view block" rev={rev} fallback={failed}>{children}</Boundary>;
 }
 
-/** Stats and text are the page's alone: at smaller sizes the headline is the number and the sentence the words. */
 export function drawsAt(block: ViewBlock, size: BlockSize): boolean {
   const kind = kindOf(block);
   return kind !== null && (size === "page" || (kind !== "stats" && kind !== "text"));
@@ -73,17 +68,12 @@ function Body({ monitor, block, size, tone, live, title, wholeView = false }: Bl
   return <Text monitor={monitor} template={block.text} tone={tone} />;
 }
 
-/**
- * One block of a run's view at one size: on a page with a heading, in a strip bare. A kind this build doesn't know
- * draws nothing. It redraws when its data does, never on the clock of the page around it.
- */
 export const Block = memo((props: BlockProps) => {
   if (!drawsAt(props.block, props.size)) return null;
   let title: string | null = null;
   try {
     title = titleOf(props.block, props.monitor);
   } catch {
-    // A block too malformed to name is drawn, and fails, under the boundary below.
   }
   const named = title ?? m.run_block_this();
   const body = <Body {...props} title={named} />;

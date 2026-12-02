@@ -22,19 +22,8 @@ import { m } from "./paraglide/messages.js";
 
 type Awaitable<T> = T | PromiseLike<T>;
 
-/** All dialog showing functions accept these two functions */
 export interface DialogOptions<FormResult> {
-  /**
-   * If this function is async, the dialog system will wait for it to complete
-   * before closing the dialog. A throw keeps the dialog open and shows the error.
-   */
   onConfirm: (result: FormResult) => Awaitable<void>;
-  /**
-   * "close" to do nothing besides close the dialog. To disable cancellation,
-   * pass `"disable"`. This will make clicking outside the dialog or pressing
-   * escape do nothing. A function may be async; the dialog closes once it
-   * resolves, and a throw keeps the dialog open.
-   */
   onCancel: (() => Awaitable<void>) | "disable" | "close";
 }
 
@@ -236,9 +225,6 @@ interface DialogItem {
 }
 
 export function createDialogs() {
-  /**
-   * Show a trivial confirmation dialog. Use this instead of rawdogging a trivial <Dialog/>
-   */
   function showConfirmDialog(opts: ConfirmDialogOptions & DialogOptions<void>) {
     showCustomDialog({
       component: ConfirmDialogContent,
@@ -254,9 +240,6 @@ export function createDialogs() {
     });
   }
 
-  /**
-   * Show a single-field input dialog. Use this instead of rawdogging a trivial <Dialog/>
-   */
   function showTextDialog(opts: TextDialogOptions & DialogOptions<string>) {
     showCustomDialog({
       component: TextDialogContent,
@@ -275,21 +258,12 @@ export function createDialogs() {
     });
   }
 
-  /**
-   * Show a customizable dialog, can be used to show a custom form or whatever
-   * advanced UI you would like. You can use the `FormResult` template parameter to
-   * hold form submit data. If you find yourself reaching for this component,
-   * please consider if you can construct a wrapper API that makes sense.
-   */
   function showCustomDialog<FormResult, Props>(opts: CustomDialogOptions<FormResult, Props> & DialogOptions<FormResult>) {
-    // requestAnimationFrame lets us avoid click lag spikes, which can cause the animation to skip sometimes.
     requestAnimationFrame(() => {
-      // A workspace never shown yet mounts its manager once it is; the dialog waits for that.
       const push = pushDialog ?? ((item: DialogItem) => { waiting.push(item); });
       push({
         id: crypto.randomUUID(),
         onCancel: opts.onCancel === "disable" ? null : opts.onCancel === "close" ? () => {} : opts.onCancel,
-        // type-erasure for simplicity -- mixed-generic arrays are basically impossible
         component: opts.component as FC<DialogContentProps<unknown> & object>,
         props: opts.props,
         onConfirm: opts.onConfirm as (result: unknown) => Awaitable<void>,
@@ -301,7 +275,6 @@ export function createDialogs() {
     });
   }
 
-  /** Opens a dialog titled `title` around arbitrary content; `render` receives `close`. */
   function showFormDialog(title: ReactNode, render: (close: () => void) => ReactNode) {
     showCustomDialog({
       component: FormDialogContent,
@@ -314,7 +287,6 @@ export function createDialogs() {
   let pushDialog: ((item: DialogItem) => void) | null = null;
   const waiting: DialogItem[] = [];
 
-  /** Mount once near the app root; dialogs shown before it mounts open once it does. */
   function DialogManager() {
     const [dialogs, setDialogs] = useState<DialogItem[]>([]);
     const dialogsRef = useRef(dialogs);
@@ -322,7 +294,6 @@ export function createDialogs() {
 
     useLayoutEffect(() => {
       pushDialog = (item) => setDialogs((prev) => prev.concat(item));
-      // Hidden workspaces cannot finish a dialog's exit animation.
       setDialogs((prev) => [...prev.filter((dialog) => dialog.open), ...waiting.splice(0)]);
     }, []);
 
@@ -354,7 +325,6 @@ export function createDialogs() {
         .then(() => closeDialog(id))
         .catch((error) => {
           updateDialog(id, { isDisabled: false, isPending: false, isError: false });
-          // Toggling isError off then on replays the shake on repeated failures.
           requestAnimationFrame(() => updateDialog(id, { isError: true, error }));
         });
     };

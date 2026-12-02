@@ -1,6 +1,3 @@
-//! Model providers OpenResearch configures for OpenCode: OpenAI-compatible
-//! endpoints, local or remote, and the hosted providers it keeps a key for.
-//! Both are merged into OpenCode's inline config at launch.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -197,7 +194,6 @@ fn alias_id(base: &str, records: &BTreeMap<String, Provider>) -> String {
     }
 }
 
-/// A second key for a provider reads its models from OpenCode, so it needs OpenCode installed.
 pub(crate) async fn add_provider(
     binary: Option<&crate::local::opencode::ResolvedBinary>,
     req: AddProvider,
@@ -261,13 +257,11 @@ pub fn replace_key(id: &str, key: &str) -> Result<()> {
     save_providers(&records)
 }
 
-/// Renames or re-icons a provider or an endpoint; true when OpenCode's model names carry the name.
 pub fn edit(id: &str, edit: &Edit) -> Result<bool> {
     let _lock = WRITE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let mut records = providers()?;
     if let Some(record) = records.get_mut(id) {
         let renamed = edit.apply(&mut record.name, &mut record.icon)?;
-        // Only a second key's models are labelled with its name.
         let alias = matches!(
             record.credential,
             ProviderCredential::Key {
@@ -397,7 +391,6 @@ pub fn list() -> Result<Value> {
         .collect::<Vec<_>>()))
 }
 
-/// An https:// address with no credentials in it; plain http would send the key in the clear.
 fn is_remote_url(value: &str) -> bool {
     reqwest::Url::parse(value).is_ok_and(|url| {
         url.scheme() == "https"
@@ -425,15 +418,10 @@ pub fn is_loopback_url(value: &str) -> bool {
         })
 }
 
-/// Why a model server listed no models, where the caller acts on which: start the server, ask for its
-/// key, or load a model in it.
 #[derive(Debug)]
 pub enum Unlisted {
-    /// Nothing answered at the address.
     Unreachable { local: bool },
-    /// The server takes an API key, and none was sent.
     NeedsKey,
-    /// The server answered with no models.
     NoModels,
 }
 
@@ -460,8 +448,6 @@ impl std::fmt::Display for Unlisted {
 
 impl std::error::Error for Unlisted {}
 
-/// What a model server lists: its models, and the owner it names for them, which tells apart servers that
-/// share a default address.
 pub struct Listing {
     pub models: Vec<String>,
     pub owned_by: Option<String>,
@@ -537,8 +523,6 @@ pub async fn listing(req: &Probe) -> Result<Listing> {
     })
 }
 
-/// Adds a model to the connection at its address, made under the request's name unless one is
-/// saved there already; true when the model is new to it.
 pub async fn connect(req: Connect) -> Result<(String, bool)> {
     validate_identity(&req.name, req.icon.as_ref())?;
     if req.context_window < 4096 {
@@ -585,8 +569,6 @@ fn save(connections: &BTreeMap<String, Connection>) -> Result<()> {
     )
 }
 
-/// Removes one of a connection's models, or with none named the whole connection;
-/// a connection left without models goes too.
 pub fn remove(id: &str, model: Option<&str>) -> Result<()> {
     {
         let _lock = WRITE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
@@ -623,11 +605,8 @@ pub fn prepare_env(cmd: &mut tokio::process::Command, model: Option<&str>) -> Re
     Ok(())
 }
 
-/// Hosts that may learn who is using a hosted model: OpenResearch's and alphaXiv's own.
 const IDENTIFIED_HOSTS: &[&str] = &["openresearch.sh", "alphaxiv.org"];
 
-/// Adds the model feed's endpoints as providers, telling the hosts in [`IDENTIFIED_HOSTS`] the signed-in
-/// alphaXiv user.
 fn merge_hosted(
     config: &mut Value,
     endpoints: &[crate::commands::up::model_feed::HostedEndpoint],
@@ -771,11 +750,6 @@ fn inline_config(cmd: &tokio::process::Command) -> Result<Value> {
     }
 }
 
-/// Makes `actions` ask, leaving a deny the user set standing: a scalar one, or the
-/// patterns of an object, whose other commands then ask (an `allow` for every
-/// command included; one for a particular pattern stays the user's). The inline
-/// config belongs to this one server, and it loads after the config file, which
-/// side chats and delegates in the worktree share.
 pub(crate) fn merge_permission_asks(
     cmd: &mut tokio::process::Command,
     actions: &[&str],

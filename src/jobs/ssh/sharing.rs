@@ -148,8 +148,6 @@ fn update(
     Ok(())
 }
 
-/// Plain `ssh` shares OpenResearch's connections only when the user's own
-/// config includes `openresearch_config`; OpenResearch never adds that line.
 fn included(ssh_dir: &Path) -> Result<bool> {
     let path = ssh_dir.join("config");
     let config = match std::fs::read(&path) {

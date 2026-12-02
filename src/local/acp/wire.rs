@@ -9,7 +9,6 @@ use tokio::sync::{Notify, Semaphore};
 use crate::error::Result;
 use crate::keep::{Kept, KeptHandle};
 
-/// The `_meta` key carrying a `terminal/create` request's identity, which survives a replay.
 pub(super) const REQUEST_META: &str = "orxRequest";
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -18,10 +17,8 @@ pub(crate) struct State {
     pub inbound: HashMap<String, Value>,
     pub answered: HashMap<String, Value>,
     pub prompt_result: Option<Value>,
-    /// Wire request id -> steer id for in-flight steered `session/prompt` calls.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub steer_requests: HashMap<String, String>,
-    /// Steer id -> whether its own `session/prompt` response succeeded (`true`) or errored (`false`).
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub steer_outcomes: HashMap<String, bool>,
 }
@@ -37,12 +34,9 @@ pub(crate) struct Wire {
     pub durable: std::sync::atomic::AtomicBool,
     pub response: Notify,
     checkpoint: Notify,
-    /// Set once the agent's stdout closes so in-flight requests can tell a dead child from an RPC error.
     pub eof: std::sync::atomic::AtomicBool,
-    /// Fences outgoing steered `session/prompt` sends once error settlement begins.
     steers_fenced: std::sync::atomic::AtomicBool,
     send_gate: tokio::sync::Mutex<()>,
-    /// The newest stdout that was not a message, for a failure's diagnostics.
     pub discarded: Mutex<String>,
 }
 
@@ -76,15 +70,12 @@ impl Wire {
         self.state.lock().unwrap().steer_outcomes.remove(steer_id)
     }
 
-    /// Prevents any buffered steered `session/prompt` from writing to stdin and
-    /// waits for any in-flight steer write to finish before classifying steers.
     pub async fn fence_steers(&self) {
         self.steers_fenced
             .store(true, std::sync::atomic::Ordering::SeqCst);
         let _send = self.send_gate.lock().await;
     }
 
-    /// Reads a steer's outcome and whether it was sent to the agent under one lock.
     pub fn settle_steer_state(&self, steer_id: &str) -> (Option<bool>, bool) {
         let mut state = self.state.lock().unwrap();
         let outcome = state.steer_outcomes.remove(steer_id);
@@ -164,7 +155,6 @@ pub(super) fn connect(
             while let Some(line) = messages.next_line().await? {
                 let mut value: Value = serde_json::from_str(&line)?;
                 if value["method"] == "$/cancel_request" {
-                    // A server handing off drops its requests; the successor still wants them answered.
                     if crate::keep::handing_off() {
                         continue;
                     }
@@ -336,7 +326,6 @@ pub(super) fn connect(
                             .get(&request_offset.to_string())
                             .cloned();
                         if let Some(answer) = answered {
-                            // Replayed requests reuse their durable answer without repeating the tool.
                             {
                                 let mut stdin = replay_stdin.lock().await;
                                 stdin.write_all(format!("{answer}\n").as_bytes()).await?;
@@ -433,7 +422,6 @@ pub(super) fn connect(
         incoming
             .eof
             .store(true, std::sync::atomic::Ordering::SeqCst);
-        // The input task still holds the bridge's other half, so only this ends the connection.
         let _ = writer.shutdown().await;
     });
     Ok((wire, library))

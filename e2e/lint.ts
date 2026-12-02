@@ -1,8 +1,3 @@
-/**
- * Bans the ways an e2e test hides a race instead of fixing it, after alphaXiv's
- * `no-e2e-race-hiding`: retrying actions, sleeping, waiting on network quiet, forcing actions,
- * serial mode, and unconditional skips. `run.ts` checks every spec and fixture with it. @module
- */
 import { readFileSync } from 'node:fs'
 import ts from 'typescript'
 
@@ -23,7 +18,6 @@ const FORCEABLE = new Set(['check', 'clear', 'click', 'dblclick', 'dragTo', 'fil
 const name = (node: ts.Node | undefined) =>
   node && (ts.isIdentifier(node) || ts.isStringLiteral(node) || ts.isPrivateIdentifier(node)) ? node.text : undefined
 
-/** `test.describe.<member>` or `describe.<member>`. */
 const onDescribe = (node: ts.PropertyAccessExpression) => {
   const object = node.expression
   return (ts.isPropertyAccessExpression(object) && object.name.text === 'describe') || (ts.isIdentifier(object) && object.text === 'describe')

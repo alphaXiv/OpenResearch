@@ -1,8 +1,3 @@
-//! Shares a project as one `.orx` file: a zip holding a Git bundle of the
-//! baseline and experiment branches, and a manifest of what orx keeps beside
-//! the code (the experiment tree, finished runs, logs, artifacts, chosen chats).
-//! Opening one clones the bundle into a new folder and registers a copy.
-
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -17,11 +12,8 @@ use crate::error::{anyhow, Context, Result};
 use crate::store::{log_path, now_ms, Store, StoredChatMessage, StoredChatSession, StoredRun};
 
 pub const EXTENSION: &str = "orx";
-/// Newer formats only add fields; a bump means an older orx cannot read it.
 const FORMAT: u32 = 1;
-/// Logs and artifacts above this stay behind, so the file stays sendable.
 pub const MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
-/// Most an opened file may extract to, whatever its entries claim.
 const MAX_EXTRACTED_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 const MANIFEST: &str = "project.json";
 const BUNDLE: &str = "repo.bundle";
@@ -37,7 +29,6 @@ pub struct Manifest {
     pub runs: Vec<SharedRun>,
     #[serde(default)]
     pub chats: Vec<SharedChat>,
-    /// Files left out for size, as their path in the archive.
     #[serde(default)]
     pub skipped: Vec<String>,
 }
@@ -49,7 +40,6 @@ pub struct SharedProject {
     pub baseline_branch: String,
     pub run_command: Option<String>,
     pub paper_id: Option<String>,
-    /// The sharer's artifacts folder, which transcripts link to by absolute path.
     pub artifacts_dir: Option<String>,
 }
 
@@ -76,7 +66,6 @@ pub struct SharedRun {
     pub id: String,
     pub experiment_id: String,
     pub status: String,
-    /// Backend kind only: descriptors hold hosts, users and compute capabilities.
     pub backend: Option<String>,
     pub flavor: Option<String>,
     pub command: String,
@@ -125,7 +114,6 @@ pub struct ShareOptions {
     pub artifacts: bool,
 }
 
-/// Named after the project's current name; the slug only when the name sanitizes to nothing.
 pub fn file_name(project: &LocalProject) -> String {
     let name = project
         .name
@@ -145,14 +133,12 @@ pub fn file_name(project: &LocalProject) -> String {
     )
 }
 
-/// Write `project` to the `.orx` file `out`.
 pub fn export(
     store: &Store,
     project: &LocalProject,
     options: &ShareOptions,
     out: &Path,
 ) -> Result<Manifest> {
-    // Resolving it first migrates a legacy artifacts folder into place.
     let artifacts = super::files::files_dir(project);
     export_from(
         store,
@@ -164,8 +150,6 @@ pub fn export(
     )
 }
 
-/// [`export`] from explicit data and artifacts folders. Refuses, naming each
-/// file, when a chat, log or artifact looks like a credential; the code is not scanned.
 fn export_from(
     store: &Store,
     data_root: &Path,
@@ -249,7 +233,6 @@ fn stage(
     };
 
     let experiments = store.list_experiments_by_project(&project.id)?;
-    // A run still in flight has no result yet, and its copy could never finish.
     let runs = store
         .list_runs_by_project(&project.id)?
         .into_iter()
@@ -357,9 +340,7 @@ fn stage(
     Ok(manifest)
 }
 
-/// Bundle the baseline and every experiment branch that exists here.
 fn bundle(repo: &Path, manifest: &Manifest, to: &Path) -> Result<()> {
-    // A shallow clone bundles without the history behind its boundary, and that bundle can't be cloned.
     if git::is_shallow_repository(repo)? {
         return Err(anyhow!(
             "This project's repository is a shallow clone, so its history can't be shared. Run `git fetch --unshallow` in {} and share again.",
@@ -387,12 +368,10 @@ fn write_zip(staging: &Path, out: &Path) -> Result<()> {
     if let Some(parent) = out.parent().filter(|parent| !parent.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
     }
-    // Renamed into place, so a failed export never leaves half a file under the real name.
     let partial = out.with_extension(format!("{EXTENSION}.part"));
     let result = (|| {
         let mut zip = zip::ZipWriter::new(std::fs::File::create(&partial)?);
         for relative in files_under(staging)? {
-            // The bundle is already compressed.
             let method = if relative == BUNDLE {
                 zip::CompressionMethod::Stored
             } else {
@@ -426,8 +405,6 @@ fn write(out: &Path, relative: &str, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Copy `from` to `relative` under `out` unless it is over the size cap, which
-/// records it in `skipped`. False when there is nothing to copy.
 fn copy_capped(from: &Path, out: &Path, relative: &str, skipped: &mut Vec<String>) -> Result<bool> {
     let metadata = match std::fs::metadata(from) {
         Ok(metadata) => metadata,
@@ -455,7 +432,6 @@ fn copy_into(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Moves a file out of the discarded staging folder, copying when it can't be renamed, as across filesystems.
 fn move_into(from: &Path, to: &Path) -> Result<()> {
     if let Some(parent) = to.parent() {
         std::fs::create_dir_all(parent)
@@ -467,8 +443,6 @@ fn move_into(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Regular files under `root` as `/`-separated relative paths, hidden the way
-/// the Artifacts tab hides them. Symlinks are skipped so a share never reaches outside the folder.
 fn files_under(root: &Path) -> Result<Vec<String>> {
     let mut files = Vec::new();
     let mut pending = vec![PathBuf::new()];
@@ -574,27 +548,21 @@ fn scan_secrets(root: &Path) -> Result<Vec<String>> {
 pub struct Imported {
     pub project: LocalProject,
     pub manifest: Manifest,
-    /// Experiment branches the file names but does not carry.
     pub missing_branches: Vec<String>,
 }
 
-/// How far an import has got.
 #[derive(Debug, PartialEq)]
 pub enum ImportProgress {
-    /// Bytes unpacked so far of the file's unpacked size, the slow part of a large import.
     Unpacking { done: u64, total: u64 },
-    /// Cloning the code and adding the experiments, runs and chats.
     Opening,
 }
 
-/// Open the `.orx` file `file` as a new project cloned into `target`.
 pub fn import(
     store: &Store,
     file: &Path,
     target: &Path,
     on_progress: &mut dyn FnMut(ImportProgress),
 ) -> Result<Imported> {
-    // Resolving it first migrates a legacy artifacts folder into place.
     let artifacts_root = super::files::files_root();
     import_into(
         store,
@@ -629,7 +597,6 @@ fn import_into(
         on_progress(ImportProgress::Opening);
         import_staged(store, data_root, artifacts_root, staging.path(), target)
     });
-    // Stored paths are Git's resolved top level, so compare resolved paths.
     let registered = || {
         let target = crate::paths::canonicalize(target).ok();
         store.list_local_projects().is_ok_and(|projects| {
@@ -638,7 +605,6 @@ fn import_into(
                 .any(|project| crate::paths::canonicalize(&project.repo_path).ok() == target)
         })
     };
-    // A project whose rollback failed stays registered, so its clone stays too.
     if imported.is_err() && target.exists() && !registered() {
         let _ = std::fs::remove_dir_all(target);
         if existed {
@@ -649,12 +615,10 @@ fn import_into(
 }
 
 fn extract(file: &Path, to: &Path, on_unpack: &mut dyn FnMut(u64, u64)) -> Result<()> {
-    // Uploads arrive as a temp file, so the message names no path.
     let not_a_share = |error: &dyn std::fmt::Display| {
         anyhow!("This is not an OpenResearch project file: {error}")
     };
     let mut zip = zip::ZipArchive::new(std::fs::File::open(file)?).map_err(|e| not_a_share(&e))?;
-    // Declared sizes, only for progress: what is written is bounded by MAX_EXTRACTED_BYTES.
     let declared = (0..zip.len())
         .filter_map(|index| zip.by_index_raw(index).ok().map(|entry| entry.size()))
         .fold(0u64, u64::saturating_add);
@@ -672,7 +636,6 @@ fn extract(file: &Path, to: &Path, on_unpack: &mut dyn FnMut(u64, u64)) -> Resul
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        // Bounded by the remaining budget, since an entry's declared size can't be trusted.
         let room = MAX_EXTRACTED_BYTES.saturating_sub(total);
         let mut out = Unpacking {
             file: std::fs::File::create(&path)?,
@@ -688,7 +651,6 @@ fn extract(file: &Path, to: &Path, on_unpack: &mut dyn FnMut(u64, u64)) -> Resul
     Ok(())
 }
 
-/// A file being unpacked, reporting the bytes written across the whole archive.
 struct Unpacking<'a> {
     file: std::fs::File,
     written: u64,
@@ -754,7 +716,6 @@ fn import_staged(
             )?;
         }
     }
-    // Its origin is the extracted bundle, which is about to be deleted.
     git::git(Some(target), &["remote", "remove", "origin"])?;
 
     let new_id = || uuid::Uuid::new_v4().to_string();
@@ -774,7 +735,6 @@ fn import_staged(
         .map(|run| (run.id.as_str(), new_id()))
         .collect();
     let chat = |id: &Option<String>| id.as_deref().and_then(|id| chat_ids.get(id)).cloned();
-    // ACP agents are configured per user; a chat from one this machine lacks continues on the user's own agent.
     let acp = super::acp::registered_definitions();
     let known = |harness: &str| {
         !harness.starts_with("acp:") || acp.iter().any(|definition| definition.id == harness)
@@ -786,7 +746,6 @@ fn import_staged(
         .filter(|harness| known(harness))
         .unwrap_or_else(|| "claude-code".to_string());
 
-    // Rows go in one short transaction; files are moved once they are committed.
     let tx = store.begin_immediate()?;
     let project = super::projects::create_project(
         store,
@@ -866,7 +825,6 @@ fn import_staged(
             experiment_id: experiment_id.clone(),
             project_id: project.id.clone(),
             status: run.status.clone(),
-            // Served by the local backend's stored-row defaults; nothing watches a finished copy.
             backend_json: serde_json::json!({ "kind": "imported", "flavor": run.flavor })
                 .to_string(),
             command: run.command.clone(),
@@ -894,10 +852,9 @@ fn import_staged(
         &mut placed,
     )
     .and_then(|()| {
-        // Each imported chat works in a worktree of its own, as a new chat does.
         chats
             .iter()
-            .try_for_each(|id| super::chat::create_chat_worktree(&project, id))
+            .try_for_each(|id| git::create_session_worktree(&project, id))
     });
     if let Err(error) = files {
         for id in &chats {
@@ -928,8 +885,6 @@ fn import_staged(
     })
 }
 
-/// A shared chat as rows for `project_id`, with fresh ids and no native
-/// session; `None` when the file has no transcript for it.
 fn shared_session(
     staging: &Path,
     shared: &SharedChat,
@@ -1064,8 +1019,6 @@ fn remap_run_mentions(text: &str, run_ids: &HashMap<&str, String>) -> String {
     .into_owned()
 }
 
-/// Move the share's artifacts and run logs into place, recording each file placed.
-/// Files already in the artifacts folder (kept from a deleted project with this slug) are left alone.
 fn move_shared_files(
     staging: &Path,
     artifacts: &Path,
@@ -1078,7 +1031,6 @@ fn move_shared_files(
     if shared_artifacts.is_dir() {
         for relative in files_under(&shared_artifacts)? {
             let to = artifacts.join(&relative);
-            // Only a folder kept from a deleted project with this slug can already hold it; theirs wins.
             if to.exists() {
                 continue;
             }
@@ -1120,13 +1072,11 @@ fn move_shared_files(
     Ok(())
 }
 
-/// `text` as it appears inside a JSON string.
 fn json_text(text: &str) -> String {
     let quoted = serde_json::Value::from(text).to_string();
     quoted[1..quoted.len() - 1].to_string()
 }
 
-/// An id that names one file in the archive and nothing else.
 fn safe_name(name: &str) -> Option<&str> {
     (!name.is_empty()
         && name
