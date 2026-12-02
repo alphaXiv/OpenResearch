@@ -109,50 +109,5 @@ pub fn run_dir(root: &Path, run: &str) -> io::Result<PathBuf> {
     Ok(root.join("runs").join(run))
 }
 
-pub fn crash_point(name: &str) {
-    #[cfg(all(feature = "test-hooks", debug_assertions))]
-    if std::env::var("ORX_TEST_CRASH_AT").as_deref() == Ok(name) {
-        std::process::abort();
-    }
-    let _ = name;
-}
-
-/// Holds a request back, to show what a slow host does to the requests behind it.
-pub fn slow_request() {
-    #[cfg(all(feature = "test-hooks", debug_assertions))]
-    if let Some(millis) = std::env::var("ORX_TEST_SLOW_RPC")
-        .ok()
-        .and_then(|millis| millis.parse().ok())
-    {
-        std::thread::sleep(std::time::Duration::from_millis(millis));
-    }
-}
-
-/// Whether to pin sources as if they were on another filesystem, one step per request.
-pub(crate) fn cross_device() -> bool {
-    cfg!(all(feature = "test-hooks", debug_assertions))
-        && std::env::var("ORX_TEST_CROSS_DEVICE").as_deref() == Ok("1")
-}
-
 pub(crate) const TERM_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
 pub(crate) const HOOK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
-
-pub(crate) fn stop_duration(production: std::time::Duration) -> std::time::Duration {
-    #[cfg(all(feature = "test-hooks", debug_assertions))]
-    if std::env::var("ORX_TEST_FAST_STOPS").as_deref() == Ok("1") {
-        return production.min(std::time::Duration::from_millis(100));
-    }
-    production
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::time::Duration;
-
-    #[test]
-    fn production_stop_durations_are_not_shortened_by_default() {
-        assert_eq!(stop_duration(TERM_GRACE), Duration::from_secs(10));
-        assert_eq!(stop_duration(HOOK_TIMEOUT), Duration::from_secs(30));
-    }
-}

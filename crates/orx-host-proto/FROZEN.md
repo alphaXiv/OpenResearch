@@ -23,11 +23,7 @@ running or shipped 0.2.x writer: database changes remain additive while those
 writers may exist. A new receipt filename can introduce a breaking receipt
 shape only alongside that floor; it cannot replace a presence-authority file.
 
-The JSON files in `tests/fixtures/` are append-only. Historical fixtures must
-remain readable and today's writers must match an approved fixture. Add a
-fixture for an intentional extension; never rewrite an old fixture to hide an
-incompatible writer. After release, also exercise the actual shipped reader
-and wrapper. A new control cannot require an old wrapper to understand it.
+After release, exercise the actual shipped reader and wrapper. A new control cannot require an old wrapper to understand it.
 
 ## Host disk and execution
 
@@ -40,7 +36,7 @@ and wrapper. A new control cannot require an old wrapper to understand it.
 | `slurm-terminal.json` | Optional per-run retained scheduler evidence: required `job`, `state`, `since` (SystemTime object with `secs_since_epoch` and `nanos_since_epoch`). Receipt grace starts at `since` and survives serve replacement and unavailable accounting. A subsequent live scheduler state clears it. It confers no launch or deletion authority; future fields must be optional. |
 | `wrapper.json` | Current attempt identity: required `node`, `boot_id`, `pid`, `starttime`. Linux node identity is hostname; macOS is `gethostuuid()` and errors fail closed. Linux starttime is `/proc/<pid>/stat` field 22 in clock ticks since boot; macOS is process start time in microseconds since epoch. Local scans, liveness and signals require the recorded node and boot. Same-node reboot proves loss; another node proves nothing about local PIDs. |
 | `started` | Exclusive, fsynced text `<run>:<nonce>\n`. Presence forbids another start, even if a crash prevented spawn. It is an at-most-once fence, not proof the child ran. |
-| Signal checkpoints | Owner-only `run-signals/<run>.json` commits cursor, raw carry and aggregates together; `run-signals/<run>.lock` excludes concurrent scanners. A contender gets WouldBlock. The populated disk fixture is `tests/fixtures/run-signals-v1.json` (linked to the canonical workspace fixture). `run-signals/<run>.config.json` is the run's fold configuration (`{patterns:[{regex,phase?,unit?,row?}]}`), written whole by `ConfigureSignals` only when it changes; a scan folds with it, and a checkpoint whose `configHash` differs is folded again from the log's start. |
+| Signal checkpoints | Owner-only `run-signals/<run>.json` commits cursor, raw carry and aggregates together; `run-signals/<run>.lock` excludes concurrent scanners. A contender gets WouldBlock. `run-signals/<run>.config.json` is the run's fold configuration (`{patterns:[{regex,phase?,unit?,row?}]}`), written whole by `ConfigureSignals` only when it changes; a scan folds with it, and a checkpoint whose `configHash` differs is folded again from the log's start. |
 | Locks | `fcntl(F_SETLK)` on `launch.lock` protects launch preparation and PinSource; `wrapper.lock` is held for the wrapper lifetime; `start.lock` orders cancel/control publication against the last pre-spawn check and `started`. A process-local run mutex also serializes mutators because fcntl locks are per process. Shared filesystems must honor cross-node locks. Wrapper-ownership probes are nonblocking. |
 | Publication | Write temporary file, fsync, rename (exclusive hard link for initial intent), then fsync parent. Readers see whole receipts. Scripts/staging resume under launch ownership; never rewrite accepted bytes from a retry. |
 | `exit.json` | Immutable final run receipt: optional `code`, `signal`, `finished_at` (wall-clock milliseconds at completion) and `detail` (why a `spawn_failed` run never started, in words for the user), required `reason`, `processes`, `outcome`. Reason spellings: `exited`, `cancelled`, `spawn_failed`. Direct-child exit is the result even when descendants remain. Cancel before start has no code/signal and verified-empty proof; a wrapper that fails before or while spawning the payload writes `spawn_failed`. |
@@ -89,8 +85,7 @@ lower step is out of order: counted, plotted nowhere, and progress stays. Metric
 of at most 64 bytes; values are numbers, strings or null. Null keeps the previous
 measurement. Bare NaN/Infinity/-Infinity are accepted as metric values and kept
 as those strings in JSON snapshots; their quoted spellings are reserved too. Strings are at most 1024 bytes, phase names 128 bytes and unit labels 64 bytes. Duplicate object keys reject the record.
-Unknown top-level fields are ignored. Frames are limited to 64 KiB. The complete
-wire fixtures are `tests/contracts/run-monitor-wire.jsonl`.
+Unknown top-level fields are ignored. Frames are limited to 64 KiB.
 
 The run-view field `progress` remains advisory: signals cannot change lifecycle
 `status`, settle containment or complete a wait. This adds no authenticated

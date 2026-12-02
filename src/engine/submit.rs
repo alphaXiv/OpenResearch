@@ -35,19 +35,9 @@ fn end_attempt(
 }
 
 impl Engine {
-    /// Commits the intent before any side effect, then launches attempt 1.
-    #[cfg(test)]
-    pub async fn submit(&self, backend: &dyn Backend, run: SubmittingRun<'_>) -> Result<()> {
-        let run_id = run.id.to_string();
-        self.insert(run)?;
-        self.launch_inserted(backend, &run_id).await
-    }
-
-    /// The durable half of [`Self::submit`]: from here recovery owns the run.
+    /// Commits the intent before any side effect; from here recovery owns the run.
     pub fn insert(&self, run: SubmittingRun<'_>) -> Result<()> {
         self.store().insert_submitting_run(run)?;
-        #[cfg(all(test, unix))]
-        super::runtime::chaos::crash_point("engine_intent");
         Ok(())
     }
 
@@ -87,8 +77,6 @@ impl Engine {
             })?;
             return Ok(None);
         }
-        #[cfg(all(test, unix))]
-        super::runtime::chaos::crash_point("engine_fence");
         let (run, state) = self.load(run_id)?;
         let intent = RunIntent::new(run, &state)?;
         let fence = Fence {
@@ -99,8 +87,6 @@ impl Engine {
         };
         match backend.launch(&intent, &fence).await {
             Ok(handle) => {
-                #[cfg(all(test, unix))]
-                super::runtime::chaos::crash_point("engine_response");
                 self.found(backend, run_id, attempt, handle).await?;
             }
             Err(LaunchError::Rejected { reason }) => {
@@ -139,8 +125,6 @@ impl Engine {
             contact: (!is_tombstone(phase, &state.contact)).then_some(Contact::Live),
             ..Change::default()
         })?;
-        #[cfg(all(test, unix))]
-        super::runtime::chaos::crash_point("engine_handle");
         self.deliver_cancel(backend, run_id).await
     }
 

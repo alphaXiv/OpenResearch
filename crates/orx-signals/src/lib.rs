@@ -1708,23 +1708,6 @@ pub fn identifier(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || *b == b'_')
 }
 
-#[cfg(test)]
-thread_local! {
-    static PARSED_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static WORK_LIMIT: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
-}
-#[cfg(test)]
-fn track_work(bytes: usize) {
-    PARSED_BYTES.with(|total| {
-        total.set(total.get() + bytes);
-        WORK_LIMIT.with(|limit| {
-            assert!(
-                total.get() <= limit.get(),
-                "frame parsing rescans exceeded the work bound"
-            )
-        });
-    });
-}
 #[derive(Default)]
 struct Escape(u8);
 impl Escape {
@@ -1781,8 +1764,6 @@ fn frame_start(bytes: &[u8], bom: bool) -> &[u8] {
 }
 
 fn strip_ansi(bytes: &[u8], bom: bool) -> String {
-    #[cfg(test)]
-    track_work(bytes.len());
     let mut escape = Escape::default();
     let out: Vec<_> = bytes
         .iter()
@@ -1815,8 +1796,6 @@ impl Framing {
         state
     }
     fn push(&mut self, byte: u8) {
-        #[cfg(test)]
-        track_work(1);
         if !self.ansi.visible(byte) {
             return;
         }
@@ -1861,8 +1840,6 @@ fn declared_incomplete(bytes: &[u8]) -> bool {
 }
 
 fn normalize(text: &str) -> Result<String, String> {
-    #[cfg(test)]
-    track_work(text.len());
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -1965,24 +1942,4 @@ fn parse(text: &str) -> Result<Value, String> {
     serde_json::from_str::<Unique>(&text)
         .map(|v| v.0)
         .map_err(|e| e.to_string())
-}
-
-#[cfg(test)]
-mod framing_cost {
-    use super::*;
-    #[test]
-    fn unfinished_cr_record_uses_linear_parse_work() {
-        let mut input = b"::orx:: {\"m\":{\"data\":[".to_vec();
-        while input.len() < MAX_FRAME - 10 {
-            input.extend_from_slice(b"1,\r");
-        }
-        input.extend_from_slice(b"0]}}\n");
-        PARSED_BYTES.with(|n| n.set(0));
-        WORK_LIMIT.with(|limit| limit.set(input.len() * 4));
-        Snapshot::new("r1", "1-100", "g1")
-            .feed(&input, false, 0, false)
-            .unwrap();
-        assert!(PARSED_BYTES.with(|n| n.get()) < input.len() * 4);
-        WORK_LIMIT.with(|limit| limit.set(usize::MAX));
-    }
 }

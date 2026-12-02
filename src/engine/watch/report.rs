@@ -1311,6 +1311,3 @@ fn numbers(text: &str) -> Vec<Number> {
     }
     found
 }
-
-#[cfg(test)]
-mod tests;

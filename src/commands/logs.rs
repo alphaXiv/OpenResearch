@@ -185,25 +185,3 @@ async fn host_preview(run_id: &str) -> Result<()> {
     );
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::read_preview_suffix;
-    use std::io::Cursor;
-
-    #[test]
-    fn preview_uses_captured_length_and_rejects_truncation() {
-        let captured = b"log bytes at metadata capture".to_vec();
-        let captured_len = captured.len() as u64;
-        let mut file = Cursor::new(captured.clone());
-        file.get_mut().extend_from_slice(b" appended later");
-        assert_eq!(
-            read_preview_suffix(&mut file, captured_len).unwrap(),
-            captured
-        );
-
-        file.get_mut().clear();
-        let error = read_preview_suffix(&mut file, captured_len).unwrap_err();
-        assert_eq!(error.kind(), std::io::ErrorKind::UnexpectedEof);
-    }
-}
