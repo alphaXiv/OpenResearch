@@ -4163,30 +4163,27 @@ fn slash_skill_name(token: &str) -> Option<String> {
     Some(name.to_ascii_lowercase())
 }
 
-async fn prepare_project_slash_worktree(
+/// The folder the chat's agent works in, where its project skills live: its worktree,
+/// restored if it vanished, or the project's checkout when it has none.
+/// `worktree` is the chat's worktree path, used when the folder can't be resolved.
+async fn agent_folder(
     project: &LocalProject,
-    text: &str,
     session_id: &str,
-    worktree: &std::path::Path,
-) {
-    let has_project_skill = text
-        .split_whitespace()
-        .filter_map(slash_skill_name)
-        .any(|name| {
-            matches!(
-                crate::local::user_skills::parse_selection(&name),
-                Some((_, crate::local::user_skills::SkillSelection::Project))
-            )
-        });
-    if !has_project_skill || worktree.exists() {
-        return;
-    }
-    let project = project.clone();
-    let session_id = session_id.to_string();
-    let _ = tokio::task::spawn_blocking(move || {
-        crate::local::git::ensure_session_worktree(&Store::open()?, &project, &session_id)
-    })
-    .await;
+    worktree: PathBuf,
+) -> Result<PathBuf> {
+    let resolved = {
+        let (project, session_id) = (project.clone(), session_id.to_string());
+        tokio::task::spawn_blocking(move || {
+            crate::local::git::ensure_session_worktree(&Store::open()?, &project, &session_id)
+        })
+        .await
+        .map_err(|error| anyhow!("worktree task failed: {error}"))?
+    };
+    // The turn opens the same folder next and fails with this cause, in the chat.
+    Ok(resolved.unwrap_or_else(|error| {
+        eprintln!("orx up: chat {session_id}'s folder: {error}");
+        worktree
+    }))
 }
 
 fn selected_slash_skills(
@@ -4301,6 +4298,57 @@ mod slash_skill_tests {
             created_at: 0,
             updated_at: 0,
         }
+    }
+
+    #[tokio::test]
+    async fn skills_are_read_from_the_folder_the_agent_works_in() {
+        let repo = std::env::temp_dir().join(format!("orx-agent-folder-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&repo).unwrap();
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &[
+                "-c",
+                "user.name=orx",
+                "-c",
+                "user.email=orx@example.com",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "seed",
+            ],
+        ] {
+            crate::local::git::git(Some(&repo), args).unwrap();
+        }
+        let id = format!("p-{}", uuid::Uuid::new_v4());
+        let project = LocalProject {
+            slug: id.clone(),
+            id,
+            repo_path: repo.to_string_lossy().into_owned(),
+            ..project()
+        };
+        let store = crate::store::Store::open().unwrap();
+        store.create_local_project(&project).unwrap();
+        let mut session = crate::store::tests::chat_session_fixture("chat_folder");
+        session.id = format!("chat_{}", uuid::Uuid::new_v4());
+        session.project_id = project.id.clone();
+        store.create_chat_session(&session).unwrap();
+        let worktree =
+            crate::local::git::existing_session_worktree_path(&store, &project, &session.id)
+                .unwrap();
+
+        // Never given a worktree: the agent works in the project's checkout.
+        let folder = super::agent_folder(&project, &session.id, worktree.clone())
+            .await
+            .unwrap();
+        assert_eq!(folder, repo);
+        assert!(crate::local::git::create_session_worktree(&project, &session.id).unwrap());
+        let folder = super::agent_folder(&project, &session.id, worktree.clone())
+            .await
+            .unwrap();
+        assert_eq!(folder, worktree);
+        crate::local::git::remove_session_worktree(&project, &session.id);
+        let _ = std::fs::remove_dir_all(&repo);
     }
 
     #[test]
@@ -6264,18 +6312,15 @@ impl ChatHost {
             return Ok(SteerQueuedOutcome::Conflict(reason));
         }
         let project = store.get_local_project(&session.project_id)?;
-        let worktree = project
-            .as_ref()
-            .map(|project| {
-                crate::local::git::existing_session_worktree_path(&store, project, session_id)
-            })
-            .transpose()?;
-        let orx = item.orx.first().cloned();
-        if orx.is_none() {
-            if let (Some(project), Some(worktree)) = (&project, &worktree) {
-                prepare_project_slash_worktree(project, &item.text, session_id, worktree).await;
+        let worktree = match &project {
+            Some(project) => {
+                let worktree =
+                    crate::local::git::existing_session_worktree_path(&store, project, session_id)?;
+                Some(agent_folder(project, session_id, worktree).await?)
             }
-        }
+            None => None,
+        };
+        let orx = item.orx.first().cloned();
         let expanded_text = if orx.is_some() {
             item.text.clone()
         } else {
@@ -6874,17 +6919,15 @@ impl ChatHost {
                     .get_chat_session(session_id)?
                     .ok_or_else(|| anyhow!("chat session not found"))?;
                 let project = store.get_local_project(&session.project_id)?;
-                let worktree = project
-                    .as_ref()
-                    .map(|project| {
-                        crate::local::git::existing_session_worktree_path(
+                let worktree = match &project {
+                    Some(project) => {
+                        let worktree = crate::local::git::existing_session_worktree_path(
                             &store, project, session_id,
-                        )
-                    })
-                    .transpose()?;
-                if let (Some(project), Some(worktree)) = (&project, &worktree) {
-                    prepare_project_slash_worktree(project, &text, session_id, worktree).await;
-                }
+                        )?;
+                        Some(agent_folder(project, session_id, worktree).await?)
+                    }
+                    None => None,
+                };
                 let message = SteerMessage {
                     id: new_queued_id(),
                     text: project
@@ -8170,14 +8213,12 @@ impl ChatHost {
         )?);
         // Slash-skills: the transcript keeps the `/name` the user typed; the
         // harness gets the expanded prompt. What orx writes is never a command.
-        let worktree =
-            crate::local::git::existing_session_worktree_path(&store, &project, &session.id)?;
-        if prepared_input.is_none() && orx.is_empty() {
-            for message in &messages {
-                prepare_project_slash_worktree(&project, &message.text, &session.id, &worktree)
-                    .await;
-            }
-        }
+        let worktree = agent_folder(
+            &project,
+            &session.id,
+            crate::local::git::existing_session_worktree_path(&store, &project, &session.id)?,
+        )
+        .await?;
         // A command keeps its leading `/`, and what orx writes keeps its
         // leading `[orx]`; any other message carries the ref an agent cites it by.
         let message_ref = user_msg
