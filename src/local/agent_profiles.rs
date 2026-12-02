@@ -432,13 +432,13 @@ fn private_file(path: &Path) -> Result<()> {
                 };
                 let file = std::fs::File::open(path)?;
                 let mut info = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::uninit();
-                // The file handle is live and the record has room for the complete Win32 result.
+                // SAFETY: the file handle is live and the record has room for the complete Win32 result.
                 if unsafe { GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) }
                     == 0
                 {
                     return Err(std::io::Error::last_os_error().into());
                 }
-                // A successful call initialized the complete record.
+                // SAFETY: a successful call initialized the complete record.
                 if unsafe { info.assume_init() }.nNumberOfLinks != 1 {
                     bail!("Agent account file must not be linked: {}", path.display());
                 }

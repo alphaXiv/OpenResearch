@@ -687,10 +687,10 @@ mod instance {
     /// and was asked to come forward, opening `link`.
     pub(super) fn claim(link: Option<&str>) -> Option<FocusRequests> {
         let link_dir = crate::config::data_local_dir().map(|dir| dir.join("OpenResearch"));
-        // SAFETY: plain syscalls on NUL-terminated names. The handles stay open
-        // on purpose: the claim lasts until the process exits.
         // Bound before the calls, so no drop runs between CreateMutexW and GetLastError.
         let (event_name, mutex_name) = (super::wide(FOCUS_EVENT), super::wide(MUTEX));
+        // SAFETY: both names are NUL-terminated and outlive the calls; null security
+        // attributes are allowed. The handles stay open on purpose: the claim lasts until exit.
         let (event, running) = unsafe {
             // The event first, so it exists by the time anyone sees the claim.
             // For a second launch this opens the running app's event.
@@ -1376,8 +1376,11 @@ mod imp {
         #[cfg(target_os = "macos")]
         let builder = {
             let mtm = MainThreadMarker::new().expect("desktop app runs on the main thread");
+            // SAFETY: a plain `+new` with no arguments, on the main thread `mtm` proves.
             let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
             if configuration.respondsToSelector(objc2::sel!(setWritingToolsBehavior:)) {
+                // SAFETY: the selector exists (checked above) and takes one NSInteger-sized
+                // NSWritingToolsBehavior, returning void.
                 unsafe {
                     let _: () = objc2::msg_send![&*configuration, setWritingToolsBehavior: NSWritingToolsBehavior::None];
                 }
@@ -2013,8 +2016,8 @@ mod imp {
                     .collect::<Vec<_>>(),
             )
         });
-        // SAFETY: a NUL-terminated path; the handle is closed below.
         let changes = runtime_dir
+            // SAFETY: `dir` is NUL-terminated and outlives the call; the handle is closed below.
             .map(|dir| unsafe {
                 FindFirstChangeNotificationW(
                     dir.as_ptr(),
@@ -2063,10 +2066,9 @@ mod imp {
                 continue;
             }
             let mut code = 0;
-            // SAFETY: the process handle is open and, after the wait, signaled.
-            if woke != WAIT_OBJECT_0 + handles.len() as u32 - 1
-                || unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut code) } == 0
-            {
+            let exited = woke == WAIT_OBJECT_0 + handles.len() as u32 - 1;
+            // SAFETY: `process` is an open handle with query access, and `code` a valid out pointer.
+            if !exited || unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut code) } == 0 {
                 eprintln!(
                     "openresearch app: could not wait for the server {pid}: {}",
                     std::io::Error::last_os_error()
@@ -2169,6 +2171,8 @@ mod imp {
     #[cfg(target_os = "macos")]
     fn intercept_native_quit() {
         let app = NSApplication::sharedApplication(MainThreadMarker::new().unwrap());
+        // SAFETY: on the main thread; `delegate`/`setDelegate:` take and return an object, and
+        // the added IMP matches the `Q@:@` signature of `applicationShouldTerminate:`.
         unsafe {
             let delegate: *mut AnyObject = objc2::msg_send![&*app, delegate];
             let Some(delegate) = delegate.as_ref() else {
@@ -2207,6 +2211,8 @@ mod imp {
             .currentAppleEvent()
             .and_then(|event| {
                 // AEKeyword is u32; the generated binding otherwise requires CoreServices.
+                // SAFETY: `paramDescriptorForKeyword:` takes an AEKeyword and returns a
+                // nullable, autoreleased NSAppleEventDescriptor.
                 let reason: Option<objc2::rc::Retained<objc2_foundation::NSAppleEventDescriptor>> = unsafe {
                     objc2::msg_send![&*event, paramDescriptorForKeyword: u32::from_be_bytes(*b"why?")]
                 };
@@ -2334,7 +2340,8 @@ mod imp {
         use objc2_app_kit::{NSWindow, NSWindowStyleMask};
         use tao::platform::macos::WindowExtMacOS;
 
-        // Tao owns this window for the duration of the main-thread event.
+        // SAFETY: `ns_window()` is the live NSWindow tao owns for `window`, which outlives
+        // this borrow; we're on the main thread.
         let native_window = unsafe { &*window.ns_window().cast::<NSWindow>() };
         native_window
             .styleMask()
@@ -2651,11 +2658,13 @@ mod imp {
         use tao::platform::macos::WindowExtMacOS;
 
         let zoom = (f64::from(percent) / 100.0).max(1.0);
-        // Tao owns this window for the duration of the main-thread event.
+        // SAFETY: `ns_window()` is the live NSWindow tao owns for `window`, which outlives
+        // this borrow; we're on the main thread.
         let native_window = unsafe { &*window.ns_window().cast::<NSWindow>() };
         let inset = native_window
             .standardWindowButton(NSWindowButton::CloseButton)
             .and_then(|button| {
+                // SAFETY: main-thread reads of the button's view hierarchy, each returned retained.
                 let container = unsafe { button.superview()?.superview()? };
                 let bounds = button.bounds();
                 let center = button.convertPoint_toView(
@@ -2911,6 +2920,7 @@ mod imp {
 
         let mtm = MainThreadMarker::new().expect("desktop app runs on the main thread");
         let wk = webview.webview();
+        // SAFETY: a main-thread read of the live WKWebView's superview, returned retained.
         let Some(parent) = (unsafe { wk.superview() }) else {
             return;
         };
@@ -2959,7 +2969,7 @@ mod imp {
             cyTopHeight: -1,
             cyBottomHeight: -1,
         };
-        // SAFETY: as above.
+        // SAFETY: the window is alive and `whole` outlives the call.
         if unsafe { DwmExtendFrameIntoClientArea(hwnd, &whole) } < 0 {
             return false;
         }
@@ -3010,7 +3020,9 @@ mod imp {
         use objc2_foundation::{NSDictionary, NSError};
 
         let done = block2::RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
+            // SAFETY: WebKit passes a valid or null NSImage that lives through the callback.
             let copied = match unsafe { image.as_ref() } {
+                // SAFETY: likewise a valid or null NSError.
                 None => Err(unsafe { error.as_ref() }.map_or_else(
                     || "WebKit returned no image".into(),
                     |e| e.localizedDescription().to_string(),
@@ -3018,6 +3030,7 @@ mod imp {
                 Some(image) => image
                     .TIFFRepresentation()
                     .and_then(|tiff| NSBitmapImageRep::imageRepWithData(&tiff))
+                    // SAFETY: an empty properties dictionary is valid for every file type.
                     .and_then(|bitmap| unsafe {
                         bitmap.representationUsingType_properties(
                             NSBitmapImageFileType::PNG,
@@ -3029,6 +3042,7 @@ mod imp {
                         let pasteboard = NSPasteboard::generalPasteboard();
                         pasteboard.clearContents();
                         pasteboard
+                            // SAFETY: AppKit's constant, set before any code runs and never written.
                             .setData_forType(Some(&png), unsafe { NSPasteboardTypePNG })
                             .then_some(())
                             .ok_or_else(|| "the clipboard refused the image".to_string())
@@ -3037,6 +3051,8 @@ mod imp {
             let _ = proxy.send_event(UserEvent::ScreenshotCopied(copied));
         });
         let wk = webview.webview();
+        // SAFETY: on the main thread with a live WKWebView; a null configuration is allowed and
+        // `done` has the handler's `(NSImage *, NSError *)` signature, which WebKit copies.
         unsafe {
             let _: () = objc2::msg_send![
                 &*wk,

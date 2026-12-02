@@ -12,6 +12,8 @@ pub fn run(
     timeout: Duration,
     stop: &dyn Fn() -> bool,
 ) -> io::Result<ExecResult> {
+    // SAFETY: the hook runs in the forked child before exec and only calls `setsid`, which is
+    // async-signal-safe, and reads `errno`; it touches no allocator or lock.
     unsafe {
         command.pre_exec(|| {
             if libc::setsid() == -1 {
@@ -45,8 +47,10 @@ pub fn run(
         .into_iter()
         .flatten()
         {
+            // SAFETY: `fd` belongs to a pipe the child handles still own; F_GETFL only reads flags.
             let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
             if flags == -1
+                // SAFETY: the same live `fd`; F_SETFL with an int argument only changes its flags.
                 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } == -1
             {
                 return Err(io::Error::last_os_error());
@@ -96,7 +100,10 @@ pub fn run(
                 16 * 1024,
                 &mut result.stderr_truncated,
             )?;
+            // SAFETY: `siginfo_t` is a plain C struct for which all-zero bytes are valid.
             let mut info = unsafe { std::mem::zeroed::<libc::siginfo_t>() };
+            // SAFETY: `info` is owned by this frame and outlives the call; `waitid` only writes
+            // into it, and WNOWAIT leaves the child for `Child::try_wait` to reap.
             if unsafe {
                 libc::waitid(
                     libc::P_PID,
@@ -108,6 +115,8 @@ pub fn run(
             {
                 return Err(io::Error::last_os_error());
             }
+            // SAFETY: `info` was zeroed and then filled by a successful `waitid`, so `si_pid`
+            // reads an initialized field (0 when no child has exited).
             if unsafe { info.si_pid() } != 0 && out_closed && err_closed {
                 break;
             }
@@ -143,6 +152,8 @@ pub fn run(
                     .as_millis()
                     .min(100) as i32
             });
+            // SAFETY: `fds` is a live, initialized `pollfd` array of exactly `fds.len()` entries
+            // whose descriptors stay open across the call; `poll` only writes `revents`.
             if unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, wait_ms) } == -1 {
                 let error = io::Error::last_os_error();
                 if error.kind() != io::ErrorKind::Interrupted {
@@ -153,6 +164,7 @@ pub fn run(
         Ok(result)
     })();
     // WNOWAIT keeps the session leader reserved until the final group signal.
+    // SAFETY: `kill` takes no pointers; the unreaped leader pins `pid` as this child's group id.
     unsafe {
         libc::kill(-(pid as i32), libc::SIGKILL);
     }

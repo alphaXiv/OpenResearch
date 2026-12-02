@@ -1870,6 +1870,7 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 /// Master sockets need a short path; `/tmp` keeps them under the Unix socket limit.
 #[cfg(unix)]
 fn control_dir(data_dir: &Path) -> PathBuf {
+    // SAFETY: geteuid takes no arguments, cannot fail and touches no memory.
     let uid = unsafe { libc::geteuid() };
     let digest = hex(&Sha256::digest(data_dir.as_os_str().as_encoded_bytes()));
     PathBuf::from("/tmp").join(format!("orx-cm-{uid}-{}", &digest[..8]))
