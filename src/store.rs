@@ -1776,6 +1776,9 @@ impl Store {
                 due_at          INTEGER,
                 turn_due_at     INTEGER
             );
+            CREATE TABLE IF NOT EXISTS dismissed_announcements (
+                id TEXT PRIMARY KEY
+            );
             CREATE TABLE IF NOT EXISTS chat_report_notes (
                 id              INTEGER PRIMARY KEY AUTOINCREMENT,
                 chat_session_id TEXT NOT NULL,
@@ -2312,6 +2315,23 @@ impl Store {
                         .and_then(|json| serde_json::from_str(&json).ok()),
                 })
             },
+        )?)
+    }
+
+    /// Records that the user dismissed openresearch.sh's announcement `id`, so it never shows again here.
+    pub fn dismiss_announcement(&self, id: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO dismissed_announcements (id) VALUES (?1)",
+            [id],
+        )?;
+        Ok(())
+    }
+
+    pub fn announcement_dismissed(&self, id: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM dismissed_announcements WHERE id = ?1)",
+            [id],
+            |row| row.get(0),
         )?)
     }
 

@@ -241,6 +241,16 @@ export interface ModelFeed {
   releases?: Record<string, string>;
 }
 
+/** A banner openresearch.sh's team publishes to every orx; one the user dismissed on this machine never comes back. */
+export interface Announcement {
+  /** What dismissing it records. */
+  id: string;
+  message: string;
+  link?: { label: string; url: string };
+  /** The last day to show it, `YYYY-MM-DD`. */
+  until?: string;
+}
+
 export interface ModelNudge {
   /** What dismissing it records. */
   id: string;
@@ -1243,7 +1253,8 @@ type UiEvent =
   | { name: "first_action"; surface: FirstActionSurface; action: FirstAction }
   | { name: "model_callout"; kind: "release" | "free"; action: "shown" | "opened" | "dismissed"; model: string; harness: string }
   | { name: "model_picked"; section: "free" | "favorites" | "lab" | "older" | "search"; model: string; harness: string; new: boolean; free: boolean }
-  | { name: "pane_opened"; pane: WorkspacePane };
+  | { name: "pane_opened"; pane: WorkspacePane }
+  | { name: "announcement"; announcement: string; action: "shown" | "clicked" | "dismissed" };
 
 export type WorkspacePane = "search" | "files" | "artifacts" | "experiments" | "terminal" | "compute" | "side_chat" | "changes" | "subagent" | "active_experiment";
 
@@ -2409,6 +2420,12 @@ export function createApi(
   const getUiState = (signal?: AbortSignal) => get<UiState>("/api/settings/ui-state", signal);
 
   const getModelFeed = (signal?: AbortSignal) => get<ModelFeed>("/api/model-feed", signal);
+
+  /** Null with none live, or when the user dismissed it on this machine. */
+  const getAnnouncement = (signal?: AbortSignal) =>
+    get<{ announcement: Announcement | null }>("/api/announcement", signal).then(({ announcement }) => announcement);
+
+  const dismissAnnouncement = (id: string) => post<{ ok: boolean }>("/api/announcement/dismiss", { id });
 
   const getProjectUiState = (projectId: string, signal?: AbortSignal) =>
     get<ProjectWorkspace | null>(`/api/projects/${encodeURIComponent(projectId)}/ui-state`, signal);
@@ -3829,6 +3846,8 @@ export function createApi(
     removeAgentProfile,
     getOpenCodeProviders,
     getModelFeed,
+    getAnnouncement,
+    dismissAnnouncement,
     addOpenCodeProvider,
     replaceOpenCodeProviderKey,
     removeOpenCodeProvider,

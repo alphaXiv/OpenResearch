@@ -832,9 +832,10 @@ pub fn published_project_slug(link: &str) -> Option<&str> {
     (slug.len() == 12 && slug.bytes().all(|b| b.is_ascii_alphanumeric())).then_some(slug)
 }
 
-/// The model feed as openresearch.sh serves it, unparsed; no sign-in — `GET /models/feed`.
-pub async fn model_feed(api_url: &str) -> Result<String> {
-    let url = format!("{api_url}/models/feed");
+/// A feed openresearch.sh publishes to every orx at `path`, unparsed; no sign-in. None when the
+/// server has no such feed, as an older server may not.
+pub async fn public_feed(api_url: &str, path: &str) -> Result<Option<String>> {
+    let url = format!("{api_url}{path}");
     let response = http()
         .get(&url)
         .timeout(std::time::Duration::from_secs(30))
@@ -842,13 +843,17 @@ pub async fn model_feed(api_url: &str) -> Result<String> {
         .await
         .map_err(|err| anyhow!("Could not reach the API at {api_url}: {err}"))?;
     let status = response.status();
+    if status == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
     if !status.is_success() {
         return Err(anyhow!("Fetching {url} failed ({status})"));
     }
-    response
+    let body = response
         .text()
         .await
-        .map_err(|err| anyhow!("Could not read {url}: {err}"))
+        .map_err(|err| anyhow!("Could not read {url}: {err}"))?;
+    Ok(Some(body))
 }
 
 /// A public link request's response, or why the link doesn't open.

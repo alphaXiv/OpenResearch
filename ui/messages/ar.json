@@ -1082,6 +1082,8 @@
   "desktop_app_banner_text": "أصبح OpenResearch تطبيقًا لسطح المكتب. تُفتح مشاريعك فيه كما هي، دون الحاجة إلى إبقاء الطرفية قيد التشغيل.",
   "desktop_app_banner_download": "تنزيل التطبيق",
   "desktop_app_banner_dismiss": "تجاهل",
+  "announcement_banner_dismiss": "تجاهل الإعلان",
+  "announcement_banner_dismiss_failed": "تعذّر إخفاء الإعلان. {error}",
   "update_banner_complete": "OpenResearch {version} جاهز. طبّقه دون إعادة التشغيل.",
   "update_banner_canary_ready": "تحديث OpenResearch canary الجديد جاهز.",
   "update_changes_features_one": "ميزات جديدة: {count}",

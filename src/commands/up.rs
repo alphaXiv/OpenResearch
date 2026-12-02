@@ -49,12 +49,14 @@ use crate::workspace_state::{GlobalWorkspaceState, WorkspaceState};
 use crate::{browser, UpArgs};
 
 pub(crate) mod agent_tools;
+pub(crate) mod announcement;
 pub(crate) mod api_v2;
 pub(crate) mod compute_settings;
 mod harness_setup;
 pub(crate) mod model_feed;
 mod network;
 mod project_settings;
+mod public_feed;
 mod search;
 mod terminals;
 mod usage;
@@ -296,6 +298,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     spawn_agent_preflight(state.clone());
     spawn_agent_updates(state.clone());
     model_feed::spawn_refresh(state.clone());
+    announcement::spawn_refresh();
     search::spawn_backfill(state.clone());
     // A fresh install's demo worktree takes ~15 sequential git spawns — build
     // it while the onboarding screen is up instead of inside the confirm click.
@@ -1304,6 +1307,11 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>, reach: up_remote::Re
         .route("/api/settings/ui-state", get(ui_state).post(set_ui_state))
         .route("/api/settings/network", get(network::public_network))
         .route("/api/model-feed", get(model_feed::model_feed))
+        .route("/api/announcement", get(announcement::announcement))
+        .route(
+            "/api/announcement/dismiss",
+            post(announcement::dismiss_announcement),
+        )
         .route(
             "/api/projects/{id}/ui-state",
             get(project_ui_state).post(set_project_ui_state),
@@ -7374,6 +7382,8 @@ struct UiEventReq {
     free: Option<bool>,
     #[serde(default)]
     pane: Option<String>,
+    #[serde(default)]
+    announcement: Option<String>,
 }
 
 async fn record_ui_event(Json(req): Json<UiEventReq>) -> ApiResult {
@@ -7416,6 +7426,11 @@ async fn record_ui_event(Json(req): Json<UiEventReq>) -> ApiResult {
                 (&req.section, &req.model, &req.harness, req.new, req.free)
             {
                 crate::telemetry::capture_model_picked(section, model, harness, new, free);
+            }
+        }
+        "announcement" => {
+            if let (Some(id), Some(action)) = (&req.announcement, &req.action) {
+                crate::telemetry::capture_announcement(id, action);
             }
         }
         "pane_opened" => {

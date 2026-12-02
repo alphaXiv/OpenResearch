@@ -1083,6 +1083,8 @@
   "desktop_app_banner_text": "OpenResearch hiện là ứng dụng dành cho máy tính để bàn. Các dự án của bạn mở ở đó y như hiện tại, không cần giữ terminal chạy.",
   "desktop_app_banner_download": "Tải xuống ứng dụng",
   "desktop_app_banner_dismiss": "Bỏ qua",
+  "announcement_banner_dismiss": "Bỏ qua thông báo",
+  "announcement_banner_dismiss_failed": "Không thể ẩn thông báo. {error}",
   "update_banner_complete": "OpenResearch {version} đã sẵn sàng. Áp dụng mà không cần khởi động lại.",
   "update_banner_canary_ready": "Bản cập nhật canary OpenResearch mới đã sẵn sàng.",
   "update_changes_features_one": "{count} tính năng mới",

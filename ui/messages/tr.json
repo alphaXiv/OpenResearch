@@ -1109,6 +1109,8 @@
   "desktop_app_banner_text": "OpenResearch artık bir masaüstü uygulaması. Projeleriniz olduğu gibi orada açılır, çalışır durumda bir terminal gerekmez.",
   "desktop_app_banner_download": "Uygulamayı indir",
   "desktop_app_banner_dismiss": "Kapat",
+  "announcement_banner_dismiss": "Duyuruyu kapat",
+  "announcement_banner_dismiss_failed": "Duyuru gizlenemedi. {error}",
   "update_banner_complete": "OpenResearch {version} hazır. Yeniden başlatmadan uygulayın.",
   "update_banner_canary_ready": "Yeni bir OpenResearch canary güncellemesi hazır.",
   "update_changes_features_one": "{count} yeni özellik",
