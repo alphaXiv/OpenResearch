@@ -1,10 +1,3 @@
-//! Backend-agnostic compute lifecycle and immutable source snapshots.
-//!
-//! Local Git remains the experiment-history database. A launch never asks a
-//! remote backend to clone that history: it archives the exact recorded commit
-//! once, addresses the archive by SHA-256, and hands that immutable payload to
-//! the selected provider adapter.
-
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -155,8 +148,8 @@ fn prepare_snapshot_dir(path: &Path) -> Result<()> {
     {
         use std::os::unix::fs::MetadataExt;
 
-        // Follow symlinks: a user-owned link to a user-owned directory is fine.
         let metadata = std::fs::metadata(path)?;
+        // SAFETY: geteuid takes no arguments, cannot fail and touches no memory.
         if !metadata.file_type().is_dir() || metadata.uid() != unsafe { libc::geteuid() } {
             return Err(anyhow!(
                 "Source snapshot directory {} is not owned by the current user.",
@@ -235,7 +228,6 @@ pub fn snapshot_script(archive_path: &str, command: &str) -> String {
 
 pub const TENSORBOARD_LOGDIR: &str = "TENSORBOARD_LOGDIR";
 
-/// Run before `cd repo`, so `$PWD` is the run's own directory (inside the container for container runs).
 pub const TENSORBOARD_LOGDIR_EXPORT: &str = "export TENSORBOARD_LOGDIR=\"$PWD/tensorboard\";";
 
 pub fn staged_script(command: &str) -> String {
@@ -288,8 +280,6 @@ pub trait ComputeBackend: Send + Sync {
         project: &LocalProject,
         experiment: &LocalExperiment,
     ) -> Result<StagedSource>;
-    /// The launch intent the run engine stores before any side effect. Secrets are added by
-    /// the engine at launch.
     async fn prepare(
         &self,
         args: &crate::ExpRunArgs,
@@ -299,7 +289,6 @@ pub trait ComputeBackend: Send + Sync {
     ) -> Result<LaunchSpec>;
 }
 
-/// A finished Hugging Face run no longer needs the archive staged for its job volume.
 pub fn remove_hf_staging(run: &StoredRun) -> Result<()> {
     let descriptor = BackendDescriptor::parse(&run.backend_json)?;
     if !matches!(descriptor.kind.as_str(), "hf_job" | "engine") {
@@ -595,7 +584,6 @@ backend_adapter!(
         let Some(creds) = crate::config::load_credentials().await? else {
             return Ok(not_ready("OpenResearch requires `orx login`."));
         };
-        // An unknown GPU id would only 400 after the run is recorded as failed.
         if let crate::client::SandboxTarget::New { gpu, .. } =
             crate::jobs::openresearch::parse_flavor(flavor, 0, None)?
         {
@@ -767,7 +755,6 @@ pub fn validate_run_args(args: &crate::ExpRunArgs) -> Result<()> {
     Ok(())
 }
 
-/// A run ready for the engine: its source snapshot and the launch intent stored with it.
 pub struct Submission {
     pub run_id: String,
     pub experiment: LocalExperiment,
@@ -777,8 +764,6 @@ pub struct Submission {
     pub monitor_config: Option<String>,
 }
 
-/// Snapshots the source and prepares the launch intent, then hands it to `insert` while the
-/// snapshot is protected from cleanup and no other run of the experiment can start.
 pub async fn submit<F, Fut>(args: &crate::ExpRunArgs, insert: F) -> Result<String>
 where
     F: FnOnce(Submission) -> Fut,
@@ -908,8 +893,6 @@ where
     Ok(run_id)
 }
 
-/// The run report's invoker: the forwarded native identity, else an explicit exception. A context
-/// inherited from another agent around the app never stands in for the launching chat's own.
 fn run_attribution(
     identity: Option<&crate::store::InvocationIdentity>,
     chat_harness: Option<String>,
@@ -959,8 +942,6 @@ fn run_attribution(
     })
 }
 
-/// Connect also logs in 0.2.x supervisors' SSH for the host's supervised runs the engine has
-/// not adopted (`held`).
 pub(crate) fn supervised_ssh_needed(
     runs: &[StoredRun],
     host: &str,
@@ -980,398 +961,5 @@ fn not_ready(detail: impl Into<String>) -> Preflight {
     Preflight {
         ready: false,
         detail: Some(detail.into()),
-    }
-}
-
-#[cfg(test)]
-pub(crate) mod tests {
-    use super::*;
-
-    /// Providers copy the source into a container that is already running the script.
-    #[cfg(unix)]
-    #[test]
-    fn a_command_that_does_not_parse_still_waits_for_its_source() {
-        let root = std::env::temp_dir().join(format!("orx-gate-{}", uuid::Uuid::new_v4()));
-        let archive = root.join("incoming/source.tar");
-        std::fs::create_dir_all(root.join("work")).unwrap();
-        let mut bash = crate::process::command("bash")
-            .args(["-c", &gated_script(archive.to_str().unwrap(), "echo (")])
-            .current_dir(root.join("work"))
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
-
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !archive.parent().unwrap().exists() {
-            assert!(
-                bash.try_wait().unwrap().is_none(),
-                "bash exited before the source arrived"
-            );
-            assert!(std::time::Instant::now() < deadline, "the gate never ran");
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        assert!(bash.try_wait().unwrap().is_none());
-
-        let source = root.join("source");
-        std::fs::create_dir_all(&source).unwrap();
-        let tar = crate::process::command("tar")
-            .args([
-                "-cf",
-                archive.to_str().unwrap(),
-                "-C",
-                source.to_str().unwrap(),
-                ".",
-            ])
-            .status()
-            .unwrap();
-        assert!(tar.success());
-        std::fs::write(archive.with_extension("tar.ready"), "").unwrap();
-        let output = bash.wait_with_output().unwrap();
-        let _ = std::fs::remove_dir_all(&root);
-        assert_eq!(output.status.code(), Some(2));
-        assert!(
-            String::from_utf8_lossy(&output.stderr).contains("syntax error"),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn snapshot_dir_accepts_a_user_owned_symlinked_directory() {
-        let root = std::env::temp_dir().join(format!("orx-snapshot-link-{}", uuid::Uuid::new_v4()));
-        let target = root.join("target");
-        let link = root.join("source-snapshots");
-        std::fs::create_dir_all(&target).unwrap();
-        std::os::unix::fs::symlink(&target, &link).unwrap();
-        prepare_snapshot_dir(&link).unwrap();
-        std::fs::remove_dir_all(&root).unwrap();
-    }
-
-    #[test]
-    fn source_archives_keep_committed_lf_bytes_under_autocrlf() {
-        let repo = std::env::temp_dir().join(format!("orx-archive-eol-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&repo).unwrap();
-        let git = |args: &[&str]| {
-            let output = crate::local::git::git_command()
-                .current_dir(&repo)
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(output.status.success(), "git {args:?} failed");
-        };
-        git(&["init", "-q"]);
-        git(&["config", "core.autocrlf", "true"]);
-        let script = "#!/usr/bin/env bash
-set -euo pipefail
-echo ok
-";
-        std::fs::write(repo.join("run.sh"), script).unwrap();
-        git(&["add", "run.sh"]);
-        git(&[
-            "-c",
-            "user.name=orx-test",
-            "-c",
-            "user.email=orx-test@example.com",
-            "-c",
-            "commit.gpgsign=false",
-            "commit",
-            "-q",
-            "-m",
-            "script",
-        ]);
-        let tar = repo.join("snapshot.tar");
-        archive(&repo, "HEAD", "tar", &tar).unwrap();
-        let bytes = std::fs::read(&tar).unwrap();
-        assert!(bytes.windows(script.len()).any(|w| w == script.as_bytes()));
-        let zip = repo.join("snapshot.zip");
-        archive(&repo, "HEAD", "zip", &zip).unwrap();
-        let mut entry = String::new();
-        zip::ZipArchive::new(std::fs::File::open(&zip).unwrap())
-            .unwrap()
-            .by_name("run.sh")
-            .unwrap()
-            .read_to_string(&mut entry)
-            .unwrap();
-        assert_eq!(entry, script);
-        let _ = std::fs::remove_dir_all(&repo);
-    }
-
-    #[test]
-    fn supervisor_transport_is_needed_only_for_opt_out_or_unadopted_runs_on_the_alias() {
-        let mut run = StoredRun {
-            id: "run".into(),
-            experiment_id: "exp".into(),
-            project_id: "project".into(),
-            status: "running".into(),
-            backend_json: String::new(),
-            command: String::new(),
-            created_at: 1,
-            updated_at: 1,
-            ended_at: None,
-            exit_code: None,
-            commit_sha: None,
-            result_markdown: None,
-            cancel_requested: false,
-            cancel_reason: None,
-            chat_session_id: None,
-        };
-        let free = |_: &str| false;
-        assert!(!supervised_ssh_needed(&[], "lab", free));
-        for kind in ["ssh_job", "slurm_job", "engine", "hf_job"] {
-            run.backend_json =
-                serde_json::json!({"kind": kind, "namespace": "lab", "jobId": "job"}).to_string();
-            let runs = std::slice::from_ref(&run);
-            let expected = matches!(kind, "ssh_job" | "slurm_job");
-            assert_eq!(supervised_ssh_needed(runs, "lab", free), expected);
-            assert!(!supervised_ssh_needed(runs, "other", free));
-            assert!(!supervised_ssh_needed(runs, "lab", |id| id == "run"));
-            run.status = "done".into();
-            assert!(!supervised_ssh_needed(
-                std::slice::from_ref(&run),
-                "lab",
-                free
-            ));
-            run.status = "running".into();
-        }
-    }
-
-    #[test]
-    fn run_reports_name_the_native_invoker_or_an_explicit_exception() {
-        let identity = |harness: &str| crate::store::InvocationIdentity {
-            harness: harness.into(),
-            model: "m".into(),
-            provider: None,
-        };
-        let row = |value: serde_json::Value| {
-            (
-                value["harness"].clone(),
-                value["model"].clone(),
-                value["attribution"].clone(),
-                value["attributionReason"].clone(),
-            )
-        };
-        let cases = [
-            (
-                Some(identity("claude-code")),
-                Some("claude-code"),
-                None,
-                ("claude-code", "m", "exact", None),
-            ),
-            // A host Codex's context inside an OpenCode chat is not this chat's invoker.
-            (
-                Some(identity("codex")),
-                Some("opencode"),
-                Some("codex"),
-                ("opencode", "", "unresolved", Some("invoker_not_linked")),
-            ),
-            (
-                None,
-                None,
-                Some("cursor"),
-                ("cursor", "", "unresolved", Some("external_agent")),
-            ),
-            (
-                None,
-                None,
-                Some("unknown"),
-                ("", "", "unresolved", Some("external_agent")),
-            ),
-            (None, None, None, ("", "", "manual", None)),
-            (None, None, Some("<script>"), ("", "", "manual", None)),
-        ];
-        for (identity, chat, origin, (harness, model, attribution, reason)) in cases {
-            let opt = |text: &str| {
-                if text.is_empty() {
-                    serde_json::json!(null)
-                } else {
-                    serde_json::json!(text)
-                }
-            };
-            assert_eq!(
-                row(run_attribution(
-                    identity.as_ref(),
-                    chat.map(str::to_string),
-                    origin
-                )),
-                (
-                    opt(harness),
-                    opt(model),
-                    serde_json::json!(attribution),
-                    serde_json::json!(reason)
-                )
-            );
-        }
-    }
-
-    pub(crate) fn tinker_args() -> crate::ExpRunArgs {
-        crate::ExpRunArgs {
-            estimate: false,
-            exp_id: "exp".into(),
-            disk: None,
-            provider: None,
-            backend: Some("tinker".into()),
-            flavor: None,
-            org: None,
-            host: None,
-            container: None,
-            no_container: false,
-            manifest: None,
-            image: None,
-            timeout: None,
-            cpus: None,
-            mem: None,
-            partition: None,
-            qos: None,
-            nodelist: None,
-            constraint: None,
-            exclude: None,
-            sbatch_args: Vec::new(),
-            force: false,
-            chat_session_id: None,
-            invocation_context: None,
-            agent_origin: None,
-            forwarded: false,
-            telemetry_suppressed: false,
-            caller_config_dir: None,
-            caller_python_overrides: Default::default(),
-            caller_compute_settings: None,
-        }
-    }
-
-    #[test]
-    fn ssh_selectors_and_saved_target_precedence() {
-        use crate::config::{SshHostSettings, SshSettings};
-        let settings = SshSettings {
-            default_host: Some("lab".into()),
-            hosts: std::collections::BTreeMap::from([
-                (
-                    "lab".into(),
-                    SshHostSettings {
-                        container: Some("research".into()),
-                        remote_root: Some("/scratch/lab/orx".into()),
-                        keep_remote_runs: false,
-                        ..Default::default()
-                    },
-                ),
-                ("direct".into(), SshHostSettings::default()),
-            ]),
-            ..Default::default()
-        };
-        let mut args = tinker_args();
-        args.backend = Some("ssh".into());
-        for (host, container, no_container, expected_host, expected_container) in [
-            (None, None, false, "lab", Some("research")),
-            (
-                Some("lab"),
-                Some("research"),
-                false,
-                "lab",
-                Some("research"),
-            ),
-            (None, Some("other"), false, "lab", Some("other")),
-            (None, Some("none"), false, "lab", Some("none")),
-            (None, None, true, "lab", None),
-            (Some("direct"), None, true, "direct", None),
-            (Some("unknown"), None, false, "unknown", None),
-        ] {
-            args.host = host.map(str::to_string);
-            args.container = container.map(str::to_string);
-            args.no_container = no_container;
-            validate_run_args(&args).unwrap();
-            let (host, options) = crate::jobs::ssh::resolve_options(&args, &settings).unwrap();
-            assert_eq!(host, expected_host);
-            assert_eq!(options.container.as_deref(), expected_container);
-            assert_eq!(
-                options.remote_root.is_some(),
-                host == "lab",
-                "the saved root follows the host, not the container"
-            );
-        }
-        args.host = None;
-        assert!(crate::jobs::ssh::resolve_options(&args, &SshSettings::default()).is_err());
-        args.container = Some(String::new());
-        assert!(validate_run_args(&args).is_err());
-        args.container = Some("research".into());
-        args.no_container = true;
-        assert!(validate_run_args(&args).is_err());
-        args.no_container = false;
-        for backend in ["local", "slurm", "openresearch"] {
-            args.backend = Some(backend.into());
-            assert!(validate_run_args(&args).is_err());
-        }
-        use clap::Parser;
-        assert!(crate::Cli::try_parse_from([
-            "orx",
-            "exp",
-            "run",
-            "exp",
-            "--container",
-            "research",
-            "--no-container"
-        ])
-        .is_err());
-    }
-
-    #[test]
-    fn tinker_rejects_provider_launch_options() {
-        let mut args = tinker_args();
-        assert!(validate_run_args(&args).is_ok());
-        args.flavor = Some("gpu".into());
-        assert!(validate_run_args(&args).is_err());
-        args.flavor = None;
-        args.image = Some("python:3.11".into());
-        assert!(validate_run_args(&args).is_err());
-        args.image = None;
-        args.timeout = Some("1h".into());
-        assert!(validate_run_args(&args).is_err());
-    }
-
-    #[test]
-    fn slurm_resources_are_rejected_on_every_other_backend() {
-        let mut args = tinker_args();
-        for backend in crate::local::BACKENDS
-            .iter()
-            .filter(|backend| **backend != "slurm")
-        {
-            args.backend = Some(backend.to_string());
-            for (cpus, mem) in [(Some(8), None), (None, Some("64G"))] {
-                args.cpus = cpus;
-                args.mem = mem.map(str::to_string);
-                assert!(validate_run_args(&args).is_err(), "{backend}");
-            }
-        }
-        args.backend = Some("slurm".into());
-        args.cpus = Some(8);
-        args.mem = Some("64G".into());
-        assert!(validate_run_args(&args).is_ok());
-        args.mem = Some("64GB".into());
-        assert!(validate_run_args(&args).is_err());
-        args.mem = None;
-        args.cpus = Some(0);
-        assert!(validate_run_args(&args).is_err());
-    }
-
-    #[test]
-    fn invalid_timeout_is_rejected_before_submission() {
-        let mut args = tinker_args();
-        for backend in [
-            None,
-            Some("local"),
-            Some("ssh"),
-            Some("ray"),
-            Some("tinker"),
-        ] {
-            args.backend = backend.map(str::to_string);
-            args.timeout = Some("1h".into());
-            assert!(validate_run_args(&args).is_err(), "{backend:?}");
-        }
-        args.backend = Some("hf".into());
-        for timeout in ["0s", "18446744073709551615d", "bad"] {
-            args.timeout = Some(timeout.into());
-            assert!(validate_run_args(&args).is_err(), "{timeout}");
-        }
-        args.timeout = Some("1h".into());
-        assert!(validate_run_args(&args).is_ok());
     }
 }

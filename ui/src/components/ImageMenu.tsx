@@ -10,7 +10,6 @@ function shownImage(element: HTMLElement | null) {
   return element instanceof HTMLImageElement ? element : element?.querySelector("img") ?? null;
 }
 
-/** Replaces the webview's image menu on `children`, an image or the control wrapping one. */
 export function ImageMenu({ src, name, children }: { src: string; name: string; children: ReactElement }) {
   const { portalContainer } = useContext(WorkspaceDomContext);
   const trigger = useRef<HTMLElement>(null);

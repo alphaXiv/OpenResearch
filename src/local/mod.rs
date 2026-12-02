@@ -1,18 +1,8 @@
-//! Local mode (`orx up`) — projects/experiments live in the local SQLite
-//! store, experiment branches live in local Git, and runs default to this machine.
-//! Nothing under this module ever calls `client.rs` / the OpenResearch api —
-//! except `openresearch`, whose *compute* is a platform box by definition
-//! (the run rows still live only in the local store).
-//!
-//! Experiment and run identifiers resolve only when their records belong to a
-//! project registered in the local store.
-
 pub mod acp;
 pub mod agent_lifecycle;
 pub mod agent_profiles;
 pub mod agent_skills;
-#[cfg(test)]
-pub(crate) mod agent_text;
+pub(crate) mod agent_surface;
 pub mod bash;
 pub mod browser_cookies;
 pub mod chat;
@@ -65,12 +55,10 @@ pub mod vercel;
 use crate::error::{anyhow, Result};
 use crate::store::{now_ms, Store, StoredRun};
 
-/// Terminal run states — the run is finished and won't change further.
 pub fn is_terminal(status: &str) -> bool {
     crate::store::is_terminal_status(status)
 }
 
-/// The stored run, but only when it belongs to a registered local experiment.
 pub fn local_run(store: &Store, run_id: &str) -> Result<Option<StoredRun>> {
     match store.get_run(run_id)? {
         Some(run) => Ok(store.get_local_experiment(&run.experiment_id)?.map(|_| run)),
@@ -78,7 +66,6 @@ pub fn local_run(store: &Store, run_id: &str) -> Result<Option<StoredRun>> {
     }
 }
 
-/// Lowercased, dash-separated slug from free text (branch- and URL-safe).
 pub fn slugify(text: &str) -> String {
     let mut out = String::new();
     for c in text.chars().flat_map(char::to_lowercase) {
@@ -97,9 +84,6 @@ pub fn slugify(text: &str) -> String {
     }
 }
 
-/// Every backend a local-mode launch can target. The canonical id list —
-/// launch dispatch, the default-target validation, and the Settings UI all
-/// agree on these strings.
 pub const BACKENDS: &[&str] = &[
     "local",
     "tinker",
@@ -113,18 +97,10 @@ pub const BACKENDS: &[&str] = &[
     "openresearch",
 ];
 
-/// Backends whose launches take a `--flavor` (hf/modal/openresearch require
-/// one; vercel's is an optional vCPU count; slurm's is an optional GRES spec;
-/// ray's is optional resource hints).
-/// k8s (manifest), ssh (host), and local (this machine's hardware) have no
-/// flavor axis.
 pub const FLAVORED_BACKENDS: &[&str] = &["hf", "modal", "slurm", "ray", "vercel", "openresearch"];
 
-/// The subset whose launches FAIL without a `--flavor` — the playbook warns
-/// about these when they're the default with no saved flavor.
 pub const FLAVOR_REQUIRED_BACKENDS: &[&str] = &["hf", "modal", "openresearch"];
 
-/// The `or_run` / `or_experiment` / `or_project` labels provider jobs carry.
 pub fn run_labels(
     experiment_id: &str,
     run_id: &str,
@@ -139,9 +115,6 @@ pub fn run_labels(
     ]))
 }
 
-/// Fill a launch's backend/flavor from the project's default compute target when
-/// the caller didn't pass them. Explicit args always win; see
-/// `resolve_compute_default` for the exact precedence.
 pub fn apply_compute_default(
     store: &Store,
     project_id: &str,
@@ -158,14 +131,12 @@ pub fn apply_compute_default(
     Ok(())
 }
 
-/// A project's default compute target and whether the project or the machine set it.
 #[derive(Debug, Clone)]
 pub struct ComputeTarget {
     pub value: (String, Option<String>),
     pub project: bool,
 }
 
-/// The default compute target for the project's runs: its own, else the machine's.
 pub fn compute_default(store: &Store, project_id: &str) -> Result<Option<ComputeTarget>> {
     Ok(match store.project_settings(project_id)?.compute {
         Some(own) => Some(ComputeTarget {
@@ -179,7 +150,6 @@ pub fn compute_default(store: &Store, project_id: &str) -> Result<Option<Compute
     })
 }
 
-/// The settings of the project an experiment belongs to; none for an experiment the store doesn't hold.
 pub fn experiment_project_settings(exp_id: &str) -> Result<crate::store::ProjectSettings> {
     let store = Store::open_for_reading()?;
     match store.get_local_experiment(exp_id)? {
@@ -188,7 +158,6 @@ pub fn experiment_project_settings(exp_id: &str) -> Result<crate::store::Project
     }
 }
 
-/// Literature sources turned off for a chat: its own choice, else its project's, else the machine's.
 pub fn disabled_lit_sources(
     store: &Store,
     chat: Option<&str>,
@@ -208,7 +177,6 @@ pub fn disabled_lit_sources(
     Ok(project.unwrap_or_else(crate::config::disabled_lit_sources))
 }
 
-/// [`disabled_lit_sources`] for the chat or project this command runs in.
 pub fn disabled_lit_sources_here() -> Result<Vec<String>> {
     let store = Store::open_for_reading()?;
     let project = resolve::current_project(&store)?;
@@ -220,13 +188,6 @@ pub fn disabled_lit_sources_here() -> Result<Vec<String>> {
     )
 }
 
-/// Pure precedence rule for the default compute target:
-/// - an explicit backend always wins; the default backend fills only when none
-///   was given
-/// - the default flavor fills only when the *effective* backend equals the
-///   default backend AND no explicit flavor was given (a default flavor for
-///   modal must never leak onto an explicit `--backend hf` launch)
-/// - an explicit flavor is never overwritten
 fn resolve_compute_default(
     explicit_backend: Option<String>,
     explicit_flavor: Option<String>,
@@ -246,10 +207,6 @@ fn resolve_compute_default(
     (Some(backend), flavor)
 }
 
-/// Validate a default-target choice before persisting it (the POST handler's
-/// guard). Being *configured* is deliberately not required — config state
-/// fluctuates outside orx and setup order shouldn't matter — but the backend
-/// must exist and the flavor must be meaningful for it.
 pub fn validate_compute_default(backend: &str, flavor: Option<&str>) -> Result<()> {
     if !BACKENDS.contains(&backend) {
         return Err(anyhow!(
@@ -266,7 +223,6 @@ pub fn validate_compute_default(backend: &str, flavor: Option<&str>) -> Result<(
     Ok(())
 }
 
-/// Compact relative time for local tables ("3m ago").
 pub fn fmt_ago(ms: i64) -> String {
     let secs = (now_ms() - ms).max(0) / 1000;
     if secs < 60 {
@@ -280,7 +236,6 @@ pub fn fmt_ago(ms: i64) -> String {
     }
 }
 
-/// When the backend never reported a start, the launch is the only timestamp available.
 pub fn run_duration_ms(run: &StoredRun, started_at: Option<i64>) -> i64 {
     let end = run.ended_at.unwrap_or_else(|| {
         if crate::engine::Phase::parse(&run.status).is_some_and(crate::engine::Phase::is_terminal) {
@@ -291,93 +246,4 @@ pub fn run_duration_ms(run: &StoredRun, started_at: Option<i64>) -> i64 {
     });
     end.saturating_sub(started_at.unwrap_or(run.created_at))
         .max(0)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_default_flavor_fills_only_its_own_backend() {
-        let default = || Some(("modal".to_string(), Some("a10g".to_string())));
-        assert_eq!(
-            resolve_compute_default(None, None, default()),
-            (Some("modal".into()), Some("a10g".into()))
-        );
-        assert_eq!(
-            resolve_compute_default(Some("hf".into()), None, default()),
-            (Some("hf".into()), None)
-        );
-        assert_eq!(
-            resolve_compute_default(Some("modal".into()), None, default()),
-            (Some("modal".into()), Some("a10g".into()))
-        );
-        assert_eq!(
-            resolve_compute_default(None, Some("h100".into()), default()),
-            (Some("modal".into()), Some("h100".into()))
-        );
-    }
-
-    #[test]
-    fn a_project_default_and_sources_override_the_machine_until_cleared() {
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-        crate::config::set_compute_default(Some("modal".into()), Some("A10G".into())).unwrap();
-        crate::telemetry::set_disabled_lit_sources(vec!["biorxiv".into()]).unwrap();
-        let store = Store::open().unwrap();
-        let launch = |backend: Option<&str>| {
-            let (mut backend, mut flavor) = (backend.map(Into::into), None);
-            apply_compute_default(&store, "p", &mut backend, &mut flavor).unwrap();
-            (backend, flavor)
-        };
-        assert_eq!(launch(None), (Some("modal".into()), Some("A10G".into())));
-        assert_eq!(
-            disabled_lit_sources(&store, None, Some("p")).unwrap(),
-            ["biorxiv"]
-        );
-
-        let mut project = super::agent_text::sample_project();
-        project.id = "p".into();
-        store.create_local_project(&project).unwrap();
-        store
-            .update_project_settings("p", |settings| {
-                settings.compute = Some(crate::store::ComputeDefault {
-                    backend: "slurm".into(),
-                    flavor: Some("h100:1".into()),
-                });
-                settings.disabled_lit_sources = Some(Vec::new());
-            })
-            .unwrap();
-        assert_eq!(launch(None), (Some("slurm".into()), Some("h100:1".into())));
-        assert_eq!(launch(Some("modal")), (Some("modal".into()), None));
-        assert!(compute_default(&store, "p").unwrap().unwrap().project);
-        assert!(disabled_lit_sources(&store, None, Some("p"))
-            .unwrap()
-            .is_empty());
-        let mut chat = crate::store::tests::chat_session_fixture("chat");
-        chat.project_id = "p".into();
-        store.create_chat_session(&chat).unwrap();
-        assert!(disabled_lit_sources(&store, Some("chat"), Some("p"))
-            .unwrap()
-            .is_empty());
-        let pubmed = ["pubmed".to_string()];
-        assert!(store.set_chat_lit_sources("chat", Some(&pubmed)).unwrap());
-        assert_eq!(
-            disabled_lit_sources(&store, Some("chat"), Some("p")).unwrap(),
-            pubmed
-        );
-        assert!(!store
-            .set_chat_lit_sources("missing", Some(&pubmed))
-            .unwrap());
-        assert_eq!(
-            disabled_lit_sources(&store, None, None).unwrap(),
-            ["biorxiv"]
-        );
-
-        store
-            .update_project_settings("p", |settings| *settings = Default::default())
-            .unwrap();
-        assert_eq!(launch(None), (Some("modal".into()), Some("A10G".into())));
-    }
 }

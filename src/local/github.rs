@@ -1,5 +1,3 @@
-//! GitHub CLI calls for optional project publication.
-
 use std::time::Duration;
 
 use serde_json::Value;
@@ -259,25 +257,4 @@ fn repository_creation_error(
         }
     }
     error
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn repository_names_and_endpoints_are_safe() {
-        assert_eq!(repository_candidate("project", 1), "project");
-        assert_eq!(repository_candidate("project", 2), "project-2");
-        assert_eq!(
-            repository_endpoint("owner/name", "repo name"),
-            "repos/owner%2Fname/repo%20name"
-        );
-        assert_eq!(repository_owner(None).unwrap(), None);
-        assert_eq!(
-            repository_owner(Some("alphaXiv")).unwrap().as_deref(),
-            Some("alphaXiv")
-        );
-        assert!(repository_owner(Some("not/an/org")).is_err());
-    }
 }

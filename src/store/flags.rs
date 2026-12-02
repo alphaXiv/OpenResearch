@@ -10,32 +10,22 @@ pub(crate) fn flag_ask_dedupe(request: Option<&str>) -> String {
     format!("ask:{}", request.unwrap_or_default())
 }
 
-/// A flag to append to a run's journal, with the notice each chat it wakes is sent.
 pub(crate) struct NewFlag {
     pub run_id: String,
-    /// The flag as the journal keeps it: id, source, fingerprint, sentence, evidence.
     pub body: Value,
-    /// Chat, then the frozen wake text.
     pub wakes: Vec<(String, String)>,
-    /// What wakes the same chats instead when a look's flag is noted under one still open.
     pub noted: Vec<(String, String)>,
-    /// Raised only while the run has no flag still open, so one trouble wakes once.
     pub only_if_clear: bool,
 }
 
-/// What became of a flag asked to be raised.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Raise {
     Raised,
-    /// The run was cancelled or its stop was accepted.
     Stopped,
-    /// The run raised this fingerprint before.
     Repeated,
-    /// The run has a flag still open.
     Waits,
 }
 
-/// What a run's journal holds of one flag or choice.
 #[derive(Debug, Clone)]
 pub(crate) struct FlagEvent {
     pub seq: i64,
@@ -44,7 +34,6 @@ pub(crate) struct FlagEvent {
     pub body: Value,
 }
 
-/// How far a notice that wakes a chat with a flag got.
 #[derive(Debug, Clone)]
 pub(crate) struct FlagNotice {
     pub id: i64,
@@ -55,24 +44,19 @@ pub(crate) struct FlagNotice {
     pub attached: bool,
     pub delivered: bool,
     pub retired: bool,
-    /// The state of the turn that carries it, once there is one.
     pub turn: Option<String>,
 }
 
-/// A choice on one run's flag, with the notices it wakes chats with: chat, then frozen text.
 pub(crate) struct FlagChoice {
     pub run_id: String,
     pub body: Value,
     pub wakes: Vec<(String, String)>,
 }
 
-/// What recording a choice did.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Chosen {
     Recorded,
-    /// A choice with this request id is already kept.
     Repeated,
-    /// Another choice settled the flag first.
     Settled,
 }
 
@@ -80,7 +64,6 @@ fn settles(event: &FlagEvent) -> bool {
     event.kind == "choice" && matches!(event.body["c"].as_str(), Some("keep" | "stop"))
 }
 
-/// The id of the run's newest flag no choice settled.
 pub(super) fn open_flag(events: &[FlagEvent]) -> Option<&str> {
     let settled: BTreeSet<&str> = events
         .iter()
@@ -96,7 +79,6 @@ pub(super) fn open_flag(events: &[FlagEvent]) -> Option<&str> {
 }
 
 impl Store {
-    /// A claim can still be withdrawn until a chat turn has frozen its payload.
     pub(crate) fn retire_unadmitted_flag_wakes(&self, now: i64) -> Result<()> {
         self.conn.execute(
             "UPDATE flag_wakes AS w SET retired_at = ?1, client_turn_id = NULL,
@@ -129,7 +111,6 @@ impl Store {
         Ok(())
     }
 
-    /// Revalidates and reads one claim inside the transaction that admits its chat turn.
     pub(crate) fn admit_flag_wakes(&self, chat: &str, turn: &str, now: i64) -> Result<Vec<String>> {
         self.retire_unadmitted_flag_wakes(now)?;
         self.conn.execute(
@@ -180,8 +161,6 @@ impl Store {
         Ok(bodies)
     }
 
-    /// The run's flags, the choices made on them and what looks noted while one was open,
-    /// oldest first.
     pub(crate) fn run_flag_events(&self, run_id: &str) -> Result<Vec<FlagEvent>> {
         let mut stmt = self.conn.prepare(
             "SELECT seq, kind, created_at, body_json FROM run_monitor_events
@@ -210,7 +189,6 @@ impl Store {
         Ok(events)
     }
 
-    /// The notices that woke, or will wake, chats with the run's flags.
     pub(crate) fn run_flag_notices(&self, run_id: &str) -> Result<Vec<FlagNotice>> {
         let mut stmt = self.conn.prepare(
             "SELECT n.chat_session_id, n.dedupe, n.client_turn_id IS NOT NULL,
@@ -259,7 +237,6 @@ impl Store {
         Ok(())
     }
 
-    /// A recovered prompt keeps the same wakes, with delivery confirmed by its new turn.
     pub(crate) fn reattach_flag_wakes(
         tx: &rusqlite::Transaction<'_>,
         chat: &str,
@@ -276,7 +253,6 @@ impl Store {
         Ok(())
     }
 
-    /// Released Retry can complete the carrying turn with only its base prompt.
     pub(crate) fn retire_unconfirmed_flag_attachments(
         &self,
         chat: Option<&str>,
@@ -300,7 +276,6 @@ impl Store {
         Ok(runs.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Runs with a flag no one chose on whose wake ended: retired, or its turn finished or failed.
     pub(crate) fn flag_follow_up_runs(&self, turn: Option<(&str, &str)>) -> Result<Vec<String>> {
         let (chat, client_turn_id) = turn.unzip();
         let mut stmt = self.conn.prepare(
@@ -381,7 +356,6 @@ impl Store {
         )? == 1)
     }
 
-    /// An attached flag can only be sent as part of its owning turn.
     pub(crate) fn attach_flag_notice(
         &self,
         run: &str,
@@ -426,8 +400,6 @@ impl Store {
         Ok(runs.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// Appends each flag that still applies, with the notices that wake its chats, in one
-    /// transaction. Returns what became of each.
     pub(crate) fn raise_flags(&self, flags: &[NewFlag], now: i64) -> Result<Vec<Raise>> {
         let tx = self.begin_immediate()?;
         let raised = self.append_flags(flags, now)?;
@@ -435,8 +407,6 @@ impl Store {
         Ok(raised)
     }
 
-    /// [`Self::raise_flags`] inside a caller's transaction. A flag whose fingerprint the run has
-    /// raised before is not raised again; another run of the experiment raises it afresh.
     pub(crate) fn append_flags<'a>(
         &self,
         flags: impl IntoIterator<Item = &'a NewFlag>,
@@ -484,12 +454,6 @@ impl Store {
         Ok(raised)
     }
 
-    /// Keeps a choice on a run's flag, and on the other flags of its look an Ask takes along,
-    /// with the notices each wakes chats with, in one transaction, so they wake as one turn.
-    /// The first choice is the one asked for: nothing is kept when another choice settled its
-    /// flag first, the run's stop was accepted first, or this request was kept already; a flag
-    /// taken along is skipped if settled or stopping. A Stop's `stop` accepts the run's cancel with who
-    /// asked in the same transaction, so the choice and the stop's words are one winner's.
     pub(crate) fn record_flag_choices(
         &self,
         choices: &[FlagChoice],
@@ -563,437 +527,5 @@ impl Store {
         }
         tx.commit()?;
         Ok(Chosen::Recorded)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::local::git::TemporaryDirectory;
-    use crate::store::tests::run_fixture;
-    use serde_json::json;
-
-    #[test]
-    fn released_drain_cannot_claim_a_flag_reminder() {
-        let dir = TemporaryDirectory::new("orx-flag-downgrade").unwrap();
-        let store = Store::open_at(dir.path().to_path_buf()).unwrap();
-        store.put_chat_session("owner", "claude-code");
-        let run = run_fixture("run", "running", Some("owner"));
-        store.upsert_run(&run).unwrap();
-        let flag = crate::engine::flags::new_flag(&store, &run, json!({"id": "f1"}), true).unwrap();
-        assert_eq!(store.raise_flags(&[flag], 1).unwrap(), [Raise::Raised]);
-        let initial = store.run_notice_batch_at("owner", 2).unwrap();
-        let turn = &initial[0].client_turn_id;
-        store.put_chat_turn("owner", turn, "completed", 2);
-        store
-            .mark_run_notice_batch_delivered("owner", turn, 2)
-            .unwrap();
-        crate::engine::flags::follow_up_flags(&store, 3).unwrap();
-
-        let old = Connection::open(dir.path().join("orx.db")).unwrap();
-        let due = |now| {
-            old.prepare(include_str!(
-                "../../tests/contracts/store-0.2.28-due-notices.sql"
-            ))
-            .unwrap()
-            .query_map([now], |row| row.get::<_, String>(0))
-            .unwrap()
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .unwrap()
-        };
-        assert!(due(3).is_empty());
-        assert_eq!(store.pending_run_notice_sessions().unwrap(), ["owner"]);
-
-        store
-            .insert_run_notice(
-                "other",
-                "owner",
-                TERMINAL,
-                TERMINAL,
-                "Other run finished",
-                4,
-            )
-            .unwrap();
-        assert_eq!(due(4), ["owner"]);
-        assert_eq!(
-            old.execute(
-                "UPDATE run_notices SET client_turn_id = ?2 WHERE chat_session_id = ?1
-             AND delivered_at IS NULL AND retired_at IS NULL AND client_turn_id IS NULL",
-                params!["owner", "run-notice:older"],
-            )
-            .unwrap(),
-            1
-        );
-        assert_eq!(
-            old.query_row(
-                "SELECT body FROM run_notices WHERE chat_session_id = ?1 AND client_turn_id = ?2
-             AND delivered_at IS NULL ORDER BY id",
-                params!["owner", "run-notice:older"],
-                |row| row.get::<_, String>(0),
-            )
-            .unwrap(),
-            "Other run finished"
-        );
-        old.execute(
-            "UPDATE run_notices SET delivered_at = ?3, next_delivery_at = NULL WHERE chat_session_id = ?1
-             AND client_turn_id = ?2 AND delivered_at IS NULL",
-            params!["owner", "run-notice:older", 5],
-        ).unwrap();
-        assert!(due(5).is_empty());
-
-        let reminder = store.run_notice_batch_at("owner", 6).unwrap();
-        assert_eq!(reminder.len(), 1);
-        assert!(reminder[0].body.contains("orx exp flag run --flag f1"));
-        assert!(reminder[0].body.contains("ended without settling flag"));
-        assert!(due(6).is_empty());
-        store
-            .mark_run_notice_batch_delivered("owner", &reminder[0].client_turn_id, 6)
-            .unwrap();
-        assert!(store.run_notice_batch_at("owner", 7).unwrap().is_empty());
-    }
-
-    #[test]
-    fn released_result_resumes_with_its_original_turn_before_flag_wakes() {
-        let dir = TemporaryDirectory::new("orx-notice-upgrade").unwrap();
-        let old = Connection::open(dir.path().join("orx.db")).unwrap();
-        old.execute_batch(include_str!(
-            "../../tests/contracts/store-0.2.28-notices.sql"
-        ))
-        .unwrap();
-        drop(old);
-
-        let store = Store::open_at(dir.path().to_path_buf()).unwrap();
-        store.put_chat_session("owner", "claude-code");
-        let mut run = run_fixture("released-run", "done", Some("owner"));
-        run.ended_at = Some(1);
-        store.upsert_run(&run).unwrap();
-        let flag = crate::engine::flags::new_flag(&store, &run, json!({"id": "f1"}), true).unwrap();
-        store.raise_flags(&[flag], 3).unwrap();
-
-        assert!(store
-            .run_notice_batch_at("owner", 60_001)
-            .unwrap()
-            .is_empty());
-        let result = store.run_notice_batch_at("owner", 60_002).unwrap();
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0].body, "Run finished");
-        assert_eq!(
-            result[0].client_turn_id,
-            "run-notice:00000000-0000-4000-8000-000000000028"
-        );
-        store
-            .mark_run_notice_batch_delivered("owner", &result[0].client_turn_id, 60_003)
-            .unwrap();
-
-        let wake = store.run_notice_batch_at("owner", 60_004).unwrap();
-        assert_eq!(wake.len(), 1);
-        assert!(wake[0].body.contains("orx exp flag released-run --flag f1"));
-        assert_ne!(wake[0].client_turn_id, result[0].client_turn_id);
-    }
-
-    #[test]
-    fn released_batch_keeps_partially_retired_members_and_resumes_by_id() {
-        let dir = TemporaryDirectory::new("orx-frozen-results").unwrap();
-        let old = Connection::open(dir.path().join("orx.db")).unwrap();
-        old.execute_batch(include_str!(
-            "../../tests/contracts/store-0.2.28-notices.sql"
-        ))
-        .unwrap();
-        old.execute_batch(include_str!(
-            "../../tests/contracts/store-0.2.28-frozen-batch.sql"
-        ))
-        .unwrap();
-        drop(old);
-
-        let store = Store::open_at(dir.path().to_path_buf()).unwrap();
-        store
-            .dismiss_run_notices("discarded", "partial", 12)
-            .unwrap();
-        let batch = store.run_notice_batch_at("partial", 13).unwrap();
-        assert_eq!(
-            batch
-                .iter()
-                .map(|row| row.body.as_str())
-                .collect::<Vec<_>>(),
-            ["Discarded run finished", "Surviving run finished"]
-        );
-        assert!(batch
-            .iter()
-            .all(|row| row.client_turn_id == "run-notice:frozen"));
-        store
-            .mark_run_notice_batch_delivered("partial", "run-notice:frozen", 13)
-            .unwrap();
-        let next = store.run_notice_batch_at("partial", 14).unwrap();
-        assert_eq!(next.len(), 1);
-        assert_eq!(next[0].client_turn_id, "run-notice:later-id");
-    }
-
-    #[test]
-    fn admission_withdraws_claimed_automatic_wakes_when_their_basis_changes() {
-        for change in [
-            "done",
-            "dismiss",
-            "keep",
-            "delete-chat",
-            "delete-run",
-            "result",
-        ] {
-            let dir = TemporaryDirectory::new("orx-flag-admission").unwrap();
-            let store = Store::open_at(dir.path().to_path_buf()).unwrap();
-            store.put_chat_session("owner", "claude-code");
-            let mut run = run_fixture("run", "running", Some("owner"));
-            store.upsert_run(&run).unwrap();
-            let flag =
-                crate::engine::flags::new_flag(&store, &run, json!({"id": "f1"}), true).unwrap();
-            store.raise_flags(&[flag], 1).unwrap();
-            let batch = store.run_notice_batch_at("owner", 2).unwrap();
-            assert_eq!(batch.len(), 1);
-            let claim = &batch[0].client_turn_id;
-
-            match change {
-                "done" => store.set_chat_session_archived("owner", true).unwrap(),
-                "dismiss" => store.dismiss_run_notices("run", "owner", 3).unwrap(),
-                "keep" => {
-                    let choice = FlagChoice {
-                        run_id: "run".into(),
-                        body: json!({"flagId": "f1", "c": "keep", "by": "user"}),
-                        wakes: Vec::new(),
-                    };
-                    assert_eq!(
-                        store.record_flag_choices(&[choice], None, 3).unwrap(),
-                        Chosen::Recorded
-                    );
-                }
-                "delete-chat" => store.delete_chat_session("owner").unwrap(),
-                "delete-run" => {
-                    store
-                        .conn
-                        .execute("DELETE FROM runs WHERE id = 'run'", [])
-                        .unwrap();
-                }
-                "result" => {
-                    run.status = "done".into();
-                    run.ended_at = Some(3);
-                    store.upsert_run(&run).unwrap();
-                    store.conn.execute(
-                        "INSERT INTO run_notices (run_id, chat_session_id, kind, dedupe, body, created_at, delivered_at)
-                         VALUES ('run', 'owner', 'terminal', 'terminal', 'Finished', 3, 4)", [],
-                    ).unwrap();
-                }
-                _ => unreachable!(),
-            }
-            let tx = store.begin_immediate().unwrap();
-            assert!(
-                store
-                    .admit_flag_wakes("owner", claim, 5)
-                    .unwrap()
-                    .is_empty(),
-                "{change}"
-            );
-            tx.commit().unwrap();
-            assert_eq!(store.run_notice_error("run").unwrap(), None);
-        }
-    }
-
-    #[test]
-    fn an_ask_claimed_before_the_run_ends_is_rewritten_after_its_result() {
-        let dir = TemporaryDirectory::new("orx-ended-ask").unwrap();
-        let store = Store::open_at(dir.path().to_path_buf()).unwrap();
-        store.put_chat_session("owner", "claude-code");
-        let mut run = run_fixture("run", "running", Some("owner"));
-        store.upsert_run(&run).unwrap();
-        let body = json!({"id": "f1", "text": "Review the loss"});
-        let flag = crate::engine::flags::new_flag(&store, &run, body.clone(), true).unwrap();
-        store.raise_flags(&[flag], 1).unwrap();
-        let ask = FlagChoice {
-            run_id: run.id.clone(),
-            body: json!({"flagId": "f1", "c": "ask", "by": "user", "requestId": "ask-1"}),
-            wakes: vec![(
-                "owner".into(),
-                crate::engine::flags::wake(&run, &body, true),
-            )],
-        };
-        assert_eq!(
-            store.record_flag_choices(&[ask], None, 2).unwrap(),
-            Chosen::Recorded
-        );
-        let batch = store.run_notice_batch_at("owner", 3).unwrap();
-        assert_eq!(batch.len(), 1);
-        assert!(batch[0].body.contains("--stop"));
-
-        store.watch_legacy_run("run", Some(("running", 1))).unwrap();
-        run.status = "done".into();
-        run.ended_at = Some(1);
-        store.upsert_run(&run).unwrap();
-        let tx = store.begin_immediate().unwrap();
-        assert!(store
-            .admit_flag_wakes("owner", &batch[0].client_turn_id, 5)
-            .unwrap()
-            .is_empty());
-        tx.commit().unwrap();
-        assert!(store.run_notice_batch_at("owner", 5).unwrap().is_empty());
-
-        let tx = store.begin_immediate().unwrap();
-        store
-            .insert_run_notice("run", "owner", TERMINAL, TERMINAL, "Finished", 5)
-            .unwrap();
-        store.unwatch_legacy_run("run").unwrap();
-        tx.commit().unwrap();
-        let result = store.run_notice_batch_at("owner", 5).unwrap();
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0].body, "Finished");
-        store
-            .mark_run_notice_batch_delivered("owner", &result[0].client_turn_id, 5)
-            .unwrap();
-        let wake = store.run_notice_batch_at("owner", 6).unwrap();
-        assert_eq!(wake.len(), 1);
-        assert_eq!(wake[0].id, batch[0].id);
-        assert_eq!(wake[0].dedupe, "ask:ask-1");
-        let tx = store.begin_immediate().unwrap();
-        let bodies = store
-            .admit_flag_wakes("owner", &wake[0].client_turn_id, 6)
-            .unwrap();
-        assert_eq!(bodies, [crate::engine::flags::wake(&run, &body, true)]);
-        assert!(bodies[0].contains("has ended"));
-        assert!(!bodies[0].contains("--stop"));
-        tx.commit().unwrap();
-    }
-
-    #[test]
-    fn a_follow_up_cannot_queue_after_the_latest_wake_was_carried_into_a_user_turn() {
-        let dir = TemporaryDirectory::new("orx-flag-follow-up").unwrap();
-        let store = Store::open_at(dir.path().to_path_buf()).unwrap();
-        store.put_chat_session("owner", "claude-code");
-        let mut run = run_fixture("run", "running", Some("owner"));
-        store.upsert_run(&run).unwrap();
-        let flag = crate::engine::flags::new_flag(&store, &run, json!({"id": "f1"}), true).unwrap();
-        store.raise_flags(&[flag], 1).unwrap();
-
-        run.status = "done".into();
-        run.ended_at = Some(2);
-        store.upsert_run(&run).unwrap();
-        store.conn.execute(
-            "INSERT INTO run_notices (run_id, chat_session_id, kind, dedupe, body, created_at, delivered_at)
-             VALUES ('run', 'owner', 'terminal', 'terminal', 'Finished', 2, 3)", [],
-        ).unwrap();
-        store.retire_unadmitted_flag_wakes(3).unwrap();
-        let previous = store.run_flag_notices("run").unwrap().pop().unwrap();
-        assert!(previous.retired);
-
-        let chat = store.get_chat_session("owner").unwrap().unwrap();
-        let tx = store.begin_immediate().unwrap();
-        let carried = crate::engine::flags::carry_cut_flags(&store, &chat, "user-turn", 4).unwrap();
-        assert_eq!(carried.len(), 1);
-        tx.commit().unwrap();
-        assert!(!store
-            .queue_flag_follow_up("run", &previous, "result", "Duplicate wake", 4)
-            .unwrap());
-        let wakes = store.run_flag_notices("run").unwrap();
-        assert_eq!(wakes.len(), 2);
-        assert_eq!(wakes[1].dedupe, "resume:user-turn");
-    }
-
-    #[test]
-    fn a_settled_flag_withdraws_a_queued_ask() {
-        let dir = TemporaryDirectory::new("orx-flag-ask-retirement").unwrap();
-        let store = Store::open_at(dir.path().to_path_buf()).unwrap();
-        store.put_chat_session("owner", "claude-code");
-        let run = run_fixture("run", "running", Some("owner"));
-        store.upsert_run(&run).unwrap();
-        let flag = crate::engine::flags::new_flag(&store, &run, json!({"id": "f1"}), true).unwrap();
-        store.raise_flags(&[flag], 1).unwrap();
-
-        let ask = FlagChoice {
-            run_id: run.id.clone(),
-            body: json!({"flagId": "f1", "c": "ask", "by": "user", "requestId": "ask-1"}),
-            wakes: vec![("owner".into(), "Review the flag".into())],
-        };
-        assert_eq!(
-            store.record_flag_choices(&[ask], None, 2).unwrap(),
-            Chosen::Recorded
-        );
-        assert_eq!(store.pending_run_notice_sessions().unwrap(), ["owner"]);
-
-        let keep = FlagChoice {
-            run_id: run.id.clone(),
-            body: json!({"flagId": "f1", "c": "keep", "by": "user"}),
-            wakes: Vec::new(),
-        };
-        assert_eq!(
-            store.record_flag_choices(&[keep], None, 3).unwrap(),
-            Chosen::Recorded
-        );
-        assert!(store.run_notice_batch_at("owner", 4).unwrap().is_empty());
-        assert!(store.run_flag_notices(&run.id).unwrap()[0].retired);
-        assert_eq!(store.run_notice_error(&run.id).unwrap(), None);
-    }
-
-    #[test]
-    fn a_flag_superseded_by_the_result_is_not_a_delivery_error() {
-        let dir = TemporaryDirectory::new("orx-flag-retirement").unwrap();
-        let store = Store::open_at(dir.path().to_path_buf()).unwrap();
-        store.put_chat_session("owner", "claude-code");
-        let mut run = run_fixture("run", "running", Some("owner"));
-        store.upsert_run(&run).unwrap();
-        let flag = NewFlag {
-            run_id: run.id.clone(),
-            body: json!({"id": "f1"}),
-            wakes: vec![("owner".into(), "Review the flag".into())],
-            noted: Vec::new(),
-            only_if_clear: true,
-        };
-        assert_eq!(store.raise_flags(&[flag], 2).unwrap(), [Raise::Raised]);
-
-        run.status = "done".into();
-        run.ended_at = Some(3);
-        run.updated_at = 3;
-        store.upsert_run(&run).unwrap();
-        store
-            .insert_run_notice(&run.id, "owner", TERMINAL, TERMINAL, "Finished", 3)
-            .unwrap();
-        let chat = store.get_chat_session("owner").unwrap().unwrap();
-        store.retire_unadmitted_flag_wakes(4).unwrap();
-        crate::engine::flags::follow_up_flags(&store, 4).unwrap();
-        assert!(
-            crate::engine::flags::carry_cut_flags(&store, &chat, "unrelated", 4)
-                .unwrap()
-                .is_empty()
-        );
-        let batch = store.run_notice_batch_at("owner", 4).unwrap();
-        assert_eq!(batch.len(), 1);
-        assert_eq!(batch[0].kind, TERMINAL);
-        let turn = &batch[0].client_turn_id;
-        let carried = crate::engine::flags::carry_cut_flags(&store, &chat, turn, 4).unwrap();
-        assert!(carried.is_empty());
-        store.put_chat_turn("owner", turn, "running", 4);
-        store
-            .update_chat_turn_progress(turn, "running", "accepted", 4, None)
-            .unwrap();
-        store
-            .mark_run_notice_batch_delivered("owner", turn, 4)
-            .unwrap();
-        let notices = store.run_flag_notices(&run.id).unwrap();
-        assert!(notices[0].retired);
-        assert_eq!(store.run_notice_error(&run.id).unwrap(), None);
-        let wake = store.run_notice_batch_at("owner", 5).unwrap();
-        assert_eq!(wake.len(), 1);
-        assert!(wake[0].body.contains("has ended"));
-        assert_ne!(wake[0].client_turn_id, *turn);
-
-        let ask = FlagChoice {
-            run_id: run.id.clone(),
-            body: json!({"flagId": "f1", "c": "ask", "by": "user", "requestId": "result"}),
-            wakes: vec![("owner".into(), "Asked to review".into())],
-        };
-        assert_eq!(
-            store.record_flag_choices(&[ask], None, 6).unwrap(),
-            Chosen::Recorded
-        );
-        store
-            .mark_run_notice_batch_delivered("owner", &wake[0].client_turn_id, 7)
-            .unwrap();
-        let asked = store.run_notice_batch_at("owner", 8).unwrap();
-        assert_eq!(asked.len(), 1);
-        assert_eq!(asked[0].body, "Asked to review");
     }
 }

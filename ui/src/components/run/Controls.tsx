@@ -7,7 +7,6 @@ import { useWorkspace } from "../../workspace";
 import { IconButton, Tooltip } from "../ui";
 import { confirmStop } from "./confirmStop";
 
-/** Stop while it runs; once it has ended there is nothing to stop, so the same place dismisses it. */
 export function Controls({ model, expanded, onToggle, expandable = true }: { model: RunModel; expandable?: boolean; expanded: boolean; onToggle: () => void }) {
   const workspace = useWorkspace();
   const dismiss = useMutate(mutDismissShownRun);

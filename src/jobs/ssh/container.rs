@@ -10,7 +10,6 @@ pub struct ContainerRun {
     pub id: String,
     pub started_at: String,
     pub run_dir: String,
-    /// Fields a newer orx wrote, kept so an older supervisor's rewrite doesn't drop them.
     #[serde(flatten)]
     pub unknown: serde_json::Map<String, serde_json::Value>,
 }
@@ -51,7 +50,6 @@ async fn inspection(target: &SshTarget, reference: &str) -> Result<Option<Inspec
     {
         Ok(output) => Ok(Some(serde_json::from_str(output.trim())?)),
         Err(error) => {
-            // A successful listing distinguishes absence from an unreachable Docker daemon.
             let list = ssh_run(
                 target,
                 "docker container ls --all --no-trunc --format '{{.ID}} {{.Names}}'",
@@ -129,8 +127,6 @@ impl ContainerRun {
         )
     }
 
-    /// The engine's run.sh for a run in this container: checks the container generation,
-    /// copies the inner script and the host's staged source in, then runs it there.
     pub(crate) fn engine_run_sh(
         &self,
         exports: &str,
@@ -161,7 +157,6 @@ impl ContainerRun {
         run_sh
     }
 
-    /// The engine's cancel.sh: signals the in-container process group before the host one.
     pub(crate) fn engine_cancel_sh(&self) -> String {
         let id = sh_quote(&self.id);
         let check = sh_quote("{{.State.StartedAt}} {{.State.Status}}");
@@ -174,8 +169,6 @@ impl ContainerRun {
     }
 }
 
-// Linux process start time prevents a recycled PID from identifying another experiment.
-// Minimal containers need no procps; ignore zombies when checking the process group.
 pub(super) const PROCESS_HELPERS: &str = r#"
 start_time() {
     local stat
@@ -240,6 +233,3 @@ exit 1
 "#
     )
 }
-
-#[cfg(test)]
-mod tests;

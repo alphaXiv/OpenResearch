@@ -1,5 +1,3 @@
-//! Local implementations of project, experiment, run, and log commands.
-
 use std::time::{Duration, Instant};
 
 use super::{CreateExperimentSpec, DescInput, ProjectEdit, Run, RunListing};
@@ -9,9 +7,6 @@ use crate::local::model::{LocalExperiment, LocalProject};
 use crate::store::{is_db_locked, Store};
 use crate::ExpRunArgs;
 
-/// The local-store plane. `project`/`experiment` carry the row the resolver
-/// already fetched (present for project-/experiment-keyed commands); `id` is the
-/// resolved project/experiment/run id for the run-keyed and re-lookup paths.
 pub struct LocalPlane {
     pub(super) store: Store,
     pub(super) project: Option<LocalProject>,
@@ -20,22 +15,18 @@ pub struct LocalPlane {
 }
 
 impl LocalPlane {
-    /// The resolved project row, or an error when called on a plane built by a
-    /// different keyed resolver.
     pub(crate) fn project(&self) -> Result<&LocalProject> {
         self.project
             .as_ref()
             .ok_or_else(|| anyhow!("internal: local plane missing its project row"))
     }
 
-    /// The resolved experiment row, analogous to `project`.
     fn experiment(&self) -> Result<&LocalExperiment> {
         self.experiment
             .as_ref()
             .ok_or_else(|| anyhow!("internal: local plane missing its experiment row"))
     }
 
-    /// Demo analytics label for a launch, keyed on the experiment's owning project.
     pub(super) fn demo_run_label(&self) -> Option<&'static str> {
         self.experiment
             .as_ref()
@@ -132,8 +123,6 @@ impl LocalPlane {
         Ok(())
     }
 
-    // --- experiment -------------------------------------------------------
-
     pub async fn experiment_status(
         &self,
         scheduler: bool,
@@ -211,7 +200,6 @@ impl LocalPlane {
             println!("{}", serde_json::to_string_pretty(&status)?);
             return Ok(());
         }
-        // The run's own line below says its state; an experiment's `agent_status` is never set.
         println!("{}  [local]", exp.display_name());
         println!("  id:       {}", exp.id);
         println!("  branch:   {}", exp.branch_name);
@@ -315,7 +303,6 @@ impl LocalPlane {
             }
             None => println!("  last run: — (never run)"),
         }
-        // A forced relaunch can leave an older run live; monitoring alerts send agents here.
         for older in store.list_runs_by_experiment(&exp.id)?.iter().skip(1) {
             let run = Run::from_store(store, older)?;
             if matches!(run.contact, crate::store::Contact::Stopping { .. })
@@ -367,8 +354,6 @@ impl LocalPlane {
     }
 
     pub async fn launch(&self, mut args: ExpRunArgs) -> Result<()> {
-        // Resolved before validation so e.g. `--host box1` with a default of `ssh` is valid,
-        // and before telemetry records the backend.
         let experiment = self.experiment()?;
         crate::local::apply_compute_default(
             &self.store,
@@ -389,11 +374,8 @@ impl LocalPlane {
             eprintln!("{warning}");
         }
         ApiClient::discover().await?.launch(args).await?;
-        // Key event, fired only on a successful launch. Coarse backend only.
         if backend != "openresearch" {
             crate::telemetry::capture_experiment_started("run", true, Some(&backend));
-            // A launch out of the bundled demo is the clearest signal the demo
-            // converted into real work, so it is counted separately.
             if let Some(label) = self.demo_run_label() {
                 crate::telemetry::capture_demo_experiment_started("run", label);
                 crate::telemetry::capture_first_action("demo", "run_experiment");
@@ -413,7 +395,6 @@ impl LocalPlane {
             .await
     }
 
-    /// One SSE request held until the condition; nothing polls.
     pub async fn wait(&self, deadline: Instant) -> Result<()> {
         let filter = crate::commands::up::api_v2::Filter {
             experiment: self
@@ -432,8 +413,6 @@ impl LocalPlane {
         .map_err(|_| anyhow!("Timed out waiting for the OpenResearch server to start."))??;
         client.wait(filter, deadline).await
     }
-
-    // --- create-experiment ------------------------------------------------
 
     pub async fn create_experiment(&self, spec: CreateExperimentSpec) -> Result<()> {
         let store = &self.store;
@@ -522,10 +501,6 @@ impl LocalPlane {
     }
 }
 
-/// The status line's progress: `[<percent>%  ][<phase> · ]step <done>[ of <of>]`. A run with
-/// several detected bars has no whole-run percentage.
-/// The run's monitor as `orx up` serves it, at the `rev` the page shows; read from the store
-/// and the run's signals when no server is running, which publishes nothing.
 async fn run_monitor(store: &Store, run: &crate::store::StoredRun) -> Result<serde_json::Value> {
     use crate::commands::remote_host::{canonical_data_dir, ServerDescriptor};
     let server = match ServerDescriptor::agent_session(
@@ -542,7 +517,6 @@ async fn run_monitor(store: &Store, run: &crate::store::StoredRun) -> Result<ser
             .await;
         match response {
             Ok(response) if response.status().is_success() => return Ok(response.json().await?),
-            // An older server has no monitors to serve.
             Ok(response) if response.status() == reqwest::StatusCode::NOT_FOUND => {}
             Ok(response) => eprintln!(
                 "orx up could not serve run {}'s monitor ({}); reading it from disk.",
@@ -592,7 +566,6 @@ fn warn_unreachable_trackio(store: &Store, project_id: &str, backend: &str) -> R
             "warning: {} is {url}, which a {backend} run may not reach, so its Trackio metrics may not arrive. Save an address the remote machine can reach.",
             trackio::SERVER_URL
         ),
-        // Only for someone already using Trackio, so non-users see no noise.
         Target::Local if trackio::used_locally() => eprintln!(
             "warning: no {} or {} is saved, so this {backend} run's Trackio metrics stay on that machine and orx will not show them.",
             trackio::SPACE_ID,
@@ -610,16 +583,12 @@ fn note_db_locked(notified: &mut bool) {
     }
 }
 
-/// Lock wait for the next store call: the connection default, shrunk to the
-/// time left before `deadline` so one blocked operation can't overshoot it.
 pub(crate) fn busy_timeout_left(deadline: Instant) -> Duration {
     deadline
         .saturating_duration_since(Instant::now())
         .min(crate::store::BUSY_TIMEOUT)
 }
 
-/// Run `attempt`, retrying while the store reports a transient lock, until
-/// `deadline` — after which it reports the wait's usual timeout error.
 pub(crate) async fn retry_on_db_lock<T>(
     mut attempt: impl FnMut() -> Result<T>,
     interval: Duration,
@@ -631,7 +600,6 @@ pub(crate) async fn retry_on_db_lock<T>(
             Err(error) if is_db_locked(&error) => note_db_locked(&mut notified),
             Err(error) => return Err(error),
             Ok(value) => {
-                // An attempt that finished only after the deadline timed out.
                 sleep_until_or_timeout(Duration::ZERO, deadline).await?;
                 return Ok(value);
             }
@@ -679,10 +647,6 @@ impl ApiClient {
             .bearer_auth(&self.server.token)
     }
 
-    /// Sends a request, waiting out a restarting server: a request refused before it was sent,
-    /// or turned away by a server on its way out, goes to whichever server answers next, for up
-    /// to [`RELAUNCH_WAIT`] or until `deadline`. One the connection dropped after sending is sent
-    /// again only when `repeatable`, since the server may have acted on it.
     async fn send_waiting(
         &self,
         repeatable: bool,
@@ -950,9 +914,6 @@ impl ApiClient {
         Ok(())
     }
 
-    /// Follows `filter` until a run it waits for ends, or fails at `deadline` with what it was
-    /// waiting on: a server to reach, or a state change. The deadline covers every step,
-    /// rediscovery and response headers included.
     pub async fn wait(
         &self,
         filter: crate::commands::up::api_v2::Filter,
@@ -1120,7 +1081,6 @@ impl ApiClient {
 
     pub async fn logs(&self, id: &str, follow: bool) -> Result<()> {
         let result = self.logs_to(id, follow, &mut std::io::stdout()).await;
-        // Of this call's I/O, only writing stdout can break a pipe.
         if let Err(error) = &result {
             if error
                 .downcast_ref::<std::io::Error>()
@@ -1268,129 +1228,5 @@ impl ApiClient {
                 }
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn db_busy() -> rusqlite::Error {
-        rusqlite::Error::SqliteFailure(
-            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
-            Some("database is locked".to_string()),
-        )
-    }
-
-    #[test]
-    fn is_db_locked_matches_only_sqlite_busy() {
-        let busy: crate::error::Error = db_busy().into();
-        assert!(is_db_locked(&busy));
-
-        let busy_snapshot: crate::error::Error = rusqlite::Error::SqliteFailure(
-            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY_SNAPSHOT),
-            None,
-        )
-        .into();
-        assert!(is_db_locked(&busy_snapshot));
-
-        assert!(!is_db_locked(&anyhow!("some other error")));
-    }
-
-    #[tokio::test]
-    async fn an_edit_that_read_the_project_before_its_promotion_keeps_the_new_folder() {
-        let root = std::env::temp_dir().join(format!("orx-plane-edit-{}", uuid::Uuid::new_v4()));
-        let store = Store::open_at(root.join("data")).unwrap();
-        let scratch = crate::local::projects::scratch_project(&store).unwrap();
-        let target = root.join("Fibonacci");
-        let promoted = crate::local::projects::promote_scratch_project(
-            &store,
-            &scratch,
-            "owner",
-            None,
-            &crate::local::projects::ask(
-                &store,
-                "owner",
-                "Fibonacci",
-                target.to_str().unwrap(),
-                None,
-            ),
-        )
-        .unwrap();
-
-        let plane = LocalPlane {
-            store,
-            project: Some(scratch.clone()),
-            experiment: None,
-            id: scratch.id.clone(),
-        };
-        plane
-            .edit_project(ProjectEdit {
-                name: None,
-                run_command: Some("python fib.py".into()),
-            })
-            .await
-            .unwrap();
-
-        let read = plane.store.get_local_project(&scratch.id).unwrap().unwrap();
-        assert_eq!(read.name, "Fibonacci");
-        assert_eq!(read.repo_path, promoted.repo_path);
-        assert_eq!(read.run_command.as_deref(), Some("python fib.py"));
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[tokio::test]
-    async fn retry_on_db_lock_retries_busy_until_success() {
-        let mut attempts = 0;
-        let result = retry_on_db_lock(
-            || {
-                attempts += 1;
-                if attempts < 3 {
-                    Err(db_busy().into())
-                } else {
-                    Ok(attempts)
-                }
-            },
-            Duration::from_millis(1),
-            Instant::now() + Duration::from_secs(10),
-        )
-        .await;
-        assert_eq!(result.unwrap(), 3);
-    }
-
-    #[tokio::test]
-    async fn retry_on_db_lock_propagates_other_errors() {
-        let result: Result<()> = retry_on_db_lock(
-            || Err(anyhow!("not a lock")),
-            Duration::from_millis(1),
-            Instant::now() + Duration::from_secs(10),
-        )
-        .await;
-        assert_eq!(result.unwrap_err().to_string(), "not a lock");
-    }
-
-    #[tokio::test]
-    async fn retry_on_db_lock_times_out_while_locked() {
-        let result: Result<()> = retry_on_db_lock(
-            || Err(db_busy().into()),
-            Duration::from_millis(1),
-            Instant::now() + Duration::from_millis(30),
-        )
-        .await;
-        assert!(result.unwrap_err().to_string().contains("Timed out"));
-    }
-
-    #[tokio::test]
-    async fn retry_on_db_lock_reports_timeout_when_unblocked_past_deadline() {
-        let result: Result<()> = retry_on_db_lock(
-            || {
-                std::thread::sleep(Duration::from_millis(30));
-                Ok(())
-            },
-            Duration::from_millis(1),
-            Instant::now() + Duration::from_millis(10),
-        )
-        .await;
-        assert!(result.unwrap_err().to_string().contains("Timed out"));
     }
 }

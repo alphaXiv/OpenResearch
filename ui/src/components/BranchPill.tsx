@@ -11,8 +11,6 @@ const FILES_PILL_CLASS_NAME = [
   "[&_>_svg]:shrink-0 [&_>_svg]:text-muted [a&:hover]:border-muted",
 ].join(" ");
 
-/** A branch name as a pill linking to its GitHub tree view (files-pill
- * styling). */
 export function BranchPill({
   owner,
   repo,

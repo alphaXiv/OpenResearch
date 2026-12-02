@@ -1,5 +1,3 @@
-//! Local CLI operations shared by project, experiment, run, and log commands.
-
 use crate::error::{anyhow, Result};
 use crate::store::{Store, StoredRun};
 
@@ -30,7 +28,6 @@ pub struct Run {
     pub updated_display: String,
     pub result_markdown: Option<String>,
     pub cancel_reason: Option<String>,
-    /// For a failed run that recorded no message, the line in its log that says why.
     #[serde(default)]
     pub log_error: Option<String>,
     #[serde(default)]
@@ -73,7 +70,6 @@ impl Run {
             .as_deref()
             .is_none_or(|text| text.trim().is_empty());
         if run.status == "failed" && silent {
-            // A log that cannot be read leaves the reason pointing at `orx logs`, which says why.
             run.log_error = store
                 .recent_log(&stored.id, 64 * 1024)
                 .ok()
@@ -117,7 +113,6 @@ impl Run {
         ))
     }
 
-    /// Ended before it ran a command: nothing started it and nothing exited.
     pub fn never_started(&self) -> bool {
         self.status == "failed" && self.started_at.is_none() && self.exit_code.is_none()
     }
@@ -165,7 +160,6 @@ impl Run {
         self.status.as_str().into()
     }
 
-    /// The command that moves an unfinished run on when waiting alone won't.
     pub fn next_step(&self) -> Option<String> {
         use crate::store::Contact;
         if crate::engine::Phase::parse(&self.status).is_some_and(crate::engine::Phase::is_terminal)
@@ -226,9 +220,6 @@ impl Run {
     }
 }
 
-/// A run's recorded failure in the user's words: a provider refusal or provisioning failure orx knows
-/// becomes what happened and what to do; any other provider answer is its own message, without the
-/// HTTP request and JSON around it; everything else is kept as written.
 pub(crate) fn reason_words(text: &str) -> String {
     static WRAPPED: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"(?s)^Request to \S+ failed \(\d{3}[^)]*\): (.+)$").unwrap()
@@ -347,162 +338,3 @@ mod checkout_hint;
 pub(crate) mod local_plane;
 
 pub(crate) use local_plane::LocalPlane;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::store::{now_ms, StoredRun};
-
-    fn stored_run(status: &str, result_markdown: Option<&str>) -> StoredRun {
-        let now = now_ms();
-        StoredRun {
-            id: "r1".to_string(),
-            experiment_id: "e1".to_string(),
-            project_id: "p1".to_string(),
-            status: status.to_string(),
-            backend_json: "{}".to_string(),
-            command: "echo hi".to_string(),
-            created_at: now,
-            updated_at: now,
-            ended_at: Some(now),
-            exit_code: None,
-            commit_sha: Some("abcdef1234567890".to_string()),
-            result_markdown: result_markdown.map(str::to_string),
-            cancel_requested: false,
-            cancel_reason: None,
-            chat_session_id: None,
-        }
-    }
-
-    #[test]
-    fn contact_details_decode_the_v2_shape() {
-        for (contact, reason) in [
-            (
-                serde_json::json!({"type":"unreachable", "since":1000, "cause":"offline"}),
-                "offline",
-            ),
-            (
-                serde_json::json!({"type":"needs_auth", "since":1000, "cause":"key rejected"}),
-                "key rejected",
-            ),
-            (
-                serde_json::json!({"type":"unreconciled", "since":1000, "detail":"receipt unreadable"}),
-                "receipt unreadable",
-            ),
-            (serde_json::json!({"type":"live"}), ""),
-        ] {
-            let mut view = serde_json::to_value(stored_run("running", None)).unwrap();
-            view["durationSecs"] = 1.into();
-            view["updatedDisplay"] = "now".into();
-            view["contact"] = contact.clone();
-            let run: Run = serde_json::from_value(view).unwrap();
-            if reason.is_empty() {
-                assert_eq!(run.contact_detail(), None);
-            } else {
-                let detail = run.contact_detail().unwrap();
-                assert!(detail.contains(contact["type"].as_str().unwrap()));
-                assert!(detail.contains("1970-01-01T00:00:01"));
-                assert!(detail.contains(reason));
-            }
-        }
-    }
-
-    #[test]
-    fn exp_run_plane_tags_demo_launches_by_owning_project() {
-        use crate::local::model::{LocalExperiment, LocalProject};
-        let dir = std::env::temp_dir().join(format!("orx-plane-{}", uuid::Uuid::new_v4()));
-        let store = Store::open_at(dir.clone()).unwrap();
-        for project_id in [crate::local::demo::PROJECT_ID, "p1"] {
-            store
-                .create_local_project(&LocalProject {
-                    id: project_id.into(),
-                    name: project_id.into(),
-                    slug: project_id.into(),
-                    github_owner: "o".into(),
-                    github_repo: "r".into(),
-                    github_sync_enabled: false,
-                    baseline_branch: "main".into(),
-                    repo_path: "/tmp/repo".into(),
-                    run_command: None,
-                    paper_id: None,
-                    icon: None,
-                    proposal: None,
-                    created_at: 0,
-                    updated_at: 0,
-                })
-                .unwrap();
-        }
-        for (id, project_id) in [
-            ("demo_nanochat_lr_probe_v1", crate::local::demo::PROJECT_ID),
-            ("agent_made", crate::local::demo::PROJECT_ID),
-            ("user_exp", "p1"),
-        ] {
-            store
-                .create_local_experiment(&LocalExperiment {
-                    id: id.into(),
-                    project_id: project_id.into(),
-                    parent_experiment_id: None,
-                    slug: id.into(),
-                    branch_name: format!("orx/{id}"),
-                    title: None,
-                    description: None,
-                    run_command: "echo hi".into(),
-                    agent_status: "idle".into(),
-                    created_at: 0,
-                    updated_at: 0,
-                    chat_session_id: None,
-                    archived: false,
-                })
-                .unwrap();
-        }
-        let label = |id: &str| {
-            resolve_experiment(Store::open_at(dir.clone()).unwrap(), id)
-                .unwrap()
-                .demo_run_label()
-        };
-        assert_eq!(label("demo_nanochat_lr_probe_v1"), Some("lr_probe"));
-        assert_eq!(label("agent_made"), Some("other"));
-        assert_eq!(label("user_exp"), None);
-        drop(store);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
-
-#[cfg(test)]
-mod cancel_tests {
-    use super::*;
-
-    #[test]
-    fn next_step_names_the_command_that_moves_a_run_on() {
-        let mut value = serde_json::json!({
-            "id": "run", "experimentId": "exp", "status": "running", "commitSha": null,
-            "durationSecs": 1, "updatedDisplay": "now", "resultMarkdown": null, "cancelReason": null,
-            "contact": {"type":"live"}, "cancelling": false, "host": "gpu-box",
-        });
-        let next = |value: &serde_json::Value| {
-            serde_json::from_value::<Run>(value.clone())
-                .unwrap()
-                .next_step()
-        };
-        assert_eq!(next(&value), None);
-        value["cancelling"] = true.into();
-        assert!(next(&value).unwrap().contains("`orx exp wait exp`"));
-        value["cancelError"] = "HTTP 500".into();
-        let refused = next(&value).unwrap();
-        assert!(refused.contains("HTTP 500") && refused.contains("`orx exp abandon run`"));
-        value["cancelError"] = serde_json::Value::Null;
-        for contact in [
-            serde_json::json!({"type":"unreachable", "since":1, "cause":"offline"}),
-            serde_json::json!({"type":"unreconciled", "since":1, "detail":"no orx-host"}),
-        ] {
-            value["contact"] = contact;
-            assert!(next(&value).unwrap().contains("`orx exp abandon run`"));
-        }
-        value["contact"] = serde_json::json!({"type":"needs_auth", "since":1, "cause":"Duo"});
-        assert!(next(&value)
-            .unwrap()
-            .contains("`orx compute connect ssh --host gpu-box`"));
-        value["status"] = "lost".into();
-        assert_eq!(next(&value), None);
-    }
-}

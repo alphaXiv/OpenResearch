@@ -1,13 +1,9 @@
-// Brand marks for the compute backends. Most are inline SVGs; Tinker uses the
-// supplied Thinking Machines raster mark.
-
 import { Laptop, Server } from "lucide-react";
 import { backendDetail, backendKind, type Run } from "../api";
 import slurmLogo from "../assets/slurm-logo.svg";
 import thinkingMachinesLogo from "../assets/thinking-machines.png";
 import { m } from "../paraglide/messages.js";
 
-/** Human name for a backend kind, used as the logo's alt/label. */
 export function backendName(kind: string): string {
   switch (kind) {
     case "modal_job":
@@ -35,9 +31,6 @@ export function backendName(kind: string): string {
   }
 }
 
-// Hugging Face — official full-color smiley (huggingface.co/brand, via
-// lobehub/lobe-icons). Multi-path with brand fills; renders identically in
-// light and dark since the mark carries its own colors.
 function HuggingFaceLogo({ size = 16 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
@@ -52,9 +45,6 @@ function HuggingFaceLogo({ size = 16 }: { size?: number }) {
   );
 }
 
-// Modal — official green-gradient cube "M" (modal.com/assets/favicon.svg).
-// Gradient IDs are shared across row copies; identical defs resolve to the same
-// gradient, so all Modal marks paint the same. viewBox 300 to match the source.
 function ModalLogo({ size = 16 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 300 300" fill="none" aria-hidden="true">
@@ -97,8 +87,6 @@ function ModalLogo({ size = 16 }: { size?: number }) {
   );
 }
 
-// Kubernetes — official helm-wheel mark (simpleicons.org). Single path in
-// Kubernetes brand blue.
 function KubernetesLogo({ size = 16 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="#326CE5" aria-hidden="true">
@@ -107,8 +95,6 @@ function KubernetesLogo({ size = 16 }: { size?: number }) {
   );
 }
 
-// Ray — official interconnected-nodes mark (simpleicons.org). Single path in
-// Ray brand blue.
 function RayLogo({ size = 16 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="#028CF0" aria-hidden="true">
@@ -117,8 +103,6 @@ function RayLogo({ size = 16 }: { size?: number }) {
   );
 }
 
-// OpenResearch — the product favicon (openresearch.sh/favicon.svg): white flag
-// mark on the brand-maroon rounded tile.
 function OpenResearchLogo({ size = 16 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 100 100" aria-hidden="true">
@@ -146,9 +130,6 @@ function SlurmLogo({ size = 16 }: { size?: number }) {
   return <img className="block flex-none object-contain" src={slurmLogo} width={size} height={size} alt="" aria-hidden="true" />;
 }
 
-// GitHub — official octocat mark (lucide dropped brand icons). Not a compute
-// backend, but this file is the home for inline brand SVGs. fill=currentColor
-// so it inherits hover styling like lucide siblings.
 export function GitHubMark({ size = 16 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -165,7 +146,6 @@ function VercelLogo({ size = 16 }: { size?: number }) {
   );
 }
 
-/** The logo glyph for a backend kind. */
 export function BackendLogo({ kind, size = 16 }: { kind: string; size?: number }) {
   switch (kind) {
     case "modal_job":
@@ -193,7 +173,6 @@ export function BackendLogo({ kind, size = 16 }: { kind: string; size?: number }
   }
 }
 
-/** Logo + detail (flavor/host), the cell used in the instances table. */
 export function BackendBadge({ backend }: { backend: Run["backend"] }) {
   const kind = backendKind(backend);
   const detail = backendDetail(backend);

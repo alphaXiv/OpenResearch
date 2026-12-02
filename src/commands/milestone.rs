@@ -1,5 +1,3 @@
-//! `orx milestone`: the chat's agent tells the status report orx keeps for the user what changed.
-
 use reqwest::StatusCode;
 
 use crate::error::{anyhow, Context, Result};
@@ -15,7 +13,6 @@ struct Answer {
     why: Option<String>,
 }
 
-/// What the agent is told once this chat's `orx up` took `note` or said why it did not.
 pub(crate) async fn noted(note: &str) -> Result<String> {
     let chat = crate::local::chat::launching_chat_session().ok_or_else(|| {
         anyhow!("`orx milestone` notes a milestone in the status report of the chat it runs in; run it from the agent's shell in an OpenResearch chat.")

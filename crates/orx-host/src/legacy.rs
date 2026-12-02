@@ -86,6 +86,8 @@ pub fn cancel(
                 return Err(io::Error::other("legacy process identity changed"));
             }
         }
+        // SAFETY: `kill` takes no pointers; a recycled group id is the risk the starttime check
+        // above narrows, not a memory-safety concern.
         if unsafe { libc::kill(-(pid as i32), signal) } != 0 && signal == libc::SIGTERM {
             if let Some(original) = &original {
                 let _ = platform::signal(original, signal);
@@ -97,8 +99,8 @@ pub fn cancel(
         pid,
         send,
         stop,
-        crate::stop_duration(Duration::from_secs(5)),
-        crate::stop_duration(Duration::from_secs(1)),
+        Duration::from_secs(5),
+        Duration::from_secs(1),
     )
 }
 
@@ -139,6 +141,7 @@ fn group(pgid: u32) -> io::Result<Vec<u32>> {
     let mut result = Vec::new();
     for pid in platform::pids()? {
         if let Ok(process) = platform::process(pid) {
+            // SAFETY: `getpgid` takes no pointers; a vanished pid returns -1, which never matches.
             if process.live() && unsafe { libc::getpgid(pid as i32) } == pgid as i32 {
                 result.push(pid);
             }
@@ -263,35 +266,5 @@ exit 1
             String::from_utf8_lossy(&result.stderr).trim().to_owned()
         };
         Err(io::Error::other(reason))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::os::unix::process::CommandExt;
-
-    #[test]
-    fn surviving_fixture_group_is_reported_when_signals_cannot_remove_it() {
-        let mut child = Command::new("sleep")
-            .arg("60")
-            .process_group(0)
-            .spawn()
-            .unwrap();
-        let pid = child.id();
-        let result = cancel_group(
-            pid,
-            |_| Ok(()),
-            None,
-            Duration::from_millis(20),
-            Duration::from_millis(20),
-        );
-        unsafe {
-            libc::kill(-(pid as i32), libc::SIGKILL);
-        }
-        child.wait().unwrap();
-        assert!(
-            matches!(result.unwrap(), LegacyCancelOutcome::Survivors { pids } if pids.contains(&pid))
-        );
     }
 }

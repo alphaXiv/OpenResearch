@@ -1,6 +1,6 @@
-import { expect, send, test } from '../src/test.ts'
-import type { Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
+import type { Page } from '@playwright/test'
+import { expect, send, test } from '../src/test.ts'
 
 async function selectApproval(page: Page, name: string) {
   await page.getByRole('button', { name: /^Permissions:/ }).click()
@@ -8,7 +8,10 @@ async function selectApproval(page: Page, name: string) {
   await expect(page.getByRole('button', { name: new RegExp(`^Permissions: ${name}`) })).toBeVisible()
 }
 
-test('ACP approval defaults to asking, changes during a wait and survives a restart', async ({ page, project, agent, orx }) => {
+test('ACP approval defaults to asking, changes during a wait, survives restart, and stays editable after launch removal', async ({ page, agent, launchOrx }) => {
+  const own = await launchOrx()
+  await own.onboard()
+  const project = await own.createProject('acp-approval-lifecycle')
   agent.script('Check the approval workflow.', [
     { permission: 'Inspect the test directory' },
     { permission: 'Read the test configuration' },
@@ -20,29 +23,34 @@ test('ACP approval defaults to asking, changes during a wait and survives a rest
   await page.getByRole('button', { name: /^Permissions:/ }).click()
   await expect(page.getByRole('menuitemradio', { name: /^Ask(?:\s|$)/ })).toHaveAttribute('aria-checked', 'true')
   await page.getByRole('menuitemradio', { name: /^Full access(?:\s|$)/ }).click()
-  // A pending request is reconsidered on the ACP host's five-second status tick.
   await expect(page.getByText('Both requested actions completed.', { exact: true })).toBeVisible({ timeout: 15_000 })
   await expect(page.getByRole('button', { name: 'Allow this action', exact: true })).toBeHidden()
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
 
-  await orx.restart()
+  await own.restart()
   await page.reload()
   await expect(page.getByRole('button', { name: /^Permissions: Full access/ })).toBeVisible()
   agent.script('Verify the saved setting.', [{ permission: 'Inspect the saved setting' }, { say: 'Saved approval setting worked.' }])
   await send(page, 'Verify the saved setting.')
   await expect(page.getByText('Saved approval setting worked.', { exact: true })).toBeVisible()
-  await page.getByRole('button', { name: /^Permissions:/ }).click()
-  await expect(page.getByRole('menuitemradio', { name: /^Full access(?:\s|$)/ })).toHaveAttribute('aria-checked', 'true')
-  await page.keyboard.press('Escape')
 
+  const launches = await page.request.get(`${own.url}/api/harnesses/acp`)
+  expect(launches.ok()).toBe(true)
+  const [launch] = await launches.json()
+  const removed = await page.request.delete(`${own.url}/api/harnesses/acp/${encodeURIComponent(launch.id)}`, { headers: { origin: own.url } })
+  expect(removed.ok()).toBe(true)
+  await page.reload()
+  await expect(page.getByRole('button', { name: /^Permissions: Full access/ })).toBeVisible()
   await selectApproval(page, 'Ask')
+  await page.reload()
+  await expect(page.getByRole('button', { name: /^Permissions: Ask/ })).toBeVisible()
   agent.script('Verify asking again.', [{ permission: 'Confirm the next action' }, { say: 'Manual approval worked again.' }])
   await send(page, 'Verify asking again.')
   await page.getByRole('button', { name: 'Allow this action', exact: true }).click()
   await expect(page.getByText('Manual approval worked again.', { exact: true })).toBeVisible()
 })
 
-test('ACP auto-approval keeps persistent grants and mode changes manual', async ({ page, project, agent }) => {
+test('ACP auto-approval keeps persistent grants and mode changes manual, and cancels late requests', async ({ page, project, agent, orx }) => {
   agent.script('Start the permission checks.', [{ say: 'Ready to check approvals.' }])
   await project.open(page)
   await send(page, 'Start the permission checks.')
@@ -59,15 +67,7 @@ test('ACP auto-approval keeps persistent grants and mode changes manual', async 
     await page.getByRole('button', { name: 'Reject this action', exact: true }).click()
     await expect(page.getByText(`Finished: ${text}`, { exact: true })).toBeVisible()
   }
-})
 
-
-test('ACP auto-approval cancels permission requests received after the turn reply', async ({ page, project, agent, orx }) => {
-  agent.script('Prepare the late-request test.', [{ say: 'Ready for a late request.' }])
-  await project.open(page)
-  await send(page, 'Prepare the late-request test.')
-  await expect(page.getByText('Ready for a late request.', { exact: true })).toBeVisible()
-  await selectApproval(page, 'Full access')
   const offset = readFileSync(orx.agentLog).length
   agent.script('Reply before asking.', [{ permissionAfterReply: 'Action after turn completion' }])
   await send(page, 'Reply before asking.')
@@ -75,30 +75,4 @@ test('ACP auto-approval cancels permission requests received after the turn repl
   await expect.poll(() => readFileSync(orx.agentLog).subarray(offset).toString()).toContain('"outcome":"cancelled"')
   expect(readFileSync(orx.agentLog).subarray(offset).toString()).not.toContain('"outcome":"selected"')
   await expect(page.getByRole('button', { name: 'Allow late action', exact: true })).toBeHidden()
-})
-
-
-test('a saved ACP chat can disable automatic approval after its launch is removed', async ({ page, agent, launchOrx }) => {
-  const own = await launchOrx()
-  await own.onboard()
-  const project = await own.createProject('removed-acp-approval')
-  const launches = await page.request.get(`${own.url}/api/harnesses/acp`)
-  expect(launches.ok()).toBe(true)
-  const [launch] = await launches.json()
-  agent.script('Start the saved-chat check.', [{ say: 'Ready to remove the launch.' }])
-  await project.open(page)
-  await send(page, 'Start the saved-chat check.')
-  await expect(page.getByText('Ready to remove the launch.', { exact: true })).toBeVisible()
-  await selectApproval(page, 'Full access')
-  const removed = await page.request.delete(`${own.url}/api/harnesses/acp/${encodeURIComponent(launch.id)}`, { headers: { origin: own.url } })
-  expect(removed.ok()).toBe(true)
-  await page.reload()
-  await expect(page.getByRole('button', { name: /^Permissions: Full access/ })).toBeVisible()
-  await selectApproval(page, 'Ask')
-  await page.reload()
-  await expect(page.getByRole('button', { name: /^Permissions: Ask/ })).toBeVisible()
-  agent.script('Check approval after removal.', [{ permission: 'Confirm saved-chat action' }, { say: 'Saved chat asked for approval.' }])
-  await send(page, 'Check approval after removal.')
-  await page.getByRole('button', { name: 'Allow this action', exact: true }).click()
-  await expect(page.getByText('Saved chat asked for approval.', { exact: true })).toBeVisible()
 })

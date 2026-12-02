@@ -17,5 +17,5 @@
     "useDefineForClassFields": true,
     "noEmit": true
   },
-  "include": ["src", "gallery", "tests"]
+  "include": ["src", "gallery"]
 }

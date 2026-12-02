@@ -2,9 +2,7 @@ import { ReactQueryDevtoolsPanel } from "@tanstack/react-query-devtools";
 import { useEffect, useSyncExternalStore } from "react";
 import { useResolvedTheme } from "../theme";
 
-// Kept across reloads, which the dev server triggers on many edits.
 const OPEN_KEY = "query-devtools-open";
-/** Percent of the window the panel takes from the app, which keeps its controls above it. */
 const PANEL_SHARE = 40;
 
 const listeners = new Set<() => void>();
@@ -24,7 +22,6 @@ export function useQueryDevtoolsOpen(): boolean {
   );
 }
 
-/** Docks TanStack Query's cache inspector along the bottom of the window. For dev builds. */
 export function QueryDevtools() {
   const theme = useResolvedTheme();
   const open = useQueryDevtoolsOpen();

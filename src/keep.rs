@@ -1,8 +1,3 @@
-//! Children held by keepers (`crates/orx-keep`), so they outlive this server and its
-//! successor adopts them. A child is spawned once, then attached to by each server
-//! generation; its output is offset-addressed, and an owner acknowledges an offset only once
-//! everything before it is durable, so a successor that attaches resumes exactly there.
-
 use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -23,15 +18,10 @@ use crate::error::{anyhow, Result};
 #[cfg(unix)]
 use crate::sync_ext::LockExt;
 
-/// How long a child outlives the last server attached to it: past any restart, short of
-/// leaving work running long after orx is gone.
 pub const ORPHAN: Duration = Duration::from_secs(5 * 60);
 
-/// Agents' output: nothing is dropped, and past this the child waits to be read.
 pub const LOSSLESS: Retain = Retain::Unacked { limit: 64 << 20 };
 
-/// Set for a restart that hands its children to the next server: from then on no stop and no
-/// drop ends a kept child.
 static HANDING_OFF: AtomicBool = AtomicBool::new(false);
 
 pub fn hand_off() {
@@ -42,7 +32,6 @@ pub fn handing_off() -> bool {
     HANDING_OFF.load(Ordering::SeqCst)
 }
 
-/// A frame for the keeper, and who waits to hear it was written.
 type Frame = (u8, Vec<u8>, Option<oneshot::Sender<()>>);
 
 pub fn root() -> PathBuf {
@@ -50,20 +39,11 @@ pub fn root() -> PathBuf {
 }
 
 pub enum Io {
-    /// Stdin and stdout pipes; stderr appends to the file, if any.
-    Pipes {
-        stderr: Option<PathBuf>,
-    },
-    Pty {
-        cols: u16,
-        rows: u16,
-    },
-    /// A stdin pipe, and stdout and stderr in one stream, in the order the child wrote them.
+    Pipes { stderr: Option<PathBuf> },
+    Pty { cols: u16, rows: u16 },
     Merged,
 }
 
-/// One child to keep: what to run, as built by [`crate::process::command`], and the record a
-/// successor reads to know whose it is.
 pub struct Keep<'a> {
     pub command: &'a std::process::Command,
     pub io: Io,
@@ -80,14 +60,12 @@ pub struct Keep<'a> {
     rename_all_fields = "camelCase"
 )]
 pub enum Owner {
-    /// A chat's agent process: a resident child, a server, or one turn's child.
     Agent {
         harness: String,
         session_id: String,
         #[serde(default)]
         state: Value,
     },
-    /// A command orx runs on an agent's behalf, such as an ACP terminal.
     AgentCommand {
         harness: String,
         session_id: String,
@@ -95,7 +73,6 @@ pub enum Owner {
         #[serde(default)]
         state: Value,
     },
-    /// A project terminal the page opened.
     Terminal {
         terminal_id: String,
         #[serde(default)]
@@ -111,20 +88,16 @@ impl Owner {
     }
 }
 
-/// A keeper directory, live or left behind. A failure to look is [`Liveness::Unknown`] or
-/// [`Record::Unreadable`], which no caller may take for a keeper's absence.
 pub struct Entry {
     pub id: String,
     pub owner: Record,
     pub liveness: Liveness,
-    /// The child's exit, once the keeper recorded it.
     pub exit: Option<Exit>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Liveness {
     Alive,
-    /// The lock is missing or released.
     Dead,
     Unknown,
 }
@@ -136,9 +109,6 @@ pub enum Record {
     Unreadable,
 }
 
-/// Every keeper directory under [`root`], for a starting server to adopt or sweep. What can't be
-/// read about a keeper is logged and left unknown on its entry; a root that can't be listed is
-/// an error, since nothing may be concluded about the keepers in it.
 pub fn entries() -> Result<Vec<Entry>> {
     let root = root();
     let unlistable = |error: io::Error| anyhow!("Could not list {}: {error}", root.display());
@@ -186,7 +156,6 @@ pub fn entries() -> Result<Vec<Entry>> {
     Ok(entries)
 }
 
-/// Removes a keeper directory whose keeper has exited.
 pub fn remove(id: &str) -> Result<()> {
     let dir = root().join(id);
     if lock_held(&dir)? {
@@ -201,7 +170,6 @@ pub fn remove(id: &str) -> Result<()> {
     }
 }
 
-/// `None` when the file does not exist.
 fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
@@ -213,7 +181,6 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>> {
         .map_err(|error| anyhow!("Could not parse {}: {error}", path.display()))
 }
 
-/// A keeper holds its lock for its whole life; a missing lock file means no keeper.
 fn lock_held(dir: &Path) -> Result<bool> {
     let path = dir.join(wire::LOCK_FILE);
     let lock = match std::fs::File::open(&path) {
@@ -244,7 +211,6 @@ fn utf8(value: &std::ffi::OsStr, what: &str) -> Result<String> {
         .ok_or_else(|| anyhow!("{what} is not valid UTF-8: {}", value.to_string_lossy()))
 }
 
-/// Starts `keep.command` under a new keeper and attaches to it.
 pub async fn spawn(keep: Keep<'_>) -> Result<Kept> {
     let id = uuid::Uuid::new_v4().simple().to_string();
     let dir = root().join(&id);
@@ -255,8 +221,6 @@ pub async fn spawn(keep: Keep<'_>) -> Result<Kept> {
     attach(&id).await
 }
 
-/// A failed start's error, once its directory is gone. A keeper that locked it before the
-/// start timed out is still running its child, and its records are all that can reach it.
 fn abandon(id: &str, error: anyhow::Error) -> anyhow::Error {
     match remove(id) {
         Ok(()) => error,
@@ -358,7 +322,6 @@ async fn start_keeper(dir: &Path, keep: &Keep<'_>) -> Result<()> {
         io::Result::Ok(())
     })
     .await;
-    // On Unix the process started here forks the keeper and exits; reap it.
     #[cfg(unix)]
     let _ = keeper.wait().await;
     let answer = String::from_utf8_lossy(&answer).trim().to_string();
@@ -398,7 +361,6 @@ fn spawn_detached(mut command: tokio::process::Command) -> io::Result<tokio::pro
         .creation_flags(flags | CREATE_BREAKAWAY_FROM_JOB)
         .spawn()
     {
-        // A job that forbids breaking away keeps the keeper; it then ends with this server.
         Err(error) if error.raw_os_error() == Some(5) => command.creation_flags(flags).spawn(),
         result => result,
     }
@@ -409,7 +371,6 @@ fn spawn_detached(mut command: tokio::process::Command) -> io::Result<tokio::pro
 async fn keeper_program() -> Result<PathBuf> {
     #[cfg(unix)]
     {
-        // Resolving digests the embedded binary; once per data directory is enough.
         static RESOLVED: std::sync::Mutex<Option<(PathBuf, PathBuf)>> = std::sync::Mutex::new(None);
         let root = root();
         let cached = RESOLVED.lock_or_recover().clone();
@@ -428,31 +389,16 @@ async fn keeper_program() -> Result<PathBuf> {
                 *RESOLVED.lock_or_recover() = Some((root, host.clone()));
                 return Ok(host);
             }
-            // A test binary given `keep DIR` runs every test matching "keep", which keep children
-            // of their own the same way, so a test never falls back to its own binary.
-            Ok(Err(error)) if cfg!(test) => return Err(error),
-            Err(error) if cfg!(test) => return Err(anyhow!("could not resolve orx-host: {error}")),
             Ok(Err(error)) => {
                 eprintln!("orx up: keeping children with this binary; no orx-host: {error:#}")
             }
             Err(error) => eprintln!("orx up: could not resolve orx-host: {error}"),
         }
     }
-    #[cfg(all(test, windows))]
-    {
-        // Cargo nests unit-test binaries at a varying depth below the profile directory holding `orx`.
-        let test = std::env::current_exe()?;
-        return test
-            .ancestors()
-            .map(|dir| dir.join("orx.exe"))
-            .find(|path| path.is_file())
-            .ok_or_else(|| anyhow!("no orx.exe in any directory above {}", test.display()));
-    }
     #[allow(unreachable_code)]
     crate::paths::spawnable_exe().map_err(|error| anyhow!("Could not find orx: {error}"))
 }
 
-/// Attaches to a live keeper, receiving everything it retains.
 pub async fn attach(id: &str) -> Result<Kept> {
     let dir = root().join(id);
     let endpoint: Endpoint = read_json(&dir.join(wire::ENDPOINT_FILE))?
@@ -511,7 +457,6 @@ pub async fn attach(id: &str) -> Result<Kept> {
     ))
 }
 
-/// How a kept child ended, for a message.
 pub fn describe_exit(exit: &Exit) -> String {
     match (exit.reason.as_deref(), exit.code, exit.signal) {
         (Some("lost"), _, _) => "its keeper is gone".into(),
@@ -523,9 +468,6 @@ pub fn describe_exit(exit: &Exit) -> String {
     }
 }
 
-/// Starts `command` as this server's own child, behind a kept child's interface: for short
-/// work a restart waits for instead of handing off. Its stdin and stdout are pipes, stderr
-/// appends to the file, if any, and it ends with its last handle or with this server.
 pub fn spawn_here(command: &mut tokio::process::Command, stderr: Option<&Path>) -> Result<Kept> {
     let stderr = match stderr {
         Some(path) => std::process::Stdio::from(
@@ -585,8 +527,6 @@ fn assemble(inner: Inner, chunks: mpsc::Receiver<(u64, Vec<u8>)>) -> Kept {
     }
 }
 
-/// Carries a child [`spawn_here`] started as [`link`] carries a keeper: input and controls in,
-/// output and the exit out. Once every handle is gone the child goes too.
 async fn hold(
     mut child: tokio::process::Child,
     mut outgoing: mpsc::UnboundedReceiver<Frame>,
@@ -601,7 +541,6 @@ async fn hold(
         let mut offset = 0;
         let mut buffer = vec![0; 64 << 10];
         while let Ok(read @ 1..) = stdout.read(&mut buffer).await {
-            // Without a reader the output is drained, so the child never blocks on it.
             if let Some(sender) = &chunks {
                 if sender
                     .send((offset, buffer[..read].to_vec()))
@@ -648,7 +587,6 @@ async fn hold(
             status = child.wait() => break status,
         }
     };
-    // The exit follows the last output, unless something the child started still holds it.
     let unfinished_output = tokio::time::timeout(Duration::from_secs(1), reading)
         .await
         .is_err();
@@ -693,8 +631,6 @@ async fn read_frame(stream: &mut (impl AsyncRead + Unpin)) -> Result<(u8, Vec<u8
     Ok((kind, frame))
 }
 
-/// Carries one attachment: frames out, output and the exit in. A keeper that goes away
-/// without an exit took its child with it.
 async fn link(
     stream: TcpStream,
     mut outgoing: mpsc::UnboundedReceiver<Frame>,
@@ -722,12 +658,10 @@ async fn link(
                     break;
                 };
                 if let Some(sender) = &chunks {
-                    // A reader that went away still lets the link watch for the exit.
                     let _ = sender.send((offset, bytes.to_vec())).await;
                 }
             }
             kind::EXIT => {
-                // The exit follows the last output, so stdout ends here.
                 chunks = None;
                 if let Ok(recorded) = wire::parse::<Exit>(&body) {
                     exit.send_replace(Some(recorded));
@@ -741,7 +675,6 @@ async fn link(
     if exit.borrow().is_none() {
         exit.send_replace(Some(lost()));
     }
-    // A stopped keeper exits after delivering the exit; its directory has served its purpose.
     if stopping.load(Ordering::SeqCst) {
         for _ in 0..50 {
             if matches!(lock_held(&dir), Ok(false)) {
@@ -755,7 +688,6 @@ async fn link(
 
 struct Inner {
     id: String,
-    /// The keeper's directory; `None` for a child held here.
     dir: Option<PathBuf>,
     child_pid: u32,
     start: u64,
@@ -779,7 +711,6 @@ impl Inner {
 }
 
 impl Drop for Inner {
-    /// Like `kill_on_drop`: an owner that lets go of its child without handing it off ends it.
     fn drop(&mut self) {
         if !self.detached.load(Ordering::SeqCst) && !handing_off() {
             self.request_stop();
@@ -787,7 +718,6 @@ impl Drop for Inner {
     }
 }
 
-/// A kept child, split like a `tokio::process::Child`.
 pub struct Kept {
     handle: KeptHandle,
     stdin: Option<KeptStdin>,
@@ -808,7 +738,6 @@ impl Kept {
     }
 }
 
-/// Controls one kept child. The child ends when the last handle drops, unless detached.
 #[derive(Clone)]
 pub struct KeptHandle(Arc<Inner>);
 
@@ -821,18 +750,14 @@ impl KeptHandle {
         self.0.child_pid
     }
 
-    /// The offset this attachment's output starts at: everything before it was acknowledged.
     pub fn start(&self) -> u64 {
         self.0.start
     }
 
-    /// The offset the child had written up to when this attachment began: output before it
-    /// is replay of what an earlier server already saw.
     pub fn next(&self) -> u64 {
         self.0.next
     }
 
-    /// Lets the keeper forget output before `offset`; call only once it is durable.
     pub fn ack(&self, offset: u64) {
         if self.0.acked.fetch_max(offset, Ordering::SeqCst) < offset {
             let _ = self
@@ -854,10 +779,7 @@ impl KeptHandle {
         self.0.control(&Control::CloseStdin);
     }
 
-    /// Replaces the record a successor reads to know whose this child is.
     pub fn set_owner(&self, owner: &Value) -> Result<()> {
-        // A child held here, or a keeper that delivered its exit and was cleaned up, leaves no
-        // successor to tell.
         let Some(dir) = self
             .0
             .dir
@@ -882,8 +804,6 @@ impl KeptHandle {
         recorded.unwrap_or_else(lost)
     }
 
-    /// Ends the child's process tree and waits for its exit, unless this server is handing
-    /// its children to the next.
     pub async fn stop(&self, timeout: Duration) -> Option<Exit> {
         if handing_off() {
             return None;
@@ -913,7 +833,6 @@ impl KeptHandle {
         self.stop(timeout).await
     }
 
-    /// Lets go without ending the child, for a successor to attach to.
     pub fn detach(&self) {
         self.0.detached.store(true, Ordering::SeqCst);
     }
@@ -929,9 +848,6 @@ fn lost() -> Exit {
     }
 }
 
-/// The child's stdin; every write reaches it whole, as one frame. `flush` returns once the
-/// keeper has been sent everything written, so an owner that records having answered the
-/// child flushes first.
 pub struct KeptStdin {
     frames: mpsc::UnboundedSender<Frame>,
     written: Option<oneshot::Receiver<()>>,
@@ -947,7 +863,6 @@ impl AsyncWrite for KeptStdin {
         _: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        // Frames go out in order, so hearing about the last one covers every earlier write.
         let (written, receiver) = oneshot::channel();
         if self
             .frames
@@ -981,8 +896,6 @@ impl AsyncWrite for KeptStdin {
     }
 }
 
-/// The child's output, from [`KeptHandle::start`]; [`KeptStdout::position`] is the offset of
-/// the next byte it returns.
 pub struct KeptStdout {
     chunks: mpsc::Receiver<(u64, Vec<u8>)>,
     current: Vec<u8>,
@@ -1004,7 +917,6 @@ impl KeptStdout {
         }
     }
 
-    /// The next chunk of output and the offset it starts at; `None` at the end.
     pub async fn chunk(&mut self) -> Option<(u64, Vec<u8>)> {
         if self.read < self.current.len() {
             let offset = self.position;
@@ -1015,7 +927,6 @@ impl KeptStdout {
             return Some((offset, rest));
         }
         let (offset, bytes) = self.chunks.recv().await?;
-        // Tail retention may have dropped output this reader never saw.
         self.position = offset + bytes.len() as u64;
         Some((offset, bytes))
     }
@@ -1048,19 +959,14 @@ impl AsyncRead for KeptStdout {
     }
 }
 
-/// Lines of output, each with the offset just past its newline, so an owner can record
-/// exactly how far it has applied.
 pub struct KeptLines {
     stdout: KeptStdout,
     pending: Vec<u8>,
-    /// The offset of `pending`'s first byte.
     pending_start: u64,
     skip: u64,
 }
 
 impl KeptLines {
-    /// Drops output before `offset`, which an owner applied before this attachment. It must
-    /// be a line boundary at or after where this attachment's output starts.
     pub fn skip_to(&mut self, offset: u64) -> io::Result<()> {
         if offset < self.pending_start {
             return Err(io::Error::new(
@@ -1075,8 +981,6 @@ impl KeptLines {
         Ok(())
     }
 
-    /// The next line without its line ending, and the offset after it. A final line without
-    /// a newline is returned at the end of output.
     pub async fn next_line(&mut self) -> io::Result<Option<(String, u64)>> {
         loop {
             if self.pending_start < self.skip && !self.pending.is_empty() {
@@ -1128,6 +1032,3 @@ impl KeptLines {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

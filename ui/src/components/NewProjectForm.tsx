@@ -23,7 +23,6 @@ export function useDebouncedValue(value: string, delay: number) {
   return debounced;
 }
 
-/** Where a new project's folder goes unless the user picks one. */
 export const defaultProjectPath = (name: string) => name.trim() ? `~/OpenResearch/${slugify(name, 48)}` : "";
 
 export function slugify(text: string, maxLength?: number): string {
@@ -82,7 +81,6 @@ export function NewProjectForm({
   remote?: boolean;
   preferredAgent: AgentSelection | null;
   initialPaperId?: string;
-  /** The ways to start, first one chosen; a single way shows no switcher. */
   modes?: Mode[];
 }) {
   const { id: elementId } = useContext(WorkspaceDomContext);
@@ -118,7 +116,6 @@ export function NewProjectForm({
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [githubSyncEnabled, setGithubSyncEnabled] = useState(false);
   const [paperQuery, setPaperQuery] = useState("");
-  // A paper an openresearch:// link filled in isn't the user's pick until they create it.
   const [paperFromLink, setPaperFromLink] = useState(Boolean(initialPaperId));
   const [paper, setPaper] = useState<ResolvedPaper | null>(null);
   const [choosingPaper, setChoosingPaper] = useState(false);
@@ -198,8 +195,6 @@ export function NewProjectForm({
     }
   }
 
-  // Resolve a linked id directly: the search box only recognizes arXiv ids, not alphaXiv-exclusive ones.
-  // Mount only; the dialog is keyed by the linked id.
   const choosePaperRef = useRef(choosePaper);
   choosePaperRef.current = choosePaper;
   const initialPaperIdRef = useRef(initialPaperId);
@@ -301,8 +296,6 @@ export function NewProjectForm({
     }
   }
 
-  // Debounced pre-warm; only cases whose brief will match the created project.
-  // A blank project gets pre-written prompts, so there is nothing to warm.
   const prewarmName = name.trim();
   const prewarmPaperId = mode === "paper" && paper && !paper.repoUrl && !paperFromLink ? paper.paperId : null;
   const prewarmPath =
@@ -333,9 +326,6 @@ export function NewProjectForm({
     Boolean(projectPath.trim()) && pathStatus?.exists === true && pathStatus.directory === false;
   const nonemptyPaperCloneFolder =
     mode === "paper" && Boolean(paper?.repoUrl) && pathStatus?.empty === false;
-  // A blank paper project is seeded and committed at the folder it initializes,
-  // so it needs an empty folder of its own — a folder inside another repository
-  // is fine, since it gets a repository of its own.
   const unusableBlankPaperFolder =
     mode === "paper" && Boolean(paper) && !paper?.repoUrl && pathStatus?.empty === false;
   const unusableRepository =

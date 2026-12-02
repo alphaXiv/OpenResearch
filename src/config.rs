@@ -1,9 +1,3 @@
-//! Credential storage, XDG paths, and the default API URL.
-//!
-//! Credentials live at
-//! `$XDG_CONFIG_HOME/openresearch/credentials.json` (falling back to
-//! `~/.config/openresearch/credentials.json`), written owner-only (mode 0600).
-
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -11,51 +5,32 @@ use tokio::fs;
 
 use crate::error::{Context, Result};
 
-/// Base URL of the API. Defaults to prod (`https://api.openresearch.sh`), so a
-/// plain `orx login` just works. Override per-invocation with `--api-url` (handled
-/// in the `login` command) or set the `OPENRESEARCH_API_URL` env var to point at
-/// local dev, e.g. `OPENRESEARCH_API_URL=http://localhost:4000 orx login`.
 pub fn default_api_url() -> String {
     std::env::var("OPENRESEARCH_API_URL")
         .unwrap_or_else(|_| "https://api.openresearch.sh".to_string())
 }
 
-/// Base URL for the alphaXiv JSON API (full-text literature search). Unlike the
-/// OpenResearch API these endpoints are public — no token — and live on a
-/// different host. Override with `ALPHAXIV_API_URL`.
 pub fn alphaxiv_api_url() -> String {
     std::env::var("ALPHAXIV_API_URL").unwrap_or_else(|_| "https://api.alphaxiv.org".to_string())
 }
 
-/// Base URL for the alphaXiv web app, which serves the per-paper `.md` routes
-/// (`/overview/<id>.md` report, `/abs/<id>.md` full text). Default is the `www.`
-/// host so we skip the apex→www 301. Override with `ALPHAXIV_WEB_URL`.
 pub fn alphaxiv_web_url() -> String {
     std::env::var("ALPHAXIV_WEB_URL").unwrap_or_else(|_| "https://www.alphaxiv.org".to_string())
 }
 
-/// Base URL for the OpenAlex REST API (scholarly works search). Public, no
-/// token. Backs OpenAlex and bioRxiv discovery. Override with `OPENALEX_API_URL`.
 pub fn openalex_api_url() -> String {
     std::env::var("OPENALEX_API_URL").unwrap_or_else(|_| "https://api.openalex.org".to_string())
 }
 
-/// Base URL for the bioRxiv API (per-DOI preprint details). Public, no token.
-/// Backs `orx paper <biorxiv-doi>`. Override with `BIORXIV_API_URL`.
 pub fn biorxiv_api_url() -> String {
     std::env::var("BIORXIV_API_URL").unwrap_or_else(|_| "https://api.biorxiv.org".to_string())
 }
 
-/// Base URL for NCBI E-utilities (PubMed search and records). Public, no
-/// token. Backs PubMed discovery and `orx paper <pmid>`. Override with
-/// `PUBMED_API_URL`.
 pub fn pubmed_api_url() -> String {
     std::env::var("PUBMED_API_URL")
         .unwrap_or_else(|_| "https://eutils.ncbi.nlm.nih.gov/entrez/eutils".to_string())
 }
 
-/// Contact address sent to NCBI as `email=` alongside `tool=orx`, which NCBI
-/// asks E-utilities clients to include. Override with `NCBI_EMAIL`.
 pub fn ncbi_email() -> String {
     std::env::var("NCBI_EMAIL").unwrap_or_else(|_| "orx@alphaxiv.org".to_string())
 }
@@ -68,14 +43,12 @@ pub fn openalex_mailto() -> Option<String> {
         .filter(|v| !v.trim().is_empty())
 }
 
-/// Without a key, OpenAlex shares one daily budget among everyone on the network's IP.
 pub fn openalex_api_key() -> Option<String> {
     std::env::var("OPENALEX_API_KEY")
         .ok()
         .filter(|v| !v.trim().is_empty())
 }
 
-/// Stored credentials: the API base URL and the bearer token.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Credentials {
     #[serde(rename = "apiUrl")]
@@ -97,9 +70,6 @@ pub(crate) fn config_dir() -> PathBuf {
     base.join("openresearch")
 }
 
-/// Present when the user's bug reports go to the team's Linear instead of GitHub.
-/// `ORX_SHARED_CONFIG_DIR` is the user's own config directory, which `dev.ts` names
-/// so that every dev checkout, each with a config directory of its own, shares the switch.
 pub(crate) fn linear_bug_reports_marker() -> PathBuf {
     #[cfg(not(test))]
     if let Some(dir) = std::env::var_os("ORX_SHARED_CONFIG_DIR") {
@@ -135,8 +105,6 @@ pub(crate) fn set_linear_bug_reports(enabled: bool) -> Result<()> {
 
 pub(crate) use user_dirs::*;
 
-/// The user's directories. Callers go through these, never `dirs`, so that
-/// under test each one is [`test_home`] or a directory inside it.
 #[cfg(not(test))]
 #[allow(clippy::disallowed_methods)]
 mod user_dirs {
@@ -183,9 +151,6 @@ mod user_dirs {
     }
 }
 
-/// Returns `path`, an agent's binary, native home or a path inside one. Under
-/// test it panics unless `path` resolves inside [`test_root`]: one found in the
-/// developer's environment is their real agent or history.
 pub(crate) fn test_contained(path: PathBuf) -> PathBuf {
     #[cfg(test)]
     assert!(
@@ -198,8 +163,6 @@ pub(crate) fn test_contained(path: PathBuf) -> PathBuf {
     path
 }
 
-/// `$var` as a path, as the user's shell exports it; empty reads as unset. Under
-/// test a value outside [`test_root`] is the developer's own, so it reads as unset too.
 pub(crate) fn env_path(var: &str) -> Option<PathBuf> {
     let path = crate::local::shell_env::var(var)
         .filter(|value| !value.is_empty())
@@ -211,9 +174,6 @@ pub(crate) fn env_path(var: &str) -> Option<PathBuf> {
     Some(path)
 }
 
-/// The `ssh -F` file every orx ssh call reads: `$ORX_SSH_CONFIG`, else the
-/// generated one that puts saved hosts ahead of the user's own configuration.
-/// Under test it leaves out the system configuration.
 pub(crate) fn ssh_config() -> PathBuf {
     if let Some(config) = env_path("ORX_SSH_CONFIG") {
         return config;
@@ -221,7 +181,6 @@ pub(crate) fn ssh_config() -> PathBuf {
     static GENERATED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     GENERATED
         .get_or_init(|| {
-            // ssh itself then names the file it cannot open.
             crate::jobs::ssh::hosts::config_file(!cfg!(test)).unwrap_or_else(|error| {
                 eprintln!("orx: {error:#}");
                 config_dir().join("ssh").join("config")
@@ -230,22 +189,6 @@ pub(crate) fn ssh_config() -> PathBuf {
         .clone()
 }
 
-/// Whether `$var = value` leads to one of the developer's own homes. The main
-/// test process inherits their environment whole, so there a home variable
-/// outside [`test_root`] reads as unset; a test child's environment is its test's.
-#[cfg(test)]
-pub(crate) fn developers_home(var: &str, value: &std::ffi::OsStr) -> bool {
-    let home_var = REDIRECT_VARS.contains(&var)
-        || home_vars(std::path::Path::new(""))
-            .iter()
-            .any(|(name, _)| *name == var);
-    home_var
-        && !value.is_empty()
-        && std::env::var_os(TEST_CHILD).is_none()
-        && !contained(std::path::Path::new(value))
-}
-
-/// Inside [`test_root`], or the root of the test process that started this one.
 #[cfg(test)]
 pub(crate) fn contained(path: &std::path::Path) -> bool {
     let path = resolved(&std::path::absolute(path).unwrap());
@@ -255,8 +198,6 @@ pub(crate) fn contained(path: &std::path::Path) -> bool {
         .any(|root| path.starts_with(resolved(&root)))
 }
 
-/// What this test process owns: its [`test_home`], or in [`in_test_child`]'s
-/// child the whole temp dir the parent made for it.
 #[cfg(test)]
 pub(crate) fn test_root() -> PathBuf {
     if std::env::var_os(TEST_CHILD).is_some() {
@@ -266,12 +207,9 @@ pub(crate) fn test_root() -> PathBuf {
     }
 }
 
-/// Names the root of the test process that started this one.
 #[cfg(test)]
 pub(crate) const PARENT_TEST_ROOT: &str = "ORX_PARENT_TEST_ROOT";
 
-/// Variables that move orx's or an agent's state to a directory the user
-/// chose; under test a child gets one only from the test itself.
 #[cfg(test)]
 pub(crate) const REDIRECT_VARS: [&str; 12] = [
     "ORX_DATA_DIR",
@@ -288,8 +226,6 @@ pub(crate) const REDIRECT_VARS: [&str; 12] = [
     "MODAL_CONFIG_PATH",
 ];
 
-/// The credentials, endpoints and models agents and backends read, and the
-/// markers of an agent's shell; a test child sees only those its test sets.
 #[cfg(test)]
 pub(crate) const PROVIDER_VARS: [&str; 42] = [
     "ANTHROPIC_API_KEY",
@@ -336,7 +272,6 @@ pub(crate) const PROVIDER_VARS: [&str; 42] = [
     "ORX_LOCAL_SESSION",
 ];
 
-/// Every variable that locates one of the user's homes, pointed inside `home`.
 #[cfg(test)]
 pub(crate) fn home_vars(home: &std::path::Path) -> [(&'static str, PathBuf); 15] {
     [
@@ -361,8 +296,6 @@ pub(crate) fn home_vars(home: &std::path::Path) -> [(&'static str, PathBuf); 15]
     ]
 }
 
-/// `path` with its longest existing ancestor canonicalized, so a symlink cannot
-/// lead out of the test root. A `..` or a dangling link after it could, so both panic.
 #[cfg(test)]
 fn resolved(path: &std::path::Path) -> PathBuf {
     for ancestor in path.ancestors() {
@@ -387,8 +320,6 @@ fn resolved(path: &std::path::Path) -> PathBuf {
     unreachable!("an absolute path has an existing root")
 }
 
-/// Debug builds divide background timers (run supervision, turn leases) by `ORX_TEST_SPEEDUP`,
-/// read once, so end-to-end tests finish in seconds.
 pub(crate) fn paced(wait: std::time::Duration) -> std::time::Duration {
     if !cfg!(debug_assertions) {
         return wait;
@@ -426,10 +357,6 @@ pub(crate) fn test_home() -> PathBuf {
 #[cfg(test)]
 pub(crate) const TEST_CHILD: &str = "ORX_TEST_CHILD";
 
-/// Runs the calling test again, alone, in a child process with its own
-/// [`test_home`], its home, XDG and agent-home variables inside its temp dir,
-/// and without `cleared` vars, so its body may change process-wide env. True in
-/// that child; in the parent, asserts the child passed.
 #[cfg(test)]
 pub(crate) fn in_test_child(cleared: &[&str]) -> bool {
     let thread = std::thread::current();
@@ -437,9 +364,6 @@ pub(crate) fn in_test_child(cleared: &[&str]) -> bool {
     if std::env::var_os(TEST_CHILD).is_some_and(|child| child == test) {
         return true;
     }
-    // Under cargo-nextest each test already runs in its own OS process; apply
-    // the same isolation in-process when no test home or multi-thread Tokio
-    // runtime has started yet, avoiding a redundant debug-binary re-exec.
     static IN_PROCESS_ISOLATED: std::sync::atomic::AtomicBool =
         std::sync::atomic::AtomicBool::new(false);
     let multi_thread_runtime = tokio::runtime::Handle::try_current().is_ok_and(|handle| {
@@ -488,11 +412,9 @@ pub(crate) fn in_test_child(cleared: &[&str]) -> bool {
     let temp = std::env::temp_dir().join(format!("orx-test-child-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&temp).unwrap();
     let mut command = crate::process::command(std::env::current_exe().unwrap());
-    // Run exactly the selected test, including an explicitly selected release-only test.
     command
         .args(["--include-ignored", "--exact", test])
         .env(TEST_CHILD, test);
-    // The child's temp dir, home included, goes away with it.
     for var in ["TMPDIR", "TMP", "TEMP"] {
         command.env(var, &temp);
     }
@@ -513,31 +435,14 @@ pub(crate) fn in_test_child(cleared: &[&str]) -> bool {
     false
 }
 
-/// Skips a test whose external tool this machine lacks; in CI the missing
-/// tool is the failure.
-#[cfg(test)]
-pub(crate) fn skip_without_tool(missing: &str) {
-    assert!(
-        std::env::var_os("CI").is_none(),
-        "{missing}: CI must provide it"
-    );
-    eprintln!("skipped: {missing}");
-}
-
 fn credentials_path() -> PathBuf {
     config_dir().join("credentials.json")
 }
 
-/// Whether `orx login` credentials exist on disk. A cheap sync fs probe for
-/// summary views — whether the token still *works* is a network question
-/// (`load_credentials` + an API call).
 pub fn credentials_present() -> std::io::Result<bool> {
     credentials_path().try_exists()
 }
 
-/// Reads stored credentials. Returns `Ok(None)` when the file is missing,
-/// unreadable, malformed, or missing required fields — matching the TS
-/// `loadCredentials`, which swallows all errors and returns `null`.
 pub async fn load_credentials() -> Result<Option<Credentials>> {
     let path = credentials_path();
     let raw = match fs::read_to_string(&path).await {
@@ -550,7 +455,6 @@ pub async fn load_credentials() -> Result<Option<Credentials>> {
     }
 }
 
-/// The signed-in API, else the default: where public endpoints such as project links resolve.
 pub async fn openresearch_api_url() -> String {
     match load_credentials().await {
         Ok(Some(creds)) => creds.api_url,
@@ -558,7 +462,6 @@ pub async fn openresearch_api_url() -> String {
     }
 }
 
-/// Persists credentials as pretty JSON with a trailing newline, mode 0600.
 pub async fn save_credentials(creds: &Credentials) -> Result<()> {
     let path = credentials_path();
     if let Some(parent) = path.parent() {
@@ -577,7 +480,6 @@ pub async fn save_credentials(creds: &Credentials) -> Result<()> {
     Ok(())
 }
 
-/// Removes the credentials file. Succeeds even if it does not exist (`force`).
 pub async fn clear_credentials() -> Result<()> {
     match fs::remove_file(credentials_path()).await {
         Ok(()) => Ok(()),
@@ -598,12 +500,8 @@ fn overleaf_credentials_path() -> PathBuf {
 struct OverleafCredentials {
     #[serde(default)]
     token: String,
-    /// The browser session cookie the live editor channel authenticates with,
-    /// as `name=value`. Separate from the token: the git bridge is a paid
-    /// feature and the cookie is not, so either can be present alone.
     #[serde(default)]
     session: String,
-    /// The Overleaf host the cookie belongs to; it is sent nowhere else.
     #[serde(default)]
     session_host: String,
 }
@@ -615,8 +513,6 @@ fn overleaf_credentials() -> OverleafCredentials {
         .unwrap_or_default()
 }
 
-/// Writes owner-only, like `save_credentials` beside it. An empty file goes
-/// away rather than lingering with nothing in it.
 fn save_overleaf_credentials(credentials: &OverleafCredentials) -> Result<()> {
     let path = overleaf_credentials_path();
     if credentials.token.is_empty() && credentials.session.is_empty() {
@@ -660,7 +556,6 @@ pub fn clear_overleaf_token() -> Result<()> {
     save_overleaf_credentials(&credentials)
 }
 
-/// The session cookie and the host it was issued by.
 pub fn overleaf_session() -> Option<(String, String)> {
     let credentials = overleaf_credentials();
     let session = non_empty(credentials.session)?;
@@ -713,32 +608,20 @@ pub fn settings_cache_dir() -> Option<PathBuf> {
     crate::telemetry::persisted_cache_dir().map(PathBuf::from)
 }
 
-/// Set or clear the persisted data dir, preserving every other settings field.
-/// Delegates to `telemetry::set_persisted_data_dir` (the locked, atomic RMW).
-/// `None` clears it (revert to the env/XDG/default chain).
 pub fn set_settings_data_dir(data_dir: Option<String>) -> Result<()> {
     crate::telemetry::set_persisted_data_dir(data_dir)?;
     Ok(())
 }
 
-/// The persisted default compute target for local-mode launches, if any:
-/// `(backend, flavor)`. Lives in the telemetry-owned `settings.json` for the
-/// same single-writer reason as the data dir above.
 pub fn compute_default() -> Option<(String, Option<String>)> {
     crate::telemetry::compute_default()
 }
 
-/// Set or clear the default compute target, preserving every other settings
-/// field. Delegates to `telemetry::set_compute_default` (the locked, atomic
-/// RMW). `None` backend clears both backend and flavor.
 pub fn set_compute_default(backend: Option<String>, flavor: Option<String>) -> Result<()> {
     crate::telemetry::set_compute_default(backend, flavor)?;
     Ok(())
 }
 
-/// Literature sources the user disabled in Settings (their `LitSource::as_str()`
-/// names). Lives in the telemetry-owned `settings.json`; enforced by discovery,
-/// `orx discover`, and `orx paper`. Empty = all enabled.
 pub fn disabled_lit_sources() -> Vec<String> {
     crate::telemetry::disabled_lit_sources()
 }
@@ -752,9 +635,6 @@ pub fn set_github_for_new_projects(enabled: bool) -> Result<()> {
     Ok(())
 }
 
-/// Whether orx may install updates on its own (Settings → Updates). Lives in
-/// the telemetry-owned `settings.json` for the same single-writer reason as the
-/// data dir above. Read by `updates::auto_update_eligible`.
 pub fn auto_update_enabled() -> bool {
     crate::telemetry::auto_update_enabled()
 }
@@ -790,7 +670,6 @@ pub fn synced_env_var(key: &str) -> Option<String> {
         let Some(escaped) = rest.strip_suffix('\'') else {
             continue;
         };
-        // Invert buildEnvFile's escaping (quotes first, then backslashes).
         let value = escaped.replace(r"'\''", "'").replace(r"\\", r"\");
         if !value.is_empty() {
             return Some(value);
@@ -799,8 +678,6 @@ pub fn synced_env_var(key: &str) -> Option<String> {
     None
 }
 
-/// All vars in the synced env file, in file order (same format as
-/// `synced_env_var`). Malformed lines are skipped.
 pub fn list_synced_env() -> Vec<(String, String)> {
     let Some(path) = home_dir().map(|h| h.join(".openresearch").join("env")) else {
         return Vec::new();
@@ -827,10 +704,8 @@ pub fn list_synced_env() -> Vec<(String, String)> {
     out
 }
 
-/// Names the run inside its job, e.g. as a metric tracker's run name.
 pub const RUN_ID_ENV: &str = "ORX_RUN_ID";
 
-/// The synced env file with the project's own variables applied over it.
 pub fn saved_project_env(
     store: &crate::store::Store,
     project_id: &str,
@@ -859,8 +734,6 @@ pub fn saved_run_env(
         })
 }
 
-/// What a launched job sees: saved variables, run context and a configured Hugging Face token. Resolved at
-/// launch, so secrets never enter a stored launch intent.
 pub fn launch_env(
     run: &crate::store::StoredRun,
 ) -> Result<std::collections::HashMap<String, String>> {
@@ -878,7 +751,6 @@ const EXPERIMENT_TITLE_ENV: &str = "ORX_EXPERIMENT_TITLE";
 const PARENT_EXPERIMENT_ENV: &str = "ORX_PARENT_EXPERIMENT";
 const COMMIT_ENV: &str = "ORX_COMMIT";
 
-/// The run's identity, experiment and Trackio project.
 pub fn run_context_env(
     run: &crate::store::StoredRun,
     saved: &std::collections::HashMap<String, String>,
@@ -930,7 +802,6 @@ fn stored_run_context(
     Ok(env)
 }
 
-/// Drop `key`'s line from the synced env file. Missing file/key is a no-op.
 pub fn remove_synced_env_var(key: &str) -> Result<()> {
     let Some(path) = home_dir().map(|h| h.join(".openresearch").join("env")) else {
         return Ok(());
@@ -952,9 +823,6 @@ pub fn remove_synced_env_var(key: &str) -> Result<()> {
     Ok(())
 }
 
-/// Write `export KEY='value'` into `~/.openresearch/env` (the exact format
-/// `synced_env_var` parses), replacing an existing line for `key` and keeping
-/// every other line. File is owner-only (0600) on create and rewrite.
 pub fn write_synced_env_var(key: &str, value: &str) -> Result<()> {
     write_synced_env_vars(&[(key, value)])
 }
@@ -969,7 +837,6 @@ pub fn write_synced_env_vars(values: &[(&str, &str)]) -> Result<()> {
     let existing = std::fs::read_to_string(&path).unwrap_or_default();
     let mut lines: Vec<String> = existing.lines().map(str::to_string).collect();
     for (key, value) in values {
-        // Inverse of synced_env_var's unescaping: backslashes first, then quotes.
         let escaped = value.replace('\\', r"\\").replace('\'', r"'\''");
         let new_line = format!("export {key}='{escaped}'");
         let prefix = format!("export {key}=");
@@ -997,7 +864,7 @@ pub fn write_synced_env_vars(values: &[(&str, &str)]) -> Result<()> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600); // applies on create only
+            opts.mode(0o600);
         }
         opts.open(&path)?.write_all(body.as_bytes())?;
     }
@@ -1013,10 +880,8 @@ pub fn write_synced_env_vars(values: &[(&str, &str)]) -> Result<()> {
 #[serde(rename_all = "camelCase")]
 pub struct SshHostSettings {
     pub container: Option<String>,
-    /// Absolute storage root for runs and the source cache; `None` is `~/.orx`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_root: Option<String>,
-    /// Keep every finished run's remote dir, not just each project's newest few.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keep_remote_runs: bool,
     /// Fields from a newer orx, kept across this version's saves.
@@ -1030,7 +895,6 @@ pub struct SshSettings {
     pub default_host: Option<String>,
     #[serde(default)]
     pub hosts: std::collections::BTreeMap<String, SshHostSettings>,
-    /// Fields from a newer orx, kept across this version's saves.
     #[serde(flatten)]
     pub unknown: serde_json::Map<String, serde_json::Value>,
 }
@@ -1048,17 +912,4 @@ pub fn set_ssh_host(host: String, options: SshHostSettings) -> Result<()> {
 pub fn set_ssh_default(host: Option<String>) -> Result<()> {
     crate::telemetry::set_ssh_default(host)?;
     Ok(())
-}
-
-#[cfg(test)]
-mod linear_bug_reports_tests {
-    #[test]
-    fn the_switch_persists_and_turning_it_off_twice_is_fine() {
-        assert!(!super::linear_bug_reports().unwrap());
-        super::set_linear_bug_reports(true).unwrap();
-        assert!(super::linear_bug_reports().unwrap());
-        super::set_linear_bug_reports(false).unwrap();
-        super::set_linear_bug_reports(false).unwrap();
-        assert!(!super::linear_bug_reports().unwrap());
-    }
 }

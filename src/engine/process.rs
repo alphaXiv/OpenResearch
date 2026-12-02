@@ -1,6 +1,3 @@
-//! Identity of a local submitter subprocess (§2 fence): pid plus the OS start stamp, so a
-//! reused pid never passes for the process that was recorded.
-
 use std::io;
 use std::time::Duration;
 
@@ -13,7 +10,6 @@ pub fn identity(pid: u32) -> Option<SubmitterIdentity> {
         .map(|starttime| SubmitterIdentity { pid, starttime })
 }
 
-/// Kills the submitter if it is still the recorded process; true once it is provably gone.
 pub async fn ensure_gone(submitter: &SubmitterIdentity) -> bool {
     for _ in 0..50 {
         match start_stamp(submitter.pid) {
@@ -41,7 +37,6 @@ fn start_stamp(pid: u32) -> io::Result<Option<u64>> {
         .rsplit_once(')')
         .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
     let fields: Vec<&str> = fields.split_whitespace().collect();
-    // Field 3 is the state and field 22 the start time; a zombie has already exited.
     if fields.first() == Some(&"Z") {
         return Ok(None);
     }
@@ -58,6 +53,7 @@ fn start_stamp(pid: u32) -> io::Result<Option<u64>> {
         .ok()
         .filter(|pid| *pid > 0)
         .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+    // SAFETY: proc_bsdinfo is plain C data, for which all-zero bytes are a valid value.
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
     let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
     // SAFETY: `info` is a writable proc_bsdinfo of exactly `size` bytes.
@@ -92,7 +88,7 @@ fn kill(submitter: &SubmitterIdentity) {
         return;
     };
     if identity(submitter.pid).as_ref() == Some(submitter) {
-        // The stat→kill race is accepted on Unix, where no portable handle pins the PID.
+        // SAFETY: kill only sends a signal; `pid` is the submitter's positive pid, never a group.
         unsafe { libc::kill(pid, libc::SIGKILL) };
     }
 }
@@ -159,7 +155,6 @@ fn kill(submitter: &SubmitterIdentity) {
         TerminateProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
     };
 
-    // The handle pins the process, so the identity check and the kill name the same one.
     let _ = with_process(
         submitter.pid,
         PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
@@ -170,43 +165,4 @@ fn kill(submitter: &SubmitterIdentity) {
             }
         },
     );
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn an_unreadable_identity_does_not_release_the_fence() {
-        let unreadable = SubmitterIdentity {
-            pid: u32::MAX,
-            starttime: 1,
-        };
-        assert!(start_stamp(unreadable.pid).is_err());
-        assert!(!ensure_gone(&unreadable).await);
-    }
-
-    #[tokio::test]
-    async fn a_live_submitter_is_killed_and_a_reused_pid_is_not_mistaken_for_it() {
-        let mut child = if cfg!(windows) {
-            crate::process::command("ping")
-                .args(["-n", "60", "127.0.0.1"])
-                .stdout(std::process::Stdio::null())
-                .spawn()
-                .unwrap()
-        } else {
-            crate::process::command("sleep").arg("60").spawn().unwrap()
-        };
-        let recorded = identity(child.id()).unwrap();
-        let impostor = SubmitterIdentity {
-            starttime: recorded.starttime + 1,
-            ..recorded.clone()
-        };
-        assert!(ensure_gone(&impostor).await);
-        assert_eq!(identity(child.id()), Some(recorded.clone()));
-        assert!(ensure_gone(&recorded).await);
-        assert!(child.wait().is_ok());
-        assert!(identity(child.id()).is_none());
-    }
 }

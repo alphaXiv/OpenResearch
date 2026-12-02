@@ -55,13 +55,11 @@ function revision() {
 }
 
 mkdirSync(target, { recursive: true });
-cargo(["test", "--locked", "--bin", "orx", "write_agent_surface", "--", "--ignored", "--exact", "local::agent_text::write_agent_surface"], {
-  ORX_AGENT_SURFACE: dump,
-});
 cargo(["build", "--locked", "--bin", "orx"]);
+const orx = join(target, "debug", process.platform === "win32" ? "orx.exe" : "orx");
+execFileSync(orx, ["agent-surface", dump], { cwd: root, stdio: "inherit" });
 
 const surface = JSON.parse(readFileSync(dump, "utf8"));
-const orx = join(target, "debug", process.platform === "win32" ? "orx.exe" : "orx");
 surface.mcp.alphaxivListing = await listAlphaxiv(orx);
 surface.generatedAt = new Date().toISOString();
 surface.revision = revision();

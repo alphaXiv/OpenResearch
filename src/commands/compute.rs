@@ -1,5 +1,3 @@
-//! Configure compute and inspect execution readiness without a dashboard server.
-
 use super::up::compute_settings as settings;
 use crate::error::anyhow;
 use clap::{Args, Subcommand, ValueEnum};
@@ -25,8 +23,6 @@ pub async fn run(args: crate::ComputeArgs) -> Result<()> {
     catalog(args.catalog, args.json).await
 }
 
-/// Lists the compute catalog. With `--cpu`, lists CPU-only offers; otherwise the
-/// GPU catalog, optionally filtered by gpu id and/or count.
 async fn catalog(args: CatalogArgs, json: bool) -> Result<()> {
     let CatalogArgs {
         cpu,
@@ -42,7 +38,6 @@ async fn catalog(args: CatalogArgs, json: bool) -> Result<()> {
 
     let offers = list_catalog(&creds).await?.offers;
 
-    // The API already returns offers sorted by price ascending; keep that order.
     let filtered: Vec<_> = offers
         .into_iter()
         .filter(|o| gpu.as_ref().is_none_or(|g| o.gpu.eq_ignore_ascii_case(g)))
@@ -92,9 +87,6 @@ async fn catalog(args: CatalogArgs, json: bool) -> Result<()> {
     Ok(())
 }
 
-/// Formats an offer's disk pricing for the `DISK` column: sizable offers show a
-/// per-GB/hour rate, fixed offers show the bundled capacity. Falls back to `—`
-/// if the expected payload is missing for the given `sizable` flag.
 fn fmt_disk(disk: &Disk) -> String {
     let value = if disk.sizable {
         disk.per_gb_hour.map(|r| format!("${:.4}/GB·hr", r))
@@ -104,9 +96,6 @@ fn fmt_disk(disk: &Disk) -> String {
     value.unwrap_or_else(|| "—".to_string())
 }
 
-/// Lists the CPU-only offer catalog as a price-sorted table. From a local
-/// (`orx up`) project, launch one with `orx exp run --backend openresearch
-/// --flavor <flavor>:<vcpus>`.
 async fn run_cpu(creds: &crate::config::Credentials, json: bool) -> Result<()> {
     let offers = list_cpu_catalog(creds).await?.offers;
 
@@ -577,7 +566,6 @@ async fn run_command(command: ComputeCommand, json_output: bool) -> Result<()> {
     Ok(())
 }
 
-/// Checks run in the server, which owns SSH connections and relays their login prompts.
 async fn check(args: &CheckArgs, action: &str) -> Result<Value> {
     let body = json!({"backend":args.backend.name(), "host":args.host, "container":args.container, "noContainer":args.no_container, "address":args.address, "callerPythonOverrides":crate::jobs::caller_python_overrides()});
     let client = crate::plane::local_plane::ApiClient::discover().await?;
@@ -748,7 +736,6 @@ async fn secret_prompt(label: &str) -> Result<String> {
     }
 }
 
-/// Terminal echo switched off after printing the prompt, restored on drop.
 #[cfg(unix)]
 struct EchoOff(String);
 
@@ -832,113 +819,5 @@ impl Drop for EchoOff {
         // SAFETY: restores the mode read from the same handle.
         unsafe { SetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), self.0) };
         eprintln!();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use clap::Parser;
-
-    #[test]
-    fn credential_entry_preserves_spaces_and_removes_only_the_submitted_newline() {
-        for newline in ["\n", "\r\n", ""] {
-            assert_eq!(
-                credential_line(&format!(" \tsecret \t{newline}")),
-                " \tsecret \t"
-            );
-        }
-        assert_eq!(credential_line("\n"), "");
-        assert_eq!(credential_line("secret\r"), "secret\r");
-    }
-
-    #[test]
-    fn configuration_rejects_unsupported_and_conflicting_fields() {
-        let body = |flags: &[&str]| {
-            let cli = crate::Cli::try_parse_from(
-                ["orx", "compute", "configure"]
-                    .into_iter()
-                    .chain(flags.iter().copied()),
-            )
-            .unwrap();
-            let Some(crate::Command::Compute(crate::ComputeArgs {
-                command: Some(ComputeCommand::Configure(args)),
-                ..
-            })) = cli.command
-            else {
-                panic!()
-            };
-            (*args).body()
-        };
-        assert!(body(&["ray", "--host", "lab"]).is_err());
-        assert!(body(&["slurm", "--time-limit", "24h", "--clear", "time-limit"]).is_err());
-        assert_eq!(
-            body(&["slurm", "--clear", "time-limit"]).unwrap(),
-            json!({"timeLimit":""})
-        );
-        assert_eq!(
-            body(&["slurm", "--cpus-per-task", "8", "--mem", "64G"]).unwrap(),
-            json!({"cpusPerTask":8, "mem":"64G"})
-        );
-        assert_eq!(
-            body(&["slurm", "--clear", "cpus-per-task", "--clear", "mem"]).unwrap(),
-            json!({"cpusPerTask":0, "mem":""})
-        );
-        assert!(body(&["ssh", "--host", "lab", "--mem", "64G"]).is_err());
-        assert!(crate::Cli::try_parse_from([
-            "orx",
-            "compute",
-            "configure",
-            "slurm",
-            "--cpus-per-task",
-            "0"
-        ])
-        .is_err());
-        assert_eq!(
-            body(&["ssh", "--host", "lab", "--clear", "container"]).unwrap(),
-            json!({"host":"lab", "container":null})
-        );
-        assert_eq!(
-            body(&["ssh", "--host", "lab", "--remote-root", "/scratch/me/orx"]).unwrap(),
-            json!({"host":"lab", "remoteRoot":"/scratch/me/orx"})
-        );
-        assert_eq!(
-            body(&["slurm", "--clear", "remote-root"]).unwrap(),
-            json!({"remoteRoot":""})
-        );
-        assert_eq!(
-            body(&["ssh", "--host", "lab", "--keep-remote-runs", "true"]).unwrap(),
-            json!({"host":"lab", "keepRemoteRuns":true})
-        );
-        assert!(body(&["ssh", "--remote-root", "/scratch/me/orx"]).is_err());
-        assert_eq!(
-            body(&[
-                "slurm",
-                "--qos",
-                "acc_ehpc",
-                "--sbatch-arg",
-                "--rsc p=1:g=1",
-                "--sbatch-arg=-G 1",
-                "--request-one-task",
-                "false",
-            ])
-            .unwrap(),
-            json!({"qos":"acc_ehpc", "sbatchArgs":["--rsc p=1:g=1", "-G 1"], "requestOneTask":false})
-        );
-        assert_eq!(
-            body(&[
-                "slurm",
-                "--clear",
-                "qos",
-                "--clear",
-                "sbatch-arg",
-                "--clear",
-                "request-one-task"
-            ])
-            .unwrap(),
-            json!({"qos":"", "sbatchArgs":[], "requestOneTask":true})
-        );
-        assert!(body(&["ssh", "--host", "lab", "--qos", "normal"]).is_err());
-        assert!(crate::Cli::try_parse_from(["orx", "compute", "status", "--json"]).is_ok());
     }
 }

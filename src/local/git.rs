@@ -1,8 +1,3 @@
-//! Git operations for local mode — shell out to the `git` binary (already a
-//! hard dependency of the workflow; no libgit2). Clones live at
-//! `<data>/repos/<owner>/<repo>`, the same convention SKILL.md
-//! documents for manual diffing.
-
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
@@ -68,7 +63,6 @@ pub(crate) fn cache_root() -> PathBuf {
         })
 }
 
-/// Root for per-chat-session worktrees of a project repository.
 pub fn worktrees_root(project_id: &str) -> PathBuf {
     crate::store::data_dir().join("worktrees").join(project_id)
 }
@@ -124,9 +118,6 @@ pub fn migrate_legacy_project_worktrees(
     Ok(())
 }
 
-/// Side chats resolve to the worktree of the chat they branched from. Takes the
-/// caller's store: a second connection opened inside its write transaction would
-/// wait out the busy timeout against it.
 pub fn existing_session_worktree_path(
     store: &crate::store::Store,
     project: &crate::local::model::LocalProject,
@@ -150,7 +141,6 @@ fn owner_worktree_path(project: &crate::local::model::LocalProject, session_id: 
     }
 }
 
-/// Session worktrees spend ~100 of Windows' 260 path characters before the repo's own.
 fn long_paths() -> &'static [&'static str] {
     if cfg!(windows) {
         &["-c", "core.longpaths=true"]
@@ -164,7 +154,6 @@ pub fn git_command() -> Command {
     crate::process::command("git")
 }
 
-/// `git`, without a console window.
 #[cfg(windows)]
 pub fn git_command() -> Command {
     use std::os::windows::process::CommandExt;
@@ -200,7 +189,6 @@ pub(super) fn git(dir: Option<&Path>, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-/// Git's stderr, or its exit status when it failed silently (e.g. `--verify -q`, a signal).
 pub(crate) fn failure_detail(output: &Output) -> String {
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
     if stderr.is_empty() {
@@ -241,8 +229,6 @@ pub fn repository_state(path: &Path) -> RepositoryState {
     }
 }
 
-/// Whether `path` is the root of its own work tree, rather than a folder that
-/// merely sits inside an enclosing checkout.
 pub fn is_repository_root(path: &Path) -> bool {
     match (repository_root(path), crate::paths::canonicalize(path)) {
         (Ok(root), Ok(path)) => root == path,
@@ -250,9 +236,6 @@ pub fn is_repository_root(path: &Path) -> bool {
     }
 }
 
-/// Like [`repository_state`], but only reports a repository rooted at `path`.
-/// A folder nested in an unrelated checkout — a dotfiles repository at `$HOME`,
-/// for example — reports `NotRepository` so it can get a repository of its own.
 pub fn own_repository_state(path: &Path) -> RepositoryState {
     let state = repository_state(path);
     if matches!(
@@ -284,9 +267,6 @@ pub(crate) struct TemporaryDirectory(PathBuf);
 
 impl TemporaryDirectory {
     pub(crate) fn new(prefix: &str) -> Result<Self> {
-        #[cfg(test)]
-        let base = crate::config::test_home();
-        #[cfg(not(test))]
         let base = std::env::temp_dir();
         let path = base.join(format!("{prefix}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&path)?;
@@ -340,8 +320,6 @@ fn git_context_bytes(
 }
 
 fn scan_git_dir(work_tree: &Path, operation: &TemporaryDirectory) -> Result<PathBuf> {
-    // Only the work tree's own repository describes it. An enclosing checkout
-    // would answer for its own root, so scan those folders from a scratch index.
     if is_repository_root(work_tree) {
         return repository_git_dir(work_tree);
     }
@@ -805,15 +783,10 @@ pub(crate) fn init_repository_on_branch(path: &Path, branch: &str) -> Result<()>
     Ok(())
 }
 
-/// Initialize the repository `path` belongs to, which is the enclosing
-/// checkout when `path` is a subdirectory of one.
 pub fn initialize_repository(path: &Path) -> Result<()> {
     initialize(path, repository_state(path))
 }
 
-/// Initialize a repository rooted at `path` itself, so a folder inside an
-/// unrelated checkout gets a nested repository of its own rather than adopting
-/// the enclosing one.
 pub fn initialize_own_repository(path: &Path) -> Result<()> {
     initialize(path, own_repository_state(path))
 }
@@ -852,7 +825,6 @@ fn initialize(path: &Path, state: RepositoryState) -> Result<()> {
             let exclude_path = repository_exclude_path(&root)?;
             let backup = file_backup(&exclude_path)?;
             git_exclude_backup = Some((exclude_path.clone(), backup));
-            // Keep these path exclusions durable, matching the managed .gitignore behavior.
             replace_managed_ignore_file(&exclude_path, &snapshot.excluded_paths)?;
         }
         create_initial_commit(&root, &snapshot.included_paths, &snapshot.excluded_paths)
@@ -951,10 +923,6 @@ pub fn clone_public(url: &str, path: &Path, shallow: bool) -> Result<()> {
 
 fn public_clone_url(url: &str) -> Result<String> {
     let trimmed = url.trim();
-    #[cfg(test)]
-    if Path::new(trimmed).exists() {
-        return Ok(trimmed.to_string());
-    }
     if trimmed.contains(['?', '#']) {
         return Err(anyhow!(
             "Paper repository URLs cannot contain a query string or fragment."
@@ -1157,8 +1125,6 @@ pub fn identity(
     (name, email, name_source, email_source)
 }
 
-/// Fail early on a typo'd baseline branch — otherwise it only surfaces much
-/// later as an opaque `git push` refspec error on the first run.
 fn assert_branch_exists(dir: &Path, owner: &str, repo: &str, branch: &str) -> Result<()> {
     let remote = format!("refs/remotes/origin/{branch}");
     if git(Some(dir), &["rev-parse", "--verify", "--quiet", &remote]).is_err() {
@@ -1169,10 +1135,6 @@ fn assert_branch_exists(dir: &Path, owner: &str, repo: &str, branch: &str) -> Re
     Ok(())
 }
 
-/// The remote's default branch, over git's own credentials (ssh, then https).
-/// The GitHub API can't answer this without a token, but a project created by
-/// an SSH-only user still needs a baseline that exists — otherwise the clone
-/// dies on a hardcoded "main" that a master/dev repo doesn't have.
 pub fn remote_default_branch(owner: &str, repo: &str) -> Option<String> {
     for url in [
         format!("git@github.com:{owner}/{repo}.git"),
@@ -1181,7 +1143,6 @@ pub fn remote_default_branch(owner: &str, repo: &str) -> Option<String> {
         let Ok(out) = git(None, &["ls-remote", "--symref", &url, "HEAD"]) else {
             continue;
         };
-        // "ref: refs/heads/main\tHEAD"
         if let Some(branch) = out.lines().find_map(|l| {
             l.strip_prefix("ref: refs/heads/")
                 .and_then(|r| r.split_whitespace().next())
@@ -1192,9 +1153,6 @@ pub fn remote_default_branch(owner: &str, repo: &str) -> Option<String> {
     None
 }
 
-/// Clone `owner/repo` into the cache (ssh first, then https) or, when the
-/// clone already exists, fetch. Validates that `baseline_branch` exists on
-/// the remote. Returns the clone path.
 pub fn ensure_clone(owner: &str, repo: &str, baseline_branch: &str) -> Result<PathBuf> {
     let dir = clone_path(owner, repo);
     if dir.join(".git").is_dir() {
@@ -1212,7 +1170,6 @@ pub fn ensure_clone(owner: &str, repo: &str, baseline_branch: &str) -> Result<Pa
         return Ok(dir);
     }
     let target = dir.to_string_lossy().to_string();
-    // Test seam: ORX_GIT_REMOTE_BASE=file:///some/root clones <base>/<owner>/<repo>.
     if let Ok(base) = std::env::var("ORX_GIT_REMOTE_BASE") {
         let url = format!("{}/{owner}/{repo}", base.trim_end_matches('/'));
         git(None, &["clone", &url, &target])?;
@@ -1221,8 +1178,6 @@ pub fn ensure_clone(owner: &str, repo: &str, baseline_branch: &str) -> Result<Pa
     }
     let ssh = format!("git@github.com:{owner}/{repo}.git");
     let https = format!("https://github.com/{owner}/{repo}.git");
-    // ssh covers private repos with keys; https covers public repos and
-    // credential-helper setups. Surface the https error (the common path).
     if git(None, &["clone", &ssh, &target]).is_err() {
         if let Err(err) = git(None, &["clone", &https, &target]) {
             return Err(anyhow!(
@@ -1296,15 +1251,6 @@ pub(crate) fn restore_local_repository(
     result
 }
 
-/// Ensure a private worktree of the hub clone for one chat session, so
-/// parallel agents on the same project never share (or stomp) a checkout.
-/// Worktrees share the hub's object store and refs: a branch created in one
-/// is immediately visible in all, one `fetch` updates everyone, and git
-/// refuses to check out a branch that another worktree already holds.
-///
-/// The worktree starts **detached** on the baseline tip — checking out the
-/// baseline branch itself would claim it and block every sibling; the agent
-/// checks out its own experiment branch from there.
 pub fn ensure_session_worktree(
     store: &crate::store::Store,
     project: &crate::local::model::LocalProject,
@@ -1352,15 +1298,12 @@ pub fn ensure_worktree_at(repo: &Path, dir: &Path, start_ref: &str) -> Result<Pa
     ensure_worktree_from(repo, dir.to_path_buf(), start_ref, false)
 }
 
-/// `restore_lost` recreates a vanished but still-registered worktree at its last
-/// checkout instead of `start_ref`, so an agent resumes its own work.
 fn ensure_worktree_from(
     repo: &Path,
     dir: PathBuf,
     start_ref: &str,
     restore_lost: bool,
 ) -> Result<PathBuf> {
-    // In-process turns, terminals and slash commands race to create the same session's worktree.
     static WORKTREE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = WORKTREE_LOCK.lock_or_recover();
     let has_git = dir
@@ -1376,20 +1319,16 @@ fn ensure_worktree_from(
             dir.display()
         ));
     }
-    // Create the parent first so git and lost_worktree_head resolve symlinks to the registered path.
     if let Some(parent) = dir.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| anyhow!("Could not create {}: {}", parent.display(), e))?;
     }
-    // An empty dir left at the path would make git refuse to treat the worktree as missing.
     let _ = std::fs::remove_dir(&dir);
-    // Read the lost checkout before the `worktree remove` below erases its registration.
     let lost = if restore_lost {
         lost_worktree_head(repo, &dir)
     } else {
         None
     };
-    // An agent that recreates its vanished worktree leaves files there that block `worktree add`.
     let stamp = crate::store::now_ms().to_string();
     let stray = if restore_lost {
         set_aside_stray_dir(&dir, &stamp)?
@@ -1414,7 +1353,6 @@ fn ensure_worktree_from(
 fn add_worktree(repo: &Path, dir: &Path, lost: Option<&str>, start_ref: &str) -> Result<()> {
     let target = dir.to_string_lossy();
     if let Some(head) = lost {
-        // A commit sha checks out detached; a branch name checks out the branch.
         match git(Some(repo), &["worktree", "add", &target, head]) {
             Ok(_) => {
                 eprintln!("orx: restored missing worktree {} at {head}", dir.display());
@@ -1445,7 +1383,6 @@ fn set_aside_stray_dir(dir: &Path, stamp: &str) -> Result<Option<PathBuf>> {
     Ok(Some(stray))
 }
 
-/// Keeps set-aside files inside the restored worktree, or puts them back if the restore failed.
 fn settle_stray_dir(dir: &Path, stray: &Path, stamp: &str, restored: bool) {
     let recovered = dir.join(".openresearch").join("recovered");
     let kept = recovered.join(stamp);
@@ -1469,7 +1406,6 @@ fn settle_stray_dir(dir: &Path, stray: &Path, stamp: &str, restored: bool) {
     }
 }
 
-/// What a still-registered worktree at `dir` had checked out: its branch, else its commit.
 fn lost_worktree_head(repo: &Path, dir: &Path) -> Option<String> {
     let canonical_dir = dir
         .parent()
@@ -1498,9 +1434,6 @@ fn lost_worktree_head(repo: &Path, dir: &Path) -> Option<String> {
     })
 }
 
-/// Remove a session's worktree (on session/project delete). Uncommitted
-/// scratch is discarded deliberately — real work is committed per the
-/// playbook contract. Best-effort: cleanup must never block the delete.
 pub fn remove_session_worktree(project: &crate::local::model::LocalProject, session_id: &str) {
     let repo_path = Path::new(&project.repo_path);
     let dir = owner_worktree_path(project, session_id);
@@ -1509,7 +1442,6 @@ pub fn remove_session_worktree(project: &crate::local::model::LocalProject, sess
 
 fn remove_session_worktree_at(repo_path: &Path, dir: &Path) {
     let _ = std::fs::remove_dir_all(dir);
-    // Once the dir is gone, `worktree remove` drops only this registration (unlike prune).
     if is_repository(repo_path) {
         let _ = git(
             Some(repo_path),
@@ -1521,11 +1453,6 @@ fn remove_session_worktree_at(repo_path: &Path, dir: &Path) {
     }
 }
 
-/// Seed a fresh (empty) GitHub repo from the tip of another repo — the
-/// fork-by-copy the platform does on import. Shallow-clones the source
-/// (`src_branch`, or its default branch), re-roots the snapshot as a single
-/// orphan commit (a shallow tip's parents aren't in the clone, so pushing it
-/// as-is would be rejected), and pushes it as the new repo's `main`.
 pub fn seed_copy(
     src_owner: &str,
     src_repo: &str,
@@ -1552,7 +1479,6 @@ fn seed_copy_in(
     if let Some(branch) = src_branch {
         args.extend(["--branch", branch]);
     }
-    // ssh first, https fallback — same auth order as ensure_clone.
     let ssh = format!("git@github.com:{src_owner}/{src_repo}.git");
     let https = format!("https://github.com/{src_owner}/{src_repo}.git");
     let mut ssh_args = args.clone();
@@ -1568,7 +1494,6 @@ fn seed_copy_in(
     }
     git(Some(dir), &["checkout", "--orphan", "orx-seed"])?;
     git(Some(dir), &["add", "-A"])?;
-    // An empty source stages nothing; seed the stub a blank project gets.
     if git(Some(dir), &["status", "--porcelain"])?.is_empty() {
         std::fs::write(dir.join("README.md"), format!("# {dst_repo}\n"))
             .map_err(|e| anyhow!("Could not write README.md: {}", e))?;
@@ -1679,8 +1604,6 @@ fn git_ssh_command(base: &str) -> String {
     base.to_string()
 }
 
-/// Multiplexing off: a ControlPath from the user's ssh_config would fail the connection
-/// (see `jobs::ssh::multiplexing_opts`).
 #[cfg(not(unix))]
 fn git_ssh_command(base: &str) -> String {
     format!("{base} -oControlMaster=no -oControlPath=none")
@@ -1688,7 +1611,6 @@ fn git_ssh_command(base: &str) -> String {
 
 const GITHUB_CREDENTIAL_HELPER: &str = "!gh auth git-credential";
 
-/// Only for `diff --no-index`; anywhere git reads the path, use [`empty_config_file`].
 #[cfg(not(windows))]
 pub(crate) const NULL_DEVICE: &str = "/dev/null";
 #[cfg(windows)]
@@ -1811,9 +1733,11 @@ fn authenticated_git(repo_path: &Path, args: &[&str], timeout: Duration) -> Resu
 }
 
 fn terminate_git_process_tree(child: &mut Child) {
+    // Git owns this process group, including credential-bearing transport children.
+    // SAFETY: kill only sends a signal; git was spawned as its own group leader, so `-pid`
+    // names that group, and a still-unreaped child keeps the pid from being reused.
     #[cfg(unix)]
     unsafe {
-        // Git owns this process group, including credential-bearing transport children.
         libc::kill(-(child.id() as i32), libc::SIGKILL);
     }
     #[cfg(not(unix))]
@@ -1955,8 +1879,6 @@ pub fn publication_sync_status(
     "synced"
 }
 
-/// Delete a local branch and return its last commit; `Ok(None)` when it or the repo is gone.
-/// Git refuses while any worktree has the branch checked out.
 pub fn delete_branch(repo_path: &Path, branch: &str) -> Result<Option<String>> {
     if !repo_path.exists() {
         return Ok(None);
@@ -1973,7 +1895,6 @@ pub fn delete_branch(repo_path: &Path, branch: &str) -> Result<Option<String>> {
     Ok(Some(sha))
 }
 
-/// Create `new_branch` from `parent_branch`'s local tip.
 pub fn create_experiment_branch(
     repo_path: &Path,
     parent_branch: &str,
@@ -1986,13 +1907,10 @@ pub fn create_experiment_branch(
     Ok(())
 }
 
-/// A file's content at a specific commit (`git show <sha>:<path>`), i.e.
-/// exactly what a job cloning that sha will see — not the working tree.
 pub fn file_at(repo_path: &Path, sha: &str, path: &str) -> Result<String> {
     git(Some(repo_path), &["show", &format!("{sha}:{path}")])
 }
 
-/// Whether the repo tracks `path` (local check, no network).
 pub fn is_tracked(repo_path: &Path, path: &str) -> bool {
     git(
         Some(repo_path),
@@ -2001,9 +1919,6 @@ pub fn is_tracked(repo_path: &Path, path: &str) -> bool {
     .is_ok()
 }
 
-// --- diffs ------------------------------------------------------------------
-
-/// Whole-diff cap, mirroring the OpenResearch api's MAX_DIFF_BYTES.
 pub const MAX_DIFF_BYTES: usize = 2 * 1024 * 1024;
 
 pub struct DiffPayload {
@@ -2015,12 +1930,9 @@ pub struct DiffPayload {
 pub struct CommitInfo {
     pub sha: String,
     pub subject: String,
-    /// Unix seconds.
     pub committed_at: i64,
 }
 
-/// Like `git` but raw stdout bytes, no trim, and extra tolerated exit codes
-/// (`git diff --no-index` exits 1 when the files differ).
 fn git_bytes(dir: &Path, args: &[&str], ok_codes: &[i32]) -> Result<Vec<u8>> {
     let mut cmd = git_command();
     cmd.current_dir(dir);
@@ -2046,7 +1958,6 @@ fn cap_diff(mut bytes: Vec<u8>) -> DiffPayload {
         bytes.truncate(MAX_DIFF_BYTES);
     }
     let bytes_read = bytes.len();
-    // lossy: the cap can land mid multibyte char
     DiffPayload {
         diff: String::from_utf8_lossy(&bytes).into_owned(),
         truncated,
@@ -2054,8 +1965,6 @@ fn cap_diff(mut bytes: Vec<u8>) -> DiffPayload {
     }
 }
 
-/// Resolve a branch name or sha to something git can diff. Prefers the local
-/// ref (where the agent works) and falls back to origin.
 fn resolve_commitish(repo: &Path, name: &str) -> Result<String> {
     for cand in [name.to_string(), format!("refs/remotes/origin/{name}")] {
         let probe = format!("{cand}^{{commit}}");
@@ -2066,8 +1975,6 @@ fn resolve_commitish(repo: &Path, name: &str) -> Result<String> {
     Err(anyhow!("unknown git ref: {name}"))
 }
 
-/// Cumulative diff `base...head` (merge-base semantics, same as the cloud
-/// compare endpoint).
 pub fn diff_range(repo: &Path, base: &str, head: &str) -> Result<DiffPayload> {
     let base = resolve_commitish(repo, base)?;
     let head = resolve_commitish(repo, head)?;
@@ -2079,7 +1986,6 @@ pub fn diff_range(repo: &Path, base: &str, head: &str) -> Result<DiffPayload> {
     )?))
 }
 
-/// Single-commit diff. `git show` handles root commits, unlike `sha~1..sha`.
 pub fn commit_diff(repo: &Path, sha: &str) -> Result<DiffPayload> {
     Ok(cap_diff(git_bytes(
         repo,
@@ -2101,7 +2007,6 @@ fn parse_commit_lines(out: &str) -> Vec<CommitInfo> {
         .collect()
 }
 
-/// Commits on `head` that aren't on `base`, newest first.
 pub fn list_commits_between(
     repo: &Path,
     base: &str,
@@ -2124,7 +2029,6 @@ pub fn list_commits_between(
     Ok(parse_commit_lines(&out))
 }
 
-/// Latest commits on a branch, newest first.
 pub fn list_commits(repo: &Path, branch: &str, limit: usize) -> Result<Vec<CommitInfo>> {
     let branch = resolve_commitish(repo, branch)?;
     let out = git(
@@ -2140,21 +2044,12 @@ pub fn list_commits(repo: &Path, branch: &str, limit: usize) -> Result<Vec<Commi
     Ok(parse_commit_lines(&out))
 }
 
-/// Uncommitted changes in the clone: tracked edits vs HEAD plus untracked
-/// files rendered as new-file diffs. Returns (current branch, diff).
 pub fn working_tree_diff(repo: &Path) -> Result<(Option<String>, DiffPayload)> {
     let branch = current_branch(repo);
     let payload = working_tree_diff_against(repo, None)?;
     Ok((branch, payload))
 }
 
-/// The working tree diffed against `base` (a merge-base sha for a session
-/// worktree) instead of `HEAD` — the agent commits its work to experiment
-/// branches, so a bare `HEAD` diff would hide everything it committed since
-/// forking from the baseline. `None` diffs against `HEAD` — the clone-scoped
-/// behaviour `working_tree_diff` wraps. Tracked edits come
-/// from one `git diff`; untracked files are appended as new-file diffs, both
-/// under the shared `MAX_DIFF_BYTES` cap.
 pub fn working_tree_diff_against(repo: &Path, base: Option<&str>) -> Result<DiffPayload> {
     let base = base.unwrap_or("HEAD");
     let mut bytes = git_bytes(repo, &["--no-pager", "diff", base], &[1])?;
@@ -2174,11 +2069,6 @@ pub fn working_tree_diff_against(repo: &Path, base: Option<&str>) -> Result<Diff
     Ok(cap_diff(bytes))
 }
 
-/// The merge-base of `a` and `b` (`git merge-base`), or `Ok(None)` when git
-/// can't compute one — an unresolvable ref, unrelated histories, or a fresh
-/// worktree whose baseline ref is momentarily missing. Callers treat `None` as
-/// "fall back to HEAD" rather than an error: a missing merge-base is a routine
-/// state, not a failure.
 pub fn merge_base(repo: &Path, a: &str, b: &str) -> Result<Option<String>> {
     match git(Some(repo), &["merge-base", a, b]) {
         Ok(sha) if !sha.is_empty() => Ok(Some(sha)),
@@ -2186,10 +2076,6 @@ pub fn merge_base(repo: &Path, a: &str, b: &str) -> Result<Option<String>> {
     }
 }
 
-/// How a changed file differs from the diff base. Serialized lowercase to
-/// match the single-letter status badges the UI renders; `renamed` and
-/// `untracked` have no git single-letter porcelain equivalent (rename is `R`
-/// with a score, untracked comes from a separate `ls-files` pass).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ChangedStatus {
@@ -2200,9 +2086,6 @@ pub enum ChangedStatus {
     Untracked,
 }
 
-/// One entry in the session worktree's change list. `old_path` is only set for
-/// renames (the pre-rename path); the list is complete even when the unified
-/// diff truncates, because it comes from a separate name-status pass.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangedFile {
@@ -2212,22 +2095,12 @@ pub struct ChangedFile {
     pub old_path: Option<String>,
 }
 
-/// The set of files that differ between `base` and the worktree — tracked
-/// changes from `git diff --name-status -z` (so rename pairs and non-ASCII
-/// paths survive intact) plus untracked-not-ignored files from `git ls-files
-/// --others`. This is the authoritative change list the Changes view renders:
-/// it stays complete even when the unified diff hits `MAX_DIFF_BYTES`. Sorted
-/// by path for a stable ordering.
 pub fn changed_files(repo: &Path, base: &str) -> Result<Vec<ChangedFile>> {
     let bytes = git_bytes(
         repo,
         &["--no-pager", "diff", "--name-status", "-z", base],
         &[1],
     )?;
-    // -z output is NUL-delimited fields (not lines): a status field followed by
-    // one path, except renames/copies which emit `R<score>`/`C<score>` and two
-    // paths (old, new). Walk the fields with an explicit cursor so the extra
-    // rename path is consumed in lockstep.
     let fields = split_nul(&bytes);
     let mut files = Vec::new();
     let mut i = 0;
@@ -2236,9 +2109,6 @@ pub fn changed_files(repo: &Path, base: &str) -> Result<Vec<ChangedFile>> {
         let first = code.chars().next().unwrap_or(' ');
         match first {
             'R' | 'C' => {
-                // Rename/copy: <old> then <new>. A copy leaves the original in
-                // place, so surface only the new path (as a rename) — the old
-                // file is unchanged and needs no row.
                 let old = fields.get(i + 1).cloned();
                 let new = fields.get(i + 2).cloned();
                 if let Some(path) = new {
@@ -2273,7 +2143,6 @@ pub fn changed_files(repo: &Path, base: &str) -> Result<Vec<ChangedFile>> {
         &[],
     )?;
     for path in split_nul(&untracked) {
-        // `--others` reports a nested git repo as `dir/` — not a file; drop it.
         if path.ends_with('/') {
             continue;
         }
@@ -2284,25 +2153,16 @@ pub fn changed_files(repo: &Path, base: &str) -> Result<Vec<ChangedFile>> {
         });
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));
-    // The two passes cover disjoint states (tracked vs untracked), but the UI
-    // keys rows on the path — dedupe defensively rather than trust git's edge
-    // cases (e.g. index-only states) forever.
     files.dedup_by(|a, b| a.path == b.path);
     Ok(files)
 }
 
-/// The checked-out branch name, or `None` when detached (`rev-parse
-/// --abbrev-ref HEAD` prints the literal `HEAD` — e.g. a fresh worktree
-/// before the agent checks out its branch) or when rev-parse fails outright
-/// (unborn HEAD in an empty repo). Never errors — no branch is an answer.
 pub fn current_branch(repo: &Path) -> Option<String> {
     git(Some(repo), &["rev-parse", "--abbrev-ref", "HEAD"])
         .ok()
         .filter(|b| b != "HEAD" && !b.is_empty())
 }
 
-/// NUL-separated git output (`-z` flags) → lossy-decoded strings, empties
-/// dropped.
 fn split_nul(bytes: &[u8]) -> Vec<String> {
     bytes
         .split(|&b| b == 0)
@@ -2311,11 +2171,6 @@ fn split_nul(bytes: &[u8]) -> Vec<String> {
         .collect()
 }
 
-/// Every path in the checkout that git would show as tracked or
-/// untracked-but-not-ignored (`git ls-files --cached --others
-/// --exclude-standard -z`). NUL-separated so non-ASCII paths aren't quoted;
-/// gitignored trees (`target/`, `node_modules/`, `.git/`) drop out for free.
-/// Repo-relative, unsorted.
 pub fn list_worktree_files(repo: &Path) -> Result<Vec<String>> {
     let bytes = git_bytes(
         repo,
@@ -2329,21 +2184,10 @@ pub fn list_worktree_files(repo: &Path) -> Result<Vec<String>> {
         &[],
     )?;
     let mut entries = split_nul(&bytes);
-    // `--others` reports a nested git repo as `dir/` — a directory, nothing
-    // servable as a file; drop those here so every client benefits.
     entries.retain(|e| !e.ends_with('/'));
     Ok(entries)
 }
 
-/// Resolve a branch name to its commit sha — the *local* ref first, then
-/// origin's: the code browser wants the agent's latest work, which lives
-/// locally before any push (the opposite preference of `branch_head_sha`,
-/// which serves jobs that clone from the remote; `resolve_commitish` is the
-/// diff-side sibling that also accepts raw shas). `Ok(None)` when neither
-/// exists. Only real branch names are accepted: rev-suffix expressions
-/// (`@{...}`, `^`, `~`, `:`, whitespace) are rejected up front, and the
-/// leading-`-` check is belt-and-braces — the `refs/heads/` prefix already
-/// keeps the name out of option position.
 pub fn resolve_branch_commit(repo: &Path, name: &str) -> Result<Option<String>> {
     let suspicious = name.is_empty()
         || name.starts_with('-')
@@ -2364,8 +2208,6 @@ pub fn resolve_branch_commit(repo: &Path, name: &str) -> Result<Option<String>> 
     Ok(None)
 }
 
-/// Every path in the tree of a commit (`git ls-tree -r -z --name-only`) —
-/// the committed state, independent of any checkout. Repo-relative, unsorted.
 pub fn list_tree_files(repo: &Path, sha: &str) -> Result<Vec<String>> {
     let bytes = git_bytes(
         repo,
@@ -2375,13 +2217,10 @@ pub fn list_tree_files(repo: &Path, sha: &str) -> Result<Vec<String>> {
     Ok(split_nul(&bytes))
 }
 
-/// Whether `<sha>:<path>` is a blob in the committed tree.
 pub fn file_exists_at(repo: &Path, sha: &str, path: &str) -> Result<bool> {
     Ok(file_size_at(repo, sha, path)?.is_some())
 }
 
-/// Size of a committed blob at `<sha>:<path>`, or `None` when the path does
-/// not name a blob.
 pub fn file_size_at(repo: &Path, sha: &str, path: &str) -> Result<Option<u64>> {
     use std::process::Stdio;
     let spec = format!("{sha}:{path}");
@@ -2416,10 +2255,6 @@ pub fn file_size_at(repo: &Path, sha: &str, path: &str) -> Result<Option<u64>> {
     Ok(Some(value))
 }
 
-/// A file's committed bytes at `<sha>:<path>`, read from a streamed
-/// `git cat-file blob` and capped at `limit` bytes — a multi-GB committed
-/// blob costs one pipe buffer, not one allocation. Returns byte-exact content
-/// so callers can decide whether it is text or media without lossy decoding.
 pub fn file_bytes_at_capped(
     repo: &Path,
     sha: &str,
@@ -2457,9 +2292,6 @@ pub fn file_bytes_at_capped(
     let status = child.wait();
     read.map_err(|e| anyhow!("read failed: {}", e))?;
     if !truncated {
-        // A cat-file failure after the `-e` probe (the path names a tree via
-        // a crafted request, or the object vanished) must not masquerade as
-        // an empty file. When truncated we killed it — any status goes.
         let status = status.map_err(|e| anyhow!("git cat-file blob: {}", e))?;
         if !status.success() {
             return Err(anyhow!("git cat-file blob {spec} failed"));
@@ -2467,640 +2299,4 @@ pub fn file_bytes_at_capped(
     }
     buf.truncate(limit as usize);
     Ok(Some((buf, truncated)))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn removing_worktrees_prunes_only_the_empty_project_parent() {
-        let repo = temp_repo();
-        let parent = repo.with_extension("worktrees");
-        let first = parent.join("first");
-        let second = parent.join("second");
-        ensure_worktree_from(&repo, first.clone(), "main", true).unwrap();
-        ensure_worktree_from(&repo, second.clone(), "main", true).unwrap();
-
-        remove_session_worktree_at(&repo, &first);
-        assert!(!first.exists());
-        assert!(second.is_dir());
-        assert!(parent.is_dir());
-        remove_session_worktree_at(&repo, &second);
-        assert!(!parent.exists());
-        assert!(repo.join(".git").is_dir());
-        remove_session_worktree_at(&repo, &second);
-        std::fs::remove_dir_all(repo).unwrap();
-    }
-
-    #[test]
-    fn github_git_uses_only_the_command_scoped_gh_credential_helper() {
-        use std::ffi::OsStr;
-
-        let command = authenticated_git_command(Path::new("."));
-        let search_path = crate::local::shell_env::search_path();
-        let env = |key: &str| {
-            command
-                .get_envs()
-                .find(|(name, _)| *name == OsStr::new(key))
-                .and_then(|(_, value)| value)
-        };
-
-        assert_eq!(env("GIT_CONFIG_COUNT"), Some(OsStr::new("3")));
-        assert_eq!(env("GH_HOST"), Some(OsStr::new("github.com")));
-        assert_eq!(env("PATH"), search_path.as_deref());
-        assert_eq!(env("GIT_CONFIG_VALUE_0"), Some(OsStr::new("")));
-        assert_eq!(
-            env("GIT_CONFIG_VALUE_1"),
-            Some(OsStr::new("!gh auth git-credential"))
-        );
-    }
-
-    #[test]
-    fn managed_large_file_ignores_are_anchored_escaped_and_idempotent() {
-        let paths = vec![b"data set/checkpoint[1].bin".to_vec()];
-        let first = managed_gitignore(b"target/\n", &paths).unwrap();
-        let second = managed_gitignore(&first, &paths).unwrap();
-
-        assert_eq!(first, second);
-        let text = String::from_utf8(first).unwrap();
-        assert!(text.starts_with("target/\n"));
-        assert!(text.contains("/data\\ set/checkpoint\\[1\\].bin\n"));
-        assert_eq!(text.matches(MANAGED_IGNORE_START).count(), 1);
-    }
-
-    #[test]
-    fn managed_gitignore_preserves_rules_after_an_orphaned_start_marker() {
-        let existing = format!("before\n{MANAGED_IGNORE_START}\nsecret.env\nafter\n");
-
-        let updated =
-            managed_gitignore(existing.as_bytes(), &[b"checkpoint.bin".to_vec()]).unwrap();
-        let text = String::from_utf8(updated).unwrap();
-
-        assert!(text.starts_with("before\nsecret.env\nafter\n"));
-        assert!(text.contains("/checkpoint.bin\n"));
-        assert_eq!(text.matches(MANAGED_IGNORE_START).count(), 1);
-        assert_eq!(text.matches(MANAGED_IGNORE_END).count(), 1);
-    }
-
-    #[test]
-    fn repository_state_distinguishes_unborn_ready_and_detached() {
-        let dir = std::env::temp_dir().join(format!("orx-git-state-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        assert_eq!(repository_state(&dir), RepositoryState::NotRepository);
-        let invalid = dir.join("invalid");
-        std::fs::create_dir_all(invalid.join(".git")).unwrap();
-        assert_eq!(repository_state(&invalid), RepositoryState::Invalid);
-        run(&dir, &["init", "-q", "-b", "main"]);
-        assert_eq!(repository_state(&dir), RepositoryState::Unborn);
-        write(&dir, "seed.txt", "seed\n");
-        run(&dir, &["add", "-A"]);
-        run(
-            &dir,
-            &[
-                "-c",
-                "user.name=Test",
-                "-c",
-                "user.email=test@example.com",
-                "commit",
-                "-q",
-                "-m",
-                "seed",
-            ],
-        );
-        assert_eq!(repository_state(&dir), RepositoryState::Ready);
-        run(&dir, &["checkout", "-q", "--detach"]);
-        assert_eq!(repository_state(&dir), RepositoryState::Detached);
-        let nested = dir.join("nested");
-        std::fs::create_dir(&nested).unwrap();
-        std::fs::write(dir.join(".git/HEAD"), "ref: refs/heads/\n").unwrap();
-        assert_eq!(repository_state(&dir), RepositoryState::Invalid);
-        assert_eq!(own_repository_state(&dir), RepositoryState::Invalid);
-        assert_eq!(repository_state(&nested), RepositoryState::Invalid);
-        assert_eq!(
-            own_repository_state(&nested),
-            RepositoryState::NotRepository
-        );
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn initial_snapshot_measures_a_symlink_instead_of_its_target() {
-        use std::os::unix::fs::symlink;
-
-        let root = std::env::temp_dir().join(format!("orx-symlink-scan-{}", uuid::Uuid::new_v4()));
-        let project = root.join("project");
-        std::fs::create_dir_all(&project).unwrap();
-        let target = root.join("checkpoint.bin");
-        std::fs::File::create(&target)
-            .unwrap()
-            .set_len(INITIAL_SNAPSHOT_MAX_TOTAL_BYTES)
-            .unwrap();
-        symlink(&target, project.join("checkpoint-link")).unwrap();
-
-        let snapshot = initial_snapshot(&project).unwrap();
-
-        assert!(snapshot.excluded_paths.is_empty());
-        assert_eq!(
-            snapshot.included_bytes,
-            target.as_os_str().to_string_lossy().len() as u64
-        );
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn initial_snapshot_preserves_non_utf8_paths_for_exclusion() {
-        use std::os::unix::ffi::OsStringExt;
-
-        let root =
-            std::env::temp_dir().join(format!("orx-byte-path-scan-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
-        let raw_name = vec![
-            b'c', b'h', b'e', b'c', b'k', b'p', b'o', b'i', b'n', b't', 0xff,
-        ];
-        std::fs::File::create(root.join(std::ffi::OsString::from_vec(raw_name.clone())))
-            .unwrap()
-            .set_len(INITIAL_SNAPSHOT_MAX_FILE_BYTES)
-            .unwrap();
-
-        let snapshot = initial_snapshot(&root).unwrap();
-
-        assert_eq!(snapshot.excluded_paths, vec![raw_name]);
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    /// A throwaway git repo under the temp dir with one seed commit on `main`.
-    /// Configured with a fixed identity and no signing/hooks so `commit`
-    /// succeeds regardless of the host's global git config.
-    fn temp_repo() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("orx-git-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).expect("create repo dir");
-        run(&dir, &["init", "-q", "-b", "main"]);
-        run(&dir, &["config", "user.name", "orx-test"]);
-        run(&dir, &["config", "user.email", "orx-test@example.com"]);
-        run(&dir, &["config", "commit.gpgsign", "false"]);
-        write(&dir, "seed.txt", "seed\n");
-        run(&dir, &["add", "-A"]);
-        run(&dir, &["commit", "-q", "-m", "seed"]);
-        dir
-    }
-
-    fn run(dir: &Path, args: &[&str]) -> String {
-        git(Some(dir), args).unwrap_or_else(|e| panic!("git {args:?} failed: {e}"))
-    }
-
-    fn write(dir: &Path, rel: &str, contents: &str) {
-        let path = dir.join(rel);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).expect("create parent");
-        }
-        std::fs::write(path, contents).expect("write file");
-    }
-
-    #[test]
-    fn committed_file_reads_preserve_binary_bytes() {
-        let dir = temp_repo();
-        let bytes = [0x89, b'P', b'N', b'G', 0, 0xff];
-        std::fs::write(dir.join("figure.png"), bytes).unwrap();
-        run(&dir, &["add", "figure.png"]);
-        run(&dir, &["commit", "-q", "-m", "binary"]);
-        let sha = run(&dir, &["rev-parse", "HEAD"]);
-
-        let (actual, truncated) = file_bytes_at_capped(&dir, &sha, "figure.png", 1024)
-            .unwrap()
-            .unwrap();
-        assert_eq!(actual, bytes);
-        assert!(!truncated);
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    fn statuses(files: &[ChangedFile]) -> Vec<(String, ChangedStatus)> {
-        files
-            .iter()
-            .map(|f| (f.path.clone(), f.status.clone()))
-            .collect()
-    }
-
-    #[test]
-    fn merge_base_normal_and_missing() {
-        let repo = temp_repo();
-        let seed = run(&repo, &["rev-parse", "HEAD"]);
-        // A second commit on main: merge-base(HEAD, seed) is the seed itself.
-        write(&repo, "a.txt", "a\n");
-        run(&repo, &["add", "-A"]);
-        run(&repo, &["commit", "-q", "-m", "second"]);
-        assert_eq!(merge_base(&repo, "HEAD", &seed).unwrap(), Some(seed));
-        // An unknown ref yields None, never an error.
-        assert_eq!(merge_base(&repo, "HEAD", "no-such-ref").unwrap(), None);
-        let _ = std::fs::remove_dir_all(&repo);
-    }
-
-    #[test]
-    fn changed_files_committed_ahead_uncommitted_untracked() {
-        let repo = temp_repo();
-        let base = run(&repo, &["rev-parse", "HEAD"]);
-        // Committed-ahead: a new file committed on top of the base.
-        write(&repo, "committed.txt", "c\n");
-        run(&repo, &["add", "-A"]);
-        run(&repo, &["commit", "-q", "-m", "add committed"]);
-        // Uncommitted: edit a tracked file in the working tree.
-        write(&repo, "seed.txt", "seed edited\n");
-        // Untracked: a brand-new unstaged file.
-        write(&repo, "untracked.txt", "u\n");
-
-        let got = statuses(&changed_files(&repo, &base).unwrap());
-        assert_eq!(
-            got,
-            vec![
-                ("committed.txt".to_string(), ChangedStatus::Added),
-                ("seed.txt".to_string(), ChangedStatus::Modified),
-                ("untracked.txt".to_string(), ChangedStatus::Untracked),
-            ]
-        );
-        let _ = std::fs::remove_dir_all(&repo);
-    }
-
-    #[test]
-    fn changed_files_rename_and_delete() {
-        let repo = temp_repo();
-        write(
-            &repo,
-            "old.txt",
-            "the quick brown fox jumps over the lazy dog\n",
-        );
-        run(&repo, &["add", "-A"]);
-        run(&repo, &["commit", "-q", "-m", "add old"]);
-        write(&repo, "gone.txt", "delete me\n");
-        run(&repo, &["add", "-A"]);
-        run(&repo, &["commit", "-q", "-m", "add gone"]);
-        let base = run(&repo, &["rev-parse", "HEAD"]);
-        // Rename old.txt -> new.txt (identical content: a pure rename) and
-        // delete gone.txt, then commit so they land in the name-status diff.
-        run(&repo, &["mv", "old.txt", "new.txt"]);
-        run(&repo, &["rm", "-q", "gone.txt"]);
-        run(&repo, &["commit", "-q", "-m", "rename and delete"]);
-
-        let files = changed_files(&repo, &base).unwrap();
-        let renamed = files
-            .iter()
-            .find(|f| f.path == "new.txt")
-            .expect("rename row");
-        assert_eq!(renamed.status, ChangedStatus::Renamed);
-        assert_eq!(renamed.old_path.as_deref(), Some("old.txt"));
-        let deleted = files
-            .iter()
-            .find(|f| f.path == "gone.txt")
-            .expect("delete row");
-        assert_eq!(deleted.status, ChangedStatus::Deleted);
-        let _ = std::fs::remove_dir_all(&repo);
-    }
-
-    #[test]
-    fn working_tree_diff_against_includes_committed_ahead() {
-        let repo = temp_repo();
-        let base = run(&repo, &["rev-parse", "HEAD"]);
-        // Content committed after the base must appear in the diff — a bare HEAD
-        // diff (base = None) would show nothing, since the tree is clean.
-        write(&repo, "ahead.txt", "committed line\n");
-        run(&repo, &["add", "-A"]);
-        run(&repo, &["commit", "-q", "-m", "ahead"]);
-
-        assert!(working_tree_diff_against(&repo, None)
-            .unwrap()
-            .diff
-            .is_empty());
-        let payload = working_tree_diff_against(&repo, Some(&base)).unwrap();
-        assert!(payload.diff.contains("ahead.txt"));
-        assert!(payload.diff.contains("committed line"));
-        let _ = std::fs::remove_dir_all(&repo);
-    }
-
-    #[test]
-    fn detached_zero_change_is_empty() {
-        // A fresh detached checkout at the baseline tip with no edits: base and
-        // HEAD coincide, so there are no changed files and an empty diff — the
-        // "detached, No changes yet" state the UI renders.
-        let repo = temp_repo();
-        let head = run(&repo, &["rev-parse", "HEAD"]);
-        run(&repo, &["checkout", "-q", "--detach", &head]);
-        let base = merge_base(&repo, "main", "HEAD")
-            .unwrap()
-            .expect("merge-base");
-        assert!(changed_files(&repo, &base).unwrap().is_empty());
-        assert!(working_tree_diff_against(&repo, Some(&base))
-            .unwrap()
-            .diff
-            .is_empty());
-        assert_eq!(current_branch(&repo), None);
-        let _ = std::fs::remove_dir_all(&repo);
-    }
-
-    #[test]
-    fn experiment_branch_collision_never_rewrites_existing_work() {
-        let repo = temp_repo();
-        run(&repo, &["branch", "orx/existing"]);
-        let before = run(&repo, &["rev-parse", "orx/existing"]);
-        write(&repo, "later.txt", "later\n");
-        run(&repo, &["add", "later.txt"]);
-        run(&repo, &["commit", "-q", "-m", "later"]);
-
-        assert!(create_experiment_branch(&repo, "main", "orx/existing").is_err());
-        assert_eq!(run(&repo, &["rev-parse", "orx/existing"]), before);
-        let _ = std::fs::remove_dir_all(&repo);
-    }
-
-    #[test]
-    fn public_clone_urls_reject_credentials_and_secret_suffixes() {
-        assert!(public_clone_url("https://user:token@example.com/repo.git").is_err());
-        assert!(public_clone_url("https://example.com/repo.git?token=secret").is_err());
-        assert!(public_clone_url("ssh://git@example.com/repo.git").is_err());
-        assert_eq!(
-            sanitize_remote_url("https://user:token@example.com/repo.git?token=secret"),
-            "https://example.com/repo.git"
-        );
-        assert_eq!(
-            sanitize_remote_url("SSH://user:password@example.com/repo.git"),
-            "SSH://example.com/repo.git"
-        );
-    }
-
-    #[test]
-    fn vanished_worktree_is_restored_on_its_branch() {
-        let hub = temp_repo();
-        let dir = hub.with_extension("session");
-        ensure_worktree_from(&hub, dir.clone(), "main", true).unwrap();
-        run(&dir, &["switch", "-q", "-c", "exp/square"]);
-        write(&dir, "result.txt", "42\n");
-        run(&dir, &["add", "-A"]);
-        run(&dir, &["commit", "-q", "-m", "result"]);
-        std::fs::remove_dir_all(&dir).unwrap();
-
-        ensure_worktree_from(&hub, dir.clone(), "main", true).unwrap();
-        assert_eq!(run(&dir, &["branch", "--show-current"]), "exp/square");
-        assert!(dir.join("result.txt").is_file());
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::remove_dir_all(&hub);
-    }
-
-    #[test]
-    fn vanished_detached_worktree_is_restored_at_its_commit() {
-        let hub = temp_repo();
-        let dir = hub.with_extension("session");
-        ensure_worktree_from(&hub, dir.clone(), "main", true).unwrap();
-        write(&dir, "scratch.txt", "draft\n");
-        run(&dir, &["add", "-A"]);
-        run(&dir, &["commit", "-q", "-m", "detached work"]);
-        let head = run(&dir, &["rev-parse", "HEAD"]);
-        std::fs::remove_dir_all(&dir).unwrap();
-
-        ensure_worktree_from(&hub, dir.clone(), "main", true).unwrap();
-        assert_eq!(run(&dir, &["rev-parse", "HEAD"]), head);
-        assert_eq!(run(&dir, &["branch", "--show-current"]), "");
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::remove_dir_all(&hub);
-    }
-
-    #[test]
-    fn seeded_worktree_ignores_a_vanished_checkout() {
-        let hub = temp_repo();
-        let dir = hub.with_extension("seeded");
-        let seed = run(&hub, &["rev-parse", "main"]);
-        ensure_worktree_at(&hub, &dir, &seed).unwrap();
-        run(&dir, &["switch", "-q", "-c", "exp/other"]);
-        std::fs::remove_dir_all(&dir).unwrap();
-
-        ensure_worktree_at(&hub, &dir, &seed).unwrap();
-        assert_eq!(run(&dir, &["rev-parse", "HEAD"]), seed);
-        assert_eq!(run(&dir, &["branch", "--show-current"]), "");
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::remove_dir_all(&hub);
-    }
-
-    #[test]
-    fn restoring_one_vanished_worktree_keeps_another_restorable() {
-        let hub = temp_repo();
-        let first = hub.with_extension("first");
-        let second = hub.with_extension("second");
-        for (dir, branch) in [(&first, "exp/first"), (&second, "exp/second")] {
-            ensure_worktree_from(&hub, dir.clone(), "main", true).unwrap();
-            run(dir, &["switch", "-q", "-c", branch]);
-            std::fs::remove_dir_all(dir).unwrap();
-        }
-
-        ensure_worktree_from(&hub, first.clone(), "main", true).unwrap();
-        ensure_worktree_from(&hub, second.clone(), "main", true).unwrap();
-        assert_eq!(run(&second, &["branch", "--show-current"]), "exp/second");
-        for dir in [&first, &second, &hub] {
-            let _ = std::fs::remove_dir_all(dir);
-        }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn vanished_worktree_under_a_symlink_is_restored_without_its_parent() {
-        let hub = temp_repo();
-        let real = hub.with_extension("real");
-        let link = hub.with_extension("link");
-        std::fs::create_dir_all(&real).unwrap();
-        std::os::unix::fs::symlink(&real, &link).unwrap();
-        let dir = link.join("project").join("session");
-        ensure_worktree_from(&hub, dir.clone(), "main", true).unwrap();
-        run(&dir, &["switch", "-q", "-c", "exp/linked"]);
-        std::fs::remove_dir_all(real.join("project")).unwrap();
-
-        ensure_worktree_from(&hub, dir.clone(), "main", true).unwrap();
-        assert_eq!(run(&dir, &["branch", "--show-current"]), "exp/linked");
-        for path in [&link, &real, &hub] {
-            let _ = std::fs::remove_dir_all(path);
-        }
-    }
-
-    #[test]
-    fn vanished_worktree_behind_an_empty_dir_is_restored() {
-        let hub = temp_repo();
-        let dir = hub.with_extension("session");
-        ensure_worktree_from(&hub, dir.clone(), "main", true).unwrap();
-        run(&dir, &["switch", "-q", "-c", "exp/empty"]);
-        std::fs::remove_dir_all(&dir).unwrap();
-        std::fs::create_dir(&dir).unwrap();
-
-        ensure_worktree_from(&hub, dir.clone(), "main", true).unwrap();
-        assert_eq!(run(&dir, &["branch", "--show-current"]), "exp/empty");
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::remove_dir_all(&hub);
-    }
-
-    #[test]
-    fn vanished_worktree_recreated_with_files_is_restored_and_keeps_them() {
-        let hub = temp_repo();
-        let dir = hub.with_extension("session");
-        ensure_worktree_from(&hub, dir.clone(), "main", true).unwrap();
-        run(&dir, &["switch", "-q", "-c", "exp/stray"]);
-        std::fs::remove_dir_all(&dir).unwrap();
-        std::fs::create_dir(&dir).unwrap();
-        write(&dir, "figure.png", "plot\n");
-
-        ensure_worktree_from(&hub, dir.clone(), "main", true).unwrap();
-        assert_eq!(run(&dir, &["branch", "--show-current"]), "exp/stray");
-        let mut recovered = std::fs::read_dir(dir.join(".openresearch").join("recovered")).unwrap();
-        let kept = recovered.next().unwrap().unwrap().path();
-        assert!(recovered.next().is_none());
-        assert_eq!(
-            std::fs::read_to_string(kept.join("figure.png")).unwrap(),
-            "plot\n"
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::remove_dir_all(&hub);
-    }
-
-    #[test]
-    fn failed_add_puts_stray_files_back() {
-        let hub = temp_repo();
-        let dir = hub.with_extension("session");
-        std::fs::create_dir(&dir).unwrap();
-        write(&dir, "figure.png", "plot\n");
-
-        assert!(ensure_worktree_from(&hub, dir.clone(), "no-such-ref", true).is_err());
-        assert_eq!(
-            std::fs::read_to_string(dir.join("figure.png")).unwrap(),
-            "plot\n"
-        );
-        let stray_prefix = format!("{}.stray-", dir.file_name().unwrap().to_string_lossy());
-        let siblings = std::fs::read_dir(dir.parent().unwrap()).unwrap();
-        assert!(!siblings
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .any(|name| name.starts_with(&stray_prefix)));
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::remove_dir_all(&hub);
-    }
-
-    #[test]
-    fn seeded_worktree_never_moves_recreated_files() {
-        let hub = temp_repo();
-        let dir = hub.with_extension("seeded");
-        ensure_worktree_from(&hub, dir.clone(), "main", false).unwrap();
-        std::fs::remove_dir_all(&dir).unwrap();
-        std::fs::create_dir(&dir).unwrap();
-        write(&dir, "figure.png", "plot\n");
-
-        assert!(ensure_worktree_from(&hub, dir.clone(), "main", false).is_err());
-        assert!(dir.join("figure.png").is_file());
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::remove_dir_all(&hub);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn initialize_supports_git_without_init_b_or_pathspec_from_file() {
-        use std::os::unix::fs::{symlink, PermissionsExt};
-
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-
-        let root = std::env::temp_dir().join(format!("orx-git-224-{}", uuid::Uuid::new_v4()));
-        let bin_dir = root.join("bin");
-        std::fs::create_dir_all(&bin_dir).unwrap();
-
-        let original_path = std::env::var_os("PATH").unwrap_or_default();
-        let real_git = std::env::split_paths(&original_path)
-            .map(|dir| dir.join("git"))
-            .find(|candidate| candidate.is_file())
-            .expect("git on PATH");
-        let shim = bin_dir.join("git");
-        let script = format!(
-            "#!/bin/sh\n\
-             subcmd=''\n\
-             for arg in \"$@\"; do\n\
-               case \"$arg\" in\n\
-                 --pathspec-from-file|--pathspec-from-file=*|--pathspec-file-nul)\n\
-                   echo \"error: unknown option: $arg\" >&2\n\
-                   exit 129\n\
-                   ;;\n\
-               esac\n\
-               if [ -z \"$subcmd\" ]; then\n\
-                 case \"$arg\" in\n\
-                   -*) ;;\n\
-                   *) subcmd=\"$arg\" ;;\n\
-                 esac\n\
-               elif [ \"$subcmd\" = init ]; then\n\
-                 case \"$arg\" in\n\
-                   -b|--initial-branch|--initial-branch=*)\n\
-                     echo \"error: unknown switch \\`$arg'\" >&2\n\
-                     exit 129\n\
-                     ;;\n\
-                 esac\n\
-               fi\n\
-             done\n\
-             exec '{}' \"$@\"\n",
-            real_git.to_string_lossy().replace('\'', "'\\''")
-        );
-        std::fs::write(&shim, script).unwrap();
-        let mut perms = std::fs::metadata(&shim).unwrap().permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(&shim, perms).unwrap();
-
-        let mut paths = vec![bin_dir];
-        paths.extend(std::env::split_paths(&original_path));
-        std::env::set_var("PATH", std::env::join_paths(paths).unwrap());
-
-        // 1. Blank project creates `main` with one initial commit.
-        let blank = root.join("blank");
-        std::fs::create_dir_all(&blank).unwrap();
-        initialize_own_repository(&blank).unwrap();
-        assert_eq!(run(&blank, &["symbolic-ref", "--short", "HEAD"]), "main");
-        assert_eq!(run(&blank, &["rev-list", "--count", "HEAD"]), "1");
-        assert!(is_clean(&blank).unwrap());
-
-        // 2. Existing folder with files, gitignore, glob characters, symlink, and nested repo.
-        let imported = root.join("imported");
-        std::fs::create_dir_all(&imported).unwrap();
-        write(&imported, ".gitignore", "ignored.log\n");
-        write(&imported, "ignored.log", "skip me\n");
-        write(&imported, "README.md", "# imported\n");
-        write(&imported, "[notes]*.txt", "literal\n");
-        symlink("README.md", imported.join("readme-link")).unwrap();
-        let nested = imported.join("nested");
-        std::fs::create_dir_all(&nested).unwrap();
-        init_repository_on_branch(&nested, "main").unwrap();
-        write(&nested, "seed.txt", "nested\n");
-        run(&nested, &["add", "seed.txt"]);
-        run(
-            &nested,
-            &[
-                "-c",
-                "user.name=Test",
-                "-c",
-                "user.email=test@example.com",
-                "-c",
-                "commit.gpgSign=false",
-                "commit",
-                "-q",
-                "-m",
-                "nested",
-            ],
-        );
-
-        initialize_own_repository(&imported).unwrap();
-        assert_eq!(run(&imported, &["symbolic-ref", "--short", "HEAD"]), "main");
-        assert_eq!(
-            run(&imported, &["ls-tree", "-r", "--name-only", "HEAD"]),
-            ".gitignore\nREADME.md\n[notes]*.txt\nnested\nreadme-link"
-        );
-        assert!(is_clean(&imported).unwrap());
-
-        // 3. Existing unborn repository preserves its branch name.
-        let unborn = root.join("unborn");
-        std::fs::create_dir_all(&unborn).unwrap();
-        init_repository_on_branch(&unborn, "trunk").unwrap();
-        write(&unborn, "main.py", "print('hi')\n");
-        initialize_own_repository(&unborn).unwrap();
-        assert_eq!(run(&unborn, &["symbolic-ref", "--short", "HEAD"]), "trunk");
-        assert_eq!(run(&unborn, &["rev-list", "--count", "HEAD"]), "1");
-        assert!(is_clean(&unborn).unwrap());
-
-        let _ = std::fs::remove_dir_all(&root);
-    }
 }

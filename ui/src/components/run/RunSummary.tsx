@@ -14,7 +14,6 @@ import { Rail } from "./Rail";
 import { Sentence } from "./Sentence";
 import { useBoxSize } from "./useBoxSize";
 
-/** What several runs are doing together, each part in its own tone. */
 export function SummarySentence({ parts }: { parts: SummaryPart[] }) {
   return parts.map((part, index) => (
     <Fragment key={index}>
@@ -25,7 +24,6 @@ export function SummarySentence({ parts }: { parts: SummaryPart[] }) {
   ));
 }
 
-/** Several runs together, with every bar stacked below when folded. */
 export function RunSummary({ models, context, parts, firstDone, open, onToggle }: {
   models: RunModel[];
   context: { whole: string; short: string } | null;
@@ -37,7 +35,6 @@ export function RunSummary({ models, context, parts, firstDone, open, onToggle }
   const workspace = useWorkspace();
   const dismiss = useMutate(mutDismissShownRun);
   const toggle = open ? m.run_show_less() : m.run_show_each();
-  // Runs launched together stay one summary until each is answered, or until it is dismissed whole.
   const dismissable = models.every((model) => model.canDismiss);
 
   const [content, { width }] = useBoxSize<HTMLDivElement>();

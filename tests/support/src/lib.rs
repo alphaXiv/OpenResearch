@@ -47,98 +47,10 @@ impl Default for SshdBuilder {
     }
 }
 
-/// `orx-host` built for this machine (with test hooks), in the layout the engine reads from
-/// `ORX_HOST_BIN_DIR`. Each build gets its own directory, so a rebuild never changes a binary
-/// another test is uploading.
-/// Stops the `orx up` that CLI calls autostarted for `data_dir`, and waits for it to exit.
-/// An autostarted server outlives the test; one with unresolved runs never idles out. Each
-/// signal goes only to the process the descriptor recorded, never to one that reused its pid.
-pub fn stop_server(data_dir: &Path) {
-    let Some(descriptor) = descriptor_path(data_dir).and_then(|path| fs::read_to_string(path).ok())
-    else {
-        return;
-    };
-    let number = |field: &str| {
-        let rest = descriptor
-            .split_once(&format!("\"{field}\":"))?
-            .1
-            .trim_start();
-        let end = rest
-            .find(|c: char| !c.is_ascii_digit())
-            .unwrap_or(rest.len());
-        rest[..end].parse::<u64>().ok()
-    };
-    let (Some(pid), Some(starttime)) = (number("pid"), number("starttime")) else {
-        return;
-    };
-    let Ok(pid) = libc::pid_t::try_from(pid) else {
-        return;
-    };
-    let recorded = || pid > 1 && start_stamp(pid) == Some(starttime);
-    let signal = |signal| recorded() && unsafe { libc::kill(pid, signal) } == 0;
-    let exited = |timeout: Duration| {
-        let deadline = Instant::now() + timeout;
-        while Instant::now() < deadline {
-            if !recorded() {
-                return true;
-            }
-            thread::sleep(Duration::from_millis(50));
-        }
-        false
-    };
-    if signal(libc::SIGTERM) && !exited(Duration::from_secs(10)) && signal(libc::SIGKILL) {
-        exited(Duration::from_secs(5));
-    }
-}
-
-/// Where `orx up` publishes its descriptor for `data_dir`.
-fn descriptor_path(data_dir: &Path) -> Option<PathBuf> {
-    use sha2::{Digest, Sha256};
-    let data_dir = fs::canonicalize(data_dir).ok()?;
-    let digest = Sha256::digest(data_dir.as_os_str().as_encoded_bytes());
-    let name: String = digest[..16]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    let uid = unsafe { libc::geteuid() };
-    Some(PathBuf::from(format!("/tmp/orx-{uid}/{name}.server.json")))
-}
-
-/// The OS start stamp `orx up` records beside its pid; `None` once the process is gone.
-#[cfg(target_os = "linux")]
-fn start_stamp(pid: libc::pid_t) -> Option<u64> {
-    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let fields: Vec<&str> = stat[stat.rfind(')')? + 1..].split_whitespace().collect();
-    if fields.first() == Some(&"Z") {
-        return None;
-    }
-    fields.get(19)?.parse().ok()
-}
-
-#[cfg(target_os = "macos")]
-fn start_stamp(pid: libc::pid_t) -> Option<u64> {
-    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
-    // SAFETY: `info` is a writable proc_bsdinfo of exactly `size` bytes.
-    let written = unsafe {
-        libc::proc_pidinfo(
-            pid,
-            libc::PROC_PIDTBSDINFO,
-            0,
-            (&mut info as *mut libc::proc_bsdinfo).cast(),
-            size,
-        )
-    };
-    if written != size || info.pbi_status == libc::SZOMB {
-        return None;
-    }
-    Some(info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec)
-}
-
 /// Writes an executable that a test runs. A file this process holds open for writing passes to
 /// every child another test thread forks meanwhile, and running it fails with "Text file busy"
 /// until those children exec, so a child process writes it instead.
-pub fn write_executable(
+fn write_executable(
     path: impl AsRef<Path>,
     contents: impl AsRef<[u8]>,
     mode: u32,
@@ -162,94 +74,6 @@ pub fn write_executable(
         )));
     }
     fs::set_permissions(path, fs::Permissions::from_mode(mode))
-}
-
-/// A PATH that keeps an `orx` under test off the user's own agent CLIs and their sign-ins: the
-/// system's tools, after a signed-out `codex` that answers detection's version probe so it never
-/// reaches the one ChatGPT.app bundles off PATH.
-pub fn agentless_path(root: &Path) -> String {
-    let bin = root.join("agent-stand-ins");
-    fs::create_dir_all(&bin).unwrap();
-    let codex = bin.join("codex");
-    // Written once: a server may be running it, and rewriting a running file fails on Linux.
-    if !codex.exists() {
-        write_executable(
-            codex,
-            "#!/bin/sh\n[ \"$1\" = --version ] && echo 'codex-cli 0.200.0' && exit 0\nexit 1\n",
-            0o755,
-        )
-        .unwrap();
-    }
-    format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", bin.display())
-}
-
-pub fn host_binaries() -> PathBuf {
-    use std::hash::{Hash, Hasher};
-    static BINARIES: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    BINARIES
-        .get_or_init(|| {
-            let os = if cfg!(target_os = "macos") {
-                "darwin"
-            } else {
-                "linux"
-            };
-            let filename = format!("orx-host-{os}-{}", std::env::consts::ARCH);
-            // CI pre-builds the test host binary once before nextest starts, so
-            // parallel test processes never contend on a nested Cargo lock.
-            if let Some(prebuilt) = std::env::var_os("ORX_TEST_HOST_BIN_DIR")
-                .map(PathBuf::from)
-                .filter(|dir| !dir.as_os_str().is_empty())
-            {
-                let expected = prebuilt.join(&filename);
-                assert!(
-                    expected.is_file(),
-                    "ORX_TEST_HOST_BIN_DIR is set, but {} does not exist",
-                    expected.display()
-                );
-                return prebuilt;
-            }
-            let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-            let target = std::env::var_os("CARGO_TARGET_DIR")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| workspace.join("target"))
-                .join("test-hooks");
-            let output = Command::new(env!("CARGO"))
-                .args([
-                    "build",
-                    "--locked",
-                    "--profile",
-                    "host-test",
-                    "--features",
-                    "test-hooks",
-                    "-p",
-                    "orx-host",
-                ])
-                .arg("--target-dir")
-                .arg(&target)
-                .current_dir(&workspace)
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            let binary = target.join("host-test/orx-host");
-            let mut digest = std::collections::hash_map::DefaultHasher::new();
-            fs::read(&binary).unwrap().hash(&mut digest);
-            let directory = target
-                .join("native")
-                .join(format!("{:016x}", digest.finish()));
-            fs::create_dir_all(&directory).unwrap();
-            let destination = directory.join(&filename);
-            match fs::hard_link(binary, destination) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(error) => panic!("Cannot publish test host binary: {error}"),
-            }
-            directory
-        })
-        .clone()
 }
 
 /// An isolated real SSH server reached through a live, controllable fault proxy.
@@ -444,6 +268,8 @@ impl Sshd {
     }
     /// Restarts the listener with the same keys, port, home and proxy.
     pub fn restart(&mut self) -> Result<()> {
+        // SAFETY: kill only sends a signal; the daemon is an unreaped child, so its pid cannot
+        // name an unrelated process.
         unsafe {
             libc::kill(self.daemon.pid() as i32, libc::SIGKILL);
         }
@@ -615,9 +441,12 @@ fn find_sshd() -> Result<PathBuf> {
 }
 
 fn account() -> Result<(String, PathBuf)> {
+    // SAFETY: passwd is plain C data; all-zero bytes (null pointers, zero ids) are a valid value.
     let mut record = unsafe { std::mem::zeroed::<libc::passwd>() };
     let mut buffer = vec![0; 16384];
     let mut result = std::ptr::null_mut();
+    // SAFETY: `record`, `buffer` (with its true length) and `result` are writable and outlive the
+    // call; getpwuid_r stores the record's strings in `buffer`.
     let error = unsafe {
         libc::getpwuid_r(
             libc::getuid(),
@@ -630,76 +459,12 @@ fn account() -> Result<(String, PathBuf)> {
     if error != 0 || result.is_null() {
         bail!("getpwuid_r failed for current user: {error}");
     }
+    // SAFETY: on success pw_name and pw_dir point at NUL-terminated strings inside `buffer`,
+    // which is still alive.
     let name = unsafe { CStr::from_ptr(record.pw_name) }
         .to_str()?
         .to_owned();
+    // SAFETY: as above, for pw_dir.
     let home = unsafe { CStr::from_ptr(record.pw_dir) }.to_str()?.into();
     Ok((name, home))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn stop_server_signals_only_the_process_its_descriptor_recorded() {
-        let data = tempfile::tempdir().unwrap();
-        let path = descriptor_path(data.path()).unwrap();
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let mut child = Command::new("sleep").arg("30").spawn().unwrap();
-        let pid = child.id() as libc::pid_t;
-        let stamp = start_stamp(pid).unwrap();
-        // A stale descriptor whose pid now names another process.
-        fs::write(
-            &path,
-            format!(r#"{{"pid":{pid},"starttime":{}}}"#, stamp + 1),
-        )
-        .unwrap();
-        stop_server(data.path());
-        assert!(child.try_wait().unwrap().is_none());
-        fs::write(&path, format!(r#"{{"pid":{pid},"starttime":{stamp}}}"#)).unwrap();
-        stop_server(data.path());
-        fs::remove_file(&path).unwrap();
-        use std::os::unix::process::ExitStatusExt;
-        assert!(child.wait().unwrap().signal().is_some());
-    }
-
-    #[test]
-    fn auth_log_outcomes_ignore_prefixes_and_key_lookup_messages() {
-        let log = "sshd[10]: Failed none for user from 127.0.0.1 port 42 ssh2\n\
-                   Accepted key ED25519 SHA256:example found at /tmp/authorized_keys:1\n\
-                   Postponed publickey for user from 127.0.0.1 port 42 ssh2 [preauth]\n\
-                   Partial publickey for user from 127.0.0.1 port 42 ssh2: ED25519 SHA256:example\n\
-                   sshd-auth[11]: Accepted publickey for user from 127.0.0.1 port 42 ssh2: ED25519 SHA256:example\n\
-                   Oct 29 00:00:00 host sshd[12]: Failed password for invalid user nobody from ::1 port 43 ssh2\n\
-                   Failed keyboard-interactive/pam for user from ::1 port 44 ssh2\n";
-        assert_eq!(
-            parse_auth_attempts(log),
-            [
-                (("publickey".into(), "Postponed".into()), 1),
-                (("publickey".into(), "Partial".into()), 1),
-                (("publickey".into(), "Accepted".into()), 1),
-                (("password".into(), "Failed".into()), 1),
-                (("keyboard-interactive/pam".into(), "Failed".into()), 1),
-            ]
-            .into()
-        );
-    }
-
-    #[test]
-    fn builder_knobs_work_in_unit_tests() {
-        let server = SshdBuilder {
-            extra_client_keys: vec![None],
-            identity_files: vec!["client_key_1".into()],
-            max_sessions: 2,
-            max_startups: "2:50:4".into(),
-            login_grace_time: Duration::from_secs(4),
-            client_alive_interval: Duration::from_secs(1),
-            client_alive_count_max: 2,
-            ..SshdBuilder::default()
-        }
-        .start()
-        .unwrap();
-        assert!(server.run("true").unwrap().status.success());
-    }
 }

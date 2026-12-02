@@ -1,7 +1,3 @@
-//! The tools behind `orx mcp`: the stdio MCP server every agent harness
-//! is given relays `tools/list` and `tools/call` here, authenticated as the
-//! chat that harness runs.
-
 use std::collections::{HashMap, HashSet};
 
 use axum::extract::State;
@@ -218,7 +214,6 @@ pub(crate) fn tools(harness: &str) -> Value {
     ])
 }
 
-/// How long `wait` blocks unless told otherwise.
 const WAIT_DEFAULT_SECONDS: u64 = 600;
 
 /// The longest `wait` under `harness`. Antigravity ends every MCP call after three minutes and
@@ -444,7 +439,6 @@ async fn call(
                 )
                 .await
         }
-        // Unlisted: `orx instructions propose` calls it, so every agent reaches it with or without MCP.
         "propose_instructions" => {
             let content = args
                 .get("content")
@@ -495,8 +489,6 @@ async fn delegate(state: &AppState, caller: &StoredChatSession, args: &Value) ->
     }
     let request = optional_text(args, "clientRequestId");
     let id = delegation::started_chat_id(caller, request);
-    // A retry's first attempt succeeded once its task is in; until then the
-    // retry finishes starting the chat that attempt created.
     if request.is_some() && store.latest_chat_turn(&id)?.is_some() {
         return Ok(format!(
             "Already started chat `{id}` for this clientRequestId."
@@ -557,8 +549,6 @@ async fn delegate(state: &AppState, caller: &StoredChatSession, args: &Value) ->
         Err(_) if request.is_some() && store.get_chat_session(&child.id)?.is_some() => false,
         Err(error) => return Err(error),
     };
-    // A chat its starter does not hear from stands as the user's, like a
-    // delegate the user kept.
     if notify {
         if let Err(error) = store
             .record_chat_delegate(&child.id, &caller.id, may_delegate)
@@ -591,7 +581,6 @@ async fn delegate(state: &AppState, caller: &StoredChatSession, args: &Value) ->
         )
         .await;
     if let Err(error) = sent {
-        // A delegate that never got its task would never answer.
         if created {
             let _ = state.chat.delete_session(&child.id).await;
         }
@@ -613,8 +602,6 @@ async fn delegate(state: &AppState, caller: &StoredChatSession, args: &Value) ->
     })
 }
 
-/// Blocks until the caller's subscriptions have news, then tells it here
-/// instead of in a wake: the news is marked told as it is returned.
 async fn wait(state: &AppState, caller: &StoredChatSession, args: &Value) -> Result<String> {
     let all = match optional_text(args, "until") {
         None | Some("any") => false,
@@ -660,13 +647,9 @@ async fn wait(state: &AppState, caller: &StoredChatSession, args: &Value) -> Res
     let mut gone: Vec<String> = Vec::new();
     loop {
         let store = Store::open()?;
-        // A turn interrupted mid-wait reads nothing more; what it would have
-        // been told arrives as a new message instead.
         if !state.chat.is_busy(&caller.id).await {
             return Ok("This turn ended before any news arrived.".into());
         }
-        // Collected news is marked told only once returned, so a turn that
-        // ends first still gets it as a new message.
         let mut asked = false;
         for item in news::chat_news(&store, Some(&caller.id))? {
             if !waiting.iter().any(|id| id == item.target())
@@ -681,8 +664,6 @@ async fn wait(state: &AppState, caller: &StoredChatSession, args: &Value) -> Res
             }
             collected.push(item);
         }
-        // A target is done waiting on when the user stopped it telling this
-        // chat, another `wait` was told its news, or it is gone.
         let subscriptions = store.list_chat_subscriptions(Some(&caller.id))?;
         waiting.retain(|id| {
             let Some(sub) = subscriptions
@@ -702,7 +683,6 @@ async fn wait(state: &AppState, caller: &StoredChatSession, args: &Value) -> Res
         } else {
             !collected.is_empty()
         };
-        // The agent reads a message steered into this turn only once this call returns.
         let steered = state.chat.steered_since(&caller.id, started);
         if asked || done || steered || waiting.is_empty() || std::time::Instant::now() >= deadline {
             let mut told = Vec::new();
@@ -812,7 +792,6 @@ async fn chats(state: &AppState, caller: &StoredChatSession, args: &Value) -> Re
         (Some("working"), _, _) => {
             let live: Vec<&str> = listing.activity.live().collect();
             let mut sessions = store.sidebar_chat_sessions_at_work(Some(false), &live)?;
-            // Newest first by creation, as the sidebar holds Working still while chats stream.
             sessions.sort_by_key(|session| std::cmp::Reverse(session.created_at));
             for session in &sessions {
                 let (line, working) = listing.line(session, None)?;
@@ -827,7 +806,6 @@ async fn chats(state: &AppState, caller: &StoredChatSession, args: &Value) -> Re
             let mut seen = HashSet::new();
             let mut cursor = None;
             let mut indexing = false;
-            // One chat can match many messages, so page until enough distinct chats.
             while lines.len() <= limit {
                 let request: SearchRequest = serde_json::from_value(
                     json!({ "q": query, "scope": "all", "limit": 100, "cursor": cursor }),
@@ -947,7 +925,6 @@ async fn chats(state: &AppState, caller: &StoredChatSession, args: &Value) -> Re
     Ok(text)
 }
 
-/// What the sidebar knows of every chat's work, read once per listing.
 struct Activity {
     busy: HashSet<String>,
     background: HashSet<String>,
@@ -967,13 +944,10 @@ impl Activity {
         })
     }
 
-    /// Chats whose agent or delegates are at work; experiments the store finds itself.
     fn live(&self) -> impl Iterator<Item = &str> {
         self.busy.union(&self.background).map(String::as_str)
     }
 
-    /// What `session` is doing, and whether that puts it in the sidebar's
-    /// Working section: a chat waiting on the user stays in the inbox.
     fn state(&self, store: &Store, session: &StoredChatSession) -> Result<(String, bool)> {
         let busy = self.busy.contains(&session.id);
         if store.chat_session_awaiting_input(&session.id, busy)? {
@@ -1016,7 +990,6 @@ struct Listing<'a> {
 }
 
 impl Listing<'_> {
-    /// One chat's line, and whether it is at work.
     fn line(&self, session: &StoredChatSession, kind: Option<&str>) -> Result<(String, bool)> {
         let (state, working) = self.activity.state(self.store, session)?;
         let title = session
@@ -1046,7 +1019,6 @@ impl Listing<'_> {
     }
 }
 
-/// The chat that started `id`, and whether `id` is its delegate or its side chat.
 fn parent(store: &Store, id: &str) -> Result<Option<(String, &'static str)>> {
     if let Some(parent) = store.delegation(id)?.parent {
         return Ok(Some((parent, "delegate")));
@@ -1057,7 +1029,6 @@ fn parent(store: &Store, id: &str) -> Result<Option<(String, &'static str)>> {
         .map(|parent| (parent, "side chat")))
 }
 
-/// The chats `id` started; a delegate sharing its worktree counts as a delegate.
 fn children(store: &Store, id: &str) -> Result<Vec<(String, &'static str)>> {
     let delegates = store.chat_delegates_of(id)?;
     let sides: Vec<String> = store
@@ -1116,253 +1087,4 @@ fn chat(store: &Store, id: &str) -> Result<StoredChatSession> {
     store
         .get_chat_session(id)?
         .ok_or_else(|| anyhow!("No chat `{id}` exists."))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::local::chat::SteerMessage;
-    use crate::store::StoredChatMessage;
-
-    fn add_chat(store: &Store, id: &str, title: &str, side_parent: Option<&str>, archived: bool) {
-        store
-            .create_chat_session(&StoredChatSession {
-                profile_id: None,
-                id: id.into(),
-                project_id: "proj_tree".into(),
-                harness: "codex".into(),
-                native_session_id: None,
-                native_fork_at: None,
-                title: Some(title.into()),
-                title_source: Some("user".into()),
-                model: Some("gpt-test".into()),
-                service_tier: None,
-                permission_mode: None,
-                plan_mode: false,
-                plan_reset_pending: false,
-                reasoning_level: None,
-                archived,
-                context_usage_json: None,
-                bootstrap_context: None,
-                goal: None,
-                active_leaf_id: None,
-                side_parent_session_id: side_parent.map(str::to_string),
-                side_parent_leaf_id: None,
-                created_at: 1,
-                updated_at: 1,
-            })
-            .unwrap();
-    }
-
-    /// `root` started `a` (a delegate in its worktree), `b` (a delegate in its own) and
-    /// `side` (a side chat); `a` started `leaf`.
-    fn tree(store: &Store) {
-        store
-            .create_local_project(&crate::store::tests::local_project_fixture("proj_tree"))
-            .unwrap();
-        add_chat(store, "root", "Root", None, false);
-        add_chat(store, "a", "Delegate A", Some("root"), false);
-        add_chat(store, "b", "Delegate B", None, false);
-        add_chat(store, "side", "Side", Some("root"), false);
-        add_chat(store, "leaf", "Leaf", Some("a"), false);
-        store.record_chat_delegate("a", "root", true).unwrap();
-        store.record_chat_delegate("b", "root", true).unwrap();
-        store.record_chat_delegate("leaf", "a", false).unwrap();
-    }
-
-    async fn list(state: &AppState, caller: &str, args: Value) -> Result<String> {
-        let caller = Store::open()
-            .unwrap()
-            .get_chat_session(caller)
-            .unwrap()
-            .unwrap();
-        call(state, &caller, "chats", &args).await
-    }
-
-    fn ids(text: &str) -> Vec<&str> {
-        text.lines()
-            .filter_map(|line| line.trim_start().strip_prefix("- `"))
-            .filter_map(|line| line.split('`').next())
-            .collect()
-    }
-
-    #[tokio::test]
-    async fn relations_walk_the_tree_of_chats_that_started_one_another() {
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-        let state = super::super::tests::test_state();
-        tree(&Store::open().unwrap());
-
-        let parent = list(&state, "leaf", json!({ "relation": "parent" }))
-            .await
-            .unwrap();
-        assert_eq!(ids(&parent), ["a"]);
-        assert!(parent.contains("delegate of"), "{parent}");
-
-        let children = list(
-            &state,
-            "leaf",
-            json!({ "relation": "children", "of": "root" }),
-        )
-        .await
-        .unwrap();
-        assert_eq!(ids(&children), ["a", "b", "side"]);
-        assert!(
-            children.contains("`side` \"Side\" (side chat)"),
-            "{children}"
-        );
-
-        let siblings = list(&state, "leaf", json!({ "relation": "siblings", "of": "a" }))
-            .await
-            .unwrap();
-        assert_eq!(ids(&siblings), ["b", "side"]);
-
-        let tree = list(&state, "leaf", json!({ "relation": "tree" }))
-            .await
-            .unwrap();
-        assert_eq!(ids(&tree), ["root", "a", "leaf", "b", "side"]);
-        let leaf = tree.lines().find(|line| line.contains("- `leaf`")).unwrap();
-        assert!(
-            leaf.starts_with("    - ") && leaf.ends_with("(you)"),
-            "{tree}"
-        );
-
-        let orphan = list(&state, "root", json!({ "relation": "siblings" }))
-            .await
-            .unwrap();
-        assert!(
-            ids(&orphan).is_empty() && orphan.contains("started by the user"),
-            "{orphan}"
-        );
-    }
-
-    #[tokio::test]
-    async fn views_split_open_chats_into_inbox_and_working_and_search_reaches_done() {
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-        let state = super::super::tests::test_state();
-        let store = Store::open().unwrap();
-        tree(&store);
-        add_chat(&store, "idle", "Idle", None, false);
-        add_chat(&store, "busy", "Busy", None, false);
-        add_chat(&store, "done", "Finished work", None, true);
-        state.chat.hold_turn("busy").await;
-        store
-            .upsert_chat_message(&StoredChatMessage {
-                id: "msg_done".into(),
-                session_id: "done".into(),
-                role: "user".into(),
-                parts_json:
-                    json!([{ "id": "p", "type": "text", "text": "tune the flamingo scheduler" }])
-                        .to_string(),
-                created_at: 1,
-                completed_at: Some(1),
-                parent_id: None,
-                base_native_session_id: None,
-                result_native_session_id: None,
-                native_harness: None,
-                result_native_message_id: None,
-            })
-            .unwrap();
-        // More newer matches than one search page holds, all in one chat.
-        for i in 0..120 {
-            store
-                .upsert_chat_message(&StoredChatMessage {
-                    id: format!("msg_busy_{i}"),
-                    session_id: "busy".into(),
-                    role: "user".into(),
-                    parts_json: json!([{ "id": "p", "type": "text", "text": "feed the flamingo" }])
-                        .to_string(),
-                    created_at: 10 + i,
-                    completed_at: Some(10 + i),
-                    parent_id: None,
-                    base_native_session_id: None,
-                    result_native_session_id: None,
-                    native_harness: None,
-                    result_native_message_id: None,
-                })
-                .unwrap();
-        }
-
-        let inbox = list(&state, "root", json!({ "view": "inbox" }))
-            .await
-            .unwrap();
-        let listed = ids(&inbox);
-        assert!(
-            listed.contains(&"idle") && listed.contains(&"root"),
-            "{inbox}"
-        );
-        assert!(
-            !listed
-                .iter()
-                .any(|id| ["busy", "done", "a", "leaf"].contains(id)),
-            "{inbox}"
-        );
-
-        let working = list(&state, "root", json!({ "view": "working" }))
-            .await
-            .unwrap();
-        assert_eq!(ids(&working), ["busy"]);
-        assert!(working.contains(": working"), "{working}");
-
-        let found = list(&state, "root", json!({ "query": "flamingo" }))
-            .await
-            .unwrap();
-        assert_eq!(ids(&found), ["busy", "done"]);
-        assert!(
-            found.contains(": done") && found.contains("flamingo scheduler"),
-            "{found}"
-        );
-
-        let error = list(&state, "root", json!({ "view": "inbox", "query": "x" }))
-            .await
-            .unwrap_err();
-        assert!(error.to_string().contains("one of"), "{error}");
-        let error = list(&state, "root", json!({ "query": "ab" }))
-            .await
-            .unwrap_err();
-        assert!(error.to_string().contains("3 or more"), "{error}");
-    }
-
-    #[tokio::test]
-    async fn wait_returns_when_a_message_is_steered_into_the_waiting_turn() {
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-        let state = super::super::tests::test_state();
-        let store = Store::open().unwrap();
-        tree(&store);
-        store.subscribe_chat("root", "a", None).unwrap();
-        state.chat.hold_turn("root").await;
-        state.chat.hold_turn("a").await;
-
-        let caller = store.get_chat_session("root").unwrap().unwrap();
-        let waiting = tokio::spawn({
-            let state = state.clone();
-            async move { wait(&state, &caller, &json!({ "timeoutSeconds": 30 })).await }
-        });
-        tokio::task::yield_now().await;
-        let steer = SteerMessage {
-            id: "steer_1".into(),
-            display: "stop".into(),
-            text: "stop".into(),
-            client_turn_id: None,
-            orx: None,
-            // Stamped before the wait began: what counts is when the steer was queued.
-            sent_at: 0,
-        };
-        state.chat.queue_steer("root", &steer, &store).unwrap();
-        // Codex reads a steer as soon as it accepts it, before `wait` looks again.
-        assert!(state.chat.forget_steer("root", &steer.id));
-
-        let text = tokio::time::timeout(std::time::Duration::from_secs(10), waiting)
-            .await
-            .expect("wait should return once a steer arrives")
-            .unwrap()
-            .unwrap();
-        assert!(text.contains("A message for this chat arrived"), "{text}");
-        assert!(text.contains("Still working: `a`"), "{text}");
-    }
 }

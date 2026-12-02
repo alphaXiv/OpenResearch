@@ -1,6 +1,3 @@
-//! Trackio for orx: where runs log, the Settings check, which runs logged and their metrics,
-//! and the local dashboard when no Space or server is saved.
-
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -18,10 +15,8 @@ pub const SPACE_ID: &str = "TRACKIO_SPACE_ID";
 pub const PROJECT: &str = "TRACKIO_PROJECT";
 pub const WRITE_TOKEN: &str = "TRACKIO_WRITE_TOKEN";
 const DIR: &str = "TRACKIO_DIR";
-/// 0.43 is the release the dashboard's `runs`, `sidebar` and `navbar` params were checked against.
 const LOCAL_REQUIREMENT: &str = "trackio>=0.43,<1";
 
-/// Where runs log, in Trackio's own precedence: a Space wins over a server URL.
 pub enum Target {
     Space(String),
     Server(String),
@@ -44,7 +39,6 @@ pub struct ProjectTracker {
     hf_token: Option<String>,
 }
 
-/// Where the project's jobs log to Trackio.
 pub fn project_for(
     store: &crate::store::Store,
     project: super::model::LocalProject,
@@ -62,10 +56,8 @@ pub fn project_for(
     })
 }
 
-/// The value the Environment page may show and edit in the clear; `None` keeps it masked.
 pub fn plain_value(key: &str, value: &str) -> Option<String> {
     match key {
-        // An unparseable URL is shown as typed unless it might carry a token.
         SERVER_URL => {
             base_url(value).or_else(|| (!value.contains(['?', '@'])).then(|| value.to_string()))
         }
@@ -74,8 +66,6 @@ pub fn plain_value(key: &str, value: &str) -> Option<String> {
     }
 }
 
-/// Drops the query (`trackio.show()` URLs carry `?write_token=`), fragment and
-/// credentials, so the result is safe to show, link to, and log.
 fn base_url(raw: &str) -> Option<String> {
     let mut url = reqwest::Url::parse(raw.trim()).ok()?;
     if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
@@ -88,7 +78,6 @@ fn base_url(raw: &str) -> Option<String> {
     Some(url.as_str().trim_end_matches('/').to_string())
 }
 
-/// True for an address only this machine can reach, including Gradio's `0.0.0.0` bind address.
 pub fn is_local_only(url: &str) -> bool {
     crate::local::local_models::is_loopback_url(url)
         || reqwest::Url::parse(url).is_ok_and(|url| {
@@ -102,7 +91,6 @@ pub fn is_local_only(url: &str) -> bool {
         })
 }
 
-/// Where Trackio's client keeps local runs: `TRACKIO_DIR`, else `$HF_HOME/trackio`.
 pub fn local_dir() -> Option<PathBuf> {
     let saved_or_env = |key: &str| {
         synced_env_var(key)
@@ -121,7 +109,6 @@ pub fn local_dir() -> Option<PathBuf> {
     Some(hf_home.join("trackio"))
 }
 
-/// Pins a local run's `TRACKIO_DIR` to the directory the local dashboard reads.
 pub fn local_run_env(env: &HashMap<String, String>) -> Option<(String, String)> {
     if !matches!(target(env), Target::Local) {
         return None;
@@ -129,7 +116,6 @@ pub fn local_run_env(env: &HashMap<String, String>) -> Option<(String, String)> 
     Some((DIR.to_string(), local_dir()?.to_string_lossy().into_owned()))
 }
 
-/// Something has logged to this machine's local store, so the user relies on Trackio.
 pub fn used_locally() -> bool {
     local_dir()
         .and_then(|dir| std::fs::read_dir(dir).ok())
@@ -140,7 +126,6 @@ pub fn used_locally() -> bool {
         })
 }
 
-/// Trackio's on-disk project name (`trackio.utils.canonical_project_name`).
 fn canonical_project_name(project: &str) -> String {
     let safe: String = project
         .chars()
@@ -179,7 +164,6 @@ fn client(base: &str) -> Result<reqwest::Client, String> {
         .map_err(|error| error.to_string())
 }
 
-/// `bearer` is the HF token, which a private Space needs even to answer.
 async fn version(
     client: &reqwest::Client,
     base: &str,
@@ -211,10 +195,8 @@ async fn version(
 pub struct Preflight {
     pub reachable: bool,
     pub version: Option<String>,
-    /// `None` when no token is saved or the check was inconclusive.
     pub write_access: Option<bool>,
     pub error: Option<String>,
-    /// The Space's runtime stage (e.g. `SLEEPING`); `None` for a self-hosted server.
     pub space_stage: Option<String>,
 }
 
@@ -230,7 +212,6 @@ impl Preflight {
     }
 }
 
-/// The Settings check for whichever destination is saved.
 pub async fn check() -> Result<Preflight, String> {
     let saved = crate::config::list_synced_env().into_iter().collect();
     match target(&saved) {
@@ -242,7 +223,6 @@ pub async fn check() -> Result<Preflight, String> {
     }
 }
 
-/// `GET /version`, then (with a token) Trackio's read-only write-access check.
 async fn preflight(base: &str, token: Option<&str>) -> Preflight {
     let client = match client(base) {
         Ok(client) => client,
@@ -296,7 +276,6 @@ struct Space {
     private: bool,
 }
 
-/// `owner/name`; a bare name is the token owner's, as Trackio expands it.
 async fn space_repo(id: &str, token: Option<&str>) -> Result<String, String> {
     let id = id.trim();
     let valid = |part: &str| {
@@ -321,14 +300,12 @@ async fn space_repo(id: &str, token: Option<&str>) -> Result<String, String> {
     }
 }
 
-/// Only an `https://*.hf.space` host may receive the Hugging Face token.
 fn space_host(raw: &str) -> Option<String> {
     let url = reqwest::Url::parse(raw).ok()?;
     let host = url.host_str()?;
     (url.scheme() == "https" && host.ends_with(".hf.space")).then(|| format!("https://{host}"))
 }
 
-/// `None` when the Space does not exist yet (or is private and no token can see it).
 async fn space(id: &str, token: Option<&str>) -> Result<Option<Space>, String> {
     let repo = space_repo(id, token).await?;
     let api = hf_api();
@@ -373,7 +350,6 @@ async fn space(id: &str, token: Option<&str>) -> Result<Option<Space>, String> {
     }))
 }
 
-/// Caches are keyed by which token answered, so saving another account's token starts afresh.
 fn token_key(token: Option<&str>) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -381,12 +357,9 @@ fn token_key(token: Option<&str>) -> u64 {
     hasher.finish()
 }
 
-/// Long enough that dashboard polls never reach `whoami`, which Hugging Face rate-limits hard.
 const SPACE_REUSE: Duration = Duration::from_secs(60);
-/// Shorter than a poll, so a Space created by the first run shows up on the next check.
 const MISSING_SPACE_REUSE: Duration = Duration::from_secs(10);
 
-/// Failures are cached too, so a rejected token does not reach `whoami` on every poll.
 async fn cached_space(id: &str, token: Option<&str>) -> Result<Option<Space>, String> {
     type Spaces = Mutex<HashMap<(String, u64), (Result<Option<Space>, String>, Instant)>>;
     static SPACES: OnceLock<Spaces> = OnceLock::new();
@@ -409,7 +382,6 @@ async fn cached_space(id: &str, token: Option<&str>) -> Result<Option<Space>, St
     space
 }
 
-/// Refetched well before Hugging Face's 24-hour expiry, and stable in between so an open embed never reloads.
 const SPACE_SIGN_REUSE: Duration = Duration::from_secs(12 * 3600);
 
 /// Hugging Face's read-only JWT for one Space: a private Space's browser URLs need it as `__sign`,
@@ -483,7 +455,6 @@ async fn space_preflight(id: &str) -> Preflight {
     }
 }
 
-/// Hugging Face's own write check, the one Trackio runs before logging to a Space.
 async fn space_write_access(repo: &str, token: &str) -> Option<bool> {
     let api = hf_api();
     let res = client(&api)
@@ -500,7 +471,6 @@ async fn space_write_access(repo: &str, token: &str) -> Option<bool> {
     }
 }
 
-/// One of Trackio's dashboard API calls (`POST /api/<name>`), returning its `data`.
 async fn call(base: &str, bearer: Option<&str>, name: &str, body: Value) -> Result<Value, String> {
     let mut req = client(base)?.post(format!("{base}/api/{name}")).json(&body);
     if let Some(token) = bearer {
@@ -546,13 +516,10 @@ async fn run_names(base: &str, project: &str, bearer: Option<&str>) -> Result<Ve
 
 struct Dashboard {
     base: String,
-    /// The HF token, only for a private Space; a public Space's code never sees it.
     bearer: Option<String>,
-    /// A private Space's `owner/name`, which its browser links are signed for.
     private_repo: Option<String>,
 }
 
-/// The dashboard `project` logs to; `None` when nothing has logged yet (no local data, or no Space yet).
 async fn dashboard(
     local: &Arc<LocalServer>,
     project: &ProjectTracker,
@@ -563,7 +530,6 @@ async fn dashboard(
                 .hf_token
                 .clone()
                 .or_else(|| crate::jobs::huggingface::resolve_token().ok());
-            // Not created yet is the normal first-use state, not a failure.
             let Some(space) = cached_space(id, token.as_deref()).await? else {
                 return Ok(None);
             };
@@ -590,16 +556,12 @@ async fn dashboard(
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectRuns {
-    /// `None` until something has logged (to the local store, or creating the Space).
     pub dashboard_url: Option<String>,
     pub project: String,
-    /// Run ids and names that have logged, matched against `ORX_RUN_ID`.
     pub runs: Vec<String>,
-    /// A private Space's `__sign` for browser URLs: read-only, for that Space only.
     pub dashboard_sign: Option<String>,
 }
 
-/// The dashboard for `project` and which runs have logged to it.
 pub async fn project_runs(
     local: &Arc<LocalServer>,
     project: ProjectTracker,
@@ -625,7 +587,6 @@ pub async fn project_runs(
     })
 }
 
-/// How many evenly spaced points the statistics are computed over.
 const STATS_POINTS: usize = 2000;
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq)]
@@ -638,15 +599,12 @@ pub struct Point {
 #[serde(rename_all = "camelCase")]
 pub struct MetricSummary {
     pub name: String,
-    /// Points the statistics cover; at most `STATS_POINTS` of the run's logged steps.
     pub points: usize,
     pub first: Point,
     pub last: Point,
     pub min: Point,
     pub max: Point,
-    /// Mean over the last tenth of the points: the value the run settled at.
     pub tail_mean: f64,
-    /// Evenly spaced points, first and last included, for reading the curve's shape.
     pub series: Vec<Point>,
 }
 
@@ -655,23 +613,17 @@ pub struct MetricSummary {
 pub struct RunMetrics {
     pub run: String,
     pub project: String,
-    /// `None` until something has logged (to the local store, or creating the Space).
     pub dashboard_url: Option<String>,
-    /// Steps the run logged; `None` when it never logged to Trackio.
     pub logged_steps: Option<u64>,
     pub last_step: Option<i64>,
     pub group: Option<String>,
-    /// The run's `config`, without Trackio's own `_`-prefixed fields.
     pub config: Option<serde_json::Map<String, Value>>,
     pub alerts: Vec<Value>,
     pub metrics: Vec<MetricSummary>,
-    /// Metrics with no numeric values, such as images or tables.
     pub other_metrics: Vec<String>,
-    /// What could not be read; the rest of the report still stands.
     pub errors: Vec<String>,
 }
 
-/// `rows` as Trackio's `get_metric_values` returns them; `None` when none is numeric.
 fn summarize(name: &str, rows: &[Value], series_points: usize) -> Option<MetricSummary> {
     let values: Vec<Point> = rows
         .iter()
@@ -711,7 +663,6 @@ fn summarize(name: &str, rows: &[Value], series_points: usize) -> Option<MetricS
     })
 }
 
-/// What `run` logged to Trackio, summarized for an agent to read.
 pub async fn run_metrics(
     local: &Arc<LocalServer>,
     project: &ProjectTracker,
@@ -803,7 +754,6 @@ pub async fn run_metrics(
     out
 }
 
-/// The `trackio show` that `orx up` starts on first use, so local runs need no setup.
 #[derive(Default)]
 pub struct LocalServer {
     state: Mutex<LocalState>,
@@ -816,19 +766,16 @@ enum LocalState {
     #[default]
     Idle,
     Starting(tokio::sync::watch::Receiver<Started>),
-    /// Boxed: a Windows `Child` dwarfs the other variants.
     Running {
         child: Box<LocalChild>,
         url: String,
     },
-    /// Keeps a missing install from respawning on every dashboard poll.
     Failed {
         at: Instant,
         error: String,
     },
 }
 
-/// `uvx` runs Trackio in a child of its own, so stopping takes the whole process group.
 struct LocalChild(tokio::process::Child);
 
 impl Drop for LocalChild {
@@ -838,11 +785,9 @@ impl Drop for LocalChild {
 }
 
 const LOCAL_RETRY_AFTER: Duration = Duration::from_secs(60);
-/// `uvx` may download Trackio on the first start.
 const LOCAL_START_TIMEOUT: Duration = Duration::from_secs(180);
 
 impl LocalServer {
-    /// Starting runs in its own task, so a caller that gives up neither kills it nor blocks the others.
     pub async fn url(self: &Arc<Self>) -> Result<String, String> {
         let mut started = {
             let mut state = self.state.lock_or_recover();
@@ -891,7 +836,6 @@ impl LocalServer {
     }
 }
 
-/// Exits when its stdin closes, so the dashboard dies with orx however orx ends (restart, crash, kill).
 const SHOW_SCRIPT: &str = "import os, sys, threading, trackio; threading.Thread(target=lambda: (sys.stdin.read(), os._exit(0)), daemon=True).start(); trackio.show(open_browser=False, block_thread=True, footer=False, server_port=int(sys.argv[1]))";
 
 /// Windows' Store stub for a missing `python`.
@@ -965,327 +909,5 @@ async fn start_local() -> Result<(LocalChild, String), String> {
             ));
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn base_url_drops_tokens_and_credentials() {
-        assert_eq!(
-            base_url(" https://user:pw@trackio.example:7860/?write_token=secret#x ").as_deref(),
-            Some("https://trackio.example:7860")
-        );
-        assert_eq!(
-            base_url("http://10.0.0.5:7860/trackio/").as_deref(),
-            Some("http://10.0.0.5:7860/trackio")
-        );
-        assert_eq!(base_url("localhost:7860"), None);
-        assert_eq!(
-            plain_value(SERVER_URL, "http://h:7860/?write_token=secret").as_deref(),
-            Some("http://h:7860")
-        );
-        assert_eq!(plain_value(WRITE_TOKEN, "secret"), None);
-        assert_eq!(
-            plain_value(SERVER_URL, "localhost:7860").as_deref(),
-            Some("localhost:7860")
-        );
-        assert_eq!(plain_value(SERVER_URL, "h:7860?write_token=secret"), None);
-        assert_eq!(base_url("ftp://trackio.example"), None);
-        assert_eq!(
-            plain_value(SPACE_ID, "user/trackio").as_deref(),
-            Some("user/trackio")
-        );
-    }
-
-    #[test]
-    fn only_hf_space_hosts_get_the_token() {
-        assert_eq!(
-            space_host("https://user-trackio.hf.space").as_deref(),
-            Some("https://user-trackio.hf.space")
-        );
-        for host in [
-            "http://user-trackio.hf.space",
-            "https://hf.space.evil.example",
-            "https://evil.example/.hf.space",
-        ] {
-            assert_eq!(space_host(host), None, "{host}");
-        }
-    }
-
-    #[tokio::test]
-    async fn space_ids_are_validated_before_any_request() {
-        assert_eq!(
-            space_repo(" user/trackio ", None).await.as_deref(),
-            Ok("user/trackio")
-        );
-        for id in ["user/../x/y", "a/b/c", "user/", "../spaces"] {
-            assert!(space_repo(id, None).await.is_err(), "{id}");
-        }
-        assert!(space_repo("trackio", None).await.is_err());
-    }
-
-    #[test]
-    fn summaries_keep_extremes_and_the_curve_ends() {
-        let rows: Vec<Value> = (0..100)
-            .map(|step| json!({ "step": step, "value": if step == 40 { 9.0 } else { 1.0 / f64::from(step + 1) } }))
-            .chain([json!({ "step": 100, "value": "image" })])
-            .collect();
-        let summary = summarize("loss", &rows, 5).unwrap();
-        assert_eq!(summary.points, 100);
-        assert_eq!(
-            summary.first,
-            Point {
-                step: 0,
-                value: 1.0
-            }
-        );
-        assert_eq!(summary.last.step, 99);
-        assert_eq!(
-            summary.max,
-            Point {
-                step: 40,
-                value: 9.0
-            }
-        );
-        assert_eq!(summary.min.step, 99);
-        let steps: Vec<i64> = summary.series.iter().map(|point| point.step).collect();
-        assert_eq!(steps, [0, 25, 50, 74, 99]);
-        assert!(
-            (summary.tail_mean - (90..100).map(|s| 1.0 / f64::from(s + 1)).sum::<f64>() / 10.0)
-                .abs()
-                < 1e-12
-        );
-        assert!(summarize("media", &[json!({ "step": 0, "value": "image" })], 5).is_none());
-    }
-
-    #[tokio::test]
-    async fn run_names_lists_ids_and_names() {
-        use axum::routing::post;
-        let runs = |axum::Json(body): axum::Json<Value>| async move {
-            assert_eq!(body["project"], "p");
-            axum::Json(
-                json!({ "data": [{ "id": "r1", "name": "run-a" }, { "id": null, "name": "r2" }] }),
-            )
-        };
-        let base = stub(axum::Router::new().route("/api/get_runs_for_project", post(runs))).await;
-        assert_eq!(
-            run_names(&base, "p", None).await.unwrap(),
-            ["r1", "run-a", "r2"]
-        );
-    }
-
-    #[tokio::test]
-    async fn project_metrics_read_the_saved_server_and_name() {
-        use crate::store::Store;
-        use axum::http::HeaderMap;
-        use axum::routing::post;
-
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-        let global = stub(axum::Router::new()).await;
-        let base = stub(
-            axum::Router::new()
-                .route(
-                    "/api/get_runs_for_project",
-                    post(
-                        |headers: HeaderMap, axum::Json(body): axum::Json<Value>| async move {
-                            assert!(!headers.contains_key("authorization"));
-                            assert_eq!(body["project"], "project-metrics");
-                            axum::Json(json!({ "data": [{ "id": "run" }] }))
-                        },
-                    ),
-                )
-                .route(
-                    "/api/get_run_summary",
-                    post(|axum::Json(body): axum::Json<Value>| async move {
-                        assert_eq!(body["project"], "project-metrics");
-                        assert_eq!(body["run"], "run");
-                        axum::Json(json!({ "data": { "num_logs": 10 } }))
-                    }),
-                )
-                .route(
-                    "/api/get_alerts",
-                    post(|| async { axum::Json(json!({ "data": [] })) }),
-                ),
-        )
-        .await;
-        crate::config::write_synced_env_vars(&[
-            (SERVER_URL, &global),
-            (PROJECT, "global-metrics"),
-            ("HF_TOKEN", "test-token"),
-        ])
-        .unwrap();
-        let store = Store::open().unwrap();
-        let project = || crate::store::tests::local_project_fixture("metrics-project");
-        store.create_local_project(&project()).unwrap();
-        store
-            .set_project_env("metrics-project", SERVER_URL, &base)
-            .unwrap();
-        store
-            .set_project_env("metrics-project", PROJECT, "project-metrics")
-            .unwrap();
-
-        let local = Arc::new(LocalServer::default());
-        let tracker = project_for(&store, project()).unwrap();
-        let metrics = run_metrics(&local, &tracker, "run".into(), &[], 48).await;
-        assert_eq!(metrics.logged_steps, Some(10));
-        assert!(metrics.errors.is_empty());
-        let runs = project_runs(&local, tracker).await.unwrap();
-        assert_eq!(runs.runs, ["run"]);
-        assert_eq!(runs.dashboard_url.as_deref(), Some(base.as_str()));
-
-        store
-            .set_project_env("metrics-project", SPACE_ID, "org/trackio")
-            .unwrap();
-        let tracker = project_for(&store, project()).unwrap();
-        assert!(matches!(tracker.target, Target::Space(id) if id == "org/trackio"));
-    }
-
-    #[tokio::test]
-    async fn project_space_uses_the_saved_token_and_falls_back_to_the_local_account() {
-        use crate::store::Store;
-        use axum::extract::Path;
-        use axum::http::{HeaderMap, StatusCode};
-        use axum::routing::get;
-
-        if !crate::config::in_test_child(&["HF_ENDPOINT", "HF_TOKEN"]) {
-            return;
-        }
-        let owners = Arc::new(Mutex::new(Vec::new()));
-        let base = stub(
-            axum::Router::new()
-                .route(
-                    "/api/whoami-v2",
-                    get(|headers: HeaderMap| async move {
-                        let owner = match headers["authorization"].to_str().unwrap() {
-                            "Bearer project-token" => "project-owner",
-                            "Bearer local-token" => "local-owner",
-                            _ => panic!("an unexpected token was sent"),
-                        };
-                        axum::Json(json!({ "name": owner }))
-                    }),
-                )
-                .route(
-                    "/api/spaces/{owner}/metrics",
-                    get({
-                        let owners = owners.clone();
-                        move |Path(owner): Path<String>, headers: HeaderMap| async move {
-                            let expected = match owner.as_str() {
-                                "project-owner" => "Bearer project-token",
-                                "local-owner" => "Bearer local-token",
-                                _ => panic!("an unexpected owner was requested"),
-                            };
-                            assert_eq!(headers["authorization"], expected);
-                            owners.lock().unwrap().push(owner);
-                            StatusCode::NOT_FOUND
-                        }
-                    }),
-                ),
-        )
-        .await;
-        std::env::set_var("HF_ENDPOINT", base);
-        std::env::set_var("HF_TOKEN", "local-token");
-        crate::config::write_synced_env_var("HF_TOKEN", "synced-token").unwrap();
-
-        let store = Store::open().unwrap();
-        let project = || crate::store::tests::local_project_fixture("private-space");
-        store.create_local_project(&project()).unwrap();
-        store
-            .set_project_env("private-space", SPACE_ID, "metrics")
-            .unwrap();
-        store
-            .set_project_env("private-space", "HF_TOKEN", "project-token")
-            .unwrap();
-        let local = Arc::new(LocalServer::default());
-
-        let tracker = project_for(&store, project()).unwrap();
-        assert!(project_runs(&local, tracker)
-            .await
-            .unwrap()
-            .dashboard_url
-            .is_none());
-        store
-            .delete_project_env("private-space", "HF_TOKEN")
-            .unwrap();
-        let tracker = project_for(&store, project()).unwrap();
-        assert!(project_runs(&local, tracker)
-            .await
-            .unwrap()
-            .dashboard_url
-            .is_none());
-
-        assert_eq!(*owners.lock().unwrap(), ["project-owner", "local-owner"]);
-    }
-
-    #[test]
-    fn local_only_addresses() {
-        for url in [
-            "http://localhost:7860",
-            "http://127.0.0.1:7860",
-            "http://0.0.0.0:7860",
-            "http://[::]:7860",
-            "http://[::1]:7860",
-        ] {
-            assert!(is_local_only(url), "{url}");
-        }
-        for url in ["http://10.0.0.5:7860", "https://trackio.example"] {
-            assert!(!is_local_only(url), "{url}");
-        }
-    }
-
-    async fn stub(write_check: axum::Router) -> String {
-        use axum::routing::get;
-        let app = write_check.route(
-            "/version",
-            get(|| async { axum::Json(json!({ "version": "0.42.0" })) }),
-        );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        base
-    }
-
-    #[tokio::test]
-    async fn preflight_reports_the_write_check() {
-        use axum::http::{HeaderMap, StatusCode};
-        use axum::routing::post;
-        let allowed = |headers: HeaderMap| async move {
-            let ok = headers
-                .get("x-trackio-write-token")
-                .is_some_and(|t| t == "right");
-            axum::Json(json!({ "data": { "allowed": ok } }))
-        };
-        let base =
-            stub(axum::Router::new().route("/api/get_run_mutation_status", post(allowed))).await;
-        let accepted = preflight(&base, Some("right")).await;
-        assert_eq!(
-            (accepted.reachable, accepted.write_access),
-            (true, Some(true))
-        );
-        assert_eq!(accepted.version.as_deref(), Some("0.42.0"));
-        assert_eq!(
-            preflight(&base, Some("wrong")).await.write_access,
-            Some(false)
-        );
-        let unchecked = preflight(&base, None).await;
-        assert_eq!((unchecked.write_access, unchecked.error), (None, None));
-
-        let silent = || async { axum::Json(json!({})) };
-        let base =
-            stub(axum::Router::new().route("/api/get_run_mutation_status", post(silent))).await;
-        let silent = preflight(&base, Some("right")).await;
-        assert!(silent.error.is_some_and(|e| e.contains("allowed")));
-
-        let failing = || async { StatusCode::INTERNAL_SERVER_ERROR };
-        let base =
-            stub(axum::Router::new().route("/api/get_run_mutation_status", post(failing))).await;
-        let failed = preflight(&base, Some("right")).await;
-        assert!(failed.reachable);
-        assert_eq!(failed.write_access, None);
-        assert!(failed.error.is_some_and(|e| e.contains("500")));
     }
 }

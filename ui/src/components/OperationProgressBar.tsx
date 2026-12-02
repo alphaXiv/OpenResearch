@@ -12,8 +12,6 @@ const PHASE_LABELS: Partial<Record<string, () => string>> = {
   uploading: m.share_publish_uploading,
 };
 
-/** A background operation's phase, with its bytes when the phase counts them; mounted
- * before the first report so screen readers announce that one too. */
 export function OperationProgressBar({ progress }: { progress: OperationProgress | null }) {
   if (!progress) return <span role="status" className="sr-only" />;
   const { phase, bytes, totalBytes } = progress;

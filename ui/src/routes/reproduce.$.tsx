@@ -1,7 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { ReproducePage } from "../components/ReproducePage";
 
-// An arXiv id (`2401.10000`, `hep-th/9901001`) or an alphaXiv-exclusive one (`2610.some-slug`).
 const PAPER_ID = /^[\w.-]+(\/[\w.-]+)?$/;
 
 export function linkedPaperId(splat: string | undefined): string | null {

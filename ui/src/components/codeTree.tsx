@@ -1,12 +1,6 @@
 import { matchesKeyboardEvent } from "@tanstack/react-hotkeys";
-// The nested file-tree primitives shared by the code browsers: the committed
-// CodeTab and the live WorktreeTab's Files view. A flat, sorted, repo-relative
-// path list (from a git listing) becomes a nested dir tree that renders as
 import { m } from "../paraglide/messages.js";
 import { ltr } from "../i18n";
-// collapsible rows; clicking a file bubbles its repo-relative path up. Kept
-// source-agnostic — the caller decides which checkout the paths came from and
-// how a file open resolves.
 
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { FileTypeIcon } from "./FileTypeIcon";
@@ -30,11 +24,8 @@ const FILE_TREE_CHEVRON_CLASS_NAME = [
   "[button&_>_svg]:transition-transform [button&_>_svg]:duration-120 [button&_>_svg]:ease-standard [button&_>_svg.open]:rotate-90",
 ].join(" ");
 
-/** A node in the nested tree derived from the flat path list. */
 export interface DirNode {
-  /** Child directories, keyed by name, sorted on render. */
   dirs: Map<string, DirNode>;
-  /** File names directly in this dir. */
   files: string[];
 }
 
@@ -42,7 +33,6 @@ function emptyDir(): DirNode {
   return { dirs: new Map(), files: [] };
 }
 
-/** Build a nested dir tree from sorted repo-relative paths. */
 export function buildTree(entries: string[]): DirNode {
   const root = emptyDir();
   for (const path of entries) {
@@ -62,11 +52,6 @@ export function buildTree(entries: string[]): DirNode {
   return root;
 }
 
-// Open/closed is a depth rule plus a set of user exceptions: top-level dirs
-// default open, deeper ones default closed, and a toggle flips a dir away
-// from its default. No seeding pass — dirs appearing in later refreshes
-// behave exactly like their siblings.
-
 function DirRow({
   name,
   node,
@@ -82,7 +67,6 @@ function DirRow({
 }: {
   name: string;
   node: DirNode;
-  /** Repo-relative dir path (toggle-state key). */
   path: string;
   depth: number;
   toggled: ReadonlySet<string>;

@@ -7,7 +7,6 @@ import { RoutePending } from "../routePages";
 import { useWorkspace } from "../workspace";
 import { NewProjectDialog } from "./ProjectsHome";
 
-/** Where a `.orx` file or published link opened with the desktop app lands: the new-project dialog, opening it. */
 export function OpenSharedProjectPage({ file, shared }: { file: string | null; shared: string | null }) {
   const { showCustomDialog } = useWorkspace().dialogs;
   const runtime = useRuntime();

@@ -1,5 +1,3 @@
-//! Ray Jobs launch intents, submitted through the Ray Jobs / Dashboard API.
-
 use std::collections::HashMap;
 
 use crate::compute::SourceSnapshot;
@@ -8,7 +6,6 @@ use crate::jobs::ray;
 use crate::jobs::ssh::sh_quote;
 use crate::store::LaunchSpec;
 
-/// Uploads the working_dir package now; it is content-addressed, so a relaunch reuses it.
 pub async fn launch_spec(
     args: &crate::ExpRunArgs,
     source: &SourceSnapshot,

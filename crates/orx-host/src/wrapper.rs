@@ -1,4 +1,4 @@
-use crate::{crash_point, lock, nonce, platform, publish, read_json};
+use crate::{lock, nonce, platform, publish, read_json};
 use orx_host_proto::{
     CancelAck, CancelOutcome, CleanupAck, ExitReason, ExitReceipt, LaunchIntent, ProcessIdentity,
     ProcessOutcome, RunState, Survivor,
@@ -11,7 +11,6 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// `keep_awake` holds a sleep prevention from before the payload starts until its receipt.
 pub fn wrap(dir: &Path, keep_awake: bool) -> io::Result<()> {
     let Some(_ownership) = lock(&dir.join("wrapper.lock"))? else {
         return Ok(());
@@ -19,9 +18,6 @@ pub fn wrap(dir: &Path, keep_awake: bool) -> io::Result<()> {
     if dir.join("exit.json").try_exists()? || dir.join("started").try_exists()? {
         return Ok(());
     }
-    crash_point("wrapper_locked");
-    // Holding wrapper.lock, no other writer can publish a receipt for an unstarted run, and
-    // without one a failure here would read as Starting and be retried forever.
     let spawn_failed = |error: io::Error| -> io::Result<()> {
         publish(
             &dir.join("exit.json"),
@@ -45,13 +41,16 @@ pub fn wrap(dir: &Path, keep_awake: bool) -> io::Result<()> {
         Ok(requested)
     };
     let prepared = (|| -> io::Result<Option<_>> {
-        // A detached wrapper must survive ssh hangup; only its payload receives the run tag.
+        // SAFETY: SIG_IGN and `wake`, an `extern "C"` handler with an empty body, are valid
+        // dispositions, and an empty handler is trivially async-signal-safe.
         unsafe {
             libc::signal(libc::SIGHUP, libc::SIG_IGN);
             libc::signal(libc::SIGCHLD, wake as *const () as libc::sighandler_t);
             libc::signal(libc::SIGUSR1, wake as *const () as libc::sighandler_t);
         }
+        // SAFETY: `getsid(0)` takes no pointers and only queries this process.
         if unsafe { libc::getsid(0) } != std::process::id() as i32
+            // SAFETY: `setsid` takes no arguments; failure is reported through `errno`.
             && unsafe { libc::setsid() } == -1
         {
             let error = io::Error::last_os_error();
@@ -61,10 +60,8 @@ pub fn wrap(dir: &Path, keep_awake: bool) -> io::Result<()> {
         }
         let identity = platform::identity(std::process::id()).map_err(step("wrapper identity"))?;
         publish(&dir.join("wrapper.json"), &identity).map_err(step("publish wrapper.json"))?;
-        crash_point("wrapper_identity");
         let intent: LaunchIntent =
             read_json(&dir.join("launch.json")).map_err(step("read launch.json"))?;
-        // Before rental activation, so a cancelled rental never starts billing.
         if cancelled()? {
             return Ok(None);
         }
@@ -94,8 +91,6 @@ pub fn wrap(dir: &Path, keep_awake: bool) -> io::Result<()> {
         Ok(None) => return Ok(()),
         Err(error) => return spawn_failed(error),
     };
-    // An unreachable lease API may recover; a rental it never answers is released by the
-    // service, and activation is then refused.
     let _rental = loop {
         match crate::rental::Duty::start(dir) {
             Ok(rental) => break rental,
@@ -106,7 +101,7 @@ pub fn wrap(dir: &Path, keep_awake: bool) -> io::Result<()> {
                     Ok(false) => {}
                     Err(error) => return spawn_failed(error),
                 }
-                std::thread::sleep(crate::stop_duration(Duration::from_secs(5)));
+                std::thread::sleep(Duration::from_secs(5));
             }
             Err(error) => return spawn_failed(step("rental")(error)),
         }
@@ -132,7 +127,6 @@ pub fn wrap(dir: &Path, keep_awake: bool) -> io::Result<()> {
         Err(error) => return spawn_failed(step("publish started")(error)),
     }
 
-    crash_point("wrapper_started");
     let error_log = match log.try_clone() {
         Ok(error_log) => error_log,
         Err(error) => return spawn_failed(step("open log")(error)),
@@ -154,11 +148,10 @@ pub fn wrap(dir: &Path, keep_awake: bool) -> io::Result<()> {
     let child_pid = child.id();
     drop(command);
     drop(child);
-    crash_point("wrapper_spawned");
     let mut direct_status = None;
     let mut lingering: Option<(Vec<Survivor>, bool)> = None;
     let mut stopping = false;
-    let mut renewal_delay = crate::stop_duration(Duration::from_secs(1));
+    let mut renewal_delay = Duration::from_secs(1);
     loop {
         let no_children = retry(dir, child_pid, &mut direct_status, |empty, _| Ok(empty))?;
         let cancel = lingering.is_none()
@@ -228,6 +221,8 @@ pub fn wrap(dir: &Path, keep_awake: bool) -> io::Result<()> {
             if scan.processes.is_empty() && no_children {
                 return Ok(());
             }
+            // SAFETY: with zero descriptors `poll` never dereferences the null array; it only
+            // sleeps until the timeout or a signal such as SIGCHLD.
             unsafe {
                 libc::poll(
                     std::ptr::null_mut(),
@@ -235,7 +230,7 @@ pub fn wrap(dir: &Path, keep_awake: bool) -> io::Result<()> {
                     renewal_delay.as_millis() as libc::c_int,
                 );
             }
-            renewal_delay = (renewal_delay * 2).min(crate::stop_duration(Duration::from_secs(30)));
+            renewal_delay = (renewal_delay * 2).min(Duration::from_secs(30));
             continue;
         } else if let Some((processes, complete)) = &mut lingering {
             retry(dir, child_pid, &mut direct_status, |_, _| {
@@ -281,7 +276,6 @@ pub fn wrap(dir: &Path, keep_awake: bool) -> io::Result<()> {
                 .map(platform::Process::survivor)
                 .collect();
             let outcome = scan.outcome(no_children);
-            crash_point("wrapper_before_receipt");
             retry(dir, child_pid, &mut direct_status, |_, status| {
                 publish(
                     &dir.join("exit.json"),
@@ -293,13 +287,14 @@ pub fn wrap(dir: &Path, keep_awake: bool) -> io::Result<()> {
                     ),
                 )
             })?;
-            crash_point("wrapper_receipt");
             drop(awake.take());
             if std::env::var_os("SLURM_JOB_ID").is_some() || (processes.is_empty() && no_children) {
                 return Ok(());
             }
             lingering = Some((processes, scan.complete));
         }
+        // SAFETY: with zero descriptors `poll` never dereferences the null array; it only sleeps
+        // until the timeout or a signal such as SIGCHLD.
         unsafe {
             libc::poll(std::ptr::null_mut(), 0, 1000);
         }
@@ -311,11 +306,8 @@ pub fn wrap(dir: &Path, keep_awake: bool) -> io::Result<()> {
 /// empty scan there proves nothing.
 fn tags_hidden() -> bool {
     cfg!(target_os = "macos")
-        || cfg!(all(feature = "test-hooks", debug_assertions))
-            && std::env::var("ORX_TEST_HIDDEN_TAG").as_deref() == Ok("1")
 }
 
-/// Names the step in the receipt's detail and in wrapper.log.
 fn step(what: &'static str) -> impl Fn(io::Error) -> io::Error {
     move |error| io::Error::new(error.kind(), format!("{what}: {error}"))
 }
@@ -330,8 +322,6 @@ fn unpack(dir: &Path) -> io::Result<()> {
             .file_name()
             .is_some_and(|name| name.to_string_lossy().starts_with("repo.part"))
         {
-            // Best effort: an earlier tar may still be writing there, and the run's directory
-            // goes with the run.
             let _ = fs::remove_dir_all(path);
         }
     }
@@ -415,7 +405,7 @@ fn retry<T>(
     status: &mut Option<i32>,
     mut operation: impl FnMut(bool, Option<i32>) -> io::Result<T>,
 ) -> io::Result<T> {
-    let mut delay = crate::stop_duration(Duration::from_millis(100));
+    let mut delay = Duration::from_millis(100);
     loop {
         let result = match fs::metadata(dir) {
             Ok(_) => reap(child, status).and_then(|empty| operation(empty, *status)),
@@ -429,7 +419,7 @@ fn retry<T>(
             }
         }
         std::thread::sleep(delay);
-        delay = (delay * 2).min(crate::stop_duration(Duration::from_secs(5)));
+        delay = (delay * 2).min(Duration::from_secs(5));
     }
 }
 
@@ -453,7 +443,7 @@ fn stop(
             let result = crate::exec::run(
                 Command::new("bash").arg("cancel.sh").current_dir(dir),
                 &[],
-                crate::stop_duration(crate::HOOK_TIMEOUT),
+                crate::HOOK_TIMEOUT,
                 &|| false,
             )?;
             if result.code == Some(0) && !result.timed_out {
@@ -465,20 +455,14 @@ fn stop(
     }
     let kill_at = Instant::now()
         + if initial {
-            crate::stop_duration(crate::TERM_GRACE)
+            crate::TERM_GRACE
         } else {
             Duration::ZERO
         };
     let kill_window = Duration::from_secs(30);
-    #[cfg(all(feature = "test-hooks", debug_assertions))]
-    let kill_window = if std::env::var("ORX_TEST_FAST_STOPS").as_deref() == Ok("1") {
-        Duration::from_secs(1)
-    } else {
-        kill_window
-    };
     let mut killed_at = None;
     let mut termed = std::collections::BTreeSet::new();
-    let mut delay = crate::stop_duration(Duration::from_millis(250));
+    let mut delay = Duration::from_millis(250);
     loop {
         let (mut scan, no_children) = retry(dir, child, direct_status, |empty, _| {
             let mut scan = platform::scan_brief(Some(identity), tag, subreaper)?;
@@ -537,9 +521,9 @@ fn stop(
                 });
             }
             std::thread::sleep(delay);
-            delay = (delay * 2).min(crate::stop_duration(Duration::from_secs(2)));
+            delay = (delay * 2).min(Duration::from_secs(2));
         } else {
-            std::thread::sleep(crate::stop_duration(Duration::from_millis(100)));
+            std::thread::sleep(Duration::from_millis(100));
         }
     }
 }
@@ -549,6 +533,7 @@ extern "C" fn wake(_: libc::c_int) {}
 fn reap(direct: u32, status: &mut Option<i32>) -> io::Result<bool> {
     loop {
         let mut value = 0;
+        // SAFETY: `value` is a live `c_int` owned by this frame; `waitpid` only writes into it.
         let pid = unsafe { libc::waitpid(-1, &mut value, libc::WNOHANG) };
         if pid > 0 {
             if pid as u32 == direct {
@@ -770,12 +755,10 @@ pub fn state(dir: &Path) -> io::Result<RunState> {
                     let tag = fs::read_to_string(dir.join("started"))?;
                     if !tag.trim().is_empty() {
                         let mut scan = platform::scan_brief(Some(&identity), tag.trim(), false)?;
-                        // A dead wrapper cannot escalate; cancel() sent TERM, so after the
-                        // grace the kill falls to whoever observes the run.
                         let grace_over = match fs::metadata(dir.join("cancel.req")) {
                             Ok(request) => {
                                 request.modified()?.elapsed().unwrap_or_default()
-                                    >= crate::stop_duration(crate::TERM_GRACE)
+                                    >= crate::TERM_GRACE
                             }
                             Err(error) if error.kind() == io::ErrorKind::NotFound => false,
                             Err(error) => return Err(error),
@@ -861,8 +844,6 @@ pub fn cancel(dir: &Path) -> io::Result<CancelAck> {
     Ok(CancelAck::WrapperGone)
 }
 
-/// No settle wait: an unreadable process already counts as live, and callers check every run
-/// folder in turn.
 pub fn has_live_processes(dir: &Path) -> io::Result<bool> {
     let identity = match read_json::<ProcessIdentity>(&dir.join("wrapper.json")) {
         Ok(identity) => identity,

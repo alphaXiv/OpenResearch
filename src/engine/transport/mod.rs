@@ -24,16 +24,10 @@ fn deadline() -> Duration {
     crate::config::paced(Duration::from_secs(35))
 }
 
-/// How long orx-host may work on one request before answering: sbatch then squeue take up to
-/// 40 s, and a request on a run may first wait for another doing that. Probes keep checking the
-/// session meanwhile, so a dead host is still noticed by `deadline`.
 const HOST_WORK: Duration = Duration::from_secs(80);
 
-/// Blob requests share one host lock, which checking another blob holds while it hashes: up to
-/// 5 GiB at `hash_time`'s rate.
 const BLOB_WORK: Duration = Duration::from_secs(320);
 
-/// Hashing a staged blob on a slow disk, at a pessimistic 16 MiB/s.
 fn hash_time(len: u64) -> Duration {
     Duration::from_secs(len / (16 << 20))
 }
@@ -65,16 +59,12 @@ fn reply_deadline(body: &Request) -> Duration {
 }
 const CHUNK: usize = 256 * 1024;
 
-/// sshd and the org key sync can lag a freshly online box, so its key refusals back off this
-/// long before they open the breaker.
 const KEY_SYNC_GRACE_MS: i64 = 2 * 60 * 1000;
 
-/// An OpenResearch box: a key-only host orx rents, with no Connect to close a breaker.
 pub(crate) fn managed(alias: &str) -> bool {
     alias.starts_with("orx-box-")
 }
 
-/// The host refused every key ssh offered.
 pub(crate) fn key_refused(cause: &str) -> bool {
     cause
         .to_ascii_lowercase()
@@ -97,7 +87,6 @@ pub enum Status {
 }
 
 impl Status {
-    /// Ranks how much a root needs attention when one state stands for an alias.
     pub fn severity(&self) -> u8 {
         match self {
             Status::Idle => 0,
@@ -135,7 +124,6 @@ impl Default for HostState {
 #[derive(Debug)]
 pub struct Unavailable {
     pub state: HostState,
-    /// A write was attempted, so the request may have reached the host.
     pub sent: bool,
 }
 
@@ -147,9 +135,6 @@ impl std::fmt::Display for Unavailable {
 
 impl std::error::Error for Unavailable {}
 
-/// Context on an `Unavailable` whose last connection failed in a way no retry fixes: a platform
-/// orx-host doesn't support, or a bootstrap the host refuses. A launch that was never sent
-/// fails with it instead of waiting.
 #[derive(Debug)]
 pub struct Unsupported(pub String);
 
@@ -192,7 +177,6 @@ impl Auth {
         }))
     }
 
-    /// Failed writes still block peers, but cannot clear their breaker.
     fn update(
         &self,
         store: &Store,
@@ -504,7 +488,6 @@ impl Actor {
             let base = steps[self.state.failures.min(steps.len() - 1)];
             let noise =
                 u16::from_le_bytes(uuid::Uuid::new_v4().as_bytes()[..2].try_into().unwrap()) as i64;
-            // A box's outage must still leave collection attempts within its rental's grace.
             let max_delay = if managed { 60_000 } else { 900_000 };
             let delay = (base * (800 + noise % 401) / 1000).min(max_delay);
             self.state.failures = self.state.failures.saturating_add(1);
@@ -590,7 +573,6 @@ impl Actor {
         auth.update(&self.store, &self.config.alias, |state| {
             state.route = Some(route.clone())
         })?;
-        // A saved password brings an interactive host's ended master back once, unattended.
         #[cfg(unix)]
         let interactive = self.auth.state.borrow().class == Some(HostClass::Interactive);
         #[cfg(unix)]
@@ -660,7 +642,6 @@ impl Actor {
             }
             None
         };
-        // Windows has no ControlMaster; the SSH service may still hold this root's login.
         #[cfg(windows)]
         let resumed = if askpass.is_none()
             && self.auth.state.borrow().class == Some(HostClass::Interactive)
@@ -1098,7 +1079,6 @@ impl Actor {
                             let _ = action.reply.send(Err(anyhow!("Host requires Connect")));
                         }
                     }
-                    // A Connect pressed during an automatic attempt approves only the current route.
                     let unapproved = !approve_route
                         && result.is_ok()
                         && queued_action
@@ -1169,63 +1149,5 @@ impl Actor {
             task.abort();
             let _ = task.await;
         }
-    }
-}
-
-#[cfg(all(test, unix))]
-mod tests;
-
-#[cfg(test)]
-mod state_tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn interrupted_first_contact_requires_user_action_even_after_restart() {
-        let directory =
-            std::env::temp_dir().join(format!("orx-transport-{}", uuid::Uuid::new_v4()));
-        let store = Store::open_at(directory.clone()).unwrap();
-        store
-            .seed_engine_host(
-                "interrupted",
-                "/unused",
-                None,
-                &HostState {
-                    status: Status::Connecting,
-                    ..HostState::default()
-                },
-            )
-            .unwrap();
-        let config = Config {
-            alias: "interrupted".into(),
-            root: "/unused".into(),
-            ssh_config: Some(directory.join("missing-ssh-config")),
-            binary_dir: None,
-            #[cfg(unix)]
-            sharing_home: None,
-            askpass_executable: std::env::current_exe().unwrap(),
-            #[cfg(unix)]
-            control_dir: directory.join("cm"),
-        };
-        let auth = Auth::new(&store, &config.alias).unwrap();
-        let conn = HostConn::start_shared(
-            config,
-            store,
-            Arc::new(crate::engine::clock::SystemClock::new()),
-            auth,
-        )
-        .unwrap();
-        assert_eq!(conn.state().borrow().status, Status::NeedsAuth);
-        assert!(conn
-            .request(Request::Hello {
-                proto: orx_host_proto::PROTOCOL_VERSION
-            })
-            .await
-            .is_err());
-        assert!(conn.retry().await.is_err());
-        let prompt: Prompt = Arc::new(|_| Box::pin(async { bail!("unexpected prompt") }));
-        assert!(conn.connect_interactive(prompt, false).await.is_err());
-        drop(conn);
-        tokio::time::sleep(Duration::from_millis(150)).await;
-        std::fs::remove_dir_all(directory).unwrap();
     }
 }

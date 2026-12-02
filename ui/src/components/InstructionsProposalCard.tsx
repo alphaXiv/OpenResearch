@@ -7,7 +7,6 @@ import { useWorkspace } from "../workspace";
 import { GitDiff } from "./GitDiff";
 import { Button } from "./ui";
 
-/** The card `orx instructions propose` shows: the change as a diff, applied only once the user approves. */
 export function InstructionsProposalCard({
   part,
   done,

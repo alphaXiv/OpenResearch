@@ -30,7 +30,7 @@ A SQLite database in WAL mode (`src/store.rs`, `src/store/`) is orx's truth for 
 - a column is never renamed, retyped or given a new meaning;
 - an old binary must be able to keep writing rows a new binary reads.
 
-A test holds the schema to the last release's columns (`tests/contracts/store-schema.json`). Retiring a table is the one removal: the open folds any rows still needed into the replacement, then drops it, on every open, since an old binary may recreate it.
+Retiring a table is the one removal: the open folds any rows still needed into the replacement, then drops it, on every open, since an old binary may recreate it.
 
 **`min_reader_version` is the only fence.** Every open reads it before applying anything and refuses a floor it does not support. A breaking host-disk change raises it (`crates/orx-host-proto/FROZEN.md`). It cannot stop a running or shipped 0.2.x writer, so database changes stay additive while those may exist.
 

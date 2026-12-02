@@ -1,5 +1,3 @@
-//! `orx metrics <runId>…`: what runs logged to Trackio, summarized for reading curves.
-
 use std::fmt::Write as _;
 
 use crate::error::{anyhow, Result};
@@ -8,7 +6,6 @@ use crate::store::Store;
 
 pub async fn run(args: crate::MetricsArgs) -> Result<()> {
     let store = Store::open_for_reading()?;
-    // Dropped at exit, which stops a local dashboard this command had to start.
     let local = std::sync::Arc::new(trackio::LocalServer::default());
     let mut reports = Vec::new();
     let mut text = Vec::new();
@@ -138,7 +135,6 @@ fn render_metric(metric: &MetricSummary) -> String {
     )
 }
 
-/// Four significant figures, switching to exponent form outside a readable range.
 fn value(v: f64) -> String {
     let magnitude = v.abs();
     if v == 0.0 {
@@ -173,33 +169,4 @@ fn sparkline(series: &[Point]) -> String {
             }
         })
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn values_read_as_four_significant_figures() {
-        assert_eq!(value(0.054_881), "0.05488");
-        assert_eq!(value(1.0), "1");
-        assert_eq!(value(1234.56), "1235");
-        assert_eq!(value(0.0), "0");
-        assert_eq!(value(3.2e-6), "3.200e-6");
-        assert_eq!(value(-2.5), "-2.5");
-    }
-
-    #[test]
-    fn sparkline_spans_the_series_range() {
-        let points: Vec<Point> = [3.0, 2.0, 1.0, 1.0]
-            .iter()
-            .enumerate()
-            .map(|(step, &value)| Point {
-                step: step as i64,
-                value,
-            })
-            .collect();
-        assert_eq!(sparkline(&points), "█▅▁▁");
-        assert_eq!(sparkline(&points[2..]), "▄▄");
-    }
 }

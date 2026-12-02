@@ -7,11 +7,6 @@ import type { Bindings, SignalSpec, SignalValue, Signals, Versus } from "./types
 const number = (digits: number | undefined, options: Intl.NumberFormatOptions = {}) =>
   new Intl.NumberFormat(getLocale(), digits === undefined ? options : { minimumFractionDigits: digits, maximumFractionDigits: digits, ...options });
 
-/**
- * A number no view gave digits, by its size: to three significant figures and never fewer than its whole part, and one
- * too small or too large for that in scientific notation, as code writes it ("3e-4"). A nonzero value never reads as
- * zero, and negative zero reads as zero. `orx exp status` prints the same characters.
- */
 export function fmtMeasure(value: number, options: Intl.NumberFormatOptions = {}): string {
   const size = Math.abs(value);
   if (size !== 0 && (size < 1e-3 || size >= 1e15)) {
@@ -22,11 +17,9 @@ export function fmtMeasure(value: number, options: Intl.NumberFormatOptions = {}
   return new Intl.NumberFormat(getLocale(), { maximumSignificantDigits: Math.max(3, whole), ...options }).format(unsigned);
 }
 
-/** The word a view gives a raw value, such as "valid" for 1. */
 export const labelOf = (spec: SignalSpec | undefined, value: SignalValue | undefined) =>
   value === null || value === undefined ? undefined : spec?.labels?.[String(value)];
 
-/** One measurement the way its view declared it; a value that isn't a number is shown as the server sent it. */
 export function fmtSignal(spec: SignalSpec | undefined, value: SignalValue | undefined): string {
   if (value === null || value === undefined) return "—";
   const word = labelOf(spec, value);
@@ -43,7 +36,6 @@ export function fmtSignal(spec: SignalSpec | undefined, value: SignalValue | und
   return number(Math.abs(scaled) >= 1000 ? 0 : spec.digits, options).format(scaled);
 }
 
-/** A difference from the parent, rounded to the signal's digits. */
 export const fmtMagnitude = (spec: SignalSpec | undefined, magnitude: number) =>
   spec?.digits === undefined ? fmtMeasure(magnitude) : number(spec.digits).format(magnitude);
 
@@ -57,13 +49,10 @@ export function versusOf(spec: SignalSpec | undefined, d: number): Comparison | 
   return { d, good: spec.better === "lower" ? d < 0 : d > 0, flat: mag === 0, mag };
 }
 
-/** Each `{token}` in a watcher's sentence: `{signal}`, `{signal.vs}` or `{count:"pattern"}`. */
 const TOKEN = /\{([^{}]+)\}/g;
 
-/** The signals a sentence names, so the line need not repeat them. */
 export const tokensOf = (template: string) => new Set([...template.matchAll(TOKEN)].map((match) => match[1]));
 
-/** A watcher's sentence with each token filled from the live values; `**` marks stay for the renderer. */
 export function fillSentence(template: string, bindings: Bindings, signals: Partial<Signals>): string {
   const lineCount = /^\*\*\{(count:"(?:[^"\\]|\\.)*")\}\*\* lines (?:of output|like "([\s\S]*)") so far\.$/u.exec(template);
   if (lineCount) {
@@ -78,7 +67,6 @@ export function fillSentence(template: string, bindings: Bindings, signals: Part
     }
   }
 
-  // A later step can lose the parent comparison the watcher had when it wrote this clause.
   const text = template.replace(/[,،，]\s*(\*\*)?\{([^{}]+\.vs)\}\1(?=[.!?…。۔؟।]?\s*$)/u, (clause, _bold, key: string) => {
     const comparison = bindings[key];
     return comparison !== null && typeof comparison === "object" ? clause : "";

@@ -15,7 +15,6 @@ export function markDemoSessionRead(sessionId: string): void {
     read.add(sessionId);
     sessionStorage.setItem(READ_SESSIONS_KEY, JSON.stringify([...read]));
   } catch {
-    // Read state remains correct in memory when session storage is unavailable.
   }
 }
 
@@ -23,6 +22,5 @@ export function clearReadDemoSessions(): void {
   try {
     sessionStorage.removeItem(READ_SESSIONS_KEY);
   } catch {
-    // A fresh in-memory state is already used when session storage is unavailable.
   }
 }

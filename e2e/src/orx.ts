@@ -1,8 +1,3 @@
-/**
- * The real `orx up` in a sandboxed home: its own config, data and cache directories, a PATH with
- * the system's tools and signed-out `claude` and `gh`, and every request off the machine sent to
- * the outside server. @module
- */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { copyFileSync, createWriteStream, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
@@ -19,7 +14,6 @@ export const SPEEDUP = 20
 export type Orx = Awaited<ReturnType<typeof startOrx>>
 export type Project = { id: string; open: (page: Page) => Promise<void> }
 
-/** Copies the `orx` under test and the `orx-host` beside it, which debug builds extract keepers from. */
 function copyBuild(from: string, to: string) {
   mkdirSync(to, { recursive: true })
   for (const name of ['orx', 'orx-host']) copyFileSync(path.join(path.dirname(from), name), path.join(to, name))
@@ -34,21 +28,13 @@ async function freePort() {
   return port
 }
 
-/**
- * `claude` replaces the sandbox's signed-out Claude Code with this script, `env` adds to the
- * server's environment, and `ownBuild` runs from a copy no other server shares, for a test that
- * replaces the executable. `appWindow` starts the server as the desktop window does, with the test
- * holding its stdin as the window's lease.
- */
-export async function startOrx({ agent, outside, claude, env: extra = {}, ownBuild, appWindow }: { agent: Agent; outside: Outside; claude?: string; env?: Record<string, string>; ownBuild?: boolean; appWindow?: boolean }) {
+export async function startOrx({ agent, outside, claude, env: extra = {}, ownBuild, appWindow, prewarm }: { agent: Agent; outside: Outside; claude?: string; env?: Record<string, string>; ownBuild?: boolean; appWindow?: boolean; prewarm?: boolean }) {
   // Short and outside the checkout: orx keeps Unix sockets under its data directory.
   const root = realpathSync(mkdtempSync('/tmp/orx-e2e-'))
   const home = path.join(root, 'home')
   mkdirSync(path.join(home, 'projects'), { recursive: true })
   mkdirSync(path.join(root, 'tmp'))
   writeFileSync(path.join(home, '.gitconfig'), '[user]\n\tname = E2E Researcher\n\temail = e2e@example.com\n')
-  // Signed-out CLIs that shadow the host's, so every host looks the same: macOS finds ChatGPT.app's
-  // Codex outside PATH. Linux runners ship a gh that would reach GitHub's API.
   const bin = path.join(root, 'bin')
   mkdirSync(bin)
   for (const [name, version, status] of [['claude', '2.1.0 (Claude Code)', '{"loggedIn":false}'], ['gh', 'gh version 2.80.0']]) {
@@ -70,9 +56,8 @@ export async function startOrx({ agent, outside, claude, env: extra = {}, ownBui
     ...Object.fromEntries(['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY'].flatMap((name) => [[name, outside.url], [name.toLowerCase(), outside.url]])),
     NO_PROXY: '127.0.0.1,localhost',
     no_proxy: '127.0.0.1,localhost',
-    // Debug builds divide run supervision and turn-lease timers by this: a crashed turn's lease
-    // lapses in 3 s instead of a minute.
     ORX_TEST_SPEEDUP: String(SPEEDUP),
+    ...(prewarm ? {} : { ORX_SKIP_DEMO_PREWARM: '1' }),
     ORX_E2E_AGENT: agent.url,
     ORX_E2E_AGENT_LOG: path.join(root, 'agent.log'),
     ...extra,
@@ -83,7 +68,6 @@ export async function startOrx({ agent, outside, claude, env: extra = {}, ownBui
   let child: ChildProcess | undefined
   let port = 0
   const start = async () => {
-    // A window names its port, which a restart into an update keeps; `0` would bind another.
     if (appWindow && port === 0) port = await freePort()
     const args = appWindow ? ['up', '--app-window', '--port', String(port)] : ['up', '--no-browser', '--port', String(port)]
     const started = spawn(binary, args, { env, stdio: [appWindow ? 'pipe' : 'ignore', 'pipe', 'pipe'] })
@@ -116,7 +100,6 @@ export async function startOrx({ agent, outside, claude, env: extra = {}, ownBui
   await start()
   const url = `http://127.0.0.1:${port}`
 
-  /** A request as the dashboard sends it, for arranging what the test is not about. */
   const api = async <T = unknown>(route: string, body?: object): Promise<T> => {
     const response = await fetch(`${url}${route}`, {
       method: body ? 'POST' : 'GET',
@@ -131,14 +114,10 @@ export async function startOrx({ agent, outside, claude, env: extra = {}, ownBui
     url,
     root,
     log,
-    /** The server's process, which a restart into an update execs in place. */
     pid: () => child?.pid,
-    /** Where the server keeps its settings and update state. */
     config: path.join(env.XDG_CONFIG_HOME, 'openresearch'),
-    /** Where the server keeps its store, worktrees and attachments. */
     data: path.join(env.XDG_DATA_HOME, 'openresearch'),
     agentLog: env.ORX_E2E_AGENT_LOG,
-    /** Connects the fake agent and finishes onboarding with it, as the onboarding screens do. */
     async onboard() {
       const agent = { name: 'E2E Agent', executable: process.execPath, arguments: [FAKE_AGENT] }
       const { id: harness } = await api<{ id: string }>('/api/harnesses/acp', agent)
@@ -156,7 +135,6 @@ export async function startOrx({ agent, outside, claude, env: extra = {}, ownBui
       await api('/api/onboarding/complete', { harness, model })
       await api('/api/settings/ui-state', { tourCompleted: true })
     },
-    /** A blank project, as the New project dialog creates one. */
     async createProject(name: string): Promise<Project> {
       const path = `${home}/projects/${name}`
       const body = { name, path, createFolder: true, requireNewFolder: true, initializeGit: true }
@@ -164,20 +142,12 @@ export async function startOrx({ agent, outside, claude, env: extra = {}, ownBui
       return { id: project.id, open: async (page) => void (await page.goto(`${url}/projects/${project.id}`)) }
     },
     stop,
-    /**
-     * Stops `orx up` and starts it again on the same port and data, from `binary` if given,
-     * doing `meanwhile` while it is down.
-     */
     async restart(signal: NodeJS.Signals = 'SIGTERM', { binary: next, meanwhile }: { binary?: string; meanwhile?: () => Promise<void> } = {}) {
       await stop(signal)
       if (next) binary = next
       await meanwhile?.()
       await start()
     },
-    /**
-     * Copies the running build to a path of its own, then deletes the running build's files as an
-     * update does, and returns the copy's `orx` for `restart`. Needs `ownBuild`.
-     */
     replaceBuild() {
       if (!ownBuild) throw new Error('replaceBuild needs a server started with ownBuild')
       const next = copyBuild(binary, path.join(root, 'builds', String(++builds)))

@@ -3,8 +3,6 @@ import { useIsFetching, useQuery } from "@tanstack/react-query";
 
 import { m } from "../paraglide/messages.js";
 import { ltr } from "../i18n";
-// Files and committed changes for one experiment branch. The opening
-// experiment fixes the Git source; users only switch between Files/Changes.
 
 import { useCallback, useMemo } from "react";
 import {
@@ -31,16 +29,12 @@ export function CodeTab({
   onOpenFile,
 }: {
   projectId: string;
-  /** Owning project — supplies owner/repo for the GitHub branch link. */
   project: Project;
-  /** Experiment whose committed Git branch this tab displays. */
   experiment: Experiment;
   view: CodeView;
-  /** Dirs flipped away from their depth default (lives on the tab def). */
   toggled: ReadonlySet<string>;
   onViewChange: (view: CodeView) => void;
   onToggledChange: (toggled: ReadonlySet<string>) => void;
-  /** Open a file in the right pane's FileViewer, keyed to this source. */
   onOpenFile: (
     path: string,
     sessionId: string | undefined,

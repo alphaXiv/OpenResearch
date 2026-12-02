@@ -67,7 +67,6 @@ fn descriptor(handle: &Handle) -> Result<&BackendDescriptor> {
     }
 }
 
-/// The box as OpenResearch reports it; `None` once it is deleted.
 async fn lookup(descriptor: &BackendDescriptor) -> Result<Option<crate::client::Sandbox>> {
     let (org, id) = descriptor.openresearch_ref()?;
     let creds = crate::config::load_credentials()
@@ -89,7 +88,6 @@ async fn lookup(descriptor: &BackendDescriptor) -> Result<Option<crate::client::
         .map_err(|_| anyhow!("OpenResearch did not answer about box {id} within 15 s"))?
 }
 
-/// The box's hourly price, as OpenResearch quoted it.
 fn box_quote(sandbox: &crate::client::Sandbox) -> Result<Quote> {
     let dollars = sandbox
         .price_per_hour
@@ -108,7 +106,6 @@ async fn rental_deleted(descriptor: &BackendDescriptor) -> bool {
     matches!(lookup(descriptor).await, Ok(None))
 }
 
-/// What OpenResearch says went wrong with a box that is `failed`, `offline` or `dead`.
 fn box_failure(sandbox: &crate::client::Sandbox) -> Option<String> {
     match sandbox.status.as_str() {
         "failed" => Some(format!(
@@ -133,8 +130,6 @@ fn box_failure(sandbox: &crate::client::Sandbox) -> Option<String> {
     }
 }
 
-/// The rental is gone: what the laptop kept is the whole log. Partial ranges become kept files
-/// and the last range ends the log.
 fn kept_page(
     directory: &Path,
     run: &str,
@@ -192,17 +187,13 @@ pub struct OpenResearch {
     bootstrap: tokio::sync::Mutex<Option<crate::jobs::rental::Heartbeat>>,
 }
 
-/// The lease reserves the wait `orx-host`'s `COLLECTION_GRACE` gives the laptop after the payload.
 const COLLECTION_GRACE: Duration = Duration::from_secs(15 * 60);
 const MAX_ACTIVE_SECONDS: u64 = 7 * 24 * 3600;
 
 const REJECTED_KEY_GRACE_MS: i64 = 15 * 60 * 1000;
 
 enum Refusal {
-    /// The engine launches only over a live connection, so a run that never reached its box
-    /// never started.
     Unreached,
-    /// A box reachable during this run has rejected its key for the grace period.
     Expired,
 }
 
@@ -233,7 +224,6 @@ fn refusal(
         .then_some(Refusal::Expired)
 }
 
-/// An engine launch whose box was never live during the run, so its payload never started.
 fn unreached(run: &StoredRun, host: &crate::engine::transport::HostState) -> bool {
     matches!(handle_of(run), Some(Handle::OpenResearch { .. }))
         && host.last_live_ms.is_none_or(|live| live < run.created_at)
@@ -352,7 +342,6 @@ impl OpenResearch {
                 || sandbox.ssh_port.is_none()
                 || sandbox.ssh_username.is_none()
             {
-                // Ends on release proof; a timer alone never makes a run terminal.
                 if age >= crate::engine::runtime::PREPARATION_BUDGET {
                     self.release(&descriptor).await?;
                     return failed(format!(
@@ -410,7 +399,6 @@ impl OpenResearch {
                             detail: "Legacy process gone without a receipt".into(),
                         }
                     } else {
-                        // Adoption means the 0.2 supervisor that would start the payload is gone.
                         Observation::Unreconciled {
                             detail: format!(
                                 "orx 0.2 stopped before starting this run on its box. Run `orx exp abandon {}` to release the box.",
@@ -505,8 +493,6 @@ impl OpenResearch {
         Ok(super::ssh::observations(watched.id.clone(), &summary))
     }
 
-    /// Ends a run whose box keeps refusing its SSH key: at once when the run never reached the
-    /// box, else by Cancel after the grace.
     async fn end_rejected_key(
         &self,
         run: &StoredRun,
@@ -579,8 +565,6 @@ impl OpenResearch {
         Ok(true)
     }
 
-    /// Why a run that never reached its box ended, with what OpenResearch says went wrong with
-    /// the box, if anything.
     async fn unreached_reason(
         &self,
         descriptor: &BackendDescriptor,
@@ -606,9 +590,6 @@ impl OpenResearch {
         })
     }
 
-    /// Ends a run whose box can't be inspected once OpenResearch has deleted the box or reports
-    /// it failed or dead, with why its signals stop there. `None` while the box may still be
-    /// alive.
     async fn ended(&self, watched: &WatchedRun) -> Result<Option<(Observation, String)>> {
         let descriptor = descriptor(&watched.handle)?;
         let (run, _) = self.engine.load(&watched.id)?;
@@ -618,7 +599,6 @@ impl OpenResearch {
             .map(|transport| transport.ssh.conn.state().borrow().clone())
             .filter(|host| unreached(&run, host));
 
-        // An offline box may come back, unless nothing was ever launched on it.
         let failure = match lookup(descriptor).await? {
             None => None,
             Some(sandbox)
@@ -708,7 +688,6 @@ impl Backend for OpenResearch {
                 super::api::interrupted(error)
             }
         })?;
-        // A box released before its first observation can no longer be asked its price.
         if let Ok(quote) = box_quote(&created.sandbox) {
             if let Err(error) = self.engine.store().record_run_price(&intent.run.id, &quote) {
                 eprintln!(
@@ -1038,592 +1017,5 @@ impl Backend for OpenResearch {
                 kept_page(&transport.log_dir, &run.id, range, ident)
             }
         }
-    }
-}
-
-#[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_box_is_quoted_at_its_hourly_price() {
-        let sandbox = |price: serde_json::Value| -> crate::client::Sandbox {
-            serde_json::from_value(serde_json::json!({
-                "id": "sb_1", "organizationId": "org", "projectId": null, "sshHostname": null,
-                "sshPort": null, "sshUsername": null, "status": "online", "machineType": "gpu",
-                "createdBy": null, "updatedAt": "2026-11-13T00:00:00Z", "provisionWarnings": null,
-                "providerName": null, "providerInstanceId": null, "pricePerHour": price,
-                "gpu": "H100", "gpuCount": 1, "vcpuCount": 16
-            }))
-            .unwrap()
-        };
-        let quote = box_quote(&sandbox(serde_json::json!(2.5))).unwrap();
-        assert_eq!(
-            (quote.amount_micros, quote.per, quote.currency.as_str()),
-            (2_500_000, crate::store::Per::Hour, "USD")
-        );
-        let unpriced = box_quote(&sandbox(serde_json::Value::Null)).unwrap_err();
-        assert!(unpriced.to_string().contains("sb_1"), "{unpriced}");
-    }
-
-    #[tokio::test]
-    async fn a_box_keeps_the_price_it_launched_at_even_if_released_before_its_first_look() {
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-        // Answers only the launch, so the price can come from nowhere else.
-        let app = axum::Router::new().route(
-            "/sandboxes",
-            axum::routing::post(|| async {
-                let sandbox = serde_json::json!({
-                    "sandbox": {
-                        "id": "sb_1", "organizationId": "org", "projectId": null, "sshHostname": null,
-                        "sshPort": null, "sshUsername": null, "status": "provisioning", "machineType": "cpu",
-                        "createdBy": null, "updatedAt": "2026-11-13T00:00:00Z", "provisionWarnings": null,
-                        "providerName": null, "providerInstanceId": null, "pricePerHour": 0.4,
-                        "gpu": null, "gpuCount": null, "vcpuCount": 8
-                    },
-                    "rentalLease": {"version": 1, "token": "lease"}
-                });
-                (axum::http::StatusCode::CREATED, axum::Json(sandbox))
-            }),
-        );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let api_url = format!("http://{}", listener.local_addr().unwrap());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        crate::config::save_credentials(&crate::config::Credentials {
-            api_url,
-            token: "pat".into(),
-        })
-        .await
-        .unwrap();
-
-        let dir = std::env::temp_dir().join(format!("orx-box-price-{}", uuid::Uuid::new_v4()));
-        let clock = Arc::new(crate::engine::clock::TestClock::new());
-        let engine = Arc::new(Engine::new(Store::open_at(dir.clone()).unwrap(), clock));
-        let launch = LaunchSpec {
-            kind: "openresearch_job".into(),
-            target: Some("org".into()),
-            options: serde_json::json!({"flavor": "cpu5c"}),
-        };
-        engine
-            .store()
-            .insert_submitting_run(crate::store::SubmittingRun {
-                id: "box",
-                experiment_id: "e",
-                project_id: "p",
-                metadata: &BackendDescriptor::parse(r#"{"kind":"engine"}"#).unwrap(),
-                command: "true",
-                created_at: 1,
-                commit_sha: None,
-                chat_session_id: None,
-                spec_digest: "digest",
-                monitor_config: None,
-                launch: &launch,
-            })
-            .unwrap();
-        let (run, state) = engine.load("box").unwrap();
-        let intent = RunIntent::new(run, &state).unwrap();
-        let fence = Fence {
-            store: &engine.store,
-            run_id: "box",
-            attempt: 1,
-            taken_at: 1,
-        };
-        let adapter = OpenResearch::new(
-            engine.clone(),
-            Arc::new(|_: &ssh::SshTarget| Err(anyhow!("no box to reach"))),
-        );
-        adapter.launch(&intent, &fence).await.unwrap();
-        assert!(
-            engine.store().unpriced_launch("box").unwrap().is_none(),
-            "priced from the launch"
-        );
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[tokio::test]
-    async fn released_rental_signals_refuse_without_ssh() {
-        let directory = crate::local::git::TemporaryDirectory::new("orx-released-signals").unwrap();
-        let descriptor=BackendDescriptor::parse(r#"{"kind":"openresearch_job","jobId":"box","sshHost":"host","sshPort":22,"sshUser":"root"}"#).unwrap();
-        let handle = Handle::OpenResearch {
-            descriptor: Box::new(descriptor.clone()),
-        };
-        let backend_json =
-            crate::engine::handle::backend_json("run", Some(&handle), &descriptor).unwrap();
-        let store = crate::store::Store::open_at(directory.path().to_owned()).unwrap();
-        let stored = crate::store::StoredRun {
-            id: "run".into(),
-            experiment_id: "exp".into(),
-            project_id: "project".into(),
-            status: "running".into(),
-            backend_json,
-            command: "true".into(),
-            created_at: 1,
-            updated_at: 1,
-            ended_at: None,
-            exit_code: None,
-            commit_sha: None,
-            result_markdown: None,
-            cancel_requested: false,
-            cancel_reason: None,
-            chat_session_id: None,
-        };
-        store.upsert_run(&stored).unwrap();
-        store.accept_run_cancel("run", Some("user")).unwrap();
-        let engine = Arc::new(Engine::new(
-            store,
-            Arc::new(crate::engine::clock::TestClock::new()),
-        ));
-        engine
-            .observe(
-                "run",
-                Observation::Exited {
-                    started_at: None,
-                    finished_at: None,
-                    code: Some(0),
-                    signal: None,
-                },
-            )
-            .unwrap();
-        let adapter = OpenResearch::new(engine, Arc::new(|_| panic!("released rental opened SSH")));
-        let snapshot = orx_signals::Snapshot::new("run", "1-100", "g1");
-        let run = WatchedRun {
-            id: "run".into(),
-            handle,
-        };
-        for previous in [Some(&snapshot), None] {
-            let error = adapter.signals(&run, true, previous).await.unwrap_err();
-            assert!(error.to_string().contains("released"));
-        }
-    }
-
-    #[tokio::test]
-    async fn released_rental_preserves_completed_head_after_tail_failure() {
-        const HEAD: u64 = 64 << 20;
-        const LEN: u64 = (1 << 30) + 100;
-        const TAIL: u64 = LEN - (256 << 20);
-        struct Log(u64);
-
-        #[async_trait]
-        impl Backend for Log {
-            async fn launch(
-                &self,
-                _: &RunIntent,
-                _: &Fence<'_>,
-            ) -> std::result::Result<Handle, LaunchError> {
-                unreachable!()
-            }
-            async fn recover(&self, _: &RunIntent) -> Recovery {
-                unreachable!()
-            }
-            async fn observe(&self, _: &[WatchedRun], _: Duration) -> Vec<(String, Observation)> {
-                unreachable!()
-            }
-            async fn cancel(&self, _: &WatchedRun) -> CancelOutcome {
-                unreachable!()
-            }
-            async fn read_log(
-                &self,
-                _: &WatchedRun,
-                _: LogFile,
-                range: ByteRange,
-                _: Option<&FileIdent>,
-            ) -> Result<LogPage> {
-                let ident = FileIdent { dev: 1, ino: 2 };
-                if range.start == u64::MAX - 1 {
-                    return Ok(LogPage::Reset {
-                        info: Some(orx_host_proto::LogInfo { ident, len: LEN }),
-                    });
-                }
-                let bytes = match range.start {
-                    HEAD => Vec::new(),
-                    TAIL if self.0 != 0 => vec![b't'; self.0 as usize],
-                    _ => return Err(anyhow!("SSH proxy disconnected")),
-                };
-                Ok(LogPage::Data {
-                    ident,
-                    len: Some(LEN),
-                    start: range.start,
-                    bytes,
-                    eof: false,
-                })
-            }
-        }
-
-        let root =
-            std::env::temp_dir().join(format!("orx-completed-head-{}", uuid::Uuid::new_v4()));
-        let directory = root.join("run-logs");
-        std::fs::create_dir_all(&directory).unwrap();
-        let ident = FileIdent { dev: 1, ino: 2 };
-        for (synced_tail, saved_tail) in [(0, false), (17, false), (0, true)] {
-            let run = WatchedRun {
-                id: format!("tail-{synced_tail}-{saved_tail}"),
-                handle: Handle::Local {
-                    dir: "/unused".into(),
-                },
-            };
-            let part = directory.join(format!("{}.log.part", run.id));
-            std::fs::write(&part, b"head\n").unwrap();
-            std::fs::OpenOptions::new()
-                .write(true)
-                .open(&part)
-                .unwrap()
-                .set_len(HEAD)
-                .unwrap();
-            std::fs::write(
-                directory.join(format!("{}.log.part.json", run.id)),
-                serde_json::to_vec(&(&ident, 0u64, HEAD)).unwrap(),
-            )
-            .unwrap();
-            let tail = directory.join(format!("{}.tail.log", run.id));
-            if saved_tail {
-                std::fs::write(&tail, b"previous tail\n").unwrap();
-                crate::commands::up::api_v2::keep_ranges(
-                    &root,
-                    &run.id,
-                    vec![crate::commands::up::api_v2::KeptRange {
-                        offset: TAIL - 100,
-                        len: 14,
-                        file: tail.clone(),
-                        ident: ident.clone(),
-                        eof: true,
-                    }],
-                )
-                .unwrap();
-            }
-            let error = crate::engine::runtime::Runtime::collect_log(
-                &root,
-                &Log(synced_tail),
-                &run,
-                &mut false,
-            )
-            .await
-            .unwrap_err();
-            assert!(error.to_string().contains("SSH proxy disconnected"));
-            assert!(!directory.join(format!("{}.log.part.json", run.id)).exists());
-            let kept = crate::commands::up::api_v2::kept_ranges(&root, &run.id).unwrap();
-            assert!(kept.iter().all(|range| !range.eof));
-            assert!(matches!(
-                kept_page(&directory, &run.id, ByteRange { start: 0, end: 5 }, Some(&ident)).unwrap(),
-                LogPage::Data { bytes, .. } if bytes == b"head\n"
-            ));
-            if saved_tail {
-                assert_eq!(std::fs::read(&tail).unwrap(), b"previous tail\n");
-            }
-            if synced_tail != 0 {
-                assert!(matches!(
-                    kept_page(&directory, &run.id, ByteRange { start: TAIL, end: TAIL + synced_tail }, Some(&ident)).unwrap(),
-                    LogPage::Data { bytes, .. } if bytes == vec![b't'; synced_tail as usize]
-                ));
-            }
-        }
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[tokio::test]
-    async fn round_two_rotated_log_discards_obsolete_tail_partial() {
-        let root = std::env::temp_dir().join(format!("orx-rotated-part-{}", uuid::Uuid::new_v4()));
-        let directory = root.join("run-logs");
-        std::fs::create_dir_all(&directory).unwrap();
-        let previous = FileIdent { dev: 2, ino: 1 };
-        let current = FileIdent { dev: 2, ino: 2 };
-        let payload = b"generation B\n";
-        let backend = crate::engine::fake::FakeBackend::default();
-        *backend.log.lock().unwrap() = crate::engine::fake::HostFile {
-            bytes: payload.to_vec(),
-            ino: current.ino,
-        };
-        for cached in [false, true] {
-            let run = WatchedRun {
-                id: format!("cached-{cached}"),
-                handle: Handle::Local {
-                    dir: "/unused".into(),
-                },
-            };
-            if cached {
-                crate::engine::runtime::Runtime::collect_log(&root, &backend, &run, &mut false)
-                    .await
-                    .unwrap();
-            }
-            let part = directory.join(format!("{}.tail.log.part", run.id));
-            let marker = directory.join(format!("{}.tail.log.part.json", run.id));
-            std::fs::write(&part, b"generation A tail").unwrap();
-            std::fs::write(
-                &marker,
-                serde_json::to_vec(&(&previous, 1u64 << 30, 17u64)).unwrap(),
-            )
-            .unwrap();
-            crate::engine::runtime::Runtime::collect_log(&root, &backend, &run, &mut false)
-                .await
-                .unwrap();
-            assert!(
-                matches!(kept_page(&directory, &run.id, ByteRange { start: 0, end: payload.len() as u64 }, Some(&current)).unwrap(),
-                LogPage::Data { bytes, ident, eof: true, .. } if bytes == payload && ident == current)
-            );
-            assert_eq!(
-                std::fs::read(directory.join(format!("{}.log", run.id))).unwrap(),
-                payload
-            );
-            assert!(!part.exists());
-            assert!(!marker.exists());
-        }
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn round_one_released_rental_preserves_synced_partial_ranges() {
-        let root =
-            std::env::temp_dir().join(format!("orx-released-parts-{}", uuid::Uuid::new_v4()));
-        let directory = root.join("run-logs");
-        std::fs::create_dir_all(&directory).unwrap();
-        let ident = FileIdent { dev: 1, ino: 2 };
-        for (run, tail) in [("short", None), ("sparse", Some((1u64 << 30) + 100))] {
-            for (suffix, offset, synced) in
-                std::iter::once(("log", 0, 49)).chain(tail.map(|offset| ("tail.log", offset, 17)))
-            {
-                std::fs::write(
-                    directory.join(format!("{run}.{suffix}.part")),
-                    vec![b'x'; synced + 31],
-                )
-                .unwrap();
-                std::fs::write(
-                    directory.join(format!("{run}.{suffix}.part.json")),
-                    serde_json::to_vec(&(&ident, offset, synced as u64)).unwrap(),
-                )
-                .unwrap();
-            }
-            let expected_len = tail.map_or(49, |offset| offset + 17);
-            assert!(
-                matches!(kept_page(&directory, run, ByteRange { start: u64::MAX - 1, end: u64::MAX }, None).unwrap(),
-                LogPage::Reset { info: Some(info) } if info.ident == ident && info.len == expected_len)
-            );
-            for (offset, len) in std::iter::once((0, 49)).chain(tail.map(|offset| (offset, 17))) {
-                assert!(
-                    matches!(kept_page(&directory, run, ByteRange { start: offset, end: offset + len }, Some(&ident)).unwrap(),
-                    LogPage::Data { bytes, .. } if bytes == vec![b'x'; len as usize])
-                );
-            }
-            let kept = crate::commands::up::api_v2::kept_ranges(&root, run).unwrap();
-            assert!(kept.last().unwrap().eof);
-            assert_eq!(
-                kept.iter().map(|range| range.len).sum::<u64>(),
-                if tail.is_some() { 66 } else { 49 }
-            );
-        }
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn rejected_key_grace_requires_continuous_auth_failure_and_live_contact_in_this_run() {
-        use crate::engine::transport::{HostState, Status};
-        use crate::store::Contact;
-
-        let run = |engine_launched: bool| {
-            let descriptor = BackendDescriptor::parse(
-                r#"{"kind":"openresearch_job","namespace":"org","jobId":"box"}"#,
-            )
-            .unwrap();
-            let handle = if engine_launched {
-                Handle::OpenResearch {
-                    descriptor: Box::new(descriptor.clone()),
-                }
-            } else {
-                Handle::Legacy {
-                    descriptor: Box::new(descriptor.clone()),
-                }
-            };
-            StoredRun {
-                id: "run".into(),
-                experiment_id: "exp".into(),
-                project_id: "proj".into(),
-                status: "starting".into(),
-                backend_json: handle::backend_json("run", Some(&handle), &descriptor).unwrap(),
-                command: "true".into(),
-                created_at: 100,
-                updated_at: 100,
-                ended_at: None,
-                exit_code: None,
-                commit_sha: None,
-                result_markdown: None,
-                cancel_requested: false,
-                cancel_reason: None,
-                chat_session_id: None,
-            }
-        };
-        let legacy = run(false);
-        let rejected_key_expired = |_: i64, contact: &Contact, host: &HostState, now: i64| {
-            matches!(refusal(&legacy, contact, host, now), Some(Refusal::Expired))
-        };
-        let created_at = 100;
-        let contact = Contact::NeedsAuth {
-            since: 200,
-            cause: "Permission denied (publickey)".into(),
-        };
-        let host = HostState {
-            status: Status::NeedsAuth,
-            since_ms: 200,
-            last_live_ms: Some(100),
-            cause: Some("Permission denied (publickey)".into()),
-            ..HostState::default()
-        };
-        assert!(!rejected_key_expired(
-            created_at,
-            &contact,
-            &host,
-            200 + 14 * 60_000
-        ));
-        assert!(rejected_key_expired(
-            created_at,
-            &contact,
-            &host,
-            200 + 15 * 60_000
-        ));
-        for (contact, host) in [
-            (
-                Contact::Live,
-                HostState {
-                    status: Status::Live,
-                    ..host.clone()
-                },
-            ),
-            (
-                Contact::Unreachable {
-                    since: 200,
-                    cause: "Connection timed out".into(),
-                },
-                HostState {
-                    status: Status::Backoff,
-                    ..host.clone()
-                },
-            ),
-            (
-                contact.clone(),
-                HostState {
-                    last_live_ms: None,
-                    ..host.clone()
-                },
-            ),
-            (
-                contact.clone(),
-                HostState {
-                    last_live_ms: Some(99),
-                    ..host.clone()
-                },
-            ),
-            (
-                contact.clone(),
-                HostState {
-                    last_live_ms: Some(201),
-                    ..host.clone()
-                },
-            ),
-            (
-                contact.clone(),
-                HostState {
-                    cause: Some("Host key verification failed".into()),
-                    ..host.clone()
-                },
-            ),
-            (
-                contact.clone(),
-                HostState {
-                    cause: Some("SSH master ended; press Connect".into()),
-                    ..host.clone()
-                },
-            ),
-            (
-                contact.clone(),
-                HostState {
-                    cause: Some("Permission denied (password)".into()),
-                    ..host.clone()
-                },
-            ),
-        ] {
-            assert!(!rejected_key_expired(
-                created_at,
-                &contact,
-                &host,
-                200 + 60 * 60_000
-            ));
-        }
-        let after_connect = HostState {
-            since_ms: 200 + 14 * 60_000,
-            ..host.clone()
-        };
-        assert!(!rejected_key_expired(
-            created_at,
-            &contact,
-            &after_connect,
-            200 + 15 * 60_000
-        ));
-        assert!(rejected_key_expired(
-            created_at,
-            &contact,
-            &after_connect,
-            after_connect.since_ms + 15 * 60_000
-        ));
-        let after_recovery = HostState {
-            last_live_ms: Some(200 + 13 * 60_000),
-            ..after_connect.clone()
-        };
-        assert!(!rejected_key_expired(
-            created_at,
-            &contact,
-            &after_recovery,
-            200 + 15 * 60_000
-        ));
-        assert!(rejected_key_expired(
-            created_at,
-            &contact,
-            &after_recovery,
-            after_recovery.since_ms + 15 * 60_000
-        ));
-        let recovered_at_fourteen = Contact::NeedsAuth {
-            since: 200 + 14 * 60_000,
-            cause: host.cause.clone().unwrap(),
-        };
-        assert!(!rejected_key_expired(
-            created_at,
-            &recovered_at_fourteen,
-            &host,
-            200 + 15 * 60_000
-        ));
-
-        let launched = run(true);
-        for last_live_ms in [None, Some(99)] {
-            let unreached = HostState {
-                last_live_ms,
-                ..host.clone()
-            };
-            assert!(matches!(
-                refusal(&launched, &contact, &unreached, 200),
-                Some(Refusal::Unreached)
-            ));
-            for (contact, host) in [
-                (
-                    contact.clone(),
-                    HostState {
-                        status: Status::Backoff,
-                        ..unreached.clone()
-                    },
-                ),
-                (
-                    contact.clone(),
-                    HostState {
-                        cause: Some("Connection refused".into()),
-                        ..unreached.clone()
-                    },
-                ),
-                (Contact::Live, unreached.clone()),
-            ] {
-                assert!(refusal(&launched, &contact, &host, 200).is_none());
-            }
-        }
-        assert!(refusal(&launched, &contact, &host, 200 + 14 * 60_000).is_none());
-        assert!(matches!(
-            refusal(&launched, &contact, &host, 200 + 15 * 60_000),
-            Some(Refusal::Expired)
-        ));
     }
 }

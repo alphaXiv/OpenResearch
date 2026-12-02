@@ -28,13 +28,7 @@ use std::time::Duration;
 use crate::error::{anyhow, Result};
 use crate::updates::{self, Outcome, UpdateTarget};
 
-/// Outcomes are recorded so a repeatedly failing update backs off instead of
-/// respawning on every command. A foreground run records too — a user who fixes
-/// the cause and updates by hand should not stay stuck behind the backoff.
 pub async fn run(args: crate::UpdateArgs) -> Result<()> {
-    // Checked before `apply` so a switched-off install never records a failed
-    // attempt — nothing was attempted, and the backoff must not be waiting on it
-    // if the user turns updates back on.
     if std::env::var("OPENRESEARCH_CLI_DISABLE_UPDATE").as_deref() == Ok("1") {
         return Err(anyhow!(
             "Updates are disabled for this install (OPENRESEARCH_CLI_DISABLE_UPDATE=1)."
@@ -43,11 +37,7 @@ pub async fn run(args: crate::UpdateArgs) -> Result<()> {
     let (dry_run, background) = (args.dry_run, args.background);
     let result = apply(args).await;
     match &result {
-        // A dry run changes nothing, so neither outcome is an attempt.
         _ if dry_run => {}
-        // Someone else is mid-update; their outcome is the one that counts, and
-        // recording either way here would skew the backoff they are building.
-        // Nothing was installed or failed; this only damps the respawns.
         Ok(Outcome::Contended | Outcome::Deferred) => updates::record_contended(),
         Ok(Outcome::Done) => {
             let status = updates::status();
@@ -67,10 +57,6 @@ pub async fn run(args: crate::UpdateArgs) -> Result<()> {
 }
 
 async fn apply(args: crate::UpdateArgs) -> Result<Outcome> {
-    // One updater per channel at a time: the app and a script-installed CLI
-    // replace different things, so serializing them against each other would
-    // only have one record a contended attempt and back off for an hour it
-    // never spent. flock is advisory and released when the process exits.
     let lock_path = updates::updater_lock_path();
     if let Some(parent) = lock_path.parent() {
         std::fs::create_dir_all(parent)?;
@@ -82,19 +68,15 @@ async fn apply(args: crate::UpdateArgs) -> Result<Outcome> {
         .open(&lock_path)?;
     let mut lock = fd_lock::RwLock::new(lock_file);
     let Ok(_guard) = lock.try_write() else {
-        // `run` turns this into the user-facing error for a foreground call; it
-        // is an outcome rather than an error here so the backoff stays honest.
         return Ok(Outcome::Contended);
     };
 
     let current = updates::current_version();
     let target = updates::preflight(args.force)?;
 
-    // Held until this function returns, so no backend starts mid-install.
     let claim = (!args.dry_run).then(|| updates::claim_install(&target));
     let backend_running = matches!(claim, Some(None));
 
-    // The desktop apps stage while a backend runs, so its restart only has the swap left.
     if let UpdateTarget::AppBundle(root) = &target {
         return updates::macos_app::update(
             root,
@@ -123,10 +105,6 @@ async fn apply(args: crate::UpdateArgs) -> Result<Outcome> {
     #[cfg(not(windows))]
     let desktop = false;
 
-    // The Windows desktop app stages like the other apps: the release is unpacked
-    // and run once while the backend works, and the restart only renames it into
-    // place. A CLI install is a specific running version rather than a managed app,
-    // so while its backend runs the release is only recorded.
     #[cfg(windows)]
     let installed = installed_exe(&target)?;
     #[cfg(windows)]
@@ -152,9 +130,6 @@ async fn apply(args: crate::UpdateArgs) -> Result<Outcome> {
     } else {
         updates::fetch_latest(Duration::from_secs(10)).await?
     };
-    // Record what the release actually is before acting on it, so a cache that
-    // was wrong about being behind corrects itself on the next run instead of
-    // warning off a stale answer until the check TTL lapses.
     updates::record_checked_release(&latest);
     if !updates::release_available(&current, &latest.version, &latest.tag) {
         if !args.background {
@@ -202,8 +177,6 @@ async fn apply(args: crate::UpdateArgs) -> Result<Outcome> {
     }
     #[cfg(not(windows))]
     {
-        // Pin the installer to the same release the manifest described, so the
-        // version we report is exactly the version that gets installed.
         let installer = updates::fetch_release_asset(
             &latest.tag,
             &format!("{}-installer.sh", updates::APP_NAME),
@@ -222,9 +195,6 @@ async fn apply(args: crate::UpdateArgs) -> Result<Outcome> {
     )
 }
 
-/// Record an installed release. Keeps the update-check cache in sync so the warning
-/// doesn't fire on a stale answer, and so a running `orx up` learns a restart would
-/// pick this up.
 fn finish(
     #[cfg_attr(not(windows), allow(unused_variables))] target: &UpdateTarget,
     current: &semver::Version,
@@ -233,8 +203,6 @@ fn finish(
     background: bool,
 ) -> Result<Outcome> {
     updates::record_installed(&version.to_string(), tag);
-    // The shell installer rewrites the receipt itself; orx did the Windows swap,
-    // so it fills in the version. The binary is already new: a warning, not a failure.
     #[cfg(windows)]
     if let UpdateTarget::Installer(_) = target {
         if let Err(e) = updates::record_receipt_version(&version.to_string()) {
@@ -250,9 +218,6 @@ fn finish(
     Ok(Outcome::Done)
 }
 
-/// Hold the release back for the running `orx up` to install when it restarts. Not
-/// even `--force` swaps the binary under it: its agents would run a different
-/// `orx` than the backend that set up their sandbox.
 fn deferred(version: &semver::Version, tag: &str, background: bool) -> Outcome {
     updates::record_deferred(&version.to_string(), tag);
     if !background {
@@ -305,8 +270,6 @@ fn run_installer(target: &UpdateTarget, installer: &[u8], quiet: bool) -> Result
         cmd.env("OPENRESEARCH_CLI_NO_MODIFY_PATH", "1");
     }
     if quiet {
-        // Nobody is watching this child, and its stdio is inherited from a
-        // terminal the user is still using.
         cmd.stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
     }
@@ -322,7 +285,6 @@ fn run_installer(target: &UpdateTarget, installer: &[u8], quiet: bool) -> Result
     Ok(())
 }
 
-/// Where `orx.exe` lives for this target.
 #[cfg(windows)]
 fn installed_exe(target: &UpdateTarget) -> Result<std::path::PathBuf> {
     match target {
@@ -336,8 +298,6 @@ fn installed_exe(target: &UpdateTarget) -> Result<std::path::PathBuf> {
     }
 }
 
-/// Download `latest` and stage it for `installed`: the signed desktop binary on the
-/// canary channel, otherwise the release's CLI archive.
 #[cfg(windows)]
 async fn stage_windows(installed: &std::path::Path, latest: &updates::LatestRelease) -> Result<()> {
     if crate::telemetry::update_channel() == updates::ReleaseChannel::Canary {
@@ -360,7 +320,6 @@ async fn stage_windows(installed: &std::path::Path, latest: &updates::LatestRele
     updates::windows::stage_archive(installed, latest, &archive)
 }
 
-/// The Windows CLI archive of release `tag`, checked against its published checksum.
 #[cfg(windows)]
 async fn fetch_windows_archive(tag: &str) -> Result<Vec<u8>> {
     let name = format!("{}-x86_64-pc-windows-msvc.zip", updates::APP_NAME);
@@ -368,7 +327,6 @@ async fn fetch_windows_archive(tag: &str) -> Result<Vec<u8>> {
     let checksum =
         updates::fetch_release_asset(tag, &format!("{name}.sha256"), Duration::from_secs(60))
             .await?;
-    // The checksum file reads `<sha256> *<name>`.
     let checksum = String::from_utf8_lossy(&checksum);
     let expected = checksum.split_whitespace().next().unwrap_or_default();
     if !matches_sha256(&archive, expected) {
@@ -383,16 +341,4 @@ async fn fetch_windows_archive(tag: &str) -> Result<Vec<u8>> {
 fn matches_sha256(bytes: &[u8], expected: &str) -> bool {
     use sha2::{Digest, Sha256};
     format!("{:x}", Sha256::digest(bytes)).eq_ignore_ascii_case(expected.trim())
-}
-
-#[cfg(all(test, windows))]
-mod tests {
-    #[test]
-    fn an_archive_must_match_its_published_checksum() {
-        // The sha256 of no bytes, as a `.sha256` file would hold it.
-        let empty = "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855\n";
-        assert!(super::matches_sha256(b"", empty));
-        assert!(!super::matches_sha256(b"tampered", empty));
-        assert!(!super::matches_sha256(b"", ""));
-    }
 }

@@ -135,8 +135,6 @@ export function createFileQueries(client: WorkspaceClient, api: Api) {
             : null;
           const notFound = metadata === null || (wantsBody && body === null);
           return {
-            // A missing artifact resolves to null → notFound, so it shows
-            // the friendly copy rather than a raw error.
             path,
             content: body?.content ?? "",
             truncated: body?.truncated ?? false,
@@ -149,9 +147,6 @@ export function createFileQueries(client: WorkspaceClient, api: Api) {
               : (metadata?.presentation ?? "download"),
           };
         };
-        // A cited artifact path arrives stripped of its `artifacts/` prefix, which
-        // the checkout copy usually keeps — try that first; a throwing probe
-        // (unknown session, directory name) just means "not here".
         const fromCheckout = async (): Promise<api.ProjectFile | null> => {
           for (const candidate of [`artifacts/${path}`, path]) {
             const file = await read(getProjectFileQuery(projectId, candidate, { sessionId })).catch(() => { signal.throwIfAborted(); return null; });
@@ -159,7 +154,6 @@ export function createFileQueries(client: WorkspaceClient, api: Api) {
           }
           return null;
         };
-        // Branch tabs do not fall back because a ref names a committed tree.
         const loaded: LoadedFile = await ( isAbsolute
           ? read(getAbsoluteFileQuery(path)).then((file) => ({ source: "absolute", file }))
           : isArtifacts
@@ -215,7 +209,6 @@ export function createFileQueries(client: WorkspaceClient, api: Api) {
   };
 }
 
-/** Applies `edit` to the entry at `path` in a nested artifact listing; `null` removes it. */
 function editArtifact(entries: api.ArtifactEntry[], path: string, edit: (entry: api.ArtifactEntry) => api.ArtifactEntry | null): api.ArtifactEntry[] {
   return entries.flatMap((entry) => {
     if (entry.path === path) return edit(entry) ?? [];
@@ -286,7 +279,6 @@ export const mutManageProjectFile = mutations.define({
   refetchOnSuccess: true,
 });
 
-/** Rejects with `FileChangedError` when the file changed on disk since `expectedVersion`. */
 export const mutSaveProjectFile = mutations.define({
   id: "files/checkout-save",
   mutate: (ws: Workspace, projectId: string, sessionId: string | undefined, path: string, content: string, expectedVersion: string) =>

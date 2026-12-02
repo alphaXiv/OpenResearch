@@ -16,7 +16,6 @@ import { confirmStop } from "./confirmStop";
 export function Issue({ model, flag, agent, onOpenRun }: {
   model: RunModel;
   flag: Flag;
-  /** The agent who receives Ask, if known. */
   agent: string | null;
   onOpenRun?: (runId: string, intent: TabOpenIntent, seek?: LogSeek) => void;
 }) {

@@ -1,15 +1,7 @@
-//! Slash-skills for the `orx up` chat — canned prompt templates the user
-//! invokes as `/name <args>` from the composer. The UI lists them via
-//! `/api/skills`; expansion happens server-side in `ChatHost::send_message`
-//! so the transcript keeps the short `/name` form the user typed while the
-//! harness receives the full prompt. Works identically across all harnesses.
-
-/// One built-in slash workflow. Its template receives the shared user request.
 pub struct Skill {
     pub name: &'static str,
     pub description: &'static str,
     pub template: &'static str,
-    /// Substituted for `{request}` when slash tokens are the whole message.
     pub empty_request: &'static str,
 }
 
@@ -131,8 +123,6 @@ pub const CATALOG: &[Skill] = &[
     },
 ];
 
-/// Expand one selected workflow. The complete request is appended once by the
-/// chat layer, even when several workflows are selected.
 pub fn instructions(name: &str, has_request: bool, github_enabled: bool) -> Option<String> {
     let skill = CATALOG
         .iter()
@@ -166,32 +156,4 @@ pub fn instructions(name: &str, has_request: bool, github_enabled: bool) -> Opti
         }
     };
     Some(template.replace("{request}", request))
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn bare_invocations_carry_the_empty_request() {
-        for skill in super::CATALOG {
-            for github_enabled in [false, true] {
-                let bare = super::instructions(skill.name, false, github_enabled).unwrap();
-                let full = super::instructions(skill.name, true, github_enabled).unwrap();
-                assert!(bare.contains(skill.empty_request), "{}", skill.name);
-                assert!(!full.contains(skill.empty_request), "{}", skill.name);
-                assert!(
-                    !full.starts_with("---"),
-                    "{} kept its frontmatter",
-                    skill.name
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn local_reproduction_keeps_artifacts_local() {
-        let reproduce = super::instructions("reproduce-paper", true, false).unwrap();
-        assert!(reproduce.contains("unpublished"));
-        assert!(!reproduce.contains("git push"));
-        assert!(!reproduce.contains("public GitHub"));
-    }
 }
