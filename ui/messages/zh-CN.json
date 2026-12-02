@@ -1077,6 +1077,8 @@
   "desktop_app_banner_text": "OpenResearch 现已推出桌面应用。你的项目会在应用中原样打开，无需保持终端运行。",
   "desktop_app_banner_download": "下载应用",
   "desktop_app_banner_dismiss": "关闭",
+  "announcement_banner_dismiss": "关闭公告",
+  "announcement_banner_dismiss_failed": "无法隐藏公告。{error}",
   "update_banner_complete": "OpenResearch {version} 已就绪。无需重启即可应用。",
   "update_banner_canary_ready": "新的 OpenResearch Canary 更新已就绪。",
   "update_changes_features_one": "{count} 项新功能",

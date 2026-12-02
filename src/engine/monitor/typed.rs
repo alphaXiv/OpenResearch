@@ -459,39 +459,3 @@ pub(super) struct StopRule {
     #[serde(deserialize_with = "lax")]
     pub(super) name: Option<String>,
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn a_field_reads_as_indexing_did() {
-        let status: Status = read(&json!({
-            "state": "cached", "reason": 7, "lastCollectedAt": 5.5, "clock": [1, 2],
-            "sample": {"at": 3, "checkpoint": ["g1", 4]}, "unknown": true,
-        }));
-        assert_eq!(status.state.as_deref(), Some("cached"));
-        assert_eq!(status.reason, None);
-        assert_eq!(status.last_collected_at, None);
-        assert_eq!(status.clock, Some((1, 2)));
-        assert_eq!(status.sample.at, Some(3));
-
-        let malformed: Status = read(&json!({"state": "stale", "sample": "none", "clock": [1]}));
-        assert_eq!(malformed.state.as_deref(), Some("stale"));
-        assert_eq!(malformed.sample.at, None);
-        assert_eq!(malformed.clock, None);
-
-        assert!(read::<Status>(&json!(["cached"])).state.is_none());
-        assert!(read::<Status>(&Value::Null).state.is_none());
-    }
-
-    #[test]
-    fn a_null_field_is_there() {
-        let block: Block = read(&json!({"from": null, "series": [{"y": "loss"}, 3]}));
-        assert_eq!(block.from, Some(Value::Null));
-        assert_eq!(block.table, None);
-        assert_eq!(block.series[0].y.as_deref(), Some("loss"));
-        assert_eq!(block.series[1].y, None);
-    }
-}

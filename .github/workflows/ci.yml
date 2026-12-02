@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  merge_group:
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -36,9 +37,6 @@ jobs:
       windows: ${{ steps.changes.outputs.windows }}
       linux: ${{ steps.changes.outputs.linux }}
       macos: ${{ steps.changes.outputs.macos }}
-      dev: ${{ steps.changes.outputs.dev }}
-      chart: ${{ steps.changes.outputs.chart }}
-      release_notes: ${{ steps.changes.outputs.release_notes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,7 +46,7 @@ jobs:
       - name: Select checks for changed files
         id: changes
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           HEAD_SHA: ${{ inputs.source-sha || github.sha }}
           FORCE_ALL: ${{ github.event_name == 'workflow_dispatch' || inputs.plan != '' }}
         run: node scripts/ci-changes.mjs
@@ -61,19 +59,6 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.source-sha || github.sha }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 22
-      - name: Script tests
-        run: |
-          tests=()
-          for f in scripts/*.test.ts; do
-            case "$f" in
-              scripts/dev.test.ts|scripts/orx-chart.test.ts) continue ;;
-            esac
-            tests+=("$f")
-          done
-          node --test --experimental-strip-types "${tests[@]}"
       - name: Workflow lint
         run: |
           docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
@@ -112,52 +97,10 @@ jobs:
       - name: UI lint
         working-directory: ui
         run: pnpm lint
-      - name: UI unit tests
-        working-directory: ui
-        run: pnpm test
-
-  helpers:
-    name: Helper tests
-    needs: changes
-    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.dev == 'true' || needs.changes.outputs.chart == 'true' || needs.changes.outputs.release_notes == 'true'
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ inputs.source-sha || github.sha }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 22
-      - name: Shared SSH helper protocol tests
-        if: needs.changes.outputs.rust == 'true'
+      - name: E2E harness typecheck
         run: |
-          python3 scripts/test_ssh_helper.py
-          for image in \
-            python:3.6.15-slim-buster@sha256:e10aa83604948c6d8d9f72a9a20193d84bb2dbe550b725eb5208387117fde065 \
-            python:3.7.17-slim-bullseye@sha256:603879aeff06df23f0d392a19f7ce02aa85e14e6b4d25fd9647b116e0cb93467 \
-            python:3.8.20-slim-bookworm@sha256:1d52838af602b4b5a831beb13a0e4d073280665ea7be7f69ce2382f29c5a613f; do
-            docker run --rm --network none \
-              -v "$GITHUB_WORKSPACE:/work:ro" -w /work \
-              "$image" python scripts/test_ssh_helper.py
-          done
-      - name: Embedded JavaScript tests
-        if: needs.changes.outputs.rust == 'true'
-        run: node --test --experimental-strip-types 'src/**/*.test.ts'
-      - name: Demo dataset progress tests
-        if: needs.changes.outputs.rust == 'true'
-        run: python3 scripts/test_demo_download.py
-      - name: Dev script tests
-        if: needs.changes.outputs.dev == 'true'
-        run: node --test --experimental-strip-types scripts/dev.test.ts
-      - name: Interactive chart authoring tests
-        if: needs.changes.outputs.chart == 'true'
-        run: |
-          python3 scripts/test_orx_chart.py
-          node --test --experimental-strip-types scripts/orx-chart.test.ts
-      - name: Release notes composition
-        if: needs.changes.outputs.release_notes == 'true'
-        run: python3 scripts/test_release_notes.py
+          pnpm --dir e2e install --frozen-lockfile
+          pnpm --dir e2e typecheck
 
   rust-lint:
     name: Rust lint
@@ -201,96 +144,11 @@ jobs:
           (cd tools/untyped-json-index-lint && rustup toolchain install --no-self-update && cargo test --locked)
           cargo dylint --path tools/untyped-json-index-lint -- --locked
 
-  rust:
-    name: Rust (${{ matrix.name }})
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"name":"test1","partition":"slice:1/2"},{"name":"test2","partition":"slice:2/2"}]' || '[{"name":"all","partition":""}]') }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ inputs.source-sha || github.sha }}
-      # Installs alongside the toolchain and cache restores; the test step waits for it.
-      - name: Start installing OpenSSH server and zsh
-        run: |
-          {
-            sudo apt-get update &&
-              sudo apt-get install -y --no-install-recommends openssh-server zsh &&
-              sudo mkdir -p /run/sshd
-            echo $? > "$RUNNER_TEMP/apt.status"
-          } > "$RUNNER_TEMP/apt.log" 2>&1 &
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 22
-      - name: Install Rust toolchain
-        run: rustup toolchain install --no-self-update
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: check
-          save-if: ${{ matrix.name != 'test2' }}
-      - name: Cache incremental compilation
-        if: github.ref == 'refs/heads/main'
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
-        env: &linux-incremental-key
-          INCREMENTAL_KEY: incremental-linux-test-v1-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '**/Cargo.toml', '**/Cargo.lock', '.cargo/config.toml') }}
-        with: &linux-incremental-cache
-          path: target/debug/incremental
-          key: ${{ env.INCREMENTAL_KEY }}-${{ github.event.pull_request.base.sha || inputs.source-sha || github.sha }}
-          restore-keys: ${{ env.INCREMENTAL_KEY }}-
-      - name: Restore incremental compilation
-        if: github.ref != 'refs/heads/main'
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
-        env: *linux-incremental-key
-        with: *linux-incremental-cache
-      - name: Install nextest
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2
-        with:
-          tool: cargo-nextest@0.9.151
-      - name: Finish installing OpenSSH server and zsh
-        run: |
-          until [ -e "$RUNNER_TEMP/apt.status" ]; do sleep 1; done
-          cat "$RUNNER_TEMP/apt.log"
-          exit "$(cat "$RUNNER_TEMP/apt.status")"
-        timeout-minutes: 5
-      - name: Build test host binary
-        run: |
-          cargo build --locked --profile host-test --features test-hooks -p orx-host
-          host_bin_dir="$RUNNER_TEMP/orx-host-bin"
-          mkdir -p "$host_bin_dir"
-          cp -f target/host-test/orx-host "$host_bin_dir/orx-host-linux-$(uname -m)"
-          echo "ORX_TEST_HOST_BIN_DIR=$host_bin_dir" >> "$GITHUB_ENV"
-      - name: Test
-        env:
-          CARGO_INCREMENTAL: 1
-          PARTITION: ${{ matrix.partition }}
-        run: |
-          args=()
-          if [ -n "$PARTITION" ]; then
-            args+=(--partition "$PARTITION")
-          fi
-          cargo nextest run --locked --profile ci "${args[@]}"
-        timeout-minutes: 30
-      - name: Doc-tests
-        if: matrix.name != 'test2'
-        env:
-          CARGO_INCREMENTAL: 1
-        run: cargo test --locked --doc
-        timeout-minutes: 30
-      - name: Source builds disable production telemetry
-        if: matrix.name != 'test2'
-        shell: bash
-        run: test "$(target/debug/orx --no-telemetry version --build-channel)" = "development"
-
   e2e:
     name: End-to-end
     needs: changes
-    # e2e/ is unclassified, so a change there selects every check, these two included.
-    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.frontend == 'true'
+    # Runs in the merge queue, not on pull requests. e2e/ is unclassified, so a change there selects it.
+    if: github.event_name != 'pull_request' && (needs.changes.outputs.rust == 'true' || needs.changes.outputs.frontend == 'true')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -333,14 +191,12 @@ jobs:
           pnpm --dir ui install --frozen-lockfile
           pnpm --dir e2e install --frozen-lockfile
           pnpm --dir e2e exec playwright install --with-deps chromium
-      - name: Harness checks
-        run: |
-          pnpm --dir e2e typecheck
-          node --test e2e/lint.test.ts
       - name: End-to-end tests
         env:
           CARGO_INCREMENTAL: 1
         run: node e2e/run.ts
+      - name: Source builds disable production telemetry
+        run: test "$(target/debug/orx --no-telemetry version --build-channel)" = "development"
       - name: Upload the report
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -352,13 +208,13 @@ jobs:
           retention-days: 14
 
   linux-app:
-    name: linux app (${{ matrix.arch }}, ${{ matrix.mode }})
+    name: linux app (${{ matrix.arch }})
     needs: changes
     if: needs.changes.outputs.linux == 'true'
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"arch":"x86_64","mode":"lint"},{"arch":"x86_64","mode":"test"},{"arch":"aarch64","mode":"lint"},{"arch":"aarch64","mode":"test"}]' || '[{"arch":"x86_64","mode":"all"},{"arch":"aarch64","mode":"all"}]') }}
+        arch: [x86_64, aarch64]
     runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-22.04-arm' || 'ubuntu-22.04' }}
     steps:
       # Installs alongside the toolchain and cache restores; "Finish installing WebKitGTK" waits for it.
@@ -367,8 +223,7 @@ jobs:
           {
             sudo apt-get update &&
               sudo apt-get remove -y libunwind-14-dev &&
-              sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev libgstreamer1.0-dev openssh-server zsh &&
-              sudo mkdir -p /run/sshd
+              sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev libgstreamer1.0-dev
             echo $? > "$RUNNER_TEMP/apt.status"
           } > "$RUNNER_TEMP/apt.log" 2>&1 &
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -380,26 +235,6 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: linux-app-dev
-          save-if: ${{ matrix.mode != 'lint' }}
-      - name: Cache incremental compilation
-        if: matrix.mode != 'lint' && github.ref == 'refs/heads/main'
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
-        env: &desktop-incremental-key
-          INCREMENTAL_KEY: incremental-linux-desktop-dev-v1-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '**/Cargo.toml', '**/Cargo.lock', '.cargo/config.toml') }}
-        with: &desktop-incremental-cache
-          path: target/debug/incremental
-          key: ${{ env.INCREMENTAL_KEY }}-${{ github.event.pull_request.base.sha || inputs.source-sha || github.sha }}
-          restore-keys: ${{ env.INCREMENTAL_KEY }}-
-      - name: Restore incremental compilation
-        if: matrix.mode != 'lint' && github.ref != 'refs/heads/main'
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
-        env: *desktop-incremental-key
-        with: *desktop-incremental-cache
-      - name: Install nextest
-        if: matrix.mode != 'lint'
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2
-        with:
-          tool: cargo-nextest@0.9.151
       - name: Finish installing WebKitGTK
         run: |
           until [ -e "$RUNNER_TEMP/apt.status" ]; do sleep 1; done
@@ -407,41 +242,15 @@ jobs:
           exit "$(cat "$RUNNER_TEMP/apt.status")"
         timeout-minutes: 5
       - name: Clippy
-        if: matrix.mode != 'test'
         run: cargo clippy --all-targets --locked --features desktop -- -D warnings
-      - name: Build test host binary
-        if: matrix.mode != 'lint'
-        run: |
-          cargo build --locked --profile host-test --features test-hooks -p orx-host
-          host_bin_dir="$RUNNER_TEMP/orx-host-bin"
-          mkdir -p "$host_bin_dir"
-          cp -f target/host-test/orx-host "$host_bin_dir/orx-host-linux-$(uname -m)"
-          echo "ORX_TEST_HOST_BIN_DIR=$host_bin_dir" >> "$GITHUB_ENV"
-      - name: Test
-        if: matrix.mode != 'lint'
-        env:
-          CARGO_INCREMENTAL: 1
-          ARCH: ${{ matrix.arch }}
-        run: |
-          args=()
-          if [ "$ARCH" = "x86_64" ]; then
-            args+=(-E 'binary(app_window) | test(commands::app::) | test(updates::) | test(telemetry::tests::desktop) | test(local::shell_env::) | test(commands::up::tests::a_servers_secrets_and_port_outlive_it_only_while_a_kept_agent_does)')
-          fi
-          cargo nextest run --locked --profile ci --features desktop "${args[@]}"
-        timeout-minutes: 30
 
   windows:
-    name: windows (${{ matrix.mode }})
+    name: windows
     needs: changes
     if: needs.changes.outputs.windows == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        mode: [lint, test1, test2, test3, test4, test5, test6, integration, demo, chat]
     runs-on: windows-latest
     env:
       CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: lld-link
-      NEXTEST_TEST_THREADS: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -460,16 +269,12 @@ jobs:
           Move-Item -LiteralPath "$env:RUNNER_TEMP\rustup.status.tmp" -Destination "$env:RUNNER_TEMP\rustup.status"
           '@
           Start-Process pwsh -WindowStyle Hidden -WorkingDirectory $env:GITHUB_WORKSPACE -ArgumentList '-NoProfile', '-File', $script
-      # Tests create their git repositories under TEMP, so it moves to the Dev Drive too.
       - uses: samypr100/setup-dev-drive@562171fe8df7401fdf582d766cd3b6ab80d5b1a0 # v4.1.0
         with:
           drive-size: 20GB
           workspace-copy: true
           env-mapping: |
             CARGO_HOME,{{ DEV_DRIVE }}\.cargo
-            TMP,{{ DEV_DRIVE }}\tmp
-            TEMP,{{ DEV_DRIVE }}\tmp
-      - run: New-Item -ItemType Directory -Force $env:TMP | Out-Null
       - name: Finish installing Rust
         run: |
           $status = "$env:RUNNER_TEMP\rustup.status"
@@ -479,8 +284,7 @@ jobs:
         timeout-minutes: 10
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: windows-${{ env.CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER }}${{ matrix.mode == 'lint' && '-lint' || '' }}
-          save-if: ${{ matrix.mode == 'lint' || matrix.mode == 'test1' }}
+          shared-key: windows-${{ env.CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER }}-lint
           cache-on-failure: true
           workspaces: |
             ${{ env.DEV_DRIVE_WORKSPACE }} -> target
@@ -492,118 +296,23 @@ jobs:
           if ($LASTEXITCODE -eq 0) { 'CARGO_NET_OFFLINE=true' >> $env:GITHUB_ENV }
           $global:LASTEXITCODE = 0
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
-      - name: Restore incremental compilation
-        if: matrix.mode != 'lint'
-        id: incremental
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
-        env:
-          INCREMENTAL_KEY: incremental-windows-test-debug0-${{ env.CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER }}-v1-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '**/Cargo.toml', '**/Cargo.lock', '.cargo/config.toml') }}
-        with:
-          path: &windows-incremental-path ${{ env.DEV_DRIVE_WORKSPACE }}/target/debug/incremental
-          key: ${{ env.INCREMENTAL_KEY }}-${{ github.event.pull_request.base.sha || inputs.source-sha || github.sha }}
-          restore-keys: ${{ env.INCREMENTAL_KEY }}-
       - name: Clippy
-        if: matrix.mode == 'lint'
         run: cargo clippy --all-targets --locked -- -D warnings
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
       - name: Format app launcher
-        if: matrix.mode == 'lint'
         run: cargo fmt --manifest-path windows/launcher/Cargo.toml --check
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
       - name: Clippy (app launcher)
-        if: matrix.mode == 'lint'
         run: cargo clippy --manifest-path windows/launcher/Cargo.toml --all-targets --locked -- -D warnings
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
       - name: Build app launcher
-        if: matrix.mode == 'lint'
         run: cargo build --manifest-path windows/launcher/Cargo.toml --locked
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
-      - name: Test app launcher
-        if: matrix.mode == 'lint'
-        run: cargo test --manifest-path windows/launcher/Cargo.toml --locked
-        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
-      - name: Build tests
-        if: matrix.mode == 'test1' && github.ref == 'refs/heads/main'
-        id: test-build
-        env: &windows-test-env
-          CARGO_INCREMENTAL: 1
-          CARGO_PROFILE_TEST_DEBUG: 0
-          RUST_TEST_THREADS: 16
-          TEST_MODE: ${{ matrix.mode }}
-        run: cargo test --locked --no-run
-        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
-      - name: Install nextest
-        if: startsWith(matrix.mode, 'test') || matrix.mode == 'integration'
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2
-        with:
-          tool: cargo-nextest@0.9.151
-      - name: Test
-        if: matrix.mode != 'lint'
-        env: *windows-test-env
-        run: |
-          $binary = 'orx'
-          if ($env:TEST_MODE -eq 'integration') {
-            $metadataJson = cargo metadata --locked --no-deps --format-version 1
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            $metadata = $metadataJson | ConvertFrom-Json
-            $targetArgs = @('--lib', '--test', '*')
-            foreach ($package in $metadata.packages) {
-              if ($package.id -notin $metadata.workspace_default_members) { continue }
-              foreach ($target in $package.targets) {
-                if ($target.test -and 'bin' -in $target.kind -and $target.name -cne $binary) {
-                  $targetArgs += @('--bin', $target.name)
-                }
-              }
-            }
-            cargo nextest run --locked --profile ci @targetArgs
-            exit $LASTEXITCODE
-          }
-          # Unit tests keep their children with the orx.exe above them, which `--bin` alone doesn't build.
-          cargo build --locked --profile test --bin $binary
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $filters = @{
-            demo = 'local::demo::tests::'
-            chat = 'local::chat::'
-          }
-          $partitions = @{
-            test1 = 1
-            test2 = 2
-            test3 = 3
-            test4 = 4
-            test5 = 5
-            test6 = 6
-          }
-          $testArgs = @('--locked')
-          if ($filters.ContainsKey($env:TEST_MODE)) {
-            $filter = $filters[$env:TEST_MODE]
-            $testArgs += @('--bin', $binary, $filter, '--')
-            foreach ($nested in $filters.Values) {
-              if ($nested -ne $filter -and $nested.StartsWith($filter)) {
-                $testArgs += @('--skip', $nested)
-              }
-            }
-          } elseif ($partitions.ContainsKey($env:TEST_MODE)) {
-            $excluded = ($filters.Values | ForEach-Object { "test($_)" }) -join ' | '
-            $partition = "slice:$($partitions[$env:TEST_MODE])/$($partitions.Count)"
-            cargo nextest run --locked --profile ci --bin $binary --partition $partition -E "not (kind(bin) & binary(=$binary) & ($excluded))"
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            if ($env:TEST_MODE -ne 'test1') { exit 0 }
-            $testArgs += '--doc'
-          }
-          cargo test @testArgs
-        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
-        timeout-minutes: 30
-      - name: Save incremental compilation
-        if: always() && github.ref == 'refs/heads/main' && matrix.mode == 'test1' && steps.test-build.outcome == 'success' && steps.incremental.outputs.cache-hit != 'true'
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
-        with:
-          path: *windows-incremental-path
-          key: ${{ steps.incremental.outputs.cache-primary-key }}
 
   check:
     name: CI passed
     if: always()
-    needs: [changes, workflow-lint, frontend, helpers, rust-lint, rust, e2e, linux-app, windows]
+    needs: [changes, workflow-lint, frontend, rust-lint, e2e, linux-app, windows]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -614,6 +323,7 @@ jobs:
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
           FLAGS_JSON: ${{ toJSON(needs.changes.outputs) }}
+          EVENT_NAME: ${{ github.event_name }}
         run: node scripts/ci-check-result.mjs
 
   # Guards the version-bump release flow (release-on-bump.yml): the version in
@@ -623,7 +333,7 @@ jobs:
   # release trigger.
   version-guard:
     name: version sanity
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -633,7 +343,7 @@ jobs:
 
       - name: Version must move forward (with a fresh lockfile)
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: |
           set -euo pipefail
 

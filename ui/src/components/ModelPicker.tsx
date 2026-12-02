@@ -50,7 +50,7 @@ import { Button, IconButton, MENU_LABEL, MENU_POPUP, MENU_SEPARATOR, MenuItem, S
 import { cn } from "./ui/cn";
 
 import { harnessDisplayName, harnessKey, selectionHarness } from "../modelSelection";
-import { defaultOffer, localDay, newLines, VARIANT_EFFORTS, variantOffer } from "../modelLines";
+import { dayPassed, defaultOffer, localDay, newLines, VARIANT_EFFORTS, variantOffer } from "../modelLines";
 import { AgentIconTile } from "./AgentIcon";
 import { feedLine, lineLab, lineName, lineSection, ModelList, offerOn, type PickedFrom, type PickerLine } from "./ModelList";
 import { harnessMark, listedSignedOut, pickerLines, type PickerAgent } from "./pickerAgents";
@@ -1309,8 +1309,8 @@ const shortDay = (day: Date) => new Intl.DateTimeFormat(getLocale(), { month: "s
 function nudgeMessage({ kind: known, until, message }: ModelNudge) {
   const kind: string = known;
   if (kind !== "new" && kind !== "trial") return undefined;
+  if (until && dayPassed(until)) return undefined;
   const last = until ? localDay(until) : undefined;
-  if (last && Date.now() >= new Date(last.getFullYear(), last.getMonth(), last.getDate() + 1).getTime()) return undefined;
   if (message) return message;
   if (kind === "new") return m.model_picker_nudge_new();
   if (!last) return m.model_picker_nudge_trial();

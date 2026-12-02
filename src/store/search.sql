@@ -3,6 +3,10 @@ CREATE VIRTUAL TABLE IF NOT EXISTS chat_search USING fts5(
 );
 
 CREATE INDEX IF NOT EXISTS idx_chat_sessions_project ON chat_sessions(project_id);
+DROP INDEX IF EXISTS idx_chat_messages_streaming;
+CREATE INDEX idx_chat_messages_streaming
+ON chat_messages(completed_at)
+WHERE role = 'assistant' AND completed_at IS NULL;
 
 -- Every writer, old binaries included, runs these triggers, so the view must never fail on stored JSON.
 CREATE VIEW IF NOT EXISTS chat_search_parts AS
@@ -64,16 +68,26 @@ SELECT m.rowid AS message_rowid,
     coalesce((SELECT group_concat(text, char(10)) FROM chat_search_parts p WHERE p.message_rowid = m.rowid), '') AS text
 FROM chat_messages m;
 
-CREATE TRIGGER IF NOT EXISTS chat_search_insert AFTER INSERT ON chat_messages BEGIN
+-- Streaming assistant turns rewrite parts_json frequently; index them once completed and
+-- scan the small set of uncompleted assistant rows directly at search time.
+DROP TRIGGER IF EXISTS chat_search_insert;
+CREATE TRIGGER chat_search_insert AFTER INSERT ON chat_messages
+WHEN new.role != 'assistant' OR new.completed_at IS NOT NULL BEGIN
     INSERT INTO chat_search(rowid, text)
     SELECT message_rowid, text FROM chat_search_text WHERE message_rowid = new.rowid;
 END;
 
-CREATE TRIGGER IF NOT EXISTS chat_search_update AFTER UPDATE OF parts_json ON chat_messages
-WHEN old.parts_json != new.parts_json BEGIN
+DROP TRIGGER IF EXISTS chat_search_update;
+CREATE TRIGGER chat_search_update AFTER UPDATE OF parts_json, completed_at ON chat_messages
+WHEN (old.role != 'assistant' OR old.completed_at IS NOT NULL
+      OR new.role != 'assistant' OR new.completed_at IS NOT NULL)
+  AND (old.parts_json != new.parts_json OR old.completed_at IS NOT new.completed_at)
+BEGIN
     DELETE FROM chat_search WHERE rowid = old.rowid;
     INSERT INTO chat_search(rowid, text)
-    SELECT message_rowid, text FROM chat_search_text WHERE message_rowid = new.rowid;
+    SELECT message_rowid, text FROM chat_search_text
+    WHERE message_rowid = new.rowid
+      AND (new.role != 'assistant' OR new.completed_at IS NOT NULL);
 END;
 
 CREATE TRIGGER IF NOT EXISTS chat_search_delete AFTER DELETE ON chat_messages BEGIN

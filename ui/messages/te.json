@@ -1083,6 +1083,8 @@
   "desktop_app_banner_text": "OpenResearch ఇప్పుడు డెస్క్‌టాప్ యాప్‌గా అందుబాటులో ఉంది. మీ ప్రాజెక్ట్‌లు అక్కడ ఉన్నవి ఉన్నట్లే తెరుచుకుంటాయి, టెర్మినల్‌ను రన్ చేస్తూ ఉంచాల్సిన అవసరం లేదు.",
   "desktop_app_banner_download": "యాప్‌ను డౌన్‌లోడ్ చేయండి",
   "desktop_app_banner_dismiss": "విస్మరించండి",
+  "announcement_banner_dismiss": "ప్రకటనను విస్మరించండి",
+  "announcement_banner_dismiss_failed": "ప్రకటనను దాచలేకపోయాం. {error}",
   "update_banner_complete": "OpenResearch {version} సిద్ధంగా ఉంది. అప్‌డేట్ చేయడానికి రీస్టార్ట్ చేయండి.",
   "update_banner_canary_ready": "కొత్త OpenResearch కానరీ అప్‌డేట్ సిద్ధంగా ఉంది.",
   "update_changes_features_one": "{count} కొత్త ఫీచర్",
