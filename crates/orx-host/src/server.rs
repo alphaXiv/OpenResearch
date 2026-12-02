@@ -1092,7 +1092,10 @@ impl Host {
                     .as_secs()
                     .try_into()
                     .map_err(io::Error::other)?;
+                // SAFETY: `tm` is a plain C struct; all-zero bytes are valid, `tm_zone` included.
                 let mut local = unsafe { std::mem::zeroed::<libc::tm>() };
+                // SAFETY: both pointers come from live locals that outlive the call, and the
+                // reentrant `localtime_r` writes only into `local`.
                 if unsafe { libc::localtime_r(&seconds, &mut local) }.is_null() {
                     return Err(io::Error::last_os_error());
                 }
