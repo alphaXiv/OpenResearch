@@ -12,6 +12,8 @@ import { mutPublishProject } from "../queries/projects";
 import { useSignIn } from "./AccountChip";
 import { OperationProgressBar } from "./OperationProgressBar";
 import { Button, ButtonLink, DialogContent, DialogTitle, IconButton, Input, Spinner, showAlert } from "./ui";
+import { writeClipboard } from "../clipboard";
+import { errorText } from "../errorText";
 
 /** `share::MAX_FILE_BYTES` in the backend. */
 const SHARE_FILE_LIMIT_BYTES = 50 * 1024 * 1024;
@@ -43,7 +45,7 @@ export function ShareProjectDialog({ project, remote, returnFocus, cancel, confi
   const link = linkQuery.data?.sharedProject ?? null;
   const publish = useMutate(mutPublishProject);
   const [progress, setProgress] = useState<OperationProgress | null>(null);
-  const publishError = publish.error === undefined ? null : publish.error instanceof Error ? publish.error.message : String(publish.error);
+  const publishError = publish.error === undefined ? null : errorText(publish.error);
   const publishRef = useRef<HTMLButtonElement>(null);
   const busy = pending || publish.isMutating;
   // Without the chat list the file would quietly leave every chat out, so sharing waits for it.
@@ -65,7 +67,7 @@ export function ShareProjectDialog({ project, remote, returnFocus, cancel, confi
         </label>
         <div className="mt-2 flex flex-wrap gap-2">
           <Button type="button" size="small" onClick={() => {
-            void navigator.clipboard.writeText(link.url).then(() => showAlert(m.share_link_copied(), "success"));
+            void writeClipboard(link.url).then((copied) => { if (copied) showAlert(m.share_link_copied(), "success"); });
           }}><Copy size={14} />{m.share_copy_link()}</Button>
           <ButtonLink size="small" target="_blank" rel="noreferrer"
             className="border-text bg-text text-background no-underline [&:hover:not(:disabled)]:bg-text/85 [&:active:not(:disabled)]:bg-text/75"

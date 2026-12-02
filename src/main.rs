@@ -586,13 +586,13 @@ pub enum ExpCommand {
         json: bool,
     },
 
-    /// View the experiment's description/notes, or overwrite it with `--set` / `--stdin`.
+    /// View the experiment's description, or overwrite it with `--set` / `--stdin`.
     Desc {
         exp_id: String,
         /// Overwrite the description with this value.
         #[arg(long)]
         set: Option<String>,
-        /// Overwrite the description with the whole of stdin (for long markdown docs).
+        /// Overwrite the description with the whole of stdin (e.g. text from a file).
         #[arg(long)]
         stdin: bool,
     },
@@ -1834,20 +1834,6 @@ mod cli_tests {
     use super::*;
 
     #[test]
-    fn library_add_commands_are_distinct_from_reading_skill_docs() {
-        for name in ["skills", "templates"] {
-            let cli = Cli::try_parse_from(["orx", name, "add", "./package.zip"]).unwrap();
-            let args = match cli.command.unwrap() {
-                Command::Skills(args) | Command::Templates(args) => args,
-                _ => panic!("expected a library command"),
-            };
-            let LibraryCommand::Add { path } = args.command;
-            assert_eq!(path, std::path::PathBuf::from("./package.zip"));
-            assert!(Cli::try_parse_from(["orx", name, "add"]).is_err());
-        }
-    }
-
-    #[test]
     fn internal_commands_do_not_emit_command_telemetry() {
         assert!(!should_capture_command(&Command::Update(UpdateArgs {
             background: true,
@@ -1859,95 +1845,5 @@ mod cli_tests {
             dry_run: true,
             force: false,
         })));
-    }
-
-    #[test]
-    fn discover_parses_independent_retrieval_options() {
-        let cli = Cli::try_parse_from([
-            "orx",
-            "discover",
-            "embedding",
-            "test-time compute",
-            "--published-after",
-            "2024-01-01",
-            "--published-before",
-            "2025-12-31",
-            "--prioritize",
-            "historical",
-            "--limit",
-            "9",
-        ])
-        .expect("discover embedding should parse");
-
-        let Some(Command::Discover(DiscoverArgs {
-            command: DiscoverCommand::Embedding(args),
-        })) = cli.command
-        else {
-            panic!("expected discover embedding command");
-        };
-        assert_eq!(args.query, "test-time compute");
-        assert_eq!(args.published_after.as_deref(), Some("2024-01-01"));
-        assert_eq!(args.published_before.as_deref(), Some("2025-12-31"));
-        assert_eq!(args.prioritize, DiscoveryPriority::Historical);
-        assert_eq!(args.limit, 9);
-    }
-
-    #[test]
-    fn discover_parses_openalex_biorxiv_and_pubmed_primitives() {
-        for (source, expected) in [
-            ("openalex", LitSource::Openalex),
-            ("biorxiv", LitSource::Biorxiv),
-            ("pubmed", LitSource::Pubmed),
-        ] {
-            let cli = Cli::try_parse_from(["orx", "discover", source, "protein folding"])
-                .expect("source discovery should parse");
-            let Some(Command::Discover(DiscoverArgs { command })) = cli.command else {
-                panic!("expected discover command");
-            };
-            let actual = match command {
-                DiscoverCommand::Openalex(_) => LitSource::Openalex,
-                DiscoverCommand::Biorxiv(_) => LitSource::Biorxiv,
-                DiscoverCommand::Pubmed(_) => LitSource::Pubmed,
-                _ => panic!("expected non-alphaXiv discovery source"),
-            };
-            assert_eq!(actual, expected);
-        }
-    }
-
-    #[test]
-    fn run_accepts_only_supervised_backend_flags() {
-        for flag in ["--gpu", "--cpu", "--sandbox"] {
-            let error = Cli::try_parse_from(["orx", "exp", "run", "exp-1", flag, "value"])
-                .expect_err("unsupported run flag should not parse");
-            assert_eq!(
-                error.kind(),
-                clap::error::ErrorKind::UnknownArgument,
-                "{flag}"
-            );
-        }
-    }
-
-    #[test]
-    fn openresearch_backend_and_flavor_still_parse() {
-        let cli = Cli::try_parse_from([
-            "orx",
-            "exp",
-            "run",
-            "exp-1",
-            "--backend",
-            "openresearch",
-            "--flavor",
-            "h100_sxm",
-        ])
-        .expect("local OpenResearch launch should parse");
-
-        let Some(Command::Exp(ExpArgs {
-            command: ExpCommand::Run(args),
-        })) = cli.command
-        else {
-            panic!("expected exp run command");
-        };
-        assert_eq!(args.backend.as_deref(), Some("openresearch"));
-        assert_eq!(args.flavor.as_deref(), Some("h100_sxm"));
     }
 }

@@ -172,7 +172,7 @@ export function Rail({ placed, height, path, selectedId }: {
               <circle cx={cx} cy={item.y - 1.5} r={3.5} fill="var(--base)" stroke={INK} strokeOpacity={DOT_OPACITY} strokeWidth={1.25} />
             </g>
           );
-        const node = item.row.node;
+        const { node } = item.row;
         const selected = node.id === selectedId;
         const hot = path.has(node.id);
         const color = hot ? "var(--text)" : INK;

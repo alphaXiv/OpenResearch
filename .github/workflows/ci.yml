@@ -65,26 +65,25 @@ jobs:
         with:
           node-version: 22
       - name: Script tests
-        run: node --test 'scripts/*.test.mjs'
+        run: |
+          tests=()
+          for f in scripts/*.test.ts; do
+            case "$f" in
+              scripts/dev.test.ts|scripts/orx-chart.test.ts) continue ;;
+            esac
+            tests+=("$f")
+          done
+          node --test --experimental-strip-types "${tests[@]}"
       - name: Workflow lint
         run: |
           docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
           pipx run zizmor==1.31.1 --offline --format github .github
 
   frontend:
-    name: Frontend (${{ matrix.check }})
+    name: Frontend
     needs: changes
     if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - check: build
-          - check: test 1/2
-            shard: 1/2
-          - check: test 2/2
-            shard: 2/2
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -105,18 +104,16 @@ jobs:
         working-directory: ui
         run: pnpm install --frozen-lockfile
       - name: Build UI
-        if: matrix.check == 'build'
         working-directory: ui
         run: pnpm exec vite build
       - name: UI typecheck
-        if: matrix.check == 'build'
         working-directory: ui
         run: pnpm typecheck
-      - name: UI unit tests
-        if: matrix.shard != ''
+      - name: UI lint
         working-directory: ui
-        env:
-          NODE_OPTIONS: --test-shard=${{ matrix.shard }}
+        run: pnpm lint
+      - name: UI unit tests
+        working-directory: ui
         run: pnpm test
 
   helpers:
@@ -146,13 +143,18 @@ jobs:
           done
       - name: Embedded JavaScript tests
         if: needs.changes.outputs.rust == 'true'
-        run: node --test 'src/**/*.test.mjs'
+        run: node --test --experimental-strip-types 'src/**/*.test.ts'
+      - name: Demo dataset progress tests
+        if: needs.changes.outputs.rust == 'true'
+        run: python3 scripts/test_demo_download.py
       - name: Dev script tests
         if: needs.changes.outputs.dev == 'true'
         run: node --test --experimental-strip-types scripts/dev.test.ts
       - name: Interactive chart authoring tests
         if: needs.changes.outputs.chart == 'true'
-        run: python3 scripts/test_orx_chart.py
+        run: |
+          python3 scripts/test_orx_chart.py
+          node --test --experimental-strip-types scripts/orx-chart.test.ts
       - name: Release notes composition
         if: needs.changes.outputs.release_notes == 'true'
         run: python3 scripts/test_release_notes.py
@@ -235,6 +237,13 @@ jobs:
           cat "$RUNNER_TEMP/apt.log"
           exit "$(cat "$RUNNER_TEMP/apt.status")"
         timeout-minutes: 5
+      - name: Build test host binary
+        run: |
+          cargo build --locked --profile host-test --features test-hooks -p orx-host
+          host_bin_dir="$RUNNER_TEMP/orx-host-bin"
+          mkdir -p "$host_bin_dir"
+          cp -f target/host-test/orx-host "$host_bin_dir/orx-host-linux-$(uname -m)"
+          echo "ORX_TEST_HOST_BIN_DIR=$host_bin_dir" >> "$GITHUB_ENV"
       - name: Test
         env:
           CARGO_INCREMENTAL: 1
@@ -380,11 +389,25 @@ jobs:
       - name: Clippy
         if: matrix.mode != 'test'
         run: cargo clippy --all-targets --locked --features desktop -- -D warnings
+      - name: Build test host binary
+        if: matrix.mode != 'lint'
+        run: |
+          cargo build --locked --profile host-test --features test-hooks -p orx-host
+          host_bin_dir="$RUNNER_TEMP/orx-host-bin"
+          mkdir -p "$host_bin_dir"
+          cp -f target/host-test/orx-host "$host_bin_dir/orx-host-linux-$(uname -m)"
+          echo "ORX_TEST_HOST_BIN_DIR=$host_bin_dir" >> "$GITHUB_ENV"
       - name: Test
         if: matrix.mode != 'lint'
         env:
           CARGO_INCREMENTAL: 1
-        run: cargo nextest run --locked --profile ci --features desktop
+          ARCH: ${{ matrix.arch }}
+        run: |
+          args=()
+          if [ "$ARCH" = "x86_64" ]; then
+            args+=(-E 'binary(app_window) | test(commands::app::) | test(updates::) | test(telemetry::tests::desktop) | test(local::shell_env::) | test(commands::up::tests::a_servers_secrets_and_port_outlive_it_only_while_a_kept_agent_does)')
+          fi
+          cargo nextest run --locked --profile ci --features desktop "${args[@]}"
         timeout-minutes: 30
 
   windows:
@@ -394,7 +417,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [lint, test1, test2, test3, test4, test5, test6, integration, demo, onboarding, chat]
+        mode: [lint, test1, test2, test3, test4, test5, test6, integration, demo, chat]
     runs-on: windows-latest
     env:
       CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: lld-link
@@ -520,7 +543,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $filters = @{
             demo = 'local::demo::tests::'
-            onboarding = 'local::demo::tests::prewarmed_onboarding_seeds_full_demo'
             chat = 'local::chat::'
           }
           $partitions = @{

@@ -1,4 +1,5 @@
 node_modules/
 dist/
+src/paraglide/
 project.inlang/*
 !project.inlang/settings.json

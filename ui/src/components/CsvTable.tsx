@@ -52,7 +52,7 @@ function buildSchema(rows: Row[]) {
 
   const numeric = Array.from({ length: columnCount }, (_, i) => {
     const values = body.map((row) => row[i]?.trim()).filter(Boolean);
-    return values.length > 0 && values.every((value) => NUMBER.test(value!));
+    return values.length > 0 && values.every((value) => NUMBER.test(value));
   });
   const labels = Array.from({ length: columnCount }, (_, i) => head[i] || `#${i + 1}`);
   const widths = labels.map((label, i) => {
@@ -110,7 +110,7 @@ export function CsvTable({
     state: { globalFilter },
   });
 
-  const rows = table.getRowModel().rows;
+  const { rows } = table.getRowModel();
   const leafColumns = table.getAllLeafColumns();
   const gutterWidth = Math.max(String(body.length).length * 8 + 20, 44);
   const totalWidth = gutterWidth + table.getTotalSize();
@@ -200,7 +200,7 @@ export function CsvTable({
             <div role="row" className="flex bg-background border-b border-border" style={{ height: HEADER_HEIGHT }}>
               <div role="columnheader" className="sticky left-0 z-10 shrink-0 bg-background border-e border-border-variant" style={{ width: gutterWidth }} />
               {table.getHeaderGroups()[0]?.headers.map((header) => {
-                const column = header.column;
+                const { column } = header;
                 const index = Number(column.id);
                 const sorted = column.getIsSorted();
                 return (

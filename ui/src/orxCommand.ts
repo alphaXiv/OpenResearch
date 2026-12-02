@@ -60,7 +60,7 @@ export function shellWords(input: string, hideShellExpansions = false, requireWh
         hasWord = true;
         continue;
       }
-      const next = input[index + 1];
+      const next = input.at(index + 1);
       const escapesInDoubleQuotes = next !== undefined && ["$", "`", '"', "\\", "\n"].includes(next);
       if (quote === '"' && !escapesInDoubleQuotes) {
         word += char;
@@ -163,7 +163,10 @@ export function orxArgsMatch(command: string | readonly string[], args: string):
   // Each `\s+`-separated fragment is one argv-token regex, never a literal space.
   const patterns = args.split("\\s+");
   return patterns.every(
-    (pattern, index) => argv[index] !== undefined && new RegExp(`^(?:${pattern})$`, "i").test(argv[index]),
+    (pattern, index) => {
+      const token = argv.at(index);
+      return token !== undefined && new RegExp(`^(?:${pattern})$`, "i").test(token);
+    },
   );
 }
 

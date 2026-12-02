@@ -452,7 +452,7 @@ function commitMessage(args: string[], segment: ShellSegment, at: number, contex
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
     if (arg === "-m" || arg === "--message") {
-      const value = args[index + 1];
+      const value = args.at(index + 1);
       if (value !== undefined && !value.includes("$(")) return messageLine(value);
       // `-m "$(cat <<'EOF' … EOF)"` reads the here-document of the `cat` just before it.
       return messageLine(context.segments.slice(0, at).reverse().find((previous) => previous.heredoc !== undefined)?.heredoc);
@@ -516,7 +516,7 @@ function vcsStep(invocation: ShellInvocation, segment: ShellSegment, at: number,
       case "blame":
         return history();
       case "show": {
-        const object = positional[0];
+        const object = positional.at(0);
         const separator = object?.indexOf(":") ?? -1;
         if (object && separator > 0) return readAt(object.slice(0, separator), object.slice(separator + 1));
         const rev = plainTarget(object) ?? "HEAD";

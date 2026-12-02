@@ -53,7 +53,7 @@ const ICON_TONES: Partial<Record<RunDisplayStatus, string>> = {
  */
 function RunPeek({ model, monitor, alone }: { model: RunModel; monitor: StripMonitor; alone: boolean }) {
   const data = monitor && monitor.status !== "loading" ? monitor.data : null;
-  const chart = useMemo(() => alone ? liveChart(model, data) : undefined, [alone, data, model.live]);
+  const chart = useMemo(() => alone ? liveChart(model.live, data) : undefined, [alone, data, model.live]);
   const drawn = useMemo(() => data && chart ? seriesOf(data, chart).filter((line) => !line.ghost).map((line) => autoDir(line.label)).join(" · ") : "", [data, chart]);
   const { stage } = model.sentence;
   // The stage's words leave the headline out, so it gets a line of its own unless the run's sentence already says it.
@@ -217,11 +217,12 @@ export function SessionHoverCard({ session, runs, motion, modelName, harnessLogo
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [live]);
+  const measureRef = measure.ref;
   const setCard = useCallback((element: HTMLDivElement | null) => {
     cardRef.current = element;
-    const dispose = measure.ref(element);
+    const dispose = measureRef(element);
     return () => { cardRef.current = null; dispose?.(); };
-  }, [cardRef, measure.ref]);
+  }, [cardRef, measureRef]);
   const width = Math.min(CARD_WIDTH, window.innerWidth - 16);
   const side = anchor.right + GAP + width <= window.innerWidth ? "right"
     : anchor.left - GAP - width >= 0 ? "left"
@@ -245,8 +246,8 @@ export function SessionHoverCard({ session, runs, motion, modelName, harnessLogo
   const title = session.title?.trim() || m.chat_untitled();
   /** Where the card slides from and back to: a few pixels toward its row. */
   const offset = { right: "-4px 0", left: "4px 0", above: "0 4px", below: "0 -4px" }[side];
-  const experiments = isPending || error || (data && data.length > 0);
-  const tabbableId = data?.some(({ experiment }) => experiment.id === focusedId) ? focusedId : data?.[0]?.experiment.id;
+  const experiments = isPending || error || data.length > 0;
+  const tabbableId = data?.some(({ experiment }) => experiment.id === focusedId) ? focusedId : data?.at(0)?.experiment.id;
 
   return createPortal(
     <div
@@ -316,7 +317,7 @@ export function SessionHoverCard({ session, runs, motion, modelName, harnessLogo
         <div className="-mx-1.5 min-h-0 overflow-y-auto overscroll-contain">
           {isPending ? <div className="px-1.5 text-subtext">{m.common_loading()}</div>
             : error ? <div className="px-1.5 text-subtext">{m.common_failed_to_load({ error: ltr(error.message) })}</div>
-              : data && data.length > 0 ? (
+              : data.length > 0 ? (
                   <ul role="list" aria-labelledby={headingId} className="m-0 list-none p-0">
                     {data.map((row) => {
                       const index = latest.findIndex((item) => item.run.experimentId === row.experiment.id);

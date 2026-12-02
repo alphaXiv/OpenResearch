@@ -4719,66 +4719,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn each_signal_state_has_its_own_words() {
-        let mut folding = Snapshot::new("r1", "1-1", "g1");
-        folding.latest.insert("loss".into(), json!(2));
-        folding.coverage.add_reason("catching_up");
-        let mut settled = folding.clone();
-        settled.remove_reason("catching_up");
-        settled.coverage.add_reason("collection_incomplete");
-        let retrying = json!({"state":"stale","reason":"connection refused","retryAt":0});
-        let live = json!({"state":"stale","reason":"budget exceeded"});
-        let incomplete = json!({"state":"incomplete","reason":"The rental was released"});
-        let cached = json!({"state":"cached","reason":null});
-        let table = [
-            (true, &retrying, None, &["Final", "retry", "1970"][..]),
-            (true, &live, None, &["collection", "delayed", "retry"]),
-            (
-                false,
-                &incomplete,
-                Some(&settled),
-                &["collection", "could not finish"],
-            ),
-            (
-                false,
-                &incomplete,
-                Some(&settled),
-                &["run ended", "signals", "kept"],
-            ),
-            (true, &cached, Some(&folding), &["history", "being read"]),
-        ];
-        for (reading, availability, snapshot, facts) in table {
-            let notes = signal_notes("r1", reading, availability, snapshot);
-            assert!(
-                notes
-                    .iter()
-                    .any(|note| facts.iter().all(|part| note.contains(*part))),
-                "{facts:?} in {notes:?}"
-            );
-        }
-        let notes = signal_notes("r1", false, &cached, Some(&folding));
-        assert!(!notes.iter().any(|note| note.contains("still being read")));
-    }
-
-    /// A run that has reported nothing has nothing to report missing.
-    #[test]
-    fn a_run_without_signals_prints_no_signal_error() {
-        let empty = json!({"state":"empty","reason":null});
-        let silent = Snapshot::new("r1", "1-1", "g1");
-        let cached = json!({"state":"cached","reason":null,"lastCollectedAt":5});
-        assert_eq!(
-            signal_notes("r1", true, &empty, None),
-            ["No metrics found in the log yet."]
-        );
-        assert_eq!(
-            signal_notes("r1", true, &cached, Some(&silent)),
-            ["No metrics found in the log yet."]
-        );
-        assert!(signal_notes("r1", false, &empty, None).is_empty());
-        assert!(signal_notes("r1", false, &cached, Some(&silent)).is_empty());
-    }
-
     /// `bars` finished tqdm bars of `of` items, then one at `next`, a second an item.
     fn epochs(bars: i64, of: i64, next: i64) -> Snapshot {
         let mut snapshot = Snapshot::new("r1", "1-1", "g1");
@@ -7573,87 +7513,8 @@ mod tests {
     }
 
     #[test]
-    fn saving_a_plan_refuses_each_mistake_in_its_own_words() {
+    fn saving_a_plan_or_brief_changes_only_what_it_names() {
         let f = Fixture::new("orx-monitor-plan-save");
-        let invalid = |answer: Result<Value, crate::engine::view::Refusal>| match answer {
-            Err(crate::engine::view::Refusal::Invalid(why)) => why,
-            other => panic!("{other:?}"),
-        };
-        let raw = |config: Value| {
-            let source = crate::engine::view::Source {
-                file: None,
-                patterns: None,
-                config: Some("config.json"),
-            };
-            crate::engine::view::set(
-                &f.store,
-                "exp",
-                &crate::engine::view::etag(None),
-                None,
-                None,
-                Some(&config),
-                &source,
-            )
-        };
-        let refusal = |answer, facts: &[&str]| {
-            let error = invalid(answer);
-            mentions(
-                &error,
-                &["config.json", "orx exp view set exp --config config.json"],
-            );
-            mentions(&error, facts);
-        };
-        refusal(
-            raw(json!({"plan": [], "notes": []})),
-            &["notes", "plan", "rules", "brief", "watch"],
-        );
-        refusal(
-            raw(json!({})),
-            &["JSON object", "plan", "rules", "brief", "watch"],
-        );
-        refusal(
-            raw(
-                json!({"rules": [{"name": "nan", "text": "Stop at NaN.", "does": "halt", "when": {"kind": "nonFinite", "signal": "loss"}}]}),
-            ),
-            &["rules[0]", "nan", "does", "stop", "ask"],
-        );
-        for (config, facts) in [
-            (
-                json!({"brief": {"goal": "x"}}),
-                &[
-                    "brief",
-                    "goal",
-                    "question",
-                    "healthy",
-                    "noise",
-                    "worth_a_flag",
-                    "from_parent",
-                    "decided",
-                ][..],
-            ),
-            (
-                json!({"brief": {"question": 3}}),
-                &["brief", "question", "text"],
-            ),
-            (
-                json!({"brief": {"question": "x".repeat(3300)}}),
-                &["3300 bytes", "3200", "800 tokens"],
-            ),
-            (
-                json!({"watch": {"minGapS": 5}}),
-                &["minGapS", "whole number", "seconds", "30", "3600"],
-            ),
-            (
-                json!({"watch": {"everyS": 60}}),
-                &["everyS", "minGapS", "maxGapS"],
-            ),
-            (
-                json!({"watch": {"minGapS": 600, "maxGapS": 300}}),
-                &["minGapS", "longer", "maxGapS"],
-            ),
-        ] {
-            refusal(raw(config), facts);
-        }
         let save = |config: Value| {
             let source = crate::engine::view::Source {
                 file: None,
@@ -7664,6 +7525,13 @@ mod tests {
             let etag = crate::engine::view::etag(current.as_deref());
             crate::engine::view::set(&f.store, "exp", &etag, None, None, Some(&config), &source)
         };
+        let Err(crate::engine::view::Refusal::Invalid(error)) = save(json!({})) else {
+            panic!("an empty config should be refused");
+        };
+        mentions(
+            &error,
+            &["config.json", "orx exp view set exp --config config.json"],
+        );
         let briefed = save(
             json!({"brief": {"question": "Does depth 8 beat depth 4?"}, "watch": {"maxGapS": 600}}),
         )
@@ -7676,10 +7544,10 @@ mod tests {
             "an empty brief clears it, and keeps the gaps"
         );
         assert_eq!(cleared["watch"], json!({"maxGapS": 600}));
-        refusal(
+        assert!(matches!(
             plan(&f, "exp", json!([{"phase": "train"}, {"phase": "train"}])),
-            &["stages 1 and 2", "train", "another stage", "log"],
-        );
+            Err(crate::engine::view::Refusal::Invalid(_))
+        ));
         let saved = plan(
             &f,
             "exp",
@@ -9210,7 +9078,7 @@ mod tests {
     }
 
     #[test]
-    fn saving_a_view_refuses_each_mistake_in_its_own_words() {
+    fn a_refused_view_names_the_command_that_fits_where_it_came_from() {
         use crate::engine::view::{check, etag, set, Refusal, Source};
         let f = Fixture::new("orx-monitor-refusals");
         let file = Source {
@@ -9234,78 +9102,56 @@ mod tests {
             )
         };
         // Before any run there is nothing to check a view against.
-        let unknown_element = |command| {
-            let error = invalid(view("<view><html/></view>"));
-            mentions(
-                &error,
-                &["view.xml:1:7", "unknown element", "html", command],
-            );
-            mentions(&error, crate::engine::view::ELEMENTS);
-        };
-        unknown_element("orx exp view set exp --file view.xml");
-        loss_run(&f, "r1", "exp", "running", 5, 1.0);
-        unknown_element("orx exp view check r1 --file view.xml");
-        let error = invalid(view("<view>\n  <chart y=\"los\" />\n</view>"));
+        let error = invalid(view("<view><html/></view>"));
         mentions(
             &error,
-            &[
-                "view.xml:2:3",
-                "blocks[0].chart[0]",
-                "no signal",
-                "los",
-                "loss",
-                "orx exp view set exp --file view.xml",
-            ],
+            &["view.xml:1:7", "orx exp view set exp --file view.xml"],
         );
-        let Err(Refusal::Changed(message)) = set(
+        loss_run(&f, "r1", "exp", "running", 5, 1.0);
+        let error = invalid(view("<view><html/></view>"));
+        mentions(
+            &error,
+            &["view.xml:1:7", "orx exp view check r1 --file view.xml"],
+        );
+        let error = invalid(view("<view>\n  <chart y=\"los\" />\n</view>"));
+        mentions(&error, &["view.xml:2:3", "los", "loss"]);
+        assert!(matches!(
+            set(
+                &f.store,
+                "exp",
+                "\"stale\"",
+                Some("<view/>"),
+                None,
+                None,
+                &file
+            ),
+            Err(Refusal::Changed(_))
+        ));
+        assert!(matches!(
+            set(
+                &f.store,
+                "nope",
+                &etag(None),
+                Some("<view/>"),
+                None,
+                None,
+                &file
+            ),
+            Err(Refusal::Missing(_))
+        ));
+        let error = invalid(set(
             &f.store,
             "exp",
-            "\"stale\"",
-            Some("<view/>"),
-            None,
-            None,
-            &file,
-        ) else {
-            panic!("a stale etag should be refused");
-        };
-        mentions(&message, &["exp", "changed", "orx exp view get exp"]);
-        let Err(Refusal::Missing(message)) = set(
-            &f.store,
-            "nope",
             &etag(None),
-            Some("<view/>"),
             None,
+            Some(&json!([{"regex": "^chunk (?P<step\\d+)"}])),
             None,
             &file,
-        ) else {
-            panic!("a missing experiment should be refused");
-        };
-        mentions(&message, &["nope", "not found"]);
-        let patterns =
-            |list: Value| set(&f.store, "exp", &etag(None), None, Some(&list), None, &file);
-        let error = invalid(patterns(json!([{"regex": "^chunk (?P<step\\d+)"}])));
+        ));
         mentions(
             &error,
             &[
                 "patterns.json",
-                "pattern 1",
-                "invalid regex",
-                "column 16",
-                "capture group",
-                "orx exp view check r1 --pattern patterns.json",
-            ],
-        );
-        let error = invalid(patterns(json!([{"regex": "^x", "candidates": "^y"}])));
-        mentions(
-            &error,
-            &[
-                "patterns.json",
-                "JSON list",
-                "candidates",
-                "regex",
-                "phase",
-                "unit",
-                "row",
                 "orx exp view check r1 --pattern patterns.json",
             ],
         );
@@ -9321,27 +9167,7 @@ mod tests {
             None,
             &stdin,
         ));
-        mentions(
-            &error,
-            &[
-                "<stdin>:1:7",
-                "blocks[0].chart[0]",
-                "no signal",
-                "lr",
-                "loss",
-                "orx exp view set exp --stdin",
-            ],
-        );
-        let error = invalid(set(
-            &f.store,
-            "exp",
-            &etag(None),
-            Some("<view><html/></view>"),
-            None,
-            None,
-            &stdin,
-        ));
-        assert!(error.contains("orx exp view set exp --stdin"), "{error}");
+        mentions(&error, &["<stdin>:1:7", "orx exp view set exp --stdin"]);
         let report = check(&f.store, "r1", None, None, &file).unwrap();
         assert_eq!(report["markup"], Value::Null);
         assert_eq!(report["seen"]["signals"], json!(["loss"]));

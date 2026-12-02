@@ -157,7 +157,12 @@ impl Store {
                 params![through, end],
             )?;
             tx.execute(
-                "INSERT INTO chat_search(rowid, text) SELECT message_rowid, text FROM chat_search_text WHERE message_rowid > ?1 AND message_rowid <= ?2",
+                "INSERT INTO chat_search(rowid, text)
+                 SELECT t.message_rowid, t.text
+                 FROM chat_search_text t
+                 JOIN chat_messages m ON m.rowid = t.message_rowid
+                 WHERE t.message_rowid > ?1 AND t.message_rowid <= ?2
+                   AND (m.role != 'assistant' OR m.completed_at IS NOT NULL)",
                 params![through, end],
             )?;
             tx.execute(
@@ -239,13 +244,47 @@ impl Store {
                AND {order} >= ?3 AND {order} <= ?4
              ORDER BY {order} DESC LIMIT ?5"
         );
+        let streaming_sql = format!(
+            "SELECT m.rowid, m.id, m.session_id, s.project_id, m.role, m.created_at, s.title, s.archived
+             FROM chat_messages m JOIN chat_sessions s ON s.id = m.session_id
+             WHERE m.role = 'assistant' AND m.completed_at IS NULL
+               AND {scope_column} IS ?1
+               AND m.rowid >= ?2 AND m.rowid <= ?3
+             ORDER BY m.rowid DESC LIMIT ?4"
+        );
         let mut statement = snapshot.prepare(&sql)?;
+        let mut streaming_statement = (!scan)
+            .then(|| snapshot.prepare(&streaming_sql))
+            .transpose()?;
         let mut text_statement = snapshot.prepare(
             "SELECT text, part_id, spawn_part_id FROM chat_search_parts WHERE message_rowid = ?1",
         )?;
         let mut after = query.after.clone();
         let mut last_hit = None;
         let mut branches: HashMap<String, HashSet<String>> = HashMap::new();
+        let batch_size = query.limit + 1;
+        let map_row = |row: &rusqlite::Row<'_>, unindexed: bool| {
+            Ok((
+                SearchCursor {
+                    rowid: row.get(0)?,
+                    fingerprint: query.fingerprint.clone(),
+                },
+                SearchHit {
+                    message_id: row.get(1)?,
+                    part_id: None,
+                    spawn_part_id: None,
+                    session_id: row.get(2)?,
+                    project_id: row.get(3)?,
+                    role: row.get(4)?,
+                    created_at: row.get(5)?,
+                    chat_title: row.get(6)?,
+                    archived: row.get(7)?,
+                    on_active_branch: false,
+                    snippet: String::new(),
+                },
+                unindexed,
+            ))
+        };
         'pages: loop {
             if after.as_ref().is_some_and(|cursor| cursor.rowid <= lower) {
                 break;
@@ -253,34 +292,33 @@ impl Store {
             let upper = after
                 .as_ref()
                 .map_or(upper, |cursor| upper.min(cursor.rowid - 1));
-            let candidates = statement
+            let mut candidates = statement
                 .query_map(
-                    params![expression, scope_id, lower, upper, query.limit + 1,],
-                    |row| {
-                        Ok((
-                            SearchCursor {
-                                rowid: row.get(0)?,
-                                fingerprint: query.fingerprint.clone(),
-                            },
-                            SearchHit {
-                                message_id: row.get(1)?,
-                                part_id: None,
-                                spawn_part_id: None,
-                                session_id: row.get(2)?,
-                                project_id: row.get(3)?,
-                                role: row.get(4)?,
-                                created_at: row.get(5)?,
-                                chat_title: row.get(6)?,
-                                archived: row.get(7)?,
-                                on_active_branch: false,
-                                snippet: String::new(),
-                            },
-                        ))
-                    },
+                    params![expression, scope_id, lower, upper, batch_size],
+                    |row| map_row(row, scan),
                 )?
                 .collect::<std::result::Result<Vec<_>, _>>()?;
-            let count = candidates.len();
-            for (cursor, mut hit) in candidates {
+            let mut has_more = candidates.len() == batch_size;
+            if let Some(streaming) = streaming_statement.as_mut() {
+                let extra = streaming
+                    .query_map(params![scope_id, lower, upper, batch_size], |row| {
+                        map_row(row, true)
+                    })?
+                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                has_more |= extra.len() == batch_size;
+                if !extra.is_empty() {
+                    candidates.extend(extra);
+                    // Descending by rowid; put unindexed=true first so dedup keeps the text check.
+                    candidates
+                        .sort_by(|a, b| b.0.rowid.cmp(&a.0.rowid).then_with(|| b.2.cmp(&a.2)));
+                    candidates.dedup_by_key(|item| item.0.rowid);
+                    if candidates.len() > batch_size {
+                        candidates.truncate(batch_size);
+                        has_more = true;
+                    }
+                }
+            }
+            for (cursor, mut hit, unindexed) in candidates {
                 after = Some(cursor.clone());
                 let parts = text_statement
                     .query_map([cursor.rowid], |row| {
@@ -296,7 +334,7 @@ impl Store {
                     .map(|part| part.0.as_str())
                     .collect::<Vec<_>>()
                     .join("\n");
-                if scan || indexed_terms.len() != query.terms.len() {
+                if scan || unindexed || indexed_terms.len() != query.terms.len() {
                     let lower = text.to_lowercase();
                     if !lowered.iter().all(|term| lower.contains(term)) {
                         continue;
@@ -345,7 +383,7 @@ impl Store {
                 page.hits.push(hit);
                 last_hit = Some(cursor);
             }
-            if count < query.limit + 1 {
+            if !has_more {
                 break;
             }
         }
@@ -473,14 +511,71 @@ mod tests {
             assert_eq!(search("cooldown").hits.len(), 1);
             store.conn.execute("DELETE FROM chat_messages", []).unwrap();
             assert!(search("cooldown").hits.is_empty());
-            assert_eq!(
+            assert!(
                 store
                     .conn
                     .query_row("SELECT count(*) FROM chat_search", [], |row| row
                         .get::<_, i64>(0))
-                    .unwrap(),
-                0
+                    .unwrap()
+                    == 0
             );
+        });
+    }
+
+    #[test]
+    fn streaming_assistant_messages_skip_fts_until_completed_but_stay_searchable() {
+        with_store(|store| {
+            session(&store, "chat", "project");
+            let mut msg = message("a1", "chat", "streaming alpha");
+            msg.role = "assistant".into();
+            msg.completed_at = None;
+            store.upsert_chat_message(&msg).unwrap();
+
+            let fts_count = || {
+                store
+                    .conn
+                    .query_row("SELECT count(*) FROM chat_search", [], |row| {
+                        row.get::<_, i64>(0)
+                    })
+                    .unwrap()
+            };
+            let search = |q| {
+                store
+                    .search_chat_messages(&request(q, SearchScope::All, "").prepare().unwrap())
+                    .unwrap()
+            };
+
+            assert_eq!(fts_count(), 0, "streaming insert must not touch FTS5");
+            assert_eq!(search("streaming alpha").hits.len(), 1);
+
+            msg.parts_json = message("a1", "chat", "streaming beta").parts_json;
+            store.upsert_chat_message(&msg).unwrap();
+            assert_eq!(fts_count(), 0, "streaming update must not touch FTS5");
+            assert!(search("streaming alpha").hits.is_empty());
+            assert_eq!(search("streaming beta").hits.len(), 1);
+
+            msg.completed_at = Some(42);
+            store.upsert_chat_message(&msg).unwrap();
+            assert_eq!(
+                fts_count(),
+                1,
+                "completed assistant message is indexed once"
+            );
+            assert_eq!(search("streaming beta").hits.len(), 1);
+
+            store
+                .conn
+                .execute(
+                    "UPDATE chat_messages SET completed_at = NULL WHERE id = 'a1'",
+                    [],
+                )
+                .unwrap();
+            assert_eq!(
+                fts_count(),
+                0,
+                "clearing completed_at removes stale FTS5 row"
+            );
+            assert_eq!(search("streaming beta").hits.len(), 1);
         });
     }
 

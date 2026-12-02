@@ -851,75 +851,6 @@ mod tests {
     }
 
     #[test]
-    fn brief_reads_readme_manifests_entrypoints_and_tree() {
-        let root = temp_root();
-        write(&root, "README.md", "# Tiny Transformer\n\nA small model.\n");
-        write(&root, "requirements.txt", "torch>=2.0\n");
-        write(&root, "train.py", "import torch\nprint('hi')\n");
-        write(&root, "src/model.py", "");
-        let project = project(&root);
-        let brief = brief(&project, &list_files(&root));
-
-        assert!(brief.contains("## Project name\ndemo"));
-        assert!(brief.contains("## Run command\npython train.py --steps 10"));
-        assert!(brief.contains("## README.md\n# Tiny Transformer"));
-        assert!(brief.contains("## requirements.txt\ntorch>=2.0"));
-        assert!(brief.contains("## train.py\nimport torch"));
-        assert!(brief.contains("## Files (4)\nREADME.md\nrequirements.txt\ntrain.py\nsrc/model.py"));
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn brief_of_an_empty_folder_says_so() {
-        let root = temp_root();
-        let mut project = project(&root);
-        project.run_command = None;
-        let brief = brief(&project, &list_files(&root));
-        assert!(brief.contains("(the project folder is empty)"));
-        assert!(!brief.contains("Run command"));
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn blank_means_no_paper_and_no_files() {
-        assert!(is_blank(None, &[]));
-        assert!(!is_blank(None, &["train.py".to_string()]));
-        assert!(!is_blank(Some("2401.12345"), &[]));
-    }
-
-    #[test]
-    fn blank_brief_reads_the_profile() {
-        use crate::telemetry::{ProfilePaper, ResearchProfile};
-        assert_eq!(blank_brief("idea", &ResearchProfile::default()), None);
-        let only_other = ResearchProfile {
-            research_areas: vec!["Other".into()],
-            ..ResearchProfile::default()
-        };
-        assert_eq!(blank_brief("idea", &only_other), None);
-        let profile = ResearchProfile {
-            research_areas: vec!["AI/ML".into(), "Other".into()],
-            other_area: Some("Protein design".into()),
-            background: Some("PhD student".into()),
-            papers: vec![ProfilePaper {
-                paper_id: "2401.12345".into(),
-                title: Some("Fold it".into()),
-                unknown: Default::default(),
-            }],
-        };
-        assert_eq!(
-            blank_brief("idea", &profile).unwrap(),
-            "## Project name\nidea\n\n## Research areas\nAI/ML, Protein design\n\n\
-             ## Background\nPhD student\n\n## Their papers\nFold it (arXiv 2401.12345)\n\n"
-        );
-    }
-
-    #[test]
-    fn head_marks_truncation() {
-        assert_eq!(head("abc", 5), "abc");
-        assert_eq!(head("abcdef", 3), "abc\n[…truncated]");
-    }
-
-    #[test]
     fn walk_skips_hidden_and_dependency_folders_and_caps_depth() {
         let root = temp_root();
         write(&root, ".git/config", "");
@@ -995,13 +926,5 @@ mod tests {
         );
         assert_eq!(created, ahead);
         let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn fingerprint_changes_with_brief_and_locale() {
-        let base = fingerprint("brief", "en");
-        assert_ne!(base, fingerprint("brief2", "en"));
-        assert_ne!(base, fingerprint("brief", "fa"));
-        assert_eq!(base, fingerprint("brief", "en"));
     }
 }

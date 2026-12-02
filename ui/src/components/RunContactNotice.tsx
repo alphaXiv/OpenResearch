@@ -4,7 +4,7 @@ import { mutAbandonRun, mutCancelRun, mutCleanupRun } from "../queries/projects"
 import { mutRetryEngineHost } from "../queries/settings";
 import { CircleStop, Plug, RefreshCw, type LucideIcon } from "lucide-react";
 import { useState } from "react";
-import { type Run } from "../api";
+import type { Run } from "../api";
 import { hostForRun } from "../engineHosts";
 import { fmtClock, ltr } from "../i18n";
 import { m } from "../paraglide/messages.js";

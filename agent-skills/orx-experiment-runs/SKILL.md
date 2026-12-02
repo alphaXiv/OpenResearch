@@ -59,22 +59,49 @@ launch. A run reports with `::orx::` lines on its output:
 ::orx:: {"row":"tasks","m":{"task":"arc_easy","accuracy":0.62}}
 ```
 
-From Python, vendor the stdlib-only helper and commit it with the code:
+### The Python helper
+
+Vendor the stdlib-only helper and commit it with the code:
 
 ```sh
 orx skill compute/assets/orx_run.py > orx_run.py
 ```
 
+Import it so a missing or broken helper never stops the run:
+
 ```python
-import orx_run as orx
+try:
+    import orx_run as orx
+except Exception:  # no helper: the run goes on and reports nothing
+    import sys
+    sys.stderr.write("orx_run.py is missing, so this run reports no progress\n")
+    class _Off:
+        def __getattr__(self, name): return self
+        def __call__(self, *args, **kwargs): return self
+        def __enter__(self): return self
+        def __exit__(self, *exc): return False
+    sys.modules["orx_run"] = _Off()
+    import orx_run as orx
+```
+
+It has two functions, `plan` and `progress`. Everything else is a method of the
+reporter `progress()` returns:
+
+```python
+orx.plan(["install", {"phase": "train", "of": iterations, "unit": "steps"}, "eval"])
 run = orx.progress(total=5000, unit="steps", phase="train")   # names its stage when no shell does
 run.step(step, loss=loss, val_loss=val)         # every step; one report a second goes out
-with run.phase("eval", total=22, unit="tasks") as p:
+with run.phase("eval", total=22, unit="tasks") as p:          # starts the next stage
     for done, task in enumerate(tasks, 1):
         p.row("tasks", task=task, accuracy=score(task))   # one row per finished unit
         p.step(done)                                      # a row alone moves no bar
-run.spend(cumulative_usd)
+run.spend(cumulative_usd)                       # cumulative paid-service USD
 ```
+
+Read the vendored `orx_run.py` before you call it: that short file is the whole API.
+
+A wrong call warns once on stderr and does nothing, so the run goes on but
+reports less: read the run's stderr after its first minute.
 
 - `references/progress.md` — to print `::orx::` lines without the helper (each field's meaning, shell scripts), before a multi-process launch (torchrun, mpirun), to resume from a checkpoint, or when the helper warns on stderr
 - `references/patterns.md` — when the measuring code is frozen (a shared harness, a vendored tool) and only its log can be read

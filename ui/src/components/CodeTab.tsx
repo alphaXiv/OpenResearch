@@ -54,7 +54,7 @@ export function CodeTab({
   const branch = experiment.branchName;
   const files = useQuery({ ...getCodeTreeQuery(projectId, { ref: branch }), enabled: view === "files", subscribed: view === "files" });
   const worktree = useQuery({ ...getSessionWorktreeQuery(experiment.chatSessionId ?? ""), enabled: view === "files" && Boolean(experiment.chatSessionId), subscribed: view === "files" && Boolean(experiment.chatSessionId) });
-  const data = files.data;
+  const { data } = files;
   const error = files.error?.message;
   const loading = files.isFetching;
   const diffOptions = getExperimentDiffQuery(experiment.id);

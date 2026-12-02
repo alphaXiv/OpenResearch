@@ -1,5 +1,5 @@
 import { useWorkspace } from "../workspace";
-import { type DialogContentProps } from "../dialog";
+import type { DialogContentProps } from "../dialog";
 import { useQuery } from "@tanstack/react-query";
 
 import { m } from "../paraglide/messages.js";
@@ -26,7 +26,7 @@ function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
-      const result = reader.result;
+      const { result } = reader;
       if (typeof result !== "string") {
         reject(new Error("could not read file"));
         return;
@@ -75,7 +75,7 @@ function DropZone({
         e.preventDefault();
         setDragging(false);
         if (busy) return;
-        const file = e.dataTransfer.files?.[0];
+        const file = e.dataTransfer.files.item(0);
         if (file) onFile(file);
       }}
       onClick={() => {
@@ -152,7 +152,7 @@ function EditSkillDialog({
   const pendingRef = useRef(pending);
   pendingRef.current = pending;
   beforeCancel.current = () => {
-    if (pendingRef.current) return Promise.reject();
+    if (pendingRef.current) return Promise.reject(new Error("The skill is still saving"));
     if (!dirtyRef.current) return Promise.resolve();
     return new Promise<void>((resolve, reject) => {
       showConfirmDialog({
@@ -235,7 +235,7 @@ function SkillRow({
     } finally {
       setLoading(false);
     }
-  }, [skill.name]);
+  }, [skill.name, getUserSkillContent, workspace, showCustomDialog]);
 
   return (
     <div className="flex items-center gap-2 py-1 border-t border-t-border first:border-t-0">
@@ -394,7 +394,7 @@ function SkillsCard() {
         setBusy(false);
       }
     },
-    [],
+    [workspace],
   );
 
   return (
@@ -496,7 +496,7 @@ function LatexTemplatesCard() {
         setBusy(false);
       }
     },
-    [],
+    [workspace],
   );
 
   return (

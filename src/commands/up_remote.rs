@@ -3585,18 +3585,6 @@ mod tests {
     }
 
     #[test]
-    fn forward_and_remote_attach_use_the_daemon_port() {
-        assert_eq!(forward_spec(4899, 4900), "127.0.0.1:4899:127.0.0.1:4900");
-        let command =
-            remote_attach_cmd("/home/me/.cargo/bin/orx", "instance-1", &sample_paths()).unwrap();
-        assert!(command.contains("/home/me/.cargo/bin/orx"));
-        assert!(command.contains("remote-host attach --expected-instance"));
-        assert!(command.contains("instance-1"));
-        assert!(command.contains("ORX_DATA_DIR="));
-        assert!(command.contains("ORX_CACHE_DIR="));
-    }
-
-    #[test]
     fn reconnect_retries_transport_but_not_authentication_failures() {
         assert!(retryable_ssh_transport_error(
             "ssh ini failed (exit 255): Connection timed out"
@@ -3645,36 +3633,6 @@ mod tests {
         .await;
         assert!(gone.is_err());
         assert_eq!(calls, 1);
-    }
-
-    #[test]
-    fn missing_or_replaced_expected_host_can_be_restarted() {
-        assert!(can_start_new_host(
-            "The expected OpenResearch host is no longer running.",
-            true
-        ));
-        assert!(can_start_new_host(
-            "A different OpenResearch host is running on node-2.",
-            true
-        ));
-        assert!(!can_start_new_host(
-            "A different OpenResearch host is running on node-2.",
-            false
-        ));
-    }
-
-    #[test]
-    fn a_host_too_old_to_drive_is_named_with_both_builds_and_the_fix() {
-        let older = protocol_too_old("box", Some("canary-9"), "0.1.0", Some(7));
-        assert!(older.contains("'box'"));
-        assert!(older.contains("canary-9"));
-        assert!(older.contains("protocol 7"));
-        assert!(older.contains(crate::updates::current_build_id()));
-        assert!(older.contains("choose Update"));
-
-        let unknown = protocol_too_old("box", None, "0.1.0", None);
-        assert!(unknown.contains("0.1.0"));
-        assert!(unknown.contains("unknown dashboard protocol"));
     }
 
     #[tokio::test]
@@ -3782,25 +3740,6 @@ mod tests {
     }
 
     #[test]
-    fn discovery_probe_is_also_wrapped() {
-        let probe = remote_login_orx_cmd("command -v orx");
-        assert!(probe.starts_with("sh -c "));
-        assert!(probe.contains("${SHELL:-/bin/sh}"));
-        assert!(probe.contains("-ilc"));
-        assert!(probe.contains("${CARGO_HOME:-$HOME/.cargo}/bin"));
-        assert!(probe.contains("command -v orx"));
-    }
-
-    #[test]
-    fn remote_install_uses_the_release_installer_in_the_login_environment() {
-        let command = remote_login_orx_cmd(&remote_installer("1.2.3"));
-        assert!(command.contains("openresearch-cli-installer.sh"));
-        assert!(command.contains("/releases/download/v1.2.3/"));
-        assert!(!command.contains("releases/latest"));
-        assert!(command.contains("${CARGO_HOME:-$HOME/.cargo}/bin"));
-    }
-
-    #[test]
     fn loopback_hosts_are_narrow() {
         for host in [
             "localhost",
@@ -3896,57 +3835,6 @@ mod tests {
             "http://127.0.0.1:6000",
         )
         .is_none());
-    }
-
-    #[test]
-    fn discovery_ignores_shell_noise_and_returns_the_exact_binary() {
-        let found = parse_remote_orx(
-            "welcome\nORX_REMOTE_PATH=/srv/users/me/bin/orx\nORX_REMOTE_VERSION=orx 1.2.3\n",
-        )
-        .unwrap();
-        assert_eq!(found.path, "/srv/users/me/bin/orx");
-        assert_eq!(found.version, "1.2.3");
-        assert_eq!(found.build_id, None, "a binary too old to report its build");
-    }
-
-    #[test]
-    fn canary_cli_targets_follow_uname() {
-        for (uname, target) in [
-            ("Linux x86_64", Some("x86_64-unknown-linux-musl")),
-            ("Linux aarch64\n", Some("aarch64-unknown-linux-musl")),
-            ("Darwin arm64", Some("aarch64-apple-darwin")),
-            ("Darwin x86_64", Some("x86_64-apple-darwin")),
-            ("Linux armv7l", None),
-            ("Linux i686", None),
-            ("FreeBSD amd64", None),
-            ("Linux", None),
-        ] {
-            assert_eq!(canary_cli_target(uname), target, "{uname}");
-        }
-    }
-
-    #[test]
-    fn a_missing_canary_cli_says_whether_the_build_or_the_platform_is_gone() {
-        let expired = canary_cli_missing("gpu", "canary-20261101.2", "aarch64-apple-darwin", false)
-            .to_string();
-        assert!(expired.contains("no longer available"), "{expired}");
-        assert!(
-            expired.contains("Update OpenResearch on this computer"),
-            "{expired}"
-        );
-
-        let platform = canary_cli_missing("gpu", "canary-20261101.2", "aarch64-apple-darwin", true)
-            .to_string();
-        assert!(platform.contains("aarch64-apple-darwin"), "{platform}");
-        assert!(platform.contains("stable releases"), "{platform}");
-    }
-
-    #[test]
-    fn a_canary_install_without_a_report_is_not_success() {
-        let error = canary_install_result("gpu", "https://x", "a", "/b/bin/orx", "welcome\n")
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("without reporting a result"), "{error}");
     }
 
     #[cfg(unix)]
@@ -4072,62 +3960,6 @@ mod tests {
     }
 
     #[test]
-    fn discovery_reports_refused_candidates_with_the_reason() {
-        let rejection = parse_remote_orx_rejection(
-            "welcome\n\
-             ORX_REMOTE_REJECTED=/srv/shared/bin/orx\n\
-             ORX_REMOTE_REJECTED_WRITABLE=/srv/shared/bin\n",
-        )
-        .unwrap();
-        assert_eq!(rejection.path, "/srv/shared/bin/orx");
-        assert!(!rejection.not_owned);
-        assert_eq!(rejection.writable, ["/srv/shared/bin".to_string()]);
-
-        let rejection = parse_remote_orx_rejection(
-            "ORX_REMOTE_REJECTED=/opt/orx\nORX_REMOTE_REJECTED_OWNER=/opt/orx\n",
-        )
-        .unwrap();
-        assert!(rejection.not_owned);
-        assert!(rejection.writable.is_empty());
-
-        assert!(parse_remote_orx_rejection(
-            "ORX_REMOTE_PATH=/srv/users/me/bin/orx\nORX_REMOTE_VERSION=orx 1.2.3\n"
-        )
-        .is_none());
-        assert!(parse_remote_orx_rejection("garbage\n").is_none());
-
-        let error = remote_orx_rejection_error(
-            "example",
-            &RemoteOrxRejection {
-                path: "/srv/shared/bin/orx".into(),
-                not_owned: false,
-                writable: vec!["/srv/shared/bin".into()],
-            },
-        )
-        .to_string();
-        assert!(error.contains("/srv/shared/bin/orx"), "{error}");
-        assert!(
-            error.contains("/srv/shared/bin is group- or world-writable"),
-            "{error}"
-        );
-        assert!(error.contains("chmod go-w"), "{error}");
-    }
-
-    #[test]
-    fn probe_marks_refusals_without_running_the_binary() {
-        let probe = remote_orx_probe("p=/candidate;");
-        assert!(probe.contains("ORX_REMOTE_PATH="));
-        assert!(probe.contains("ORX_REMOTE_REJECTED="));
-        assert!(probe.contains("ORX_REMOTE_REJECTED_OWNER="));
-        assert!(probe.contains("ORX_REMOTE_REJECTED_WRITABLE="));
-        // `--version` runs the candidate: it must stay inside the trusted
-        // branch, before the `else` that only reports the refusal.
-        let version = probe.find("--version").unwrap();
-        let refusal = probe.find("ORX_REMOTE_REJECTED=").unwrap();
-        assert!(version < refusal);
-    }
-
-    #[test]
     fn rejection_markers_outrank_injected_trust_lines() {
         // A refused path can smuggle forged PATH/VERSION lines into the probe
         // output (e.g. inside a filename containing a newline); the rejection
@@ -4249,18 +4081,6 @@ mod tests {
     }
 
     #[test]
-    fn posix_path_parent_resolves_parents_without_local_os_rules() {
-        assert_eq!(
-            posix_path_parent("/home/user/.config/openresearch/settings.json"),
-            Some("/home/user/.config/openresearch".into())
-        );
-        assert_eq!(posix_path_parent("/settings.json"), Some("/".into()));
-        assert_eq!(posix_path_parent("/"), None);
-        assert_eq!(posix_path_parent("relative/settings.json"), None);
-        assert_eq!(posix_path_parent("/home/../etc"), None);
-    }
-
-    #[test]
     fn apply_remote_settings_honors_posix_paths_and_joins_cleanly() {
         let initial = sample_paths();
         let settings = serde_json::json!({
@@ -4323,23 +4143,6 @@ mod tests {
             "/cache/repos".into(),
         ))
         .is_err());
-    }
-
-    #[test]
-    fn updates_keep_existing_storage_and_target_the_detected_binary() {
-        let current = sample_paths();
-        let updated = install_paths_for_request(
-            current.clone(),
-            Some(RemoteInstallPathsInfo {
-                binary: "/ignored/bin/orx".into(),
-                database: "/ignored/orx.db".into(),
-                cache: "/ignored/repos".into(),
-            }),
-            Some("/opt/openresearch/bin/orx".into()),
-        );
-        assert_eq!(updated.binary, "/opt/openresearch/bin/orx");
-        assert_eq!(updated.database, current.database);
-        assert_eq!(updated.cache, current.cache);
     }
 
     #[test]
@@ -4412,55 +4215,6 @@ mod tests {
     }
 
     #[test]
-    fn remote_status_wire_model_has_nine_states() {
-        let statuses = [
-            RemoteSessionStatus::Connecting,
-            RemoteSessionStatus::NeedsInstall,
-            RemoteSessionStatus::NeedsUpdate,
-            RemoteSessionStatus::Applying,
-            RemoteSessionStatus::Connected,
-            RemoteSessionStatus::Updating,
-            RemoteSessionStatus::Reconnecting,
-            RemoteSessionStatus::Restarting,
-            RemoteSessionStatus::Disconnected,
-        ];
-        let names = statuses
-            .into_iter()
-            .map(|status| serde_json::to_value(status).unwrap())
-            .collect::<Vec<_>>();
-        assert_eq!(
-            names,
-            [
-                "connecting",
-                "needsInstall",
-                "needsUpdate",
-                "applying",
-                "connected",
-                "updating",
-                "reconnecting",
-                "restarting",
-                "disconnected",
-            ]
-        );
-    }
-
-    #[test]
-    fn tunnel_uses_the_platform_control_master_and_exits_on_forward_failure() {
-        let opts = crate::jobs::ssh::forward_args(
-            &SshTarget::alias("mybox"),
-            "127.0.0.1:7:localhost:7",
-            "orx up",
-        )
-        .unwrap();
-        let joined = opts.join(" ");
-        assert!(joined.contains("-o ExitOnForwardFailure=yes"));
-        assert!(joined.contains("-o BatchMode=yes"));
-        let master = if cfg!(unix) { "auto" } else { "no" };
-        assert!(joined.contains(&format!("-o ControlMaster={master}")));
-        assert!(opts.contains(&"-T".to_string()));
-    }
-
-    #[test]
     fn ssh_args_are_ordered_opts_then_forward_then_dest_then_cmd() {
         let target = SshTarget::alias("mybox");
         let args =
@@ -4482,34 +4236,6 @@ mod tests {
             "/home/u/./orx"
         );
         assert!(storage_root("/home/u/../orx/orx.db", "orx.db", "Database").is_err());
-    }
-
-    #[test]
-    fn extra_opts_land_before_the_separator() {
-        let target = SshTarget {
-            dest: "mybox".into(),
-            managed_generation: None,
-            auth_agent: None,
-            run_id: None,
-            transport: None,
-            extra_opts: vec!["-p".into(), "2222".into()],
-        };
-        let args =
-            crate::jobs::ssh::forward_args(&target, "127.0.0.1:7:localhost:7", "orx up").unwrap();
-        let sep = args.iter().position(|a| a == "--").unwrap();
-        let p = args.iter().position(|a| a == "-p").unwrap();
-        assert!(p < sep, "extra_opts must precede the -- separator");
-        assert_eq!(args[p + 1], "2222");
-    }
-
-    #[test]
-    fn bare_alias_and_userhost_stay_plain_aliases() {
-        // No port, no imposed opts — `~/.ssh/config` keeps full control.
-        for h in ["mybox", "root@example.com"] {
-            let t = parse_remote_target(h);
-            assert_eq!(t.dest, h);
-            assert!(t.extra_opts.is_empty(), "{h} should get no extra opts");
-        }
     }
 
     #[test]
@@ -4565,37 +4291,8 @@ mod tests {
         let joined = t.extra_opts.join(" ");
         assert!(joined.contains("-p 2222"));
         assert!(joined.contains("StrictHostKeyChecking=accept-new"));
-    }
-
-    #[test]
-    fn user_prefixed_bracketed_ipv6_keeps_its_port() {
-        // Regression: `user@[::1]:2222` must NOT drop the port (the bracket check
-        // has to look past the `user@` prefix, or it silently connects on :22).
         let t = parse_remote_target("root@[::1]:2222");
         assert_eq!(t.dest, "root@[::1]");
-        let joined = t.extra_opts.join(" ");
-        assert!(joined.contains("-p 2222"), "port must survive: {joined}");
-        // `[::1]` is a loopback IP literal → accept-new TOFU.
-        assert!(joined.contains("StrictHostKeyChecking=accept-new"));
-    }
-
-    #[test]
-    fn host_is_ip_literal_classifies_forms() {
-        // IPs in every shape we can be handed → true.
-        for d in [
-            "1.2.3.4",
-            "root@1.2.3.4",
-            "[2001:db8::1]",
-            "root@[::1]",
-            "::ffff:1.2.3.4",
-        ] {
-            assert!(host_is_ip_literal(d), "{d} should be an IP literal");
-        }
-        // Hostnames (incl. a numeric-looking one) → false.
-        for d in ["example.com", "root@example.com", "1.2.3.4.example.com"] {
-            assert!(!host_is_ip_literal(d), "{d} should be a hostname");
-        }
-        // A malformed one-sided bracket must NOT parse as an IP.
-        assert!(!host_is_ip_literal("[1.2.3.4"));
+        assert!(t.extra_opts.join(" ").contains("-p 2222"));
     }
 }

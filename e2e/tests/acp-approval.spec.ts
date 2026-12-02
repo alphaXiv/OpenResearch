@@ -8,7 +8,7 @@ async function selectApproval(page: Page, name: string) {
   await expect(page.getByRole('button', { name: new RegExp(`^Permissions: ${name}`) })).toBeVisible()
 }
 
-test('ACP approval defaults to asking, changes during a wait and survives a restart', async ({ page, project, agent, orx }, info) => {
+test('ACP approval defaults to asking, changes during a wait and survives a restart', async ({ page, project, agent, orx }) => {
   agent.script('Check the approval workflow.', [
     { permission: 'Inspect the test directory' },
     { permission: 'Read the test configuration' },
@@ -19,7 +19,6 @@ test('ACP approval defaults to asking, changes during a wait and survives a rest
   await expect(page.getByRole('button', { name: 'Allow this action', exact: true })).toBeVisible()
   await page.getByRole('button', { name: /^Permissions:/ }).click()
   await expect(page.getByRole('menuitemradio', { name: /^Ask(?:\s|$)/ })).toHaveAttribute('aria-checked', 'true')
-  await page.screenshot({ path: info.outputPath('ask.png') })
   await page.getByRole('menuitemradio', { name: /^Full access(?:\s|$)/ }).click()
   // A pending request is reconsidered on the ACP host's five-second status tick.
   await expect(page.getByText('Both requested actions completed.', { exact: true })).toBeVisible({ timeout: 15_000 })
@@ -34,7 +33,6 @@ test('ACP approval defaults to asking, changes during a wait and survives a rest
   await expect(page.getByText('Saved approval setting worked.', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: /^Permissions:/ }).click()
   await expect(page.getByRole('menuitemradio', { name: /^Full access(?:\s|$)/ })).toHaveAttribute('aria-checked', 'true')
-  await page.screenshot({ path: info.outputPath('auto-approve.png') })
   await page.keyboard.press('Escape')
 
   await selectApproval(page, 'Ask')

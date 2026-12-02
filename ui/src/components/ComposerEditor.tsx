@@ -34,7 +34,7 @@ import {
 import { createPortal } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 
-import { type CitedMessage, type HarnessId, type SkillInfo } from "../api";
+import type { CitedMessage, HarnessId, SkillInfo } from "../api";
 import { fmtBytes, ltr } from "../i18n";
 import { CITED_ID, refLabel } from "../agentMessages";
 import { commandDisplayName } from "../composerCommands";
@@ -84,7 +84,8 @@ const CHIP_TOKEN = new RegExp(
 function findChips(text: string, source: ChipSource): { from: number; to: number; chip: Chip }[] {
   const chips: { from: number; to: number; chip: Chip }[] = [];
   for (const match of text.matchAll(CHIP_TOKEN)) {
-    const { attachment: attachmentId, paperTitle, paperUrl, cited, command, quotedPath, path } = match.groups ?? {};
+    const groups: Partial<Record<string, string>> = match.groups ?? {};
+    const { attachment: attachmentId, paperTitle, paperUrl, cited, command, quotedPath, path } = groups;
     let chip: Chip | null = null;
     if (attachmentId) {
       const attachment = source.attachment(Number(attachmentId));
@@ -100,8 +101,9 @@ function findChips(text: string, source: ChipSource): { from: number; to: number
     } else if (command) {
       const name = command.toLowerCase();
       if (source.isCommand(name)) chip = { kind: "command", name, previewable: source.skill(name) !== undefined };
-    } else if (source.isPath(quotedPath ?? path)) {
-      chip = { kind: "file", path: quotedPath ?? path };
+    } else {
+      const target = quotedPath ?? path;
+      if (target !== undefined && source.isPath(target)) chip = { kind: "file", path: target };
     }
     if (chip) chips.push({ from: match.index, to: match.index + match[0].length, chip });
   }
@@ -307,7 +309,7 @@ function chips(source: () => ChipSource): Extension {
   const field = StateField.define<DecorationSet>({
     create: (state) => chipDecorations(state, source()),
     update: (value, transaction) =>
-      revealChanged(transaction) || transaction.effects.some((effect) => effect.is(refreshChips))
+      revealChanged(transaction) || transaction.effects.some((effect: StateEffect<unknown>) => effect.is(refreshChips))
         ? chipDecorations(transaction.state, source())
         : value,
     provide: (self) => [
@@ -542,8 +544,11 @@ export function ComposerEditor({
       ],
     });
 
+  const valueState = useRef(() => createState(value));
+  valueState.current = () => createState(value);
+
   useLayoutEffect(() => {
-    const view = new EditorView({ state: createState(value), parent: hostRef.current! });
+    const view = new EditorView({ state: valueState.current(), parent: hostRef.current! });
     viewRef.current = view;
     return () => {
       viewRef.current = null;
@@ -557,7 +562,7 @@ export function ComposerEditor({
     const view = viewRef.current;
     if (!view || (view.state.doc.toString() === value && shownDraftKey.current === draftKey)) return;
     shownDraftKey.current = draftKey;
-    view.setState(createState(value));
+    view.setState(valueState.current());
     setCapped(false);
     latest.current.onChange(value, value.length, false);
   }, [value, draftKey]);

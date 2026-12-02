@@ -8,7 +8,7 @@ import { ltr } from "../i18n";
 import { RefreshCw, X } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { type Changes, type UpdateStatus } from "../api";
+import type { Changes, UpdateStatus } from "../api";
 import type { Workspace } from "../workspace";
 import { getLocale } from "../paraglide/runtime.js";
 import { mutRestartApp } from "../queries/settings";
@@ -114,6 +114,7 @@ export function useRestartApp(status: UpdateStatus | null): RestartState {
         stopped = true;
       };
       window.addEventListener("orx:server-stopped", onStopped);
+      const isStopped = () => stopped;
       const done = () => stopped || retired();
       try {
         await mutRestartApp.runAsHeadlessPromise(workspace, work !== null, {});
@@ -131,7 +132,7 @@ export function useRestartApp(status: UpdateStatus | null): RestartState {
         }
         throw new Error(m.update_banner_restart_timed_out());
       } catch (e) {
-        if (stopped) return;
+        if (isStopped()) return;
         window.orxUpdateOverlay?.end();
         if (retired()) return;
         setError(e instanceof Error ? e.message : String(e));
@@ -315,7 +316,7 @@ export function UpdateBanner({ status, hasSidebar = false }: { status: UpdateSta
 
   return (
     <div
-      className={`update-banner flex items-center gap-2 shrink-0 min-h-11 py-1.5 px-3.5 ${hasSidebar ? "mac-titlebar:ps-titlebar-sidebar-controls" : "mac-titlebar:ps-titlebar-controls"} mac-titlebar:min-h-titlebar mac-titlebar:pt-px mac-titlebar:pb-0 win-titlebar:pe-win-controls text-sm text-text bg-accent-blue-subtle border-b border-b-accent-blue-border`}
+      className={`update-banner titlebar-banner flex items-center gap-2 shrink-0 min-h-11 py-1.5 px-3.5 ${hasSidebar ? "mac-titlebar:ps-titlebar-sidebar-controls" : "mac-titlebar:ps-titlebar-controls"} mac-titlebar:min-h-titlebar mac-titlebar:pt-px mac-titlebar:pb-0 win-titlebar:pe-win-controls text-sm text-text bg-accent-blue-subtle border-b border-b-accent-blue-border`}
       role="status"
     >
       <RefreshCw size={14} className={`shrink-0 text-accent-blue-strong${restarting ? " animate-spin" : ""}`} />

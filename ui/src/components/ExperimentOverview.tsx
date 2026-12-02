@@ -3,9 +3,7 @@ import { m } from "../paraglide/messages.js";
 import { getLocale } from "../paraglide/runtime.js";
 import {
   ArrowUpRight,
-  CalendarDays,
   ChartLine,
-  Clock3,
   FolderTree,
   GitCommitHorizontal,
   GitCompareArrows,
@@ -21,7 +19,7 @@ import {
 } from "../api";
 import { autoDir, fmtNumber, ltr } from "../i18n";
 import { capitalized } from "../runMonitor/words";
-import { noticeRun, runActive, runDisplay, runDuration, runNeverStarted, runResult } from "../runDisplay";
+import { noticeRun, runActive, runDisplay, runDuration, runResult } from "../runDisplay";
 import { tabOpenGestureHandlers, type TabOpenIntent } from "../tabPreview";
 import { BackendBadge } from "./BackendLogos";
 import { BranchPill } from "./BranchPill";
@@ -41,11 +39,6 @@ const EXPERIMENT_OVERVIEW_SECTION_CLASS_NAME = [
   "experiment-overview-section mt-5.5 pt-4.5 border-t border-t-border-variant",
   "[&_h2]:mt-0 [&_h2]:mx-0 [&_h2]:mb-3.5 [&_h2]:text-text [&_h2]:text-sm",
   "[&_h2]:font-semibold",
-].join(" ");
-
-const EXPERIMENT_OVERVIEW_COMMAND_CLASS_NAME = [
-  "experiment-overview-command block mt-3 text-text text-sm",
-  "wrap-anywhere",
 ].join(" ");
 
 function fmtDate(ms: number): string {
@@ -108,6 +101,7 @@ export function ExperimentOverview({
   const chatSessionId = chatDeleted ? null : experiment.chatSessionId;
   const openFile: OpenFile = (path, line, exp, ref, intent) => onOpenFile(path, chatSessionId, line, exp, ref, intent);
   const hasTrackio = run !== null && trackioRunUrl(trackio, run.id) !== null;
+  const command = run?.command || experiment.runCommand;
 
   useEffect(() => {
     if (overview.current) overview.current.scrollTop = 0;
@@ -175,44 +169,22 @@ export function ExperimentOverview({
         )}
 
         <section className={EXPERIMENT_OVERVIEW_SECTION_CLASS_NAME}>
-          <h2>{runHeading}</h2>
+          <div className="mb-3.5 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-sm [&_svg]:text-muted">
+            <h2 className="mb-0!">{runHeading}</h2>
+            {run && (
+              <span className="flex min-w-0 items-center gap-3.5">
+                {run.exitCode != null && run.exitCode !== 0 && <span>{m.experiment_overview_exit()} {run.exitCode}</span>}
+                <BackendBadge backend={run.backend} />
+              </span>
+            )}
+          </div>
           {run && (
             <>
-              <div className="experiment-overview-meta flex items-center flex-wrap gap-y-2.5 gap-x-4.5 text-text text-sm [&_svg]:text-muted [&_.backend-badge]:text-text [&_.status-badge]:text-text [&_>_span]:inline-flex [&_>_span]:items-center [&_>_span]:gap-1 [&_code]:text-text [&_code]:text-xs">
-                <StatusBadge {...runDisplay(run)} className="max-w-full" />
-                <BackendBadge backend={run.backend} />
-                {run.startedAt != null && (
-                  <span title={m.experiment_overview_started()}>
-                    <CalendarDays size={14} />
-                    {fmtDate(run.startedAt)}
-                  </span>
-                )}
-                {!runNeverStarted(run) && (
-                  <span title={m.experiment_overview_duration()}>
-                    <Clock3 size={14} />
-                    {runDuration(run, now)}
-                  </span>
-                )}
-                {run.commitSha && (
-                  <span title={m.experiment_overview_commit()}>
-                    <GitCommitHorizontal size={14} />
-                    <code>{run.commitSha.slice(0, 7)}</code>
-                  </span>
-                )}
-                {run.exitCode !== null &&
-                  run.exitCode !== undefined &&
-                  run.exitCode !== 0 && (
-                    <span>{m.experiment_overview_exit()} {run.exitCode}</span>
-                  )}
-              </div>
-              {run.command && (
-                <code className={EXPERIMENT_OVERVIEW_COMMAND_CLASS_NAME}>$ {run.command}</code>
-              )}
               <RunPage key={run.id} run={run} name={experiment.slug} chatSessionId={experiment.chatSessionId} now={now} />
-              {attentionRun && !((run.monitor || run.status === "failed") && attentionRun.id === run.id) && <RunContactNotice run={attentionRun} className="mt-4" />}
+              {attentionRun && !((run.monitor || run.status === "failed") && attentionRun.id === run.id) && <RunContactNotice run={attentionRun} className="mt-3" />}
               {result && (
                 <div
-                  className={`experiment-overview-result mt-4 [&.failed]:text-accent-red ${run.status === "failed" ? "failed" : ""}`}
+                  className={`experiment-overview-result mt-6 [&.failed]:text-accent-red ${run.status === "failed" ? "failed" : ""}`}
                 >
                   <Md text={result} onOpenFile={openFile} />
                 </div>
@@ -224,12 +196,12 @@ export function ExperimentOverview({
         {runs.length > 0 && (
           <section className={`${EXPERIMENT_OVERVIEW_SECTION_CLASS_NAME} @container`}>
             <h2>{m.experiment_overview_run_history()}</h2>
-            <div className="experiment-run-history divide-y divide-border-variant [&_button]:w-full [&_button]:grid [&_button]:grid-cols-[minmax(56px,_0.5fr)_minmax(100px,_0.9fr)_minmax(0,_2.2fr)_minmax(64px,_0.6fr)_60px_16px] [&_button]:items-center [&_button]:gap-3.5 [&_button]:py-3 [&_button]:px-0.5 [&_button]:text-text [&_button]:text-start [&_button]:text-sm [&_button:hover]:bg-surface @max-lg:[&_button]:grid-cols-[48px_minmax(0,_1fr)_40px_16px] @max-lg:[&_button]:gap-y-1">
+            <div className="experiment-run-history -mt-3 -mb-3 divide-y divide-border-variant [&_button]:w-full [&_button]:grid [&_button]:grid-cols-[minmax(56px,_0.5fr)_minmax(100px,_0.9fr)_minmax(0,_2.2fr)_minmax(64px,_0.6fr)_60px_16px] [&_button]:items-center [&_button]:gap-3.5 [&_button]:py-3 [&_button]:px-0.5 [&_button]:text-text [&_button]:text-start [&_button]:text-sm @max-lg:[&_button]:grid-cols-[48px_minmax(0,_1fr)_40px_16px] @max-lg:[&_button]:gap-y-1">
               {runs.map((attempt, index) => (
                 <button
                   key={attempt.id}
                   aria-current={attempt.id === run?.id ? true : undefined}
-                  className="focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus focus-visible:-outline-offset-2"
+                  className="relative isolate outline-none before:absolute before:inset-y-0 before:-inset-x-1.5 before:-z-10 before:rounded-sm hover:before:bg-surface focus-visible:before:outline-2 focus-visible:before:outline-solid focus-visible:before:outline-focus focus-visible:before:-outline-offset-2"
                   {...tabOpenGestureHandlers<HTMLButtonElement>((intent) =>
                     onOpenRun(attempt.id, intent),
                   )}
@@ -262,6 +234,12 @@ export function ExperimentOverview({
               repo={project.githubEnabled ? project.githubRepo : ""}
               branch={experiment.branchName}
            />
+            {run?.commitSha && (
+              <span title={m.experiment_overview_commit()}>
+                <GitCommitHorizontal size={14} aria-hidden="true" />
+                <code>{run.commitSha.slice(0, 7)}</code>
+              </span>
+            )}
             {parentExperiment && (
               <span>
                 {m.experiment_overview_from()} <code>{parentExperiment.slug}</code>
@@ -271,9 +249,7 @@ export function ExperimentOverview({
               {m.experiment_overview_created()} {timeAgo(experiment.createdAt)}
             </span>
           </div>
-          {experiment.runCommand !== run?.command && (
-            <code className={EXPERIMENT_OVERVIEW_COMMAND_CLASS_NAME}>$ {experiment.runCommand}</code>
-          )}
+          {command && <code className="experiment-overview-command mt-3 block text-xs text-ink-subtext wrap-anywhere">$ {command}</code>}
         </section>
 
         {run?.monitor && <RunDetails key={`details:${run.id}`} run={run} className="mt-5.5 border-t border-t-border-variant pt-4.5" />}

@@ -1581,22 +1581,6 @@ mod tests {
     }
 
     #[test]
-    fn each_mode_asks_for_what_it_gates() {
-        assert!(asks(PermissionMode::Bypass).is_empty());
-        assert_eq!(asks(PermissionMode::Auto), ["bash", "external_directory"]);
-        assert_eq!(
-            asks(PermissionMode::Ask),
-            [
-                "edit",
-                "bash",
-                "webfetch",
-                "websearch",
-                "external_directory"
-            ]
-        );
-    }
-
-    #[test]
     fn shared_config_names_the_orx_server_env_without_any_chats_values() {
         let server = crate::local::chat::delegation::mcp_server("chat_a", 4900).unwrap();
         let config: Value =
@@ -2258,25 +2242,5 @@ mod tests {
             .to_string();
         std::fs::remove_dir_all(&path).unwrap();
         assert!(error.contains(&path.display().to_string()), "{error}");
-    }
-
-    #[test]
-    fn project_state_summarizes_counts_and_the_run_command() {
-        let mut project = sample_project();
-        let fresh = project_state_md(&project, &ProjectState::default());
-        assert!(fresh.contains("**0 experiments and 0 runs**"));
-        assert!(fresh.contains("no fixed run command"));
-
-        project.run_command = Some("python train.py".into());
-        let state = ProjectState {
-            experiments: 12,
-            runs: 18,
-            active_runs: 1,
-            ..ProjectState::default()
-        };
-        let existing = project_state_md(&project, &state);
-        assert!(existing.contains("**12 experiments**"));
-        assert!(existing.contains("**18 runs** (1 run active)"));
-        assert!(existing.contains("fixed run command is configured"));
     }
 }

@@ -306,7 +306,7 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
   const [oauth, setOauth] = useState<(OpenCodeSignIn & { replaced: boolean }) | null>(null);
   /** What OpenCode asks before a sign-in starts, such as GitHub's deployment type. */
   const [questions, setQuestions] = useState<{ signIn: OAuthSignIn; from: AgentTile; fields: OpenCodeFormField[] } | null>(null);
-  const [answers, setAnswers] = useState<Record<string, OpenCodeAnswer>>({});
+  const [answers, setAnswers] = useState<Partial<Record<string, OpenCodeAnswer>>>({});
   const [name, setName] = useState("");
   /** Null until the user picks one: the tile's mark on its colour. */
   const [icon, setIcon] = useState<AgentIcon | null>(null);
@@ -342,7 +342,7 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
   // How OpenCode signs in to a provider from its list, sign-ins before keys.
   const ways: (OAuthSignIn | KeySignIn)[] = entry && tile ? [
     ...entry.methods.flatMap((item): OAuthSignIn[] => item.type === "oauth" && !item.label.endsWith("(legacy)") ? [{ kind: "oauth", integration: entry.id, method: item.id, label: item.label }] : []),
-    ...entry.methods.flatMap((item): KeySignIn[] => item.type === "key" ? [{ kind: "key", id: entry.id, platform: tile.name, keyUrl: listing?.keyUrl }] : []),
+    ...entry.methods.flatMap((item): KeySignIn[] => item.type === "key" ? [{ kind: "key", id: entry.id, platform: tile.name, keyUrl: listing.keyUrl }] : []),
   ] : [];
 
   const harnessFor = (signIn: SignIn) =>
@@ -376,8 +376,10 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
     : saved?.kind === "own" ? methodHarness?.id ?? null
     : saved && !saved.replaced ? `opencode:${saved.id}`
     : (method?.kind === "agent" || method?.kind === "native") && methodHarness && !workingAtStart.current.get(methodHarness.id) ? methodHarness.id : null;
-  useEffect(() => onAdding?.(adding), [adding]);
-  useEffect(() => () => onAdding?.(null), []);
+  const onAddingRef = useRef(onAdding);
+  onAddingRef.current = onAdding;
+  useEffect(() => { onAddingRef.current?.(adding); }, [adding]);
+  useEffect(() => () => { onAddingRef.current?.(null); }, []);
   const backedByOpenCode = method?.kind === "key" || method?.kind === "oauth" || method?.kind === "opencode" || method?.kind === "endpoint";
   const profileEntry = saved?.kind === "profile" ? harnesses.find((h) => h.profile?.id === saved.id) : undefined;
   const modelsReady = !checking && (backedByOpenCode ? opencodeReady && !opencode?.catalogPending : Boolean((profileEntry ?? methodHarness)?.agentReady));
@@ -396,13 +398,15 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
 
   // Saved keys and endpoints reach OpenCode's catalog only once it re-checks. Before paint, so the step never
   // shows the catalog from before the sign-in.
+  const backedByOpenCodeRef = useRef(backedByOpenCode);
+  backedByOpenCodeRef.current = backedByOpenCode;
   useLayoutEffect(() => {
-    if (step !== "name" || !backedByOpenCode || !opencodeReady) return;
+    if (step !== "name" || !backedByOpenCodeRef.current || !opencodeReady) return;
     let current = true;
     setChecking(true);
     void refreshHarness("opencode").catch(() => {}).finally(() => { if (current) setChecking(false); });
     return () => { current = false; };
-  }, [step, opencodeReady]);
+  }, [step, opencodeReady, refreshHarness]);
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -453,7 +457,8 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
           setName(name);
         }
         : () => createProfile(signIn, from);
-      void (signIn.harness === "claude-code" ? warnFirst(start, () => leave("provider")) : start());
+      if (signIn.harness === "claude-code") void warnFirst(start, () => leave("provider"));
+      else start();
     }
     if (signIn?.kind === "oauth" && canSignIn) void startOAuth(signIn, from);
   };
@@ -475,17 +480,21 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
   };
   // Once, though development renders mount twice: picking a tile may start a sign-in.
   const opened = useRef(false);
-  useEffect(() => {
+  const openTile = useRef(() => {});
+  openTile.current = () => {
     const start = opening && [...RECOMMENDED_TILES, endpointTile].find((candidate) => candidate.id === opening);
     const shown = start && offered(start);
     if (opened.current || !shown) return;
     opened.current = true;
     if (step === "provider") pick(shown);
-  }, [harnessQuery.data]);
+  };
+  useEffect(() => { openTile.current(); }, [harnessQuery.data]);
   // A provider OpenCode signs in to only one way starts it as soon as OpenCode lists it.
-  useLayoutEffect(() => {
+  const chooseOnlyWay = useRef(() => {});
+  chooseOnlyWay.current = () => {
     if (method?.kind === "opencode" && ways.length === 1) choose(ways[0]);
-  }, [method, ways.length]);
+  };
+  useLayoutEffect(() => { chooseOnlyWay.current(); }, [method, ways.length]);
   const discard = async () => {
     if (oauth && !signedIn) await api.cancelOpenCodeSignIn(oauth.attempt).catch(() => {});
     if (saved?.kind === "profile") await api.removeAgentProfile(saved.id);
@@ -531,7 +540,7 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
     setStep("name");
   });
   const connectEndpoint = () => run(async () => {
-    const request = endpoint.request;
+    const { request } = endpoint;
     if (!request) return;
     const { model, created } = await api.connectLocalModel(request);
     const id = model.slice(0, model.indexOf("/"));
@@ -717,11 +726,14 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
     primary = <Button type="submit" form={formId} variant="primary" disabled={(!key.trim() && !saved) || disabled}>{busy && <Spinner />}{m.onboarding_continue()}</Button>;
   } else if (step === "signin" && method?.kind === "oauth" && questions && !oauth) {
     const shown = askedFields(questions.fields, answers);
-    const answered = Object.fromEntries(shown.flatMap((field) => answers[field.key] === undefined || answers[field.key] === "" ? [] : [[field.key, answers[field.key]]]));
+    const answered = Object.fromEntries(shown.flatMap((field) => {
+      const answer = answers[field.key];
+      return answer === undefined || answer === "" ? [] : [[field.key, answer]];
+    }));
     body = <SignInQuestions formId={formId} fields={shown} answers={answers} disabled={disabled}
       onAnswer={(key, value) => setAnswers((current) => ({ ...current, [key]: value }))}
       onSubmit={() => void startOAuth(questions.signIn, questions.from, answered)} />;
-    primary = <Button type="submit" form={formId} variant="primary" disabled={shown.some((field) => field.required && answered[field.key] === undefined) || disabled}>
+    primary = <Button type="submit" form={formId} variant="primary" disabled={shown.some((field) => field.required && !(field.key in answered)) || disabled}>
       {busy && <Spinner />}{m.onboarding_continue()}
     </Button>;
   } else if (step === "signin" && method?.kind === "oauth") {
@@ -1005,7 +1017,7 @@ function MethodList({ methods, disabled }: { methods: { label: string; detail: s
 }
 
 /** The questions shown for `answers`: each field only while its every `when` holds. */
-function askedFields(fields: OpenCodeFormField[], answers: Record<string, OpenCodeAnswer>) {
+function askedFields(fields: OpenCodeFormField[], answers: Partial<Record<string, OpenCodeAnswer>>) {
   return fields.filter((field) => (field.when ?? []).every((rule) => {
     const answer = answers[rule.key];
     return answer !== undefined && (rule.op === "eq") === (answer === rule.value);
@@ -1016,7 +1028,7 @@ function askedFields(fields: OpenCodeFormField[], answers: Record<string, OpenCo
 function SignInQuestions({ formId, fields, answers, disabled, onAnswer, onSubmit }: {
   formId: string;
   fields: OpenCodeFormField[];
-  answers: Record<string, OpenCodeAnswer>;
+  answers: Partial<Record<string, OpenCodeAnswer>>;
   disabled: boolean;
   onAnswer: (key: string, value: OpenCodeAnswer) => void;
   onSubmit: () => void;
@@ -1100,7 +1112,7 @@ function OAuthPanel({ signIn, disabled, onComplete, onRetry }: {
       });
     }, 1500 * 2 ** misses);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [signIn.attempt, status, misses]);
+  }, [signIn.attempt, status, misses, getOpenCodeSignIn]);
 
   const send = async () => {
     if (!code.trim() || sending) return;
@@ -1206,7 +1218,7 @@ function ModelList({ models, harness, owner }: { models: HarnessModel[]; harness
   const own = (model: HarnessModel) => owner && model.displayName?.endsWith(` · ${owner}`) ? { ...model, displayName: model.displayName.slice(0, -` · ${owner}`.length) } : model;
   const lines = agentModelLines(harness ?? "opencode", models.map(own));
   if (lines.length <= 1) {
-    const model = lines[0].offers[0].model;
+    const { model } = lines[0].offers[0];
     return <p className="m-0 flex items-center gap-2 text-sm wrap-anywhere"><ModelMark model={model} harness={harness} size={16} />{models.length === 1 ? harnessModelLabel(model) : tidyModelName(lines[0].label)}</p>;
   }
   const shown = lines.slice(0, 10);

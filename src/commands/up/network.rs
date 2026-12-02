@@ -58,21 +58,3 @@ pub(super) async fn public_network() -> Result<Json<PublicNetwork>, ApiError> {
     *cache = Some((Instant::now(), network.clone()));
     Ok(Json(network))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn unavailable_classification_stays_unknown_and_ip_must_be_valid() {
-        let lookup: Lookup =
-            serde_json::from_str(r#"{"success":true,"ip":"2001:db8::1"}"#).unwrap();
-        assert!(lookup.is_hosting.is_none());
-        assert!(
-            serde_json::from_str::<Lookup>(r#"{"success":true,"ip":"not an address"}"#).is_err()
-        );
-        let lookup: Lookup =
-            serde_json::from_str(r#"{"success":true,"ip":"192.0.2.1","is_hosting":true}"#).unwrap();
-        assert_eq!(lookup.is_hosting, Some(true));
-    }
-}

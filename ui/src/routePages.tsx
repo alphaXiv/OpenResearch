@@ -15,6 +15,7 @@ import { OfflineBanner } from "./components/OfflineBanner";
 import { WorkspaceConnection } from "./components/WorkspaceConnection";
 import { UpdateBanner, useUpdateStatus } from "./components/UpdateBanner";
 import { DesktopAppBanner } from "./components/DesktopAppBanner";
+import { AnnouncementBanner } from "./components/AnnouncementBanner";
 import { Button, Spinner, showAlert } from "./components/ui";
 
 export function RoutePending() {
@@ -89,11 +90,11 @@ export function ProjectsPage() {
 
   return (
     <div className="app flex flex-col h-full">
-      {runtime.kind === "local" && <><OfflineBanner /><UpdateBanner status={status} /></>}
+      {runtime.kind === "local" && <><OfflineBanner /><UpdateBanner status={status} /><AnnouncementBanner /></>}
       <DesktopAppBanner />
       {error && (!projects || !state) ? <RouteFailure error={error} reset={retry} />
         : !projects || !state ? <RoutePending />
-          : agentSetup && runtime.kind === "ssh" ? (
+          : agentSetup ? (
             <Onboarding remote host={runtime.session.host} preferredAgent={state.preferredAgent}
               onDone={(next) => queryClient.setQueryData(getUiStateQuery().queryKey, next)} />
           ) : onboarding ? (

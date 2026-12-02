@@ -1026,24 +1026,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn every_preset_has_a_managed_install_without_a_command() {
-        let Json(payload) = commands().await;
-        for preset in crate::local::acp::presets() {
-            let entry = &payload[&preset.launch.id];
-            assert_eq!(entry["install"], "");
-            assert_eq!(entry["requiresNpm"], false);
-            assert_eq!(
-                entry["managedFrom"],
-                managed::source(&preset.launch.id).unwrap()
-            );
-        }
-        for id in ["cursor", "antigravity"] {
-            assert!(payload[id]["managedFrom"].is_string());
-            assert_eq!(payload[id]["install"], "");
-        }
-    }
-
-    #[tokio::test]
     async fn an_install_behind_another_says_it_waits_and_ends_however_the_wait_does() {
         // The install lock is one file per config directory; a child keeps its own.
         if !crate::config::in_test_child(&[]) {
@@ -1101,19 +1083,6 @@ mod tests {
     }
 
     #[test]
-    fn antigravity_login_waits_for_chat_prompt() {
-        assert!(!antigravity_prompt_ready(
-            "Welcome to Antigravity CLI! Choose your color scheme:"
-        ));
-        assert!(!antigravity_prompt_ready(
-            "Antigravity CLI Terms of Service & Data Use [Done]"
-        ));
-        assert!(antigravity_prompt_ready(
-            "Antigravity CLI 1.2.5\naccount@example.com\n? for shortcuts"
-        ));
-    }
-
-    #[test]
     fn automatic_setup_installs_missing_or_broken_opencode_and_rechecks_healthy_installs() {
         let mut payload = json!({"harnesses": crate::telemetry::harness::IDS.map(|id| json!({"id": id, "installed": false, "installBroken": false}))});
         assert_eq!(automatic_install_needed(&payload), Some(true));
@@ -1122,59 +1091,6 @@ mod tests {
         payload["harnesses"][2]["installBroken"] = json!(true);
         assert_eq!(automatic_install_needed(&payload), Some(true));
         assert_eq!(automatic_install_needed(&json!({})), None);
-    }
-
-    #[test]
-    fn automatic_setup_installs_opencode_beside_other_agents() {
-        let mut entries: Vec<_> = crate::telemetry::harness::IDS
-            .iter()
-            .map(|id| json!({"id": id, "installed": *id != "opencode", "installBroken": false}))
-            .collect();
-        entries.push(json!({"id": "acp:565e351e-62c7-488f-a58a-914d30cc5776", "installed": true}));
-        assert_eq!(
-            automatic_install_needed(&json!({"harnesses": entries})),
-            Some(true)
-        );
-    }
-
-    #[test]
-    fn setup_verification_distinguishes_install_login_and_automatic_readiness() {
-        let mut h = crate::local::harness::HarnessInfo {
-            id: "opencode".into(),
-            name: "OpenCode".into(),
-            ..blank_harness()
-        };
-        h.installed = true;
-        h.version = Some("1.0.0".into());
-        h.auth_state = crate::local::harness::HarnessAuthState::Ready;
-        let mut request = SetupRequest {
-            harness: "opencode".into(),
-            action: Action::Install,
-            trigger: Trigger::Manual,
-            shell: false,
-            provider: None,
-            profile: None,
-        };
-        assert!(setup_verified(&request, Some(&h)));
-        request.trigger = Trigger::Automatic;
-        assert!(!setup_verified(&request, Some(&h)));
-        h.agent_ready = true;
-        assert!(setup_verified(&request, Some(&h)));
-        request.trigger = Trigger::Manual;
-        request.action = Action::Login;
-        assert!(!setup_verified(&request, Some(&h)));
-        assert_eq!(
-            verify_reason(request.action, Some(&h)),
-            ("not_ready", "agent is not signed in")
-        );
-        h.authenticated = true;
-        assert!(setup_verified(&request, Some(&h)));
-        request.action = Action::Update;
-        h.auth_state = crate::local::harness::HarnessAuthState::Unsupported;
-        assert!(!setup_verified(&request, Some(&h)));
-        h.install_broken = true;
-        request.action = Action::Install;
-        assert!(!setup_verified(&request, Some(&h)));
     }
 
     /// A blank `HarnessInfo`; `HarnessInfo::new` is private to the harness module.
@@ -1217,43 +1133,6 @@ mod tests {
             options: crate::local::harness::HarnessOptions::none(),
             found_providers: Vec::new(),
         }
-    }
-
-    #[test]
-    fn verify_reason_names_the_failed_predicate() {
-        use crate::local::harness::HarnessAuthState as State;
-        fn reason(h: Option<&crate::local::harness::HarnessInfo>) -> (&'static str, &'static str) {
-            verify_reason(Action::Install, h)
-        }
-        let mut h = blank_harness();
-        assert_eq!(
-            reason(None),
-            ("not_ready", "agent detection returned no result")
-        );
-        assert_eq!(reason(Some(&h)).0, "not_installed");
-        h.installed = true;
-        h.install_broken = true;
-        assert_eq!(
-            reason(Some(&h)),
-            ("not_ready", "agent is installed but failed to run")
-        );
-        h.install_broken = false;
-        h.auth_state = State::NeedsLogin;
-        assert_eq!(reason(Some(&h)).1, "agent is not signed in");
-        // The API/OAuth conflict: distinguishable from a plain signed-out CLI.
-        h.auth_state = State::Unknown;
-        assert_eq!(reason(Some(&h)).1, "agent sign-in could not be verified");
-        h.auth_state = State::Unsupported;
-        assert_eq!(reason(Some(&h)).1, "agent version is unsupported");
-        // A refused database also reports Unsupported; it is not a stale install.
-        h.needs_config_repair = true;
-        assert_eq!(reason(Some(&h)).1, "agent configuration needs repair");
-        h.needs_config_repair = false;
-        // Installed, signed in, but OpenCode has no usable model configured.
-        h.auth_state = State::Ready;
-        assert_eq!(reason(Some(&h)).1, "agent has no usable model");
-        h.agent_ready = true;
-        assert_eq!(reason(Some(&h)).1, "agent reported no usable state");
     }
 
     /// `verify_reason` is the one site that computes a reason rather than

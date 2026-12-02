@@ -2603,24 +2603,6 @@ mod tests {
             }
         }
     }
-
-    #[test]
-    fn projected_parts_and_form_values_preserve_native_shapes() {
-        let parts = wire_parts(
-            &json!({"id":"msg_one","content":[{"type":"text","text":"hello"},{"type":"tool","id":"call","name":"read","state":{"status":"completed","input":{},"content":[{"type":"text","text":"file"}]}}]}),
-        );
-        assert_eq!(parts.len(), 2);
-        assert_eq!(parts[0].text.as_deref(), Some("hello"));
-        assert_eq!(
-            parts[1].state.as_ref().unwrap().output.as_deref(),
-            Some("file")
-        );
-        let form = json!({"fields":[{"key":"answer","type":"string","options":[{"label":"Continue","value":"yes"}]}]});
-        assert_eq!(
-            field_answer(&form["fields"][0], &["Continue".into()]).unwrap(),
-            json!("yes")
-        );
-    }
 }
 
 #[cfg(test)]

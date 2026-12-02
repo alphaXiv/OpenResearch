@@ -963,6 +963,10 @@ mod tests {
             assert_eq!(config["permission"]["bash"], "ask");
             assert_eq!(config["small_model"], "global/small");
         }
+
+        let mut malformed = json!({"agents":{"title":"invalid"}});
+        assert!(merge_generation_models(&mut malformed, "custom/model").is_err());
+        assert_eq!(malformed["agents"]["title"], "invalid");
     }
 
     #[test]
@@ -1002,13 +1006,6 @@ mod tests {
             format!("{:?}", untouched.as_std().get_envs().collect::<Vec<_>>()),
             before
         );
-    }
-
-    #[test]
-    fn malformed_agent_overrides_fail_without_replacing_them() {
-        let mut config = json!({"agents":{"title":"invalid"}});
-        assert!(merge_generation_models(&mut config, "custom/model").is_err());
-        assert_eq!(config["agents"]["title"], "invalid");
     }
 
     #[tokio::test]

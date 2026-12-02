@@ -11,7 +11,8 @@ const DISCOVERED_PAPER = /"id":\s*"((?:[^"\\]|\\.)*)",\s*"title":\s*"((?:[^"\\]|
 
 function jsonString(escaped: string): string | undefined {
   try {
-    return JSON.parse(`"${escaped}"`);
+    const value: unknown = JSON.parse(`"${escaped}"`);
+    return typeof value === "string" ? value : undefined;
   } catch {
     return undefined;
   }
@@ -39,7 +40,7 @@ export function discoveredPapers(outputs: string[]): Map<string, PaperMeta> {
  * `# title`, its authors, then a line starting with the publication date. */
 export function paperHeader(output: string): PaperMeta | null {
   const [heading, ...rest] = output.split(/\r?\n/, 4);
-  if (!heading?.startsWith("# ")) return null;
+  if (!heading.startsWith("# ")) return null;
   const dated = (line: string) => /^\d{4}\b/.test(line);
   const byline = rest[0] && !dated(rest[0]) && !/^[A-Z][A-Za-z]*:\s/.test(rest[0]) ? rest[0] : null;
   const date = rest.find(dated);
@@ -53,8 +54,8 @@ export function paperHeader(output: string): PaperMeta | null {
 
 /** A name's family name: the part before a comma, else the last word. */
 export function familyName(name: string): string {
-  const [family, given] = name.split(",");
-  return given === undefined ? name.trim().split(/\s+/).at(-1) ?? name : family.trim();
+  const comma = name.indexOf(",");
+  return comma === -1 ? name.trim().split(/\s+/).at(-1) ?? name : name.slice(0, comma).trim();
 }
 
 /** The metric a run card plots: validation before training metrics, losses
@@ -125,7 +126,7 @@ export function linkedPapers(markdown: string): Array<Omit<CitedPaper, "read" | 
 
 /** One key for a paper however it was named: arXiv ids without their version, DOIs in lower case. */
 export function paperKey(source: LitSource, id: string): string {
-  const linked = linkedPapers(id.trim())[0];
+  const linked = linkedPapers(id.trim()).at(0);
   const [paperSource, paperId] = linked ? [linked.source, linked.id] : [source, id];
   const bare = paperId.trim().toLowerCase().replace(/^(?:doi|arxiv|pmid):/, "");
   return paperSource === "alphaxiv" ? `arxiv:${bare.replace(/v\d+$/, "")}` : `work:${bare}`;

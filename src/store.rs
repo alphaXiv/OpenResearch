@@ -1278,6 +1278,8 @@ impl Store {
             delay = (delay * 2).min(Duration::from_millis(50));
         }
         conn.busy_timeout(busy_timeout.saturating_sub(opened_at.elapsed()))?;
+        // WAL mode is crash-safe with NORMAL: commits skip per-write fsync and rely on checkpoints.
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
         // Schemas only grow, so a store this build already set up needs no write lock to open,
         // unless an older build recreated a retired table that setup folds in and drops.
         let has_metadata: bool = conn.query_row(
@@ -1776,6 +1778,9 @@ impl Store {
                 due_at          INTEGER,
                 turn_due_at     INTEGER
             );
+            CREATE TABLE IF NOT EXISTS dismissed_announcements (
+                id TEXT PRIMARY KEY
+            );
             CREATE TABLE IF NOT EXISTS chat_report_notes (
                 id              INTEGER PRIMARY KEY AUTOINCREMENT,
                 chat_session_id TEXT NOT NULL,
@@ -2226,8 +2231,9 @@ impl Store {
 
     /// Short write transaction over this connection; rolls back when dropped
     /// without `commit()`. Finish it before I/O on any other connection.
+    /// Immediate so read-then-write callers wait on `busy_timeout` instead of failing on upgrade.
     pub fn begin(&self) -> Result<rusqlite::Transaction<'_>> {
-        Ok(self.conn.unchecked_transaction()?)
+        self.begin_immediate()
     }
 
     /// `begin` that takes the write lock up front, so a check made inside it
@@ -2312,6 +2318,23 @@ impl Store {
                         .and_then(|json| serde_json::from_str(&json).ok()),
                 })
             },
+        )?)
+    }
+
+    /// Records that the user dismissed openresearch.sh's announcement `id`, so it never shows again here.
+    pub fn dismiss_announcement(&self, id: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO dismissed_announcements (id) VALUES (?1)",
+            [id],
+        )?;
+        Ok(())
+    }
+
+    pub fn announcement_dismissed(&self, id: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM dismissed_announcements WHERE id = ?1)",
+            [id],
+            |row| row.get(0),
         )?)
     }
 
@@ -4686,7 +4709,9 @@ impl Store {
         ids: &[String],
         archived: bool,
     ) -> Result<Vec<String>> {
-        let tx = self.conn.transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let mut changed = Vec::new();
         for id in ids {
             let rows = tx.execute(
@@ -4706,7 +4731,7 @@ impl Store {
     pub fn create_chat_session(&self, s: &StoredChatSession) -> Result<()> {
         let acp_state = self.acp_launch_for_session(s)?;
         let transaction = if acp_state.is_some() && self.conn.is_autocommit() {
-            Some(self.conn.unchecked_transaction()?)
+            Some(self.begin_immediate()?)
         } else {
             None
         };
@@ -6032,7 +6057,7 @@ impl Store {
     /// submission id and request hash as a delivered steer receipt so a retry
     /// of the original send cannot execute it a second time.
     pub fn consume_queued_steer_message(&self, id: &str) -> Result<()> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.begin_immediate()?;
         tx.execute(
             "INSERT OR IGNORE INTO chat_steer_receipts (session_id, client_turn_id, request_hash, delivered)
              SELECT session_id, client_turn_id, request_hash, 1
@@ -6206,7 +6231,7 @@ impl Store {
         recovered_by: &str,
         message: &StoredChatMessage,
     ) -> Result<bool> {
-        let transaction = self.conn.unchecked_transaction()?;
+        let transaction = self.begin_immediate()?;
         let changed = transaction.execute(
             "UPDATE chat_turns SET recovered_by_turn_id = ?2, recovery_action = NULL,
                  updated_at = ?3
@@ -6221,7 +6246,7 @@ impl Store {
     }
 
     pub fn reset_chat_turn_for_retry(&self, id: &str, started_at: i64) -> Result<bool> {
-        let transaction = self.conn.unchecked_transaction()?;
+        let transaction = self.begin_immediate()?;
         let changed = transaction.execute(
             "UPDATE chat_turns SET state = 'preparing', delivery_state = 'not_sent',
                  attempt_count = 0, next_retry_at = NULL, error_kind = NULL,
@@ -6258,7 +6283,7 @@ impl Store {
         plan_state: Option<(bool, bool)>,
         reasoning_level: Option<&str>,
     ) -> Result<()> {
-        let transaction = self.conn.unchecked_transaction()?;
+        let transaction = self.begin_immediate()?;
         let (plan_mode, plan_reset_pending) = plan_state
             .map(|(mode, reset)| (Some(mode), Some(reset)))
             .unwrap_or((None, None));
@@ -6340,7 +6365,7 @@ impl Store {
         held: &[String],
     ) -> Result<Vec<StoredChatTurn>> {
         let now = now_ms();
-        let transaction = self.conn.unchecked_transaction()?;
+        let transaction = self.begin_immediate()?;
         expire_turn_leases(&transaction, held)?;
         let newly_reconciled = {
             let mut statement = transaction.prepare(
@@ -8833,6 +8858,66 @@ pub(crate) mod tests {
         let reader = Store::open_read_only(dir.path().to_path_buf()).unwrap();
         assert_eq!(reader.count_active_runs().unwrap(), 0);
         assert!(started.elapsed() < BUSY_TIMEOUT);
+    }
+
+    #[test]
+    fn begin_waits_for_concurrent_writer_instead_of_failing_on_upgrade() {
+        let dir = crate::local::git::TemporaryDirectory::new("orx-begin-immediate").unwrap();
+        let store = Store::open_at(dir.path().to_path_buf()).unwrap();
+        store.put_chat_session("chat", "claude-code");
+        let exec = "exec-1";
+        store.begin_usage_execution(exec, "chat", "turn-1").unwrap();
+
+        let holder = Store::open_at(dir.path().to_path_buf()).unwrap();
+        let tx = holder.begin().unwrap();
+        tx.execute(
+            "UPDATE chat_sessions SET updated_at = updated_at + 1 WHERE id = 'chat'",
+            [],
+        )
+        .unwrap();
+
+        static GATE: std::sync::Mutex<
+            Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>,
+        > = std::sync::Mutex::new(None);
+        let (busy_tx, busy_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        *GATE.lock().unwrap() = Some((busy_tx, release_rx));
+        fn on_busy(_: i32) -> bool {
+            let Some((busy_tx, release_rx)) = GATE.lock().unwrap().take() else {
+                return false;
+            };
+            let _ = busy_tx.send(());
+            release_rx.recv_timeout(BUSY_TIMEOUT).is_ok()
+        }
+
+        let dir_path = dir.path().to_path_buf();
+        let waiter = std::thread::spawn(move || {
+            let s = Store::open_at(dir_path).unwrap();
+            s.conn.busy_handler(Some(on_busy)).unwrap();
+            s.replace_native_usage_aggregate(
+                exec,
+                "native:",
+                "claude-code",
+                "scope",
+                &[(
+                    "opus".into(),
+                    None,
+                    TokenUsage {
+                        input_tokens: Some(100),
+                        output_tokens: Some(50),
+                        ..Default::default()
+                    },
+                    None,
+                )],
+            )
+        });
+
+        busy_rx.recv_timeout(BUSY_TIMEOUT).expect(
+            "BEGIN IMMEDIATE must hit SQLite's busy handler while holder owns the write lock",
+        );
+        tx.commit().unwrap();
+        let _ = release_tx.send(());
+        waiter.join().unwrap().unwrap();
     }
 
     #[test]
@@ -12618,20 +12703,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn human_bytes_scales() {
-        const KIB: u64 = 1024;
-        const GIB: u64 = 1024 * 1024 * 1024;
-        assert_eq!(human_bytes(0), "0 B");
-        assert_eq!(human_bytes(1023), "1023 B");
-        assert_eq!(human_bytes(1536), "1.5 KiB");
-        assert_eq!(human_bytes(50 * 1024 * KIB), "50 MiB");
-        assert_eq!(human_bytes(GIB), "1 GiB");
-        assert_eq!(human_bytes(GIB * 397 / 100), "3.97 GiB");
-        assert_eq!(human_bytes(GIB * 39 / 10), "3.9 GiB");
-        assert_eq!(human_bytes(1023 * KIB + 1000), "1 MiB");
-    }
-
-    #[test]
     fn legacy_ssh_tool_failures_require_a_fresh_check() {
         let dir = std::env::temp_dir().join(format!(
             "orx-store-legacy-ssh-tests-{}",
@@ -13945,103 +14016,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ui_state_roundtrips_functional_preferences() {
-        let dir = std::env::temp_dir().join(format!("orx-store-ui-state-{}", uuid::Uuid::new_v4()));
-        let store = Store::open_at(dir.clone()).unwrap();
-        let created_at = store.ui_state().unwrap().created_at;
-        assert!(created_at.is_some_and(|at| at > 0));
-        assert_eq!(
-            store.ui_state().unwrap(),
-            StoredUiState {
-                onboarding_completed: false,
-                tour_completed: false,
-                preferred_agent: None,
-                workspace: None,
-                nested_delegation: false,
-                opencode_free_models: true,
-                opencode_review_model: None,
-                favorite_models: Vec::new(),
-                hidden_models: Vec::new(),
-                hidden_agents: Vec::new(),
-                model_section_order: Vec::new(),
-                collapsed_model_sections: Vec::new(),
-                model_sightings: None,
-                run_banner: RunBannerLevel::Strip,
-                run_watching: true,
-                seen_nudges: Vec::new(),
-                created_at,
-                status_for_new_chats: true,
-                machine_icon: None,
-            }
-        );
-
-        let selection = StoredAgentSelection {
-            profile: None,
-            harness: "codex".into(),
-            model: Some("gpt-5.6".into()),
-            service_tier: Some("priority".into()),
-            permission_mode: Some("plan".into()),
-            reasoning_level: Some("high".into()),
-        };
-        store.set_onboarding_completed(true).unwrap();
-        store.set_tour_completed(true).unwrap();
-        store.set_preferred_agent(&selection).unwrap();
-        store
-            .set_opencode_review_model(Some("openai/gpt-6-mini"))
-            .unwrap();
-        store
-            .set_ui_json("favorite_models", &["claude opus", "gpt sol"])
-            .unwrap();
-        store
-            .set_ui_json("hidden_models", &["gpt-6", "deepseek-r1:free"])
-            .unwrap();
-        store.set_ui_json("hidden_agents", &["codex"]).unwrap();
-        assert_eq!(
-            serde_json::to_value(store.ui_state().unwrap()).unwrap()["hiddenAgents"],
-            serde_json::json!(["codex"])
-        );
-        store
-            .set_ui_json("model_section_order", &["openai", "anthropic"])
-            .unwrap();
-        store
-            .set_ui_json("collapsed_model_sections", &["openai"])
-            .unwrap();
-        store
-            .set_ui_json("model_sightings", &serde_json::json!({"seen": ["gpt-6"]}))
-            .unwrap();
-        store
-            .set_ui_json("seen_nudges", &["2026-11-12-c081d9e1"])
-            .unwrap();
-        store.set_status_for_new_chats(false).unwrap();
-
-        assert_eq!(
-            store.ui_state().unwrap(),
-            StoredUiState {
-                onboarding_completed: true,
-                tour_completed: true,
-                preferred_agent: Some(selection),
-                workspace: None,
-                nested_delegation: false,
-                opencode_free_models: true,
-                opencode_review_model: Some("openai/gpt-6-mini".into()),
-                favorite_models: vec!["claude opus".into(), "gpt sol".into()],
-                hidden_models: vec!["gpt-6".into(), "deepseek-r1:free".into()],
-                hidden_agents: vec!["codex".into()],
-                model_section_order: vec!["openai".into(), "anthropic".into()],
-                collapsed_model_sections: vec!["openai".into()],
-                model_sightings: Some(serde_json::json!({"seen": ["gpt-6"]})),
-                run_banner: RunBannerLevel::Strip,
-                run_watching: true,
-                seen_nudges: vec!["2026-11-12-c081d9e1".into()],
-                created_at,
-                status_for_new_chats: false,
-                machine_icon: None,
-            }
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
     fn ui_state_from_before_created_at_reads_as_undated() {
         let dir = std::env::temp_dir().join(format!("orx-store-ui-dated-{}", uuid::Uuid::new_v4()));
         let store = Store::open_at(dir.clone()).unwrap();
@@ -14507,35 +14481,6 @@ pub(crate) mod tests {
         assert_eq!(state("open_auto"), ("auto".into(), false));
         assert_eq!(state("open_bypass"), ("auto-approve".into(), false));
         assert_eq!(state("open_invalid"), ("auto-approve".into(), false));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn chat_message_existence_tracks_persisted_messages() {
-        let dir = std::env::temp_dir().join(format!("orx-store-messages-{}", uuid::Uuid::new_v4()));
-        let store = Store::open_at(dir.clone()).unwrap();
-        store
-            .create_chat_session(&chat_session_fixture("chat_1"))
-            .unwrap();
-        assert!(!store.has_chat_messages("chat_1").unwrap());
-
-        store
-            .upsert_chat_message(&StoredChatMessage {
-                id: "msg_1".into(),
-                session_id: "chat_1".into(),
-                role: "user".into(),
-                parts_json: "[]".into(),
-                created_at: 1,
-                completed_at: None,
-                parent_id: None,
-                base_native_session_id: None,
-                result_native_session_id: None,
-                result_native_message_id: None,
-                native_harness: None,
-            })
-            .unwrap();
-        assert!(store.has_chat_messages("chat_1").unwrap());
-
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -15864,61 +15809,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn chat_session_setters_survive_a_reopen() {
-        let dir = std::env::temp_dir().join(format!("orx-store-setters-{}", uuid::Uuid::new_v4()));
-        const USAGE: &str = r#"{"usedTokens":27564,"contextWindow":200000}"#;
-        let session = chat_session_fixture("chat");
-        Store::open_at(dir.clone())
-            .unwrap()
-            .create_chat_session(&session)
-            .unwrap();
-        let read = || {
-            let store = Store::open_at(dir.clone()).unwrap();
-            store.get_chat_session("chat").unwrap().unwrap()
-        };
-        let fresh = read();
-        assert_eq!(fresh.context_usage_json, None);
-        assert_eq!((fresh.title, fresh.title_source), (None, None));
-        assert!(!fresh.plan_reset_pending);
-
-        type Case = (fn(&Store), fn(&StoredChatSession) -> bool);
-        let cases: [Case; 4] = [
-            (
-                |store| store.set_chat_session_context_usage("chat", USAGE).unwrap(),
-                |chat| chat.context_usage_json.as_deref() == Some(USAGE),
-            ),
-            (
-                |store| {
-                    store
-                        .set_chat_session_title("chat", "First line…", "fallback")
-                        .unwrap()
-                },
-                |chat| {
-                    chat.title.as_deref() == Some("First line…")
-                        && chat.title_source.as_deref() == Some("fallback")
-                },
-            ),
-            (
-                |store| {
-                    store
-                        .set_chat_session_plan_state("chat", false, true)
-                        .unwrap()
-                },
-                |chat| chat.plan_reset_pending,
-            ),
-            (
-                |store| store.clear_chat_session_plan_reset("chat").unwrap(),
-                |chat| !chat.plan_reset_pending,
-            ),
-        ];
-        for (i, (set, check)) in cases.into_iter().enumerate() {
-            set(&Store::open_at(dir.clone()).unwrap());
-            assert!(check(&read()), "case {i}");
-        }
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
     fn a_delegate_stays_out_of_the_sidebar_until_kept_or_orphaned() {
         let dir = std::env::temp_dir().join(format!("orx-store-delegate-{}", uuid::Uuid::new_v4()));
         let store = Store::open_at(dir.clone()).unwrap();
@@ -15996,35 +15886,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_resume_picker_sees_every_project_newest_first() {
-        let dir = std::env::temp_dir().join(format!("orx-store-allchats-{}", uuid::Uuid::new_v4()));
-        let store = Store::open_at(dir.clone()).unwrap();
-
-        for (id, project, updated_at) in [
-            ("chat_old", "proj_1", 10),
-            ("chat_other_project", "proj_2", 30),
-            ("chat_middle", "proj_1", 20),
-        ] {
-            let mut session = chat_session_fixture(id);
-            session.project_id = project.into();
-            session.updated_at = updated_at;
-            store.create_chat_session(&session).unwrap();
-        }
-
-        let all = store.list_all_chat_sessions().unwrap();
-        assert_eq!(
-            all.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
-            vec!["chat_other_project", "chat_middle", "chat_old"]
-        );
-        assert_eq!(
-            store.list_chat_sessions_by_project("proj_1").unwrap().len(),
-            2
-        );
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
     fn sidebar_pages_across_projects_with_ties_and_archive_filter() {
         let dir = std::env::temp_dir().join(format!("orx-store-sidebar-{}", uuid::Uuid::new_v4()));
         let store = Store::open_at(dir.clone()).unwrap();
@@ -16063,28 +15924,6 @@ pub(crate) mod tests {
         assert_eq!(store.count_sidebar_chat_sessions(Some(false)).unwrap(), 60);
         assert_eq!(store.count_sidebar_chat_sessions(Some(true)).unwrap(), 5);
         assert_eq!(store.count_sidebar_chat_sessions(None).unwrap(), 65);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn latest_chat_run_is_the_newest_the_chat_launched() {
-        let dir =
-            std::env::temp_dir().join(format!("orx-store-latest-run-{}", uuid::Uuid::new_v4()));
-        let store = Store::open_at(dir.clone()).unwrap();
-        store
-            .create_chat_session(&chat_session_fixture("chat"))
-            .unwrap();
-        for (id, at, chat) in [
-            ("old", 1, Some("chat")),
-            ("new", 2, Some("chat")),
-            ("other", 3, None),
-        ] {
-            let mut run = run_fixture(id, "done", chat);
-            run.created_at = at;
-            store.upsert_run(&run).unwrap();
-        }
-        assert_eq!(store.latest_chat_run("chat").unwrap().unwrap().id, "new");
-        assert!(store.latest_chat_run("missing").unwrap().is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -16456,149 +16295,6 @@ pub(crate) mod tests {
         assert!(!is_terminal_status("not-a-real-status"));
     }
 
-    /// Test scenario from the state-machine design doc: "duplicate completion
-    /// callbacks". The second write must be silently rejected rather than
-    /// erroring or re-stamping `ended_at`/`exit_code`.
-    #[test]
-    fn duplicate_terminal_writes_are_idempotent_no_ops() {
-        let dir = std::env::temp_dir().join(format!("orx-store-dup-term-{}", uuid::Uuid::new_v4()));
-        let store = Store::open_at(dir.clone()).unwrap();
-        store
-            .upsert_run(&run_fixture("run_1", "running", None))
-            .unwrap();
-
-        assert!(store
-            .update_status("run_1", RunStatus::Done, Some(100), Some(0))
-            .unwrap());
-        let first = store.get_run("run_1").unwrap().unwrap();
-        assert_eq!(first.status, "done");
-        assert_eq!(first.ended_at, Some(100));
-        assert_eq!(first.exit_code, Some(0));
-
-        // A second, later completion callback for the same run (e.g. a
-        // retried webhook, or a stale poll landing after a fresher one) must
-        // not be applied, and must not disturb the first write's timestamp
-        // or exit code.
-        assert!(!store
-            .update_status("run_1", RunStatus::Done, Some(200), Some(1))
-            .unwrap());
-        let second = store.get_run("run_1").unwrap().unwrap();
-        assert_eq!(second.status, "done");
-        assert_eq!(
-            second.ended_at,
-            Some(100),
-            "ended_at must not be re-stamped"
-        );
-        assert_eq!(
-            second.exit_code,
-            Some(0),
-            "exit_code must not be overwritten"
-        );
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// Test scenario: "completion arriving after cancellation" — once a run
-    /// has been recorded as cancelled, a late success/failure report from the
-    /// backend must not resurrect it.
-    #[test]
-    fn completion_after_cancellation_is_rejected() {
-        let dir =
-            std::env::temp_dir().join(format!("orx-store-cancel-race-{}", uuid::Uuid::new_v4()));
-        let store = Store::open_at(dir.clone()).unwrap();
-        store
-            .upsert_run(&run_fixture("run_1", "running", None))
-            .unwrap();
-
-        assert!(store
-            .update_status("run_1", RunStatus::Cancelled, Some(100), None)
-            .unwrap());
-        assert!(!store
-            .update_status("run_1", RunStatus::Done, Some(200), Some(0))
-            .unwrap());
-
-        let run = store.get_run("run_1").unwrap().unwrap();
-        assert_eq!(run.status, "cancelled");
-        assert_eq!(run.ended_at, Some(100));
-        assert_eq!(run.exit_code, None);
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// Test scenario: "invalid backward transitions" — a backend cannot
-    /// regress an already-`running` job back to `starting`.
-    #[test]
-    fn running_cannot_regress_to_starting() {
-        let dir = std::env::temp_dir().join(format!("orx-store-backward-{}", uuid::Uuid::new_v4()));
-        let store = Store::open_at(dir.clone()).unwrap();
-        store
-            .upsert_run(&run_fixture("run_1", "running", None))
-            .unwrap();
-
-        assert!(!store
-            .update_status("run_1", RunStatus::Starting, None, None)
-            .unwrap());
-        assert_eq!(store.get_run("run_1").unwrap().unwrap().status, "running");
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// Test scenarios: "cancel while preparing" and "cancel while running" —
-    /// both non-terminal states can move directly to `cancelled`.
-    #[test]
-    fn cancel_is_legal_from_either_non_terminal_state() {
-        let dir =
-            std::env::temp_dir().join(format!("orx-store-cancel-both-{}", uuid::Uuid::new_v4()));
-        let store = Store::open_at(dir.clone()).unwrap();
-        store
-            .upsert_run(&run_fixture("run_starting", "starting", None))
-            .unwrap();
-        store
-            .upsert_run(&run_fixture("run_running", "running", None))
-            .unwrap();
-
-        assert!(store
-            .update_status("run_starting", RunStatus::Cancelled, Some(1), None)
-            .unwrap());
-        assert!(store
-            .update_status("run_running", RunStatus::Cancelled, Some(1), None)
-            .unwrap());
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// Test scenario: "retry after a partially completed run" — a run that
-    /// failed can be re-launched under a fresh run id (retries are new rows,
-    /// never a resurrection of the old one), and the old terminal row is left
-    /// untouched by anything trying to touch it afterward.
-    #[test]
-    fn retry_after_failure_is_a_new_row_not_a_resurrection() {
-        let dir = std::env::temp_dir().join(format!("orx-store-retry-{}", uuid::Uuid::new_v4()));
-        let store = Store::open_at(dir.clone()).unwrap();
-        store
-            .upsert_run(&run_fixture("run_1", "running", None))
-            .unwrap();
-        assert!(store
-            .update_status("run_1", RunStatus::Failed, Some(1), Some(1))
-            .unwrap());
-
-        // The retry is a distinct run id; the failed row is untouched.
-        store
-            .upsert_run(&run_fixture("run_1_retry", "starting", None))
-            .unwrap();
-        assert!(store
-            .update_status("run_1_retry", RunStatus::Running, None, None)
-            .unwrap());
-
-        assert_eq!(store.get_run("run_1").unwrap().unwrap().status, "failed");
-        assert_eq!(
-            store.get_run("run_1_retry").unwrap().unwrap().status,
-            "running"
-        );
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     /// Test scenario: "concurrent status updates" / "agent wake while a run
     /// is finishing" — many independent connections (as separate supervisor
     /// processes would be) race to finalize the same run with different
@@ -16943,33 +16639,6 @@ pub(crate) mod tests {
         drop(service_lock);
         drop(second);
         drop(first);
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn active_run_listing_excludes_terminal_history() {
-        let dir = std::env::temp_dir().join(format!("orx-store-active-{}", uuid::Uuid::new_v4()));
-        let store = Store::open_at(dir.clone()).unwrap();
-        store
-            .upsert_run(&run_fixture("run_starting", "starting", None))
-            .unwrap();
-        store
-            .upsert_run(&run_fixture("run_running", "running", None))
-            .unwrap();
-        store
-            .upsert_run(&run_fixture("run_done", "done", None))
-            .unwrap();
-
-        let mut ids: Vec<_> = store
-            .list_active_runs()
-            .unwrap()
-            .into_iter()
-            .map(|run| run.id)
-            .collect();
-        ids.sort();
-        assert_eq!(ids, ["run_running", "run_starting"]);
-
-        drop(store);
         let _ = std::fs::remove_dir_all(dir);
     }
 

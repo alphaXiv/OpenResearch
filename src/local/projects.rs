@@ -594,7 +594,7 @@ pub fn split_chat_project(
         let seeded = (|| -> Result<()> {
             crate::paths::create_dir_all(staged.parent().unwrap_or(&staged))?;
             std::fs::create_dir(&staged)?;
-            git::git(Some(&staged), &["init", "--quiet", "-b", "main"])?;
+            git::init_repository_on_branch(&staged, "main")?;
             std::fs::write(ownership_mark(&staged, &id), "")?;
             // Lets the push below check out what it brings into the empty folder.
             git::git(
@@ -1059,7 +1059,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_an_existing_folder_for_a_blank_project() {
+    fn only_a_blank_project_requires_a_new_folder() {
         let root = root();
         let store = Store::open_at(root.join("data")).unwrap();
         let project_path = root.join("project");
@@ -1080,15 +1080,6 @@ mod tests {
 
         assert!(error.to_string().contains("choose a new folder"));
         assert!(store.list_local_projects().unwrap().is_empty());
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn create_folder_permission_still_accepts_an_existing_folder() {
-        let root = root();
-        let store = Store::open_at(root.join("data")).unwrap();
-        let project_path = root.join("project");
-        std::fs::create_dir_all(&project_path).unwrap();
 
         let project = create_project(
             &store,
@@ -1101,7 +1092,6 @@ mod tests {
             },
         )
         .unwrap();
-
         assert_eq!(
             Path::new(&project.repo_path),
             crate::paths::canonicalize(project_path).unwrap()
@@ -1789,59 +1779,33 @@ mod tests {
     }
 
     #[test]
-    fn ordinary_github_origin_remains_opt_in() {
-        let root = root();
-        let project_path = root.join("project");
-        initialized(&project_path);
-        run_git(
-            &project_path,
-            &[
-                "remote",
-                "add",
-                "origin",
-                "git@github.com:example/research.git",
-            ],
-        );
-        let store = Store::open_at(root.join("data")).unwrap();
-        let project = create_project(
-            &store,
-            "Existing",
-            project_path.to_str().unwrap(),
-            CreateProjectOptions::default(),
-        )
-        .unwrap();
-        assert!(!project.github_enabled());
-        assert_eq!(project.github_owner, "example");
-        assert_eq!(project.github_repo, "research");
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn dedicated_github_remote_is_recognized_but_remains_opt_in() {
-        let root = root();
-        let project_path = root.join("project");
-        initialized(&project_path);
-        run_git(
-            &project_path,
-            &[
-                "remote",
-                "add",
-                "github",
-                "git@github.com:example/research.git",
-            ],
-        );
-        let store = Store::open_at(root.join("data")).unwrap();
-        let project = create_project(
-            &store,
-            "Existing",
-            project_path.to_str().unwrap(),
-            CreateProjectOptions::default(),
-        )
-        .unwrap();
-        assert!(!project.github_enabled());
-        assert_eq!(project.github_owner, "example");
-        assert_eq!(project.github_repo, "research");
-        let _ = std::fs::remove_dir_all(root);
+    fn a_github_remote_is_recognized_but_remains_opt_in() {
+        for remote in ["origin", "github"] {
+            let root = root();
+            let project_path = root.join("project");
+            initialized(&project_path);
+            run_git(
+                &project_path,
+                &[
+                    "remote",
+                    "add",
+                    remote,
+                    "git@github.com:example/research.git",
+                ],
+            );
+            let store = Store::open_at(root.join("data")).unwrap();
+            let project = create_project(
+                &store,
+                "Existing",
+                project_path.to_str().unwrap(),
+                CreateProjectOptions::default(),
+            )
+            .unwrap();
+            assert!(!project.github_enabled(), "{remote}");
+            assert_eq!(project.github_owner, "example");
+            assert_eq!(project.github_repo, "research");
+            let _ = std::fs::remove_dir_all(root);
+        }
     }
 
     #[test]
