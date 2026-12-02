@@ -213,6 +213,13 @@ describe("markdown targets", () => {
     });
   });
 
+  test("absolute Windows markdown files keep their drive", () => {
+    assert.equal(resolveMarkdownTarget("C:/docs/reports", "/images/chart.png", true)?.path, "C:/images/chart.png");
+    assert.equal(resolveMarkdownTarget("C:/docs/reports", "../images/chart.png", true)?.path, "C:/docs/images/chart.png");
+    assert.equal(resolveMarkdownTarget("C:", "chart.png", true)?.path, "C:/chart.png");
+    assert.equal(resolveMarkdownTarget("C:/docs", "../../chart.png", true), null);
+  });
+
   test("external image targets remain external", () => {
     assert.equal(isExternalMarkdownTarget("https://example.com/image.png"), true);
     assert.equal(isExternalMarkdownTarget("data:image/png;base64,AAAA"), true);
