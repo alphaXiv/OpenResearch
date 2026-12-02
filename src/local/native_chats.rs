@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::error::{anyhow, Context, Result};
+use crate::local::chat::WirePart;
 use crate::local::native_store::{self, NativeStore};
+use crate::store::{now_ms, Store, StoredChatMessage, StoredChatSession};
 
 const PROBE_BYTES: u64 = 16 * 1024;
 
@@ -439,4 +441,120 @@ fn read_window(path: &Path, tail: bool) -> Option<String> {
     let mut buffer = Vec::with_capacity(PROBE_BYTES.min(len) as usize);
     file.take(PROBE_BYTES).read_to_end(&mut buffer).ok()?;
     Some(String::from_utf8_lossy(&buffer).into_owned())
+}
+
+const IMPORTED_TOOL: &str = "imported";
+
+fn imported_rows(
+    session_id: &str,
+    native_id: &str,
+    messages: Vec<crate::local::native_chats::NativeMessage>,
+) -> Result<Vec<StoredChatMessage>> {
+    let mut rows: Vec<StoredChatMessage> = Vec::with_capacity(messages.len() + 1);
+    let mut parent_id = None;
+    for message in messages {
+        let id = format!("msg_{}", uuid::Uuid::new_v4());
+        rows.push(StoredChatMessage {
+            session_id: session_id.to_string(),
+            role: message.role.to_string(),
+            parts_json: serde_json::to_string(&[WirePart::text(
+                format!("{id}-text"),
+                message.text,
+            )])?,
+            created_at: message.created_at,
+            completed_at: Some(message.created_at),
+            parent_id: parent_id.replace(id.clone()),
+            base_native_session_id: Some(native_id.to_string()),
+            result_native_session_id: None,
+            result_native_message_id: None,
+            native_harness: None,
+            id,
+        });
+    }
+    rows.push(StoredChatMessage {
+        id: format!("msg_{}", uuid::Uuid::new_v4()),
+        session_id: session_id.to_string(),
+        role: "assistant".into(),
+        parts_json: serde_json::to_string(&[WirePart::tool(
+            IMPORTED_TOOL,
+            IMPORTED_TOOL,
+            "completed",
+            None,
+        )])?,
+        created_at: now_ms(),
+        completed_at: Some(now_ms()),
+        parent_id,
+        base_native_session_id: Some(native_id.to_string()),
+        result_native_session_id: Some(native_id.to_string()),
+        result_native_message_id: None,
+        native_harness: None,
+    });
+    Ok(rows)
+}
+
+pub fn import_native_chat(
+    store: &Store,
+    project_id: &str,
+    harness: &str,
+    native_id: &str,
+    title: Option<String>,
+    model: Option<String>,
+) -> Result<StoredChatSession> {
+    if let Some(existing) = store.chat_session_for_native_id(native_id)? {
+        return Ok(existing);
+    }
+    let project = store
+        .get_local_project(project_id)?
+        .ok_or_else(|| anyhow!("project is gone"))?;
+    let messages = crate::local::native_chats::transcript(harness, native_id)?;
+    let title = title
+        .map(|title| title.trim().to_string())
+        .filter(|title| !title.is_empty());
+    let session = StoredChatSession {
+        profile_id: None,
+        id: format!("chat_{}", uuid::Uuid::new_v4()),
+        project_id: project.id.clone(),
+        harness: harness.to_string(),
+        native_session_id: Some(native_id.to_string()),
+        native_fork_at: None,
+        title_source: title.is_some().then(|| "user".to_string()),
+        title,
+        model,
+        service_tier: None,
+        permission_mode: None,
+        plan_mode: false,
+        plan_reset_pending: false,
+        reasoning_level: None,
+        archived: false,
+        context_usage_json: None,
+        bootstrap_context: None,
+        goal: None,
+        active_leaf_id: None,
+        side_parent_session_id: None,
+        side_parent_leaf_id: None,
+        created_at: now_ms(),
+        updated_at: now_ms(),
+    };
+    let rows = imported_rows(&session.id, native_id, messages)?;
+    let leaf = rows
+        .last()
+        .map(|row| row.id.clone())
+        .ok_or_else(|| anyhow!("that chat has nothing to adopt"))?;
+
+    // One immediate transaction: a half-written import owns the native id,
+    // which would hide the chat from the picker with no way to adopt it again,
+    // and the ownership check above has to hold until the row is in.
+    let tx = store.begin_immediate()?;
+    if let Some(existing) = store.chat_session_for_native_id(native_id)? {
+        return Ok(existing);
+    }
+    store.create_chat_session(&session)?;
+    for row in &rows {
+        store.upsert_chat_message(row)?;
+    }
+    store.set_chat_session_active_leaf(&session.id, Some(&leaf))?;
+    tx.commit()?;
+    store
+        .get_chat_session(&session.id)?
+        .ok_or_else(|| anyhow!("chat session is gone"))
 }
