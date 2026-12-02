@@ -330,8 +330,9 @@ fn available_bytes(path: &Path) -> Option<u64> {
         p = p.parent()?;
     }
     let c = CString::new(p.as_os_str().as_bytes()).ok()?;
-    // SAFETY: `stat` is zeroed then filled by statvfs; c is a valid CString.
+    // SAFETY: statvfs is plain C data, for which all-zero bytes are a valid value.
     let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `c` is a NUL-terminated path and `stat` a writable statvfs, both outliving the call.
     let rc = unsafe { libc::statvfs(c.as_ptr(), &mut stat) };
     if rc != 0 {
         return None;

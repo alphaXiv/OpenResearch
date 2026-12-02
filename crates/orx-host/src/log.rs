@@ -34,6 +34,7 @@ fn open(path: &Path) -> io::Result<Option<(File, LogInfo)>> {
         use windows_sys::Win32::Storage::FileSystem::{
             GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
         };
+        // SAFETY: `BY_HANDLE_FILE_INFORMATION` is a plain C struct; all-zero bytes are valid.
         let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
         // SAFETY: the file owns a live handle and info has the required layout.
         if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {

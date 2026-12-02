@@ -117,6 +117,7 @@ fn private_directory(path: &Path) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        // SAFETY: geteuid takes no arguments, cannot fail and touches no memory.
         if metadata.uid() != unsafe { libc::geteuid() } {
             return Err(anyhow!("SSH service directory has a different owner"));
         }

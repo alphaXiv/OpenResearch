@@ -88,9 +88,12 @@ pub fn lock(path: &Path) -> io::Result<Option<File>> {
         .truncate(false)
         .mode(0o600)
         .open(path)?;
+    // SAFETY: `flock` is a plain C struct for which all-zero bytes are valid.
     let mut lock = unsafe { std::mem::zeroed::<libc::flock>() };
     lock.l_type = libc::F_WRLCK as _;
     lock.l_whence = libc::SEEK_SET as _;
+    // SAFETY: `file` keeps the descriptor open for the call, and F_SETLK reads the initialized
+    // `lock`, which outlives it.
     if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETLK, &lock) } == -1 {
         let error = io::Error::last_os_error();
         if matches!(error.raw_os_error(), Some(libc::EACCES | libc::EAGAIN)) {

@@ -41,12 +41,16 @@ pub fn wrap(dir: &Path, keep_awake: bool) -> io::Result<()> {
         Ok(requested)
     };
     let prepared = (|| -> io::Result<Option<_>> {
+        // SAFETY: SIG_IGN and `wake`, an `extern "C"` handler with an empty body, are valid
+        // dispositions, and an empty handler is trivially async-signal-safe.
         unsafe {
             libc::signal(libc::SIGHUP, libc::SIG_IGN);
             libc::signal(libc::SIGCHLD, wake as *const () as libc::sighandler_t);
             libc::signal(libc::SIGUSR1, wake as *const () as libc::sighandler_t);
         }
+        // SAFETY: `getsid(0)` takes no pointers and only queries this process.
         if unsafe { libc::getsid(0) } != std::process::id() as i32
+            // SAFETY: `setsid` takes no arguments; failure is reported through `errno`.
             && unsafe { libc::setsid() } == -1
         {
             let error = io::Error::last_os_error();
@@ -217,6 +221,8 @@ pub fn wrap(dir: &Path, keep_awake: bool) -> io::Result<()> {
             if scan.processes.is_empty() && no_children {
                 return Ok(());
             }
+            // SAFETY: with zero descriptors `poll` never dereferences the null array; it only
+            // sleeps until the timeout or a signal such as SIGCHLD.
             unsafe {
                 libc::poll(
                     std::ptr::null_mut(),
@@ -287,6 +293,8 @@ pub fn wrap(dir: &Path, keep_awake: bool) -> io::Result<()> {
             }
             lingering = Some((processes, scan.complete));
         }
+        // SAFETY: with zero descriptors `poll` never dereferences the null array; it only sleeps
+        // until the timeout or a signal such as SIGCHLD.
         unsafe {
             libc::poll(std::ptr::null_mut(), 0, 1000);
         }
@@ -525,6 +533,7 @@ extern "C" fn wake(_: libc::c_int) {}
 fn reap(direct: u32, status: &mut Option<i32>) -> io::Result<bool> {
     loop {
         let mut value = 0;
+        // SAFETY: `value` is a live `c_int` owned by this frame; `waitpid` only writes into it.
         let pid = unsafe { libc::waitpid(-1, &mut value, libc::WNOHANG) };
         if pid > 0 {
             if pid as u32 == direct {

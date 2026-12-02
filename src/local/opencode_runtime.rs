@@ -407,6 +407,7 @@ pub(crate) async fn start_server(
     cmd.process_group(0);
     #[cfg(target_os = "linux")]
     {
+        // SAFETY: getpid takes no arguments, cannot fail and touches no memory.
         let parent_pid = unsafe { libc::getpid() };
         // SAFETY: async-signal-safe syscalls after fork; terminates the server if orx dies abruptly.
         unsafe {

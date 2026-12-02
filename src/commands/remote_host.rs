@@ -851,7 +851,10 @@ pub(crate) fn prepare_readiness_pipe() -> Result<()> {
         let pipe: usize = pipe.to_string_lossy().parse()?;
         use std::os::fd::FromRawFd as _;
         let pipe = i32::try_from(pipe)?;
+        // SAFETY: the parent passed this process the write end of its readiness pipe in
+        // ORX_SERVER_READY_PIPE, removed above, so nothing else here owns or closes the fd.
         let file = unsafe { File::from_raw_fd(pipe) };
+        // SAFETY: `pipe` is the open fd `file` now owns; F_SETFD only changes its flags.
         if unsafe { libc::fcntl(pipe, libc::F_SETFD, libc::FD_CLOEXEC) } == -1 {
             return Err(std::io::Error::last_os_error().into());
         }
@@ -952,6 +955,9 @@ fn spawn_detached_host(
     if let Some((_, path)) = &readiness {
         command.env("ORX_SERVER_READY_PIPE", path);
     }
+    // SAFETY: the pre_exec hook runs in the forked child before exec and only calls fcntl and
+    // setsid, which are async-signal-safe and allocate nothing. `ready_fd` is the pipe's write
+    // end, kept open by `readiness` until after spawn.
     #[cfg(unix)]
     unsafe {
         use std::os::fd::AsRawFd as _;
@@ -989,7 +995,10 @@ fn spawn_detached_host(
         };
         let inheritable: Vec<_> = [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]
             .into_iter()
+            // SAFETY: GetStdHandle takes a constant id and only reads this process's handle table.
             .map(|id| unsafe { GetStdHandle(id) })
+            // SAFETY: `handle` came from GetStdHandle and `flags` outlives the call; an invalid or
+            // null handle makes GetHandleInformation fail rather than touch memory.
             .filter(|&handle| unsafe {
                 let mut flags = 0;
                 GetHandleInformation(handle, &mut flags) != 0
@@ -999,6 +1008,7 @@ fn spawn_detached_host(
             .collect();
         let spawned = command.spawn();
         for handle in inheritable {
+            // SAFETY: `handle` is a std handle this process still owns; this restores the flag cleared above.
             unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) };
         }
         spawned
@@ -1181,6 +1191,7 @@ fn directory_writable(path: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt as _;
 
     std::ffi::CString::new(path.as_os_str().as_bytes())
+        // SAFETY: `path` is a NUL-terminated CString that outlives the call; access only reads it.
         .is_ok_and(|path| unsafe { libc::access(path.as_ptr(), libc::W_OK | libc::X_OK) == 0 })
 }
 
@@ -1253,6 +1264,7 @@ fn read_descriptor(path: &Path) -> Option<HostDescriptor> {
 
 #[cfg(unix)]
 fn effective_uid() -> u32 {
+    // SAFETY: geteuid takes no arguments, cannot fail and touches no memory.
     unsafe { libc::geteuid() }
 }
 

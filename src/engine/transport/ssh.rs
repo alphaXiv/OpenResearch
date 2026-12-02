@@ -47,6 +47,8 @@ pub(super) fn command(config: &Config) -> Command {
         .env("SSH_ASKPASS", "")
         .env("SSH_ASKPASS_REQUIRE", "never");
     // A ProxyJump hop ignores our BatchMode; with no terminal it fails instead of prompting.
+    // SAFETY: the pre_exec hook runs in the forked child before exec and only calls setsid,
+    // which is async-signal-safe and allocates nothing.
     #[cfg(unix)]
     unsafe {
         command.pre_exec(|| {
@@ -113,6 +115,7 @@ pub(super) fn socket(config: &Config, route: &str) -> Result<PathBuf> {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
         std::fs::create_dir_all(&config.control_dir)?;
         let metadata = std::fs::symlink_metadata(&config.control_dir)?;
+        // SAFETY: geteuid takes no arguments, cannot fail and touches no memory.
         if !metadata.is_dir() || metadata.uid() != unsafe { libc::geteuid() } {
             bail!("SSH control directory must be owned by the current user");
         }

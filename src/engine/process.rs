@@ -53,6 +53,7 @@ fn start_stamp(pid: u32) -> io::Result<Option<u64>> {
         .ok()
         .filter(|pid| *pid > 0)
         .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+    // SAFETY: proc_bsdinfo is plain C data, for which all-zero bytes are a valid value.
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
     let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
     // SAFETY: `info` is a writable proc_bsdinfo of exactly `size` bytes.
@@ -87,6 +88,7 @@ fn kill(submitter: &SubmitterIdentity) {
         return;
     };
     if identity(submitter.pid).as_ref() == Some(submitter) {
+        // SAFETY: kill only sends a signal; `pid` is the submitter's positive pid, never a group.
         unsafe { libc::kill(pid, libc::SIGKILL) };
     }
 }
