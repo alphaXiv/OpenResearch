@@ -1,0 +1,365 @@
+use super::chat::chat_shown_runs_json;
+use super::projects::project_json;
+use super::*;
+
+pub(super) fn routes() -> Router<AppState> {
+    Router::new().route("/api/events", get(events))
+}
+
+async fn events(State(state): State<AppState>) -> Response {
+    let Ok(client) = api_v2::event_client() else {
+        return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    let (tx, rx) = mpsc::channel::<Event>(16);
+    // Subscribed before the snapshot, so no run change between them is lost.
+    let runs = api_v2::run_events().ok();
+    let chat = tx.clone();
+    tokio::spawn(async move {
+        event_loop(tx, runs).await;
+        drop(client);
+    });
+    tokio::spawn(forward_chat_events(state.chat.subscribe(), chat));
+    let stream = futures::stream::unfold(rx, |mut rx| async move {
+        rx.recv().await.map(|ev| (Ok::<_, Infallible>(ev), rx))
+    });
+    Sse::new(stream)
+        .keep_alive(KeepAlive::default())
+        .into_response()
+}
+
+async fn forward_chat_events(
+    mut chat_rx: tokio::sync::broadcast::Receiver<(&'static str, Value)>,
+    tx: mpsc::Sender<Event>,
+) {
+    loop {
+        let event = tokio::select! {
+            _ = tx.closed() => return,
+            event = chat_rx.recv() => event,
+        };
+        match event {
+            Ok((name, data)) => {
+                if tx.send(json_event(name, &data)).await.is_err() {
+                    return;
+                }
+            }
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                if tx
+                    .send(json_event("resync.required", &json!({})))
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+                continue;
+            }
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+        }
+    }
+}
+
+#[derive(Default)]
+struct EventCursor {
+    projects: HashMap<String, i64>,
+    experiments: HashMap<String, i64>,
+    files: HashMap<String, u64>,
+    runs: HashMap<String, String>,
+    tailed: HashSet<String>,
+    followed: HashMap<String, Box<dyn Send>>,
+    log_offsets: HashMap<String, u64>,
+    log_generations: HashMap<String, String>,
+    chat_shown_runs: Option<Value>,
+    update: Option<updates::UpdateStatus>,
+    update_sampled_at: Option<std::time::Instant>,
+}
+
+pub(super) const UPDATE_SAMPLE_INTERVAL: Duration = Duration::from_secs(10);
+
+async fn event_loop(
+    tx: mpsc::Sender<Event>,
+    mut runs: Option<tokio::sync::broadcast::Receiver<crate::engine::bus::RunEvent>>,
+) {
+    use crate::engine::bus::RunEvent;
+    use tokio::sync::broadcast::error::RecvError;
+    let period = Duration::from_millis(500);
+    let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut cursor = EventCursor::default();
+    let mut first = true;
+    let mut store = None;
+    loop {
+        let event = if first {
+            None
+        } else {
+            // An idle store never sends, so a failed send can't be the only
+            // disconnect signal — watch the receiver side too or the loop
+            // leaks per closed EventSource.
+            tokio::select! {
+                _ = tick.tick() => None,
+                _ = tx.closed() => return,
+                event = async {
+                    match runs.as_mut() {
+                        Some(receiver) => receiver.recv().await,
+                        None => std::future::pending().await,
+                    }
+                } => Some(event),
+            }
+        };
+        match &event {
+            Some(Ok(RunEvent::Monitor { event, .. })) => {
+                if tx.send(json_event("run.monitor", event)).await.is_err() {
+                    return;
+                }
+            }
+            Some(Ok(RunEvent::Grew { run_id, len, .. })) => {
+                let event = json_event(
+                    "run.log",
+                    &json!({"runId": run_id, "dataBase64": "", "offset": len}),
+                );
+                if tx.send(event).await.is_err() {
+                    return;
+                }
+                continue;
+            }
+            Some(Ok(RunEvent::Notices { .. } | RunEvent::FlagReview { .. })) => continue,
+            Some(Err(RecvError::Closed)) => {
+                runs = None;
+                continue;
+            }
+            _ => {}
+        }
+        if tx.is_closed() {
+            return;
+        }
+        let collected = tokio::task::spawn_blocking(move || {
+            let opening = store.is_none();
+            let connection = match store.map_or_else(Store::open, Ok) {
+                Ok(connection) => connection,
+                Err(error) => {
+                    eprintln!("orx up: could not open the dashboard event store: {error:#}");
+                    return (cursor, None, Vec::new());
+                }
+            };
+            let mut batch = if opening || event.is_none() {
+                collect_events(&connection, &mut cursor).unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            if opening || event.is_some() {
+                let event = event.filter(|_| !opening).and_then(std::result::Result::ok);
+                batch.extend(run_events(&connection, &mut cursor, event).unwrap_or_default());
+            }
+            (cursor, Some(connection), batch)
+        })
+        .await;
+        let (next, connection, batch) = match collected {
+            Ok(collected) => collected,
+            Err(error) => {
+                eprintln!("orx up: could not collect dashboard events: {error}");
+                return;
+            }
+        };
+        cursor = next;
+        store = connection;
+        first = false;
+        for ev in batch {
+            if tx.send(ev).await.is_err() {
+                return;
+            }
+        }
+    }
+}
+
+fn json_event(name: &str, data: &Value) -> Event {
+    Event::default().event(name).data(data.to_string())
+}
+
+fn collect_events(store: &Store, cursor: &mut EventCursor) -> Result<Vec<Event>> {
+    let mut out = Vec::new();
+
+    let sampled_update = cursor
+        .update_sampled_at
+        .is_none_or(|at| at.elapsed() >= UPDATE_SAMPLE_INTERVAL)
+        .then(|| {
+            cursor.update_sampled_at = Some(std::time::Instant::now());
+            updates::status()
+        })
+        .filter(|update| cursor.update.as_ref() != Some(update));
+    if let Some(update) = &sampled_update {
+        out.push(json_event("update.status", &json!(update)));
+    }
+
+    for project in store.list_local_projects()? {
+        if cursor.projects.get(&project.id) != Some(&project.updated_at) {
+            cursor
+                .projects
+                .insert(project.id.clone(), project.updated_at);
+            out.push(json_event(
+                "project.updated",
+                &json!({ "project": project_json(&project) }),
+            ));
+        }
+        push_experiment_events(store, &project.id, cursor, &mut out)?;
+        let fp = local::files::fingerprint(&project);
+        if cursor.files.get(&project.id) != Some(&fp) {
+            cursor.files.insert(project.id.clone(), fp);
+            out.push(json_event(
+                "files.updated",
+                &json!({ "projectId": project.id }),
+            ));
+        }
+    }
+
+    let mut log_budget: u64 = 2_000_000;
+    let tailed: Vec<String> = cursor.tailed.iter().cloned().collect();
+    for run_id in tailed {
+        let delta = push_log_delta(&run_id, cursor, &mut out, &mut log_budget);
+        let live = cursor
+            .runs
+            .get(&run_id)
+            .is_some_and(|status| !is_terminal(status));
+        if !live && !delta {
+            cursor.tailed.remove(&run_id);
+        }
+    }
+    push_chat_run_events(store, cursor, &mut out)?;
+    if let Some(update) = sampled_update {
+        cursor.update = Some(update);
+    }
+    Ok(out)
+}
+
+fn push_chat_run_events(
+    store: &Store,
+    cursor: &mut EventCursor,
+    out: &mut Vec<Event>,
+) -> Result<()> {
+    let shown_runs = chat_shown_runs_json(store)?;
+    if cursor.chat_shown_runs.as_ref() != Some(&shown_runs) {
+        out.push(json_event("chat.runs", &json!({})));
+        cursor.chat_shown_runs = Some(shown_runs);
+    }
+    Ok(())
+}
+
+fn run_events(
+    store: &Store,
+    cursor: &mut EventCursor,
+    event: Option<crate::engine::bus::RunEvent>,
+) -> Result<Vec<Event>> {
+    use crate::engine::bus::RunEvent;
+    let first = event.is_none() && cursor.runs.is_empty();
+    let runs = match &event {
+        None => store.list_runs(200)?,
+        Some(RunEvent::Changed { run_id, .. } | RunEvent::LogCollection { run_id }) => {
+            store.get_run(run_id)?.into_iter().collect()
+        }
+        Some(RunEvent::Host { alias, root, state }) => {
+            return Ok(vec![json_event(
+                "host.updated",
+                &api_v2::host_view(store, alias, root, state)?,
+            )])
+        }
+        Some(RunEvent::Monitor { run_id, .. }) => {
+            let Some(run) = store.get_run(run_id)? else {
+                return Ok(Vec::new());
+            };
+            return Ok(vec![json_event(
+                "run.updated",
+                &json!({ "run": ApiRun::new(store, &run)? }),
+            )]);
+        }
+        Some(RunEvent::Grew { .. } | RunEvent::Notices { .. } | RunEvent::FlagReview { .. }) => {
+            return Ok(Vec::new())
+        }
+    };
+    let mut out = Vec::new();
+    if event.is_none() {
+        for (alias, root, state) in store.engine_hosts()? {
+            out.push(json_event(
+                "host.updated",
+                &api_v2::host_view(store, &alias, &root, &state)?,
+            ));
+        }
+    }
+    for run in runs {
+        if !cursor.runs.contains_key(&run.id) {
+            let start = if first && is_terminal(&run.status) {
+                log_size(&run.id)
+            } else {
+                0
+            };
+            cursor.log_offsets.insert(run.id.clone(), start);
+        }
+        cursor.runs.insert(run.id.clone(), run.status.clone());
+        cursor.tailed.insert(run.id.clone());
+        if crate::engine::is_engine_row(&run) && !is_terminal(&run.status) {
+            if !cursor.followed.contains_key(&run.id) {
+                if let Ok(follow) = api_v2::follow_log(&run.id) {
+                    cursor.followed.insert(run.id.clone(), follow);
+                }
+            }
+        } else {
+            cursor.followed.remove(&run.id);
+        }
+        out.push(json_event(
+            "run.updated",
+            &json!({ "run": ApiRun::new(store, &run)? }),
+        ));
+    }
+    push_chat_run_events(store, cursor, &mut out)?;
+    Ok(out)
+}
+
+fn push_experiment_events(
+    store: &Store,
+    project_id: &str,
+    cursor: &mut EventCursor,
+    out: &mut Vec<Event>,
+) -> Result<()> {
+    for exp in store.list_experiments_by_project(project_id)? {
+        if cursor.experiments.get(&exp.id) != Some(&exp.updated_at) {
+            cursor.experiments.insert(exp.id.clone(), exp.updated_at);
+            out.push(json_event(
+                "experiment.updated",
+                &json!({ "experiment": exp }),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn push_log_delta(
+    run_id: &str,
+    cursor: &mut EventCursor,
+    out: &mut Vec<Event>,
+    budget: &mut u64,
+) -> bool {
+    let offset = *cursor.log_offsets.entry(run_id.to_owned()).or_insert(0);
+    let expected = cursor.log_generations.get(run_id).map(String::as_str);
+    let Ok(snapshot) = crate::jobs::ssh::service::logs::read(run_id, offset, *budget, expected)
+    else {
+        return false;
+    };
+    let reset = expected.is_some_and(|generation| generation != snapshot.generation)
+        || snapshot.offset != offset;
+    if snapshot.bytes.is_empty() && !reset {
+        return false;
+    }
+    *budget -= snapshot.bytes.len() as u64;
+    cursor.log_offsets.insert(
+        run_id.to_owned(),
+        snapshot.offset + snapshot.bytes.len() as u64,
+    );
+    cursor
+        .log_generations
+        .insert(run_id.to_owned(), snapshot.generation.clone());
+    out.push(json_event("run.log", &json!({
+        "runId":run_id, "dataBase64":base64::engine::general_purpose::STANDARD.encode(&snapshot.bytes),
+        "offset":snapshot.offset, "generation":snapshot.generation,
+    })));
+    true
+}
+
+fn log_size(run_id: &str) -> u64 {
+    crate::jobs::ssh::service::logs::read(run_id, 0, 0, None).map_or(0, |snapshot| snapshot.size)
+}
