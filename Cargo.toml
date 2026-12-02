@@ -11,7 +11,10 @@ members = ["tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/
 exclude = ["windows/launcher"]
 default-members = [".", "tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals"]
 
+# Unfinished work belongs in a Linear issue, not in a panic waiting to ship.
 [workspace.lints.clippy]
+todo = "deny"
+unimplemented = "deny"
 missing_safety_doc = "deny"
 undocumented_unsafe_blocks = "deny"
 unnecessary_safety_comment = "deny"
