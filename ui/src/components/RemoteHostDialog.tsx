@@ -12,6 +12,8 @@ import { m } from "../paraglide/messages.js";
 import { mutAddRemoteHost, mutRemoveRemoteHost } from "../queries/settings";
 
 import { ProgressBar } from "./ProgressBar";
+import { MachineIconButton } from "./RemoteIcon";
+import { usable } from "../RemoteRuntime";
 import { Button, DialogContent, DialogDescription, DialogTitle, IconButton, Input, Spinner, Tooltip } from "./ui";
 
 export function showRemoteHostDialog(dialogs: ReturnType<typeof createDialogs>) {
@@ -23,7 +25,6 @@ export function showRemoteHostDialog(dialogs: ReturnType<typeof createDialogs>) 
   });
 }
 
-/** Drops the host from the machine list and closes its session; OpenResearch on the host keeps running. */
 export function forgetMachine(dialogs: ReturnType<typeof createDialogs>, owner: Workspace, host: string) {
   dialogs.showConfirmDialog({
     title: m.remote_forget_title({ host: autoDir(host) }),
@@ -37,7 +38,6 @@ export function forgetMachine(dialogs: ReturnType<typeof createDialogs>, owner: 
   });
 }
 
-/** `user@hostname:port` when it says more than the alias does. */
 export function sshAddress(host: SshHost): string | null {
   const address = `${host.user ? `${host.user}@` : ""}${host.hostname ?? host.host}${host.port ? `:${host.port}` : ""}`;
   return address === host.host ? null : address;
@@ -54,7 +54,7 @@ function RemoteHostDialog({
 
   const machines = useMachines();
   const { dialogs } = useWorkspace();
-  const owner = machines.owner;
+  const { owner } = machines;
   const { getSshSettingsQuery, listRemoteHostsQuery, listRemoteSessionsQuery } = owner.queries;
 
   const hostsQuery = useQuery(listRemoteHostsQuery(), owner.queryClient);
@@ -68,6 +68,7 @@ function RemoteHostDialog({
   const [command, setCommand] = useState("");
   const [openingHost, setOpeningHost] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const serverTile = <span className="grid size-8 place-items-center text-subtext"><Server size={16} aria-hidden="true" /></span>;
 
   function open(target: (() => Promise<string>) | string) {
     confirm(async () => {
@@ -144,16 +145,21 @@ function RemoteHostDialog({
           <ul className="m-0 list-none p-0">
             {hosts.map((host) => {
               const session = sessionByHost.get(host.host);
+              const machine = machines.machines.find((entry) => entry.id === session?.id);
               const address = sshAddress(host);
               return (
-                <li key={host.host} className="group flex items-center gap-1">
+                <li key={host.host} className="group flex items-center gap-1 ps-1">
+                  {session && machine && usable(session.status) ? (
+                    <MachineIconButton key={`${session.version} ${session.buildId}`} workspace={machine.workspace} owner={owner} session={session} size="md" fallback={serverTile} />
+                  ) : (
+                    <Tooltip content={m.remote_icon_connect_first()} className="shrink-0">{serverTile}</Tooltip>
+                  )}
                   <Button
                     variant="ghost"
                     className="h-auto min-w-0 flex-1 justify-start py-2 text-base font-normal"
                     disabled={isDisabled}
                     onClick={() => open(host.host)}
                   >
-                    <Server size={16} className="flex-none text-subtext" />
                     <span className="min-w-0 flex-1 text-start">
                       <span className="block truncate">{host.host}</span>
                       {address && <span className="block truncate text-sm text-subtext" dir="ltr">{address}</span>}

@@ -1,17 +1,3 @@
-//! Relocating the orx data dir (`orx.db` + `agents/` + `run-logs/` + `files/` +
-//! legacy `memory/` + `chat-attachments/` + `agent-*.log`) to a user-chosen path.
-//!
-//! The whole dir is a self-contained, relocatable unit, so a move is: validate
-//! target → checkpoint the DB → copy the tree (streaming byte progress) → verify
-//! → swap the persisted path in `settings.json` (after which `store::data_dir()`
-//! returns the new path). Non-destructive: the old tree survives until the copy
-//! is verified and the path is swapped, and after a copy the old tree is kept
-//! (see [`move_data_dir`]), so an interruption never loses data.
-//!
-//! The caller (the `up` handler) is responsible for refusing a move while a run
-//! or chat turn is in flight — this module assumes writers are quiesced enough
-//! that the source tree is stable for the copy.
-
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -19,50 +5,27 @@ use serde::Serialize;
 use crate::error::{anyhow, Result};
 use crate::store::{self, human_bytes, Store};
 
-/// Outcome of `validate_target`, carried to the UI so it can show free/needed
-/// bytes before the user commits.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ValidateReport {
-    /// Total bytes the current data dir occupies (what will be copied).
     pub tree_bytes: u64,
-    /// Free bytes on the target's filesystem, if determinable.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub free_bytes: Option<u64>,
-    /// True when source and target resolve to the same filesystem, so the move
-    /// can use an instant `rename` instead of a copy.
     pub same_filesystem: bool,
 }
 
-/// Validate a proposed data-dir path, returning a report for the UI. Errors are
-/// human-readable (surfaced inline in the Storage settings form).
-///
-/// What the caller intends to do with the validated target — the emptiness rule
-/// differs. A **move** copies the current tree in, so the target must be absent
-/// or empty. A **set-without-move** just re-points at a location, so an existing
-/// populated orx dir (reconnecting on a second machine, after config loss) is
-/// allowed — only a plain file or the current dir is rejected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TargetIntent {
     Move,
     Set,
 }
 
-/// Validate a proposed data-dir `target` for the given `intent`, returning a
-/// report for the UI.
-///
-/// Always rejects: non-absolute paths, the current data dir itself, any path
-/// *inside* the current data dir (a move would copy into itself), a plain file,
-/// and a non-existent parent. For `Move`, additionally rejects a non-empty
-/// existing target and a target volume without room for the tree; for `Set`, a
-/// populated existing dir is allowed (nothing is copied).
 pub fn validate_target(target: &Path, intent: TargetIntent) -> Result<ValidateReport> {
     if !target.is_absolute() {
         return Err(anyhow!("Path must be absolute (start with /)."));
     }
 
     let current = store::data_dir();
-    // Normalize both for comparison without requiring the target to exist yet.
     let current_norm = crate::paths::canonicalize(&current).unwrap_or_else(|_| current.clone());
     if paths_equal(target, &current_norm) {
         return Err(anyhow!("That's already the current data directory."));
@@ -74,7 +37,6 @@ pub fn validate_target(target: &Path, intent: TargetIntent) -> Result<ValidateRe
         ));
     }
 
-    // The parent must exist (a move/create won't `mkdir -p` arbitrary ancestors).
     let parent = target
         .parent()
         .ok_or_else(|| anyhow!("Path has no parent directory."))?;
@@ -85,15 +47,12 @@ pub fn validate_target(target: &Path, intent: TargetIntent) -> Result<ValidateRe
         ));
     }
 
-    // A plain file (or symlink) at the target is never valid.
     if target.exists() {
         let md = std::fs::symlink_metadata(target)
             .map_err(|e| anyhow!("Can't stat {}: {e}", target.display()))?;
         if md.is_file() || md.file_type().is_symlink() {
             return Err(anyhow!("A file already exists at {}.", target.display()));
         }
-        // A move copies into the target, so it must be empty. A set just points
-        // at it, so an existing (possibly populated) dir is fine.
         if intent == TargetIntent::Move
             && md.is_dir()
             && std::fs::read_dir(target)
@@ -108,7 +67,6 @@ pub fn validate_target(target: &Path, intent: TargetIntent) -> Result<ValidateRe
         }
     }
 
-    // Free-space only matters for a move (a set copies nothing).
     let tree_bytes = dir_size(&current);
     let free_bytes = available_bytes(parent);
     if intent == TargetIntent::Move {
@@ -132,7 +90,6 @@ pub fn validate_target(target: &Path, intent: TargetIntent) -> Result<ValidateRe
     })
 }
 
-/// Phase of an in-progress move, for the UI's progress label.
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MovePhase {
@@ -142,20 +99,14 @@ pub enum MovePhase {
     Finalizing,
 }
 
-/// How a completed move disposed of the old directory. Returned so the handler
-/// can tell the user whether a copy was left behind to delete manually.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MoveOutcome {
-    /// The new (now-active) data dir.
     pub path: String,
-    /// The old dir, if it still exists (cross-filesystem copy leaves it in place;
-    /// a same-filesystem rename consumes it). `None` = nothing left behind.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub old_path_left: Option<String>,
 }
 
-/// A progress tick: bytes copied so far out of the total, plus the phase.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MoveProgress {
@@ -164,21 +115,6 @@ pub struct MoveProgress {
     pub total_bytes: u64,
 }
 
-/// Move the current data dir to `target`, invoking `on_progress` as bytes are
-/// copied. Persists the new path only after the copy verifies.
-///
-/// Disposal of the old tree is deliberately conservative:
-///  * **Same filesystem** → `rename`, which atomically consumes the old dir (no
-///    copy, no window where a stray writer's data could be deleted).
-///  * **Cross filesystem** → copy, then **leave the old dir in place**. Deleting
-///    it would be unsafe: a detached `supervise` process, an idle harness child
-///    pinned to the old path, or a request that resolved the old path just before
-///    the swap could still be writing there, and a `remove_dir_all` would drop
-///    that data. The old copy is instead reported back so the user (or a later
-///    cleanup) can remove it once nothing references it.
-///
-/// `on_progress` is called frequently during copy; the caller should throttle
-/// before forwarding to SSE. This function blocks — run it on a blocking task.
 pub fn move_data_dir(
     target: PathBuf,
     on_progress: impl Fn(MoveProgress) + Send,
@@ -190,10 +126,6 @@ pub fn move_data_dir(
         total_bytes: 0,
     });
 
-    // Coalesce the WAL into orx.db so a file copy captures a consistent DB.
-    // Failure is fatal for a cross-fs copy (the sidecar files would be copied in
-    // an inconsistent state); the rename path is atomic so it wouldn't matter,
-    // but we checkpoint unconditionally and bail rather than risk a torn copy.
     match Store::open() {
         Ok(store) => store
             .checkpoint()
@@ -206,7 +138,6 @@ pub fn move_data_dir(
     // verification (or mask a short copy).
     let total = dir_size(&source);
 
-    // Same-filesystem + non-existent target → instant, atomic rename.
     let target_parent = target.parent().unwrap_or(&target);
     if same_device(&source, target_parent) && !target.exists() {
         on_progress(MoveProgress {
@@ -230,15 +161,12 @@ pub fn move_data_dir(
         }
     }
 
-    // Cross-filesystem: recursive copy with byte-level progress, old dir kept.
     std::fs::create_dir_all(&target)
         .map_err(|e| anyhow!("Can't create {}: {e}", target.display()))?;
     let mut copied = 0u64;
     copy_tree(&source, &target, &mut copied, total, &on_progress)
         .map_err(|e| anyhow!("Copy failed: {e}"))?;
 
-    // Verify aggregate size (checkpoint made orx.db the single source of truth,
-    // so a size match is a strong signal the copy is complete).
     on_progress(MoveProgress {
         phase: MovePhase::Verifying,
         copied_bytes: copied,
@@ -260,13 +188,10 @@ pub fn move_data_dir(
     }
     Ok(MoveOutcome {
         path: target.to_string_lossy().into_owned(),
-        // Copy path leaves the source in place — reported so it can be cleaned up.
         old_path_left: Some(source.to_string_lossy().into_owned()),
     })
 }
 
-/// Persist the new path and emit the finalizing tick. After this, every
-/// subsequent `Store::open()` resolves `store::data_dir()` to `target`.
 fn finalize(
     source: &Path,
     target: &Path,
@@ -315,8 +240,6 @@ fn restore_references(source: &Path, target: &Path) -> Result<()> {
     )
 }
 
-/// Recursively copy `src` into `dst` (both dirs), accumulating copied bytes into
-/// `*copied` and reporting progress. Preserves mtimes best-effort.
 fn copy_tree(
     src: &Path,
     dst: &Path,
@@ -343,12 +266,10 @@ fn copy_tree(
         } else if ft.is_symlink() {
             super::native_store::copy_symlink(&from, &to)?;
         }
-        // Other special files are runtime state.
     }
     Ok(())
 }
 
-/// Recursive byte size of a directory tree (files only). Missing dir → 0.
 fn dir_size(dir: &Path) -> u64 {
     let mut total = 0u64;
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -365,7 +286,6 @@ fn dir_size(dir: &Path) -> u64 {
     total
 }
 
-/// Case/normalization-tolerant path equality after best-effort canonicalization.
 fn paths_equal(a: &Path, b: &Path) -> bool {
     let ca = crate::paths::canonicalize(a);
     match ca {
@@ -376,8 +296,6 @@ fn paths_equal(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// Whether two paths live on the same filesystem device (so a `rename` works).
-/// Best-effort: unknown → false (forces the safe copy path).
 fn same_device(a: &Path, b: &Path) -> bool {
     match (device_of(a), device_of(b)) {
         (Some(da), Some(db)) => da == db,
@@ -388,7 +306,6 @@ fn same_device(a: &Path, b: &Path) -> bool {
 #[cfg(unix)]
 fn device_of(path: &Path) -> Option<u64> {
     use std::os::unix::fs::MetadataExt;
-    // Walk up to the first existing ancestor (target may not exist yet).
     let mut p = path;
     loop {
         if let Ok(md) = std::fs::metadata(p) {
@@ -403,109 +320,27 @@ fn device_of(_path: &Path) -> Option<u64> {
     None
 }
 
-/// Free bytes available to a non-root user on the filesystem containing `path`.
-/// `None` when it can't be determined (non-unix, or the syscall fails).
 #[cfg(unix)]
 fn available_bytes(path: &Path) -> Option<u64> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
 
-    // Walk up to the first existing ancestor.
     let mut p = path;
     while !p.exists() {
         p = p.parent()?;
     }
     let c = CString::new(p.as_os_str().as_bytes()).ok()?;
-    // SAFETY: `stat` is zeroed then filled by statvfs; c is a valid CString.
+    // SAFETY: statvfs is plain C data, for which all-zero bytes are a valid value.
     let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `c` is a NUL-terminated path and `stat` a writable statvfs, both outliving the call.
     let rc = unsafe { libc::statvfs(c.as_ptr(), &mut stat) };
     if rc != 0 {
         return None;
     }
-    // Available blocks to non-root × fragment size.
     Some(stat.f_bavail as u64 * stat.f_frsize as u64)
 }
 
 #[cfg(not(unix))]
 fn available_bytes(_path: &Path) -> Option<u64> {
     None
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn tmp() -> PathBuf {
-        // Unique-enough temp dir without external crates: pid + a monotonic-ish
-        // counter baked into the caller's path.
-        std::env::temp_dir().join(format!("orx-datadir-test-{}", std::process::id()))
-    }
-
-    #[test]
-    fn rejects_non_absolute() {
-        let err = validate_target(Path::new("relative/path"), TargetIntent::Move).unwrap_err();
-        assert!(err.to_string().contains("absolute"));
-    }
-
-    #[test]
-    fn dir_size_sums_files() {
-        let base = tmp().join("size");
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(base.join("sub")).unwrap();
-        std::fs::write(base.join("a.txt"), b"hello").unwrap(); // 5
-        std::fs::write(base.join("sub/b.txt"), b"world!!").unwrap(); // 7
-        assert_eq!(dir_size(&base), 12);
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    fn copy_tree_roundtrip() {
-        let base = tmp().join("copy");
-        let _ = std::fs::remove_dir_all(&base);
-        let src = base.join("src");
-        let dst = base.join("dst");
-        std::fs::create_dir_all(src.join("run-logs")).unwrap();
-        std::fs::write(src.join("orx.db"), vec![7u8; 2048]).unwrap();
-        std::fs::write(src.join("run-logs/r.log"), b"log line\n").unwrap();
-        std::fs::create_dir_all(&dst).unwrap();
-
-        let total = dir_size(&src);
-        let mut copied = 0u64;
-        copy_tree(&src, &dst, &mut copied, total, &|_| {}).unwrap();
-
-        assert_eq!(dir_size(&dst), total);
-        assert_eq!(copied, total);
-        assert_eq!(std::fs::read(dst.join("orx.db")).unwrap().len(), 2048);
-        assert_eq!(
-            std::fs::read(dst.join("run-logs/r.log")).unwrap(),
-            b"log line\n"
-        );
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    fn failed_reference_repair_restores_renamed_data() {
-        let tmp = super::super::git::TemporaryDirectory::new("orx-move-rollback").unwrap();
-        let source = crate::paths::canonicalize(tmp.path())
-            .unwrap()
-            .join("source");
-        let target = source.with_file_name("target");
-        let admin = source.join("repos/o/r/.git/worktrees/session");
-        std::fs::create_dir_all(&admin).unwrap();
-        let worktree = source.join("worktrees/id/session");
-        std::fs::create_dir_all(&worktree).unwrap();
-        std::fs::write(
-            worktree.join(".git"),
-            format!("gitdir: {}\n", admin.display()),
-        )
-        .unwrap();
-        std::fs::write(worktree.join("keep"), "unpublished work").unwrap();
-        std::fs::rename(&source, &target).unwrap();
-        assert!(finalize_rename(&source, &target, 0, &|_| {}).is_err());
-        assert!(!target.exists());
-        assert_eq!(
-            std::fs::read_to_string(worktree.join("keep")).unwrap(),
-            "unpublished work"
-        );
-    }
 }

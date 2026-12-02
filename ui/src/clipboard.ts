@@ -1,20 +1,25 @@
 import { m } from "./paraglide/messages.js";
 import { showAlert } from "./components/ui/Toast";
 
-export async function copyToClipboard(text: string) {
+export async function writeClipboard(text: string) {
   try {
-    if (!navigator.clipboard) throw new Error(m.file_tree_clipboard_unavailable());
-    await navigator.clipboard.writeText(text);
-    showAlert(m.common_copied(), "success");
+    const { clipboard } = navigator as Partial<Navigator>;
+    if (!clipboard) throw new Error(m.file_tree_clipboard_unavailable());
+    await clipboard.writeText(text);
+    return true;
   } catch (error) {
     showAlert(error instanceof Error ? error.message : String(error), "error");
+    return false;
   }
+}
+
+export async function copyToClipboard(text: string) {
+  if (await writeClipboard(text)) showAlert(m.common_copied(), "success");
 }
 
 async function pngOf(image: HTMLImageElement): Promise<Blob> {
   await image.decode().catch(() => { throw new Error(m.image_copy_not_loaded()); });
   const canvas = document.createElement("canvas");
-  // An SVG with only a viewBox has no natural size; it copies at its drawn size.
   canvas.width = image.naturalWidth || image.width;
   canvas.height = image.naturalHeight || image.height;
   if (!canvas.width || !canvas.height) throw new Error(m.image_copy_not_loaded());
@@ -29,11 +34,11 @@ async function pngOf(image: HTMLImageElement): Promise<Blob> {
 
 /** Copies only the pixels: WebKit's own Copy Image adds a local URL other apps paste instead. */
 export async function copyImageToClipboard(image: HTMLImageElement) {
-  if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
+  const { clipboard } = navigator as { clipboard?: Partial<Clipboard> };
+  if (!clipboard?.write || typeof ClipboardItem === "undefined") {
     showAlert(m.file_tree_clipboard_unavailable(), "error");
     return;
   }
-  // The browser may report a failed pending blob as its own error, so keep ours; the write reports the failure.
   let cause: string | undefined;
   const png = pngOf(image).catch((error: unknown) => {
     cause = error instanceof Error ? error.message : String(error);
@@ -42,7 +47,7 @@ export async function copyImageToClipboard(image: HTMLImageElement) {
   png.catch(() => {});
   try {
     // WebKit needs the write started inside the click, with a pending blob, and accepts only image/png.
-    await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+    await clipboard.write([new ClipboardItem({ "image/png": png })]);
     showAlert(m.common_copied(), "success");
   } catch (error) {
     if (cause) showAlert(cause, "error");

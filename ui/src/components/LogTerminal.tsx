@@ -1,7 +1,7 @@
 import { useWorkspace } from "../workspace";
 import { ChevronFirst, ChevronLast, ChevronLeft, ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
-import { type Run } from "../api";
+import type { Run } from "../api";
 import { hostForRun } from "../engineHosts";
 import { fmtBytes, fmtClock, ltr } from "../i18n";
 import { createLogFollower, INITIAL_LOG_VIEW, isKept, LOG_WINDOW, parsePosition, shouldRecover, type LogSeek } from "../logWindow";
@@ -10,12 +10,6 @@ import { runActive, runApiProvider } from "../runDisplay";
 import { mountTerminal } from "./terminal";
 import { Button, IconButton, StatusIndicator } from "./ui";
 
-/**
- * One run's log, one window at a time. Logs that fit in a window load whole
- * and then follow `run.log` deltas, as before paging. Larger logs open on
- * their last window; the bar above pages by byte offset, reading pages this
- * computer did not keep from the run's host. A `seek` opens it at a position instead, once; `onSeekTaken` hands it back.
- */
 export function LogTerminal({ run, seek = null, onSeekTaken }: {
   run: Pick<Run, "id" | "status" | "contact" | "host" | "backend">;
   seek?: LogSeek | null;
@@ -31,7 +25,6 @@ export function LogTerminal({ run, seek = null, onSeekTaken }: {
   const [editing, setEditing] = useState(false);
   const runId = run.id;
 
-  // Counts the page host's returns to live; a failed read records the count it started under.
   const pageHost = hostForRun(useEngineHosts(), { host: view.unavailable?.host ?? run.host, backend: run.backend });
   const hostLive = pageHost?.status === "live";
   const hostEpoch = useRef(0);
@@ -39,10 +32,13 @@ export function LogTerminal({ run, seek = null, onSeekTaken }: {
     if (hostLive) hostEpoch.current += 1;
   }, [hostLive]);
 
+  const seekRef = useRef(seek);
+  seekRef.current = seek;
   useEffect(() => {
     const wrap = wrapRef.current;
     if (!wrap) return;
-    const { terminal: term, dispose } = mountTerminal(wrap, true);
+    const mounted = mountTerminal(wrap, true);
+    const term = mounted.terminal;
     const log = createLogFollower({
       unstableMessage: m.log_generation_unstable(),
       fetchPage: (span, ident) => fetchLogPage(runId, span.start, span.end, ident),
@@ -57,20 +53,22 @@ export function LogTerminal({ run, seek = null, onSeekTaken }: {
     });
     follower.current = log;
     const unsubscribe = onRunLog(runId, (event) => log.onLog(event));
-    if (!seek) log.follow();
+    if (!seekRef.current) log.follow();
 
     return () => {
       log.dispose();
       follower.current = null;
       unsubscribe();
-      dispose();
+      mounted.dispose();
     };
-  }, [runId]);
+  }, [runId, fetchLogPage, onRunLog]);
 
+  const onSeekTakenRef = useRef(onSeekTaken);
+  onSeekTakenRef.current = onSeekTaken;
   useEffect(() => {
     if (!seek) return;
     follower.current?.seek(seek);
-    onSeekTaken?.(seek);
+    onSeekTakenRef.current?.(seek);
   }, [seek]);
 
   useOrxEvents({ onRun: () => {}, onReconnect: () => follower.current?.onReconnect() });
@@ -81,7 +79,6 @@ export function LogTerminal({ run, seek = null, onSeekTaken }: {
 
   const contactLost = run.contact !== null;
   const { len, kept, span, following, loading, unavailable, error, replaced } = view;
-  // A log opened at a position shows the bar too, so its start and its live end stay a click away.
   const paged = len !== null && (len > LOG_WINDOW || !following);
   const live = runActive(run.status);
 
@@ -97,7 +94,6 @@ export function LogTerminal({ run, seek = null, onSeekTaken }: {
   const provider = runApiProvider(run);
   const authMessage = provider === "k8s_job" ? m.run_notice_cluster_auth() : provider ? m.run_notice_provider_auth() : null;
   const unavailableHost = ltr(unavailable?.host ?? run.host ?? m.run_notice_the_host());
-  // Failures cover only an empty view; a live view keeps its output and retries on the next delta.
   const empty = span.end === span.start;
   const overlay = !empty
     ? null

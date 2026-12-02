@@ -21,18 +21,12 @@ import { cn } from "./ui/cn";
 type SetupProps = {
   harness: Harness;
   commands: HarnessSetupCommands;
-  /** Runs this instead of what the agent's state asks for. */
   action?: SetupAction;
-  /** Claude Code or Codex: the account OpenResearch keeps that a sign-in is for. */
   profile?: string;
   onReady?: (harness: Harness) => void;
   onAuth?: (harness: Harness) => void;
 };
 
-/**
- * Opens the sign-in of `h`, an agent or one of its accounts, in a dialog, and runs `onReady` once it is signed in.
- * Undefined when it can't sign in here: not installed, or a Claude Code whose provider signs it in elsewhere.
- */
 export function useAgentSignIn() {
   const workspace = useWorkspace();
   const { data: commands } = useQuery(workspace.queries.getHarnessSetupCommandsQuery());
@@ -49,7 +43,6 @@ export function useAgentSignIn() {
   };
 }
 
-/** These sign-ins send their page's address, so their terminal can stay out of the way. */
 const PAGE_SIGN_INS = new Set(["claude-code", "codex", "cursor"]);
 
 export function HarnessSetupDialog({ cancel, isDisabled, onBack, ...props }: DialogContentProps<void> & SetupProps & { onBack?: () => void }) {
@@ -65,8 +58,6 @@ export function HarnessSetupDialog({ cancel, isDisabled, onBack, ...props }: Dia
     </DialogContent>;
 }
 
-/** Installs, updates or signs in to an agent. Without `close` it sits inside
- * another flow, which owns leaving. */
 export function HarnessSetup({ harness, commands, action: forced, profile, onReady, onAuth, onBack, close, disabled = false }: SetupProps & {
   close?: () => void;
   onBack?: () => void;
@@ -80,14 +71,11 @@ export function HarnessSetup({ harness, commands, action: forced, profile, onRea
   const [attempt, setAttempt] = useState(0);
   const [phase, setPhase] = useState<SetupPhase>(() => initialPhase(harness, action, Boolean(commands.managedFrom)));
   const [started, setStarted] = useState(phase === "running");
-  // Tracked, not the mount-time prop: a re-check that clears the repair must
-  // bring Retry back without reopening the dialog.
   const [needsRepair, setNeedsRepair] = useState(harness.needsConfigRepair);
   const [error, setError] = useState<string | null>(harness.needsConfigRepair ? harness.agentNote ?? null : null);
   const busy = phase === "running" || phase === "checking";
   const shown = commands[action];
   const command = shown && !shown.includes("\n") ? shown : undefined;
-  // OpenResearch downloads its own copy: no command runs, so there's only progress to show.
   const managed = action === "install" && Boolean(commands.managedFrom);
   const pageSignIn = action === "login" && PAGE_SIGN_INS.has(harness.id);
   const setupPath = `/api/harnesses/setup?${new URLSearchParams({ harness: harness.id, action, ...(profile && action === "login" ? { profile } : {}) })}`;
@@ -100,17 +88,14 @@ export function HarnessSetup({ harness, commands, action: forced, profile, onRea
     };
   }, []);
 
-  // `full` re-probes every agent. After `complete` the server has published this
-  // one, so a plain read suffices unless an older sweep or auth check overtook it.
+  const isCancelled = () => cancelled.current;
   const verify = async (full = true): Promise<void> => {
-    if (cancelled.current) return;
+    if (isCancelled()) return;
     setPhase("checking");
-    // Drop the previous attempt's message; this re-check replaces it.
     setError(null);
     try {
       const harnesses = full ? await refreshHarnesses(true, true) : await readHarnesses();
-      if (cancelled.current) return;
-      // An account's own entry decides its sign-in; the agent's says only that it's installed.
+      if (isCancelled()) return;
       const current = selectionHarness(harnesses, { harness: harness.id, profile });
       setNeedsRepair(current?.needsConfigRepair ?? false);
       if (current?.agentReady && (action !== "login" || current.authenticated)) {
@@ -128,8 +113,6 @@ export function HarnessSetup({ harness, commands, action: forced, profile, onRea
       } else if (!full) {
         return verify(true);
       } else {
-        // A cleared repair frees Retry; re-point it, and drop the old action's
-        // approval so nothing runs until Retry.
         const next = recheckedAction(current, action);
         if (next) {
           setAction(next);
@@ -139,7 +122,7 @@ export function HarnessSetup({ harness, commands, action: forced, profile, onRea
         setPhase("error");
       }
     } catch (cause) {
-      if (cancelled.current) return;
+      if (isCancelled()) return;
       setError(cause instanceof Error ? cause.message : String(cause));
       setPhase("error");
     }
@@ -178,7 +161,6 @@ export function HarnessSetup({ harness, commands, action: forced, profile, onRea
           running={phase === "running"}
           signIn={action === "login" ? { agent: harness.name, page: pageSignIn, code: harness.id === "claude-code" } : undefined}
           status={action === "install" ? m.harness_setup_installing({ agent: harness.name }) : m.harness_setup_updating({ agent: harness.name })}
-          // A sign-in without a page happens in the terminal.
           expanded={action === "login" && !pageSignIn}
           onComplete={() => void verify(false)}
           onError={fail}
@@ -214,13 +196,11 @@ export function HarnessSetup({ harness, commands, action: forced, profile, onRea
 
 type Progress = { received: number; total: number | null };
 
-/** `type: progress` frames, which managed downloads send beside their text. */
 function progressFrame(value: unknown): Progress | null {
   if (!isRecord(value) || value.type !== "progress" || typeof value.received !== "number") return null;
   return { received: value.received, total: typeof value.total === "number" ? value.total : null };
 }
 
-/** `type: queue` frames: whether the attempt waits for another install or update to finish. */
 function queueFrame(value: unknown): boolean | null {
   return isRecord(value) && value.type === "queue" && typeof value.waiting === "boolean" ? value.waiting : null;
 }
@@ -233,7 +213,6 @@ function DownloadBar({ progress }: { progress: Progress | null }) {
   return <ProgressBar value={progress?.total ? Math.min(progress.received, progress.total) : undefined} max={progress?.total ?? undefined} label={label} />;
 }
 
-/** A copy OpenResearch downloads itself: no command runs, so there is no terminal, only progress. */
 function InstallProgress({ path, agent, running, onComplete, onError }: {
   path: string;
   agent: string;
@@ -256,7 +235,6 @@ function InstallProgress({ path, agent, running, onComplete, onError }: {
       if (error === undefined) events.current.onComplete();
       else events.current.onError(error);
     };
-    // Binary frames repeat the progress as text for old dashboards.
     socket.onmessage = (event) => {
       if (typeof event.data !== "string") return;
       let value: unknown;
@@ -275,7 +253,7 @@ function InstallProgress({ path, agent, running, onComplete, onError }: {
       socket.onclose = null;
       socket.close();
     };
-  }, [path]);
+  }, [path, socketUrl]);
 
   if (!running) return null;
   return (
@@ -286,7 +264,6 @@ function InstallProgress({ path, agent, running, onComplete, onError }: {
   );
 }
 
-/** "Open the sign-in page and …", with the page linked inside the sentence. */
 export function SignInSteps({ url, message }: { url: string; message: (inputs: { link: string }) => string }) {
   const [before, after] = message({ link: "\u0000" }).split("\u0000");
   return (
@@ -298,7 +275,6 @@ export function SignInSteps({ url, message }: { url: string; message: (inputs: {
   );
 }
 
-/** The one-time code a device sign-in's page asks for, to copy there. */
 export function DeviceCode({ code }: { code: string }) {
   return (
     <div className="flex items-center gap-2">
@@ -308,20 +284,13 @@ export function DeviceCode({ code }: { code: string }) {
   );
 }
 
-/** A command in a terminal kept out of the way: a status line, the terminal behind a
- * disclosure that opens itself on failure, and for a sign-in its steps and code. The
- * terminal stays mounted and sized while closed, so its command keeps running. */
 function SetupRun({ path, label, command, running, signIn, status, expanded, onComplete, onError }: {
   path: string;
   label: string;
   command?: string;
   running: boolean;
-  /** `page` when the agent prints its sign-in page's address, else the sign-in happens in the
-   * terminal; `code` when that page may hand back a code to paste. */
   signIn?: { agent: string; page: boolean; code: boolean };
-  /** What runs, shown while it does; a sign-in says its own. */
   status: string;
-  /** The terminal starts open, for a command that may ask something. */
   expanded: boolean;
   onComplete: () => void;
   onError: (message: string) => void;
@@ -329,7 +298,6 @@ function SetupRun({ path, label, command, running, signIn, status, expanded, onC
   const terminalId = useId();
   const [open, setOpen] = useState(expanded);
   const [url, setUrl] = useState<string | null>(null);
-  /** The one-time code a device sign-in's page asks for. */
   const [userCode, setUserCode] = useState<string | null>(null);
   const [code, setCode] = useState("");
   const [sent, setSent] = useState(false);
@@ -408,7 +376,6 @@ function SetupRun({ path, label, command, running, signIn, status, expanded, onC
               return true;
             }}
             onError={(message) => {
-              // A turned-down code is told above; the terminal opens for other failures.
               if (!signIn?.page) setOpen(true);
               onError(message);
             }}

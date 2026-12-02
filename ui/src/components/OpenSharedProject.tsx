@@ -10,6 +10,7 @@ import { OperationProgressBar } from "./OperationProgressBar";
 import { useWorkspace } from "../workspace";
 import { mutImportSharedProject } from "../queries/projects";
 import { Button, Input, LoadingRow, Spinner, showAlert } from "./ui";
+import { errorText } from "../errorText";
 
 interface FormProps {
   source: SharedSource;
@@ -17,7 +18,6 @@ interface FormProps {
   onOpened: (opened: OpenedSharedProject) => void;
 }
 
-/** Choose where a shared project goes, then open it; a published link shows its name first. */
 export function OpenSharedProjectForm(props: FormProps) {
   const { source, onCancel } = props;
   const { api: { getPublicProject }, workspaceKey } = useWorkspace();
@@ -54,7 +54,7 @@ function PickFolder({ source, onCancel, onOpened, name, intro = m.open_shared_bo
   const open = useMutate(mutImportSharedProject);
   const [progress, setProgress] = useState<OperationProgress | null>(null);
   const pending = open.isMutating;
-  const error = open.error === undefined ? null : open.error instanceof Error ? open.error.message : String(open.error);
+  const error = open.error === undefined ? null : errorText(open.error);
 
   return <form onSubmit={(event) => {
     event.preventDefault();
@@ -81,7 +81,6 @@ function PickFolder({ source, onCancel, onOpened, name, intro = m.open_shared_bo
   </form>;
 }
 
-/** Tell the user about experiments that arrived without their code. */
 export function reportMissingBranches({ missingBranches }: OpenedSharedProject) {
   if (missingBranches.length > 0) showAlert(m.open_shared_missing({ branches: missingBranches.join(", ") }), "warning");
 }

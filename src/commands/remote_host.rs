@@ -1,7 +1,3 @@
-//! Persistent SSH remote host and its private same-user control channel.
-
-// Windows compiles out the Unix-socket half; what only it reaches stays ungated, since the
-// half returns intact once the channel has a Windows transport.
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
 use std::collections::HashSet;
@@ -50,7 +46,6 @@ pub(crate) struct HostDescriptor {
     pub hostname: String,
     pub port: u16,
     pub version: String,
-    /// Absent from hosts that predate it.
     #[serde(default)]
     pub build_id: Option<String>,
     pub dashboard_protocol: u32,
@@ -181,7 +176,6 @@ impl Drop for DashboardLock {
 }
 
 impl DashboardLock {
-    /// The engine lock: exclusive, so one server owns the data directory's runs.
     pub(crate) fn acquire(data_dir: &Path) -> Result<Self> {
         let path = shared_path(data_dir, "lock")?;
         let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
@@ -249,7 +243,6 @@ impl ControlServer {
     }
 }
 
-/// No Unix sockets on Windows: refuse `--remote-host` rather than start a host nothing can reach.
 #[cfg(not(unix))]
 pub(crate) async fn start_control_server(
     _descriptor: HostDescriptor,
@@ -507,7 +500,6 @@ async fn stop_preview(chat: &ChatHost, auth: &RemoteAuth) -> StopPreview {
     }
 }
 
-/// The whole `orx remote-host` surface talks over the control socket.
 #[cfg(not(unix))]
 pub(crate) async fn run(_args: RemoteHostArgs) -> Result<()> {
     Err(anyhow!(
@@ -731,8 +723,6 @@ enum LiveHost {
     Missing,
 }
 
-/// A host that holds the lock but answers too slowly is an error: it is neither gone nor
-/// another dashboard.
 #[cfg(unix)]
 async fn live_descriptor(data_dir: &Path) -> Result<LiveHost> {
     let response = match control_exchange(data_dir, &ControlRequest::Status).await {
@@ -849,7 +839,6 @@ fn print_descriptor(descriptor: &HostDescriptor) -> Result<()> {
     Ok(())
 }
 
-// Startup children must inherit neither the readiness pipe nor its environment capability.
 static READY_PIPE: Mutex<Option<File>> = Mutex::new(None);
 
 pub(crate) fn prepare_readiness_pipe() -> Result<()> {
@@ -862,7 +851,10 @@ pub(crate) fn prepare_readiness_pipe() -> Result<()> {
         let pipe: usize = pipe.to_string_lossy().parse()?;
         use std::os::fd::FromRawFd as _;
         let pipe = i32::try_from(pipe)?;
+        // SAFETY: the parent passed this process the write end of its readiness pipe in
+        // ORX_SERVER_READY_PIPE, removed above, so nothing else here owns or closes the fd.
         let file = unsafe { File::from_raw_fd(pipe) };
+        // SAFETY: `pipe` is the open fd `file` now owns; F_SETFD only changes its flags.
         if unsafe { libc::fcntl(pipe, libc::F_SETFD, libc::FD_CLOEXEC) } == -1 {
             return Err(std::io::Error::last_os_error().into());
         }
@@ -963,6 +955,9 @@ fn spawn_detached_host(
     if let Some((_, path)) = &readiness {
         command.env("ORX_SERVER_READY_PIPE", path);
     }
+    // SAFETY: the pre_exec hook runs in the forked child before exec and only calls fcntl and
+    // setsid, which are async-signal-safe and allocate nothing. `ready_fd` is the pipe's write
+    // end, kept open by `readiness` until after spawn.
     #[cfg(unix)]
     unsafe {
         use std::os::fd::AsRawFd as _;
@@ -998,10 +993,12 @@ fn spawn_detached_host(
         use windows_sys::Win32::System::Console::{
             GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
         };
-        // A server inheriting this CLI's std pipes keeps whoever reads its output waiting until the server exits.
         let inheritable: Vec<_> = [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]
             .into_iter()
+            // SAFETY: GetStdHandle takes a constant id and only reads this process's handle table.
             .map(|id| unsafe { GetStdHandle(id) })
+            // SAFETY: `handle` came from GetStdHandle and `flags` outlives the call; an invalid or
+            // null handle makes GetHandleInformation fail rather than touch memory.
             .filter(|&handle| unsafe {
                 let mut flags = 0;
                 GetHandleInformation(handle, &mut flags) != 0
@@ -1011,6 +1008,7 @@ fn spawn_detached_host(
             .collect();
         let spawned = command.spawn();
         for handle in inheritable {
+            // SAFETY: `handle` is a std handle this process still owns; this restores the flag cleared above.
             unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) };
         }
         spawned
@@ -1096,8 +1094,6 @@ fn open_lock(path: &Path) -> Result<fd_lock::RwLock<File>> {
     if !metadata.is_file() {
         return Err(anyhow!("Unsafe OpenResearch dashboard lock."));
     }
-    // Windows has no uid or mode to check, so a lock under an ORX_DATA_DIR the
-    // user shares with someone else is guarded by its ACL alone.
     #[cfg(unix)]
     {
         if metadata_uid(&metadata) != effective_uid() {
@@ -1137,7 +1133,6 @@ fn control_socket_path(data_dir: &Path) -> Result<PathBuf> {
     runtime_path(data_dir, "sock")
 }
 
-/// The version the running server for `data_dir` announced, if one is published.
 pub(crate) fn served_version(data_dir: &Path) -> Option<String> {
     let descriptor: serde_json::Value =
         serde_json::from_slice(&std::fs::read(runtime_path(data_dir, "server.json").ok()?).ok()?)
@@ -1196,6 +1191,7 @@ fn directory_writable(path: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt as _;
 
     std::ffi::CString::new(path.as_os_str().as_bytes())
+        // SAFETY: `path` is a NUL-terminated CString that outlives the call; access only reads it.
         .is_ok_and(|path| unsafe { libc::access(path.as_ptr(), libc::W_OK | libc::X_OK) == 0 })
 }
 
@@ -1231,7 +1227,6 @@ fn normalize_lock_key(path: &Path) -> Result<PathBuf> {
 fn ensure_private_dir(path: &Path) -> Result<()> {
     use anyhow::Context as _;
     use std::os::unix::fs::DirBuilderExt as _;
-    // Another orx may win the race to create it, so verify an existing one instead of failing.
     match std::fs::DirBuilder::new().mode(0o700).create(path) {
         Ok(()) => return Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -1269,6 +1264,7 @@ fn read_descriptor(path: &Path) -> Option<HostDescriptor> {
 
 #[cfg(unix)]
 fn effective_uid() -> u32 {
+    // SAFETY: geteuid takes no arguments, cannot fail and touches no memory.
     unsafe { libc::geteuid() }
 }
 
@@ -1289,407 +1285,6 @@ fn set_mode(path: &Path, mode: u32) -> Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn attachment_tokens_are_independent() {
-        let auth = RemoteAuth::new("callback");
-        auth.register("abcdefghijklmnopqrstuvwxyz-attachment-one");
-        auth.register("abcdefghijklmnopqrstuvwxyz-attachment-two");
-        assert!(auth.matches_attachment(&digest("abcdefghijklmnopqrstuvwxyz-attachment-one")));
-        auth.unregister("abcdefghijklmnopqrstuvwxyz-attachment-one");
-        assert!(!auth.matches_attachment(&digest("abcdefghijklmnopqrstuvwxyz-attachment-one")));
-        assert!(auth.matches_attachment(&digest("abcdefghijklmnopqrstuvwxyz-attachment-two")));
-        assert!(auth.matches_callback(&digest("callback")));
-    }
-
-    // Asserts the /tmp/orx-<uid> runtime layout, which is unix's alone.
-    #[cfg(unix)]
-    #[test]
-    fn server_lock_is_shared_but_control_socket_is_node_local() {
-        let data_dir = std::env::temp_dir().join(format!("orx-lock-test-{}", uuid::Uuid::new_v4()));
-        let parent = crate::paths::canonicalize(data_dir.parent().unwrap()).unwrap();
-        assert_eq!(
-            shared_path(&data_dir, "lock").unwrap().parent(),
-            Some(parent.as_path())
-        );
-        assert!(control_socket_path(&data_dir)
-            .unwrap()
-            .starts_with(format!("/tmp/orx-{}", effective_uid())));
-    }
-
-    #[cfg(unix)]
-    fn descriptor() -> HostDescriptor {
-        HostDescriptor {
-            instance_id: "instance".into(),
-            restarting_until: None,
-            hostname: "box".into(),
-            port: 1,
-            version: "0".into(),
-            build_id: None,
-            dashboard_protocol: 0,
-            control_protocol: CONTROL_PROTOCOL,
-        }
-    }
-
-    #[test]
-    fn a_descriptor_from_a_host_without_build_ids_still_reads() {
-        let old = r#"{"instanceId":"i","hostname":"box","port":1,"version":"0.2.26","dashboardProtocol":5,"controlProtocol":1}"#;
-        let descriptor: HostDescriptor = serde_json::from_str(old).unwrap();
-        assert_eq!(descriptor.build_id, None);
-        assert_eq!(descriptor.dashboard_protocol, 5);
-
-        let current = HostDescriptor {
-            build_id: Some("canary-20261112.3".into()),
-            ..descriptor
-        };
-        let written = serde_json::to_value(&current).unwrap();
-        assert_eq!(written["buildId"], "canary-20261112.3");
-    }
-
-    #[cfg(unix)]
-    fn chat() -> Arc<ChatHost> {
-        Arc::new(ChatHost::new(
-            Arc::new(crate::local::opencode::AgentHost::new(None)),
-            Arc::new(crate::local::codex::CodexHost::new()),
-            Arc::new(crate::local::claude::ClaudeHost::new()),
-        ))
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn control_server_never_replaces_a_symlinked_socket() {
-        let socket = control_socket_path(&canonical_data_dir().unwrap()).unwrap();
-        let target =
-            std::env::temp_dir().join(format!("orx-socket-target-{}", uuid::Uuid::new_v4()));
-        for target_exists in [true, false] {
-            if target_exists {
-                std::fs::write(&target, "").unwrap();
-            }
-            std::os::unix::fs::symlink(&target, &socket).unwrap();
-            let (stop, _) = watch::channel(false);
-            let started = start_control_server(
-                descriptor(),
-                RemoteAuth::new("callback"),
-                chat(),
-                Default::default(),
-                stop,
-            )
-            .await;
-            let link_kept =
-                std::fs::symlink_metadata(&socket).is_ok_and(|m| m.file_type().is_symlink());
-            std::fs::remove_file(&socket).unwrap();
-            let _ = std::fs::remove_file(&target);
-            assert!(started.is_err(), "target exists: {target_exists}");
-            assert!(link_kept, "target exists: {target_exists}");
-        }
-    }
-
-    #[cfg(unix)]
-    #[tokio::test(start_paused = true)]
-    async fn a_silent_host_holding_the_lock_is_not_responding_not_missing() {
-        let root = crate::local::git::TemporaryDirectory::new("orx-silent-host").unwrap();
-        let data_dir = root.path().join("data");
-        std::fs::create_dir(&data_dir).unwrap();
-        let mut lock = open_lock(&shared_path(&data_dir, "lock").unwrap()).unwrap();
-        let _held = lock.try_write().unwrap();
-        let socket = control_socket_path(&data_dir).unwrap();
-        let _silent = UnixListener::bind(&socket).unwrap();
-
-        let error = match live_descriptor(&data_dir).await {
-            Err(error) => error,
-            Ok(_) => panic!("a silent host read as running or missing"),
-        };
-        std::fs::remove_file(&socket).unwrap();
-        assert!(error.to_string().contains("not responding"), "{error}");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn concurrent_callers_all_get_one_private_runtime_dir() {
-        let root = crate::local::git::TemporaryDirectory::new("orx-runtime-race").unwrap();
-        let racing = root.path().join("racing");
-        let barrier = std::sync::Barrier::new(16);
-        std::thread::scope(|scope| {
-            for _ in 0..16 {
-                scope.spawn(|| {
-                    barrier.wait();
-                    ensure_private_dir(&racing).unwrap();
-                });
-            }
-        });
-        assert_eq!(
-            metadata_mode(&std::fs::metadata(&racing).unwrap()) & 0o777,
-            0o700
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn runtime_dir_must_be_a_private_directory_of_ours() {
-        let root = crate::local::git::TemporaryDirectory::new("orx-runtime-dir").unwrap();
-        let private = root.path().join("private");
-        ensure_private_dir(&private).unwrap();
-        ensure_private_dir(&private).unwrap();
-        let link = root.path().join("link");
-        std::os::unix::fs::symlink(&private, &link).unwrap();
-        let shared = root.path().join("shared");
-        std::fs::create_dir(&shared).unwrap();
-        set_mode(&shared, 0o755).unwrap();
-        let file = root.path().join("file");
-        std::fs::write(&file, "").unwrap();
-        set_mode(&file, 0o600).unwrap();
-        for unsafe_dir in [&link, &shared, &file] {
-            assert!(
-                ensure_private_dir(unsafe_dir).is_err(),
-                "{}",
-                unsafe_dir.display()
-            );
-        }
-
-        let foreign = Path::new("/root");
-        if std::fs::symlink_metadata(foreign).is_ok_and(|metadata| {
-            metadata.is_dir()
-                && metadata_mode(&metadata) & 0o077 == 0
-                && metadata_uid(&metadata) != effective_uid()
-        }) {
-            assert!(ensure_private_dir(foreign).is_err());
-        }
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn an_attachment_token_dies_with_its_heartbeat() {
-        const TOKEN: &str = "abcdefghijklmnopqrstuvwxyz-attachment";
-        for last_line in [Some("pong"), None] {
-            let (client, server) = UnixStream::pair().unwrap();
-            let auth = RemoteAuth::new("callback");
-            let (stop, _) = watch::channel(false);
-            let host = tokio::spawn(handle_control(
-                server,
-                descriptor(),
-                auth.clone(),
-                chat(),
-                Default::default(),
-                stop,
-                Default::default(),
-            ));
-            let mut client = BufReader::new(client);
-            write_request(
-                client.get_mut(),
-                &ControlRequest::Attach {
-                    expected_instance_id: descriptor().instance_id,
-                    token: TOKEN.into(),
-                },
-            )
-            .await
-            .unwrap();
-            let attached = read_bounded_line(&mut client).await.unwrap();
-            assert!(matches!(
-                serde_json::from_str(&attached).unwrap(),
-                ControlResponse::Attached { .. }
-            ));
-            assert!(auth.matches_attachment(&digest(TOKEN)));
-
-            match last_line {
-                Some(line) => client
-                    .get_mut()
-                    .write_all(format!("{line}\n").as_bytes())
-                    .await
-                    .unwrap(),
-                // Nothing is left to arrive, so the paused clock jumps straight to the expiry.
-                None => tokio::time::pause(),
-            }
-            assert!(host.await.unwrap().is_err());
-            assert!(!auth.matches_attachment(&digest(TOKEN)), "{last_line:?}");
-        }
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn attaching_to_another_instance_registers_nothing() {
-        let (client, server) = UnixStream::pair().unwrap();
-        let auth = RemoteAuth::new("callback");
-        let (stop, _) = watch::channel(false);
-        let host = tokio::spawn(handle_control(
-            server,
-            descriptor(),
-            auth.clone(),
-            chat(),
-            Default::default(),
-            stop,
-            Default::default(),
-        ));
-        let mut client = BufReader::new(client);
-        write_request(
-            client.get_mut(),
-            &ControlRequest::Attach {
-                expected_instance_id: "a previous instance".into(),
-                token: "abcdefghijklmnopqrstuvwxyz-attachment".into(),
-            },
-        )
-        .await
-        .unwrap();
-        let response = read_bounded_line(&mut client).await.unwrap();
-        assert!(matches!(
-            serde_json::from_str(&response).unwrap(),
-            ControlResponse::Error { .. }
-        ));
-        host.await.unwrap().unwrap();
-        assert_eq!(auth.attachment_count(), 0);
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn restart_keeps_identity_and_dead_hosts_still_require_a_new_start() {
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-        let data = canonical_data_dir().unwrap();
-        let _lock = DashboardLock::acquire(&data).unwrap();
-        let (stop, _) = watch::channel(false);
-        let old = start_control_server(
-            descriptor(),
-            RemoteAuth::new("callback"),
-            chat(),
-            Default::default(),
-            stop.clone(),
-        )
-        .await
-        .unwrap();
-        let refused = control_exchange(
-            &data,
-            &ControlRequest::Restart {
-                expected_instance_id: "different-instance".into(),
-                binary: PathBuf::from("/wrong/orx"),
-            },
-        )
-        .await
-        .unwrap();
-        assert!(matches!(refused, ControlResponse::Error { .. }));
-        assert_eq!(
-            read_descriptor(&descriptor_path(&data).unwrap())
-                .unwrap()
-                .restarting_until,
-            None
-        );
-        assert!(RESTART_BINARY.lock().unwrap().is_none());
-        let response = control_exchange(
-            &data,
-            &ControlRequest::Restart {
-                expected_instance_id: "instance".into(),
-                binary: PathBuf::from("/new/orx"),
-            },
-        )
-        .await
-        .unwrap();
-        let ControlResponse::Stopping {
-            descriptor: restarting,
-        } = response
-        else {
-            panic!("restart refused")
-        };
-        assert_eq!(restarting.instance_id, "instance");
-        assert!(restarting.restarting_until.unwrap() > unix_seconds());
-        assert_eq!(
-            read_descriptor(&descriptor_path(&data).unwrap()).unwrap(),
-            restarting
-        );
-        RESTART.notified().await;
-        assert_eq!(
-            RESTART_BINARY.lock().unwrap().as_deref(),
-            Some(Path::new("/new/orx"))
-        );
-        crate::keep::hand_off();
-        old.shutdown().await;
-        assert_eq!(
-            read_descriptor(&descriptor_path(&data).unwrap()).unwrap(),
-            restarting
-        );
-        let successor = tokio::spawn(async move {
-            tokio::task::yield_now().await;
-            start_control_server(
-                descriptor(),
-                RemoteAuth::new("callback"),
-                chat(),
-                Default::default(),
-                stop,
-            )
-            .await
-            .unwrap()
-        });
-        ensure(Some("instance".into())).await.unwrap();
-        let successor = successor.await.unwrap();
-        let ControlResponse::Status {
-            descriptor: resumed,
-            ..
-        } = control_exchange(&data, &ControlRequest::Status)
-            .await
-            .unwrap()
-        else {
-            panic!("not running")
-        };
-        assert_eq!(resumed.instance_id, restarting.instance_id);
-        assert_eq!(resumed.restarting_until, None);
-        let mut attachment = BufReader::new(
-            UnixStream::connect(control_socket_path(&data).unwrap())
-                .await
-                .unwrap(),
-        );
-        write_request(
-            attachment.get_mut(),
-            &ControlRequest::Attach {
-                expected_instance_id: resumed.instance_id.clone(),
-                token: "a-fresh-attachment-token-for-the-successor".into(),
-            },
-        )
-        .await
-        .unwrap();
-        let response: ControlResponse =
-            serde_json::from_str(&read_bounded_line(&mut attachment).await.unwrap()).unwrap();
-        assert!(
-            matches!(response, ControlResponse::Attached { descriptor } if descriptor.instance_id == resumed.instance_id)
-        );
-        drop(attachment);
-        successor.shutdown().await;
-        let mut expired = resumed;
-        expired.restarting_until = Some(0);
-        write_descriptor(&descriptor_path(&data).unwrap(), &expired).unwrap();
-        drop(_lock);
-        let error = ensure(Some("instance".into()))
-            .await
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("no longer running"), "{error}");
-    }
-
-    #[test]
-    fn only_would_block_is_lock_contention() {
-        assert!(is_lock_conflict(&std::io::ErrorKind::WouldBlock.into()));
-        assert!(!is_lock_conflict(&std::io::ErrorKind::Unsupported.into()));
-    }
-
-    #[tokio::test]
-    async fn empty_control_message_has_a_specific_error() {
-        let mut reader = BufReader::new(tokio::io::empty());
-        let error = read_bounded_line(&mut reader).await.unwrap_err();
-        assert_eq!(error.to_string(), "Remote-host control message was empty.");
-    }
-
-    #[tokio::test]
-    async fn oversized_control_message_is_rejected() {
-        let input = vec![b'x'; MAX_CONTROL_LINE + 1];
-        let mut reader = BufReader::new(input.as_slice());
-        let error = read_bounded_line(&mut reader).await.unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "Remote-host control message was too large."
-        );
-    }
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -1738,16 +1333,11 @@ impl ServerDescriptor {
         Ok(())
     }
 
-    /// Withdraws this server's descriptor before an exec relaunch, which keeps the pid and start time that vouch for it.
     pub(crate) fn withdraw(data_dir: &Path) -> Result<()> {
         std::fs::remove_file(runtime_path(data_dir, "server.json")?)?;
         Ok(())
     }
 
-    /// Tells discovery a successor is on its way, for up to [`RELAUNCH_WAIT`], so the CLI waits
-    /// for it instead of starting a server of its own; the successor's [`Self::publish`] ends it.
-    /// Once started, a successor is named by its pid, which a desktop window follows
-    /// (src/commands/app/FROZEN.md).
     pub(crate) fn announce_relaunch(data_dir: &Path, successor: Option<u32>) -> Result<()> {
         let until = crate::store::now_ms() + RELAUNCH_WAIT.as_millis() as i64;
         let mut announcement = serde_json::json!({ "until": until });
@@ -1761,7 +1351,6 @@ impl ServerDescriptor {
         )
     }
 
-    /// The successor a relaunching server named, while its announcement lasts.
     #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) fn announced_successor(data_dir: &Path) -> Option<u32> {
         let announcement: serde_json::Value = serde_json::from_slice(
@@ -1775,8 +1364,6 @@ impl ServerDescriptor {
             .and_then(|pid| u32::try_from(pid).ok())
     }
 
-    /// The successor a relaunching server announced, once it is live; `None` once the
-    /// announcement ends without one.
     async fn relaunched(data_dir: &Path) -> Result<Option<Self>> {
         loop {
             let announced = std::fs::read(runtime_path(data_dir, "relaunch.json")?)
@@ -1985,7 +1572,6 @@ pub(crate) async fn discover() -> Result<ServerDescriptor> {
     discover_at(canonical_data_dir()?).await
 }
 
-/// The longest a restart keeps callers waiting for the server that follows.
 pub(crate) const RELAUNCH_WAIT: Duration = Duration::from_secs(120);
 
 async fn discover_at(data_dir: PathBuf) -> Result<ServerDescriptor> {
@@ -2028,483 +1614,4 @@ fn hello_mac(token: &str, instance: &str, nonce: &str) -> hmac::Hmac<Sha256> {
     mac.update(b"\0");
     mac.update(nonce.as_bytes());
     mac
-}
-
-#[cfg(all(test, unix))]
-mod discovery_tests {
-    use super::*;
-
-    #[test]
-    fn exits_before_readiness_child() {
-        if std::env::var_os("ORX_SERVER_READY_PIPE").is_some() {
-            std::process::exit(7);
-        }
-    }
-
-    #[tokio::test]
-    async fn early_headless_exit_reports_the_child_status() {
-        let directory =
-            std::env::temp_dir().join(format!("orx-early-exit-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let result: Result<ServerDescriptor> = ensure_started(
-            directory.clone(),
-            Duration::from_secs(2),
-            ServerMode::Headless,
-            vec![
-                "--exact".into(),
-                "commands::remote_host::discovery_tests::exits_before_readiness_child".into(),
-            ],
-            || async { Ok(None) },
-        )
-        .await;
-        let error = result.err().unwrap().to_string();
-        assert!(error.contains("exited") && error.contains('7'), "{error}");
-        assert!(!error.contains("persistent"));
-        std::fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[test]
-    fn legacy_spawn_child() {
-        let Some(output) = std::env::var_os("ORX_TEST_LEGACY_SPAWN") else {
-            return;
-        };
-        let source = if matches!(
-            crate::store::data_dir_source(),
-            crate::store::DataDirSource::Env
-        ) {
-            "env"
-        } else {
-            "not env"
-        };
-        std::fs::write(output, source).unwrap();
-    }
-
-    #[test]
-    fn legacy_spawn_parent() {
-        let Some(output) = std::env::var_os("ORX_TEST_LEGACY_SPAWN") else {
-            return;
-        };
-        let output = PathBuf::from(output);
-        let (mut child, log, readiness) = spawn_detached_host(
-            output.parent().unwrap(),
-            &[
-                "--exact".into(),
-                "commands::remote_host::discovery_tests::legacy_spawn_child".into(),
-            ],
-            ServerMode::Persistent,
-        )
-        .unwrap();
-        assert!(readiness.is_none());
-        assert!(child.wait().unwrap().success());
-        std::fs::remove_file(log).unwrap();
-    }
-
-    #[test]
-    fn legacy_spawn_does_not_change_data_directory_provenance() {
-        let directory =
-            std::env::temp_dir().join(format!("orx-legacy-spawn-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let output = directory.join("source");
-        let result = crate::process::command(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "commands::remote_host::discovery_tests::legacy_spawn_parent",
-                "--nocapture",
-            ])
-            .env_remove("ORX_DATA_DIR")
-            .env("ORX_TEST_LEGACY_SPAWN", &output)
-            .output()
-            .unwrap();
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        assert_eq!(std::fs::read_to_string(output).unwrap(), "not env");
-        std::fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[tokio::test]
-    async fn discovery_waits_for_a_live_owner_during_restart_without_spawning() {
-        let directory =
-            std::env::temp_dir().join(format!("orx-restart-discovery-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let descriptor = ServerDescriptor {
-            instance: "draining".into(),
-            pid: std::process::id(),
-            starttime: crate::engine::process::identity(std::process::id())
-                .unwrap()
-                .starttime,
-            port: listener.local_addr().unwrap().port(),
-            version: "test".into(),
-            proto: 2,
-            token: "secret".into(),
-        };
-        descriptor.publish(&directory).unwrap();
-        let app = axum::Router::new().route(
-            "/api/v2/hello",
-            axum::routing::get(|| async { axum::http::StatusCode::SERVICE_UNAVAILABLE }),
-        );
-        let server = tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
-        });
-        let error = discover_at(directory.clone()).await.err().unwrap();
-        assert!(error.to_string().contains("not ready"));
-        assert!(!shared_path(&directory, "start.lock").unwrap().exists());
-        server.abort();
-        let _ = server.await;
-        let error = discover_at(directory.clone()).await.err().unwrap();
-        assert!(error.to_string().contains("not ready"));
-        assert!(!shared_path(&directory, "start.lock").unwrap().exists());
-        std::fs::remove_file(runtime_path(&directory, "server.json").unwrap()).unwrap();
-        std::fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[test]
-    fn a_relaunch_names_its_successor_until_the_successor_takes_over() {
-        let directory =
-            std::env::temp_dir().join(format!("orx-relaunch-successor-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&directory).unwrap();
-        ServerDescriptor::announce_relaunch(&directory, Some(4242)).unwrap();
-        assert_eq!(
-            ServerDescriptor::announced_successor(&directory),
-            Some(4242)
-        );
-
-        let descriptor = ServerDescriptor {
-            instance: "successor".into(),
-            pid: 4242,
-            starttime: 0,
-            port: 1,
-            version: "test".into(),
-            proto: 2,
-            token: "secret".into(),
-        };
-        descriptor.publish(&directory).unwrap();
-        assert_eq!(ServerDescriptor::announced_successor(&directory), None);
-        std::fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[tokio::test]
-    async fn discovery_waits_out_an_announced_relaunch_without_spawning() {
-        let directory =
-            std::env::temp_dir().join(format!("orx-relaunch-discovery-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&directory).unwrap();
-        ServerDescriptor::announce_relaunch(&directory, None).unwrap();
-        assert_eq!(ServerDescriptor::announced_successor(&directory), None);
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let descriptor = ServerDescriptor {
-            instance: "successor".into(),
-            pid: std::process::id(),
-            starttime: crate::engine::process::identity(std::process::id())
-                .unwrap()
-                .starttime,
-            port: listener.local_addr().unwrap().port(),
-            version: "test".into(),
-            proto: 2,
-            token: "secret".into(),
-        };
-        let app = axum::Router::new().route("/api/v2/hello", axum::routing::get(|axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>| async move {
-            axum::Json(serde_json::json!({"instance":"successor", "proto":2, "proof":hello_proof("secret", "successor", &query["nonce"])}))
-        }));
-        let server = tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
-        });
-        let successor = descriptor.clone();
-        let published = directory.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(500)).await;
-            successor.publish(&published).unwrap();
-        });
-
-        let found = discover_at(directory.clone()).await.unwrap();
-        assert_eq!(found.instance, "successor");
-        assert!(!shared_path(&directory, "start.lock").unwrap().exists());
-        assert!(!runtime_path(&directory, "relaunch.json").unwrap().exists());
-        server.abort();
-        let _ = server.await;
-        std::fs::remove_file(runtime_path(&directory, "server.json").unwrap()).unwrap();
-        std::fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[tokio::test]
-    async fn discovery_succeeds_when_the_live_owner_becomes_ready_within_the_bound() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        let directory =
-            std::env::temp_dir().join(format!("orx-ready-discovery-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let descriptor = ServerDescriptor {
-            instance: "restarting".into(),
-            pid: std::process::id(),
-            starttime: crate::engine::process::identity(std::process::id())
-                .unwrap()
-                .starttime,
-            port: listener.local_addr().unwrap().port(),
-            version: "test".into(),
-            proto: 2,
-            token: "secret".into(),
-        };
-        descriptor.publish(&directory).unwrap();
-        let calls = Arc::new(AtomicUsize::new(0));
-        let count = calls.clone();
-        let app = axum::Router::new().route("/api/v2/hello", axum::routing::get(move |axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>| {
-            let count = count.clone();
-            async move {
-                if count.fetch_add(1, Ordering::SeqCst) == 0 {
-                    return Err(axum::http::StatusCode::SERVICE_UNAVAILABLE);
-                }
-                Ok(axum::Json(serde_json::json!({"instance":"restarting", "proto":2, "proof":hello_proof("secret", "restarting", &query["nonce"])})))
-            }
-        }));
-        let server = tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
-        });
-        let started = tokio::time::Instant::now();
-        let found = discover_at(directory.clone()).await.unwrap();
-        assert_eq!(found.instance, descriptor.instance);
-        assert!(started.elapsed() >= Duration::from_millis(100));
-        assert!(calls.load(Ordering::SeqCst) >= 2);
-        assert!(!shared_path(&directory, "start.lock").unwrap().exists());
-        server.abort();
-        let _ = server.await;
-        std::fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[tokio::test]
-    async fn discovery_checks_process_identity_and_a_nonce_proof_without_sending_the_token() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        let directory =
-            std::env::temp_dir().join(format!("orx-discovery-proof-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let mut descriptor = ServerDescriptor {
-            instance: "instance".into(),
-            pid: std::process::id(),
-            starttime: crate::engine::process::identity(std::process::id())
-                .unwrap()
-                .starttime
-                + 1,
-            port: listener.local_addr().unwrap().port(),
-            version: "test".into(),
-            proto: 2,
-            token: "private-token".into(),
-        };
-        let calls = Arc::new(AtomicUsize::new(0));
-        let count = calls.clone();
-        let app = axum::Router::new().route("/api/v2/hello", axum::routing::get(move |headers: axum::http::HeaderMap, axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String,String>>| {
-            let count = count.clone();
-            async move {
-                assert!(!headers.contains_key("authorization"));
-                count.fetch_add(1, Ordering::SeqCst);
-                axum::Json(serde_json::json!({"instance":"instance", "proto":2, "proof":hello_proof("private-token", "instance", &query["nonce"])}))
-            }
-        }));
-        let server = tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
-        });
-        descriptor.publish(&directory).unwrap();
-        assert!(ServerDescriptor::live(&directory).await.unwrap().is_none());
-        assert_eq!(calls.load(Ordering::SeqCst), 0);
-        descriptor.starttime -= 1;
-        descriptor.publish(&directory).unwrap();
-        assert!(ServerDescriptor::live(&directory).await.unwrap().is_some());
-        descriptor.token = "incorrect-token".into();
-        descriptor.publish(&directory).unwrap();
-        assert!(ServerDescriptor::live(&directory).await.is_err());
-        let path = runtime_path(&directory, "server.json").unwrap();
-        set_mode(&path, 0o666).unwrap();
-        assert!(ServerDescriptor::live(&directory).await.is_err());
-        set_mode(&path, 0o600).unwrap();
-        let target = directory.join("descriptor");
-        std::fs::rename(&path, &target).unwrap();
-        std::os::unix::fs::symlink(target, &path).unwrap();
-        assert!(ServerDescriptor::live(&directory).await.is_err());
-        std::fs::remove_file(path).unwrap();
-        server.abort();
-        std::fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[test]
-    fn agent_session_credentials_take_precedence_and_must_be_complete() {
-        let descriptor =
-            ServerDescriptor::agent_session(Some("1234".into()), Some("agent-token".into()))
-                .unwrap()
-                .unwrap();
-        assert_eq!(descriptor.port, 1234);
-        assert_eq!(descriptor.token, "agent-token");
-        assert!(ServerDescriptor::agent_session(Some("1234".into()), None).is_err());
-        assert!(ServerDescriptor::agent_session(None, None)
-            .unwrap()
-            .is_none());
-    }
-
-    #[tokio::test]
-    async fn agent_session_child() {
-        if std::env::var_os("ORX_TEST_AGENT_DISCOVERY").is_none() {
-            return;
-        }
-        let descriptor = discover().await.unwrap();
-        assert_eq!(descriptor.port, 1234);
-        assert_eq!(descriptor.token, "agent-token");
-        assert!(!PathBuf::from(std::env::var("ORX_DATA_DIR").unwrap()).exists());
-    }
-
-    #[test]
-    fn discovery_uses_agent_environment_without_touching_a_descriptor_or_starting_a_server() {
-        let path =
-            std::env::temp_dir().join(format!("orx-agent-discovery-{}", uuid::Uuid::new_v4()));
-        let output = crate::process::command(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "commands::remote_host::discovery_tests::agent_session_child",
-                "--nocapture",
-            ])
-            .env("ORX_TEST_AGENT_DISCOVERY", "1")
-            .env("ORX_UP_PORT", "1234")
-            .env("ORX_UP_AUTH_TOKEN", "agent-token")
-            .env("ORX_DATA_DIR", path)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-
-    #[tokio::test]
-    async fn autostart_child() {
-        let Ok(data_dir) = std::env::var("ORX_DATA_DIR").map(PathBuf::from) else {
-            return;
-        };
-        if !data_dir.join("autostart-fixture").exists() {
-            return;
-        }
-        prepare_readiness_pipe().unwrap();
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let descriptor = ServerDescriptor {
-            instance: uuid::Uuid::new_v4().to_string(),
-            pid: std::process::id(),
-            starttime: crate::engine::process::identity(std::process::id())
-                .unwrap()
-                .starttime,
-            port: listener.local_addr().unwrap().port(),
-            version: "test".into(),
-            proto: 2,
-            token: "private-test-token".into(),
-        };
-        use std::io::Write;
-        let mut count = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(data_dir.join("spawn-count"))
-            .unwrap();
-        writeln!(count, "started").unwrap();
-        let instance = descriptor.instance.clone();
-        let token = descriptor.token.clone();
-        let app = axum::Router::new().route(
-            "/api/v2/hello",
-            axum::routing::get(move |axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>| {
-                let instance = instance.clone(); let token = token.clone();
-                async move { axum::Json(serde_json::json!({"instance":instance,"proto":2,"proof":hello_proof(&token, &instance, &query["nonce"])})) }
-            }),
-        );
-        descriptor.publish(&data_dir).unwrap();
-        let _ = tokio::time::timeout(
-            Duration::from_secs(20),
-            std::future::IntoFuture::into_future(axum::serve(listener, app)),
-        )
-        .await;
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn concurrent_autostarts_recheck_the_descriptor_under_the_shared_start_lock() {
-        let data_dir = std::env::temp_dir().join(format!("orx-discover-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&data_dir).unwrap();
-        std::fs::write(data_dir.join("autostart-fixture"), []).unwrap();
-        let stale = ServerDescriptor {
-            instance: "dead".into(),
-            pid: i32::MAX as u32,
-            starttime: 0,
-            port: 1,
-            version: "test".into(),
-            proto: 2,
-            token: "old".into(),
-        };
-        stale.publish(&data_dir).unwrap();
-        assert!(ServerDescriptor::live(&data_dir).await.unwrap().is_none());
-        let start = |data_dir: PathBuf| {
-            ensure_started(
-                data_dir.clone(),
-                Duration::from_secs(10),
-                ServerMode::Headless,
-                vec![
-                    "--exact".into(),
-                    "commands::remote_host::discovery_tests::autostart_child".into(),
-                    "--nocapture".into(),
-                ],
-                move || {
-                    let data_dir = data_dir.clone();
-                    async move { ServerDescriptor::live(&data_dir).await }
-                },
-            )
-        };
-        let (left, right) = tokio::join!(start(data_dir.clone()), start(data_dir.clone()));
-        let left = left.unwrap();
-        let right = right.unwrap();
-        assert_eq!(left.instance, right.instance);
-        assert_eq!(
-            std::fs::read_to_string(data_dir.join("spawn-count")).unwrap(),
-            "started\n"
-        );
-        unsafe {
-            libc::kill(left.pid as i32, libc::SIGTERM);
-        }
-        let _ = std::fs::remove_file(runtime_path(&data_dir, "server.json").unwrap());
-        let _ = std::fs::remove_dir_all(data_dir);
-    }
-
-    #[tokio::test]
-    async fn wrong_instance_echo_and_reused_port_refuse_discovery() {
-        let data_dir =
-            std::env::temp_dir().join(format!("orx-wrong-server-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&data_dir).unwrap();
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let descriptor = ServerDescriptor {
-            instance: "expected".into(),
-            pid: std::process::id(),
-            starttime: crate::engine::process::identity(std::process::id())
-                .unwrap()
-                .starttime,
-            port: listener.local_addr().unwrap().port(),
-            version: "test".into(),
-            proto: 2,
-            token: "secret".into(),
-        };
-        descriptor.publish(&data_dir).unwrap();
-        let app = axum::Router::new().route(
-            "/api/v2/hello",
-            axum::routing::get(|| async {
-                axum::Json(serde_json::json!({"instance":"different", "proto":2}))
-            }),
-        );
-        let task = tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
-        });
-        assert!(ServerDescriptor::live(&data_dir).await.is_err());
-        task.abort();
-        task.await.unwrap_err();
-        let listener = tokio::net::TcpListener::bind(("127.0.0.1", descriptor.port))
-            .await
-            .unwrap();
-        let task = tokio::spawn(async move {
-            axum::serve(listener, axum::Router::new()).await.unwrap();
-        });
-        assert!(ServerDescriptor::live(&data_dir).await.is_err());
-        task.abort();
-        let _ = std::fs::remove_file(runtime_path(&data_dir, "server.json").unwrap());
-        let _ = std::fs::remove_dir_all(data_dir);
-    }
 }

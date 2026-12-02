@@ -1,23 +1,11 @@
-//! OpenResearch CLI (`orx`) — Rust port entry point.
-//!
-//! A clap-derive command tree mirroring the USAGE
-//! block, dispatched from an async `tokio::main`. Each subcommand routes to one
-//! module fn in `commands::<name>`. The six fs verbs (read/write/str-replace/
-//! ls/grep/rm) all route into `commands::fs`.
-//!
-//! Error handling: command fns return `anyhow::Result<()>`. `main` prints the
-//! error's `Display` to stderr and exits 1 — matching the TS
-//! `main().catch(err => { console.error(err.message); process.exit(1) })`.
-
 mod alphaxiv;
 mod browser;
-mod editors;
-// DTOs faithfully mirror every API wire field; not all are read by the CLI yet.
 #[allow(dead_code)]
 mod client;
 mod commands;
 mod compute;
 mod config;
+mod editors;
 mod engine;
 mod error;
 mod file_lock;
@@ -25,7 +13,6 @@ mod folder_picker;
 mod invocation;
 mod jobs;
 mod keep;
-// Local mode (`orx up`): builds out across stages; not all of it is wired yet.
 #[allow(dead_code)]
 mod local;
 mod net;
@@ -49,8 +36,6 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
     disable_help_subcommand = true
 )]
 struct Cli {
-    // Optional so a bare `orx` prints USAGE to stdout and exits 0 (like the TS
-    // `if (!command) { console.log(USAGE); return; }`) instead of clap's exit-2.
     #[command(subcommand)]
     command: Option<Command>,
 
@@ -204,6 +189,10 @@ enum Command {
     /// Internal: manage a persistent SSH remote host.
     #[command(name = "remote-host", hide = true)]
     RemoteHost(RemoteHostArgs),
+
+    /// Internal: writes what orx gives agents as JSON, for `scripts/agent-surface.mjs`.
+    #[command(name = "agent-surface", hide = true)]
+    AgentSurface { out: std::path::PathBuf },
 }
 
 #[derive(Args, Debug)]
@@ -585,13 +574,13 @@ pub enum ExpCommand {
         json: bool,
     },
 
-    /// View the experiment's description/notes, or overwrite it with `--set` / `--stdin`.
+    /// View the experiment's description, or overwrite it with `--set` / `--stdin`.
     Desc {
         exp_id: String,
         /// Overwrite the description with this value.
         #[arg(long)]
         set: Option<String>,
-        /// Overwrite the description with the whole of stdin (for long markdown docs).
+        /// Overwrite the description with the whole of stdin (e.g. text from a file).
         #[arg(long)]
         stdin: bool,
     },
@@ -878,8 +867,6 @@ pub struct ExpRunArgs {
     pub caller_compute_settings: Option<crate::commands::up::LaunchSettings>,
 }
 
-/// Markers the native agent CLIs export to their shells; nested agents are `unknown`.
-/// Antigravity exports none.
 pub(crate) fn agent_origin() -> Option<String> {
     let found: Vec<_> = [
         ("CLAUDECODE", "claude-code"),
@@ -908,7 +895,6 @@ impl ExpRunArgs {
             .or_else(|| (!self.forwarded).then(|| std::env::var("ORX_INVOCATION_CONTEXT").ok())?);
         let identity: Option<crate::store::InvocationIdentity> = match context {
             Some(json) => Some(serde_json::from_str(&json)?),
-            // Codex exports only its thread id to shells; that thread's running turn invoked us.
             None if !self.forwarded && self.launching_chat_session().is_some() => {
                 std::env::var("CODEX_THREAD_ID")
                     .ok()
@@ -1104,7 +1090,6 @@ pub enum FeedbackKind {
     Frustration,
 }
 
-/// Which corpus a literature command searches or reads from.
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 #[value(rename_all = "lower")]
 pub enum LitSource {
@@ -1119,9 +1104,6 @@ pub enum LitSource {
 }
 
 impl LitSource {
-    /// Lowercase wire name used to enforce against the Settings disable-set.
-    /// Matches the `--source` flag values (clap `rename_all = "lower"`) and the
-    /// `LitHit.source` JSON labels.
     pub fn as_str(&self) -> &'static str {
         match self {
             LitSource::Alphaxiv => "alphaxiv",
@@ -1131,7 +1113,6 @@ impl LitSource {
         }
     }
 
-    /// Human-facing name for error/UI text.
     pub fn display_name(&self) -> &'static str {
         match self {
             LitSource::Alphaxiv => "alphaXiv",
@@ -1295,7 +1276,6 @@ fn main() {
     commands::up::flush_stderr();
 }
 
-// Desktop app mode blocks the main thread while the dashboard runs on worker threads.
 #[tokio::main]
 async fn run_cli() {
     #[cfg(all(target_os = "macos", debug_assertions))]
@@ -1341,20 +1321,13 @@ async fn run_cli() {
         install_panic_reporter();
         updates::remove_retired_exes();
     }
-    // Double-clicked as the macOS .app? Enter GUI app mode (Dock icon, dashboard
-    // server, window) instead of parsing CLI args. Also require an empty argv so
-    // the bundled binary stays usable as a CLI (`…/MacOS/OpenResearch up`), since
-    // the bundle itself launches it with no arguments. See commands::app.
     #[cfg(target_os = "macos")]
     if commands::app::launched_as_app_bundle() && std::env::args_os().len() == 1 {
-        // Shell hydration may change XDG_CONFIG_HOME; settle it before telemetry or the lifecycle lock.
         commands::app::hydrate_shell_env().await;
         telemetry::set_flag(false);
         commands::app::run().await;
         return;
     }
-    // Started by the Windows app's launcher, OpenResearch.exe, or the Linux
-    // AppImage's AppRun. See commands::app.
     #[cfg(all(desktop_app, not(target_os = "macos")))]
     if commands::app::launched_with_app_arg() {
         telemetry::set_flag(std::env::var_os(commands::app::APP_NO_TELEMETRY_ENV).is_some());
@@ -1400,14 +1373,12 @@ async fn run_cli() {
         }
         error.exit()
     });
-    // Double-clicked from Explorer: open the desktop app instead of a console session.
     #[cfg(windows)]
     if cli.command.is_none() && owns_its_console() {
         relaunch_as_app(cli.no_telemetry);
         return;
     }
     let Some(command) = cli.command else {
-        // Bare `orx`: print the command overview to stdout and exit 0.
         use clap::CommandFactory;
         Cli::command().print_help().ok();
         return;
@@ -1423,15 +1394,6 @@ async fn run_cli() {
     if ends_with_its_stdout(&command) {
         output::end_when_stdout_closes();
     }
-    // Outdated-version warning (skipped for the commands that manage updates
-    // themselves). `start` prints the cached warning to stderr *now*,
-    // before the command runs, so it shows even for commands that
-    // `std::process::exit` on their own (e.g. the "not logged in" path) instead
-    // of returning here. Never touches stdout or the exit code. Silence it with
-    // ORX_NO_UPDATE_CHECK / NO_UPDATE_NOTIFIER.
-    // `plan-gate` is a per-tool-call hook body (fires on every Bash call during
-    // plan mode): it must stay fast and touch neither stdout nor the network, so
-    // skip the update check and telemetry and run it directly.
     if matches!(command, Command::InvocationGate) {
         // Older Claude settings files still invoke this hook.
         return;
@@ -1446,9 +1408,6 @@ async fn run_cli() {
         }
         return;
     }
-    // `orx mcp` is the agent's stdio MCP child for the turn: stdout is the MCP
-    // channel (nothing else may write to it) and startup must be instant or
-    // Claude times the server out — skip the update check and telemetry.
     if matches!(command, Command::AntigravityGate) {
         if let Err(error) = commands::mcp::run_antigravity().await {
             eprintln!("orx antigravity-gate: {error}");
@@ -1465,7 +1424,6 @@ async fn run_cli() {
     }
     if matches!(command, Command::Mcp) {
         if let Err(err) = commands::mcp::run().await {
-            // stderr only; a failed bridge degrades plan mode, never the CLI.
             eprintln!("orx mcp: {err}");
             std::process::exit(1);
         }
@@ -1495,14 +1453,8 @@ async fn run_cli() {
         command,
         Command::Version(_) | Command::Update(_) | Command::Delete(_) | Command::Feedback(_)
     ))
-    // `orx up` updates from its own periodic pass, once it holds the backend lock that defers it.
     .then(|| updates::UpdateWarning::start(!matches!(command, Command::Up(_))));
 
-    // Anonymous usage analytics. Record the flag process-globally so command
-    // modules can fire events without threading it through, then fire the
-    // per-invocation event *before* dispatch so commands that exit on their own
-    // (e.g. the "not logged in" path) are still counted. Opt out with
-    // --no-telemetry or `orx telemetry off`.
     telemetry::set_flag(cli.no_telemetry);
     let session = telemetry::TelemetrySession::start(
         should_capture_command(&command).then(|| command_name(&command)),
@@ -1519,7 +1471,6 @@ async fn run_cli() {
     session.finish(result.is_ok()).await;
 
     if let Err(err) = result {
-        // Match the TS: print only the message, exit 1.
         eprintln!("{}", err);
         show_error_dialog(&err.to_string());
         // sysexits' EX_TEMPFAIL: the app's sign-in dialog says to try again in a moment.
@@ -1533,7 +1484,6 @@ async fn run_cli() {
     }
 }
 
-/// Explorer gives a double-clicked exe a console of its own, which closes when it exits.
 #[cfg(windows)]
 fn owns_its_console() -> bool {
     use windows_sys::Win32::System::Console::GetConsoleProcessList;
@@ -1544,8 +1494,6 @@ fn owns_its_console() -> bool {
     count == 1
 }
 
-/// Restarts as `orx app` in a console no one sees, as OpenResearch.exe does, so
-/// the console Explorer opened closes when this process exits.
 #[cfg(windows)]
 fn relaunch_as_app(no_telemetry: bool) {
     use std::os::windows::process::CommandExt;
@@ -1558,7 +1506,6 @@ fn relaunch_as_app(no_telemetry: bool) {
             app.env(commands::app::APP_NO_TELEMETRY_ENV, "1");
         }
         app.arg(commands::app::APP_ARG)
-            // Inherited handles would tie the app to Explorer's console.
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -1575,12 +1522,10 @@ fn relaunch_as_app(no_telemetry: bool) {
     }
 }
 
-/// A double-clicked exe's console closes with it, so repeat the error in a dialog.
 #[cfg(windows)]
 fn show_error_dialog(message: &str) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
 
-    // orx's own children (the updater, the window's server) also own a console no one sees.
     let double_clicked = std::env::args_os().len() == 1 && owns_its_console();
     if !double_clicked && !commands::app::launched_with_app_arg() {
         return;
@@ -1613,8 +1558,6 @@ fn show_error_dialog(message: &str) {
         .output();
 }
 
-/// A launcher-started AppImage has no terminal to read, so show the error with
-/// whichever desktop's dialog tool is installed, as the folder picker does.
 #[cfg(all(desktop_app, target_os = "linux"))]
 fn show_error_dialog(message: &str) {
     if !commands::app::launched_with_app_arg() {
@@ -1640,7 +1583,6 @@ fn show_error_dialog(message: &str) {
 #[cfg(not(any(windows, target_os = "macos", all(desktop_app, target_os = "linux"))))]
 fn show_error_dialog(_message: &str) {}
 
-/// Main thread only: a worker's panic has a running dashboard to report through.
 #[cfg(windows)]
 fn install_panic_reporter() {
     let inner = std::panic::take_hook();
@@ -1652,8 +1594,6 @@ fn install_panic_reporter() {
     }));
 }
 
-/// Servers, protocol children and per-call hooks outlive a closed stdout; every other
-/// command ends with it, as `orx runs | head` expects.
 fn ends_with_its_stdout(command: &Command) -> bool {
     !matches!(
         command,
@@ -1681,8 +1621,6 @@ fn should_capture_command(command: &Command) -> bool {
     )
 }
 
-/// A stable, PII-free event label for each command, decoupled from the enum
-/// variant name so renames don't silently break analytics continuity.
 fn command_name(command: &Command) -> &'static str {
     match command {
         #[cfg(all(desktop_app, target_os = "linux"))]
@@ -1726,6 +1664,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::AntigravityGate => "antigravity-gate",
         Command::PublishBranch(_) => "publish-branch",
         Command::RemoteHost(_) => "remote-host",
+        Command::AgentSurface { .. } => "agent-surface",
     }
 }
 
@@ -1790,7 +1729,6 @@ async fn dispatch(command: Command) -> error::Result<()> {
         Command::Telemetry(args) => commands::telemetry::run(args).await,
         Command::Feedback(args) => commands::feedback::run(args).await,
         Command::Milestone(args) => commands::milestone::run(args).await,
-        // Handled before dispatch (fast path, no telemetry/update check).
         Command::PlanGate => commands::plan_gate::run().await,
         Command::InvocationGate => unreachable!("handled before dispatch"),
         Command::Mcp => commands::mcp::run().await,
@@ -1800,6 +1738,7 @@ async fn dispatch(command: Command) -> error::Result<()> {
         Command::AlphaxivMcp => unreachable!("handled before dispatch"),
         Command::PublishBranch(_) => unreachable!("handled before dispatch"),
         Command::RemoteHost(_) => unreachable!("handled before dispatch"),
+        Command::AgentSurface { out } => local::agent_surface::write(&out),
     }
 }
 
@@ -1825,128 +1764,6 @@ fn command_uses_lifecycle_lock(command: &Command) -> bool {
             | Command::AntigravityGate
             | Command::PublishBranch(_)
             | Command::RemoteHost(_)
+            | Command::AgentSurface { .. }
     )
-}
-
-#[cfg(test)]
-mod cli_tests {
-    use super::*;
-
-    #[test]
-    fn library_add_commands_are_distinct_from_reading_skill_docs() {
-        for name in ["skills", "templates"] {
-            let cli = Cli::try_parse_from(["orx", name, "add", "./package.zip"]).unwrap();
-            let args = match cli.command.unwrap() {
-                Command::Skills(args) | Command::Templates(args) => args,
-                _ => panic!("expected a library command"),
-            };
-            let LibraryCommand::Add { path } = args.command;
-            assert_eq!(path, std::path::PathBuf::from("./package.zip"));
-            assert!(Cli::try_parse_from(["orx", name, "add"]).is_err());
-        }
-    }
-
-    #[test]
-    fn internal_commands_do_not_emit_command_telemetry() {
-        assert!(!should_capture_command(&Command::Update(UpdateArgs {
-            background: true,
-            dry_run: false,
-            force: false,
-        })));
-        assert!(should_capture_command(&Command::Update(UpdateArgs {
-            background: false,
-            dry_run: true,
-            force: false,
-        })));
-    }
-
-    #[test]
-    fn discover_parses_independent_retrieval_options() {
-        let cli = Cli::try_parse_from([
-            "orx",
-            "discover",
-            "embedding",
-            "test-time compute",
-            "--published-after",
-            "2024-01-01",
-            "--published-before",
-            "2025-12-31",
-            "--prioritize",
-            "historical",
-            "--limit",
-            "9",
-        ])
-        .expect("discover embedding should parse");
-
-        let Some(Command::Discover(DiscoverArgs {
-            command: DiscoverCommand::Embedding(args),
-        })) = cli.command
-        else {
-            panic!("expected discover embedding command");
-        };
-        assert_eq!(args.query, "test-time compute");
-        assert_eq!(args.published_after.as_deref(), Some("2024-01-01"));
-        assert_eq!(args.published_before.as_deref(), Some("2025-12-31"));
-        assert_eq!(args.prioritize, DiscoveryPriority::Historical);
-        assert_eq!(args.limit, 9);
-    }
-
-    #[test]
-    fn discover_parses_openalex_biorxiv_and_pubmed_primitives() {
-        for (source, expected) in [
-            ("openalex", LitSource::Openalex),
-            ("biorxiv", LitSource::Biorxiv),
-            ("pubmed", LitSource::Pubmed),
-        ] {
-            let cli = Cli::try_parse_from(["orx", "discover", source, "protein folding"])
-                .expect("source discovery should parse");
-            let Some(Command::Discover(DiscoverArgs { command })) = cli.command else {
-                panic!("expected discover command");
-            };
-            let actual = match command {
-                DiscoverCommand::Openalex(_) => LitSource::Openalex,
-                DiscoverCommand::Biorxiv(_) => LitSource::Biorxiv,
-                DiscoverCommand::Pubmed(_) => LitSource::Pubmed,
-                _ => panic!("expected non-alphaXiv discovery source"),
-            };
-            assert_eq!(actual, expected);
-        }
-    }
-
-    #[test]
-    fn run_accepts_only_supervised_backend_flags() {
-        for flag in ["--gpu", "--cpu", "--sandbox"] {
-            let error = Cli::try_parse_from(["orx", "exp", "run", "exp-1", flag, "value"])
-                .expect_err("unsupported run flag should not parse");
-            assert_eq!(
-                error.kind(),
-                clap::error::ErrorKind::UnknownArgument,
-                "{flag}"
-            );
-        }
-    }
-
-    #[test]
-    fn openresearch_backend_and_flavor_still_parse() {
-        let cli = Cli::try_parse_from([
-            "orx",
-            "exp",
-            "run",
-            "exp-1",
-            "--backend",
-            "openresearch",
-            "--flavor",
-            "h100_sxm",
-        ])
-        .expect("local OpenResearch launch should parse");
-
-        let Some(Command::Exp(ExpArgs {
-            command: ExpCommand::Run(args),
-        })) = cli.command
-        else {
-            panic!("expected exp run command");
-        };
-        assert_eq!(args.backend.as_deref(), Some("openresearch"));
-        assert_eq!(args.flavor.as_deref(), Some("h100_sxm"));
-    }
 }

@@ -43,7 +43,6 @@ export function WorkspaceTools({ expanded, experiments, runs, onOpenExperiment, 
   onFind: () => void;
   onArtifacts: () => void;
   onExperiments: () => void;
-  /** Absent until there is a chat to branch from. */
   onSideChat?: () => void;
   sessions: ChatSession[];
   onSelectSideChat: (sessionId: string) => void;
@@ -315,7 +314,6 @@ function SideChatPicker({ parentId, sessions, onSelect, onCreate, expanded = fal
   );
 }
 
-/** The chats this one delegated to: running ones listed, finished ones folded behind a count. */
 function SubagentLineage({ sessions, sessionId, onOpen }: { sessions: ChatSession[]; sessionId: string; onOpen: (sessionId: string) => void }) {
   const [showFinished, setShowFinished] = useState(false);
   const modelName = useModelName();

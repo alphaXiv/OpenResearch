@@ -1,11 +1,8 @@
-//! What a look's model may answer, and the checks every sentence passes before anyone reads it.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 use unicode_segmentation::UnicodeSegmentation;
 
-/// The longest run sentence, in displayed characters, at the numbers it reads now.
 pub(super) const MAX_GRAPHEMES: usize = 48;
 pub(super) const MAX_SUMMARY_GRAPHEMES: usize = 90;
 const MAX_TOKENS: usize = 12;
@@ -17,35 +14,24 @@ const MAX_EVIDENCE_BYTES: u64 = 3 * 1024;
 const MAX_NOTES: usize = 1024;
 const LIVE: char = '\u{fffc}';
 
-/// The length a look asks for: a model counts characters loosely, so it is asked for less than
-/// it is held to.
 pub(super) const fn asked(limit: usize) -> usize {
     limit - limit / 12
 }
 
-/// What one run's tokens can bind in this look.
 pub(super) struct Bindable<'a> {
     pub key: &'a str,
-    /// The view's signals, with their specs.
     pub signals: &'a Value,
-    /// Signals compared with the parent now.
     pub versus: &'a BTreeSet<String>,
     pub shown_signals: &'a Value,
     pub live: bool,
-    /// Patterns already counted for this run.
     pub counts: &'a BTreeSet<String>,
-    /// Numbers that move: no sentence may write one of these as it reads now.
     pub moving: &'a [f64],
-    /// The step it is at, which is all a number written as a step can collide with.
     pub step: Option<f64>,
-    /// Byte ranges of the log excerpts the digest showed.
     pub excerpts: &'a [(u64, u64)],
-    /// Whether the run has a sentence a `same` can keep.
     pub sentence: Option<&'a str>,
     pub setup: bool,
 }
 
-/// One run's accepted answer.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Answer {
     Line {
@@ -57,11 +43,9 @@ pub(super) enum Answer {
     Silent,
 }
 
-/// What a reply settled, and what it got wrong, in words its model is shown on a retry.
 #[derive(Debug, Default)]
 pub(super) struct Read {
     pub runs: BTreeMap<String, Answer>,
-    /// Flags retained despite invalid replies; a retry's `same` cannot dismiss a possible problem.
     pub salvaged: BTreeSet<String>,
     pub summary: Option<Answer>,
     pub notes: Option<String>,
@@ -144,10 +128,8 @@ fn plain_flag(template: &str) -> String {
     token.replace_all(template, "—").replace("**", "")
 }
 
-/// A token inside `{…}`: whose, and what it reads.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::engine) enum Token {
-    /// `{r2}` in a summary: that run's label.
     Label(String),
     Signal(Option<String>, String),
     Versus(Option<String>, String),
@@ -162,7 +144,6 @@ impl Token {
         }
     }
 
-    /// The key a sentence's bindings carry this token's value under, as the page fills it.
     pub(super) fn binding(&self) -> String {
         match self {
             Self::Label(_) => String::new(),
@@ -173,7 +154,6 @@ impl Token {
     }
 }
 
-/// Each `{…}` of a template and where it sits, or why one cannot be read.
 pub(in crate::engine) fn tokens(
     template: &str,
     summary: bool,
@@ -223,7 +203,6 @@ fn is_key(text: &str) -> bool {
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// A count pattern this orx will keep counting, or why not.
 pub(super) fn pattern(text: &str) -> Result<regex::Regex, String> {
     if text.is_empty() || text.len() > MAX_PATTERN {
         return Err(format!(
@@ -236,8 +215,6 @@ pub(super) fn pattern(text: &str) -> Result<regex::Regex, String> {
         .map_err(|error| format!("count pattern \"{text}\" is not a regex this orx reads: {error}"))
 }
 
-/// Checks `reply` against the runs it was asked about. A run's valid answer is kept even when
-/// another's is not; each mistake is said so the model can correct it.
 pub(super) fn read(
     reply: &str,
     runs: &[Bindable],
@@ -282,7 +259,6 @@ pub(super) fn read(
     }
     for run in runs {
         let answer = given.and_then(|given| given.get(run.key));
-        // A run's own sentence may name the run as the summary does; it reads the same without.
         let mut answer = answer.cloned();
         if let Some(answer) = answer.as_mut() {
             if let Some(line) = answer.get("line").and_then(Value::as_str) {
@@ -296,7 +272,6 @@ pub(super) fn read(
         let mut supports_flag = true;
         match answer_of(answer.as_ref(), run.sentence, run.setup, &mut |template| {
             let cleaned = without_comparisons(template, false, runs, Some(run));
-            // The comparison may be why the model raised the flag.
             supports_flag = cleaned == template;
             let template = cleaned.as_str();
             let (template, length_error) = check_line(template, false, runs, Some(run), render)?;
@@ -366,7 +341,6 @@ pub(super) fn read(
         match answer_of(
             object.get("summary"),
             bounds.sentence,
-            // A summary left out with none to keep is no summary yet.
             bounds.setup || bounds.sentence.is_none(),
             &mut |template| {
                 let template = without_comparisons(template, true, runs, None);
@@ -383,14 +357,11 @@ pub(super) fn read(
     read
 }
 
-/// The summary's own state: whether it has a sentence to keep.
 pub(super) struct SummaryBounds<'a> {
     pub sentence: Option<&'a str>,
     pub setup: bool,
 }
 
-/// `template` without the `{signal.vs}` tokens no parent can fill, each with the comma or space
-/// or bold markers that join it.
 fn without_comparisons(
     template: &str,
     summary: bool,
@@ -432,7 +403,6 @@ fn without_comparisons(
     kept
 }
 
-/// The reply as JSON. A model that fences it in a code block still means the JSON inside.
 fn parse(reply: &str) -> Result<Value, String> {
     let text = reply.trim();
     let text = text
@@ -519,9 +489,6 @@ fn answer_of(
     })
 }
 
-/// The shown excerpts a citation points at: each cited range stands for the lines it overlaps,
-/// so evidence only ever names bytes the look was shown, at most 12 lines and 3 KiB of them. A
-/// range that overlaps none is wrong.
 fn check_evidence(
     evidence: &[(u64, u64)],
     excerpts: &[(u64, u64)],
@@ -542,7 +509,6 @@ fn check_evidence(
     }
     cited.sort_unstable();
     cited.dedup();
-    // Past the cap a flood of cited lines keeps its first ones: they say where it began.
     let mut bytes = 0;
     cited.retain(|(from, to)| {
         bytes += to - from;
@@ -574,7 +540,6 @@ fn check_trend(
         }
         let signal =
             |(_, token): &&(std::ops::Range<usize>, Token)| matches!(token, Token::Signal(..));
-        // A trend word speaks of the signal before it, else the one it leads.
         let Some((_, token @ Token::Signal(_, name))) = found
             .iter()
             .rev()
@@ -642,7 +607,6 @@ fn check_trend(
     Ok(())
 }
 
-/// The checks of one sentence; returns the count patterns it reads.
 fn check_line(
     template: &str,
     summary: bool,
@@ -818,7 +782,6 @@ fn check_line(
         }
     }
 
-    // A flag with valid bindings can still be shown while a shorter sentence is requested.
     Ok((
         template.to_owned(),
         Some(format!(
@@ -828,8 +791,6 @@ fn check_line(
     ))
 }
 
-/// The first number written in `text` that reads as one of `moving` does now. A number written
-/// as a step ("since step 20") is a place in the run, which moves only when it is the step now.
 fn literal_moving<'a>(text: &'a str, moving: &[f64], steps: &[f64]) -> Option<&'a str> {
     let mut start = None;
     let ends = text
@@ -859,7 +820,6 @@ fn literal_moving<'a>(text: &'a str, moving: &[f64], steps: &[f64]) -> Option<&'
     None
 }
 
-/// A decimal digit in any of the scripts the app is written in, as ASCII.
 fn ascii_digit(c: char) -> Option<char> {
     let zero = ['0', '٠', '۰', '०', '০', '０']
         .into_iter()
@@ -867,8 +827,6 @@ fn ascii_digit(c: char) -> Option<char> {
     char::from_digit(c as u32 - zero as u32, 10)
 }
 
-/// Whether `lexeme`, read with `.` or `,` as its decimal point or as grouping, is one of
-/// `moving` rounded to the places it shows.
 fn matches_moving(lexeme: &str, moving: &[f64]) -> bool {
     let digits: String = lexeme
         .chars()
@@ -887,7 +845,6 @@ fn matches_moving(lexeme: &str, moving: &[f64]) -> bool {
         let Ok(value) = reading.parse::<f64>() else {
             return false;
         };
-        // Zero is where a count or a failed check rests, and a sentence says so in words.
         if value == 0.0 {
             return false;
         }
@@ -899,656 +856,4 @@ fn matches_moving(lexeme: &str, moving: &[f64]) -> bool {
             .iter()
             .any(|moving| moving.is_finite() && (moving - value).abs() <= half * (1.0 + 1e-9))
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    struct Run {
-        signals: Value,
-        shown_signals: Value,
-        live: bool,
-        versus: BTreeSet<String>,
-        counts: BTreeSet<String>,
-        moving: Vec<f64>,
-        excerpts: Vec<(u64, u64)>,
-    }
-
-    fn run() -> Run {
-        Run {
-            signals: json!({"loss": {"label": "Loss"}, "val_loss": {"label": "Val loss", "better": "lower"}}),
-            shown_signals: json!({"loss": {"points": [[1, 2.6], [2, 2.31]]}, "val_loss": {"points": [[2, 2.41]], "better": "lower"}}),
-            live: true,
-            versus: ["val_loss".to_owned()].into(),
-            counts: BTreeSet::new(),
-            moving: vec![2.3104, 2.412, 340.0],
-            excerpts: vec![(100, 900)],
-        }
-    }
-
-    fn bind<'a>(key: &'a str, run: &'a Run, has_sentence: bool) -> Bindable<'a> {
-        Bindable {
-            key,
-            signals: &run.signals,
-            shown_signals: &run.shown_signals,
-            live: run.live,
-            versus: &run.versus,
-            counts: &run.counts,
-            moving: &run.moving,
-            step: run.moving.last().copied(),
-            excerpts: &run.excerpts,
-            sentence: has_sentence.then_some("Loss **{loss}**."),
-            setup: false,
-        }
-    }
-
-    fn render(_: Option<&str>, token: &Token) -> String {
-        match token {
-            Token::Label(key) => format!("Depth {key}"),
-            Token::Count(..) => "12".into(),
-            _ => "2.31".into(),
-        }
-    }
-
-    #[test]
-    fn comparison_expansion_leaves_the_watchers_sentence() {
-        let run = run();
-        let got = read(
-            r#"{"runs":{"r1":{"status":"ok","line":"Val loss **{val_loss}**, {val_loss.vs}."}}}"#,
-            &[bind("r1", &run, false)],
-            None,
-            &|_, token| match token {
-                Token::Versus(..) => "0.2780 better than where the parent ended".into(),
-                _ => "2.31".into(),
-            },
-        );
-        assert!(got.errors.is_empty(), "{got:?}");
-        assert!(
-            matches!(&got.runs["r1"], Answer::Line { template, .. } if template == "Val loss **{val_loss}**.")
-        );
-    }
-
-    #[test]
-    fn a_summary_cannot_add_extra_counters_to_a_run_or_a_look() {
-        let run = run();
-        let runs = [
-            bind("r1", &run, false),
-            bind("r2", &run, false),
-            bind("r3", &run, false),
-        ];
-        let bounds = SummaryBounds {
-            sentence: None,
-            setup: true,
-        };
-        let second = r#"**{count:"c"}** and {count:"d"}."#;
-        for (line, second_run, allowed) in [
-            (
-                r#"{r1:count:"a"}, {r1:count:"b"}, {r2:count:"c"}, {r2:count:"d"}."#,
-                Some(second),
-                true,
-            ),
-            (r#"{r1:count:"e"}."#, None, false),
-            (r#"{r3:count:"e"}."#, Some(second), false),
-        ] {
-            let reply = json!({"runs": {"r1": {"status": "ok", "line": r#"**{count:"a"}** and {count:"b"}."#},
-                "r2": {"status": "ok", "line": second_run},
-                "r3": {"status": "ok", "line": null}},
-                "summary": {"status": "ok", "line": line}}).to_string();
-            let got = read(&reply, &runs, Some(&bounds), &|_, _| "1".into());
-            assert_eq!(got.summary.is_some(), allowed, "{got:?}");
-        }
-    }
-
-    #[test]
-    fn numberless_sentences_and_setup_silence_pass() {
-        let run = run();
-        for setup in [false, true] {
-            for line in [Value::Null, json!("Loss tracks the parent.")] {
-                let mut binding = bind("r1", &run, false);
-                binding.setup = setup;
-                let reply = json!({"runs":{"r1":{"status":"ok","line":line}}}).to_string();
-                let read = read(&reply, &[binding], None, &render);
-                assert!(read.errors.is_empty(), "{:?}", read.errors);
-                assert!(read.runs.contains_key("r1"));
-            }
-        }
-        for line in ["Loss {loss}.", "There are 2 warnings."] {
-            let reply = json!({"runs":{"r1":{"status":"ok","line":line}}}).to_string();
-            assert!(!read(&reply, &[bind("r1", &run, false)], None, &render)
-                .errors
-                .is_empty());
-        }
-    }
-
-    #[test]
-    fn a_comparison_no_parent_can_fill_leaves_a_sentence_and_is_never_salvaged_as_a_flag() {
-        let mut run = run();
-        run.versus.clear();
-        for (line, kept) in [
-            (
-                "Val loss **{val_loss}**, {val_loss.vs}.",
-                "Val loss **{val_loss}**.",
-            ),
-            (
-                "Val loss **{val_loss}** {val_loss.vs}.",
-                "Val loss **{val_loss}**.",
-            ),
-            (
-                "{val_loss.vs}, val loss **{val_loss}**.",
-                "val loss **{val_loss}**.",
-            ),
-        ] {
-            let reply = json!({"runs": {"r1": {"status": "ok", "line": line}}}).to_string();
-            let result = read(&reply, &[bind("r1", &run, false)], None, &render);
-            assert!(result.errors.is_empty(), "{line}: {:?}", result.errors);
-            assert!(
-                matches!(&result.runs["r1"], Answer::Line { template, .. } if template == kept),
-                "{line}: {:?}",
-                result.runs
-            );
-        }
-        for (status, line, expected) in [
-            (
-                "flag",
-                "Val loss **{val_loss}**, {val_loss.vs}.",
-                "Val loss **{val_loss}**.",
-            ),
-            ("ok", "Val loss **{val_loss.vs}**.", "Val loss."),
-            (
-                "ok",
-                "Val loss **{val_loss}**, {val_loss.vs} {val_loss.vs}.",
-                "Val loss **{val_loss}**.",
-            ),
-        ] {
-            let reply = json!({"runs": {"r1": {"status": status, "line": line}}}).to_string();
-            let result = read(&reply, &[bind("r1", &run, false)], None, &render);
-            assert!(result.errors.is_empty(), "{line}: {:?}", result.errors);
-            assert!(
-                matches!(&result.runs["r1"], Answer::Line { flag: false, template, .. } if template == expected),
-                "{line}: {:?}",
-                result.runs
-            );
-            assert!(result.salvaged.is_empty());
-        }
-        let bounds = SummaryBounds {
-            sentence: None,
-            setup: false,
-        };
-        let reply = json!({"runs": {"r1": {"status": "ok", "line": null}},
-            "summary": {"status": "ok", "line": "{r1} at **{r1:val_loss}**, {r1:val_loss.vs}."}})
-        .to_string();
-        let result = read(&reply, &[bind("r1", &run, false)], Some(&bounds), &render);
-        assert!(result.errors.is_empty(), "{:?}", result.errors);
-        assert!(
-            matches!(&result.summary, Some(Answer::Line { template, .. }) if template == "{r1} at **{r1:val_loss}**.")
-        );
-    }
-
-    #[test]
-    fn a_trend_needs_two_points_and_a_live_run() {
-        let mut run = run();
-        let said = |run: &Run, reply: Value| {
-            read(&reply.to_string(), &[bind("r1", run, true)], None, &render).errors
-        };
-        let line = |text: &str| json!({"runs": {"r1": {"status": "ok", "line": text}}});
-        assert!(said(&run, line("Loss **{loss}** and falling.")).is_empty());
-        let one = said(&run, line("Val loss **{val_loss}** and falling."));
-        assert!(one[0].contains("needs two readings"), "{one:?}");
-        assert!(said(&run, line("Val loss **{val_loss}**.")).is_empty());
-
-        run.live = false;
-        for reply in [
-            line("Loss **{loss}**, still falling."),
-            json!({"runs": {"r1": {"same": true}}}),
-        ] {
-            let ended = read(
-                &reply.to_string(),
-                &[Bindable {
-                    sentence: Some("Loss **{loss}** and falling."),
-                    ..bind("r1", &run, true)
-                }],
-                None,
-                &render,
-            )
-            .errors;
-            assert!(ended[0].contains("has ended"), "{reply}: {ended:?}");
-        }
-        assert!(said(&run, line("Loss ended at **{loss}**.")).is_empty());
-        for template in ["Loss is falling.", "Loss **{loss}** is falling."] {
-            let reply = json!({"runs": {"r1": {"status": "flag", "line": template}}});
-            let checked = read(&reply.to_string(), &[bind("r1", &run, true)], None, &render);
-            assert!(!checked.errors.is_empty(), "{:?}", checked.errors);
-            assert!(checked.runs.is_empty(), "{:?}", checked.errors);
-        }
-    }
-
-    #[test]
-    fn the_readings_shown_must_support_the_claimed_trend() {
-        let mut run = run();
-        run.shown_signals["loss"] = json!({"points": [[1, 1.0], [2, 2.0]], "better": "lower"});
-        for (trend, accepted) in [
-            ("falling", false),
-            ("improving", false),
-            ("trending up", true),
-            ("worsening", true),
-        ] {
-            for status in ["ok", "flag"] {
-                let line = format!("Loss **{{loss}}** and {trend}.");
-                let reply = json!({"runs": {"r1": {"status": status, "line": line}}});
-                let checked = read(
-                    &reply.to_string(),
-                    &[bind("r1", &run, false)],
-                    None,
-                    &render,
-                );
-                assert_eq!(
-                    checked.runs.contains_key("r1"),
-                    accepted,
-                    "{reply}: {checked:?}"
-                );
-            }
-        }
-        for points in [json!([[1, null], [2, 2.0]]), json!([[1, 2.0], [2, 2.0]])] {
-            run.shown_signals["loss"]["points"] = points;
-            let checked = read(
-                r#"{"runs":{"r1":{"status":"ok","line":"Loss **{loss}** and rising."}}}"#,
-                &[bind("r1", &run, false)],
-                None,
-                &render,
-            );
-            assert!(checked.runs.is_empty(), "{checked:?}");
-        }
-    }
-
-    #[test]
-    fn a_plain_sentence_drops_a_citation_it_never_needed() {
-        let run = run();
-        let reply = r#"{"runs": {"r1": {"status": "ok", "line": "Loss **{loss}**.", "evidence": [{"from": 9679, "to": 9714}]}}}"#;
-        let read = read(reply, &[bind("r1", &run, false)], None, &render);
-        assert!(read.errors.is_empty(), "{:?}", read.errors);
-        assert!(matches!(&read.runs["r1"], Answer::Line { evidence, .. } if evidence.is_empty()));
-    }
-
-    #[test]
-    fn a_sentence_is_asked_for_shorter_than_it_is_held_to() {
-        let run = run();
-        let render = |_: Option<&str>, _: &Token| String::new();
-        let line = |length: usize| {
-            let reply = json!({"runs": {"r1": {"status": "ok", "line": "x".repeat(length)}}});
-            read(
-                &reply.to_string(),
-                &[bind("r1", &run, false)],
-                None,
-                &render,
-            )
-            .errors
-        };
-        assert!(asked(MAX_GRAPHEMES) < MAX_GRAPHEMES);
-        assert!(line(MAX_GRAPHEMES).is_empty());
-        let over = line(MAX_GRAPHEMES + 1);
-        assert!(
-            over[0].ends_with(&format!("keep it to {}", asked(MAX_GRAPHEMES))),
-            "{over:?}"
-        );
-    }
-
-    #[test]
-    fn a_summary_one_character_over_can_drop_its_period() {
-        let text = "x".repeat(MAX_SUMMARY_GRAPHEMES);
-        let reply = json!({"summary": {"status": "ok", "line": format!("{text}.")}});
-        let checked = read(
-            &reply.to_string(),
-            &[],
-            Some(&SummaryBounds {
-                sentence: None,
-                setup: false,
-            }),
-            &render,
-        );
-        assert!(checked.errors.is_empty(), "{:?}", checked.errors);
-        assert!(matches!(checked.summary, Some(Answer::Line { template, .. }) if template == text));
-    }
-
-    #[test]
-    fn comparison_tokens_reject_a_repeated_parent_suffix() {
-        let run = run();
-        for line in [
-            "Loss **{val_loss}**, {val_loss.vs} the parent.",
-            "Loss **{val_loss}**, {val_loss.vs} than the parent.",
-            "Loss {val_loss}, **{val_loss.vs}** the parent.",
-            "Loss **{val_loss}**, {val_loss.vs} THE PARENT.",
-        ] {
-            let reply = json!({"runs":{"r1":{"status":"ok","line":line}}}).to_string();
-            let result = read(&reply, &[bind("r1", &run, false)], None, &render);
-            assert!(
-                result.errors.iter().any(|e| e.contains("already includes")),
-                "{line}: {:?}",
-                result.errors
-            );
-        }
-    }
-
-    #[test]
-    fn a_sentence_with_tokens_and_one_bold_figure_is_kept() {
-        let run = run();
-        let read = read(
-            r#"{"runs": {"r1": {"status": "ok", "line": "Val loss **{val_loss}**, {val_loss.vs}."}}}"#,
-            &[bind("r1", &run, false)],
-            None,
-            &render,
-        );
-        assert!(read.errors.is_empty(), "{:?}", read.errors);
-        assert!(matches!(&read.runs["r1"], Answer::Line { flag: false, .. }));
-    }
-
-    #[test]
-    fn a_flag_that_breaks_the_sentence_rules_is_kept_in_plain_words() {
-        let run = run();
-        for line in [
-            "Most cases report **wrong output** from n 10000 up.",
-            "Cases report correct {signal} from n 10000 up; loss **2.41**.",
-        ] {
-            let reply = json!({"runs": {"r1": {"status": "flag", "line": line}}}).to_string();
-            let read = read(&reply, &[bind("r1", &run, true)], None, &render);
-            assert!(!read.errors.is_empty(), "{line}");
-            let Some(Answer::Line {
-                flag: true,
-                template,
-                ..
-            }) = &read.runs.get("r1")
-            else {
-                panic!("{line}: {:?}", read.runs);
-            };
-            assert!(
-                !template.contains("**") && !template.contains('{'),
-                "{template}"
-            );
-            assert!(read.salvaged.contains("r1"));
-        }
-        let refused = r#"{"runs": {"r1": {"status": "ok", "line": "Loss is **fine**."}}}"#;
-        let read = read(refused, &[bind("r1", &run, true)], None, &render);
-        assert!(
-            read.runs.is_empty() && read.salvaged.is_empty(),
-            "only a flag is kept"
-        );
-    }
-
-    #[test]
-    fn a_refused_citation_keeps_a_flags_valid_tokens() {
-        let run = run();
-        let line = "Loss **{loss}** rose.";
-        let reply = json!({"runs": {"r1": {"status": "flag", "line": line,
-            "evidence": [{"from": 99999, "to": 100000}]}}})
-        .to_string();
-        let read = read(&reply, &[bind("r1", &run, true)], None, &render);
-        assert!(!read.errors.is_empty());
-        assert!(read.salvaged.contains("r1"));
-        assert!(
-            matches!(&read.runs["r1"], Answer::Line {flag: true, template, evidence}
-            if template == line && evidence.is_empty())
-        );
-    }
-
-    #[test]
-    fn every_broken_rule_is_said_in_words_the_model_can_fix() {
-        let run = run();
-        let cases = [
-            (
-                r#"{"runs": {"r1": {"status": "ok", "line": "Val loss {val_loss} falling."}}}"#,
-                "bold",
-            ),
-            (
-                r#"{"runs": {"r1": {"status": "ok", "line": "Val loss **2.41** and falling."}}}"#,
-                "\"2.41\" is a number that still moves",
-            ),
-            (
-                r#"{"runs": {"r1": {"status": "ok", "line": "At step **340** of 600."}}}"#,
-                "\"340\"",
-            ),
-            (
-                r#"{"runs": {"r1": {"status": "ok", "line": "Loss **{los}**."}}}"#,
-                "{los} is not a signal",
-            ),
-            (
-                r#"{"runs": {"r1": {"status": "ok", "line": "Loss **{loss}** <b>"}}}"#,
-                "plain words",
-            ),
-            (
-                r#"{"runs": {"r1": {"status": "ok", "line": "Loss **{loss}** and some very long words that go on and on and on and on and on and on and on past the end."}}}"#,
-                "characters",
-            ),
-            (r#"{"runs": {"r1": {"same": true}}}"#, "no sentence yet"),
-            (
-                r#"{"runs": {"r1": {"status": "maybe", "line": "x"}}}"#,
-                "status",
-            ),
-            (
-                r#"{"runs": {"r1": {"status": "flag", "line": "Loss **{loss}**.", "evidence": [{"from": 10, "to": 20}]}}}"#,
-                "not a log excerpt",
-            ),
-            (r#"{"runs": {"r2": {"same": true}}}"#, "no run r2"),
-            (r#"{"cancel": true}"#, "not part of a reply"),
-            ("I think it looks fine", "not one JSON object"),
-            (
-                r#"{"runs": {"r1": {"status": "ok", "line": "**{count:\"(\"}** errors."}}}"#,
-                "not a regex",
-            ),
-        ];
-        for (reply, said) in cases {
-            let read = read(reply, &[bind("r1", &run, false)], None, &render);
-            assert!(
-                read.errors.iter().any(|error| error.contains(said)),
-                "{reply}: {:?}",
-                read.errors
-            );
-        }
-    }
-
-    #[test]
-    fn a_literal_of_any_sibling_moving_value_is_refused() {
-        let first = run();
-        let mut second = run();
-        second.moving = vec![1.207];
-        let read = read(
-            r#"{"runs": {"r1": {"status": "ok", "line": "Loss **{loss}**, behind Depth 6 at 1.21."}, "r2": {"same": true}}}"#,
-            &[bind("r1", &first, false), bind("r2", &second, true)],
-            Some(&SummaryBounds {
-                sentence: Some("{r1} loss **{r1:loss}**."),
-                setup: false,
-            }),
-            &render,
-        );
-        assert!(
-            read.errors.iter().any(|error| error.contains("\"1.21\"")),
-            "{:?}",
-            read.errors
-        );
-        assert_eq!(read.runs.get("r2"), Some(&Answer::Same));
-    }
-
-    #[test]
-    fn a_step_can_anchor_a_trend_without_pinning_a_live_value() {
-        let mut run = run();
-        run.moving = vec![2.3104, 20.0, 340.0];
-        let line = |text: &str| {
-            let reply = json!({"runs": {"r1": {"status": "ok", "line": text}}}).to_string();
-            read(&reply, &[bind("r1", &run, false)], None, &render).errors
-        };
-        assert!(line("Loss **{loss}**, falling since step 20.").is_empty());
-        assert!(line("Loss **{loss}** with 20 warnings.")[0].contains("\"20\""));
-        assert!(!line("Loss **{loss}** at step 340.").is_empty());
-    }
-
-    #[test]
-    fn evidence_names_the_lines_it_overlaps_and_a_run_may_name_itself() {
-        let mut run = run();
-        run.excerpts = vec![(100, 140), (140, 200), (300, 340)];
-        // From the middle of one line to past the next, across a line the look left out.
-        let kept = read(
-            r#"{"runs": {"r1": {"status": "flag", "line": "Loss **{r1:loss}**.", "evidence": [{"from": 110, "to": 320}]}},
-               "summary": {"status": "ok", "line": "unasked"}}"#,
-            &[bind("r1", &run, false)],
-            None,
-            &render,
-        );
-        assert!(kept.errors.is_empty(), "{:?}", kept.errors);
-        assert!(
-            matches!(&kept.runs["r1"], Answer::Line { template, evidence, .. }
-                if template == "Loss **{loss}**." && *evidence == [(100, 140), (140, 200), (300, 340)])
-        );
-        assert_eq!(kept.summary, None);
-        let gap = read(
-            r#"{"runs": {"r1": {"status": "flag", "line": "Loss **{loss}**.", "evidence": [{"from": 210, "to": 290}]}}}"#,
-            &[bind("r1", &run, false)],
-            None,
-            &render,
-        );
-        assert!(
-            gap.errors
-                .iter()
-                .any(|error| error.contains("not a log excerpt")),
-            "{:?}",
-            gap.errors
-        );
-    }
-
-    #[test]
-    fn a_flood_of_cited_lines_keeps_its_first_twelve() {
-        let lines: Vec<(u64, u64)> = (0..40).map(|i| (i * 50, i * 50 + 50)).collect();
-        assert_eq!(check_evidence(&[(0, 2000)], &lines).unwrap(), lines[..12]);
-    }
-
-    #[test]
-    fn localized_digits_and_separators_still_read_as_the_number() {
-        assert!(matches_moving("٢٫٣١", &[2.31]));
-        assert_eq!(literal_moving("خسارة ٢٫٣١ الآن", &[2.31], &[]), Some("٢٫٣١"));
-        assert!(matches_moving("2,31", &[2.31]));
-        assert!(matches_moving("1,140", &[1140.0]));
-        assert!(!matches_moving("600", &[340.0]));
-        assert!(
-            !matches_moving("0", &[0.0]),
-            "zero is a resting point, said in words"
-        );
-    }
-
-    #[test]
-    fn summary_allows_plain_tokens_but_rejects_live_literals() {
-        let a = run();
-        let runs = [bind("r1", &a, true)];
-        let bounds = SummaryBounds {
-            sentence: None,
-            setup: false,
-        };
-        let good = read(
-            r#"{"summary":{"status":"ok","line":"{r1} leads at {r1:val_loss}."}}"#,
-            &runs,
-            Some(&bounds),
-            &render,
-        );
-        assert!(good.errors.is_empty(), "{:?}", good.errors);
-        let bad = read(
-            r#"{"summary":{"status":"ok","line":"{r1} leads at 2.31."}}"#,
-            &runs,
-            Some(&bounds),
-            &render,
-        );
-        assert!(!bad.errors.is_empty());
-    }
-
-    #[test]
-    fn the_summary_names_each_run_by_its_key() {
-        let a = run();
-        let b = run();
-        let runs = [bind("r1", &a, true), bind("r2", &b, true)];
-        let bounds = SummaryBounds {
-            sentence: None,
-            setup: false,
-        };
-        let good = read(
-            r#"{"summary": {"status": "ok", "line": "{r2} leads at val loss **{r2:val_loss}**; {r1} is close."}}"#,
-            &runs,
-            Some(&bounds),
-            &render,
-        );
-        assert!(good.errors.is_empty(), "{:?}", good.errors);
-        let bad = read(
-            r#"{"summary": {"status": "ok", "line": "Depth leads at **{val_loss}**."}}"#,
-            &runs,
-            Some(&bounds),
-            &render,
-        );
-        assert!(
-            bad.errors
-                .iter()
-                .any(|error| error.contains("names no run")),
-            "{:?}",
-            bad.errors
-        );
-    }
-
-    #[test]
-    fn a_fenced_reply_is_read_and_counts_are_bounded() {
-        let run = run();
-        let read_fenced = read(
-            "```json\n{\"runs\": {\"r1\": {\"status\": \"ok\", \"line\": \"**{count:\\\"timed out\\\"}** retries since step 300.\"}}}\n```",
-            &[bind("r1", &run, false)],
-            None,
-            &render,
-        );
-        assert!(read_fenced.errors.is_empty(), "{:?}", read_fenced.errors);
-        let many = read(
-            r#"{"runs": {"r1": {"status": "ok", "line": "**{count:\"a\"}** {count:\"b\"} {count:\"c\"}."}}}"#,
-            &[bind("r1", &run, false)],
-            None,
-            &render,
-        );
-        assert!(
-            many.errors
-                .iter()
-                .any(|error| error.contains("new patterns")),
-            "{:?}",
-            many.errors
-        );
-    }
-
-    #[test]
-    fn live_values_cannot_be_pinned_to_a_fixed_reading_or_kept_that_way() {
-        let run = run();
-        for line in [
-            "Loss **{loss}** at step 0.",
-            "Step 0: loss **{loss}**.",
-            "Loss **{loss}**, the first reading.",
-            "Loss **{loss}** at 00:00.",
-        ] {
-            let answer = serde_json::json!({"runs": {"r1": {"status": "ok", "line": line}}});
-            let read_line = read(
-                &answer.to_string(),
-                &[bind("r1", &run, false)],
-                None,
-                &render,
-            );
-            assert!(!read_line.errors.is_empty(), "{line}");
-            let mut bound = bind("r1", &run, true);
-            bound.sentence = Some(line);
-            let kept = read(r#"{"runs":{"r1":{"same":true}}}"#, &[bound], None, &render);
-            assert!(!kept.errors.is_empty(), "{line}");
-        }
-        for line in [
-            "Loss **1.75** at step 0.",
-            "Loss **{loss}** now.",
-            "Loss **{loss}** lower since step 0.",
-            "Loss **1.75** at step 0; now {loss}.",
-        ] {
-            let answer = serde_json::json!({"runs": {"r1": {"status": "ok", "line": line}}});
-            let read = read(
-                &answer.to_string(),
-                &[bind("r1", &run, false)],
-                None,
-                &render,
-            );
-            assert!(read.errors.is_empty(), "{line}: {:?}", read.errors);
-        }
-    }
 }

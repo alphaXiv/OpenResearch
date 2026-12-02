@@ -25,6 +25,7 @@ import {
   useId,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -33,29 +34,26 @@ import {
 import { createPortal } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 
-import { type CitedMessage, type HarnessId, type SkillInfo } from "../api";
+import type { CitedMessage, HarnessId, SkillInfo } from "../api";
 import { fmtBytes, ltr } from "../i18n";
 import { CITED_ID, refLabel } from "../agentMessages";
 import { commandDisplayName } from "../composerCommands";
-import { ATTACHMENT_KINDS, ATTACHMENT_TOKEN, isPictureType, type ComposerAttachment } from "../composerStash";
+import { ATTACHMENT_KINDS, ATTACHMENT_TOKEN, attachmentText, isPictureType, type ComposerAttachment } from "../composerStash";
 import { PAPER_LINK, splitMentionPath } from "../fileMentions";
 import { livePreview, pointerSelection, revealChanged, revealedSpan } from "../markdownLivePreview";
 import { m } from "../paraglide/messages.js";
 import { WorkspaceDomContext } from "../WorkspaceDom";
-import { FILE_CARD_CLASS, FileCardContent, FileTypeIcon } from "./FileTypeIcon";
+import { AttachmentModal } from "./AttachmentModal";
+import { FileTypeIcon } from "./FileTypeIcon";
 import { HarnessLogo } from "./HarnessLogo";
 import { LitSourceLogo } from "./LitSourceLogo";
 import { ResizeHandle } from "./ResizeHandle";
 import { CommandIcon, SkillPreviewCard } from "./SkillChips";
 
-/** What the draft's tokens resolve to; a token that resolves to nothing stays text. */
 export interface ChipSource {
   isCommand: (name: string) => boolean;
-  /** The skill a command chip previews, if any. */
   skill: (name: string) => SkillInfo | undefined;
-  /** Who wrote the message a `msg_` ref cites, and its first words. */
   message: (ref: string) => CitedMessage | undefined;
-  /** A chat in this project, by id. */
   chat: (id: string) => { title: string; harness: HarnessId } | undefined;
   isPath: (path: string) => boolean;
   attachment: (id: number) => ComposerAttachment | undefined;
@@ -82,7 +80,8 @@ const CHIP_TOKEN = new RegExp(
 function findChips(text: string, source: ChipSource): { from: number; to: number; chip: Chip }[] {
   const chips: { from: number; to: number; chip: Chip }[] = [];
   for (const match of text.matchAll(CHIP_TOKEN)) {
-    const { attachment: attachmentId, paperTitle, paperUrl, cited, command, quotedPath, path } = match.groups ?? {};
+    const groups: Partial<Record<string, string>> = match.groups ?? {};
+    const { attachment: attachmentId, paperTitle, paperUrl, cited, command, quotedPath, path } = groups;
     let chip: Chip | null = null;
     if (attachmentId) {
       const attachment = source.attachment(Number(attachmentId));
@@ -98,8 +97,9 @@ function findChips(text: string, source: ChipSource): { from: number; to: number
     } else if (command) {
       const name = command.toLowerCase();
       if (source.isCommand(name)) chip = { kind: "command", name, previewable: source.skill(name) !== undefined };
-    } else if (source.isPath(quotedPath ?? path)) {
-      chip = { kind: "file", path: quotedPath ?? path };
+    } else {
+      const target = quotedPath ?? path;
+      if (target !== undefined && source.isPath(target)) chip = { kind: "file", path: target };
     }
     if (chip) chips.push({ from: match.index, to: match.index + match[0].length, chip });
   }
@@ -114,19 +114,12 @@ function chipKey(chip: Chip): string {
   return chip.kind === "paper" ? chip.url : `#${chip.attachment.id}`;
 }
 
-/** 20px tall and 3px down in the editor's 24px line, so the label sits on the
- * prose baseline without growing the line. */
 const CHIP_CLASS =
-  "mx-px mt-[3px] inline-flex h-5 max-w-64 cursor-default items-center gap-1 rounded-md border px-1.5 align-top text-sm leading-4.5 whitespace-nowrap";
-
-const IMAGE_CHIP_CLASS =
-  "group relative mx-px my-1 inline-flex max-w-full cursor-default overflow-hidden rounded-lg border border-border bg-surface align-bottom";
-
-const FILE_CHIP_CLASS = `group relative mx-px my-1 cursor-default align-bottom ${FILE_CARD_CLASS}`;
+  "mx-px mt-[3px] inline-flex h-5 max-w-64 items-center gap-1 rounded-md border px-1.5 align-top text-sm leading-4.5 whitespace-nowrap";
 
 const isImageChip = (chip: Chip) => chip.kind === "attachment" && isPictureType(chip.attachment.mediaType);
 
-function ChipContent({ chip }: { chip: Chip }) {
+function ChipContent({ chip }: { chip: Exclude<Chip, { kind: "attachment" }> }) {
   if (chip.kind === "command") {
     return (
       <>
@@ -160,18 +153,14 @@ function ChipContent({ chip }: { chip: Chip }) {
       </>
     );
   }
-  if (chip.kind === "message") {
-    return (
-      <>
-        {chip.cited.harness
-          ? <HarnessLogo harness={chip.cited.harness} size={14} />
-          : <MessageSquare size={14} className="shrink-0 text-subtext" aria-hidden="true" />}
-        <span className="min-w-0 truncate">{chip.cited.preview || refLabel(chip.ref)}</span>
-      </>
-    );
-  }
-  const { attachment } = chip;
-  return <FileCardContent name={attachment.name ?? m.chat_pasted_image()} size={fmtBytes(attachment.size)} />;
+  return (
+    <>
+      {chip.cited.harness
+        ? <HarnessLogo harness={chip.cited.harness} size={14} />
+        : <MessageSquare size={14} className="shrink-0 text-subtext" aria-hidden="true" />}
+      <span className="min-w-0 truncate">{chip.cited.preview || refLabel(chip.ref)}</span>
+    </>
+  );
 }
 
 const chipRoots = new WeakMap<HTMLElement, Root>();
@@ -194,45 +183,52 @@ class ChipWidget extends WidgetType {
 
   override toDOM(view: EditorView) {
     const span = document.createElement("span");
-    span.className = isImageChip(this.chip)
-      ? IMAGE_CHIP_CLASS
-      : this.chip.kind === "attachment"
-        ? FILE_CHIP_CLASS
-        : `${CHIP_CLASS} ${
-          this.chip.kind === "command"
-            ? "border-transparent bg-skill-blue-subtle text-skill-blue"
-            : "border-border bg-surface text-text"
-        }`;
+    span.className = `${CHIP_CLASS} ${
+      this.chip.kind === "command"
+        ? "cursor-default border-transparent bg-skill-blue-subtle text-skill-blue"
+        : `${this.chip.kind === "attachment" ? "group cursor-pointer" : "cursor-default"} border-border bg-surface text-text`
+    }`;
     span.dataset.chip = chipKey(this.chip);
     if (this.chip.kind === "file") span.title = this.chip.path;
     if (this.chip.kind === "message") span.title = this.chip.cited.preview;
     if (this.chip.kind === "paper") span.title = this.chip.url;
     if (this.chip.kind === "command" && this.chip.previewable) {
-      // A tab stop, so keyboard users can open the preview that hover shows.
       span.tabIndex = 0;
       span.role = "button";
       span.ariaLabel = m.a11y_preview_skill({ name: this.chip.name });
     }
     if (this.chip.kind === "attachment") {
       const name = this.chip.attachment.name ?? m.chat_pasted_image();
-      let root: Root | undefined;
+      span.title = name;
+      span.tabIndex = 0;
+      span.role = "button";
+      span.ariaLabel = m.run_media_open({ name: ltr(name) });
+      span.setAttribute("aria-haspopup", "dialog");
+
+      let lead: HTMLElement;
       if (isImageChip(this.chip)) {
-        // Built directly rather than through a React root, which would mount a frame after the chip.
-        const img = document.createElement("img");
-        img.src = this.chip.attachment.dataUrl;
-        img.alt = name;
-        img.className = "block h-auto max-h-24 w-auto max-w-60";
-        span.append(img);
+        const thumbnail = document.createElement("img");
+        thumbnail.src = this.chip.attachment.dataUrl;
+        thumbnail.alt = "";
+        thumbnail.className = "size-4 shrink-0 rounded-xs object-cover";
+        lead = thumbnail;
       } else {
-        span.title = name;
-        const card = document.createElement("span");
-        card.className = "contents";
-        span.append(card);
-        root = createRoot(card);
-        root.render(<ChipContent chip={this.chip} />);
+        lead = document.createElement("span");
+        lead.className = "flex size-4 shrink-0 items-center justify-center";
+        const root = createRoot(lead);
+        root.render(<FileTypeIcon name={name} />);
         chipRoots.set(span, root);
       }
-      span.append(removeButton(view, span, name));
+      const label = document.createElement("span");
+      label.className = "min-w-0 truncate";
+      label.textContent = name;
+      const size = document.createElement("span");
+      size.className = "group-hover:invisible";
+      size.textContent = fmtBytes(this.chip.attachment.size);
+      const tail = document.createElement("span");
+      tail.className = "relative flex min-w-6 shrink-0 justify-end text-xs text-subtext";
+      tail.append(size, removeButton(view, span, name));
+      span.append(lead, label, tail);
       return span;
     }
     const root = createRoot(span);
@@ -247,7 +243,6 @@ class ChipWidget extends WidgetType {
     queueMicrotask(() => root?.unmount());
   }
 
-  /** Pointer events place the caret, except on the remove button; keys typed on a focused chip stay with it. */
   override ignoreEvent(event: Event) {
     return event.type.startsWith("key") || (event.target instanceof Element && event.target.closest("[data-chip-remove]") !== null);
   }
@@ -255,7 +250,12 @@ class ChipWidget extends WidgetType {
 
 const ATTACHMENT_AT = new RegExp(`^${ATTACHMENT_TOKEN.source} ?`);
 
-/** The corner X on an attachment chip: deletes its token, and with it the attachment. */
+function removeAttachment(view: EditorView, chip: HTMLElement) {
+  const from = view.posAtDOM(chip);
+  const token = ATTACHMENT_AT.exec(view.state.doc.sliceString(from, from + 32));
+  if (token) view.dispatch({ changes: { from, to: from + token[0].length } });
+}
+
 function removeButton(view: EditorView, chip: HTMLElement, name: string) {
   const button = document.createElement("button");
   button.type = "button";
@@ -265,17 +265,13 @@ function removeButton(view: EditorView, chip: HTMLElement, name: string) {
   button.setAttribute("aria-label", label);
   button.title = label;
   button.className =
-    "absolute end-1 top-1 flex size-6 cursor-pointer items-center justify-center rounded-full border border-border bg-background text-subtext opacity-0 shadow-control-subtle group-hover:opacity-100 hover:text-text motion-safe:transition-opacity motion-safe:duration-120 motion-safe:ease-standard";
-  // Lucide's X, inlined: an image chip has no React root to render one into.
+    "absolute -inset-y-1 inset-x-0 flex cursor-pointer items-center justify-center rounded-md text-subtext opacity-0 group-hover:opacity-100 hover:text-text motion-safe:transition-opacity motion-safe:duration-120 motion-safe:ease-standard";
   button.innerHTML =
     '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
-  // Keeps focus and the caret where they are.
   button.addEventListener("mousedown", (event) => event.preventDefault());
   button.addEventListener("click", (event) => {
     event.preventDefault();
-    const from = view.posAtDOM(chip);
-    const token = ATTACHMENT_AT.exec(view.state.doc.sliceString(from, from + 32));
-    if (token) view.dispatch({ changes: { from, to: from + token[0].length } });
+    removeAttachment(view, chip);
   });
   return button;
 }
@@ -285,21 +281,17 @@ const refreshChips = StateEffect.define<null>();
 function chipDecorations(state: EditorState, source: ChipSource): DecorationSet {
   const ranges: Range<Decoration>[] = [];
   for (const { from, to, chip } of findChips(state.doc.toString(), source)) {
-    // Typed tokens reveal under the caret so they stay editable; inserted ones never do.
     if ((chip.kind === "command" || chip.kind === "file") && revealedSpan(state, from, to)) continue;
     ranges.push(Decoration.replace({ widget: new ChipWidget(chip) }).range(from, to));
   }
   return Decoration.set(ranges);
 }
 
-/** Chips over `/command`, `@path` and attachment tokens. Shown chips are atomic,
- * so the caret steps over them and Backspace takes one whole — also from just
- * past the space that follows one. */
 function chips(source: () => ChipSource): Extension {
   const field = StateField.define<DecorationSet>({
     create: (state) => chipDecorations(state, source()),
     update: (value, transaction) =>
-      revealChanged(transaction) || transaction.effects.some((effect) => effect.is(refreshChips))
+      revealChanged(transaction) || transaction.effects.some((effect: StateEffect<unknown>) => effect.is(refreshChips))
         ? chipDecorations(transaction.state, source())
         : value,
     provide: (self) => [
@@ -328,16 +320,12 @@ const composerTheme = EditorView.theme({
   ".cm-scroller": { fontFamily: "inherit", lineHeight: "1.5", overflow: "auto" },
   // WebKit can retain an empty horizontal scrollbar gutter after the draft shrinks.
   ".cm-scroller::-webkit-scrollbar": { height: "0" },
-  // `minWidth` lets WebKit shrink the content below the placeholder's one-line width.
-  // Padding on the content, not each line: CodeMirror draws a wrapped selection from the content's padding edge.
   ".cm-content": { padding: "0 var(--editor-pad-x)", caretColor: "var(--text)", minWidth: "0" },
   ".cm-line": { padding: "0" },
-  // One line however narrow the box, so an empty draft keeps the one-line height.
   ".cm-placeholder": { color: "var(--muted)", maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
   "&.cm-plain .cm-content": { fontFamily: "var(--mono)", fontSize: "0.875em" },
 });
 
-// Its keymap would continue lists on Enter, which sends; `livePreview` binds Shift+Enter instead.
 const markdownSource = markdown({
   addKeymap: false,
   base: markdownLanguage,
@@ -346,7 +334,6 @@ const markdownSource = markdown({
   extensions: { remove: ["HTMLBlock", "HTMLTag"] },
 });
 
-/** Read-only refuses every change, including the editor's own commands that skip the `readOnly` facet. */
 function readOnlyExtension(readOnly: boolean): Extension {
   return readOnly ? [EditorState.readOnly.of(true), EditorState.changeFilter.of(() => false)] : [];
 }
@@ -360,7 +347,6 @@ function isComposing(event: KeyboardEvent): boolean {
   return event.isComposing || event.keyCode === 229;
 }
 
-/** One 24px line plus the 10px padding above and below; a shorter box would scroll an empty draft. */
 const MIN_HEIGHT = 44;
 
 function storedHeight(key: string): number | null {
@@ -372,7 +358,6 @@ function storedHeight(key: string): number | null {
   }
 }
 
-/** The draft grows, and can be dragged, up to this height, then scrolls inside the box. */
 function maxHeight(dom: HTMLElement): number {
   const pane = dom.closest<HTMLElement>(".chat-pane");
   const composer = dom.closest<HTMLElement>(".composer");
@@ -383,17 +368,10 @@ function maxHeight(dom: HTMLElement): number {
 export interface ComposerEditorHandle {
   readonly dom: HTMLElement | null;
   focus: (at?: "end") => void;
-  /** An undoable edit replacing the draft, with the caret at `cursor`. */
   setText: (text: string, cursor: number) => void;
-  /** Insert a chip token at the caret, spaced from its neighbors. */
   insertToken: (token: string) => void;
 }
 
-/**
- * The composer's CodeMirror markdown editor. `value` is controlled: a value the
- * editor did not produce replaces the document and its undo history, as when
- * the composer switches chats.
- */
 export function ComposerEditor({
   ref,
   value,
@@ -413,27 +391,18 @@ export function ComposerEditor({
 }: {
   ref: Ref<ComposerEditorHandle>;
   value: string;
-  /** Every document or caret change; `typed` marks text the user typed or pasted. */
   onChange: (value: string, cursor: number, typed: boolean) => void;
-  /** Runs before the editor's own keys; call `preventDefault` to claim the key. */
   onKeyDown: (event: KeyboardEvent) => void;
-  /** Enter without Shift, outside a code block. */
   onSubmit: (event: KeyboardEvent) => void;
-  /** Dropped files. */
   onFiles: (transfer: DataTransfer) => void;
-  /** Runs before the editor's own paste; call `preventDefault` to claim it. */
   onPaste: (event: ClipboardEvent) => void;
   placeholder: string;
-  /** Shell commands: monospace, no markdown or chips. */
   plain: boolean;
-  /** Keeps focus and the text but takes no edits, as while the text is being sent. */
   readOnly: boolean;
   chipSource: ChipSource;
   projectId: string;
   describedBy?: string;
-  /** Which draft `value` belongs to; a new key starts a fresh undo history even when the text matches. */
   draftKey: string;
-  /** Where the height the user drags to is remembered. */
   resizeKey: string;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -442,12 +411,10 @@ export function ComposerEditor({
   latest.current = { onChange, onKeyDown, onSubmit, onFiles, onPaste, chipSource, plain, readOnly, placeholder, describedBy };
   const [compartments] = useState(() => ({ mode: new Compartment(), readOnly: new Compartment(), placeholder: new Compartment(), aria: new Compartment() }));
   const [hovered, setHovered] = useState<HTMLElement | null>(null);
+  const [viewing, setViewing] = useState<ComposerAttachment | null>(null);
   const previewId = useId();
-  /** A height the user dragged to, which the draft can still grow past; null keeps the natural height. */
   const [height, setHeight] = useState(() => storedHeight(resizeKey));
-  /** Whether a drag holds the box at `height` though the draft is taller; the next edit that grows the draft lifts it. */
   const [capped, setCapped] = useState(false);
-  /** The draft's laid-out height, so an edit can tell whether it grew the draft. */
   const contentHeight = useRef(0);
   const [heightLimit, setHeightLimit] = useState(Number.POSITIVE_INFINITY);
   const closeTimer = useRef<number | null>(null);
@@ -493,7 +460,6 @@ export function ComposerEditor({
         compartments.mode.of(modeExtension(latest.current.plain)),
         compartments.readOnly.of(readOnlyExtension(latest.current.readOnly)),
         keymap.of([
-          // Enter belongs to send; Shift+Enter breaks the line.
           ...defaultKeymap.filter((binding) => !binding.key?.endsWith("Enter")),
           ...historyKeymap,
           { key: "Shift-Enter", run: insertNewlineAndIndent },
@@ -513,7 +479,6 @@ export function ComposerEditor({
         compartments.aria.of(EditorView.contentAttributes.of(ariaAttributes())),
         EditorView.updateListener.of((update) => {
           if (update.docChanged || update.geometryChanged) {
-            // Measured rather than `view.contentHeight`, which estimates wrapped lines right after an edit.
             const edited = update.docChanged;
             update.view.requestMeasure({
               read: (view) => view.contentDOM.getBoundingClientRect().height,
@@ -533,14 +498,16 @@ export function ComposerEditor({
       ],
     });
 
+  const valueState = useRef(() => createState(value));
+  valueState.current = () => createState(value);
+
   useLayoutEffect(() => {
-    const view = new EditorView({ state: createState(value), parent: hostRef.current! });
+    const view = new EditorView({ state: valueState.current(), parent: hostRef.current! });
     viewRef.current = view;
     return () => {
       viewRef.current = null;
       view.destroy();
     };
-    // Created once; later props flow through `latest` and the compartments.
   }, []);
 
   const shownDraftKey = useRef(draftKey);
@@ -548,7 +515,7 @@ export function ComposerEditor({
     const view = viewRef.current;
     if (!view || (view.state.doc.toString() === value && shownDraftKey.current === draftKey)) return;
     shownDraftKey.current = draftKey;
-    view.setState(createState(value));
+    view.setState(valueState.current());
     setCapped(false);
     latest.current.onChange(value, value.length, false);
   }, [value, draftKey]);
@@ -587,7 +554,6 @@ export function ComposerEditor({
       if (height === null) localStorage.removeItem(resizeKey);
       else localStorage.setItem(resizeKey, String(height));
     } catch {
-      // Storage can be unavailable; the height then lasts until reload.
     }
   }, [resizeKey, height]);
 
@@ -633,7 +599,6 @@ export function ComposerEditor({
     insertToken(token) {
       const view = viewRef.current;
       if (!view) return;
-      // At the caret, never over a selection: files land after an async read, when the selection may be new.
       const at = view.state.selection.main.head;
       const before = view.state.sliceDoc(at - 1, at);
       const after = view.state.sliceDoc(at, at + 1);
@@ -654,15 +619,18 @@ export function ComposerEditor({
 
   const hoveredKey = hovered?.isConnected ? hovered.dataset.chip ?? "" : "";
   const hoveredSkill = hoveredKey.startsWith("/") ? chipSource.skill(hoveredKey.slice(1)) : undefined;
-  const hoveredAttachment = hoveredKey.startsWith("#") ? chipSource.attachment(Number(hoveredKey.slice(1))) : undefined;
+  const attachmentFor = (key: string) => key.startsWith("#") ? chipSource.attachment(Number(key.slice(1))) : undefined;
+  const hoveredAttachment = attachmentFor(hoveredKey);
+  const openAttachment = (attachment: ComposerAttachment) => {
+    setHovered(null);
+    setViewing(attachment);
+  };
 
   return (
     <div
       ref={hostRef}
       className="composer-editor min-w-0 flex-1 [--editor-pad-x:var(--composer-pad-x,12px)] [--editor-pad-y:10px]"
       onKeyDown={(event) => {
-        // CodeMirror skips its handlers while an IME composes; keep those keys
-        // (an Escape that cancels a candidate) from reaching page shortcuts.
         if (isComposing(event.nativeEvent) || viewRef.current?.composing) {
           event.stopPropagation();
           return;
@@ -671,10 +639,18 @@ export function ComposerEditor({
         const chip = event.target instanceof HTMLElement && event.target.matches("[data-chip]") ? event.target : null;
         if (!chip) return;
         const scroll = { ArrowDown: 48, ArrowUp: -48, PageDown: 240, PageUp: -240 }[event.key];
+        const attachment = attachmentFor(chip.dataset.chip ?? "");
         if (event.key === "Escape" && hovered === chip) {
           event.preventDefault();
           event.stopPropagation();
           setHovered(null);
+        } else if (attachment && (event.key === "Enter" || event.key === " ")) {
+          event.preventDefault();
+          openAttachment(attachment);
+        } else if (attachment && viewRef.current && (event.key === "Backspace" || event.key === "Delete")) {
+          event.preventDefault();
+          removeAttachment(viewRef.current, chip);
+          viewRef.current.focus();
         } else if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
           keepOpen();
@@ -691,6 +667,12 @@ export function ComposerEditor({
       }}
       onBlur={(event) => {
         if (event.target instanceof Element && event.target.matches("[data-chip]")) scheduleClose();
+      }}
+      onClick={(event) => {
+        const target = event.target instanceof Element ? event.target : null;
+        const chip = target?.closest<HTMLElement>("[data-chip]");
+        const attachment = chip && !target?.closest("[data-chip-remove]") ? attachmentFor(chip.dataset.chip ?? "") : undefined;
+        if (attachment) openAttachment(attachment);
       }}
       onMouseOver={(event) => {
         const chip = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-chip]") : null;
@@ -725,27 +707,28 @@ export function ComposerEditor({
           onMouseLeave={scheduleClose}
         />
       )}
-      {hovered && hoveredAttachment && isPictureType(hoveredAttachment.mediaType) && (
-        <ImagePreview anchor={hovered} attachment={hoveredAttachment} />
-      )}
+      {hovered && hoveredAttachment && <AttachmentPreview anchor={hovered} attachment={hoveredAttachment} />}
+      {viewing && <AttachmentModal attachment={viewing} onClose={() => setViewing(null)} />}
     </div>
   );
 }
 
-function ImagePreview({ anchor, attachment }: { anchor: HTMLElement; attachment: ComposerAttachment }) {
+function AttachmentPreview({ anchor, attachment }: { anchor: HTMLElement; attachment: ComposerAttachment }) {
   const { portalContainer } = useContext(WorkspaceDomContext);
   const [position, setPosition] = useState<CSSProperties>({});
   useLayoutEffect(() => {
     const rect = anchor.getBoundingClientRect();
     setPosition({ left: Math.max(16, rect.left), bottom: window.innerHeight - rect.top + 8 });
   }, [anchor]);
+  const picture = isPictureType(attachment.mediaType);
+  const excerpt = useMemo(() => picture ? null : attachmentText(attachment, 1024)?.split("\n").slice(0, 12).join("\n"), [picture, attachment]);
+  const shown = "pointer-events-none fixed z-100 max-w-80 rounded-md border border-border bg-background shadow-dropdown";
   return createPortal(
-    <img
-      src={attachment.dataUrl}
-      alt={attachment.name ?? m.chat_pasted_image()}
-      style={position}
-      className="pointer-events-none fixed z-100 max-h-60 max-w-80 rounded-md border border-border bg-background object-contain shadow-dropdown"
-    />,
+    picture ? (
+      <img src={attachment.dataUrl} alt={attachment.name ?? m.chat_pasted_image()} style={position} className={`${shown} max-h-60 object-contain`} />
+    ) : excerpt ? (
+      <pre dir="auto" style={position} className={`${shown} m-0 overflow-hidden p-2 font-mono text-xs text-text whitespace-pre`}>{excerpt}</pre>
+    ) : null,
     portalContainer ?? document.body,
   );
 }

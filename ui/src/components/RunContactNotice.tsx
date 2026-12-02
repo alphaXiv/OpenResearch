@@ -4,7 +4,7 @@ import { mutAbandonRun, mutCancelRun, mutCleanupRun } from "../queries/projects"
 import { mutRetryEngineHost } from "../queries/settings";
 import { CircleStop, Plug, RefreshCw, type LucideIcon } from "lucide-react";
 import { useState } from "react";
-import { type Run } from "../api";
+import type { Run } from "../api";
 import { hostForRun } from "../engineHosts";
 import { fmtClock, ltr } from "../i18n";
 import { m } from "../paraglide/messages.js";
@@ -22,7 +22,6 @@ const TONES = {
   quiet: "text-subtext",
 };
 
-/** The words for every contact state, wherever a run shows; `figure` marks the one value a line draws in bold. */
 export function runNoticeCopy(notice: RunNotice, nextRetryMs: number | null, provider: string | null, figure = (value: string) => value): { lead: string; detail: string | null; next?: string; tone: keyof typeof TONES } {
   const authLead = provider === "k8s_job" ? m.run_notice_cluster_auth() : provider ? m.run_notice_provider_auth() : null;
   const host = (name: string | null) => ltr(name ?? m.run_notice_the_host());
@@ -77,19 +76,16 @@ export function runNoticeCopy(notice: RunNotice, nextRetryMs: number | null, pro
   }
 }
 
-/** One way forward from a contact notice. */
 export interface ContactAction {
   key: string;
   label: string;
   icon?: LucideIcon;
   tone: "primary" | "ghost" | "danger";
-  /** It asks for confirmation first. */
   dialog?: boolean;
   disabled?: boolean;
   run: () => void;
 }
 
-/** A run's contact notice in words, and what can be done about it; null when its status says it all. */
 export function useRunContact(run: NoticeRun) {
   const workspace = useWorkspace();
   const { showConfirmDialog } = workspace.dialogs;
@@ -103,7 +99,6 @@ export function useRunContact(run: NoticeRun) {
   const notice = runNotice(run);
   if (!notice) return null;
 
-  // A failed action speaks only for the notice it was taken on, not a later outage of the same kind.
   const noticeKey = `${notice.kind}:${"since" in notice ? notice.since : ""}`;
   const error = failure?.notice === noticeKey ? failure.message : null;
 
@@ -162,7 +157,6 @@ export function useRunContact(run: NoticeRun) {
   return { notice, ...copy, rentalBilling, error, actions };
 }
 
-/** The lines under a notice's lead: what a rented box still costs, the cause, and what happens next. */
 export function RunContactDetails({ contact, cause = true }: { contact: NonNullable<ReturnType<typeof useRunContact>>; cause?: boolean }) {
   const { rentalBilling, detail, next } = contact;
   return <>
@@ -172,12 +166,10 @@ export function RunContactDetails({ contact, cause = true }: { contact: NonNulla
   </>;
 }
 
-/** What a run's status alone can't say: lost contact, a pending cancel, or an abandoned job's pending kill. */
 export function RunContactNotice({ run, className }: { run: NoticeRun; className?: string }) {
   const contact = useRunContact(run);
   if (!contact) return null;
 
-  // Message and actions stack at every width: beside each other, a narrow drawer squeezes the text into a column.
   return (
     <div className={cn("run-contact-notice flex flex-col gap-1.5 text-sm", className)}>
       <div role="status" className="min-w-0">

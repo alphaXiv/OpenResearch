@@ -1,8 +1,3 @@
-/**
- * An ACP agent the real chat host drives over stdio, as it drives any agent the user adds. Each
- * prompt asks the test's script server what to do: stream text, run a command through orx's
- * terminal, hold until the test releases it, or crash. @module
- */
 import { appendFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import type { Step } from './agent.ts'
@@ -14,8 +9,6 @@ const log = process.env.ORX_E2E_AGENT_LOG
 const reverse = new Map<string, (message: Message) => void>()
 let nextReverse = 0
 let turn: { abort: AbortController; onCancel?: 'exit' } | undefined
-// orx gives every chat session its MCP servers and a one-shot (title, starter prompts, summary) none. One-shots end with
-// no text, so they keep orx's fallbacks and never take a script meant for a chat turn.
 const oneShots = new Set<string>()
 
 function send(message: Omit<Message, 'jsonrpc'>) {
@@ -40,7 +33,6 @@ async function script(text: string): Promise<Step[]> {
   return (await response.json()) as Step[]
 }
 
-/** Runs `command` in a terminal orx owns, the way an agent with no shell of its own would. */
 async function run(sessionId: string, step: Extract<Step, { run: string }>) {
   const toolCallId = `run-${nextReverse}`
   update(sessionId, { sessionUpdate: 'tool_call', toolCallId, title: step.run, kind: 'execute', status: 'in_progress' })

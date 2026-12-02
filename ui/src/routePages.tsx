@@ -15,6 +15,7 @@ import { OfflineBanner } from "./components/OfflineBanner";
 import { WorkspaceConnection } from "./components/WorkspaceConnection";
 import { UpdateBanner, useUpdateStatus } from "./components/UpdateBanner";
 import { DesktopAppBanner } from "./components/DesktopAppBanner";
+import { AnnouncementBanner } from "./components/AnnouncementBanner";
 import { Button, Spinner, showAlert } from "./components/ui";
 
 export function RoutePending() {
@@ -53,7 +54,6 @@ function Resume({ projectId }: { projectId?: string }) {
       .then((href) => { if (current) void navigate({ href, replace: true }); })
       .catch((cause: unknown) => {
         if (!current) return;
-        // A shared read can be cancelled by invalidation or the last observer leaving.
         if (isCancelledError(cause)) setAttempt((value) => value + 1);
         else setError(cause instanceof Error ? cause : new Error(String(cause)));
       });
@@ -89,11 +89,11 @@ export function ProjectsPage() {
 
   return (
     <div className="app flex flex-col h-full">
-      {runtime.kind === "local" && <><OfflineBanner /><UpdateBanner status={status} /></>}
+      {runtime.kind === "local" && <><OfflineBanner /><UpdateBanner status={status} /><AnnouncementBanner /></>}
       <DesktopAppBanner />
       {error && (!projects || !state) ? <RouteFailure error={error} reset={retry} />
         : !projects || !state ? <RoutePending />
-          : agentSetup && runtime.kind === "ssh" ? (
+          : agentSetup ? (
             <Onboarding remote host={runtime.session.host} preferredAgent={state.preferredAgent}
               onDone={(next) => queryClient.setQueryData(getUiStateQuery().queryKey, next)} />
           ) : onboarding ? (

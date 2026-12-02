@@ -5,9 +5,6 @@ use std::path::PathBuf;
 use crate::error::Result;
 use crate::file_lock::FileLock;
 
-/// The per-run `.supervisor.lock` + `.supervisor.shared-ssh.lock` pairs the engine owns.
-/// Holding both is what makes 0.2.x startup, `orx supervise` and `ssh-service` leave a run alone;
-/// dropping the files releases them.
 #[derive(Default)]
 pub struct RunLocks(HashMap<String, [FileLock; 2]>);
 
@@ -16,7 +13,6 @@ impl RunLocks {
         self.0.contains_key(run_id)
     }
 
-    /// False when another process (an old supervisor, or a momentary probe) holds either lock.
     pub fn acquire(&mut self, run_id: &str, paths: [PathBuf; 2]) -> Result<bool> {
         if self.holds(run_id) {
             return Ok(true);

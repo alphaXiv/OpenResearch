@@ -7,7 +7,6 @@ import { Spinner } from "./ui";
 import { OptionPicker } from "./ModelPicker";
 import { inlineHtmlHeight } from "../htmlPreviewSizing";
 
-/** What WebKit refuses to play once the desktop app disables media. */
 const MEDIA_MARKUP = /<(video|audio)\b|\bnew Audio\b|createElement\(\s*["'`](video|audio)\b|AudioContext|MediaSource/i;
 
 /** Elements whose relative URLs name a project file, each with the response
@@ -24,10 +23,8 @@ const INLINABLE: { selector: string; attribute: string; typePrefixes: string[] }
   { selector: 'link[rel~="stylesheet"][href]', attribute: "href", typePrefixes: ["text/css"] },
   { selector: "script[src]", attribute: "src", typePrefixes: ["text/javascript"] },
 ];
-/** Total inlined bytes, and how many files are worth fetching at all. */
 const MAX_INLINE_BYTES = 4_000_000;
 const MAX_INLINE_FILES = 200;
-/** Ceiling for the refetch of a body the read cap truncated. */
 const MAX_DOCUMENT_BYTES = 16_000_000;
 
 const asDataUrl = (blob: Blob) =>
@@ -38,7 +35,6 @@ const asDataUrl = (blob: Blob) =>
     reader.readAsDataURL(blob);
   });
 
-/** `//cdn/x.js` carries no scheme, and the frame's base has none to lend it. */
 const withScheme = (value: string) => (value.startsWith("//") ? `https:${value}` : value);
 
 type Asset = { element: Element; attribute: string; url: string; typePrefixes: string[] };
@@ -50,9 +46,6 @@ type Asset = { element: Element; attribute: string; url: string; typePrefixes: s
  * by whichever response lands first. */
 async function inlineAssets(assets: Asset[], signal: AbortSignal) {
   let budget = MAX_INLINE_BYTES;
-  // Keyed by URL, `null` for one that didn't land, so a file costs one attempt
-  // however many times the document names it. Past the cap the rest still get
-  // whatever is already inlined.
   const inlined = new Map<string, string | null>();
   for (const { element, attribute, url, typePrefixes } of assets) {
     if (inlined.has(url)) {
@@ -83,9 +76,6 @@ async function inlineAssets(assets: Asset[], signal: AbortSignal) {
   }
 }
 
-/** The document as the frame should receive it. Resolves what it can reach —
- * the elements in `INLINABLE` only, so `srcset`, CSS `url()` and an inlined
- * stylesheet's own references stay unresolved — and defuses the rest. */
 async function assembleDocument(
   html: string,
   resolveSrc: (src: string) => string | null,
@@ -93,8 +83,6 @@ async function assembleDocument(
 ): Promise<string> {
   const doc = new DOMParser().parseFromString(html, "text/html");
 
-  // One pass over the document so the budget really does spend in document
-  // order: grouping by rule would starve the stylesheet behind the figures.
   const assets: Asset[] = [];
   for (const element of doc.querySelectorAll(INLINABLE.map((rule) => rule.selector).join(", "))) {
     for (const { selector, attribute, typePrefixes } of INLINABLE) {
@@ -103,16 +91,12 @@ async function assembleDocument(
       if (!value) continue;
       const url = isExternalMarkdownTarget(value) ? value : resolveSrc(value);
       if (!url) continue;
-      // Unchanged means external (a CDN script, an https image): the frame
-      // fetches that for itself.
       if (url === value) element.setAttribute(attribute, withScheme(value));
       else assets.push({ element, attribute, url, typePrefixes });
     }
   }
   await inlineAssets(assets, signal);
 
-  // Followed in place, an outbound link turns the pane into a chromeless browser
-  // with no way back.
   for (const anchor of doc.querySelectorAll("a[href]")) {
     const href = anchor.getAttribute("href");
     if (!href || !isExternalMarkdownTarget(href)) continue;
@@ -137,9 +121,28 @@ async function assembleDocument(
   return `${doc.doctype ? `<!DOCTYPE ${doc.doctype.name}>` : ""}${doc.documentElement.outerHTML}`;
 }
 
-/** The whole file: the loaded body, or a refetch of it when the read cap
- * truncated it — a self-contained plot easily runs past 512 KB, and half a
- * document renders as a page that just stops. */
+const OPENABLE = /^(https?|mailto):/i;
+
+const LINK_SCRIPT = `<script>
+  // Without navigator.userActivation the dashboard refuses every link, so leave them to the browser.
+  if (navigator.userActivation) window.addEventListener("click", (event) => {
+    const anchor = event.target instanceof Element ? event.target.closest("a[href]") : null;
+    if (!anchor || event.defaultPrevented || event.button !== 0 || anchor.hasAttribute("download")) return;
+    const raw = anchor.getAttribute("href");
+    if (!raw || raw.startsWith("#")) return;
+    // Absolute only under the page's own http(s) base; an SVG link's href is an object.
+    const href = /^https?:/i.test(anchor.href) ? anchor.href : raw;
+    if (/^[a-z][a-z0-9+.-]*:/i.test(href) && !${OPENABLE}.test(href)) return;
+    // A page's own \`var parent\` replaces window.parent; the browser then handles the click.
+    try {
+      // The dashboard takes links only from its focused frame, and a plot's drag layer cancels that focus.
+      window.focus();
+      window.parent.postMessage({type: "orx-html-link", href}, "*");
+      event.preventDefault();
+    } catch {}
+  });
+</script>`;
+
 async function completeSource(
   html: string,
   truncated: boolean,
@@ -152,34 +155,29 @@ async function completeSource(
     headers: { Range: `bytes=0-${MAX_DOCUMENT_BYTES - 1}` },
   }).catch(() => null);
   const body = response?.ok ? await response.text().catch(() => null) : null;
-  // Nothing else serves this file, so a failed refetch still shows the capped
-  // body — labelled, rather than passing off a page that stops as the whole one.
   if (body === null) return { text: html, partial: true };
   const total = Number(response?.headers.get("content-range")?.split("/").pop());
   return { text: body, partial: Number.isFinite(total) && total > MAX_DOCUMENT_BYTES };
 }
 
-/** An HTML file rendered as the page it is, in a frame with no access to the
- * dashboard: its scripts run in an opaque origin, so a generated report can
- * draw itself without reaching the API, this page, or the browser's storage. */
 export function HtmlPreview({
   html,
   truncated,
   url,
   name,
   resolveSrc,
+  onOpenLink,
   fitContent = false,
 }: {
   html: string;
   truncated: boolean;
-  /** Raw bytes of this file, for the refetch a truncated body needs. */
   url: string;
-  /** Names the frame for a screen reader rotoring between open tabs. */
   name: string;
   resolveSrc: (src: string) => string | null;
+  onOpenLink?: (href: string) => void;
   fitContent?: boolean;
 }) {
-  const prepared = useMemo<{ page: { source: string; partial: boolean } | null }>(() => ({ page: null }), [html, truncated, url, resolveSrc, fitContent]);
+  const prepared = useMemo<{ inputs: unknown[]; page: { source: string; partial: boolean } | null }>(() => ({ inputs: [html, truncated, url, resolveSrc, fitContent], page: null }), [html, truncated, url, resolveSrc, fitContent]);
   const [page, setPage] = useState<{ source: string; partial: boolean } | null>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
@@ -188,10 +186,27 @@ export function HtmlPreview({
     choices: { id: string; label: string }[]; value: string; left: number; top: number; width: number;
   } | null>(null);
 
+  const onOpenLinkRef = useRef(onOpenLink);
+  onOpenLinkRef.current = onOpenLink;
+  useEffect(() => {
+    const follow = ({ source, data }: MessageEvent<unknown>) => {
+      if (source !== frame.current?.contentWindow || typeof data !== "object" || data === null
+        || !("type" in data) || data.type !== "orx-html-link" || !("href" in data) || typeof data.href !== "string") return;
+      // The frame's scripts can post this unprompted: a click in it both focuses it and activates this page.
+      // Older WebKit has no userActivation: refuse rather than trust the frame.
+      if (document.activeElement !== frame.current || !("userActivation" in navigator) || !navigator.userActivation.isActive) return;
+      const href = withScheme(data.href);
+      if (OPENABLE.test(href)) window.open(href, "_blank", "noopener,noreferrer");
+      else if (!isExternalMarkdownTarget(href)) onOpenLinkRef.current?.(href);
+    };
+    window.addEventListener("message", follow);
+    return () => window.removeEventListener("message", follow);
+  }, []);
+
   useEffect(() => {
     if (!fitContent) return;
-    const resize = (event: MessageEvent) => {
-      const data: unknown = event.data;
+    const resize = (event: MessageEvent<unknown>) => {
+      const { data } = event;
       if (event.source !== frame.current?.contentWindow || typeof data !== "object" || data === null) return;
       if ("type" in data && data.type === "orx-html-size" && "height" in data) {
         const nextHeight = inlineHtmlHeight(data.height);
@@ -203,7 +218,8 @@ export function HtmlPreview({
         && "top" in data && typeof data.top === "number" && Number.isFinite(data.top)
         && "width" in data && typeof data.width === "number" && Number.isFinite(data.width) && data.width > 0) {
         const choices: { id: string; label: string }[] = [];
-        for (const choice of data.choices) {
+        const candidates: unknown[] = data.choices;
+        for (const choice of candidates) {
           if (typeof choice !== "object" || choice === null || !("id" in choice) || typeof choice.id !== "string"
             || !("label" in choice) || typeof choice.label !== "string") return;
           choices.push({ id: choice.id, label: choice.label });
@@ -222,9 +238,9 @@ export function HtmlPreview({
     setPage(null);
     setHeight(360);
     setMetricPicker(null);
-    completeSource(html, truncated, url, controller.signal)
+    void completeSource(html, truncated, url, controller.signal)
       .then(async ({ text, partial }) => ({
-        source: await assembleDocument(text, resolveSrc, controller.signal) + (fitContent ? `<script>
+        source: await assembleDocument(text, resolveSrc, controller.signal) + LINK_SCRIPT + (fitContent ? `<script>
           new ResizeObserver(() => parent.postMessage({type: "orx-html-size", height: document.body.scrollHeight}, "*")).observe(document.body);
           const metricSelect = document.querySelector('#metrics');
           if (document.querySelector('#data') && document.querySelector('#chart') && metricSelect instanceof HTMLSelectElement && metricSelect.options.length > 1) {
@@ -260,8 +276,7 @@ export function HtmlPreview({
     if (!element || !iframe) return;
     const resize = () => {
       const width = element.clientWidth;
-      const height = iframe.getBoundingClientRect().height;
-      // A hidden workspace keeps the report's last usable viewport.
+      const { height } = iframe.getBoundingClientRect();
       if (width > 0) iframe.style.width = `${width}px`;
       if (!fitContent && height > 0) iframe.style.height = `${height}px`;
     };
@@ -299,14 +314,12 @@ export function HtmlPreview({
         <iframe
           ref={frame}
           style={fitContent ? { height } : undefined}
-          // White-backed: an unstyled document assumes the browser default, and
-          // the pane's dark ground would leave its black text unreadable.
           className={`block min-h-0 w-full border-0 bg-white ${fitContent ? "shrink-0" : "flex-1"}`}
           title={m.file_viewer_html_preview({ name: ltr(name) })}
           // Never allow-same-origin: it would hand a repo's or an agent's HTML
-          // this page's origin and the unauthenticated loopback API. Popups so a
-          // report's links open (they inherit the sandbox, having no
-          // allow-popups-to-escape-sandbox), downloads so plot toolbars save.
+          // this page's origin and the unauthenticated loopback API. Popups for
+          // the links LINK_SCRIPT can't take (they inherit the sandbox),
+          // downloads so plot toolbars save.
           sandbox="allow-scripts allow-popups allow-downloads"
           referrerPolicy="no-referrer"
           srcDoc={page.source}

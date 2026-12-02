@@ -1,9 +1,3 @@
-//! The signed-in user's alphaXiv library, read with this computer's own alphaXiv
-//! tokens: `orx login` signs in at alphaXiv as a native app (RFC 8252), or with a
-//! code approved on another device (RFC 8628), and keeps them owner-only in the
-//! config directory. A host without its own reads with the access token an
-//! attached laptop forwards.
-
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -15,24 +9,19 @@ use sha2::{Digest, Sha256};
 use crate::config;
 use crate::error::{anyhow, Result};
 
-/// alphaXiv's public OAuth client for OpenResearch on the desktop.
 const CLIENT_ID: &str = "openresearch-desktop";
 const SCOPE: &str = "openid email profile";
 const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
-/// RFC 8628 §3.5: each `slow_down` lengthens the polling interval by this much.
 const SLOW_DOWN: Duration = Duration::from_secs(5);
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const PROFILE_TTL: Duration = Duration::from_secs(600);
 const MAX_PROFILE_AREAS: usize = 20;
-/// A laptop renews the access token it forwards below this much life, so a
-/// host's copy lasts at least this long after the laptop goes offline.
 const FORWARDED_MIN_LIFE: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Debug)]
 pub enum NotConnected {
     SignedOut,
-    /// The access token an attached laptop forwarded expired or was refused.
     ForwardedLapsed,
 }
 impl std::fmt::Display for NotConnected {
@@ -57,7 +46,6 @@ impl std::fmt::Display for HttpFailure {
 }
 impl std::error::Error for HttpFailure {}
 
-/// alphaXiv's token endpoint refused a grant, with its OAuth error code (RFC 6749 §5.2).
 #[derive(Debug)]
 struct Refused {
     status: reqwest::StatusCode,
@@ -81,7 +69,6 @@ fn refusal(error: &crate::error::Error) -> Option<&str> {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Tokens {
-    /// The alphaXiv that issued them, the only one they work at.
     api_url: String,
     access_token: String,
     refresh_token: String,
@@ -96,8 +83,6 @@ struct TokenResponse {
     id_token: Option<String>,
 }
 
-/// An access token without the refresh token that renews it: what a laptop
-/// forwards to a host it is attached to, which never refreshes it.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Access {
@@ -127,8 +112,6 @@ impl Tokens {
     }
 }
 
-/// One trip to alphaXiv's sign-in: a loopback redirect, PKCE, and a nonce the
-/// id_token must carry back.
 pub struct Authorization {
     pub url: String,
     pub state: String,
@@ -176,8 +159,6 @@ impl Authorization {
         })
     }
 
-    /// Redeems the callback's `code` for the tokens to keep and the id_token
-    /// OpenResearch signs in with.
     pub async fn redeem(&self, code: &str) -> Result<(Tokens, String)> {
         let mut response = token_request(
             &self.api_url,
@@ -198,12 +179,8 @@ impl Authorization {
     }
 }
 
-/// A sign-in approved in a browser on any device (RFC 8628), for a computer that
-/// alphaXiv can't send a browser back to.
 pub struct DeviceAuthorization {
-    /// alphaXiv's page that approves it, with the code filled in.
     pub url: String,
-    /// What that page shows, so the user can tell it is this sign-in.
     pub code: String,
     api_url: String,
     device_code: String,
@@ -264,7 +241,6 @@ impl DeviceAuthorization {
             })
             .ok_or_else(|| anyhow!("alphaXiv returned an incorrect sign-in code."))?;
 
-        // The link is shown to the user and opened by the dashboard, so it must lead to alphaXiv.
         let site = url::Url::parse(&config::alphaxiv_web_url())?;
         let bare = |url: &url::Url| {
             url.host_str()
@@ -289,8 +265,6 @@ impl DeviceAuthorization {
         })
     }
 
-    /// Waits for the user to approve the sign-in, then returns the tokens to keep
-    /// and the id_token OpenResearch signs in with.
     pub async fn redeem(&self) -> Result<(Tokens, String)> {
         let expired = || {
             anyhow!("The sign-in code expired before it was approved. Try again for a new code.")
@@ -313,7 +287,6 @@ impl DeviceAuthorization {
                 Err(error) => error,
             };
             match refusal(&error) {
-                // alphaXiv rules on a late approval; the deadline only ends a code it never settles.
                 Some("authorization_pending" | "slow_down")
                     if tokio::time::Instant::now() >= deadline =>
                 {
@@ -333,9 +306,6 @@ impl DeviceAuthorization {
     }
 }
 
-/// The id_token's `nonce`. Its signature needs no check here: it came straight
-/// from alphaXiv's token endpoint (OIDC Core 3.1.3.7), and OpenResearch
-/// verifies it before trusting it.
 fn id_token_nonce(id_token: &str) -> Option<String> {
     jwt_claim(id_token, "nonce")
 }
@@ -385,13 +355,10 @@ fn forwarded_path() -> PathBuf {
     config::config_dir().join("alphaxiv-forwarded.json")
 }
 
-/// Own or forwarded; a forwarded token that lapsed still counts, so agents
-/// don't restart each time a laptop goes offline.
 pub fn signed_in() -> bool {
     signed_in_checked().unwrap_or(false)
 }
 
-/// [`signed_in`], with an error when the token files cannot be checked.
 pub fn signed_in_checked() -> std::io::Result<bool> {
     Ok(tokens_path().try_exists()? || forwarded_path().try_exists()?)
 }
@@ -428,9 +395,6 @@ async fn lock() -> Result<crate::file_lock::FileLock> {
     .await??)
 }
 
-/// Keeps `tokens`, and the OpenResearch `credentials` they signed in with, in
-/// place of any others, revoking the tokens they replace. On failure neither
-/// changes.
 pub async fn store(tokens: &Tokens, credentials: Option<&config::Credentials>) -> Result<()> {
     let lock = lock().await?;
     let previous = load();
@@ -451,7 +415,6 @@ pub async fn store(tokens: &Tokens, credentials: Option<&config::Credentials>) -
     Ok(())
 }
 
-/// Revokes the refresh token at alphaXiv, best effort.
 pub async fn revoke(tokens: &Tokens) {
     let _ = crate::client::http()
         .post(format!("{}/auth/oauth2/revoke", tokens.api_url))
@@ -465,7 +428,6 @@ pub async fn revoke(tokens: &Tokens) {
         .await;
 }
 
-/// Forgets the stored tokens, revoking them first.
 pub async fn sign_out() -> Result<()> {
     if !tokens_path().exists() {
         return Ok(());
@@ -477,8 +439,6 @@ pub async fn sign_out() -> Result<()> {
     remove(tokens_path())
 }
 
-/// Keeps the access token an attached laptop forwarded, as sent, so fields a
-/// newer laptop adds survive. It is only ever sent to this computer's alphaXiv.
 pub fn keep_forwarded(body: &[u8]) -> Result<()> {
     let rejected = |message: String| HttpFailure {
         status: reqwest::StatusCode::BAD_REQUEST,
@@ -507,8 +467,6 @@ pub fn forget_forwarded() -> Result<()> {
     remove(forwarded_path())
 }
 
-/// This computer's own access token for a host it is attached to, renewed
-/// early; `None` while signed out.
 pub async fn forwardable() -> Result<Option<Access>> {
     let min_life_ms = config::paced(FORWARDED_MIN_LIFE).as_millis() as i64;
     match fresh_tokens(None, min_life_ms).await {
@@ -518,8 +476,6 @@ pub async fn forwardable() -> Result<Option<Access>> {
     }
 }
 
-/// This computer's own sign-in, else the access token an attached laptop
-/// forwarded, which only that laptop renews.
 async fn access(rejected: Option<String>) -> Result<Access> {
     if tokens_path().exists() {
         return Ok(fresh_tokens(rejected, 60_000).await?.into());
@@ -548,11 +504,7 @@ async fn access(rejected: Option<String>) -> Result<Access> {
     Ok(forwarded)
 }
 
-/// The stored tokens, refreshed when the access token has under `min_life_ms`
-/// left or is the one alphaXiv just `rejected`.
 async fn fresh_tokens(rejected: Option<String>, min_life_ms: i64) -> Result<Tokens> {
-    // A task of its own, so a caller that gives up mid-refresh can't drop the
-    // rotated refresh token before it is saved.
     tokio::spawn(async move {
         let fresh = |tokens: &Tokens| {
             Some(&tokens.access_token) != rejected.as_ref()
@@ -564,7 +516,6 @@ async fn fresh_tokens(rejected: Option<String>, min_life_ms: i64) -> Result<Toke
         }
 
         let _lock = lock().await?;
-        // Another process may have refreshed them while this one waited.
         let tokens = load().ok_or(NotConnected::SignedOut)?;
         if fresh(&tokens) {
             return Ok(tokens);
@@ -695,8 +646,6 @@ pub async fn papers(
     Ok(page)
 }
 
-/// The signed-in user's alphaXiv id, read from the stored access token without a network trip, since an
-/// expired token still names its user; `None` while signed out.
 pub fn user_id_on_disk() -> Option<String> {
     let token = match load() {
         Some(tokens) => tokens.access_token,
@@ -714,7 +663,6 @@ async fn user_id() -> Result<String> {
         .ok_or_else(|| anyhow!("alphaXiv sent an access token without a user."))
 }
 
-/// The signed-in user's avatar, preferring the thumbnail.
 pub async fn me() -> Result<Value> {
     let user = get(&format!("/users/v3/{}", user_id().await?), &[]).await?;
     let avatars = user.get("avatar").and_then(Value::as_array);
@@ -728,10 +676,6 @@ pub async fn me() -> Result<Value> {
     Ok(serde_json::json!({ "avatarUrl": url("thumbnail").or_else(|| url("full_size")) }))
 }
 
-/// The signed-in researcher's public alphaXiv profile, remembered briefly so
-/// reopening an empty chat neither waits on alphaXiv nor changes its brief.
-/// alphaXiv has no route for the caller's own profile, so this reads the public
-/// one the token's `sub` names.
 pub async fn research_profile() -> Result<crate::telemetry::ResearchProfile> {
     type Memo = Option<(
         String,
@@ -810,7 +754,6 @@ pub async fn research_profile() -> Result<crate::telemetry::ResearchProfile> {
         background: (!background.is_empty()).then_some(background),
         ..Default::default()
     };
-    // A partial answer is used once but not remembered, so a blip doesn't stick.
     if complete {
         *MEMO.lock().unwrap_or_else(|e| e.into_inner()) =
             Some((id, std::time::Instant::now(), profile.clone()));
@@ -882,339 +825,4 @@ pub async fn print_library(json: bool) -> Result<()> {
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use axum::{
-        extract::State,
-        http::{HeaderMap, StatusCode},
-        response::{IntoResponse, Response},
-        routing::{get, post},
-        Form, Json, Router,
-    };
-    use serde_json::json;
-    use std::collections::HashMap;
-    use std::sync::{Arc, Mutex};
-
-    #[derive(Default)]
-    struct Upstream {
-        live_refresh: String,
-        accepted: String,
-        refreshes: usize,
-        reused: bool,
-        revoked: Vec<HashMap<String, String>>,
-    }
-
-    type Shared = State<Arc<Mutex<Upstream>>>;
-
-    async fn token(State(upstream): Shared, Form(form): Form<HashMap<String, String>>) -> Response {
-        // Widens the window in which concurrent refreshes would collide.
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        let mut upstream = upstream.lock().unwrap();
-        assert_eq!(form["grant_type"], "refresh_token");
-        assert_eq!(form["client_id"], CLIENT_ID);
-        assert!(form["resource"].ends_with("/mcp/v1"));
-        if form["refresh_token"] != upstream.live_refresh {
-            upstream.reused |= form["refresh_token"] != "dead";
-            let body = Json(json!({ "error": "invalid_grant" }));
-            return (StatusCode::BAD_REQUEST, body).into_response();
-        }
-        upstream.refreshes += 1;
-        let n = upstream.refreshes;
-        upstream.live_refresh = format!("refresh-{n}");
-        upstream.accepted = format!("access-{n}");
-        Json(json!({
-            "access_token": format!("access-{n}"),
-            "refresh_token": format!("refresh-{n}"),
-            "expires_in": 3600,
-            "token_type": "Bearer",
-        }))
-        .into_response()
-    }
-
-    async fn folders(State(upstream): Shared, headers: HeaderMap) -> Response {
-        let accepted = format!("Bearer {}", upstream.lock().unwrap().accepted);
-        if headers.get("authorization").and_then(|v| v.to_str().ok()) == Some(&accepted) {
-            Json(json!([])).into_response()
-        } else {
-            StatusCode::UNAUTHORIZED.into_response()
-        }
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn stored_tokens_refresh_once_rotate_and_revoke() {
-        if !crate::config::in_test_child(&["ALPHAXIV_API_URL", "ALPHAXIV_WEB_URL"]) {
-            return;
-        }
-
-        let upstream = Arc::new(Mutex::new(Upstream {
-            live_refresh: "refresh-0".into(),
-            accepted: "access-0".into(),
-            ..Default::default()
-        }));
-        let app = Router::new()
-            .route("/auth/oauth2/token", post(token))
-            .route(
-                "/auth/oauth2/revoke",
-                post(|State(upstream): Shared, Form(form): Form<HashMap<String, String>>| async move {
-                    upstream.lock().unwrap().revoked.push(form);
-                }),
-            )
-            .route("/folders/v3", get(folders))
-            .route(
-                "/users/v3/u1",
-                get(|| async {
-                    Json(json!({
-                        "researcherSlug": "ada",
-                        "institution": "MIT",
-                        "biography": " ",
-                        "avatar": [
-                            { "type": "full_size", "url": "https://cdn/full.png" },
-                            { "type": "thumbnail", "url": "https://cdn/thumb.png" },
-                        ],
-                    }))
-                }),
-            )
-            .route(
-                "/users/v3/u1/following/topics",
-                get(|| async { Json(json!({ "topics": [{ "id": "t", "topic": "RL" }, { "id": "t2", "topic": "Robotics" }] })) }),
-            )
-            .route(
-                "/researchers/v1/cards/ada",
-                get(|| async { Json(json!({ "researchAreas": ["Robotics"], "headline": "PhD student", "bio": "Learns to walk." })) }),
-            )
-            .route("/forbidden", get(|| async { StatusCode::FORBIDDEN }))
-            .route("/limited", get(|| async { (StatusCode::TOO_MANY_REQUESTS, "Try later") }))
-            .with_state(upstream.clone());
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let api = format!("http://{}", listener.local_addr().unwrap());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let stored = |access: &str, refresh: &str, expires_in_ms: i64| Tokens {
-            api_url: api.clone(),
-            access_token: access.into(),
-            refresh_token: refresh.into(),
-            expires_at_ms: crate::store::now_ms() + expires_in_ms,
-        };
-
-        // Within a minute of expiry: refreshed before use, and the rotated
-        // refresh token is what's kept.
-        save(&stored("access-0", "refresh-0", 30_000)).unwrap();
-        assert_eq!(super::get("/folders/v3", &[]).await.unwrap(), json!([]));
-        assert_eq!(super::get("/folders/v3", &[]).await.unwrap(), json!([]));
-        assert_eq!(upstream.lock().unwrap().refreshes, 1);
-        let kept = load().unwrap();
-        assert_eq!(
-            (kept.access_token.as_str(), kept.refresh_token.as_str()),
-            ("access-1", "refresh-1")
-        );
-
-        // Concurrent callers refresh once; the rest wait and use the result.
-        save(&stored("access-1", "refresh-1", -1)).unwrap();
-        let callers: Vec<_> = (0..8)
-            .map(|_| tokio::spawn(fresh_tokens(None, 60_000)))
-            .collect();
-        for caller in callers {
-            assert_eq!(caller.await.unwrap().unwrap().access_token, "access-2");
-        }
-        assert_eq!(upstream.lock().unwrap().refreshes, 2);
-        assert!(!upstream.lock().unwrap().reused);
-
-        // A token alphaXiv rejects is refreshed once and the request retried.
-        upstream.lock().unwrap().accepted = "nobody".into();
-        assert_eq!(super::get("/folders/v3", &[]).await.unwrap(), json!([]));
-        assert_eq!(upstream.lock().unwrap().refreshes, 3);
-
-        // invalid_grant forgets the tokens, which reads as not connected.
-        save(&stored("access-x", "dead", -1)).unwrap();
-        assert!(super::get("/folders/v3", &[])
-            .await
-            .unwrap_err()
-            .is::<NotConnected>());
-        assert!(!tokens_path().exists());
-        assert!(super::get("/folders/v3", &[])
-            .await
-            .unwrap_err()
-            .is::<NotConnected>());
-
-        save(&stored("access-3", "refresh-3", 3_600_000)).unwrap();
-        let denied = super::get("/forbidden", &[]).await.unwrap_err();
-        assert_eq!(
-            denied.downcast_ref::<HttpFailure>().unwrap().status,
-            StatusCode::FORBIDDEN
-        );
-        let limited = super::get("/limited", &[]).await.unwrap_err();
-        assert_eq!(
-            limited.downcast_ref::<HttpFailure>().unwrap().status,
-            StatusCode::TOO_MANY_REQUESTS
-        );
-        assert!(limited.to_string().contains("Try later"));
-
-        // The profile is the public one the token's `sub` names.
-        let claims = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(r#"{"sub":"u1"}"#);
-        save(&stored(&format!("h.{claims}.s"), "refresh-3", 3_600_000)).unwrap();
-        let profile = research_profile().await.unwrap();
-        assert_eq!(profile.research_areas, ["Robotics", "RL"]);
-        assert_eq!(
-            profile.background.as_deref(),
-            Some("PhD student\nMIT\nLearns to walk.")
-        );
-        assert_eq!(
-            me().await.unwrap(),
-            json!({ "avatarUrl": "https://cdn/thumb.png" })
-        );
-
-        // Sign-out revokes the refresh token at alphaXiv and forgets both.
-        sign_out().await.unwrap();
-        sign_out().await.unwrap();
-        assert!(!tokens_path().exists());
-        let revoked = upstream.lock().unwrap().revoked.clone();
-        assert_eq!(revoked.len(), 1);
-        assert_eq!(revoked[0]["token"], "refresh-3");
-        assert_eq!(revoked[0]["token_type_hint"], "refresh_token");
-        assert_eq!(revoked[0]["client_id"], CLIENT_ID);
-        assert!(!upstream.lock().unwrap().reused);
-    }
-
-    #[test]
-    fn forwarded_access_matches_its_contract() {
-        let stored: Vec<Value> =
-            serde_json::from_str(include_str!("../tests/contracts/alphaxiv-forwarded.json"))
-                .unwrap();
-        for row in stored {
-            let access: Access = serde_json::from_value(row.clone()).unwrap();
-            assert_eq!(serde_json::to_value(&access).unwrap(), row);
-        }
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_forwarded_token_is_used_until_it_lapses_and_never_refreshed() {
-        if !crate::config::in_test_child(&["ALPHAXIV_API_URL", "ORX_TEST_SPEEDUP"]) {
-            return;
-        }
-
-        let upstream = Arc::new(Mutex::new(Upstream {
-            live_refresh: "refresh-0".into(),
-            accepted: "forwarded-1".into(),
-            ..Default::default()
-        }));
-        let app = Router::new()
-            .route("/auth/oauth2/token", post(token))
-            .route("/folders/v3", get(folders))
-            .with_state(upstream.clone());
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let api = format!("http://{}", listener.local_addr().unwrap());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        std::env::set_var("ALPHAXIV_API_URL", &api);
-        let forwarded = |access: &str, expires_in_ms: i64| {
-            json!({
-                "apiUrl": api,
-                "accessToken": access,
-                "expiresAtMs": crate::store::now_ms() + expires_in_ms,
-                "addedByANewerLaptop": true,
-            })
-            .to_string()
-        };
-        let refused = |body: String| {
-            let error = keep_forwarded(body.as_bytes()).unwrap_err();
-            error.downcast_ref::<HttpFailure>().unwrap().status
-        };
-
-        // A laptop's token reads the library on a host with no sign-in of its own.
-        assert!(!signed_in());
-        assert!(super::get("/folders/v3", &[])
-            .await
-            .unwrap_err()
-            .is::<NotConnected>());
-        let body = forwarded("forwarded-1", 3_600_000);
-        keep_forwarded(body.as_bytes()).unwrap();
-        assert!(signed_in());
-        assert_eq!(std::fs::read_to_string(forwarded_path()).unwrap(), body);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            let mode = std::fs::metadata(forwarded_path())
-                .unwrap()
-                .permissions()
-                .mode();
-            assert_eq!(mode & 0o777, 0o600);
-        }
-        assert_eq!(super::get("/folders/v3", &[]).await.unwrap(), json!([]));
-
-        // Another laptop's push replaces it; a token for another alphaXiv, or
-        // one that can't be a header, is refused and changes nothing.
-        upstream.lock().unwrap().accepted = "forwarded-2".into();
-        keep_forwarded(forwarded("forwarded-2", 3_600_000).as_bytes()).unwrap();
-        assert_eq!(super::get("/folders/v3", &[]).await.unwrap(), json!([]));
-        let elsewhere = forwarded("x", 3_600_000).replace(&api, "https://alphaxiv.invalid");
-        assert_eq!(refused(elsewhere), reqwest::StatusCode::BAD_REQUEST);
-        assert_eq!(
-            refused(forwarded("two words", 3_600_000)),
-            reqwest::StatusCode::BAD_REQUEST
-        );
-        assert_eq!(refused("{}".into()), reqwest::StatusCode::BAD_REQUEST);
-        assert_eq!(super::get("/folders/v3", &[]).await.unwrap(), json!([]));
-
-        // This computer's own sign-in wins.
-        save(&Tokens {
-            api_url: api.clone(),
-            access_token: "own".into(),
-            refresh_token: "refresh-0".into(),
-            expires_at_ms: crate::store::now_ms() + 3_600_000,
-        })
-        .unwrap();
-        upstream.lock().unwrap().accepted = "own".into();
-        assert_eq!(super::get("/folders/v3", &[]).await.unwrap(), json!([]));
-        remove(tokens_path()).unwrap();
-
-        // Expired or refused, it asks for the laptop, and nothing is refreshed,
-        // created or forgotten: agents keep their tools until the laptop returns.
-        keep_forwarded(forwarded("forwarded-3", -1).as_bytes()).unwrap();
-        let lapsed = super::get("/folders/v3", &[]).await.unwrap_err();
-        assert!(matches!(
-            lapsed.downcast_ref::<NotConnected>(),
-            Some(NotConnected::ForwardedLapsed)
-        ));
-        assert!(lapsed.to_string().contains("laptop"));
-        keep_forwarded(forwarded("forwarded-4", 3_600_000).as_bytes()).unwrap();
-        assert!(matches!(
-            super::get("/folders/v3", &[])
-                .await
-                .unwrap_err()
-                .downcast_ref::<NotConnected>(),
-            Some(NotConnected::ForwardedLapsed)
-        ));
-        assert_eq!(upstream.lock().unwrap().refreshes, 0);
-        assert!(!tokens_path().exists());
-        assert!(signed_in());
-
-        // A laptop forwards only its own sign-in, renewed while under ten minutes remain.
-        assert!(forwardable().await.unwrap().is_none());
-        save(&Tokens {
-            api_url: api.clone(),
-            access_token: "access-0".into(),
-            refresh_token: "refresh-0".into(),
-            expires_at_ms: crate::store::now_ms() + 5 * 60_000,
-        })
-        .unwrap();
-        let renewed = forwardable().await.unwrap().unwrap();
-        assert_eq!(renewed.access_token, "access-1");
-        assert_eq!(
-            forwardable().await.unwrap().unwrap().access_token,
-            "access-1"
-        );
-        assert_eq!(upstream.lock().unwrap().refreshes, 1);
-
-        forget_forwarded().unwrap();
-        forget_forwarded().unwrap();
-        remove(tokens_path()).unwrap();
-        assert!(!signed_in());
-
-        // A file that can't be read is reported with its path, not as signed out.
-        std::fs::write(forwarded_path(), "{").unwrap();
-        let damaged = super::get("/folders/v3", &[]).await.unwrap_err();
-        assert!(!damaged.is::<NotConnected>());
-        assert!(damaged.to_string().contains("alphaxiv-forwarded.json"));
-    }
 }

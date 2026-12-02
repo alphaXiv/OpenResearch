@@ -11,7 +11,6 @@ import { monitorBehind } from "./revision";
 import { stagePosition } from "./stages";
 import { capitalized, captionProgress, clockText, costWords, durationText, estimateWords, progressWords, remainingText } from "./words";
 
-/** How the headline compares with the parent: the arrow follows the number, the colour whether that is better. */
 export interface Delta {
   down: boolean;
   good: boolean;
@@ -24,37 +23,25 @@ export type Tone = "starting" | "running" | "flag" | "done" | "failed" | "stoppe
 export interface RunModel {
   run: Run;
   sessionId: string;
-  /** The experiment's title, else its slug. */
   name: string;
   tone: Tone;
   live: boolean;
-  /** Submitted and not yet running. */
   pre: boolean;
-  /** Ended before it ran its command, so it has no log, stages or duration. */
   neverStarted: boolean;
   settingUp: boolean;
-  /** The state a run ended in, or is in, said before its sentence: "Auto-stopped". */
   lead: string | null;
-  /** The status word the mark and announcements read. */
   status: string;
   sentence: {
-    /** Bold spans wrap the displayed figures; tokens are filled. */
     text: string;
-    /** The full, refilled watcher sentence when one is shown. */
     watcher?: string;
-    /** Separate slots let the row preserve the count before stage words and watcher prose. */
     stage?: { name: string; count: string };
-    /** Changes when the words do, never when a number refills. */
     key: string;
-    /** When the watcher wrote it. */
     at: number | null;
   };
-  /** The run's one number, drawn only where the sentence doesn't already say it. */
   headline: {
     name: string;
     label: string;
     value: string;
-    /** The value to rank by: a finite number, else null. */
     number: number | null;
     better: SignalSpec["better"];
     known: boolean;
@@ -63,39 +50,27 @@ export interface RunModel {
     vsInSentence: boolean;
   } | null;
   eta: string;
-  /** Time left for the whole run, when known. */
   leftMs: number | null;
   etaFloor: boolean;
   etaDetail: string;
-  /** `eta` counts only the stage the run is in, never the whole run. */
   etaStage: boolean;
-  /** Whether `eta` is a live countdown, drawn heavier in the strip. */
   etaStrong: boolean;
   progress: string;
   cost: string;
-  /** A null fill is an empty track: the run has no total and no limit to fill against. */
   bar: { segments: { weight: number; fill: number | null }[]; whole: number | null; frozen: boolean; label: string };
   ticks: { id: string; at: number; flag: boolean; text: string }[];
-  /** The unsettled flag as the newest source states it; `record` is its evidence and words, once a monitor has them. */
   flag: { id: string; state: FlagState; handback?: number | null; record: Flag | null } | null;
-  /** What the watcher found, in full, while the flag is unsettled. */
   flagDetail: string | null;
-  /** A flag waiting on the user opens the strip by itself. */
   needsChoice: boolean;
-  /** What only the strip says under the sentence: a rule's detail, or that the agent is revising. */
   note: string | null;
-  /** Lost contact, a pending cancel and the like, worded by `runNoticeCopy`. */
   notice: RunNotice | null;
-  /** The run's view is older than it looks: when it was last seen, and in its state's own words why. */
   stale: { state: "stale" | "rebuilding" | "unavailable" | "failed"; age: string | null; why: string } | null;
   canStop: boolean;
   canDismiss: boolean;
 }
 
-/** Notices about a run's log or its message, which only the experiment page shows. */
 const PAGE_ONLY: ReadonlySet<RunNotice["kind"]> = new Set(["log_pending", "log_failed", "notice_failed"]);
 
-/** Processes that may still be running keep the run on screen until they are cleaned up. */
 const UNDISMISSABLE: ReadonlySet<RunNotice["kind"]> = new Set(["not_fully_stopped", "cancelled_unconfirmed"]);
 
 const STATUS_TONE: Record<RunStatus, Tone> = {
@@ -108,7 +83,6 @@ const STATUS_TONE: Record<RunStatus, Tone> = {
   lost: "lost",
 };
 
-/** A run's tone as the mark and the bar draw it. */
 export const TONE_BG: Record<Tone, string> = {
   starting: "bg-mark-amber",
   running: "bg-mark-teal",
@@ -120,7 +94,6 @@ export const TONE_BG: Record<Tone, string> = {
   lost: "bg-mark-amber",
 };
 
-/** A tone as text: the accent mixed with the text colour, to 4.5:1 in both themes. */
 export const TONE_INK: Record<Tone, string> = {
   starting: "text-ink-amber",
   running: "text-ink-teal",
@@ -132,35 +105,26 @@ export const TONE_INK: Record<Tone, string> = {
   lost: "text-ink-orange",
 };
 
-/** The longest log line a sentence quotes. */
 const SETUP_LINE = 120;
 
 const bold = (value: string) => `**${value}**`;
 
-/** Text as one line of a sentence: its whitespace collapsed, its `*` kept from drawing bold. */
 const flat = (text: string) => text.replace(/\s+/g, " ").replaceAll("*", "∗").trim();
 
-/** A log line as one line of a sentence, shortened. */
 function quoted(line: string): string {
   const text = flat(line);
-  const chars = [...text];
+  const chars = Array.from(text);
   return ltr(chars.length > SETUP_LINE ? `${chars.slice(0, SETUP_LINE - 1).join("")}…` : text);
 }
 
-/** The bar's accessible text: its parts as one sentence, none keeping a stop of its own. */
 function barLabel(parts: string[]): string {
   const text = parts.map((part) => plainSentence(part).trim().replace(/[.。۔]$/u, "")).filter(Boolean).join(", ");
   return text && `${text}.`;
 }
 
-/**
- * How a signal compares with the parent: the way a block names, else the signal's own, else at the same step while
- * the run goes and with where the parent ended once it ended.
- */
 export const versusOf = (monitor: RunMonitor, name: string, live: boolean, by?: VersusBy): Versus | null =>
   monitor.versus[by ?? monitor.view.signals[name]?.vs ?? (live ? "step" : "final")][name] ?? null;
 
-/** What a sentence's tokens read from a full monitor: each signal, `signal.vs` as the parent comparison, and counts. */
 export function bindingsOf(monitor: RunMonitor, live: boolean): Bindings {
   const bindings: Bindings = { ...monitor.latest };
   for (const name of Object.keys(monitor.view.signals)) {
@@ -173,55 +137,43 @@ export function bindingsOf(monitor: RunMonitor, live: boolean): Bindings {
 
 const unsettled = (state: Flag["state"]): state is FlagState => state !== "kept" && state !== "stopped";
 
-/** Whether a run's stages are worth listing: several, each named. Bars a log printed have no names. */
 export const namedStages = (monitor: RunMonitor) => monitor.phases.length > 1 && monitor.phases.every((phase) => phase.name);
 
-/** The unsettled flag as the newer of the summary and the monitor states it. */
 export function statedFlag(run: Run, fetched: RunMonitor | null): RunMonitorSummary["flag"] {
   if (!fetched || monitorBehind(run.monitor, fetched)) return run.monitor?.flag ?? null;
   const flag = fetched.flags.find((flag) => flag.id === fetched.flagId);
   return flag && unsettled(flag.state) ? { id: flag.id, state: flag.state, handback: flag.handback } : null;
 }
 
-/** A run's tone from its newest source: the full monitor when it is that, else what every `Run` carries. */
 export function runTone(run: Run, monitor: RunMonitor | null = null): Tone {
   const live = runActive(run.status);
   if (run.status === "lost" || (live && run.contact !== null && run.contact.type !== "stopping")) return "lost";
   if (runNotice(run)?.kind === "monitoring") return "lost";
   if (monitor) {
     if (!live && monitor.revising && run.status === "cancelled") return "revising";
-    // A flag no one settled outlasts the run, and colours one that finished.
     const flagged = monitor.flagId !== null && (live || run.status === "done");
     return flagged ? "flag" : STATUS_TONE[run.status];
   }
-  // The server reprojects an ended run whose summary still says it is going before it lists it.
   return run.monitor?.tone ?? STATUS_TONE[run.status];
 }
 
 export interface RunModelInput {
   item: ShownRun;
-  /** The run's whole live state, once a strip has fetched it; it states the run's facts only while it is the newest source. */
   monitor: RunMonitor | null;
-  /** The last read of the full monitor failed. */
   monitorFailed?: boolean;
-  /** Whether this server keeps shown runs; an older one lists only active runs. */
   shown: boolean;
   agent: string;
   now: number;
-  /** When orx next tries an unreachable machine. */
   nextRetryMs: number | null;
 }
 
-/** One run at one moment, as the line and the strip read it. */
 export function runModel({ item, monitor: fetched, monitorFailed = false, shown, agent, now, nextRetryMs }: RunModelInput): RunModel {
   const { run } = item;
-  // Every fact comes from the newest source alone; the other is read only for what belongs to its flag or its history.
   const monitor = fetched && !monitorBehind(run.monitor, fetched) ? fetched : null;
   const summary = monitor ? null : run.monitor ?? null;
   const sameGeneration = fetched && run.monitor?.generation === fetched.generation ? fetched : monitor;
   const source = (monitor ?? summary)?.availability;
   const availability = source?.state ?? "live";
-  // The run's projection is failing, which reaches lines that never read its whole monitor too.
   const failing = run.monitor?.unavailable ?? null;
   const shownAsOf = monitor?.asOf ?? run.monitor?.asOf ?? now;
   const degraded = failing !== null || monitorFailed || availability !== "live";
@@ -250,12 +202,10 @@ export function runModel({ item, monitor: fetched, monitorFailed = false, shown,
   const startedAt = run.startedAt ?? run.createdAt;
   const elapsed = (live ? now : run.endedAt ?? run.updatedAt) - startedAt;
   const limit = monitor?.limit ? { endsAt: monitor.limit.endsAt, ms: monitor.limit.endsAt - startedAt } : null;
-  // The summary says where the run stands too, so a line needs no full monitor to say it.
   const stage = summary?.stage ?? null;
   const order = monitor?.stageOrder ?? summary?.stageOrder;
   const stagePhase = progress ? phases[progress.phase] : stage ? { ...stage, priorMs: null, startedAt: null, endedAt: null }
     : order?.index != null ? phases[order.index] : undefined;
-  // The server leaves a live run's estimate out exactly when how much of it remains is unknown.
   const estimate = monitor ? monitor.estimate : summary?.estimate ?? null;
   const open = live && !pre && (monitor !== null || summary !== null) && estimate === null;
   const limitEndsAt = monitor ? limit?.endsAt ?? null : summary?.limitEndsAt ?? null;
@@ -274,7 +224,6 @@ export function runModel({ item, monitor: fetched, monitorFailed = false, shown,
   const status = lostStatus ?? lead ?? (tone === "flag" ? m.status_flagged() : tone === "done" ? m.status_done() : tone === "starting" ? m.status_starting() : finishing ? m.run_stage_finishing() : m.status_running());
 
   const stated = statedFlag(run, fetched);
-  // A flag's words and evidence never change, so a lagging monitor still supplies them for the same flag.
   const flag = stated && { id: stated.id, state: stated.state, handback: stated.handback, record: fetched?.flags.find((flag) => flag.id === stated.id) ?? null };
   const needsChoice = flag?.state === "waiting";
   const record = flag?.record;
@@ -295,7 +244,7 @@ export function runModel({ item, monitor: fetched, monitorFailed = false, shown,
   const logLine = setup?.line;
   const setupStage = settingUp && rawName.toLowerCase() !== setupName.toLowerCase() ? rawName : "";
   const setupDetail = setupStage ? m.run_stage_started({ stage: autoDir(setupStage) })
-      : logLine && !/^\s*(?:[{}\[\]]|["']?[\w.-]+["']?\s*[:=])/.test(logLine) ? quoted(logLine) : "";
+      : logLine && !/^\s*(?:[{}[\]]|["']?[\w.-]+["']?\s*[:=])/.test(logLine) ? quoted(logLine) : "";
   const detail = count ? setupStage : setupDetail;
   const stageSlots = { name: detail ? `${stageLabel} · ${autoDir(detail)}` : count ? `${stageLabel} ·` : stageLabel, count };
   const statusText = [stageSlots.name, count].filter(Boolean).join(" ");
@@ -340,7 +289,6 @@ export function runModel({ item, monitor: fetched, monitorFailed = false, shown,
     sentence = { text: statusText, stage: stageSlots, key: `auto:${stageKey}`, at: null };
   }
 
-  // A floor that every later stage is missing from counts only the stage the run is in.
   const untimed = estimate?.untimed ?? [];
   const later = order?.count != null && order.index != null ? order.count - order.index - 1 : 0;
   const floorStage = estimate?.floor && rawName && later > 0 && untimed.length === later && !untimed.includes(rawName)
@@ -351,10 +299,8 @@ export function runModel({ item, monitor: fetched, monitorFailed = false, shown,
   let etaStrong = false;
   const etaFloor = Boolean(estimate?.floor && !estimate.pending);
   let leftMs: RunModel["leftMs"] = null;
-  // Time since the run started, where it has no time left to show, said as that.
   let etaElapsed = false;
   const frozen = tone === "lost" || degraded;
-  // What a run has cost only grows, so it keeps showing while the facts wait for the monitor to catch up.
   const cost = !pre && sameGeneration?.cost ? costWords(sameGeneration.cost, live, frozen && !finalizing) : "";
   const ended = run.status === "done" ? m.run_done_in({ duration: durationText(elapsed) })
     : tone === "failed" ? m.run_failed_after({ duration: durationText(elapsed) })
@@ -366,8 +312,8 @@ export function runModel({ item, monitor: fetched, monitorFailed = false, shown,
   else if (pre) {
     etaElapsed = !monitor;
     eta = monitor ? m.run_eta_none() : m.run_elapsed({ duration: durationText(now - run.createdAt) });
-  } else if (settingUp && (setup?.startsAt != null || (!etaFloor && !estimate?.pending))) {
-    const startsAt = setup?.startsAt;
+  } else if (settingUp && (setup.startsAt != null || (!etaFloor && !estimate?.pending))) {
+    const { startsAt } = setup;
     eta = startsAt == null ? m.run_eta_none() : startsAt > now ? m.run_setup_starts_in({ duration: remainingText(startsAt - now) }) : m.run_setup_starting();
   } else if (open && limitEndsAt !== null) {
     eta = m.run_eta_to_limit({ duration: durationText(limitEndsAt - now) });
@@ -379,7 +325,6 @@ export function runModel({ item, monitor: fetched, monitorFailed = false, shown,
   } else if (estimate) {
     ({ eta, detail: etaDetail, strong: etaStrong, leftMs } = estimateWords(estimate, now, limit, progress?.stallMs ?? 0, floorStage));
   } else {
-    // A server that sends no monitor at all.
     eta = m.run_elapsed({ duration: durationText(elapsed) });
     etaElapsed = true;
   }
@@ -404,7 +349,6 @@ export function runModel({ item, monitor: fetched, monitorFailed = false, shown,
     : progress ? captionProgress({ ...progress, whole }, phases, open && limit ? limit.ms : null, elapsed, said)
     : "";
 
-  // Without a share of the whole run the bar is the stage's own, so only its looks stand on it.
   const onBar = (look: { stage?: string | null }) => whole !== null || (look.stage ?? null) === (stagePhase?.name ?? null);
   const ticks = (monitor?.watch.looks ?? []).flatMap((look) => look.whole === null || !onBar(look) ? [] : [{
     id: look.id,
@@ -422,7 +366,6 @@ export function runModel({ item, monitor: fetched, monitorFailed = false, shown,
     : live && pace ? (pace.than === "earlier" ? m.run_pace_slower_earlier : m.run_pace_slower_parent)({ times: ltr(fmtNumber(pace.times)) })
     : null;
 
-  // A failed refresh is newer than the availability the last read reported.
   const staleState: NonNullable<RunModel["stale"]>["state"] = failing !== null ? "unavailable"
     : monitorFailed || availability === "live" ? "failed"
     : availability;
@@ -509,7 +452,6 @@ function headlineOf(monitor: RunMonitor | null, summary: NonNullable<Run["monito
 
 export type SessionRunMark = "waiting" | "flagged" | "running" | null;
 
-/** What a chat's sidebar row shows of its runs: the warning while a flag is unsettled, else the flask while one runs. */
 export function sessionRunMark(runs: readonly ShownRun[], sessionId: string): SessionRunMark {
   const own = runs.filter((item) => item.sessionId === sessionId);
   const flags = own.flatMap((item) => item.run.monitor?.flag ? [item.run.monitor.flag] : []);
@@ -518,18 +460,12 @@ export function sessionRunMark(runs: readonly ShownRun[], sessionId: string): Se
   return own.some((item) => runActive(item.run.status)) ? "running" : null;
 }
 
-/**
- * The monitored run a chat's inbox card gives a line to: the one with an unsettled flag, else the newest still going,
- * else the newest shown, else `last`, the newest the chat launched, which stays after its result is answered.
- */
 export function sessionLeadRun(runs: readonly ShownRun[], sessionId: string, last: Run | null | undefined): ShownRun | null {
   const monitored = runs.filter((item) => item.run.monitor).sort((a, b) => b.run.createdAt - a.run.createdAt);
-  return monitored.find((item) => item.run.monitor!.flag) ?? monitored.find((item) => runActive(item.run.status)) ?? monitored[0]
-    // A live run is always among the shown ones; one listed live here is a stale read of a run that has since ended.
+  return monitored.find((item) => item.run.monitor!.flag) ?? monitored.find((item) => runActive(item.run.status)) ?? monitored.at(0)
     ?? (last?.monitor && !runActive(last.status) ? { sessionId, run: last, experimentName: null } : null);
 }
 
-/** What an inbox card says of its run: the watcher's words, else the stage's count without the stage, else how it ended. */
 export function cardSentence(model: RunModel): string {
   const { sentence, headline } = model;
   if (sentence.watcher) return sentence.watcher;
@@ -537,7 +473,6 @@ export function cardSentence(model: RunModel): string {
   return sentence.stage?.count || sentence.text || model.status;
 }
 
-/** What a row of run history says beside its status: what the run finished with, or where it stood, in its own words. */
 export function historySentence(run: Run, now: number): string {
   const model = runModel({ item: { sessionId: "", run, experimentName: null }, monitor: null, shown: false, agent: m.chat_the_agent(), now, nextRetryMs: null });
   const { headline } = model;

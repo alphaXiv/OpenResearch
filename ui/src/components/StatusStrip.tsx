@@ -20,15 +20,14 @@ import { cn } from "./ui/cn";
 import { fmtEstimate, fmtMoney, leftTone, lowestWindow, LOW_PERCENT, PLAN_GRID, PlanMark, PlanRows, planSummary, Ring, UsageGauge, usePlanAgent, useUpdateAgent } from "./Usage";
 import { useMachineState, WorkspaceConnection } from "./WorkspaceConnection";
 import { useLocale } from "../locale";
+import { errorText } from "../errorText";
 
-/** The sidebar's footer: you and your agents' plans, then the machine and Settings. */
-export const StatusStrip = memo(function StatusStrip({ runtime, onDetails, settingsOpen, onSettings }: { runtime: RuntimeInfo; onDetails: () => void; settingsOpen: boolean; onSettings: () => void }) {
+export const StatusStrip = memo(({ runtime, onDetails, settingsOpen, onSettings, onPreloadSettings }: { runtime: RuntimeInfo; onDetails: () => void; settingsOpen: boolean; onSettings: () => void; onPreloadSettings?: () => void }) => {
   useLocale();
   const { current, live } = useMachineState(runtime);
   const usage = useQuery(useWorkspace().queries.getUsageQuery());
   const report = usage.data;
   const hasUsage = report ? report.plans === null || report.plans.length > 0 || spendSeries(report, String).length > 0 || spendSeries(report).length > 0 : false;
-  // Failing to read usage is not having none, so the segment stays to say so; an older `orx up` has no route.
   const shown = usage.error != null || hasUsage;
 
   return <div className="@container flex shrink-0 flex-col gap-0.5 border-t border-border p-1">
@@ -53,6 +52,8 @@ export const StatusStrip = memo(function StatusStrip({ runtime, onDetails, setti
           aria-label={m.settings_page_settings()}
           aria-current={settingsOpen ? "page" : undefined}
           aria-keyshortcuts="Meta+, Control+,"
+          onMouseEnter={onPreloadSettings}
+          onFocus={onPreloadSettings}
           onClick={onSettings}
         >
           <Settings size={17} aria-hidden="true" />
@@ -63,9 +64,7 @@ export const StatusStrip = memo(function StatusStrip({ runtime, onDetails, setti
 });
 
 function UsageSegment({ report, error, onOpen, machine, remote, stale, fetchedAt }: {
-  /** The last report read, if any. */
   report: UsageReport | undefined;
-  /** Why the latest read failed; the panel then shows `report` as of its time. */
   error: Error | null;
   onOpen: () => void;
   machine: string;
@@ -111,7 +110,6 @@ function UsageSegment({ report, error, onOpen, machine, remote, stale, fetchedAt
 
 const MAX_RINGS = 3;
 
-/** One ring per plan around its mark; past three, or two in a narrow strip, the rest fold into "+n". */
 function PlanRings({ plans, planAgent }: { plans: PlanUsage[]; planAgent: (plan: PlanUsage) => Harness | undefined }) {
   return <span className="flex items-center gap-1">
     {plans.slice(0, MAX_RINGS).map((plan, index) => <span key={`${plan.harness}:${plan.profile ?? ""}`} className={index === MAX_RINGS - 1 ? "@max-[250px]:hidden" : undefined}>
@@ -136,14 +134,12 @@ function PlanRing({ plan, agent }: { plan: PlanUsage; agent: Harness | undefined
   </span>;
 }
 
-/** "Usage on <machine>": every plan in one grid, compute by backend, then the last seven days as a graph. */
 function UsagePanel({ report, machine, remote, stale, fetchedAt, failure }: {
   report: UsageReport;
   machine: string;
   remote: boolean;
   stale: boolean;
   fetchedAt: number;
-  /** Why the latest read failed, above the values it left showing. */
   failure: ReactNode;
 }) {
   const workspace = useWorkspace();
@@ -177,7 +173,7 @@ function UsagePanel({ report, machine, remote, stale, fetchedAt, failure }: {
       </span>
     </div>
     {failure}
-    {refresh.error != null && <p role="alert" dir="auto" className="mt-1 mb-0 text-xs text-accent-red">{refresh.error instanceof Error ? refresh.error.message : String(refresh.error)}</p>}
+    {refresh.error != null && <p role="alert" dir="auto" className="mt-1 mb-0 text-xs text-accent-red">{errorText(refresh.error)}</p>}
     {sections.map((section, index) => <div key={index} className={cn("py-2.5", index > 0 && "border-t border-border-variant")}>{section}</div>)}
   </div>;
 }
@@ -190,7 +186,6 @@ function ReadFailed({ error, onRetry }: { error: Error; onRetry: () => void }) {
   </div>;
 }
 
-/** One agent's or backend's spend in one currency over `UsageReport.days`. */
 interface Series {
   key: string;
   name: string;
@@ -198,19 +193,17 @@ interface Series {
   currency: string;
   days: number[];
   total: number;
-  /** Days or runs that cost something no one priced. */
   unpriced: number;
   color: string;
 }
 
-const AGENT_COLORS: Record<string, string> = { "claude-code": "bg-accent-orange", codex: "bg-accent-indigo", opencode: "bg-accent-teal", cursor: "bg-accent-blue" };
-const BACKEND_COLORS: Record<string, string> = { modal_job: "bg-accent-green", hf_job: "bg-accent-amber", openresearch_job: "bg-accent-pink", vercel_job: "bg-accent-purple", tinker_job: "bg-accent-blue" };
+const AGENT_COLORS: Partial<Record<string, string>> = { "claude-code": "bg-accent-orange", codex: "bg-accent-indigo", opencode: "bg-accent-teal", cursor: "bg-accent-blue" };
+const BACKEND_COLORS: Partial<Record<string, string>> = { modal_job: "bg-accent-green", hf_job: "bg-accent-amber", openresearch_job: "bg-accent-pink", vercel_job: "bg-accent-purple", tinker_job: "bg-accent-blue" };
 const SPARE_COLORS = ["bg-accent-purple", "bg-accent-pink", "bg-accent-green", "bg-accent-blue", "bg-accent-red", "bg-accent-amber"];
 
 const byTotal = (a: Series, b: Series) => b.total - a.total;
 const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
 
-/** The agents' spend, each named by `agentName` as Settings → Agents does; without it, compute's. */
 function spendSeries(report: UsageReport, agentName?: (harness: string) => string): Series[] {
   const rows = agentName
     ? report.agents.map((agent) => ({ ...agent, key: agent.harness, name: agentName(agent.harness), color: AGENT_COLORS[agent.harness], backend: undefined }))
@@ -227,7 +220,6 @@ function spendSeries(report: UsageReport, agentName?: (harness: string) => strin
   })).filter((series) => series.total > 0 || series.unpriced > 0).sort(byTotal);
 }
 
-/** Totals per currency, never converted into one. */
 function currencyTotals(series: Series[]) {
   const currencies = [...new Set(series.map((one) => one.currency))];
   return currencies.map((currency) => {
@@ -236,12 +228,10 @@ function currencyTotals(series: Series[]) {
   });
 }
 
-/** An agent's amount as its bill; a backend's, a rate times running time. */
 function amount(series: Series[], micros: number) {
   return (series[0]?.backend ? fmtEstimate : fmtMoney)(micros, series[0]?.currency ?? "USD");
 }
 
-/** A backend's amount counts its unpriced runs, so a partial total reads as partial. */
 function seriesAmount(series: Series) {
   if (series.total === 0) return m.usage_cost_unavailable();
   const spent = amount([series], series.total);
@@ -264,7 +254,6 @@ function ComputeList({ series }: { series: Series[] }) {
   </section>;
 }
 
-/** The last seven days as stacked daily bars: agents at API prices, or compute. */
 function SpendGraph({ days, ai, compute }: { days: string[]; ai: Series[]; compute: Series[] }) {
   const [mode, setMode] = useState<"ai" | "compute">(ai.length > 0 ? "ai" : "compute");
   const shown = mode === "ai" ? ai : compute;

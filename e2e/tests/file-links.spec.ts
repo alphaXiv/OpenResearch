@@ -1,16 +1,21 @@
-import { send, test, expect } from '../src/test.ts'
+import { createServer } from 'node:http'
+import { expect, send, test } from '../src/test.ts'
 
-test('file citations open the artifact they name and never a missing file', async ({ page, project, agent, orx }) => {
+test('file citations in chat and experiment descriptions open existing artifacts and never missing ones', async ({ page, project, agent, orx }) => {
   const listing = await page.request.get(`${orx.url}/api/projects/${project.id}/files`)
   await expect(listing).toBeOK()
   const { dir } = await listing.json()
   agent.script('Write the results.', [
     { run: [
+      'set -e',
       `mkdir -p '${dir}/exp1' '${dir}/.scratch'`,
       `printf 'kept\\n' > '${dir}/.scratch/notes.md'`,
       `printf '| lr | loss |\\n| --- | --- |\\n| 0.1 | 0.42 |\\n' > '${dir}/exp1/results_table.md'`,
       `printf '# Summary\\n\\nLoss fell to 0.42.\\n' > '${dir}/report.md'`,
-    ].join(' && ') },
+      `printf '# Experiment\\n\\nBaseline converged cleanly.\\n' > '${dir}/summary.md'`,
+      `id=$(orx create-experiment ${project.id} --title Baseline | sed -n 's/^ *id: *//p')`,
+      `orx exp desc "$id" --set 'Findings are in <file path="summary.md" />.'`,
+    ].join('\n') },
     { say: [
       'Results are in <file path="results_table.md" />, summarized in <file path="report.md" />.',
       'Hidden notes: <file path="artifacts/.scratch/notes.md" />.',
@@ -31,39 +36,66 @@ test('file citations open the artifact they name and never a missing file', asyn
     await expect(message.getByRole('button', { name: /missing_table\.md/ })).toHaveCount(0)
     await expect(message.getByRole('button', { name: /missing_plot\.png/ })).toHaveCount(0)
   })
-  await test.step('a top-level artifact opens directly', async () => {
+  await test.step('top-level, dotfile and nested artifacts open from chat', async () => {
     await report.click()
     await expect(page.getByText('Loss fell to 0.42.', { exact: true })).toBeVisible()
-  })
-  await test.step('a dotfile artifact the listing skips still opens', async () => {
     await expect(message.getByRole('button', { name: /notes\.md/ })).toBeVisible()
-  })
-  await test.step('a nested artifact is offered by its folder', async () => {
     await table.click()
     await page.getByRole('menuitem', { name: /artifacts\/exp1/ }).click()
     await expect(page.getByText('0.42', { exact: true })).toBeVisible()
   })
+  await test.step("an experiment's description opens the file it cites", async () => {
+    await page.getByRole('button', { name: 'Experiments' }).click()
+    await page.getByRole('list', { name: 'Experiments' }).getByRole('listitem').filter({ hasText: 'Baseline' }).click()
+    const description = page.locator('.md').filter({ hasText: 'Findings are in' })
+    await description.getByRole('button', { name: /summary\.md/ }).click()
+    await expect(page.getByText('Baseline converged cleanly.', { exact: true })).toBeVisible()
+  })
 })
 
-test("an experiment's description opens the files it cites", async ({ page, project, agent, orx }) => {
+test('links in an HTML artifact open its files and outside pages', async ({ page, project, agent, orx }) => {
+  const site = createServer((_, response) => response.end('<script>document.title = origin</script>')).unref()
+  await new Promise<void>((resolve) => site.listen(0, '127.0.0.1', resolve))
+  const address = site.address()
+  if (!address || typeof address === 'string') throw new Error('the outside site has no port')
+  const outside = `http://127.0.0.1:${address.port}`
   const listing = await page.request.get(`${orx.url}/api/projects/${project.id}/files`)
   await expect(listing).toBeOK()
   const { dir } = await listing.json()
-  agent.script('Describe the baseline.', [
+  agent.script('Build the dashboard.', [
     { run: [
-      'set -e',
-      `printf '# Summary\\n\\nLoss fell to 0.42.\\n' > '${dir}/report.md'`,
-      `id=$(orx create-experiment ${project.id} --title Baseline | sed -n 's/^ *id: *//p')`,
-      `orx exp desc "$id" --set 'Findings are in <file path="report.md" />.'`,
-    ].join('\n') },
-    { say: 'Described the baseline.' },
+      `mkdir -p '${dir}/reports' '${dir}/papers'`,
+      `printf '# Paper\\n\\nAttention is enough.\\n' > '${dir}/papers/p.md'`,
+      `printf '<a href="#end">contents</a> <a href="../papers/p.md">paper</a> <a href="${outside}/">site</a><p id="end" style="margin-top:200vh">end</p>' > '${dir}/reports/dash.html'`,
+    ].join(' && ') },
+    { say: 'Built <file path="reports/dash.html" />.\n\n![dashboard](artifacts/reports/dash.html)' },
   ])
   await project.open(page)
-  await send(page, 'Describe the baseline.')
-  await expect(page.getByText('Described the baseline.', { exact: true })).toBeVisible()
+  await send(page, 'Build the dashboard.')
 
-  await page.getByRole('button', { name: 'Experiments' }).click()
-  await page.getByRole('list', { name: 'Experiments' }).getByRole('listitem').filter({ hasText: 'Baseline' }).click()
-  await page.getByRole('button', { name: /report\.md/ }).click()
-  await expect(page.getByText('Loss fell to 0.42.', { exact: true })).toBeVisible()
+  const message = page.locator('.md').filter({ hasText: 'Built' })
+  const paper = page.getByText('Attention is enough.', { exact: true })
+  await test.step('a relative link in the file pane opens its file', async () => {
+    await message.getByRole('button', { name: /dash\.html/ }).click()
+    const pane = page.getByRole('region', { name: /^dash\.html/ }).frameLocator('iframe')
+    await expect(pane.getByText('end', { exact: true })).toBeAttached()
+    await expect(pane.getByText('end', { exact: true })).not.toBeInViewport()
+    await pane.getByRole('link', { name: 'contents' }).click()
+    await expect(pane.getByText('end', { exact: true })).toBeInViewport()
+    await pane.getByRole('link', { name: 'paper' }).click()
+    await expect(paper).toBeVisible()
+  })
+  const figure = message.frameLocator('iframe')
+  await test.step('a relative link in a chat figure opens its file', async () => {
+    await message.getByRole('button', { name: /dash\.html/ }).click()
+    await expect(paper).toBeHidden()
+    await figure.getByRole('link', { name: 'paper' }).click()
+    await expect(paper).toBeVisible()
+  })
+  await test.step('an outside link opens in a tab of its own', async () => {
+    const tab = page.context().waitForEvent('page')
+    await figure.getByRole('link', { name: 'site' }).click()
+    await expect(await tab).toHaveTitle(outside)
+  })
+  site.close()
 })

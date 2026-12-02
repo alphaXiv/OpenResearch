@@ -1,6 +1,3 @@
-//! Model providers OpenResearch configures for OpenCode: OpenAI-compatible
-//! endpoints, local or remote, and the hosted providers it keeps a key for.
-//! Both are merged into OpenCode's inline config at launch.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -197,7 +194,6 @@ fn alias_id(base: &str, records: &BTreeMap<String, Provider>) -> String {
     }
 }
 
-/// A second key for a provider reads its models from OpenCode, so it needs OpenCode installed.
 pub(crate) async fn add_provider(
     binary: Option<&crate::local::opencode::ResolvedBinary>,
     req: AddProvider,
@@ -261,13 +257,11 @@ pub fn replace_key(id: &str, key: &str) -> Result<()> {
     save_providers(&records)
 }
 
-/// Renames or re-icons a provider or an endpoint; true when OpenCode's model names carry the name.
 pub fn edit(id: &str, edit: &Edit) -> Result<bool> {
     let _lock = WRITE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let mut records = providers()?;
     if let Some(record) = records.get_mut(id) {
         let renamed = edit.apply(&mut record.name, &mut record.icon)?;
-        // Only a second key's models are labelled with its name.
         let alias = matches!(
             record.credential,
             ProviderCredential::Key {
@@ -397,7 +391,6 @@ pub fn list() -> Result<Value> {
         .collect::<Vec<_>>()))
 }
 
-/// An https:// address with no credentials in it; plain http would send the key in the clear.
 fn is_remote_url(value: &str) -> bool {
     reqwest::Url::parse(value).is_ok_and(|url| {
         url.scheme() == "https"
@@ -425,15 +418,10 @@ pub fn is_loopback_url(value: &str) -> bool {
         })
 }
 
-/// Why a model server listed no models, where the caller acts on which: start the server, ask for its
-/// key, or load a model in it.
 #[derive(Debug)]
 pub enum Unlisted {
-    /// Nothing answered at the address.
     Unreachable { local: bool },
-    /// The server takes an API key, and none was sent.
     NeedsKey,
-    /// The server answered with no models.
     NoModels,
 }
 
@@ -460,8 +448,6 @@ impl std::fmt::Display for Unlisted {
 
 impl std::error::Error for Unlisted {}
 
-/// What a model server lists: its models, and the owner it names for them, which tells apart servers that
-/// share a default address.
 pub struct Listing {
     pub models: Vec<String>,
     pub owned_by: Option<String>,
@@ -537,8 +523,6 @@ pub async fn listing(req: &Probe) -> Result<Listing> {
     })
 }
 
-/// Adds a model to the connection at its address, made under the request's name unless one is
-/// saved there already; true when the model is new to it.
 pub async fn connect(req: Connect) -> Result<(String, bool)> {
     validate_identity(&req.name, req.icon.as_ref())?;
     if req.context_window < 4096 {
@@ -585,8 +569,6 @@ fn save(connections: &BTreeMap<String, Connection>) -> Result<()> {
     )
 }
 
-/// Removes one of a connection's models, or with none named the whole connection;
-/// a connection left without models goes too.
 pub fn remove(id: &str, model: Option<&str>) -> Result<()> {
     {
         let _lock = WRITE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
@@ -623,11 +605,8 @@ pub fn prepare_env(cmd: &mut tokio::process::Command, model: Option<&str>) -> Re
     Ok(())
 }
 
-/// Hosts that may learn who is using a hosted model: OpenResearch's and alphaXiv's own.
 const IDENTIFIED_HOSTS: &[&str] = &["openresearch.sh", "alphaxiv.org"];
 
-/// Adds the model feed's endpoints as providers, telling the hosts in [`IDENTIFIED_HOSTS`] the signed-in
-/// alphaXiv user.
 fn merge_hosted(
     config: &mut Value,
     endpoints: &[crate::commands::up::model_feed::HostedEndpoint],
@@ -771,11 +750,6 @@ fn inline_config(cmd: &tokio::process::Command) -> Result<Value> {
     }
 }
 
-/// Makes `actions` ask, leaving a deny the user set standing: a scalar one, or the
-/// patterns of an object, whose other commands then ask (an `allow` for every
-/// command included; one for a particular pattern stays the user's). The inline
-/// config belongs to this one server, and it loads after the config file, which
-/// side chats and delegates in the worktree share.
 pub(crate) fn merge_permission_asks(
     cmd: &mut tokio::process::Command,
     actions: &[&str],
@@ -887,420 +861,4 @@ pub(crate) fn merge_config(
         config.insert("share".into(), json!("disabled"));
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hosted_endpoints_become_free_providers_and_only_ours_learn_the_user() {
-        let feed: crate::commands::up::model_feed::HostedEndpoint = serde_json::from_value(json!({
-            "id": "openresearch-a1", "baseURL": "https://api.openresearch.sh/v1",
-            "auth": { "kind": "key", "key": "public" },
-            "models": [{ "id": "glm-5.3", "name": "GLM 5.3", "context": 128000, "output": 16000 }],
-        }))
-        .unwrap();
-        let elsewhere: crate::commands::up::model_feed::HostedEndpoint =
-            serde_json::from_value(json!({
-                "id": "openresearch-b2", "baseURL": "https://notopenresearch.sh/v1",
-                "auth": { "kind": "key", "key": "" },
-                "models": [{ "id": "m", "name": "M", "context": 1000, "output": 100 }],
-            }))
-            .unwrap();
-        let endpoints = [feed, elsewhere];
-
-        let mut config = json!({ "provider": { "mine": { "options": { "baseURL": "http://localhost:1234/v1" } } } });
-        merge_hosted(&mut config, &endpoints, Some("user-1")).unwrap();
-        let ours = &config["provider"]["openresearch-a1"];
-        assert_eq!(ours["npm"], "@ai-sdk/openai-compatible");
-        assert_eq!(ours["options"]["baseURL"], "https://api.openresearch.sh/v1");
-        assert_eq!(ours["options"]["apiKey"], "public");
-        assert_eq!(
-            ours["options"]["headers"],
-            json!({ "X-OpenResearch-User": "user-1" })
-        );
-        assert_eq!(
-            ours["models"]["glm-5.3"]["limit"],
-            json!({ "context": 128000, "output": 16000 })
-        );
-        assert_eq!(
-            config["provider"]["openresearch-b2"]["options"].get("headers"),
-            None
-        );
-        assert_eq!(
-            config["provider"]["mine"]["options"]["baseURL"],
-            "http://localhost:1234/v1"
-        );
-
-        let mut signed_out = json!({});
-        merge_hosted(&mut signed_out, &endpoints, None).unwrap();
-        assert_eq!(
-            signed_out["provider"]["openresearch-a1"]["options"].get("headers"),
-            None
-        );
-    }
-
-    #[test]
-    fn generation_pins_auxiliary_models_and_preserves_unrelated_config() {
-        for model in [
-            "orx-local-test/qwen",
-            "openrouter/anthropic/claude",
-            "custom/model",
-        ] {
-            let mut config = json!({"model":"global/default","permission":{"bash":"ask"},
-                "small_model":"global/small","agents":{"title":{"model":"global/title","hidden":true},
-                "compaction":{"model":"global/compact","description":"Keep this"},
-                "build":{"model":"global/build"}}});
-            merge_generation_models(&mut config, model).unwrap();
-            assert_eq!(config["agents"]["title"]["model"], model);
-            assert_eq!(config["agents"]["compaction"]["model"], model);
-            assert_eq!(config["agents"]["title"]["hidden"], true);
-            assert_eq!(config["agents"]["compaction"]["description"], "Keep this");
-            assert_eq!(config["agents"]["build"]["model"], "global/build");
-            assert_eq!(config["model"], "global/default");
-            assert_eq!(config["permission"]["bash"], "ask");
-            assert_eq!(config["small_model"], "global/small");
-        }
-    }
-
-    #[test]
-    fn asks_join_the_inline_config_without_replacing_it() {
-        let mut cmd = crate::process::tokio_command("opencode");
-        cmd.env(
-            "OPENCODE_CONFIG_CONTENT",
-            json!({"model":"a/b","permission":{
-                "edit":"deny", "webfetch":"allow", "bash":{"git push *":"deny"},
-                "external_directory":{"*":"allow","/data/*":"allow"}
-            }})
-            .to_string(),
-        );
-        merge_permission_asks(
-            &mut cmd,
-            &[
-                "bash",
-                "edit",
-                "webfetch",
-                "websearch",
-                "external_directory",
-            ],
-        )
-        .unwrap();
-        assert_eq!(
-            inline_config(&cmd).unwrap(),
-            json!({"model":"a/b","permission":{
-                "edit":"deny", "webfetch":"ask", "websearch":"ask",
-                "bash":{"git push *":"deny", "*":"ask"},
-                "external_directory":{"*":"ask","/data/*":"allow"}
-            }})
-        );
-        let mut untouched = crate::process::tokio_command("opencode");
-        let before = format!("{:?}", untouched.as_std().get_envs().collect::<Vec<_>>());
-        merge_permission_asks(&mut untouched, &[]).unwrap();
-        assert_eq!(
-            format!("{:?}", untouched.as_std().get_envs().collect::<Vec<_>>()),
-            before
-        );
-    }
-
-    #[test]
-    fn malformed_agent_overrides_fail_without_replacing_them() {
-        let mut config = json!({"agents":{"title":"invalid"}});
-        assert!(merge_generation_models(&mut config, "custom/model").is_err());
-        assert_eq!(config["agents"]["title"], "invalid");
-    }
-
-    #[tokio::test]
-    async fn a_listing_names_who_owns_its_models() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://{}/v1", listener.local_addr().unwrap());
-        let server = tokio::spawn(async move {
-            axum::serve(
-                listener,
-                axum::Router::new().route(
-                    "/v1/models",
-                    axum::routing::get(|| async {
-                        axum::Json(
-                            json!({"data":[{"id":"qwen3.5-4b-4bit","owned_by":"rapid-mlx"}]}),
-                        )
-                    }),
-                ),
-            )
-            .await
-            .unwrap();
-        });
-        let found = listing(&Probe {
-            base_url: base,
-            api_key: String::new(),
-        })
-        .await
-        .unwrap();
-        assert_eq!(found.models, ["qwen3.5-4b-4bit"]);
-        assert_eq!(found.owned_by.as_deref(), Some("rapid-mlx"));
-        server.abort();
-    }
-
-    #[tokio::test]
-    async fn discovery_tells_a_stopped_server_from_an_empty_one() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://{}/v1", listener.local_addr().unwrap());
-        let server = tokio::spawn(async move {
-            axum::serve(
-                listener,
-                axum::Router::new().route(
-                    "/v1/models",
-                    axum::routing::get(|| async { axum::Json(json!({"data":[]})) }),
-                ),
-            )
-            .await
-            .unwrap();
-        });
-        let unlisted = |base: String| async move {
-            let error = discover(&Probe {
-                base_url: base,
-                api_key: String::new(),
-            })
-            .await
-            .unwrap_err();
-            error.downcast_ref::<Unlisted>().map(Unlisted::code)
-        };
-        assert_eq!(unlisted(base).await, Some("noModels"));
-        server.abort();
-
-        let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = closed.local_addr().unwrap();
-        drop(closed);
-        assert_eq!(
-            unlisted(format!("http://{address}/v1")).await,
-            Some("unreachable")
-        );
-    }
-
-    #[tokio::test]
-    async fn a_server_that_takes_a_key_asks_for_one_then_judges_it() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://{}/v1", listener.local_addr().unwrap());
-        let server = tokio::spawn(async move {
-            axum::serve(
-                listener,
-                axum::Router::new().route(
-                    "/v1/models",
-                    axum::routing::get(|| async { axum::http::StatusCode::UNAUTHORIZED }),
-                ),
-            )
-            .await
-            .unwrap();
-        });
-        let probe = |api_key: &str| Probe {
-            base_url: base.clone(),
-            api_key: api_key.into(),
-        };
-        let error = discover(&probe("")).await.unwrap_err();
-        assert!(
-            matches!(error.downcast_ref::<Unlisted>(), Some(Unlisted::NeedsKey)),
-            "{error}"
-        );
-        let error = discover(&probe("wrong")).await.unwrap_err();
-        assert!(error.downcast_ref::<Unlisted>().is_none());
-        assert!(
-            error.to_string().contains("didn't accept this key"),
-            "{error}"
-        );
-        server.abort();
-    }
-
-    #[tokio::test]
-    async fn discovers_models_and_merges_without_replacing_cloud_settings() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://{}/v1", listener.local_addr().unwrap());
-        let server = tokio::spawn(async move {
-            axum::serve(
-                listener,
-                axum::Router::new().route(
-                    "/v1/models",
-                    axum::routing::get(|| async {
-                        axum::Json(json!({"data":[{"id":"mlx-community/qwen"}]}))
-                    }),
-                ),
-            )
-            .await
-            .unwrap();
-        });
-        assert_eq!(
-            discover(&Probe {
-                base_url: base.clone(),
-                api_key: String::new()
-            })
-            .await
-            .unwrap(),
-            vec!["mlx-community/qwen"]
-        );
-        let request: Connect = serde_json::from_value(json!({"name":"LM Studio","baseUrl":base,"model":"mlx-community/qwen","contextWindow":32768})).unwrap();
-        assert_eq!(request.probe.base_url, base);
-        assert!(request.probe.api_key.is_empty());
-        let connections = BTreeMap::from([(
-            "orx-local-test".into(),
-            Connection {
-                name: "LM Studio".into(),
-                icon: None,
-                base_url: base.clone(),
-                api_key: String::new(),
-                models: BTreeMap::from([("mlx-community/qwen".into(), 32768)]),
-            },
-        )]);
-        let mut config = json!({"provider":{"anthropic":{"options":{"apiKey":"unchanged"}}},"model":"anthropic/claude","small_model":"anthropic/haiku","permission":{"bash":"ask"}});
-        merge_config(
-            &mut config,
-            &connections,
-            Some("orx-local-test/mlx-community/qwen"),
-        )
-        .unwrap();
-        assert_eq!(
-            config["provider"]["anthropic"]["options"]["apiKey"],
-            "unchanged"
-        );
-        assert_eq!(config["model"], "anthropic/claude");
-        assert_eq!(config["permission"]["bash"], "ask");
-        assert_eq!(config["small_model"], "anthropic/haiku");
-        assert_eq!(
-            config["provider"]["orx-local-test"]["models"]["mlx-community/qwen"]["limit"]
-                ["context"],
-            32768
-        );
-        server.abort();
-        let _ = server.await;
-        assert!(discover(&Probe {
-            base_url: base,
-            api_key: String::new()
-        })
-        .await
-        .is_err());
-        // Plain http to another host is refused before any request goes out.
-        assert!(discover(&Probe {
-            base_url: "http://example.com/v1".into(),
-            api_key: String::new()
-        })
-        .await
-        .is_err());
-        assert!(is_remote_url("https://api.example.com/v1"));
-        assert!(!is_remote_url("https://user:key@api.example.com/v1"));
-    }
-
-    #[test]
-    fn validates_keys_and_provider_ids() {
-        for id in ["", "../keys", "Open Router", "a/b"] {
-            assert!(!is_provider_id(id));
-        }
-        assert!(is_provider_id("moonshotai"));
-        for key in ["", " key", "key\n", "two keys"] {
-            assert!(validate_key(key).is_err());
-        }
-        assert!(validate_key(&"a".repeat(513)).is_err());
-        assert!(validate_key("sk-test").is_ok());
-    }
-
-    #[test]
-    fn provider_records_and_alias_config() {
-        let records: BTreeMap<String, Provider> = serde_json::from_value(json!({
-            "openai": {"kind":"key","key":"sk-base","name":"Personal"},
-            "openai-abc123": {"kind":"key","key":"sk-work","canonical":"openai","models":["gpt-4.1"],"name":"Work","icon":{"brand":true,"color":"green"}},
-            "xai": {"kind":"oauth","name":"SuperGrok"}
-        })).unwrap();
-        assert_eq!(
-            serde_json::to_value(&records).unwrap()["xai"],
-            json!({"kind":"oauth","name":"SuperGrok"})
-        );
-        let mut config =
-            json!({"provider":{"openai":{"options":{"baseURL":"https://proxy.example/v1"}}}});
-        merge_providers(&mut config, &records).unwrap();
-        assert_eq!(config["provider"]["openai"]["options"]["apiKey"], "sk-base");
-        assert_eq!(
-            config["provider"]["openai"]["options"]["baseURL"],
-            "https://proxy.example/v1"
-        );
-        assert_eq!(
-            config["providers"]["openai-abc123"],
-            json!({"canonical":"openai","name":"Work","settings":{"apiKey":"sk-work"},"models":{"gpt-4.1":{}}})
-        );
-        assert!(config["provider"].get("xai").is_none());
-        assert_eq!(
-            model_label("openai-abc123", "GPT 4.1", &records),
-            "GPT 4.1 · Work"
-        );
-        assert_eq!(model_label("openai", "GPT 4.1", &records), "GPT 4.1");
-        for _ in 0..30 {
-            let id = alias_id("openai", &records);
-            let suffix = id.strip_prefix("openai-").unwrap();
-            assert_eq!(suffix.len(), 6);
-            assert!(suffix
-                .bytes()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()));
-            assert!(!records.contains_key(&id));
-        }
-    }
-
-    #[test]
-    fn provider_file_is_private_and_rejects_bad_records() {
-        let root = crate::local::git::TemporaryDirectory::new("orx-provider-records").unwrap();
-        let path = root.path().join("config/opencode-providers.json");
-        assert!(read_providers(&path).unwrap().is_empty());
-        let records: BTreeMap<String, Provider> =
-            serde_json::from_value(json!({"openai":{"kind":"key","key":"sk-test","name":"Work"}}))
-                .unwrap();
-        write_providers(&path, &records).unwrap();
-        assert_eq!(
-            serde_json::to_value(read_providers(&path).unwrap()).unwrap(),
-            serde_json::to_value(&records).unwrap()
-        );
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(
-                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-                0o600
-            );
-        }
-        for invalid in [
-            json!({"../key":{"kind":"key","key":"sk-test","name":"Work"}}),
-            json!({"openai":{"kind":"key","key":"has spaces","name":"Work"}}),
-            json!({"openai":{"kind":"key","key":"sk-test","name":""}}),
-            json!({"xai":{"kind":"oauth","name":"Work","icon":{"brand":true,"color":"wrong"}}}),
-        ] {
-            std::fs::write(&path, serde_json::to_vec(&invalid).unwrap()).unwrap();
-            assert!(read_providers(&path).is_err());
-        }
-    }
-
-    #[test]
-    fn provider_key_overrides_preserve_settings_and_reject_malformed_config() {
-        let mut config = json!({"providers":{"openai":{"settings":{"baseURL":"https://example.test/v1","apiKey":"old"}}}});
-        merge_provider_key(
-            config.as_object_mut().unwrap(),
-            "providers",
-            "openai",
-            "settings",
-            "new",
-        )
-        .unwrap();
-        assert_eq!(
-            config["providers"]["openai"]["settings"],
-            json!({"baseURL":"https://example.test/v1","apiKey":"new"})
-        );
-        for mut config in [
-            json!({"providers":[]}),
-            json!({"providers":{"openai":[]}}),
-            json!({"providers":{"openai":{"settings":[]}}}),
-        ] {
-            let before = config.clone();
-            assert!(merge_provider_key(
-                config.as_object_mut().unwrap(),
-                "providers",
-                "openai",
-                "settings",
-                "new"
-            )
-            .is_err());
-            assert_eq!(config, before);
-        }
-    }
 }

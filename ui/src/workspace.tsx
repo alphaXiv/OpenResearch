@@ -12,6 +12,7 @@ import { createGlobalPersistence } from "./workspacePersistence";
 import { createProjectPersistence } from "./useProjectWorkspace";
 import { createDialogs } from "./dialog";
 import { createComposerState } from "./composerStash";
+import { createUnreadChats } from "./unreadChats";
 
 export function createWorkspace(identity: string, basePath = "", queryClient = createQueryClient()) {
   const client = createWorkspaceClient(queryClient, identity, basePath);
@@ -28,7 +29,6 @@ export function createWorkspace(identity: string, basePath = "", queryClient = c
   const persistence = createGlobalPersistence(client, api, queries);
   const projects = createProjectPersistence(client, api, queries);
   const dialogs = createDialogs();
-  // Unsaved OpenResearch instructions, kept while Settings switches tabs.
   const instructionsDraft: { current: { content: string; base: string } | null } = { current: null };
   return {
     ...client,
@@ -41,6 +41,7 @@ export function createWorkspace(identity: string, basePath = "", queryClient = c
     projects,
     dialogs,
     composers: createComposerState(),
+    unread: createUnreadChats(),
     transcriptRowSizes: new Map<string, { size: number; width: number }>(),
     transcriptDisclosures: new Map<string, Map<string, boolean>>(),
     instructionsDraft,

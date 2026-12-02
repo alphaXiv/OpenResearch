@@ -19,12 +19,10 @@ type Props = {
   onOpenRun?: ComponentProps<typeof Md>["onOpenRun"];
 };
 
-/** A message orx or another chat's agent wrote, on the left under its sender. */
 export function AgentMessageCard(props: Props) {
   return props.part.orx.kind === "run" ? <RunCard {...props} /> : <SentCard {...props} />;
 }
 
-/** A run that ended: its experiment, outcome and how long it ran, opening its logs. */
 function RunCard({ part, runExperimentName, onOpenRun }: Props) {
   const { from: runId, status } = part.orx;
   const scope = useContext(FileScopeContext);
@@ -56,15 +54,12 @@ function RunCard({ part, runExperimentName, onOpenRun }: Props) {
   );
 }
 
-/** A task, message, answer or question from another chat, or orx's warning
- * about runs: its sender opens that chat, the rest opens the whole message. */
 function SentCard({ part, onOpenFile, onOpenRun }: Props) {
   const [open, setOpen] = useState(false);
   const links = useContext(ChatLinksContext);
   const { kind, from } = part.orx;
   const text = part.text ?? "";
   const chat = kind === "monitoring" || !from ? undefined : links?.chat(from);
-  // Without a sender, orx itself wrote it.
   const sender = kind === "monitoring" || !from
     ? m.agent_message_openresearch()
     : chat?.title || m.agent_message_other_chat();
@@ -117,7 +112,6 @@ function SentCard({ part, onOpenFile, onOpenRun }: Props) {
   );
 }
 
-/** A preview line with its cited messages' first words and chats by name. */
 function PreviewText({ text }: { text: string }) {
   const links = useContext(ChatLinksContext);
   const pieces = [];

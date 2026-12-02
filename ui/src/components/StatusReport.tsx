@@ -19,12 +19,9 @@ import { InStatus, useCitedRuns } from "./RunFigure";
 import { Button, IconButton, MenuItem, showAlert, Spinner, Tooltip } from "./ui";
 import { cn } from "./ui/cn";
 
-/** Asks for the model a chat's status needs: its own model in one click, or one that can write it from the model picker. */
 const MIN_HEIGHT = 80;
-/** The open card's height the user dragged to, kept for every chat. */
 const HEIGHT_KEY = "status-height";
 
-/** The card body can grow, or restore a saved height, up to this height, then scrolls inside. */
 function maxBodyHeight(dom?: HTMLElement | null): number {
   const pane = dom?.closest<HTMLElement>(".chat-pane");
   const composer = dom?.closest<HTMLElement>(".composer");
@@ -81,15 +78,11 @@ function ModelOffer({ sessionId, needs, onChoose, onOpenSettings }: {
   );
 }
 
-/** What the agent has done and is doing, rewritten by the chat's small model at each milestone. */
 export function StatusReport({ sessionId, onOpenFile, onOpenRunPage, onOpenSettings, onTurnOff }: {
   sessionId: string;
-  /** The card leaves when the user turns it off, so focus needs a new home. */
   onTurnOff: () => void;
-  /** Opens Settings → Agents, where the user sets up a model that can write the status. */
   onOpenSettings: () => void;
   onOpenFile?: OpenFile;
-  /** Opens a run's experiment, where each cited result links. */
   onOpenRunPage?: (run: Run, intent: TabOpenIntent) => void;
 }) {
   const workspace = useWorkspace();
@@ -101,7 +94,6 @@ export function StatusReport({ sessionId, onOpenFile, onOpenRunPage, onOpenSetti
   const { getChatReportQuery, getUiStateQuery } = workspace.queries;
   const query = useQuery(getChatReportQuery(sessionId));
   const forNewChats = useQuery(getUiStateQuery()).data?.statusForNewChats;
-  // Folded until opened in this chat, and remembered only for this tab.
   const openKey = `status-open:${workspace.url("/api/")}:${sessionId}`;
   const [open, setOpen] = useState(() => {
     try {
@@ -126,13 +118,11 @@ export function StatusReport({ sessionId, onOpenFile, onOpenRunPage, onOpenSetti
   const shown = !query.isError && report && report.enabled && (report.body !== null || report.writing || report.error !== null || report.needsModel !== null);
   const expanded = Boolean(shown && open && report.body !== null);
 
-  /** A write the server refused, shown until the server reports something other than the status it was refused over. */
   const [refusal, setRefusal] = useState<{ message: string; over: string; pick: boolean } | null>(null);
   const refusedOver = (over: ChatReport, pick: boolean) => ({
     onError: (error: unknown) => setRefusal({ message: error instanceof Error ? error.message : String(error), over: JSON.stringify(over), pick }),
   });
 
-  // The updatedAt from before the latest write, so a failed write isn't announced as an update.
   const [writeFrom, setWriteFrom] = useState<number | null | undefined>(undefined);
   if (report && (writeFrom === undefined || (report.writing && writeFrom !== report.updatedAt))) setWriteFrom(report.updatedAt);
 
@@ -178,7 +168,7 @@ export function StatusReport({ sessionId, onOpenFile, onOpenRunPage, onOpenSetti
   const rest = lineEnd < 0 ? "" : body.slice(lineEnd + 1).trim();
   const written = report.body !== null;
   const needs = report.writing ? null : report.needsModel;
-  const version = report.version;
+  const { version } = report;
   const folded = written && !expanded && !needs;
   const renderedHeight = height === null ? undefined : Math.min(Math.max(height, MIN_HEIGHT), heightLimit);
   // By value: the rollback after a refusal restores an equal copy, not the same object.

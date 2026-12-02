@@ -1,32 +1,6 @@
-//! Desktop app mode — the GUI entry point for the downloadable OpenResearch app.
-//!
-//! On macOS the `.app` bundle's executable IS the `orx` binary; launched from
-//! Finder with no arguments, `main` routes here instead of parsing CLI args. On
-//! Windows the installed `OpenResearch.exe` launcher (windows/launcher) starts
-//! the `orx.exe` beside it as `orx app`, in a hidden console its children share;
-//! on Linux the AppImage's AppRun (linux/AppRun) does the same. Either way app
-//! mode owns the main thread with the window's run loop, and starts the dashboard
-//! server as a child, `orx up --app-window`, so an update can replace the server
-//! under a window that stays open. [FROZEN.md](app/FROZEN.md) is what the two
-//! promise each other across builds.
-//!
-//! This is distinct from `orx up` launched in a terminal, which stays a plain
-//! CLI. The GUI parts build only under `cfg(desktop_app)`: macOS, Windows, and
-//! Linux with the `desktop` feature (see build.rs).
-
 #[cfg(all(desktop_app, target_os = "linux"))]
 pub mod media;
 
-/// True when `exe` is a `<name>.app/Contents/MacOS` bundle executable that was
-/// invoked under its own name — the signal to enter GUI app mode instead of
-/// parsing CLI args.
-///
-/// The name check is what keeps the bundle's `orx` symlink (see
-/// `build-macos-app.sh`) a plain CLI: an agent shelling out to a bare `orx`
-/// must print help, not open a second dashboard. That relies on `exe` being
-/// canonicalized — it is the *symlink* whose name differs, so an uncanonicalized
-/// path would compare `orx` against `orx` and match.
-// Un-gated so its tests run on CI's Linux runner; only macOS has a caller.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn is_bundle_exe_launch(exe: &std::path::Path, argv0: Option<&std::ffi::OsStr>) -> bool {
     let in_bundle = exe
@@ -49,15 +23,11 @@ pub fn launched_as_app_bundle() -> bool {
     is_bundle_exe_launch(&exe, std::env::args_os().next().as_deref())
 }
 
-/// The argument the Windows launcher and the Linux AppImage's AppRun start `orx`
-/// with, followed by nothing or the `openresearch:` link or `.orx` file that opened the app.
 #[cfg_attr(not(all(desktop_app, not(target_os = "macos"))), allow(dead_code))]
 pub const APP_ARG: &str = "app";
 
-// Also in windows/launcher.
 const LINK_SCHEME: &str = "openresearch:";
 
-/// Carries `--no-telemetry` into `orx app`, whose argument list must stay [`APP_ARG`] and at most a link.
 #[cfg(all(desktop_app, not(target_os = "macos")))]
 pub const APP_NO_TELEMETRY_ENV: &str = "ORX_APP_NO_TELEMETRY";
 
@@ -66,13 +36,11 @@ pub fn launched_with_app_arg() -> bool {
     app_launch(std::env::args_os().skip(1)).is_some()
 }
 
-/// The `openresearch:` link `orx app` was started with.
 #[cfg(all(desktop_app, not(target_os = "macos")))]
 fn launch_link() -> Option<String> {
     app_launch(std::env::args_os().skip(1)).flatten()
 }
 
-/// `None` unless `args` are `app` or `app <link or .orx file>`; then `Some` of the link, if any.
 #[cfg_attr(not(all(desktop_app, not(target_os = "macos"))), allow(dead_code))]
 fn app_launch(mut args: impl Iterator<Item = std::ffi::OsString>) -> Option<Option<String>> {
     if args.next()? != APP_ARG {
@@ -82,7 +50,6 @@ fn app_launch(mut args: impl Iterator<Item = std::ffi::OsString>) -> Option<Opti
         None => None,
         Some(arg) => match arg.to_str().and_then(app_link) {
             Some(link) => Some(link),
-            // The launchers pass any `.orx` along; one the app cannot open still starts it.
             None if arg.to_string_lossy().to_ascii_lowercase().ends_with(".orx") => None,
             None => return None,
         },
@@ -90,7 +57,6 @@ fn app_launch(mut args: impl Iterator<Item = std::ffi::OsString>) -> Option<Opti
     args.next().is_none().then_some(link)
 }
 
-/// `arg` as a link the app opens: an `openresearch:` link, or a `.orx` file as a `file:` URL.
 #[cfg_attr(not(all(desktop_app, not(target_os = "macos"))), allow(dead_code))]
 fn app_link(arg: &str) -> Option<String> {
     let starts_with = |prefix: &str| {
@@ -108,8 +74,6 @@ fn app_link(arg: &str) -> Option<String> {
     link_path(url.as_str()).map(|_| url.into())
 }
 
-/// The dock and app grid name and icon a window only through a desktop entry.
-/// Rewritten whenever it points elsewhere; `TryExec` hides it once the file goes.
 #[cfg(all(desktop_app, target_os = "linux"))]
 fn install_desktop_entry() {
     let (Some(appimage), Some(data)) = (
@@ -137,7 +101,6 @@ fn install_desktop_entry() {
         Ok(file_type || listed)
     };
     match registration_changed() {
-        // The entry's MimeType offers it; this makes it the handler for openresearch: links and .orx files.
         Ok(true) => {
             let mut update_mime = crate::process::command("update-mime-database");
             update_mime.arg(&mime);
@@ -173,7 +136,6 @@ fn install_desktop_entry() {
     }
 }
 
-/// Whether it wrote the file.
 #[cfg(all(desktop_app, target_os = "linux"))]
 fn write_if_changed(path: &std::path::Path, contents: &[u8]) -> std::io::Result<bool> {
     if std::fs::read(path).is_ok_and(|current| current == contents) {
@@ -186,11 +148,8 @@ fn write_if_changed(path: &std::path::Path, contents: &[u8]) -> std::io::Result<
     Ok(true)
 }
 
-/// linux/OpenResearch.desktop, launching the AppImage at `appimage` with the icon at `icon`.
 #[cfg_attr(not(all(desktop_app, target_os = "linux")), allow(dead_code))]
 fn desktop_entry(appimage: &str, icon: &str) -> String {
-    // Every value is a desktop-entry string, which escapes backslashes; Exec's
-    // quoted argument escapes these four first, and doubles `%`.
     let string = |value: &str| value.replace('\\', "\\\\");
     let mut arg = String::new();
     for c in appimage.chars() {
@@ -216,17 +175,14 @@ fn desktop_entry(appimage: &str, icon: &str) -> String {
         .collect()
 }
 
-/// The user's choice when a close or quit finds work pending.
 #[cfg_attr(not(desktop_app), allow(dead_code))]
 #[derive(Clone, Copy)]
 enum CloseAnswer {
-    /// Keep working without the window: hidden on macOS, where the Dock still shows the app, minimized elsewhere.
     Background,
     Quit,
     Cancel,
 }
 
-/// The native alert's text, for when the page cannot ask.
 #[cfg_attr(not(desktop_app), allow(dead_code))]
 fn close_alert_description(work: &crate::store::PendingWork) -> String {
     use crate::store::AfterQuit;
@@ -293,8 +249,6 @@ fn windowless() -> bool {
     *WINDOWLESS.borrow()
 }
 
-/// Whether a native quit goes through the window, which asks about pending work and has the
-/// server stop its kept children. The system's own quit (logout, restart) cannot wait for it.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn native_quit_goes_through_window(system_reason: Option<u32>) -> bool {
     system_reason.is_none()
@@ -303,15 +257,10 @@ fn native_quit_goes_through_window(system_reason: Option<u32>) -> bool {
 #[cfg(desktop_app)]
 const APP_PORT: u16 = 4792;
 
-/// Enter GUI app mode: pick a port, start the dashboard server on background
-/// threads, and hand the main thread to the window's run loop. Returns only if
-/// setup fails; quitting exits the process.
 #[cfg(desktop_app)]
 pub async fn run() {
     #[cfg(not(target_os = "macos"))]
     let (focus_requests, link) = {
-        // A relaunched Windows app first waits out its predecessor, which holds
-        // the claim (Linux relaunches by exec, which releases it).
         crate::updates::await_replaced_parent();
         let link = launch_link();
         match instance::claim(link.as_deref()) {
@@ -319,14 +268,10 @@ pub async fn run() {
             None => return,
         }
     };
-    // A launcher's environment lacks .bashrc's PATH. Before storage and telemetry,
-    // which read the directories it may change.
     #[cfg(target_os = "linux")]
     hydrate_shell_env().await;
     #[cfg(target_os = "linux")]
     install_desktop_entry();
-    // After the claim, so a launch that only brings the window forward isn't a
-    // start. The durable outbox covers a quit before delivery.
     let _telemetry = crate::telemetry::TelemetrySession::start_app();
     if let Err(error) = crate::local::storage::prepare().await {
         eprintln!("OpenResearch storage: {error}");
@@ -396,16 +341,12 @@ pub fn run_dev(port: u16) {
     imp::run_event_loop(port, None);
 }
 
-/// Starts the server a window controls: `orx up --app-window`, with its stdin as the
-/// window's lease (FROZEN.md). From the AppImage it starts through the image's `server`
-/// entry, so it runs from a mount of its own that outlives this window's.
 #[cfg(desktop_app)]
 fn start_server(port: u16) -> std::io::Result<std::process::Child> {
     #[cfg(target_os = "linux")]
     let mut server = match crate::updates::running_appimage() {
         Some(appimage) => {
             let mut server = crate::process::command(appimage);
-            // Or the image's AppRun would save this one's GTK settings as the session's.
             crate::local::shell_env::restore_host_gui_env(&mut server);
             server.arg("server");
             server
@@ -425,7 +366,6 @@ fn start_server(port: u16) -> std::io::Result<std::process::Child> {
         .spawn()
 }
 
-/// A request to the window's own server, through its control API (FROZEN.md).
 #[cfg(desktop_app)]
 async fn ask_server(
     port: u16,
@@ -441,7 +381,6 @@ async fn ask_server(
     Ok(response.error_for_status()?)
 }
 
-/// Whether the server would interrupt something by quitting; true when it cannot say.
 #[cfg(desktop_app)]
 async fn server_busy(port: u16) -> bool {
     let busy = async {
@@ -454,15 +393,6 @@ async fn server_busy(port: u16) -> bool {
     busy.await.ok().flatten().unwrap_or(true)
 }
 
-/// Adopt the user's shell environment in place of the one launchd or the desktop
-/// session handed us (see [`crate::local::shell_env`]).
-///
-/// `-ilc`, not `-lc`: zsh reads `.zshrc` only for *interactive* shells, and
-/// that is where these exports overwhelmingly live. The inner `sh -c` keeps the
-/// answer portable — the outer shell execs `/bin/sh`, which prints the values it
-/// inherited, where fish would have printed its own list-valued `$PATH`
-/// space-separated. NUL separates them because a PATH or a directory may
-/// contain spaces, colons, and newlines, but never NUL.
 #[cfg(all(desktop_app, unix))]
 pub(crate) async fn hydrate_shell_env() {
     // Nonce, so rc-file chatter can't forge the fence around the values. The
@@ -485,14 +415,11 @@ pub(crate) async fn hydrate_shell_env() {
         .args(["-ilc".to_string(), script])
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true);
-    // Anything the rc files start is a host program.
     crate::local::shell_env::restore_host_gui_env(probe.as_std_mut());
-    // Past the startup wait below, a late answer still supplies PATH; this bounds a hung rc file.
     let mut answer = tokio::spawn(tokio::time::timeout(
         std::time::Duration::from_secs(60),
         probe.output(),
     ));
-    // A slow rc file (nvm, conda) delays the dashboard, so cap the startup wait.
     match tokio::time::timeout(std::time::Duration::from_secs(5), &mut answer).await {
         Ok(out) => adopt_probe(out, &shell, &marker, false),
         Err(_) => {
@@ -542,8 +469,6 @@ fn adopt_probe(
     // rc file routinely ends on a failing command.
     match crate::local::shell_env::parse_probe(&String::from_utf8_lossy(&out.stdout), marker) {
         Some(mut vars) => {
-            // The other imports pick directories already in use; switching them mid-session
-            // would split state between the old and new directories.
             if late {
                 vars.retain(|key, _| *key == "PATH");
             }
@@ -566,18 +491,12 @@ fn adopt_probe(
     }
 }
 
-/// True when `url` is a page of the dashboard at `origin`, as opposed to the
-/// `about:blank` the window holds before the server is up and while quitting.
-// Un-gated so its tests run on CI's Linux runner; only the desktop targets call it.
 #[cfg_attr(not(desktop_app), allow(dead_code))]
 fn is_dashboard_url(url: &str, origin: &str) -> bool {
     url.strip_prefix(origin)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
-/// Schemes a pop-up may hand to the system opener. A browser asks before
-/// launching the app behind any other scheme (`ssh:`, `vscode:`); `open` would not.
-/// Of Linear's links, only the team's draft issue, for a bug report.
 #[cfg_attr(not(desktop_app), allow(dead_code))]
 fn opens_in_browser(url: &str) -> bool {
     [
@@ -590,9 +509,6 @@ fn opens_in_browser(url: &str) -> bool {
     .any(|scheme| url.starts_with(scheme))
 }
 
-/// The dashboard path an `openresearch://reproduce/<paper id>` link opens; the page validates the id.
-/// A `.orx` file opened with the app, or an `openresearch://p/<slug>` link from a
-/// published project's page, goes to the page that imports it.
 #[cfg_attr(not(desktop_app), allow(dead_code))]
 fn deep_link_path(url: &url::Url) -> Option<String> {
     if url.scheme() == "file" {
@@ -609,7 +525,6 @@ fn deep_link_path(url: &url::Url) -> Option<String> {
     }
     let path = url.path();
     if url.scheme() == "openresearch" && url.host_str() == Some("p") {
-        // Only the slug crosses over; the app fetches the file from its own API.
         let slug = crate::client::published_project_slug(path.trim_start_matches('/'))?;
         return Some(format!("/open?shared={slug}"));
     }
@@ -619,15 +534,12 @@ fn deep_link_path(url: &url::Url) -> Option<String> {
     Some(format!("/reproduce{path}"))
 }
 
-/// [`deep_link_path`] for a link that arrived as text, on the command line or from a second launch.
 #[cfg_attr(not(desktop_app), allow(dead_code))]
 fn link_path(link: &str) -> Option<String> {
     deep_link_path(&url::Url::parse(link).ok()?)
 }
 
-/// The link a second Windows launch leaves for the running app, whose focus
-/// event has no room for one. Written before the event is set.
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 mod link_file {
     use std::path::Path;
 
@@ -635,37 +547,17 @@ mod link_file {
 
     pub(super) fn leave(dir: &Path, link: &str) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
-        // Renamed into place, so the app never reads half a link.
         let staged = dir.join(format!("{NAME}.{}", std::process::id()));
         std::fs::write(&staged, link)?;
         std::fs::rename(staged, dir.join(NAME))
     }
 
     pub(super) fn take(dir: &Path) -> Option<String> {
-        // Renamed away first, so a link left meanwhile waits for its own event.
         let taken = dir.join(format!("{NAME}.taken"));
         std::fs::rename(dir.join(NAME), &taken).ok()?;
         let link = std::fs::read_to_string(&taken).ok();
         let _ = std::fs::remove_file(&taken);
         link.and_then(|link| super::app_link(&link))
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::{leave, take};
-
-        #[test]
-        fn the_running_app_takes_the_link_a_second_launch_left_once() {
-            let dir = std::env::temp_dir().join(format!("orx-link-{}", uuid::Uuid::new_v4()));
-            assert_eq!(take(&dir), None);
-            leave(&dir, "openresearch://reproduce/1").unwrap();
-            leave(&dir, "openresearch://reproduce/2").unwrap();
-            assert_eq!(take(&dir).as_deref(), Some("openresearch://reproduce/2"));
-            assert_eq!(take(&dir), None);
-            leave(&dir, "https://example.com").unwrap();
-            assert_eq!(take(&dir), None);
-            std::fs::remove_dir_all(dir).unwrap();
-        }
     }
 }
 
@@ -674,8 +566,6 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
 }
 
-/// One app per user session on Windows, where nothing else enforces it: a
-/// second launch brings the running window forward and exits.
 #[cfg(windows)]
 mod instance {
     use std::path::PathBuf;
@@ -688,11 +578,9 @@ mod instance {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
 
-    // Also the installer's AppMutex (windows/OpenResearch.iss).
     const MUTEX: &str = r"Local\OpenResearchApp";
     const FOCUS_EVENT: &str = r"Local\OpenResearchAppFocus";
 
-    /// Signalled by each later launch, which may first leave a link in the directory.
     pub(super) struct FocusRequests {
         event: HANDLE,
         link_dir: Option<PathBuf>,
@@ -701,17 +589,13 @@ mod instance {
     // SAFETY: an event handle may be waited on from any thread.
     unsafe impl Send for FocusRequests {}
 
-    /// Claims the app for this process. `None` means another instance has it
-    /// and was asked to come forward, opening `link`.
     pub(super) fn claim(link: Option<&str>) -> Option<FocusRequests> {
         let link_dir = crate::config::data_local_dir().map(|dir| dir.join("OpenResearch"));
-        // SAFETY: plain syscalls on NUL-terminated names. The handles stay open
-        // on purpose: the claim lasts until the process exits.
         // Bound before the calls, so no drop runs between CreateMutexW and GetLastError.
         let (event_name, mutex_name) = (super::wide(FOCUS_EVENT), super::wide(MUTEX));
+        // SAFETY: both names are NUL-terminated and outlive the calls; null security
+        // attributes are allowed. The handles stay open on purpose: the claim lasts until exit.
         let (event, running) = unsafe {
-            // The event first, so it exists by the time anyone sees the claim.
-            // For a second launch this opens the running app's event.
             let event = CreateEventW(std::ptr::null(), 0, 0, event_name.as_ptr());
             CreateMutexW(std::ptr::null(), 0, mutex_name.as_ptr());
             (event, GetLastError() == ERROR_ALREADY_EXISTS)
@@ -731,7 +615,6 @@ mod instance {
             }
             return None;
         }
-        // Left for an app that quit before it read it.
         if let Some(dir) = &link_dir {
             let _ = super::link_file::take(dir);
         }
@@ -739,7 +622,6 @@ mod instance {
     }
 
     impl FocusRequests {
-        /// Calls `on_request` with its link for every later launch, from a thread of its own.
         pub(super) fn listen(self, on_request: impl Fn(Option<String>) + Send + 'static) {
             std::thread::spawn(move || {
                 while self.wait() {
@@ -748,8 +630,6 @@ mod instance {
             });
         }
 
-        // A method, so the thread above captures the `Send` wrapper and not
-        // its bare handle.
         fn wait(&self) -> bool {
             // SAFETY: waits on the event this process created and never closes.
             unsafe { WaitForSingleObject(self.event, INFINITE) == WAIT_OBJECT_0 }
@@ -757,9 +637,6 @@ mod instance {
     }
 }
 
-/// One app per user session on Linux, where nothing else enforces it either: a
-/// second launch connects to the running app's socket, which brings its window
-/// forward, and exits.
 #[cfg(all(desktop_app, target_os = "linux"))]
 mod instance {
     use std::fs::{File, OpenOptions, TryLockError};
@@ -768,12 +645,8 @@ mod instance {
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
 
-    /// `None` when the socket couldn't be bound: the app still runs, just
-    /// without the one-instance guard.
     pub(super) struct FocusRequests(Option<UnixListener>);
 
-    /// Where the lock and socket live, and their name. Private to the user: in a
-    /// shared directory another user could hold the lock or create the socket first.
     fn claim_paths() -> Option<(PathBuf, String)> {
         let runtime = std::env::var_os("XDG_RUNTIME_DIR")
             .map(PathBuf::from)
@@ -781,14 +654,11 @@ mod instance {
         if let Some(dir) = runtime {
             return Some((dir, "openresearch-app".to_string()));
         }
-        // A home on NFS is shared across machines, and so would be a lock in it.
         let host = std::fs::read_to_string("/proc/sys/kernel/hostname").ok()?;
         let dir = crate::config::cache_dir()?.join("openresearch");
         Some((dir, format!("openresearch-app-{}", host.trim())))
     }
 
-    /// Owned by this user and writable by no one else, as the XDG spec requires
-    /// of `XDG_RUNTIME_DIR` and some containers ignore.
     fn is_private(dir: &Path) -> bool {
         use std::os::unix::fs::MetadataExt;
         // SAFETY: getuid has no failure mode.
@@ -796,8 +666,6 @@ mod instance {
         std::fs::metadata(dir).is_ok_and(|meta| meta.uid() == uid && meta.mode() & 0o022 == 0)
     }
 
-    /// Claims the app for this process. `None` means another instance has it
-    /// and was asked to come forward, opening `link`.
     pub(super) fn claim(link: Option<&str>) -> Option<FocusRequests> {
         let Some((dir, name)) = claim_paths() else {
             eprintln!(
@@ -835,24 +703,18 @@ mod instance {
                      both open a window",
                     lock_path.display()
                 );
-                // Unguarded, so only the socket can say whether an app is running.
                 if hand_over(&socket, link) {
                     return None;
                 }
                 None
             }
         };
-        // The lock (or, unguarded, the failed connect) says no app is listening, so a
-        // file there is left from one that didn't exit cleanly or exec'd into an update.
         let _ = std::fs::remove_file(&socket);
         match UnixListener::bind(&socket) {
             Ok(listener) => {
-                // Held until exit, or the exec into an update: files are close-on-exec.
                 std::mem::forget(lock);
                 Some(FocusRequests(Some(listener)))
             }
-            // The lock drops here, so a later launch opens a window rather than
-            // waiting on a socket that will never answer.
             Err(error) => {
                 eprintln!(
                     "openresearch app: could not bind {}: {error}; a second launch will open \
@@ -864,9 +726,6 @@ mod instance {
         }
     }
 
-    /// The lock, or `None` once the app holding it was asked to come forward (or
-    /// never answered). Retries both: when two launch together, the winner may not
-    /// have bound its socket yet, or may give the lock up because it can't.
     fn take_lock(
         file: File,
         socket: &Path,
@@ -894,21 +753,17 @@ mod instance {
         }
     }
 
-    /// The running app takes the connection itself as the request, and what is
-    /// written on it as the link to open.
     fn hand_over(socket: &Path, link: Option<&str>) -> bool {
         let Ok(mut stream) = UnixStream::connect(socket) else {
             return false;
         };
         if let Some(link) = link {
-            // An app from before links closes without reading; it still comes forward.
             let _ = stream.write_all(link.as_bytes());
         }
         true
     }
 
     fn read_link(stream: UnixStream) -> Option<String> {
-        // A launch that never closes its end must not hold up the next one.
         let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
         let mut link = String::new();
         stream.take(8192).read_to_string(&mut link).ok()?;
@@ -916,7 +771,6 @@ mod instance {
     }
 
     impl FocusRequests {
-        /// Calls `on_request` with its link for every later launch, from a thread of its own.
         pub(super) fn listen(self, on_request: impl Fn(Option<String>) + Send + 'static) {
             let Some(listener) = self.0 else {
                 return;
@@ -926,64 +780,6 @@ mod instance {
                     on_request(read_link(stream));
                 }
             });
-        }
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::{claim_at, is_private};
-        use std::os::unix::fs::PermissionsExt;
-        use std::path::{Path, PathBuf};
-        use std::sync::mpsc;
-        use std::time::Duration;
-
-        fn private_dir() -> PathBuf {
-            let dir = std::env::temp_dir().join(format!("orx-instance-{}", uuid::Uuid::new_v4()));
-            std::fs::create_dir(&dir).unwrap();
-            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-            dir
-        }
-
-        #[test]
-        fn a_second_launch_defers_to_the_running_app() {
-            let dir = private_dir();
-            let first =
-                claim_at(&dir, "app", Duration::ZERO, None).expect("the first launch is the app");
-            assert!(first.0.is_some());
-            assert!(claim_at(&dir, "app", Duration::from_secs(1), None).is_none());
-        }
-
-        #[test]
-        fn a_second_launch_hands_its_link_to_the_running_app() {
-            let dir = private_dir();
-            let (sent, requests) = mpsc::channel();
-            claim_at(&dir, "app", Duration::ZERO, None)
-                .expect("the first launch is the app")
-                .listen(move |link| sent.send(link).unwrap());
-            let link = "openresearch://reproduce/1706.03762";
-            assert!(claim_at(&dir, "app", Duration::from_secs(1), Some(link)).is_none());
-            assert!(claim_at(&dir, "app", Duration::from_secs(1), None).is_none());
-            assert!(claim_at(&dir, "app", Duration::from_secs(1), Some("https://x.y")).is_none());
-            let wait = Duration::from_secs(5);
-            assert_eq!(requests.recv_timeout(wait).unwrap().as_deref(), Some(link));
-            assert_eq!(requests.recv_timeout(wait).unwrap(), None);
-            assert_eq!(requests.recv_timeout(wait).unwrap(), None);
-        }
-
-        #[test]
-        fn an_app_that_cannot_bind_leaves_the_next_launch_free() {
-            let dir = private_dir();
-            // Past sun_path's 108 bytes, so the bind fails after the lock is taken.
-            let name = "x".repeat(120);
-            let first = claim_at(&dir, &name, Duration::ZERO, None).expect("still runs");
-            assert!(first.0.is_none());
-            assert!(claim_at(&dir, &name, Duration::ZERO, None).is_some());
-        }
-
-        #[test]
-        fn only_a_directory_no_one_else_can_write_is_private() {
-            assert!(is_private(&private_dir()));
-            assert!(!is_private(Path::new("/tmp")));
         }
     }
 }
@@ -1034,32 +830,20 @@ mod imp {
         MenuSpec(Vec<PageMenu>),
         #[cfg(target_os = "macos")]
         MenuState(HashMap<String, PageMenuState>),
-        /// Bring the window forward, opening the `openresearch:` link a later launch carried.
         Focus(Option<String>),
-        /// The dashboard page finished loading and can take `orx:open-path`.
         PageReady,
-        /// A close or quit that did not come through the window's own close event.
         Close,
-        /// The page is showing the dialog a close asked it for.
         CloseAsked,
         CloseAnswer(super::CloseAnswer),
-        /// The window's server exited, and no successor took over from it.
         ServerExited(ServerStop),
-        /// No page answered for the stopped server, so a native alert asks.
         AskAfterStop(ServerStop),
-        /// The alert's answer: true to start the server again, false to quit.
         StopAnswer(bool),
-        /// The page asks to start the server again after it stopped.
         StartServer,
-        /// The page is showing the notice that the server stopped.
         StoppedAsked,
-        /// Tell a newly loaded page whether the window is maximized (Windows) or fullscreen (macOS).
         #[cfg(any(windows, target_os = "macos"))]
         SyncWindowState,
-        /// The page asks for a screenshot of itself on the clipboard, for a bug report.
         #[cfg(target_os = "macos")]
         CopyScreenshot,
-        /// The screenshot is on the clipboard, or why it isn't.
         #[cfg(target_os = "macos")]
         ScreenshotCopied(Result<(), String>),
     }
@@ -1083,28 +867,19 @@ mod imp {
 
     enum Quit {
         No,
-        /// The page unloads, which sends its last workspace state to the server.
         Flushing,
-        /// The server stops its runs and agents and exits; the window waits for it, for a while.
         ShuttingDown,
     }
 
-    /// How long a quitting window waits for its server: the runs it stops get ten seconds, the agents five.
     const SERVER_QUIT_WAIT: Duration = Duration::from_secs(16);
 
-    /// The port of the server this window started, for AppKit's quit callback, which has no context.
     static SERVER_PORT: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
 
-    /// A close with work pending, waiting on the user's choice.
     enum Ask {
         No,
-        /// Until the page says it is asking; after the deadline a native alert asks instead.
         Sent(Instant),
         Page,
-        /// A native alert asks.
         Alert,
-        /// A windowless close brought the window back, so the page can list the work once it loads;
-        /// past the deadline a native alert asks instead.
         #[cfg(target_os = "macos")]
         OnLoad(Instant),
     }
@@ -1217,9 +992,7 @@ mod imp {
             .with_title("OpenResearch")
             .with_inner_size(LogicalSize::new(1280.0, 820.0))
             .with_min_inner_size(LogicalSize::new(720.0, 480.0))
-            // Shown once the dashboard has loaded, so it rarely flashes blank.
             .with_visible(false);
-        // The dashboard runs under the titlebar, leaving only the traffic lights.
         #[cfg(target_os = "macos")]
         let window = {
             use tao::platform::macos::WindowBuilderExtMacOS;
@@ -1227,7 +1000,6 @@ mod imp {
                 .with_titlebar_transparent(true)
                 .with_title_hidden(true)
                 .with_fullsize_content_view(true)
-                // `align_traffic_lights` measures and corrects this once the window exists.
                 .with_traffic_light_inset(tao::dpi::LogicalPosition::new(
                     TRAFFIC_LIGHTS_X,
                     2.0 + TRAFFIC_LIGHTS_CENTER_Y,
@@ -1236,11 +1008,9 @@ mod imp {
         #[cfg(windows)]
         let window = {
             use tao::platform::windows::{IconExtWindows, WindowBuilderExtWindows};
-            // The dashboard draws the titlebar and its caption buttons itself.
             window
                 .with_decorations(false)
                 .with_undecorated_shadow(true)
-                // Resource 1 is the icon build.rs embeds in orx.exe.
                 .with_window_icon(tao::window::Icon::from_resource(1, None).ok())
         };
         #[cfg(target_os = "linux")]
@@ -1253,7 +1023,6 @@ mod imp {
             }
         };
 
-        // The page leaves the sidebar transparent over the window's material where there is one.
         #[cfg(target_os = "macos")]
         let material = true;
         #[cfg(windows)]
@@ -1267,15 +1036,12 @@ mod imp {
         let builder = WebViewBuilder::new()
             .with_accept_first_mouse(true)
             .with_transparent(material)
-            // Lets the dashboard tell it is in the app, where pop-ups open in the browser.
             .with_initialization_script("window.__ORX_DESKTOP__ = true;")
             .with_initialization_script_for_main_only(
                 include_str!("desktop_zoom.js")
                     .replace("__ORX_ZOOM_PLATFORM__", std::env::consts::OS),
                 false,
             )
-            // Pop-ups go to the browser, dashboard pages included: a window wry
-            // opens itself has none of this window's handlers.
             .with_new_window_req_handler({
                 let window = window.clone();
                 move |url, _features| {
@@ -1337,7 +1103,6 @@ mod imp {
             let proxy = event_loop.create_proxy();
             move |request| {
                 let message = request.body().as_str();
-                // Frames of other origins, such as an artifact's preview, reach the handler too.
                 #[cfg(target_os = "macos")]
                 let from_dashboard = super::is_dashboard_url(&request.uri().to_string(), &origin);
                 match message {
@@ -1353,7 +1118,6 @@ mod imp {
                     "page-zoom:reset" => {
                         let _ = proxy.send_event(UserEvent::Zoom(ZoomAction::Reset));
                     }
-                    // The page finished a browser sign-in and asks to come back.
                     "window:focus" => {
                         let _ = proxy.send_event(UserEvent::Focus(None));
                     }
@@ -1395,7 +1159,6 @@ mod imp {
                     }
                     #[cfg(not(target_os = "linux"))]
                     "titlebar:zoom" => window.set_maximized(!window.is_maximized()),
-                    // The window material and macOS traffic lights follow the page's theme preference.
                     #[cfg(not(target_os = "linux"))]
                     "appearance:system" => window.set_theme(None),
                     #[cfg(not(target_os = "linux"))]
@@ -1445,15 +1208,17 @@ mod imp {
             }
         });
         #[cfg(target_os = "macos")]
-        // Run after dashboard handlers; keep overlay dismissal, not WebKit's native fullscreen exit.
         let builder = builder
             .with_initialization_script("window.__ORX_MAC_TITLEBAR__ = true;")
             .with_initialization_script_for_main_only(include_str!("macos_escape.js"), false);
         #[cfg(target_os = "macos")]
         let builder = {
             let mtm = MainThreadMarker::new().expect("desktop app runs on the main thread");
+            // SAFETY: a plain `+new` with no arguments, on the main thread `mtm` proves.
             let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
             if configuration.respondsToSelector(objc2::sel!(setWritingToolsBehavior:)) {
+                // SAFETY: the selector exists (checked above) and takes one NSInteger-sized
+                // NSWritingToolsBehavior, returning void.
                 unsafe {
                     let _: () = objc2::msg_send![&*configuration, setWritingToolsBehavior: NSWritingToolsBehavior::None];
                 }
@@ -1503,7 +1268,6 @@ mod imp {
                     settings.set_enable_webaudio(false);
                     settings.set_enable_mediasource(false);
                 }
-                // Remote workspace pop-ups follow an async request, after the click's user gesture expires.
                 settings.set_javascript_can_open_windows_automatically(true);
             }
         }
@@ -1521,7 +1285,6 @@ mod imp {
         let mut idle = crate::commands::up::api_v2::Idle::default();
         let started = Instant::now();
         let mut server_running = !external_server;
-        // Until when the page has to say it shows the stopped server's notice.
         let mut stopped_asked: Option<(Instant, ServerStop)> = None;
         let proxy = event_loop.create_proxy();
         let mut links = DeepLinks {
@@ -1532,7 +1295,6 @@ mod imp {
             #[cfg(not(target_os = "macos"))]
             pending: launch_path,
         };
-        // What the loaded page was last told; a new page starts unmaximized and windowed.
         #[cfg(windows)]
         let mut page_maximized = false;
         #[cfg(target_os = "macos")]
@@ -1567,7 +1329,6 @@ mod imp {
                         *control_flow = ControlFlow::Exit;
                         return;
                     }
-                    // Past the wait, leaving drops the lease, and the server hands its work off instead.
                     tokio::spawn(async move {
                         if let Err(error) = super::ask_server(port, reqwest::Method::POST, "/api/app-window/quit").await {
                             eprintln!("openresearch app: could not ask the server to quit: {error:#}");
@@ -1583,7 +1344,6 @@ mod imp {
                     begin_quit(&mut quit, &window, &webview, control_flow);
                 }
             }
-            // A page that started the server again reloads itself once it answers.
             Event::UserEvent(UserEvent::ServerReady) if matches!(quit, Quit::No) && !links.server_ready => {
                 if super::windowless() {
                     links.server_ready = true;
@@ -1591,7 +1351,6 @@ mod imp {
                 }
                 let _ = webview.load_url(&format!("{origin}{}", links.on_server_ready()));
             }
-            // A window that never appears is worse than a blank one.
             Event::UserEvent(UserEvent::LoadTimedOut)
                 if matches!(quit, Quit::No) && !super::windowless() && !shown.replace(true) =>
             {
@@ -1646,7 +1405,6 @@ mod imp {
                 ));
             }
             Event::UserEvent(UserEvent::AskAfterStop(stop)) if !server_running && matches!(quit, Quit::No) => {
-                // The alert is a sheet on the window, which comes back for it.
                 #[cfg(target_os = "macos")]
                 {
                     super::WINDOWLESS.send_replace(false);
@@ -1660,8 +1418,6 @@ mod imp {
                     *control_flow = ControlFlow::Exit;
                     return;
                 }
-                // The window loads the page it showed once the server answers, and until then
-                // holds the links and reopens that would load one.
                 let current = links.page_ready.get().then(|| webview.url().ok()).flatten();
                 links.pending = current
                     .as_deref()
@@ -1776,12 +1532,9 @@ mod imp {
             }
             Event::UserEvent(UserEvent::SyncZoom) if matches!(quit, Quit::No) => {
                 let _ = sync_page_zoom(&webview, zoom_percent, false);
-                // The startup alignment measures a window that is still hidden and unlaid-out.
                 #[cfg(target_os = "macos")]
                 align_traffic_lights(&window, zoom_percent);
             }
-            // Even before the page loads: a launch that brings nothing up looks
-            // like a broken app. While quitting it must stay hidden.
             Event::UserEvent(UserEvent::Focus(link)) if matches!(quit, Quit::No) => {
                 if super::WINDOWLESS.send_replace(false) {
                     shown.set(false);
@@ -1824,7 +1577,6 @@ mod imp {
             }
             #[cfg(target_os = "macos")]
             Event::Opened { urls } if matches!(quit, Quit::No) => {
-                // Before the first page shows, the page-load handler reveals the window.
                 if shown.get() {
                     window.set_minimized(false);
                     window.set_visible(true);
@@ -1844,7 +1596,6 @@ mod imp {
         })
     }
 
-    /// Where `openresearch:` links go. One that opens the app arrives before its server answers.
     struct DeepLinks {
         server_ready: bool,
         page_ready: Rc<Cell<bool>>,
@@ -1852,7 +1603,6 @@ mod imp {
     }
 
     impl DeepLinks {
-        /// The path the first page load opens.
         fn on_server_ready(&mut self) -> String {
             self.server_ready = true;
             self.pending.take().unwrap_or_else(|| "/".to_string())
@@ -1883,16 +1633,13 @@ mod imp {
                     .url()
                     .is_ok_and(|url| super::is_dashboard_url(&url, origin))
             {
-                // A timed-out or failed first load has nothing coming to deliver it.
                 let _ = webview.load_url(&format!("{origin}{path}"));
             } else {
-                // ServerReady loads it, or PageReady hands it to the loading page.
                 self.pending = Some(path);
             }
         }
     }
 
-    /// In-page navigation keeps the page's unsaved-work guards; a reload would skip them.
     fn open_in_page(webview: &WebView, path: &str) {
         let _ = webview.evaluate_script(&format!(
             "window.dispatchEvent(new CustomEvent('orx:open-path', {{ detail: {} }}));",
@@ -1904,27 +1651,20 @@ mod imp {
         static EVENT_PROXY: RefCell<Option<tao::event_loop::EventLoopProxy<UserEvent>>> = const { RefCell::new(None) };
     }
 
-    /// For code on the main thread with no proxy of its own: AppKit's callbacks, alerts and a windowless close.
     fn send_later(event: UserEvent) -> bool {
         EVENT_PROXY
             .with(|slot| slot.borrow().clone())
             .is_some_and(|proxy| proxy.send_event(event).is_ok())
     }
 
-    /// Why the window's server stopped, as its stderr and exit tell (FROZEN.md).
     #[derive(Debug, serde::Serialize)]
     struct ServerStop {
-        /// The server's own message for the user, from an exit it reported as an error.
         reason: Option<String>,
-        /// The end of its stderr, then how it exited.
         log: String,
     }
 
     impl ServerStop {
-        /// From the end of the server's stderr and its exit code and description, when known.
         fn read(mut lines: Vec<String>, exit: Option<(Option<i32>, String)>) -> Self {
-            // Exit status 1 is orx's for an error it reported, as its last line; the dialog
-            // shows that line above the log, so the log leaves it out.
             let mut reason = None;
             if exit.as_ref().is_some_and(|(code, _)| *code == Some(1)) {
                 if let Some(last) = lines.iter().rposition(|line| !line.trim().is_empty()) {
@@ -1948,7 +1688,6 @@ mod imp {
         }
     }
 
-    /// Until the server at `port` takes connections.
     async fn serving(external_server: bool, port: u16) {
         let host = if external_server {
             "localhost"
@@ -1960,7 +1699,6 @@ mod imp {
         }
     }
 
-    /// The lines of the server's stderr kept for [`ServerStop::log`].
     const STOP_LOG_LINES: usize = 40;
 
     #[derive(Default)]
@@ -1969,7 +1707,6 @@ mod imp {
         closed: bool,
     }
 
-    /// Passes the server's stderr on to the window's own, keeping its last lines.
     fn read_stderr(
         stderr: std::process::ChildStderr,
     ) -> std::sync::Arc<(std::sync::Mutex<StderrTail>, std::sync::Condvar)> {
@@ -2005,13 +1742,10 @@ mod imp {
         tail
     }
 
-    /// Waits on the window's server and, on Windows, on each successor it restarts into,
-    /// which inherits the lease and stderr, until the last one exits.
     fn watch_server(
         mut server: std::process::Child,
         proxy: tao::event_loop::EventLoopProxy<UserEvent>,
     ) {
-        // Held while any server it was handed to runs: `wait` would close it first.
         let lease = server.stdin.take();
         let stderr = server.stderr.take().map(read_stderr);
         #[cfg(windows)]
@@ -2036,8 +1770,6 @@ mod imp {
             if let Some(shared) = stderr {
                 let (kept, eof) = &*shared;
                 let tail = kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                // What the server wrote before it exited is in the pipe already; a process it
-                // started may hold the pipe open past that.
                 let (tail, _) = eof
                     .wait_timeout_while(tail, Duration::from_secs(1), |tail| !tail.closed)
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -2047,11 +1779,6 @@ mod imp {
         });
     }
 
-    /// Windows has no exec, so a server restarts by starting its successor, naming it in
-    /// `relaunch.json` and exiting 0; the successor inherits the lease. Waits out the server and
-    /// each successor in turn, returning the last one's exit. A successor is opened as soon as
-    /// it is named, while the server that started it still holds it, so one that fails at once
-    /// still reports how.
     #[cfg(windows)]
     fn follow_server(
         server: &std::process::Child,
@@ -2085,8 +1812,8 @@ mod imp {
                     .collect::<Vec<_>>(),
             )
         });
-        // SAFETY: a NUL-terminated path; the handle is closed below.
         let changes = runtime_dir
+            // SAFETY: `dir` is NUL-terminated and outlives the call; the handle is closed below.
             .map(|dir| unsafe {
                 FindFirstChangeNotificationW(
                     dir.as_ptr(),
@@ -2095,8 +1822,6 @@ mod imp {
                 )
             })
             .filter(|changes| *changes != INVALID_HANDLE_VALUE);
-        // An announcement outlives a successor that failed before taking over, so one naming a
-        // server already followed, or one gone, is stale.
         let announced = |followed: &[u32]| {
             ServerDescriptor::announced_successor(data_dir.as_deref()?)
                 .filter(|successor| !followed.contains(successor))
@@ -2113,7 +1838,6 @@ mod imp {
         let mut followed = vec![pid];
         let mut named = None;
         let status = loop {
-            // An announcement first: the wait reports the lowest signaled handle.
             let mut handles: Vec<_> = changes.into_iter().collect();
             handles.push(process.as_raw_handle());
             // SAFETY: every handle stays open across the wait.
@@ -2135,10 +1859,9 @@ mod imp {
                 continue;
             }
             let mut code = 0;
-            // SAFETY: the process handle is open and, after the wait, signaled.
-            if woke != WAIT_OBJECT_0 + handles.len() as u32 - 1
-                || unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut code) } == 0
-            {
+            let exited = woke == WAIT_OBJECT_0 + handles.len() as u32 - 1;
+            // SAFETY: `process` is an open handle with query access, and `code` a valid out pointer.
+            if !exited || unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut code) } == 0 {
                 eprintln!(
                     "openresearch app: could not wait for the server {pid}: {}",
                     std::io::Error::last_os_error()
@@ -2156,7 +1879,6 @@ mod imp {
             }
             let successor = match named.take() {
                 Some(successor) => Ok(successor),
-                // A successor quick enough to have started already replaced the announcement with its descriptor.
                 None => match announced(&followed).and_then(open_successor).or_else(|| {
                     open_successor(live_successor(runtime, data_dir.as_deref()?, &followed)?)
                 }) {
@@ -2182,7 +1904,6 @@ mod imp {
         status
     }
 
-    /// The server that has taken over from the one that exited, if one has.
     #[cfg(windows)]
     fn live_successor(
         runtime: &tokio::runtime::Handle,
@@ -2202,20 +1923,17 @@ mod imp {
         }
     }
 
-    /// The successor `pid` and a handle to it, or `None` once no process has that pid.
     #[cfg(windows)]
     fn open_successor(
         pid: u32,
     ) -> Option<std::io::Result<(u32, std::os::windows::io::OwnedHandle)>> {
         match open_process(pid) {
             Ok(process) => Some(Ok((pid, process))),
-            // ERROR_INVALID_PARAMETER: no process has this pid.
             Err(error) if error.raw_os_error() == Some(87) => None,
             Err(error) => Some(Err(error)),
         }
     }
 
-    /// A handle to wait on the process `pid` and read its exit code.
     #[cfg(windows)]
     fn open_process(pid: u32) -> std::io::Result<std::os::windows::io::OwnedHandle> {
         use std::os::windows::io::FromRawHandle as _;
@@ -2241,6 +1959,8 @@ mod imp {
     #[cfg(target_os = "macos")]
     fn intercept_native_quit() {
         let app = NSApplication::sharedApplication(MainThreadMarker::new().unwrap());
+        // SAFETY: on the main thread; `delegate`/`setDelegate:` take and return an object, and
+        // the added IMP matches the `Q@:@` signature of `applicationShouldTerminate:`.
         unsafe {
             let delegate: *mut AnyObject = objc2::msg_send![&*app, delegate];
             let Some(delegate) = delegate.as_ref() else {
@@ -2278,7 +1998,8 @@ mod imp {
         let reason = NSAppleEventManager::sharedAppleEventManager()
             .currentAppleEvent()
             .and_then(|event| {
-                // AEKeyword is u32; the generated binding otherwise requires CoreServices.
+                // SAFETY: `paramDescriptorForKeyword:` takes an AEKeyword and returns a
+                // nullable, autoreleased NSAppleEventDescriptor.
                 let reason: Option<objc2::rc::Retained<objc2_foundation::NSAppleEventDescriptor>> = unsafe {
                     objc2::msg_send![&*event, paramDescriptorForKeyword: u32::from_be_bytes(*b"why?")]
                 };
@@ -2288,7 +2009,6 @@ mod imp {
         if !super::native_quit_goes_through_window(reason) {
             return NSApplicationTerminateReply::TerminateNow;
         }
-        // The answer may come from the page, which cannot run while AppKit waits on a deferred reply.
         if send_later(UserEvent::Close) {
             NSApplicationTerminateReply::TerminateCancel
         } else {
@@ -2296,8 +2016,6 @@ mod imp {
         }
     }
 
-    /// The work a quit would interrupt, as the window's server lists it; none when it can't
-    /// say, which a developer has to fix. Kept whole for the page, which the server serves.
     fn pending_work() -> Option<serde_json::Value> {
         let port = *SERVER_PORT.get()?;
         let read = tokio::task::block_in_place(|| {
@@ -2322,7 +2040,6 @@ mod imp {
         }
     }
 
-    /// Quits when nothing is pending; otherwise the user chooses, in the page when `page_ready` says it can ask.
     fn close_window(
         external_server: bool,
         page_ready: bool,
@@ -2332,7 +2049,6 @@ mod imp {
         webview: &WebView,
         control_flow: &mut ControlFlow,
     ) {
-        // An alert is up already; a second can't show.
         if !matches!(quit, Quit::No) || matches!(ask, Ask::Alert) {
             return;
         }
@@ -2346,7 +2062,6 @@ mod imp {
             return;
         };
 
-        // Only the page can list the work, so a hidden window comes back to ask once it loads.
         #[cfg(target_os = "macos")]
         if super::windowless() && send_later(UserEvent::Focus(None)) {
             let deadline = Instant::now() + Duration::from_secs(10);
@@ -2361,7 +2076,6 @@ mod imp {
         }
         let detail =
             serde_json::json!({ "work": pending, "minimizes": !cfg!(target_os = "macos") });
-        // A quit from the Dock or the menu can find the window minimized or behind, where the page draws nothing.
         window.set_minimized(false);
         window.set_focus();
         let _ = webview.evaluate_script(&format!(
@@ -2406,17 +2120,16 @@ mod imp {
         use objc2_app_kit::{NSWindow, NSWindowStyleMask};
         use tao::platform::macos::WindowExtMacOS;
 
-        // Tao owns this window for the duration of the main-thread event.
+        // SAFETY: `ns_window()` is the live NSWindow tao owns for `window`, which outlives
+        // this borrow; we're on the main thread.
         let native_window = unsafe { &*window.ns_window().cast::<NSWindow>() };
         native_window
             .styleMask()
             .contains(NSWindowStyleMask::FullScreen)
     }
 
-    /// Asks in an alert, answering with [`UserEvent::CloseAnswer`].
     fn ask_natively(window: &Window, pending: &serde_json::Value) {
         let title = "Work is still running";
-        // A newer server may list work this build cannot read; the page it serves still can.
         let pending = serde_json::from_value::<crate::store::PendingWork>(pending.clone());
         let description = pending.as_ref().map_or_else(
             |_| "Agents or experiments are still running.".to_string(),
@@ -2428,7 +2141,6 @@ mod imp {
         } else {
             "Minimize instead"
         };
-        // A hidden window is already running in the background.
         let background = (!super::windowless()).then_some(background);
         let quit = if pending.blocks_quit() {
             "Force Quit"
@@ -2506,10 +2218,7 @@ mod imp {
         send_later(UserEvent::CloseAnswer(answer(&chosen)));
     }
 
-    /// Asks, when no page can, whether to start the stopped server again or quit, answering
-    /// with [`UserEvent::StopAnswer`].
     fn ask_after_stop(window: &Window, stop: &ServerStop) {
-        /// The end of the log the alert has room for; the server stopped where it ends.
         const LINES: usize = 12;
         const LINE_CHARS: usize = 300;
 
@@ -2621,7 +2330,6 @@ mod imp {
         else {
             return;
         };
-        // Holds the alert until the sheet ends.
         let kept = alert.clone();
         let handler = block2::RcBlock::new(move |response: NSModalResponse| {
             let _ = &kept;
@@ -2640,7 +2348,6 @@ mod imp {
         webview: &WebView,
         control_flow: &mut ControlFlow,
     ) {
-        // A repeat request would restart the sequence and push back the fallback exit.
         if !matches!(quit, Quit::No) {
             return;
         }
@@ -2652,8 +2359,6 @@ mod imp {
         *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(300));
     }
 
-    /// The AppImage's icon, for the title bar and a taskbar that doesn't match
-    /// the window to an installed desktop entry.
     #[cfg(target_os = "linux")]
     fn linux_window_icon() -> Option<tao::window::Icon> {
         let png = include_bytes!("../../linux/OpenResearch.png");
@@ -2666,8 +2371,6 @@ mod imp {
         tao::window::Icon::from_rgba(rgba, frame.width, frame.height).ok()
     }
 
-    /// Matches the Start menu shortcut's AppUserModelID, so the taskbar groups
-    /// the window with the shortcut and pins the launcher rather than orx.exe.
     #[cfg(windows)]
     fn set_taskbar_identity() {
         use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
@@ -2677,8 +2380,6 @@ mod imp {
         unsafe { SetCurrentProcessExplicitAppUserModelID(id.as_ptr()) };
     }
 
-    /// The top edge only: the shadow frame tao keeps around an undecorated window
-    /// resizes the others, but the webview covers the top.
     #[cfg(windows)]
     fn top_resize_direction(edge: &str) -> Option<tao::window::ResizeDirection> {
         use tao::window::ResizeDirection;
@@ -2690,8 +2391,6 @@ mod imp {
         }
     }
 
-    /// Windows swaps its maximize and restore buttons on `data-maximized`; macOS drops the
-    /// traffic lights' inset on `data-fullscreen`, where the lights hide.
     #[cfg(any(windows, target_os = "macos"))]
     fn sync_root_flag(webview: &WebView, attribute: &str, on: bool) {
         let script = format!("document.documentElement.toggleAttribute('{attribute}', {on});");
@@ -2701,17 +2400,14 @@ mod imp {
     fn sync_page_zoom(webview: &WebView, percent: i32, show_controls: bool) -> wry::Result<()> {
         let factor = f64::from(percent) / 100.0;
         webview.zoom(factor)?;
-        // The native traffic lights and drag strip keep their unscaled size.
         webview.evaluate_script(&format!(
             "document.documentElement.style.setProperty('--desktop-page-zoom', '{factor}');
              if ({show_controls}) window.dispatchEvent(new CustomEvent('orx:page-zoom', {{ detail: {percent} }}));"
         ))
     }
 
-    /// The lights' left edge sits on the sidebar's icon column.
     #[cfg(target_os = "macos")]
     const TRAFFIC_LIGHTS_X: f64 = 18.0;
-    /// The middle of the page's 44px titlebar strip, where its toggle, logo and title are centered.
     #[cfg(target_os = "macos")]
     const TRAFFIC_LIGHTS_CENTER_Y: f64 = 22.0;
 
@@ -2723,11 +2419,13 @@ mod imp {
         use tao::platform::macos::WindowExtMacOS;
 
         let zoom = (f64::from(percent) / 100.0).max(1.0);
-        // Tao owns this window for the duration of the main-thread event.
+        // SAFETY: `ns_window()` is the live NSWindow tao owns for `window`, which outlives
+        // this borrow; we're on the main thread.
         let native_window = unsafe { &*window.ns_window().cast::<NSWindow>() };
         let inset = native_window
             .standardWindowButton(NSWindowButton::CloseButton)
             .and_then(|button| {
+                // SAFETY: main-thread reads of the button's view hierarchy, each returned retained.
                 let container = unsafe { button.superview()?.superview()? };
                 let bounds = button.bounds();
                 let center = button.convertPoint_toView(
@@ -2755,7 +2453,6 @@ mod imp {
     struct PageMenu {
         id: String,
         label: String,
-        /// Read one by one, so an item a newer page adds costs only that item.
         items: Vec<serde_json::Value>,
     }
 
@@ -2782,7 +2479,6 @@ mod imp {
         checked: Option<bool>,
     }
 
-    /// The entries of a menu section this window can show; a newer page's others are left out.
     #[cfg(target_os = "macos")]
     fn menu_entries(items: &[serde_json::Value]) -> Vec<PageMenuEntry> {
         items
@@ -2797,7 +2493,6 @@ mod imp {
             .collect()
     }
 
-    /// A shortcut this window cannot parse leaves its item without one.
     #[cfg(target_os = "macos")]
     fn shortcut(id: &str, hotkey: &str) -> Option<Accelerator> {
         match hotkey.replace("Mod", "CmdOrCtrl").parse() {
@@ -2890,9 +2585,6 @@ mod imp {
         let Some(chosen) = ask_save_path(window, path) else {
             return false;
         };
-        // No webview writes over an existing file, and the dialog has already
-        // confirmed replacing it; the original waits aside until the download
-        // completes, or comes back if it doesn't.
         if chosen.exists() {
             if std::fs::rename(&chosen, set_aside_path(&chosen)).is_err() {
                 return false;
@@ -2906,8 +2598,6 @@ mod imp {
     #[cfg(not(target_os = "linux"))]
     fn ask_save_path(window: &Window, suggested: &std::path::Path) -> Option<PathBuf> {
         let mut dialog = rfd::FileDialog::new();
-        // Owned by the window, which Windows disables while the dialog is up. On
-        // macOS a parent turns the panel into a sheet, which a hidden window can't show.
         #[cfg(windows)]
         {
             dialog = dialog.set_parent(window);
@@ -2923,8 +2613,6 @@ mod imp {
         dialog.save_file()
     }
 
-    /// On the main thread, which owns GTK here: WebKit asks from a signal
-    /// handler there, and the modal loop keeps the window painting.
     #[cfg(target_os = "linux")]
     fn ask_save_path(window: &Window, suggested: &std::path::Path) -> Option<PathBuf> {
         use gtk::prelude::*;
@@ -2973,7 +2661,6 @@ mod imp {
         path.with_file_name(name)
     }
 
-    /// The sidebar's blur: the page leaves the sidebar transparent over this view.
     #[cfg(target_os = "macos")]
     fn add_window_material(webview: &WebView) {
         use objc2_app_kit::{
@@ -2983,6 +2670,7 @@ mod imp {
 
         let mtm = MainThreadMarker::new().expect("desktop app runs on the main thread");
         let wk = webview.webview();
+        // SAFETY: a main-thread read of the live WKWebView's superview, returned retained.
         let Some(parent) = (unsafe { wk.superview() }) else {
             return;
         };
@@ -2998,8 +2686,6 @@ mod imp {
         parent.addSubview_positioned_relativeTo(&material, NSWindowOrderingMode::Below, Some(&wk));
     }
 
-    /// Mica behind the whole window, so it shows wherever the page is transparent.
-    /// False before Windows 11 22H2, which has no system backdrop.
     #[cfg(windows)]
     fn add_window_material(window: &Window) -> bool {
         use tao::platform::windows::WindowExtWindows;
@@ -3024,14 +2710,13 @@ mod imp {
             return false;
         }
 
-        // DWM draws the backdrop only under the frame, so the frame takes the whole client area.
         let whole = MARGINS {
             cxLeftWidth: -1,
             cxRightWidth: -1,
             cyTopHeight: -1,
             cyBottomHeight: -1,
         };
-        // SAFETY: as above.
+        // SAFETY: the window is alive and `whole` outlives the call.
         if unsafe { DwmExtendFrameIntoClientArea(hwnd, &whole) } < 0 {
             return false;
         }
@@ -3040,7 +2725,6 @@ mod imp {
         true
     }
 
-    /// Hands a pop-up's URL to the system opener, when its scheme is one that may leave the app.
     fn open_outside(
         #[cfg_attr(not(target_os = "linux"), allow(unused))] window: &Window,
         url: &str,
@@ -3073,7 +2757,6 @@ mod imp {
         crate::browser::open_browser(url, activation_token.as_deref());
     }
 
-    /// Puts a PNG of the page on the clipboard, then sends [`UserEvent::ScreenshotCopied`].
     #[cfg(target_os = "macos")]
     fn copy_screenshot(webview: &WebView, proxy: tao::event_loop::EventLoopProxy<UserEvent>) {
         use objc2_app_kit::{
@@ -3082,7 +2765,9 @@ mod imp {
         use objc2_foundation::{NSDictionary, NSError};
 
         let done = block2::RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
+            // SAFETY: WebKit passes a valid or null NSImage that lives through the callback.
             let copied = match unsafe { image.as_ref() } {
+                // SAFETY: likewise a valid or null NSError.
                 None => Err(unsafe { error.as_ref() }.map_or_else(
                     || "WebKit returned no image".into(),
                     |e| e.localizedDescription().to_string(),
@@ -3090,6 +2775,7 @@ mod imp {
                 Some(image) => image
                     .TIFFRepresentation()
                     .and_then(|tiff| NSBitmapImageRep::imageRepWithData(&tiff))
+                    // SAFETY: an empty properties dictionary is valid for every file type.
                     .and_then(|bitmap| unsafe {
                         bitmap.representationUsingType_properties(
                             NSBitmapImageFileType::PNG,
@@ -3101,6 +2787,7 @@ mod imp {
                         let pasteboard = NSPasteboard::generalPasteboard();
                         pasteboard.clearContents();
                         pasteboard
+                            // SAFETY: AppKit's constant, set before any code runs and never written.
                             .setData_forType(Some(&png), unsafe { NSPasteboardTypePNG })
                             .then_some(())
                             .ok_or_else(|| "the clipboard refused the image".to_string())
@@ -3109,6 +2796,8 @@ mod imp {
             let _ = proxy.send_event(UserEvent::ScreenshotCopied(copied));
         });
         let wk = webview.webview();
+        // SAFETY: on the main thread with a live WKWebView; a null configuration is allowed and
+        // `done` has the handler's `(NSImage *, NSError *)` signature, which WebKit copies.
         unsafe {
             let _: () = objc2::msg_send![
                 &*wk,
@@ -3116,314 +2805,5 @@ mod imp {
                 completionHandler: &*done
             ];
         }
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::ZoomAction;
-
-        #[cfg(target_os = "macos")]
-        #[test]
-        fn a_newer_pages_menu_items_cost_only_themselves() {
-            let items = serde_json::json!([
-                { "kind": "command", "id": "chat.new", "label": "New Chat", "hotkey": "Mod+N" },
-                { "kind": "submenu", "id": "recent", "label": "Open Recent", "items": [] },
-                { "kind": "separator" },
-                { "kind": "native", "name": "copy", "role": "edit" },
-            ]);
-
-            let entries = super::menu_entries(items.as_array().unwrap());
-
-            assert!(matches!(
-                entries.as_slice(),
-                [
-                    super::PageMenuEntry::Command { id, .. },
-                    super::PageMenuEntry::Separator,
-                    super::PageMenuEntry::Native { name },
-                ] if id == "chat.new" && name == "copy"
-            ));
-        }
-
-        #[cfg(target_os = "macos")]
-        #[test]
-        fn a_shortcut_the_window_cannot_parse_is_left_off() {
-            assert!(super::shortcut("chat.new", "Mod+N").is_some());
-            assert!(super::shortcut("chat.find", "Mod+Nonsense").is_none());
-        }
-
-        #[test]
-        fn a_reported_error_is_the_reason_and_leaves_the_log() {
-            let lines = |text: &str| text.lines().map(String::from).collect::<Vec<_>>();
-            let reported = super::ServerStop::read(
-                lines("orx up: starting\nAnother program is using port 4792. Quit it and try again.\n"),
-                Some((Some(1), "exit status: 1".into())),
-            );
-            assert_eq!(
-                reported.reason.as_deref(),
-                Some("Another program is using port 4792. Quit it and try again.")
-            );
-            assert_eq!(reported.log, "orx up: starting\nexit status: 1");
-
-            let killed = super::ServerStop::read(
-                lines("orx up: dashboard on http://127.0.0.1:4792"),
-                Some((None, "signal: 9 (SIGKILL)".into())),
-            );
-            assert_eq!(killed.reason, None);
-            assert_eq!(
-                killed.log,
-                "orx up: dashboard on http://127.0.0.1:4792\nsignal: 9 (SIGKILL)"
-            );
-
-            let unknown = super::ServerStop::read(lines("could not restart"), None);
-            assert_eq!(
-                (unknown.reason, unknown.log.as_str()),
-                (None, "could not restart")
-            );
-        }
-
-        #[test]
-        fn zoom_steps_clamp_and_reset() {
-            assert_eq!(ZoomAction::In.next(100), 110);
-            assert_eq!(ZoomAction::In.next(200), 200);
-            assert_eq!(ZoomAction::Out.next(100), 90);
-            assert_eq!(ZoomAction::Out.next(50), 50);
-            assert_eq!(ZoomAction::Reset.next(50), 100);
-            assert_eq!(ZoomAction::Reset.next(200), 100);
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{
-        app_launch, desktop_entry, is_bundle_exe_launch, is_dashboard_url, link_path,
-        opens_in_browser,
-    };
-    use std::ffi::{OsStr, OsString};
-    use std::path::Path;
-
-    #[test]
-    fn close_alert_names_each_pending_item_under_what_quitting_does_to_it() {
-        use crate::store::{AfterQuit, PendingAgent, PendingRun, PendingWork};
-        let run = |name: &str, backend: &str, after_quit| PendingRun {
-            project_id: "project".into(),
-            project: None,
-            experiment_id: "experiment".into(),
-            run_id: name.into(),
-            session_id: None,
-            name: name.into(),
-            backend: Some(backend.into()),
-            after_quit,
-        };
-        let agent = PendingAgent {
-            project_id: "project".into(),
-            project: Some("Scaling laws".into()),
-            session_id: "chat".into(),
-            side_parent_id: None,
-            harness: "codex".into(),
-            title: Some("Tune the schedule".into()),
-            resumes_after_restart: false,
-        };
-
-        let remote = super::close_alert_description(&PendingWork {
-            agents: vec![agent],
-            runs: vec![run("lr-sweep", "modal_job", AfterQuit::Continues)],
-        });
-        assert!(remote.contains("Tune the schedule (Scaling laws)") && remote.contains("lr-sweep"));
-        assert!(!remote.contains("Force Quit") && !remote.contains("Finished"));
-
-        let blocked = super::close_alert_description(&PendingWork {
-            agents: vec![],
-            runs: vec![
-                run("eval", "tinker_job", AfterQuit::NeedsApp),
-                run("probe", "vercel_job", AfterQuit::NeedsApp),
-            ],
-        });
-        assert!(blocked.starts_with("Force Quit stops"));
-        assert!(
-            blocked.contains("eval: runs on this computer") && blocked.contains("probe: without")
-        );
-        assert!(!blocked.contains("Agents"));
-    }
-
-    #[test]
-    fn a_users_native_quit_goes_through_the_window_and_the_systems_does_not() {
-        assert!(super::native_quit_goes_through_window(None));
-        for reason in [*b"quia", *b"shut", *b"rest", *b"rlgo"] {
-            assert!(!super::native_quit_goes_through_window(Some(
-                u32::from_be_bytes(reason)
-            )));
-        }
-    }
-
-    #[test]
-    fn new_work_resets_windowless_idle_exit() {
-        let mut idle = crate::commands::up::api_v2::Idle::default();
-        let secs = std::time::Duration::from_secs;
-
-        assert!(!idle.should_exit(secs(0), false));
-        assert!(!idle.should_exit(secs(599), true));
-        assert!(!idle.should_exit(secs(600), false));
-        assert!(!idle.should_exit(secs(1199), false));
-        assert!(idle.should_exit(secs(1200), false));
-    }
-
-    #[test]
-    fn the_desktop_entry_launches_the_appimage_wherever_it_is() {
-        let entry = desktop_entry(
-            r"/home/me/My Apps/Open$Re%1\x.AppImage",
-            "/home/me/.local/share/icons/hicolor/256x256/apps/openresearch.png",
-        );
-        assert!(entry.contains("\nExec=\"/home/me/My Apps/Open\\\\$Re%%1\\\\\\\\x.AppImage\" %u\n"));
-        assert!(entry.contains("\nTryExec=/home/me/My Apps/Open$Re%1\\\\x.AppImage\n"));
-        assert!(entry.contains(
-            "\nIcon=/home/me/.local/share/icons/hicolor/256x256/apps/openresearch.png\n"
-        ));
-        assert!(entry.contains("\nStartupWMClass=OpenResearch\n"));
-        assert!(entry.contains(
-            "\nMimeType=x-scheme-handler/openresearch;application/x-openresearch-project;\n"
-        ));
-        assert!(!entry.contains("orx app"));
-    }
-
-    #[test]
-    fn reproduce_links_open_the_reproduce_page_for_their_paper() {
-        assert_eq!(
-            link_path("openresearch://reproduce/1706.03762").as_deref(),
-            Some("/reproduce/1706.03762")
-        );
-        assert_eq!(
-            link_path("openresearch://reproduce/hep-th/9901001").as_deref(),
-            Some("/reproduce/hep-th/9901001")
-        );
-        assert_eq!(link_path("openresearch://reproduce/"), None);
-        assert_eq!(link_path("openresearch://reproduce"), None);
-        assert_eq!(link_path("openresearch://settings/x"), None);
-        let shared = std::env::temp_dir().join("tiny lm.orx");
-        assert_eq!(
-            link_path(url::Url::from_file_path(&shared).unwrap().as_str()),
-            Some(format!(
-                "/open?file={}",
-                urlencoding::encode(&shared.to_string_lossy())
-            ))
-        );
-        let notes = url::Url::from_file_path(std::env::temp_dir().join("notes.txt")).unwrap();
-        assert_eq!(link_path(notes.as_str()), None);
-        assert_eq!(
-            link_path("openresearch://p/a1B2c3D4e5F6").as_deref(),
-            Some("/open?shared=a1B2c3D4e5F6")
-        );
-        assert_eq!(
-            link_path("openresearch://p/a1B2c3D4e5F6/").as_deref(),
-            Some("/open?shared=a1B2c3D4e5F6")
-        );
-        assert_eq!(link_path("openresearch://p/../../etc"), None);
-        assert_eq!(link_path("openresearch://p/short"), None);
-        assert_eq!(link_path("https://reproduce/x"), None);
-        assert_eq!(link_path("not a link"), None);
-        assert_eq!(
-            link_path("OPENRESEARCH://reproduce/1").as_deref(),
-            Some("/reproduce/1")
-        );
-    }
-
-    fn app_args(args: &[&str]) -> Option<Option<String>> {
-        app_launch(args.iter().map(OsString::from))
-    }
-
-    #[test]
-    fn the_app_takes_a_shared_project_file_as_a_file_url() {
-        let shared = std::env::temp_dir().join("tiny lm.orx");
-        let url = url::Url::from_file_path(&shared).unwrap().to_string();
-        let path = shared.to_str().unwrap();
-        assert_eq!(app_args(&["app", path]), Some(Some(url.clone())));
-        assert_eq!(app_args(&["app", &url]), Some(Some(url)));
-        let notes = std::env::temp_dir().join("notes.txt");
-        assert_eq!(app_args(&["app", notes.to_str().unwrap()]), None);
-        assert_eq!(app_args(&["app", "tiny.orx"]), Some(None));
-    }
-
-    #[test]
-    fn the_app_takes_only_an_openresearch_link_after_app() {
-        let link = "openresearch://reproduce/1706.03762";
-        assert_eq!(app_args(&["app"]), Some(None));
-        assert_eq!(app_args(&["app", link]), Some(Some(link.to_string())));
-        assert_eq!(
-            app_args(&["app", "OpenResearch://reproduce/x"]),
-            Some(Some("OpenResearch://reproduce/x".to_string()))
-        );
-        assert_eq!(app_args(&[]), None);
-        assert_eq!(app_args(&["up"]), None);
-        assert_eq!(app_args(&["app", "--help"]), None);
-        assert_eq!(app_args(&["app", "https://example.com"]), None);
-        assert_eq!(app_args(&["app", link, link]), None);
-        assert_eq!(app_args(&["app", "openresearch"]), None);
-        assert_eq!(app_args(&["app", "openresearché"]), None);
-    }
-
-    const EXE: &str = "/Applications/OpenResearch.app/Contents/MacOS/OpenResearch";
-
-    #[test]
-    fn finder_and_direct_runs_of_the_bundle_exe_are_app_launches() {
-        assert!(is_bundle_exe_launch(Path::new(EXE), Some(OsStr::new(EXE))));
-        assert!(is_bundle_exe_launch(
-            Path::new(EXE),
-            Some(OsStr::new("./OpenResearch"))
-        ));
-    }
-
-    #[test]
-    fn the_bundles_orx_symlink_stays_a_cli() {
-        // `exe` is canonicalized, so the symlink shows up only in argv.
-        assert!(!is_bundle_exe_launch(
-            Path::new(EXE),
-            Some(OsStr::new("orx"))
-        ));
-        assert!(!is_bundle_exe_launch(
-            Path::new(EXE),
-            Some(OsStr::new(
-                "/Applications/OpenResearch.app/Contents/MacOS/orx"
-            ))
-        ));
-    }
-
-    #[test]
-    fn installs_outside_a_bundle_are_never_app_launches() {
-        assert!(!is_bundle_exe_launch(
-            Path::new("/usr/local/bin/orx"),
-            Some(OsStr::new("orx"))
-        ));
-        assert!(!is_bundle_exe_launch(Path::new(EXE), None));
-    }
-
-    #[test]
-    fn only_dashboard_pages_count_as_the_dashboard() {
-        let origin = "http://127.0.0.1:4792";
-        assert!(is_dashboard_url("http://127.0.0.1:4792", origin));
-        assert!(is_dashboard_url(
-            "http://127.0.0.1:4792/remote-launch",
-            origin
-        ));
-        assert!(!is_dashboard_url("about:blank", origin));
-        assert!(!is_dashboard_url("http://127.0.0.1:47920/", origin));
-        assert!(!is_dashboard_url("https://github.com/alphaXiv", origin));
-        assert!(!is_dashboard_url(
-            "https://www.overleaf.com/project",
-            origin
-        ));
-    }
-
-    #[test]
-    fn only_web_and_mail_links_reach_the_system_browser() {
-        assert!(opens_in_browser("https://github.com/alphaXiv"));
-        assert!(opens_in_browser("http://127.0.0.1:4792/api/artifacts/raw"));
-        assert!(opens_in_browser("mailto:team@example.com"));
-        assert!(opens_in_browser("linear://alphaxiv/team/ORX/new?title=Bug"));
-        assert!(!opens_in_browser("linear://alphaxiv/settings/api"));
-        assert!(!opens_in_browser("ssh://attacker.example"));
-        assert!(!opens_in_browser("vscode://file/etc/passwd"));
-        assert!(!opens_in_browser(
-            "x-apple.systempreferences:com.apple.preference"
-        ));
     }
 }

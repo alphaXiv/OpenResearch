@@ -2,16 +2,12 @@ use super::*;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-/// One look the watcher took, or is about to take, at a chat's runs.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WatchLook {
     pub id: i64,
     pub chat_session_id: String,
-    /// `change`, `ceiling`, `manual` or `terminal`.
     pub kind: String,
-    /// `prepared`, `sent`, `done`, `interrupted` or `error`.
     pub state: String,
-    /// What made the look due, in words.
     pub reason: String,
     pub created_at: i64,
     pub done_at: Option<i64>,
@@ -21,28 +17,19 @@ pub(crate) struct WatchLook {
     pub error: Option<String>,
 }
 
-/// What one look did for one of its runs.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WatchLookRun {
     pub run_id: String,
-    /// The run's name in the look's digest and reply: `r1`, `r2`, …
     pub key: String,
-    /// `subject` for a run the look is about, `rider` for a live sibling a terminal look takes along.
     pub role: String,
-    /// `line`, `same` or `flag` for an answer, `error` or `interrupted` for none; None while pending.
     pub result: Option<String>,
     pub template: Option<String>,
-    /// The template filled with the numbers of its moment.
     pub text: Option<String>,
-    /// The bar's fraction at the look.
     pub whole: Option<f64>,
-    /// What the sentence stood on, checked on every new point.
     pub basis: Value,
-    /// How far the look read the run's log, and the kinds of warning it had seen.
     pub cursor: Value,
 }
 
-/// What a finished look wrote for one run.
 pub(crate) struct LookResult {
     pub run_id: String,
     pub result: String,
@@ -53,7 +40,6 @@ pub(crate) struct LookResult {
     pub cursor: Value,
 }
 
-/// How many times a run's last look is taken before its failure stands.
 const TERMINAL_TRIES: i64 = 2;
 
 pub(crate) type WatchCount = (String, u64, u64, String);
@@ -100,7 +86,6 @@ fn row_to_look_run(row: &rusqlite::Row, start: usize) -> rusqlite::Result<WatchL
 }
 
 impl Store {
-    /// Records a look before it is taken: its runs, each under its key, are fixed from here on.
     pub(crate) fn prepare_watch_look(
         tx: &rusqlite::Transaction<'_>,
         chat_session_id: &str,
@@ -144,7 +129,6 @@ impl Store {
         Ok(id)
     }
 
-    /// Claims the first send only while the look is prepared and watching is enabled.
     pub(crate) fn watch_look_sent(&self, id: i64) -> Result<bool> {
         Ok(self.conn.execute(
             "UPDATE watch_looks SET state = 'sent'
@@ -154,8 +138,6 @@ impl Store {
         )? > 0)
     }
 
-    /// Settles a look that was sent: its state, what it cost, its summary, what it wrote for
-    /// each run and the flags it raised, in one transaction.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn finish_watch_look(
         &self,
@@ -192,7 +174,6 @@ impl Store {
         let flags = flags
             .iter()
             .filter(|flag| runs.iter().any(|row| row.run_id == flag.run_id));
-        // A look's flag on a run with one still open joins that one, as what the look noted.
         let raised = self.append_flags(flags.clone(), now)?;
         let mut noted = BTreeSet::new();
         for (flag, raise) in flags.zip(raised) {
@@ -248,10 +229,8 @@ impl Store {
         Ok(())
     }
 
-    /// Looks a stopped `orx up` left behind. Each sent one is recorded as interrupted, since its
-    /// model may have answered and is never asked again; the prepared ones are returned, to take.
     pub(crate) fn recover_watch_looks(&self, now: i64) -> Result<Vec<WatchLook>> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.begin_immediate()?;
         tx.execute(
             "UPDATE watch_look_runs SET result = 'interrupted'
              WHERE result IS NULL AND look_id IN (SELECT id FROM watch_looks WHERE state = 'sent')",
@@ -269,7 +248,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// The chat's looks still to take, oldest first.
     pub(crate) fn prepared_watch_looks(&self, chat_session_id: &str) -> Result<Vec<WatchLook>> {
         let mut stmt = self.conn.prepare(&format!(
             "{SELECT_LOOK} WHERE chat_session_id = ?1 AND state = 'prepared' ORDER BY id"
@@ -278,7 +256,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// Every chat with a look still to take.
     pub(crate) fn prepared_watch_looks_chats(&self) -> Result<Vec<String>> {
         let mut stmt = self
             .conn
@@ -303,7 +280,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// The run's looks, oldest first, at most the newest `limit`.
     pub(crate) fn run_watch_looks(
         &self,
         run_id: &str,
@@ -325,7 +301,6 @@ impl Store {
         Ok(looks)
     }
 
-    /// Each of the run's looks with the other runs it covered, by their experiments' names.
     pub(crate) fn watch_look_company(&self, run_id: &str) -> Result<Vec<(i64, Option<String>)>> {
         let mut stmt = self.conn.prepare(
             "SELECT o.look_id, COALESCE(NULLIF(TRIM(e.title), ''), e.slug, x.experiment_id)
@@ -339,7 +314,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// Changes whenever a look settles for the run or one of its counts moves.
     pub(crate) fn run_watch_version(&self, run_id: &str) -> Result<String> {
         Ok(self.conn.query_row(
             "SELECT (SELECT IFNULL(MAX(look_id), 0) || ':' || COUNT(result) FROM watch_look_runs WHERE run_id = ?1)
@@ -349,7 +323,6 @@ impl Store {
         )?)
     }
 
-    /// The chat's pending looks and those from `since` on, oldest first.
     pub(crate) fn chat_has_watch_look_since(&self, chat: &str, since: i64) -> Result<bool> {
         Ok(self.conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM watch_looks WHERE chat_session_id = ?1
@@ -401,8 +374,6 @@ impl Store {
         Ok(())
     }
 
-    /// The model the user picked to watch the chat with: None for no pick, `Some(None)` for the
-    /// chat's own model, else a route's id.
     pub(crate) fn chat_watch_route(&self, chat: &str) -> Result<Option<Option<String>>> {
         Ok(self
             .conn
@@ -431,7 +402,6 @@ impl Store {
         )?)
     }
 
-    /// The chat that last looked at the run, which keeps watching it.
     pub(crate) fn run_watch_owner(&self, run_id: &str) -> Result<Option<String>> {
         Ok(self
             .conn
@@ -444,7 +414,6 @@ impl Store {
             .optional()?)
     }
 
-    /// How far each counted pattern has read the run's log: its count, the next byte, the log's identity.
     pub(crate) fn watch_counts(&self, run_id: &str) -> Result<Vec<WatchCount>> {
         let mut stmt = self.conn.prepare(
             "SELECT pattern, lines, offset, ident FROM watch_counts WHERE run_id = ?1 ORDER BY pattern",
@@ -460,7 +429,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// A look's backfill may have advanced the cursor while the watcher read its log.
     pub(crate) fn advance_watch_count(
         &self,
         run_id: &str,
@@ -505,7 +473,6 @@ impl Store {
 }
 
 impl Store {
-    /// Runs that ended at `since` or later, newest first.
     pub(crate) fn runs_ended_since(&self, since: i64) -> Result<Vec<StoredRun>> {
         let mut stmt = self.conn.prepare(&format!(
             "{SELECT_RUN} WHERE ended_at >= ?1 ORDER BY ended_at DESC LIMIT 256"
@@ -514,7 +481,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// The chats that follow a run, the one that launched it first, then by when they subscribed.
     pub(crate) fn run_followers(&self, run_id: &str) -> Result<Vec<String>> {
         let mut stmt = self.conn.prepare(
             "SELECT chat_session_id FROM (
@@ -526,8 +492,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// Whether the run needs no more looks after it ended: one answered, or is still to answer,
-    /// or [`TERMINAL_TRIES`] of them failed.
     pub(crate) fn run_watch_terminal_done(&self, run_id: &str) -> Result<bool> {
         Ok(self.conn.query_row(
             "SELECT COUNT(CASE WHEN r.result IS NULL OR r.result IN ('line', 'same', 'flag') THEN 1 END) > 0

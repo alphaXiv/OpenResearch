@@ -24,8 +24,6 @@ import { runActive, runDisplay, runStoppable } from "../runDisplay";
 
 export type ExperimentView = "overview" | "terminal" | "trackio";
 
-/** An experiment's detail view, rendered as end-pane tab content. Mount it
- *  keyed by `${experiment.id}:${view}` so per-view state resets on switch. */
 export function DetailDrawer({
   experiment,
   experiments,
@@ -44,7 +42,6 @@ export function DetailDrawer({
 }: {
   experiment: Experiment;
   experiments: Experiment[];
-  /** Owning project — supplies owner/repo for the GitHub branch link. */
   project: Project;
   view: ExperimentView;
   runs: Run[];
@@ -55,7 +52,6 @@ export function DetailDrawer({
   onOpenCode: (view: CodeView, intent: TabOpenIntent) => void;
   onOpenExperiment: (id: string, intent: TabOpenIntent) => void;
   onOpenFile: (path: string, sessionId: string | null | undefined, line: number | undefined, exp: string | undefined, ref: string | undefined, intent: TabOpenIntent) => void;
-  /** Where the user asked a run's log to open; the log of that run takes it. */
   logSeek?: (LogSeek & { runId: string }) | null;
   onLogSeekTaken?: (seek: LogSeek) => void;
 }) {
@@ -98,11 +94,6 @@ export function DetailDrawer({
   );
 }
 
-/**
- * A run's terminal output, or its Trackio charts, filling the whole pane. The
- * bar above carries the stop button, the run's status and a history switcher —
- * mirror of openresearch.sh's ExperimentFullView TerminalView.
- */
 function TerminalView({
   experiment,
   expRuns,
@@ -140,14 +131,11 @@ function TerminalView({
     ? trackioRunUrl(trackio, selectedRun.id, { theme })
     : null;
   const display = selectedRun && runDisplay(selectedRun);
-  // expRuns is newest-first, so the oldest run is #1. Number a run by its
-  // position from the end of the list.
   const runNumber = (id: string) => {
     const idx = expRuns.findIndex((r) => r.id === id);
     return idx === -1 ? expRuns.length : expRuns.length - idx;
   };
 
-  // Close the history dropdown on outside click.
   useEffect(() => {
     if (!historyOpen) return;
     const onDown = (e: MouseEvent) => {
@@ -227,7 +215,7 @@ function TerminalView({
                   <MenuItem
                     key={r.id}
                     className="justify-start"
-                    active={r.id === selectedRun?.id}
+                    active={r.id === selectedRun.id}
                     onClick={() => {
                       onSelectRun(r.id);
                       setHistoryOpen(false);
@@ -262,8 +250,6 @@ function TerminalView({
             {trackioQuery.isPending ? m.common_loading() : trackioQuery.error?.message ?? m.detail_drawer_trackio_no_data()}
           </div>
         ) : selectedRun ? (
-          // Key by run id so switching runs in the history dropdown remounts
-          // the terminal with the selected run's output.
           <LogTerminal key={selectedRun.id} run={selectedRun} seek={logSeek?.runId === selectedRun.id ? logSeek : null} onSeekTaken={onLogSeekTaken} />
         ) : (
           <div className="term-empty h-full flex items-center justify-center p-6 text-center text-sm text-muted">{selectedRunId ? m.model_picker_unavailable() : m.detail_drawer_no_runs_yet_ask_the_agent_to_launch()}</div>

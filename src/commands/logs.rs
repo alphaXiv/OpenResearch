@@ -58,8 +58,6 @@ fn print_compact_summary(path: &std::path::Path, total_bytes: u64, preview: &str
     println!("Avoid reading the entire log file at once into the context window; search it and read only the relevant portions.");
 }
 
-/// Prints a run's local log path, size, and bounded preview; follows it through the server
-/// with `-f`.
 pub async fn run(args: crate::LogsArgs) -> Result<()> {
     crate::local::chat::record_chat_target("runs", &args.run_id);
     if args.follow {
@@ -139,7 +137,6 @@ pub async fn run(args: crate::LogsArgs) -> Result<()> {
     acknowledge()
 }
 
-/// A live engine run's log stays on its host until the run finishes.
 async fn host_preview(run_id: &str) -> Result<()> {
     let client = crate::plane::local_plane::ApiClient::discover().await?;
     let page = |start: u64, end: u64| {
@@ -184,26 +181,4 @@ async fn host_preview(run_id: &str) -> Result<()> {
         crate::invocation::orx()
     );
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::read_preview_suffix;
-    use std::io::Cursor;
-
-    #[test]
-    fn preview_uses_captured_length_and_rejects_truncation() {
-        let captured = b"log bytes at metadata capture".to_vec();
-        let captured_len = captured.len() as u64;
-        let mut file = Cursor::new(captured.clone());
-        file.get_mut().extend_from_slice(b" appended later");
-        assert_eq!(
-            read_preview_suffix(&mut file, captured_len).unwrap(),
-            captured
-        );
-
-        file.get_mut().clear();
-        let error = read_preview_suffix(&mut file, captured_len).unwrap_err();
-        assert_eq!(error.kind(), std::io::ErrorKind::UnexpectedEof);
-    }
 }

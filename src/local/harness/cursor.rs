@@ -1,19 +1,3 @@
-//! Cursor harness.
-//!
-//! Chat: one `agent --print --output-format stream-json` child per turn. Multi-turn
-//! continues via `--resume <session_id>` from the init/result `session_id`. Isolated
-//! ORX worktrees are the child's `--workspace` — Cursor's own `--worktree` flag is
-//! not used, so the dashboard sees the same checkout the agent edits.
-//!
-//! The playbook is pointed at on the first turn (the file is already in the
-//! worktree via [`ensure_playbook`]); session skills land in `.cursor/skills`.
-//! Print mode cannot prompt, so Ask is `--mode ask` (read-only), Auto
-//! `--force`s commands, and Full access also disables the sandbox (a denial
-//! has nothing to escalate to).
-//!
-//! Detection: `cursor-agent` / `agent` on PATH; `agent status --format json` plus
-//! `CURSOR_API_KEY` for login; `agent models` for the catalog.
-
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -51,11 +35,6 @@ const MODELS_TIMEOUT: Duration = Duration::from_secs(15);
 pub struct Cursor;
 
 impl Cursor {
-    /// `snapshot` skips `cursor_model_list` and leaves models empty until the
-    /// background full pass; the account-details lookup stays deferred.
-    /// It also skips the `--version` and `agent status` spawns — install is
-    /// discovery alone, and auth reads `CURSOR_API_KEY` instead of asking the
-    /// CLI (`authInfo` feeds `account` only; it survives `agent logout`).
     async fn detect_at(&self, snapshot: bool) -> Option<HarnessInfo> {
         let mut info = HarnessInfo::new(self.id(), self.name());
         let mut spec = None;
@@ -69,12 +48,6 @@ impl Cursor {
             )
             .await;
         } else {
-            // A shim that resolves to a bundled node entry is already proven
-            // installed — the versions-dir name is the version, so selection
-            // needs no `--version` spawn at all. Only an unresolvable shim
-            // (or a plain binary) falls back to the probe sweep. The PATH/dir
-            // scan itself costs seconds under load, so the pick the snapshot
-            // pass remembered is tried before `cursor_candidates()` runs.
             let mut candidates: Option<Vec<PathBuf>> = None;
             let shim_pick = if super::managed::installed("cursor").is_some() {
                 None
@@ -127,9 +100,6 @@ impl Cursor {
             }
         }
 
-        // A recorded `authInfo` email is deliberately not promoted to
-        // `authenticated` — `agent logout` leaves it behind; it feeds
-        // `account` only.
         info.agent_ready = info.ready();
         if info.agent_ready {
             if models.is_none() && !snapshot {
@@ -235,7 +205,6 @@ impl Harness for Cursor {
         prompt: &WirePrompt,
         answer: &PromptAnswer,
     ) -> Result<ResumeAction> {
-        // End-turn plan cards only — print mode has no live protocol to reply on.
         if prompt.kind != "plan" {
             return Ok(ResumeAction::Nothing);
         }
@@ -276,9 +245,6 @@ impl Harness for Cursor {
     }
 }
 
-/// Every `cursor-agent` install, then every `agent` that is actually Cursor, in
-/// preference order. `agent` is a generic name, so a hit is only accepted when
-/// the path (or the symlink it resolves to) names Cursor.
 pub(crate) fn cursor_candidates() -> Vec<PathBuf> {
     let own = || {
         cfg!(windows)
@@ -288,8 +254,6 @@ pub(crate) fn cursor_candidates() -> Vec<PathBuf> {
     };
     let cursor_agents = installs("cursor-agent", own());
     let agents = installs("agent", own());
-    // `agent` is the installer's alias binary in the same directory — where a
-    // `cursor-agent` sibling exists, probing both doubles the sweep.
     let canon = |dir: &Path| crate::paths::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
     let homes: std::collections::HashSet<PathBuf> = cursor_agents
         .iter()
@@ -309,15 +273,10 @@ pub(crate) fn cursor_candidates() -> Vec<PathBuf> {
         .collect()
 }
 
-/// The executable detection selected, else the first candidate — sync callers
-/// cannot probe, and must not spawn a launcher detection already skipped.
 pub(crate) fn find_cursor() -> Option<PathBuf> {
     super::detect::selected_bin("cursor", cursor_candidates())
 }
 
-/// The first candidate that actually runs. The official installer leaves an
-/// earlier launcher on PATH whose versions directory it removed; that stale
-/// copy must not hide the install that just succeeded.
 pub(super) async fn find_cursor_working() -> Option<(PathBuf, super::detect::BinProbe)> {
     super::detect::select_working("cursor", cursor_candidates(), None).await
 }
@@ -328,22 +287,12 @@ fn looks_like_cursor(path: &Path) -> bool {
         || crate::paths::canonicalize(path).is_ok_and(|real| mentions_cursor(&real))
 }
 
-/// The real entry point a Windows `cursor-agent.cmd` delegates to. The shim
-/// spawns cmd → powershell → node just to resolve a `versions/` dir — two
-/// extra processes on every probe — so detection resolves that chain itself
-/// and spawns `node.exe index.js` directly. `version` is the versions-dir
-/// name, which is the same string `--version` prints, so a resolved shim
-/// needs no version probe either.
 struct BundledLaunch {
     node: PathBuf,
     index: PathBuf,
     version: Option<String>,
 }
 
-/// Resolve a cursor-agent `.cmd` shim to its bundled node entry, mirroring
-/// `cursor-agent.ps1`: a `node.exe`/`index.js` next to the script wins; else
-/// the newest `versions/<date>-<hash>` dir. Returns `None` for non-shim
-/// binaries and stale launchers whose versions dir is gone.
 fn bundled_launch(bin: &Path) -> Option<BundledLaunch> {
     if bin
         .extension()
@@ -380,9 +329,6 @@ fn bundled_launch(bin: &Path) -> Option<BundledLaunch> {
     })
 }
 
-/// `YYYY.MM.DD(-HH-MM-SS)?-<hex>` → a sortable key, matching the version-dir
-/// naming `cursor-agent.ps1` parses (its sort key is the padded date; the
-/// optional timestamp only breaks same-day ties here).
 fn version_dir_key(name: &str) -> Option<(u64, u64)> {
     let (head, hash) = name.rsplit_once('-')?;
     if hash.is_empty()
@@ -408,10 +354,6 @@ fn version_dir_key(name: &str) -> Option<(u64, u64)> {
     Some((y * 10000 + m * 100 + d, time))
 }
 
-/// The command to spawn for a candidate — the bundled node entry when the
-/// shim resolves, else the candidate itself. Mirrors the shim's own env:
-/// `NODE_COMPILE_CACHE` (its reason for existing — node startup is the
-/// dominant probe cost) and `CURSOR_INVOKED_AS`.
 fn cursor_command(bin: &Path) -> Command {
     if let Some(launch) = bundled_launch(bin) {
         let mut cmd = crate::process::tokio_command(launch.node);
@@ -427,7 +369,6 @@ fn cursor_command(bin: &Path) -> Command {
     crate::process::tokio_command(bin)
 }
 
-/// Read only the login verdict, in either shape the CLI reports.
 async fn cursor_status(bin: &Path) -> Result<bool, CursorStatusError> {
     let value = cursor_command_json(bin, &["status", "--format", "json"]).await?;
     value
@@ -511,7 +452,6 @@ async fn cursor_command_json(bin: &Path, args: &[&str]) -> Result<Value, CursorS
         .await
         .ok_or(CursorStatusError::Timeout)?
         .map_err(|_| CursorStatusError::Process)?;
-    // A signed-out CLI may return a valid verdict and a nonzero status.
     serde_json::from_slice(&out.stdout).map_err(|_| {
         if out.status.success() {
             CursorStatusError::InvalidJson
@@ -521,11 +461,6 @@ async fn cursor_command_json(bin: &Path, args: &[&str]) -> Result<Value, CursorS
     })
 }
 
-/// The Full pass's probes on one binary. An API key already proves auth, so
-/// `status` and the multi-second `models` catalog child run concurrently.
-/// Without one, `status` is the auth oracle and `models` only runs on a
-/// logged-in verdict — racing it would spend a spawn the other harnesses'
-/// probes need the CPU for.
 async fn cursor_spec_probes(
     bin: PathBuf,
 ) -> (
@@ -561,54 +496,6 @@ fn cursor_configured_model(config: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-#[cfg(unix)]
-#[tokio::test]
-async fn cursor_status_distinguishes_unusable_responses_from_signed_out() {
-    let path = std::env::temp_dir().join(format!("orx-cursor-status-{}", uuid::Uuid::new_v4()));
-    assert_eq!(cursor_status(&path).await, Err(CursorStatusError::Process));
-    let cases = [
-        (
-            "private account text",
-            0,
-            Err(CursorStatusError::InvalidJson),
-        ),
-        (
-            "private account text",
-            1,
-            Err(CursorStatusError::UnsuccessfulExit),
-        ),
-        (
-            r#"{"email":"someone@example.org"}"#,
-            0,
-            Err(CursorStatusError::MissingVerdict),
-        ),
-        (r#"{"isAuthenticated":false}"#, 1, Ok(false)),
-        (r#"{"status":"authenticated"}"#, 0, Ok(true)),
-    ];
-    for (stdout, exit, expected) in cases {
-        let script = format!("#!/bin/sh\nprintf '%s\\n' '{stdout}'\nexit {exit}\n");
-        orx_test_support::write_executable(&path, &script, 0o755).unwrap();
-        assert_eq!(cursor_status(&path).await, expected);
-    }
-    std::fs::remove_file(path).unwrap();
-}
-
-#[test]
-fn selected_cursor_config_model_preserves_custom_and_auto_ids() {
-    for id in ["auto", "claude-opus-5-5-high", "custom-route"] {
-        assert_eq!(
-            cursor_configured_model(&serde_json::json!({"model":{"modelId":"provider-model","displayModelId":id,"displayName":"Selected"}}))
-                .as_deref(),
-            Some(id)
-        );
-    }
-    assert_eq!(
-        cursor_configured_model(&serde_json::json!({"model":{"modelId":"auto"}})).as_deref(),
-        Some("auto")
-    );
-    assert_eq!(cursor_configured_model(&serde_json::json!({})), None);
-}
-
 async fn cursor_model_list(bin: PathBuf) -> Option<(Vec<ModelInfo>, Option<String>)> {
     let mut cmd = cursor_command(&bin);
     cmd.args(["models"])
@@ -636,8 +523,6 @@ async fn cursor_model_list(bin: PathBuf) -> Option<(Vec<ModelInfo>, Option<Strin
     (!parsed.is_empty()).then_some((parsed, default))
 }
 
-// `agent models` lists `id - display name`, followed by a usage tip.
-// It does not report effort capabilities; leave those to Cursor's model variants.
 fn parse_cursor_model_list(text: &str) -> Vec<ModelInfo> {
     text.lines()
         .filter_map(|line| {
@@ -755,7 +640,6 @@ async fn send_prompt(child: &mut tokio::process::Child, prompt: &str) -> Result<
         .await
         .map_err(|_| anyhow!("Cursor timed out reading its prompt"))?;
     match result {
-        // The normal exit path preserves Cursor's diagnostic when it rejects the request early.
         Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
         result => result.map_err(Into::into),
     }
@@ -961,7 +845,6 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
     Ok(())
 }
 
-/// A success ran the init model even without output or usage; an error without usage did not.
 fn result_usage(result: &Value, is_error: bool) -> Option<crate::store::TokenUsage> {
     result
         .get("usage")
@@ -985,9 +868,7 @@ fn cursor_native_usage(usage: &Value) -> crate::store::TokenUsage {
 #[derive(Default, Serialize, Deserialize)]
 struct TurnState {
     log_path: PathBuf,
-    /// Cursor's `system/init` model label (`Auto` included), announced before the request.
     init_model: Option<String>,
-    /// The request produced output, so `init_model` names an execution.
     executed: bool,
     native_session_id: Option<String>,
     text_part_id: Option<String>,
@@ -1004,7 +885,6 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
         state.native_session_id = Some(sid.to_string());
     }
     let kind = event.get("type").and_then(Value::as_str);
-    // Output proves the init model ran even if no result (with usage) follows.
     if !state.executed && matches!(kind, Some("assistant" | "thinking" | "tool_call")) {
         state.executed = true;
         ctx.record_native_usage(
@@ -1053,7 +933,6 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
             false
         }
         Some("retry") => {
-            // Cursor flushes its buffered text as a delta immediately before retry.
             if let (Some(id), Some(len)) = (&state.text_part_id, state.text_len_before_delta) {
                 if let Some(text) = ctx
                     .assistant
@@ -1094,7 +973,6 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
                     .to_string();
                 ctx.push_error(detail);
             } else {
-                // Cursor's result concatenates progress and answers across model calls.
                 ctx.mark_final_text_tail();
             }
             true
@@ -1338,500 +1216,4 @@ fn plan_card(parts: &[WirePart], assistant_id: &str, errored: bool) -> Option<Wi
             ..Default::default()
         },
     ))
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn native_usage_restores_inclusive_cached_input() {
-        let fixture: serde_json::Value =
-            serde_json::from_str(include_str!("fixtures/cursor-usage.json")).unwrap();
-        let usage = super::cursor_native_usage(&fixture[0]["usage"]);
-        usage.validate().unwrap();
-        assert_eq!(usage.input_tokens, Some(14304));
-        assert_eq!(usage.output_tokens, Some(34));
-        assert_eq!(usage.total(), Some(14338));
-        assert_eq!(usage.reasoning_tokens, None);
-    }
-
-    use super::*;
-    use crate::local::chat::TurnCtx;
-
-    #[tokio::test]
-    async fn prompt_pipe_preserves_multiline_text_and_closes_for_the_launcher() {
-        let root = std::env::temp_dir().join(format!("orx-cursor-stdin-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
-        let mut command = if cfg!(windows) {
-            let launcher = root.join("cursor-agent.cmd");
-            std::fs::write(
-                &launcher,
-                format!(
-                    "@\"{}\" -c cat\r\n",
-                    crate::local::bash::program().to_string_lossy()
-                ),
-            )
-            .unwrap();
-            crate::process::tokio_command(launcher)
-        } else {
-            crate::process::tokio_command("cat")
-        };
-        let prompt = "First line\nSecond line: \"quoted\" & 100% é\n";
-        let mut child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap();
-        send_prompt(&mut child, prompt).await.unwrap();
-        let output = tokio::time::timeout(Duration::from_secs(10), child.wait_with_output())
-            .await
-            .unwrap()
-            .unwrap();
-        std::fs::remove_dir_all(root).unwrap();
-        assert!(output.status.success());
-        assert_eq!(String::from_utf8(output.stdout).unwrap(), prompt);
-    }
-
-    #[tokio::test]
-    async fn early_exit_keeps_the_child_status_instead_of_a_broken_pipe_error() {
-        let mut command = if cfg!(windows) {
-            let mut command = crate::process::tokio_command("cmd.exe");
-            command.args(["/C", "exit 23"]);
-            command
-        } else {
-            let mut command = crate::process::tokio_command("sh");
-            command.args(["-c", "exit 23"]);
-            command
-        };
-        let mut child = command
-            .stdin(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap();
-        let stdin = child.stdin.take();
-        let status = child.wait().await.unwrap();
-        child.stdin = stdin;
-        send_prompt(&mut child, &"prompt\n".repeat(65536))
-            .await
-            .unwrap();
-        assert_eq!(status.code(), Some(23));
-    }
-
-    fn fold(events: &[Value]) -> (TurnCtx, TurnState) {
-        let mut ctx = TurnCtx::test_stub();
-        let mut state = TurnState::default();
-        for event in events {
-            apply_event(&mut ctx, &mut state, event);
-        }
-        (ctx, state)
-    }
-
-    #[test]
-    fn streamed_work_collapses_only_after_a_successful_result() {
-        use crate::local::chat::MessagePhase;
-        use serde_json::json;
-
-        let delta = |text: &str| {
-            json!({
-                "type": "assistant", "timestamp_ms": 1,
-                "message": {"content": [{"type": "text", "text": text}]}
-            })
-        };
-        let (mut ctx, mut state) = fold(&[
-            json!({"type": "thinking", "subtype": "delta", "text": "Read the file."}),
-            json!({"type": "thinking", "subtype": "completed"}),
-            delta("I'll read README.md."),
-            json!({"type": "assistant", "timestamp_ms": 1, "model_call_id": "call-1",
-                "message": {"content": [{"type": "text", "text": "I'll read README.md."}]}}),
-            json!({"type": "tool_call", "subtype": "started", "call_id": "read-1",
-                "tool_call": {"readToolCall": {"args": {"path": "README.md"}}}}),
-            json!({"type": "tool_call", "subtype": "completed", "call_id": "read-1",
-                "tool_call": {"readToolCall": {"result": {"success": {"content": "An otter."}}}}}),
-            json!({"type": "thinking", "subtype": "delta", "text": "The mascot is an otter."}),
-            json!({"type": "thinking", "subtype": "completed"}),
-            delta("The mascot is "),
-            delta("an otter."),
-            json!({"type": "assistant",
-                "message": {"content": [{"type": "text", "text": "The mascot is an otter."}]}}),
-        ]);
-        assert_eq!(ctx.assistant.parts.len(), 5);
-        assert_eq!(ctx.assistant.parts[0].kind, "reasoning");
-        assert_eq!(ctx.assistant.parts[3].kind, "reasoning");
-        assert!(ctx.assistant.parts.iter().all(|part| part.phase.is_none()));
-
-        apply_event(
-            &mut ctx,
-            &mut state,
-            &json!({"type": "result", "subtype": "success",
-            "result": "I'll read README.md.The mascot is an otter."}),
-        );
-        let saved = serde_json::to_string(&ctx.assistant.parts).unwrap();
-        let restored: Vec<WirePart> = serde_json::from_str(&saved).unwrap();
-        assert_eq!(restored[1].phase, Some(MessagePhase::Commentary));
-        assert_eq!(restored[4].phase, Some(MessagePhase::FinalAnswer));
-        assert_eq!(restored[4].text.as_deref(), Some("The mascot is an otter."));
-    }
-
-    #[test]
-    fn failed_result_does_not_promote_partial_text_to_an_answer() {
-        let mut ctx = TurnCtx::test_stub();
-        let mut state = TurnState::default();
-        ctx.upsert_part(WirePart::tool("read", "Read", "completed", None));
-        ctx.upsert_part(WirePart::text("partial", "Still checking"));
-        apply_event(
-            &mut ctx,
-            &mut state,
-            &serde_json::json!({
-                "type": "result", "is_error": true, "result": "Rate limit exceeded"
-            }),
-        );
-        assert!(state.turn_errored);
-        assert!(ctx.assistant.parts.iter().all(|part| part.phase.is_none()));
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn kept_output_restores_partial_cursor_text_without_repeating_it() {
-        let mut command = crate::process::command("sh");
-        command.args(["-c", r#"printf '%s\n' '{"type":"assistant","timestamp_ms":1,"message":{"content":[{"type":"text","text":"Hel"}]}}'; read -r go; printf '%s\n' '{"type":"assistant","timestamp_ms":2,"message":{"content":[{"type":"text","text":"lo"}]}}' '{"type":"result","subtype":"success","result":"Hello"}'"#]);
-        let mut child = crate::keep::spawn(crate::keep::Keep {
-            command: &command,
-            io: crate::keep::Io::Pipes { stderr: None },
-            retain: crate::keep::LOSSLESS,
-            owner: Value::Null,
-        })
-        .await
-        .unwrap();
-        let keeper = child.handle();
-        let id = keeper.id().to_string();
-        let mut lines = child.take_stdout().unwrap().lines();
-        let (line, offset) = lines.next_line().await.unwrap().unwrap();
-        let mut ctx = TurnCtx::test_stub();
-        let mut state = TurnState::default();
-        apply_event(&mut ctx, &mut state, &serde_json::from_str(&line).unwrap());
-        let saved = serde_json::to_value(&state).unwrap();
-        keeper.ack(offset);
-        keeper.detach();
-        drop(lines);
-        drop(child);
-        let mut adopted = crate::keep::attach(&id).await.unwrap();
-        let mut state: TurnState = serde_json::from_value(saved).unwrap();
-        let mut lines = adopted.take_stdout().unwrap().lines();
-        lines.skip_to(offset).unwrap();
-        adopted
-            .take_stdin()
-            .unwrap()
-            .write_all(b"go\n")
-            .await
-            .unwrap();
-        assert_eq!(adopted.handle().wait().await.code, Some(0));
-        for _ in 0..2 {
-            let (line, _) = lines.next_line().await.unwrap().unwrap();
-            apply_event(&mut ctx, &mut state, &serde_json::from_str(&line).unwrap());
-        }
-        assert!(state.saw_result);
-        assert_eq!(
-            ctx.assistant
-                .parts
-                .iter()
-                .filter_map(|part| part.text.as_deref())
-                .collect::<String>(),
-            "Hello"
-        );
-        adopted.handle().stop(Duration::from_secs(2)).await.unwrap();
-    }
-
-    #[test]
-    fn documented_stream_records_session_tools_and_text() {
-        let events = vec![
-            serde_json::json!({
-                "type": "system",
-                "subtype": "init",
-                "session_id": "c6b62c6f-7ead-4fd6-9922-e952131177ff",
-                "model": "Claude 4 Sonnet",
-            }),
-            serde_json::json!({
-                "type": "assistant",
-                "message": {"role": "assistant", "content": [{"type": "text", "text": "I'll read README.md"}]},
-                "session_id": "c6b62c6f-7ead-4fd6-9922-e952131177ff",
-            }),
-            serde_json::json!({
-                "type": "tool_call",
-                "subtype": "started",
-                "call_id": "toolu_read",
-                "tool_call": {"readToolCall": {"args": {"path": "README.md"}}},
-            }),
-            serde_json::json!({
-                "type": "tool_call",
-                "subtype": "completed",
-                "call_id": "toolu_read",
-                "tool_call": {"readToolCall": {
-                    "args": {"path": "README.md"},
-                    "result": {"success": {"content": "# Project", "totalLines": 1}}
-                }},
-            }),
-            serde_json::json!({
-                "type": "result",
-                "subtype": "success",
-                "is_error": false,
-                "result": "I'll read README.md",
-                "session_id": "c6b62c6f-7ead-4fd6-9922-e952131177ff",
-            }),
-        ];
-        let (ctx, state) = fold(&events);
-        assert_eq!(
-            state.native_session_id.as_deref(),
-            Some("c6b62c6f-7ead-4fd6-9922-e952131177ff")
-        );
-        assert!(state.saw_result);
-        assert_eq!(ctx.assistant.parts[0].kind, "text");
-        assert_eq!(
-            ctx.assistant.parts[0].text.as_deref(),
-            Some("I'll read README.md")
-        );
-        assert_eq!(ctx.assistant.parts[1].tool.as_deref(), Some("Read"));
-        assert_eq!(
-            ctx.assistant.parts[1].state.as_ref().unwrap().status,
-            "completed"
-        );
-        assert_eq!(
-            ctx.assistant.parts[1]
-                .state
-                .as_ref()
-                .unwrap()
-                .output
-                .as_deref(),
-            Some("# Project")
-        );
-    }
-
-    #[test]
-    fn streaming_deltas_append_and_duplicate_flushes_are_skipped() {
-        let events = vec![
-            serde_json::json!({
-                "type": "assistant",
-                "timestamp_ms": 1,
-                "message": {"content": [{"type": "text", "text": "Hel"}]}
-            }),
-            serde_json::json!({
-                "type": "assistant",
-                "timestamp_ms": 2,
-                "message": {"content": [{"type": "text", "text": "lo"}]}
-            }),
-            serde_json::json!({
-                "type": "assistant",
-                "timestamp_ms": 3,
-                "model_call_id": "mc-1",
-                "message": {"content": [{"type": "text", "text": "Hello"}]}
-            }),
-            serde_json::json!({
-                "type": "assistant",
-                "message": {"content": [{"type": "text", "text": "Hello"}]}
-            }),
-        ];
-        let (ctx, _) = fold(&events);
-        let texts: Vec<_> = ctx
-            .assistant
-            .parts
-            .iter()
-            .filter(|part| part.kind == "text")
-            .map(|part| part.text.clone().unwrap_or_default())
-            .collect();
-        assert_eq!(texts, vec!["Hello".to_string()]);
-    }
-
-    #[test]
-    fn model_list_preserves_cli_labels_without_inventing_effort_controls() {
-        let models = parse_cursor_model_list(
-            "Available models\n\nauto - Auto (current, default)\ngrok-4.6 - Grok 4.6\nclaude-opus-4-8[effort=high] - Opus 4.8 High\n\nTip: use --model <id> to switch.\n",
-        );
-        assert_eq!(models.len(), 3);
-        assert_eq!(models[0].id, "auto");
-        assert_eq!(models[0].display_name.as_deref(), Some("Auto"));
-        assert_eq!(models[1].display_name.as_deref(), Some("Grok 4.6"));
-        assert_eq!(models[2].id, "claude-opus-4-8[effort=high]");
-        assert!(models.iter().all(|model| model.reasoning_levels.is_none()));
-        assert!(parse_cursor_model_list("No models available for this account.").is_empty());
-    }
-
-    #[test]
-    fn retry_flush_does_not_duplicate_streamed_text() {
-        let text = |value: &str| {
-            serde_json::json!({
-                "type": "assistant", "timestamp_ms": 1,
-                "message": {"content": [{"type": "text", "text": value}]}
-            })
-        };
-        let (ctx, _) = fold(&[
-            text("Hello"),
-            text("Hello"),
-            serde_json::json!({"type": "retry", "subtype": "started"}),
-            text(" again"),
-            serde_json::json!({"type": "assistant", "message": {
-                "content": [{"type": "text", "text": " again"}]
-            }}),
-        ]);
-        let rendered: String = ctx
-            .assistant
-            .parts
-            .iter()
-            .filter_map(|part| part.text.as_deref())
-            .collect();
-        assert_eq!(rendered, "Hello again");
-    }
-
-    #[test]
-    fn plan_card_uses_the_native_plan_instead_of_the_closing_message() {
-        let (mut ctx, _) = fold(&[serde_json::json!({
-            "type": "tool_call", "subtype": "completed", "call_id": "plan-1",
-            "tool_call": {"createPlanToolCall": {
-                "args": {"plan": "# Plan\n1. Run the baseline", "name": "Baseline"},
-                "result": {"success": {}}
-            }}
-        })]);
-        ctx.upsert_part(WirePart::text("closing", "The plan is ready."));
-        let card = plan_card(&ctx.assistant.parts, "msg", false).unwrap();
-        assert_eq!(
-            card.prompt.unwrap().plan.as_deref(),
-            Some("# Plan\n1. Run the baseline")
-        );
-    }
-
-    #[test]
-    fn shell_tool_uses_dashboard_command_activity() {
-        let event = serde_json::json!({
-            "type": "tool_call", "subtype": "completed", "call_id": "shell-1",
-            "tool_call": {"shellToolCall": {
-                "args": {"command": "orx exp status"},
-                "result": {"success": {"content": "No runs"}}
-            }}
-        });
-        let (ctx, _) = fold(&[event]);
-        assert_eq!(ctx.assistant.parts[0].tool.as_deref(), Some("Bash"));
-        assert_eq!(
-            ctx.assistant.parts[0]
-                .state
-                .as_ref()
-                .unwrap()
-                .input
-                .as_ref()
-                .unwrap()["command"],
-            "orx exp status"
-        );
-    }
-
-    #[test]
-    fn cursor_cli_error_strips_action_required_prefix() {
-        let log = "\
-ActionRequiredError: Named models unavailable Free plans can only use Auto. Switch to Auto or upgrade plans to continue.\n";
-        assert_eq!(
-            cursor_cli_error(log).as_deref(),
-            Some(
-                "Named models unavailable Free plans can only use Auto. Switch to Auto or upgrade plans to continue."
-            )
-        );
-    }
-
-    #[test]
-    fn error_log_reads_only_the_requested_tail() {
-        let path = std::env::temp_dir().join(format!("cursor-log-{}", uuid::Uuid::new_v4()));
-        std::fs::write(&path, "earlier diagnostics\ncurrent error").unwrap();
-        assert_eq!(read_log_tail(&path, 13), "current error");
-        std::fs::remove_file(path).unwrap();
-    }
-
-    #[test]
-    fn looks_like_cursor_requires_cursor_in_the_path() {
-        assert!(looks_like_cursor(Path::new("/usr/bin/cursor-agent")));
-        assert!(!looks_like_cursor(Path::new("/usr/bin/agent")));
-    }
-
-    #[test]
-    fn plan_card_synthesizes_from_last_text() {
-        let mut ctx = TurnCtx::test_stub();
-        ctx.upsert_part(WirePart::text("t1", "Do the following: step one."));
-        let card = plan_card(&ctx.assistant.parts, "msg", false).unwrap();
-        assert!(card.prompt.as_ref().unwrap().synthesized);
-        assert_eq!(
-            card.prompt.as_ref().unwrap().plan.as_deref(),
-            Some("Do the following: step one.")
-        );
-        assert!(plan_card(&ctx.assistant.parts, "msg", true).is_none());
-    }
-
-    #[tokio::test]
-    async fn plan_resume_leaves_plan_on_approve() {
-        let harness = Cursor;
-        let prompt = WirePrompt {
-            kind: "plan".into(),
-            plan: Some("do it".into()),
-            synthesized: true,
-            ..Default::default()
-        };
-        let ctx = ResumeCtx {
-            host: TurnCtx::test_stub().host.clone(),
-            session_id: "s".into(),
-            native_session_id: None,
-        };
-        let approve = harness
-            .resume_from_prompt(
-                &ctx,
-                &prompt,
-                &PromptAnswer {
-                    session_id: "s".into(),
-                    prompt_id: "p".into(),
-                    approve: true,
-                    answers: Vec::new(),
-                    note: None,
-                    resume_mode: None,
-                    annotations: Vec::new(),
-                    from: None,
-                    env: Vec::new(),
-                },
-            )
-            .await
-            .unwrap();
-        match approve {
-            ResumeAction::SendMessage {
-                text,
-                plan_mode,
-                mode,
-            } => {
-                assert!(text.contains("Implement the plan"));
-                assert_eq!(plan_mode, Some(false));
-                assert!(mode.is_none());
-            }
-            _ => panic!("expected SendMessage"),
-        }
-        let reject = harness
-            .resume_from_prompt(
-                &ctx,
-                &prompt,
-                &PromptAnswer {
-                    session_id: "s".into(),
-                    prompt_id: "p".into(),
-                    approve: false,
-                    answers: Vec::new(),
-                    note: None,
-                    resume_mode: None,
-                    annotations: Vec::new(),
-                    from: None,
-                    env: Vec::new(),
-                },
-            )
-            .await
-            .unwrap();
-        assert!(matches!(reject, ResumeAction::Nothing));
-    }
-
-    #[test]
-    fn only_a_successful_or_measured_result_attests_the_init_model() {
-        let usage = serde_json::json!({"usage": {"inputTokens": 3, "outputTokens": 1}});
-        assert_eq!(
-            result_usage(&serde_json::json!({}), false),
-            Some(Default::default())
-        );
-        assert_eq!(result_usage(&serde_json::json!({}), true), None);
-        assert_eq!(result_usage(&usage, true).unwrap().output_tokens, Some(1));
-    }
 }

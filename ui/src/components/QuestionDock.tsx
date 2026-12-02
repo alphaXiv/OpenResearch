@@ -12,23 +12,14 @@ interface Answer {
 
 const UNANSWERED: Answer = { picked: [], note: "" };
 
-/** Long enough to see the choice land before the next question replaces it. */
 const ADVANCE_DELAY_MS = 200;
 
-/** The least the question shows once the options and the answer field have claimed their space. */
 const MIN_HEIGHT = 48;
 
-/**
- * The questions chat `scope` is waiting on, answered one at a time and
- * delivered together, so the user can go back until the last one is submitted.
- * A question left without a choice or a note is delivered as skipped.
- */
 export function useQuestions(scope: string | null, pending: ChatPart[], respond: (answer: PromptAnswer) => Promise<boolean>) {
   const [answers, setAnswers] = useState<Record<string, Answer>>({});
   const [currentId, setCurrentId] = useState<string | null>(null);
-  /** Delivered questions leave at once; the transcript catches up later. */
   const [delivered, setDelivered] = useState<ReadonlySet<string>>(new Set());
-  /** The questions being delivered, held still while their answers go out. */
   const [delivering, setDelivering] = useState<ChatPart[] | null>(null);
   const advanceTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(advanceTimer.current), [scope]);
@@ -47,7 +38,6 @@ export function useQuestions(scope: string | null, pending: ChatPart[], respond:
   const answer = (part && answers[part.id]) ?? UNANSWERED;
   const answered = answer.picked.length > 0 || answer.note.trim() !== "";
 
-  /** Read by the delayed advance, which must not send an answer older than the screen's. */
   const latestAnswers = useRef(answers);
   latestAnswers.current = answers;
   const edit = (next: Answer) => {
@@ -57,7 +47,6 @@ export function useQuestions(scope: string | null, pending: ChatPart[], respond:
   };
 
   const deliver = async () => {
-    // Leaving the chat clears its answers; the ones on their way still go out.
     const all = latestAnswers.current;
     setDelivering(open);
     try {
@@ -97,7 +86,6 @@ export function useQuestions(scope: string | null, pending: ChatPart[], respond:
     busy: delivering !== null,
     show: setCurrentId,
     setNote: (note: string) => edit({ ...answer, note }),
-    /** One choice answers a single-select question; a multi-select one waits for Next. */
     pick: (label: string) => {
       if (!part || delivering) return;
       if (part.prompt?.multiSelect) {
@@ -124,7 +112,6 @@ export function useQuestions(scope: string | null, pending: ChatPart[], respond:
   };
 }
 
-/** The question a chat is waiting on, docked on top of the composer that answers it. */
 export function QuestionDock({
   part,
   index,
@@ -140,7 +127,6 @@ export function QuestionDock({
   total: number;
   picked: string[];
   disabled: boolean;
-  /** Whether 1–9 pick an option while focus is outside a text field. */
   hotkeys: boolean;
   searchTarget: boolean;
   onPick: (label: string) => void;
@@ -148,13 +134,10 @@ export function QuestionDock({
   const { id: elementId } = useContext(WorkspaceDomContext);
   const root = useRef<HTMLDivElement>(null);
   const questionBox = useRef<HTMLDivElement>(null);
-  /** The question's height once the user drags it; the next question starts at its default again. */
   const [height, setHeight] = useState<number | null>(null);
-  /** Up to the chat header. */
   const [heightLimit, setHeightLimit] = useState(Number.POSITIVE_INFINITY);
-  /** Until resized, the question takes what is left of 80% of the window once the options and the answer field have theirs. */
   const [questionMax, setQuestionMax] = useState(Number.POSITIVE_INFINITY);
-  const prompt = part.prompt;
+  const { prompt } = part;
   const options = prompt?.options ?? [];
   const questionId = elementId(`question-${part.id}`);
 
@@ -182,7 +165,7 @@ export function QuestionDock({
     if (!hotkeys || disabled) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
-      const target = event.target;
+      const { target } = event;
       if (!(target instanceof HTMLElement) || target.isContentEditable || target.matches("input, textarea, select")) return;
       if (target !== document.body && !root.current?.closest(".chat-pane")?.contains(target)) return;
       const option = /^[1-9]$/.test(event.key) ? latest.current.options[Number(event.key) - 1] : undefined;

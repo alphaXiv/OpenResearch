@@ -1,5 +1,3 @@
-//! Vercel Sandbox launch intents. Credentials are added only at launch.
-
 use std::collections::HashMap;
 
 use crate::compute::SourceSnapshot;

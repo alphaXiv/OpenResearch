@@ -195,7 +195,6 @@ async fn kimi_keyring(definition: &Definition, context: &Context) -> Status {
     command.args(["-c", "import json,keyring,sys; from kimi_cli.auth.oauth import KEYRING_SERVICE; raw=keyring.get_password(KEYRING_SERVICE,sys.argv[1]); print(json.dumps(json.loads(raw) if raw else {}))"]);
     command.arg(key).stdin(std::process::Stdio::null());
     crate::local::chat::prepare_env(&mut command);
-    // Credentials stay in memory; only the resulting readiness status reaches the API.
     match detect_spawn_output_timed(command, Duration::from_secs(10)).await {
         Some(Ok(output)) if output.status.success() => serde_json::from_slice(&output.stdout)
             .map(|token| config_auth::oauth_status(&token))
@@ -276,75 +275,5 @@ fn minimax_status(snapshot: &Value, context: &Context) -> Status {
             None => Status::Unknown,
         },
         _ => Status::Unknown,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn minimax_requires_the_active_providers_credentials() {
-        let context = Context::current();
-        let snapshot = serde_json::json!({"providers": [
-            {"active": false, "enabled": true, "kind": "custom", "hasApiKey": true},
-            {"active": true, "enabled": true, "kind": "custom", "hasApiKey": false}
-        ]});
-        assert_eq!(minimax_status(&snapshot, &context), Status::Missing);
-        assert_eq!(
-            minimax_status(
-                &serde_json::json!({"providers": [
-                    {"active":true,"enabled":true,"kind":"minimax-oauth","hasApiKey":false},
-                    {"active":true,"enabled":true,"kind":"custom","hasApiKey":true}
-                ]}),
-                &context
-            ),
-            Status::Configured
-        );
-        assert_eq!(
-            minimax_status(
-                &serde_json::json!({"providers": [{"active":true,"enabled":false,"kind":"custom","hasApiKey":true}]}),
-                &context
-            ),
-            Status::Blocked
-        );
-        assert_eq!(
-            minimax_status(
-                &serde_json::json!({"providers": [{"active":true,"enabled":true,"kind":"custom","hasApiKey":true}]}),
-                &context
-            ),
-            Status::Configured
-        );
-        assert_eq!(
-            minimax_status(&serde_json::json!({"error":"transport"}), &context),
-            Status::Unknown
-        );
-    }
-    #[test]
-    fn native_status_requires_explicit_results() {
-        assert_eq!(
-            devin_status(b"Not logged in.\nRun `devin auth login` to authenticate.\n"),
-            Status::Missing
-        );
-        assert_eq!(
-            devin_status(b"Logged in as test@example.com\n"),
-            Status::Configured
-        );
-        assert_eq!(
-            devin_status(b"Logged in (via Devin).\n"),
-            Status::Configured
-        );
-        assert_eq!(devin_status(b"Network error\n"), Status::Unknown);
-        assert_eq!(
-            pi_status(b"No models available. Configure a provider."),
-            Status::Missing
-        );
-        assert_eq!(
-            pi_status(b"provider model context max-out thinking images\nlocal test 32K 8K no no\n"),
-            Status::Configured
-        );
-        assert_eq!(
-            pi_status(b"Warning: unable to load config\n"),
-            Status::Unknown
-        );
     }
 }

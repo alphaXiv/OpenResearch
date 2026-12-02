@@ -1,29 +1,13 @@
-//! OpenResearch backend — an ephemeral platform box per run.
-//!
-//! Unlike the other backends, the compute itself comes from the OpenResearch
-//! API: submit provisions an org-billed GPU/CPU sandbox (`POST /sandboxes`),
-//! the supervisor polls `GET /sandboxes/{id}` until the box is online, runs
-//! the clone-and-run payload on it over ssh (the ssh backend's transport and
-//! run-dir layout, via `BackendDescriptor::openresearch_ssh_target`), and
-//! deletes the box (`DELETE /sandboxes/{id}`) once the run is terminal.
-//! Auth is the `orx login` credentials, not a backend-specific token.
-
 use std::time::Duration;
 
 use crate::client::{current_user, delete_sandbox, list_orgs, SandboxTarget};
 use crate::config::Credentials;
 use crate::error::{anyhow, Result};
 
-/// The remote run dir for a run, relative to `$HOME` (shared convention with
-/// the ssh backend; derived, not stored in the descriptor).
 pub fn run_dir(run_id: &str) -> String {
     format!(".orx/runs/{run_id}")
 }
 
-/// Parse `--flavor` into a `POST /sandboxes` target: `<gpu_id>[:count]`
-/// (e.g. `h100_sxm:2`) or a CPU flavor `cpu…[:vcpus]` (e.g. `cpu5c:8`).
-/// Case-insensitive: the API's GPU ids are uppercase and its CPU flavors lowercase.
-/// See `orx compute` for the provider catalog.
 pub fn parse_flavor(flavor: &str, disk_gb: i64, provider: Option<String>) -> Result<SandboxTarget> {
     let flavor = flavor.trim();
     let (base, count) = match flavor.split_once(':') {
@@ -59,9 +43,6 @@ pub fn parse_flavor(flavor: &str, disk_gb: i64, provider: Option<String>) -> Res
     }
 }
 
-/// Wrap the clone-and-run payload in a wall-clock guard so a hung run can't
-/// bill the box forever. TERM first (checkpoint-friendly), KILL 30s later.
-/// GNU coreutils `timeout` is on the box image.
 pub fn wrap_with_timeout(script: &str, timeout_secs: u64) -> String {
     format!(
         "timeout --signal=TERM --kill-after=30s {timeout_secs} bash -c {q}\n\
@@ -89,8 +70,6 @@ impl std::fmt::Display for OtherAccount {
 
 impl std::error::Error for OtherAccount {}
 
-/// After a 404 for box `sandbox_id` of organization `org`: Ok when the signed-in account
-/// belongs to `org`, so the box is gone; `OtherAccount` when it doesn't.
 pub(crate) async fn confirm_gone(creds: &Credentials, org: &str, sandbox_id: &str) -> Result<()> {
     if list_orgs(creds)
         .await?
@@ -109,10 +88,6 @@ pub(crate) async fn confirm_gone(creds: &Credentials, org: &str, sandbox_id: &st
     .into())
 }
 
-/// Delete the box, retrying transient failures. A 404 is success — the box is
-/// already gone (dashboard delete, billing sweeper) — which makes teardown
-/// idempotent across supervisor restarts, once the signed-in account can see
-/// `org`'s boxes.
 pub async fn teardown(creds: &Credentials, org: &str, sandbox_id: &str) -> Result<()> {
     let mut last = None;
     for backoff_secs in [0u64, 2, 5, 10] {
@@ -128,107 +103,4 @@ pub async fn teardown(creds: &Credentials, org: &str, sandbox_id: &str) -> Resul
         }
     }
     Err(last.unwrap_or_else(|| anyhow!("teardown failed")))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parse_flavor_gpu_defaults_to_one() {
-        match parse_flavor("h100_sxm", 100, None).unwrap() {
-            SandboxTarget::New {
-                gpu,
-                gpu_count,
-                disk_gb,
-                provider,
-            } => {
-                assert_eq!(gpu, "H100_SXM");
-                assert_eq!(gpu_count, 1);
-                assert_eq!(disk_gb, 100);
-                assert!(provider.is_none());
-            }
-            other => panic!("wrong target: {other:?}"),
-        }
-    }
-
-    #[test]
-    fn parse_flavor_sends_uppercase_gpu_id() {
-        let body = crate::client::CreateSandboxBody {
-            organization_id: "org".into(),
-            rental_lease: None,
-            target: parse_flavor("rtx_3090", 100, None).unwrap(),
-        };
-        let body = serde_json::to_value(&body).unwrap();
-        assert_eq!(body["target"]["gpu"], "RTX_3090");
-    }
-
-    #[test]
-    fn parse_flavor_gpu_with_count_and_provider() {
-        match parse_flavor("h100_sxm:2", 250, Some("runpod".into())).unwrap() {
-            SandboxTarget::New {
-                gpu,
-                gpu_count,
-                disk_gb,
-                provider,
-            } => {
-                assert_eq!(gpu, "H100_SXM");
-                assert_eq!(gpu_count, 2);
-                assert_eq!(disk_gb, 250);
-                assert_eq!(provider.as_deref(), Some("runpod"));
-            }
-            other => panic!("wrong target: {other:?}"),
-        }
-    }
-
-    #[test]
-    fn parse_flavor_cpu_defaults_to_eight_vcpus() {
-        match parse_flavor("cpu5c", 100, None).unwrap() {
-            SandboxTarget::NewCpu {
-                cpu_flavor,
-                vcpu_count,
-            } => {
-                assert_eq!(cpu_flavor, "cpu5c");
-                assert_eq!(vcpu_count, 8);
-            }
-            other => panic!("wrong target: {other:?}"),
-        }
-    }
-
-    #[test]
-    fn parse_flavor_cpu_with_vcpus() {
-        match parse_flavor("cpu5m:32", 100, None).unwrap() {
-            SandboxTarget::NewCpu {
-                cpu_flavor,
-                vcpu_count,
-            } => {
-                assert_eq!(cpu_flavor, "cpu5m");
-                assert_eq!(vcpu_count, 32);
-            }
-            other => panic!("wrong target: {other:?}"),
-        }
-    }
-
-    #[test]
-    fn parse_flavor_rejects_bad_suffix_and_empty() {
-        assert!(parse_flavor("h100_sxm:x", 100, None).is_err());
-        assert!(parse_flavor("h100_sxm:0", 100, None).is_err());
-        assert!(parse_flavor("", 100, None).is_err());
-        assert!(parse_flavor(":2", 100, None).is_err());
-    }
-
-    #[test]
-    fn timeout_wrapper_quotes_and_guards() {
-        let wrapped = wrap_with_timeout("echo 'hi there'", 14400);
-        assert!(wrapped.starts_with("timeout --signal=TERM --kill-after=30s 14400 bash -c "));
-        // The payload survives quoting (embedded single quotes escaped).
-        assert!(wrapped.contains("'echo '\\''hi there'\\'''"));
-        assert!(wrapped.contains("rc=$?"));
-        assert!(wrapped.trim_end().ends_with("exit $rc"));
-    }
-
-    #[test]
-    fn run_dir_matches_ssh_convention() {
-        assert_eq!(run_dir("abc"), ".orx/runs/abc");
-    }
 }

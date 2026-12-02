@@ -1,9 +1,3 @@
-//! `orx-keep keep DIR` runs a keeper, as `orx keep` and `orx-host keep` do. The other
-//! roles are children for the keeper's tests: `cat` echoes stdin, `spam` prints numbered
-//! lines until killed, `both` writes to stdout and stderr in turn, `linger` exits while a
-//! child it started still holds its stdout, `detach` prints the pid of a child it started
-//! in a process group of its own, and `sleep SECONDS` sleeps.
-
 #![allow(clippy::disallowed_methods)]
 
 use std::io::{BufRead, Write};
@@ -61,7 +55,6 @@ fn main() {
                 .stdout(std::process::Stdio::null());
             #[cfg(unix)]
             std::os::unix::process::CommandExt::process_group(&mut command, 0);
-            // Left running on purpose: the test stops it through the keeper.
             #[allow(clippy::zombie_processes)]
             let child = command.spawn().unwrap();
             println!("{}", child.id());

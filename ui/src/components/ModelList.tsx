@@ -14,21 +14,17 @@ export type PickerLine = ModelLine<PickerAgent>;
 export type PickedFrom = "free" | "favorites" | "lab" | "older" | "search";
 type PickerOffer = ModelOffer<PickerAgent>;
 
-/** A section's title bar: stuck, it spans the list's padding and covers the rows scrolling under it. */
 const BAR = "sticky -top-1 z-10 -mx-1 bg-background px-1 after:absolute after:inset-x-0 after:top-full after:h-px data-stuck:after:bg-border-variant";
 const HEADER = "flex h-7 w-full items-center gap-1.5 rounded-md ps-2.5 pe-2 pt-1 text-xs font-medium text-muted outline-none";
 const ROW = [
   "flex min-h-8 items-center gap-1 rounded-md ps-2 pe-1 hover:bg-hover-muted has-[[data-nav]:focus]:bg-hover-muted",
   "has-[[data-nav]:focus-visible]:bg-hover-muted has-[[data-nav]:focus-visible]:outline-2 has-[[data-nav]:focus-visible]:outline-solid has-[[data-nav]:focus-visible]:outline-focus has-[[data-nav]:focus-visible]:-outline-offset-2",
 ].join(" ");
-/** The row Enter picks from the search, marked as a focused row is so it never reads as the picked model. */
 const ENTRY = "group-has-[input:focus]/picker:bg-hover-muted group-has-[input:focus]/picker:outline-2 group-has-[input:focus]/picker:outline-solid group-has-[input:focus]/picker:outline-focus group-has-[input:focus]/picker:-outline-offset-2";
 const MAIN = "flex min-w-0 flex-1 items-center gap-2 self-stretch text-start text-sm outline-none";
 const BADGE = "shrink-0 rounded-sm px-1 text-xs leading-4";
 
-/** A catalog this long (OpenRouter's) lists only what another agent offers too until a search finds the rest. */
 const CATALOG_LINES = 60;
-/** How many of the free models Free lists until expanded. */
 const FREE_SHOWN = 2;
 
 export const FREE = "free";
@@ -48,12 +44,10 @@ export function lineLab(line: PickerLine) {
   return modelLab(offer.model, offer.tile.harness.id);
 }
 
-/** The section listing `line` among the picker's and Settings' categories: Free for a free model, else its lab's. */
 export function lineSection(line: PickerLine) {
   return line.offers[0].model.free ? FREE : lineLab(line) ?? OTHER;
 }
 
-/** Where a section goes: the user's order first, then Free, the labs it doesn't name in `LABS` order, and Other models last. */
 function sectionRank(id: string, order: readonly string[]) {
   const chosen = order.indexOf(id);
   if (chosen >= 0) return chosen;
@@ -71,7 +65,6 @@ export function SectionMark({ id, size }: { id: string; size: number }) {
   return <LabMark lab={LABS.find((entry) => entry.lab === id)?.lab} size={size} />;
 }
 
-/** Lines in section order, Claude's biggest tier first, otherwise as grouped. */
 export function bySection(lines: PickerLine[], order: readonly string[]) {
   const ranks = new Map(lines.map((line, index) => {
     const words = line.family.split(" ");
@@ -83,10 +76,6 @@ export function bySection(lines: PickerLine[], order: readonly string[]) {
   });
 }
 
-/**
- * Where a click on a model's name runs it: the agent it runs on now, else one of OpenCode's,
- * else the lab's own agent, else the first that offers it.
- */
 function autoAgent(line: PickerLine, agents: PickerAgent[], current: PickerAgent | undefined) {
   const lab = lineLab(line);
   return (current && agents.includes(current) ? current : undefined)
@@ -95,12 +84,10 @@ function autoAgent(line: PickerLine, agents: PickerAgent[], current: PickerAgent
     ?? agents[0];
 }
 
-/** The agents offering `line`, in Settings' order. */
 function lineAgents(line: PickerLine, agents: PickerAgent[]) {
   return agents.filter((agent) => line.offers.some((offer) => offer.tile === agent));
 }
 
-/** The line offering OpenCode's model `id`, as the model feed names models. */
 export function feedLine(lines: PickerLine[], id: string) {
   return lines.find((line) => line.offers.some((offer) => offer.tile.harness.id === "opencode" && offer.model.id === id));
 }
@@ -109,19 +96,16 @@ export function lineName(line: PickerLine) {
   return tidyModelName(line.label);
 }
 
-/** Whether `line` has every one of the lowercase search `words` in its name, its models' ids or its agents' names. */
 export function matches(line: PickerLine, words: string[]) {
   const text = [line.label, line.key, ...line.offers.flatMap((offer) => [offer.model.id, offer.tile.name])].join(" ").toLowerCase();
   return words.every((word) => text.includes(word));
 }
 
-/** Which way Left and Right move along a line of text: 1 toward its end, -1 toward its start. */
 function inlineStep(event: KeyboardEvent<HTMLElement>) {
   const rtl = getComputedStyle(event.currentTarget).direction === "rtl";
   return event.key === (rtl ? "ArrowLeft" : "ArrowRight") ? 1 : event.key === (rtl ? "ArrowRight" : "ArrowLeft") ? -1 : 0;
 }
 
-/** The models, one collapsible section per category, beside a rail that jumps between sections; a search lists its matches instead. */
 export function ModelList({
   lines,
   agents,
@@ -145,21 +129,16 @@ export function ModelList({
   filter: string;
   onClearFilter: () => void;
   favorites: ReadonlySet<string>;
-  /** The models released lately, newest first. */
   released: readonly PickerLine[];
-  /** The key of the model a popup pointed at, listed even where Free folds its rest away. */
   pointedAt?: string;
-  /** OpenCode model ids the Free section lists first, in this order. */
   featured: readonly string[];
   order: readonly string[];
   collapsed: readonly string[];
   onCollapse: (collapsed: string[]) => void;
   selectedLine?: PickerLine;
   selectedAgent?: PickerAgent;
-  /** `from` is the section the row was in, as telemetry names it. */
   onPick: (line: PickerLine, agent: PickerAgent, from: PickedFrom) => void;
   onToggleFavorite: (family: string) => void;
-  /** Rows after the models. */
   children?: ReactNode;
 }) {
   const uid = useId();
@@ -217,7 +196,6 @@ export function ModelList({
     railRef.current?.querySelector(`[data-rail="${active}"]`)?.scrollIntoView({ block: "nearest" });
   }, [active]);
 
-  /** The section whose header sits at the top of the list, and whether rows scroll under it there. */
   const spy = () => {
     const list = listRef.current;
     if (!list) return;
@@ -229,7 +207,6 @@ export function ModelList({
     if (!jumping.current && !searching) setSpied(top?.dataset.section ?? sections[0]?.id);
   };
 
-  /** Scrolls the list to `top` without spying the scroll it causes. */
   const scrollTo = (top: number) => {
     const list = listRef.current;
     if (!list) return;
@@ -238,20 +215,19 @@ export function ModelList({
     requestAnimationFrame(() => { jumping.current = false; });
   };
 
-  // A new search starts at the top, and so does the list it leaves.
+  const spyLatest = useRef(spy);
+  spyLatest.current = spy;
   useLayoutEffect(() => {
     if (listRef.current) listRef.current.scrollTop = 0;
-    spy();
+    spyLatest.current();
   }, [filter]);
 
-  // A star adds its row to Favorites above, or takes it away: the row stays under the pointer.
   useLayoutEffect(() => {
     const held = starred.current;
     starred.current = undefined;
     if (held?.star.isConnected && listRef.current) scrollTo(listRef.current.scrollTop + held.star.getBoundingClientRect().top - held.top);
   }, [favorites]);
 
-  /** Moves focus from a section or row to its section's button on the rail; a search's results belong to no section. */
   const toRail = (from: HTMLElement) => {
     if (searching) return false;
     const rail = railRef.current;
@@ -261,7 +237,6 @@ export function ModelList({
     return Boolean(target);
   };
 
-  /** Up and Down move along the rail; toward the end of the line enters the section's header, or its first row. */
   const railKeys = (event: KeyboardEvent<HTMLElement>) => {
     const buttons = [...event.currentTarget.querySelectorAll<HTMLElement>("[data-rail]")];
     const index = buttons.indexOf(event.target as HTMLElement);
@@ -276,7 +251,7 @@ export function ModelList({
   };
 
   const toggle = (id: string, open = !isOpen(id)) => {
-    if (id === OLDER) return setOlderOpen(open);
+    if (id === OLDER) { setOlderOpen(open); return; }
     const next = new Set(collapsed);
     if (open) next.delete(id);
     else next.add(id);
@@ -292,7 +267,6 @@ export function ModelList({
     const target = listRef.current?.querySelector<HTMLElement>(`[data-section="${id}"]`);
     if (!target) return;
 
-    // The jump's own scroll event lands before the next frame; a short last section never reaches the top to be spied.
     scrollTo(target.offsetTop);
     setSpied(id);
   };
@@ -302,7 +276,6 @@ export function ModelList({
     onToggleFavorite(family);
   };
 
-  // Enter picks the first match while the search has focus.
   const entry = searching ? (found.find((line) => !line.older) ?? found[0]) : undefined;
 
   const row = (line: PickerLine, section?: Section) => (
@@ -323,7 +296,6 @@ export function ModelList({
     />
   );
 
-  /** Free's first few models, then the rest once expanded; the chat's own model and the one a popup pointed at always show. */
   const freeRows = (section: Section) => {
     const hidden = section.lines.filter((line, index) => index >= FREE_SHOWN && line !== selectedLine && line.key !== pointedAt);
     const shown = freeOpen ? section.lines : section.lines.filter((line) => !hidden.includes(line));
@@ -424,28 +396,24 @@ function ModelRow({ line, agents, selected, entry, onLeave, currentAgent, select
   line: PickerLine;
   agents: PickerAgent[];
   selected: boolean;
-  /** The row Enter picks from the search. */
   entry: boolean;
-  /** Left from the row's first stop: the rail's turn. */
   onLeave: (from: HTMLElement) => boolean;
   currentAgent?: PickerAgent;
   selectedAgent?: PickerAgent;
   favorite: boolean;
   fresh: boolean;
-  /** Free's own rows need no badge saying so. */
   freeBadge: boolean;
   onPick: (line: PickerLine, agent: PickerAgent) => void;
   onToggleFavorite: (family: string, event: MouseEvent<HTMLElement>) => void;
 }) {
-  const free = line.offers[0].model.free;
+  const { free } = line.offers[0].model;
   const name = lineName(line);
   const spoken = free ? `${name}, ${m.model_picker_free()}` : name;
   const auto = autoAgent(line, agents, currentAgent);
-  // Arrow keys along a row move between its agents; Up and Down move between rows.
   const along = (event: KeyboardEvent<HTMLElement>) => {
     const step = inlineStep(event);
     if (!step) return;
-    const stops = [...event.currentTarget.closest("[data-row]")!.querySelectorAll<HTMLElement>("[data-nav], [data-agent]")];
+    const stops: (HTMLElement | undefined)[] = [...event.currentTarget.closest("[data-row]")!.querySelectorAll<HTMLElement>("[data-nav], [data-agent]")];
     const next = stops[stops.indexOf(event.currentTarget) + step];
     if (!next && !(step < 0 && onLeave(event.currentTarget))) return;
     event.preventDefault();

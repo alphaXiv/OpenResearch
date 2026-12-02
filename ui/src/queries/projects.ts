@@ -101,7 +101,6 @@ export function createProjectQueries(client: WorkspaceClient, api: Api) {
     staleTime: 30_000,
   });
 
-  /** Kept live by `run.monitor` events; a read that raced one keeps whichever revision is newer. */
   const getRunMonitorQuery = (runId: string) => queryOptions({
     queryKey: workspaceKey("getRunMonitor", runId),
     queryFn: ({ signal, client, queryKey }) => readLiveSnapshot(client, queryKey, () => api.getRunMonitor(runId, signal),
@@ -109,7 +108,6 @@ export function createProjectQueries(client: WorkspaceClient, api: Api) {
     staleTime: Infinity,
   });
 
-  /** Never fetched: written by `chooseFlag`, so it outlives the strip that pressed the choice. */
   const flagChoiceQuery = (runId: string, flagId: string) => queryOptions<FlagChoice>({
     queryKey: workspaceKey("flagChoice", runId, flagId),
     queryFn: skipToken,
@@ -208,7 +206,6 @@ export const mutUpdateProject = mutations.define({
   refetchOnSuccess: false,
 });
 
-/** Resolves to why the artifacts folder could not be removed, if it couldn't. */
 export const mutDeleteProject = mutations.define({
   id: "projects/delete",
   mutate: (ws: Workspace, projectId: string, deleteArtifacts: boolean) => ws.api.deleteProject(projectId, deleteArtifacts),
@@ -307,7 +304,6 @@ export const mutDismissShownRun = mutations.define({
   refetchOnSuccess: false,
 });
 
-/** A look at the run's chat now; what it says arrives as the run's own event. */
 export const mutLookNow = mutations.define({
   id: "runs/look-now",
   mutate: (ws: Workspace, runId: string) => ws.api.lookNow(runId),
@@ -320,14 +316,12 @@ export const mutLookNow = mutations.define({
 
 export type FlagAnswer = "stop" | "keep" | "ask";
 
-/** A flag's answer on its way: one at a time per flag, one request id per choice, and why the server refused the last. */
 export interface FlagChoice {
   sending: FlagAnswer | null;
   requests: Partial<Record<FlagAnswer, { id: string; after?: number }>>;
   error: string | null;
 }
 
-/** No choice shows before the server accepts it; `requestId` is the caller's, so a retry of the same choice is the same request. */
 const mutFlagChoice = mutations.define({
   id: "runs/flag-choice",
   mutate: (ws: Workspace, run: Pick<api.Run, "id">, flagId: string, choice: "stop" | "keep" | "ask", requestId: string) =>
@@ -359,7 +353,6 @@ const mutFlagChoice = mutations.define({
   refetchOnSuccess: false,
 });
 
-/** Answers a flag unless an answer is already on its way; `onRefused` hears a failure while the presser is still on screen. */
 export async function chooseFlag(ws: Workspace, run: Pick<api.Run, "id">, flagId: string, choice: FlagAnswer, onRefused?: () => void, handback?: number | null) {
   const options = ws.queries.flagChoiceQuery(run.id, flagId);
   const { queryKey } = options;

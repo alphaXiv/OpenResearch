@@ -1,8 +1,3 @@
-/**
- * Everything outside the machine, as one loopback server. orx reaches it two ways: as
- * openresearch.sh through `OPENRESEARCH_API_URL`, and as the HTTP(S) proxy every other request
- * goes through, which refuses it. Either way the request is recorded. @module
- */
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
@@ -11,12 +6,12 @@ export type Request = { service: 'openresearch' | 'refused'; method: string; tar
 export type Outside = Awaited<ReturnType<typeof startOutside>>
 
 const MODEL_FEED = '/models/feed'
+const ANNOUNCEMENT = '/announcement'
 
-/** Traffic arc/storage.md's "What leaves the machine" lists for what the specs do: the release check, `orx up`'s OpenCode install, the daily price list and the model feed. */
 export function listedEgress({ service, method, target }: Request) {
   return (
     (method === 'CONNECT' && ['github.com:443', 'registry.npmjs.org:443', 'models.dev:443'].includes(target)) ||
-    (service === 'openresearch' && method === 'GET' && target === MODEL_FEED)
+    (service === 'openresearch' && method === 'GET' && [MODEL_FEED, ANNOUNCEMENT].includes(target))
   )
 }
 
@@ -28,6 +23,10 @@ export async function startOutside() {
     if (!proxied && request.method === 'GET' && request.url === MODEL_FEED) {
       response.writeHead(200, { 'content-type': 'application/json' })
       return response.end(JSON.stringify({ featured: [], nudge: null, endpoints: [] }))
+    }
+    if (!proxied && request.method === 'GET' && request.url === ANNOUNCEMENT) {
+      response.writeHead(200, { 'content-type': 'application/json' })
+      return response.end(JSON.stringify({ announcement: null }))
     }
     response.writeHead(proxied ? 403 : 404, { 'content-type': 'application/json' })
     response.end(JSON.stringify({ error: proxied ? 'e2e refuses traffic off the machine' : 'not faked' }))

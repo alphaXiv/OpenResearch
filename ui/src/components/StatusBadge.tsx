@@ -37,7 +37,7 @@ export function statusStyle(status: string): StatusStyle {
   return STATUS_STYLES[status] ?? STATUS_STYLES.idle;
 }
 
-const STATUS_LABELS: Record<string, () => string> = {
+const STATUS_LABELS: Partial<Record<string, () => string>> = {
   done: m.status_done,
   failed: m.status_failed,
   submitting: m.status_submitting,
@@ -78,7 +78,6 @@ export function statusLabel(s: string, stopping?: RunDisplay["stopping"]): strin
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-/** Spread a `runDisplay(run)` into it; `stale` and `since` mark a status that was last seen, not live. */
 export function StatusBadge({ status, stopping, waiting, stale = false, since = null, className }: { status: string; stopping?: RunDisplay["stopping"]; waiting?: string; stale?: boolean; since?: number | null; className?: string }) {
   const style = statusStyle(status);
   const text = statusLabel(status);

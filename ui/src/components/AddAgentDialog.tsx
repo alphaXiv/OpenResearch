@@ -32,7 +32,6 @@ import { RefreshAgents, useAgentRefresh } from "./RefreshAgents";
 import { Button, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input, Spinner, Switch } from "./ui";
 import { cn } from "./ui/cn";
 
-/** Each agent's own entry first, then the accounts OpenResearch keeps for it. */
 export function sortHarnesses(harnesses: Harness[]) {
   const rank = (h: Harness) => (h.id === "claude-code" ? 0 : h.id === "codex" ? 1 : h.id === "opencode" ? 2 : 3) * 2 + (h.profile ? 1 : 0);
   return [...harnesses].sort((a, b) => rank(a) - rank(b));
@@ -43,29 +42,21 @@ export function canConfigureHarness(harness: Harness, remote: boolean, commands?
   if (harness.id.startsWith("acp:") && harness.installed && !harness.adapterMissing) return true;
   if (!commands || (harness.logo === "zcode-acp-server" && !harness.installed && !harness.adapterMissing)) return false;
   const signIn = harness.authState === "needsLogin" && (harness.id !== "claude-code" || harness.loginEligible);
-  // A remote machine signs its agents in here; installing or updating one is the machine's own setup.
   if (remote) return signIn && harness.installed && !harness.installBroken && !harness.adapterMissing;
   return !harness.installed || harness.installBroken || harness.adapterMissing || harness.authState === "unsupported" || signIn;
 }
 
-/** OpenCode's version as the server reads it, from output like `opencode v2.2.5` or `1.18.35`. */
 export function opencodeVersion(opencode: Harness | undefined) {
   return opencode?.version?.split(/\s+/).map((token) => token.replace(/^v/, "")).find((token) => /^\d+\.\d+\.\d+/.test(token));
 }
 
-/** OpenCode's major version, or 0 when it isn't there to ask. */
 export function opencodeMajor(opencode: Harness | undefined) {
   return opencode?.installed && !opencode.installBroken ? Number(opencodeVersion(opencode)?.split(".")[0] ?? 0) : 0;
 }
 
-/** A key OpenResearch keeps for OpenCode; `id` is OpenCode's provider id. A `plan` key is a subscription's. */
 type KeySignIn = { kind: "key"; id: string; platform: string; keyUrl?: string; plan?: string };
-/** A sign-in through OpenCode's own API; without `method`, the provider's first sign-in method. `label` is OpenCode's name for it. */
 type OAuthSignIn = { kind: "oauth"; integration: string; method?: string; plan?: string; label?: string };
 
-/** One way to sign in. `profile` is a Claude Code or Codex account OpenResearch keeps; `agent` runs
- * that agent's own sign-in; `native` is a lab's own ACP agent, found by its logo, with `key` when it
- * takes the same API key; `opencode` is whichever ways OpenCode lists for one of its providers. */
 type SignIn =
   | KeySignIn
   | OAuthSignIn
@@ -89,7 +80,6 @@ const OPENCODE_GO: AgentTile = {
   id: "opencode-go", name: "OpenCode Go", mark: { harness: "opencode" }, blurb: m.add_agent_opencode_go_blurb,
   methods: [{ kind: "key", id: "opencode-go", platform: "OpenCode Go", keyUrl: "https://opencode.ai/console" }],
 };
-/** The labs' own models, in the order they're offered. */
 const LABS: AgentTile[] = [
   {
     id: "deepseek", name: "DeepSeek", mark: { brand: "deepseek" },
@@ -147,9 +137,7 @@ const OPENROUTER: AgentTile = {
   id: "openrouter", name: "OpenRouter", mark: { brand: "openrouter" }, blurb: m.add_agent_openrouter_blurb,
   methods: [{ kind: "key", id: "openrouter", platform: "OpenRouter", keyUrl: "https://openrouter.ai/keys" }],
 };
-/** A provider from OpenCode's list, by its id there, with where to get a key when OpenCode takes one. */
 const listedTile = (id: string, name: string, mark: AgentTile["mark"], keyUrl?: string): AgentTile => ({ id, name, mark, methods: [{ kind: "opencode", id, keyUrl }] });
-/** Providers people look for by name, in the order offered; search finds the rest of OpenCode's list. */
 const MORE_PROVIDERS = [
   listedTile("github-copilot", "GitHub Copilot", { brand: "github-copilot" }),
   listedTile("openai", "OpenAI", { harness: "codex" }, "https://platform.openai.com/api-keys"),
@@ -172,21 +160,16 @@ const MORE_PROVIDERS = [
   } satisfies AgentTile,
 ];
 const PROVIDER_TILES = [OPENCODE_GO, ...LABS, OPENROUTER, ...MORE_PROVIDERS];
-/** What the wizard recommends first. */
 export const RECOMMENDED_TILES = [CLAUDE, CODEX, OPENCODE_GO];
-/** The labs' own ACP agents, offered on their lab's tile rather than in the shelf. */
 const NATIVE_LOGOS = new Set(LABS.flatMap((tile) => tile.methods.flatMap((method) => method.kind === "native" ? [method.logo] : [])));
-/** Marks for providers no tile offers, by id; each also covers that id's regional and plan variants, like `alibaba-cn`. */
 const PROVIDER_MARKS: Record<string, AgentTile["mark"]> = {
   moonshotai: { brand: "moonshot" }, kimi: { brand: "kimi" }, zhipuai: { brand: "zai" }, alibaba: { brand: "qwen" }, minimax: { brand: "minimax" }, opencode: { harness: "opencode" },
 };
 
-/** The OpenCode providers a tile signs in to. */
 function providerIds(tile: AgentTile) {
   return tile.methods.flatMap((method) => method.kind === "key" || method.kind === "opencode" ? [method.id] : method.kind === "oauth" ? [method.integration] : []);
 }
 
-/** The tile a provider belongs to, and for a saved key the sign-in that made it. */
 export function providerTile(provider: Pick<OpenCodeProvider, "id" | "canonical" | "name"> & Partial<Pick<OpenCodeProvider, "kind">>): { tile: AgentTile; key?: KeySignIn } {
   const id = provider.canonical ?? provider.id;
   const tile = PROVIDER_TILES.find((candidate) => providerIds(candidate).includes(id));
@@ -200,19 +183,16 @@ export function providerTile(provider: Pick<OpenCodeProvider, "id" | "canonical"
   return { tile, key: signIn?.kind === "key" ? signIn : undefined };
 }
 
-/** Where saved providers sort: the order the add dialog offers them. */
 export function providerRank(provider: Pick<OpenCodeProvider, "id" | "canonical">) {
   const id = provider.canonical ?? provider.id;
   const index = PROVIDER_TILES.findIndex((tile) => providerIds(tile).includes(id));
   return index < 0 ? Number.MAX_SAFE_INTEGER : index;
 }
 
-/** Claude Code's or Codex's tile, for the accounts OpenResearch keeps. */
 export function profileTile(harness: HarnessId) {
   return harness === "codex" ? CODEX : CLAUDE;
 }
 
-/** `base`, or `base 2`, `base 3`… when an added agent already has that name. */
 function freeName(base: string, taken: string[]) {
   const names = new Set(taken.map((name) => name.toLowerCase()));
   let name = base;
@@ -220,7 +200,6 @@ function freeName(base: string, taken: string[]) {
   return name;
 }
 
-/** A provider key's field, then where to get one. `name` stands in for a key no sign-in describes. */
 export function KeyField({ method, name, value, disabled, onChange, inputRef }: {
   method?: KeySignIn;
   name: string;
@@ -240,7 +219,6 @@ export function KeyField({ method, name, value, disabled, onChange, inputRef }: 
   );
 }
 
-/** Subscription or API key, for a tile that offers both. */
 export function keyKind(method: KeySignIn) {
   return method.plan ? m.add_agent_subscription() : m.add_agent_api_key();
 }
@@ -259,30 +237,21 @@ export function TileMark({ tile, size }: { tile: AgentTile; size: number }) {
 type Step = "provider" | "signin" | "name";
 const STEPS: Step[] = ["provider", "signin", "name"];
 
-/** What this dialog made, which leaving before the end removes. A vendor's own sign-in stays with
- * its agent, so it never appears here. `name` is what it was made with; `replaced` marks an OpenCode
- * sign-in or endpoint model the user already had, which leaving keeps. */
 type Saved =
   | { kind: "profile"; id: string; name: string }
-  /** The user's own Claude Code or Codex, signed in here as their first account; leaving keeps it. */
   | { kind: "own"; name: string }
   | { kind: "provider"; id: string; name: string; replaced?: boolean }
   | { kind: "endpoint"; id: string; model: string; name: string; replaced: boolean };
 
-/** Which agent the wizard added; Claude Code and Codex name the account, OpenCode the provider of the models it added. */
 export type AddedAgent = { harness: HarnessId; profile?: string; provider?: string };
 
 export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = false, confirm, cancel, isDisabled, onCustomAcp, onEditAcp, onAdding }: DialogContentProps<AddedAgent> & {
   remote: boolean;
-  /** A recommended tile's id, or `endpoint`, whose sign-in the wizard opens on. */
   tile?: string;
-  /** Leaves out the recommended agents, for a page that offers them already. */
   hideRecommended?: boolean;
-  /** The remote machine being set up, where a Claude subscription signed in from a datacenter IP may be flagged. */
   host?: string;
   onCustomAcp: () => void;
   onEditAcp: (definition: AcpDefinition) => void;
-  /** The Settings row this dialog is setting up, keyed as `hiddenAgents` is, or null; Settings lists it once the dialog finishes. */
   onAdding?: (key: string | null) => void;
 }) {
   const workspace = useWorkspace();
@@ -304,11 +273,9 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
   const [saved, setSaved] = useState<Saved | null>(null);
   const [signedIn, setSignedIn] = useState(false);
   const [oauth, setOauth] = useState<(OpenCodeSignIn & { replaced: boolean }) | null>(null);
-  /** What OpenCode asks before a sign-in starts, such as GitHub's deployment type. */
   const [questions, setQuestions] = useState<{ signIn: OAuthSignIn; from: AgentTile; fields: OpenCodeFormField[] } | null>(null);
-  const [answers, setAnswers] = useState<Record<string, OpenCodeAnswer>>({});
+  const [answers, setAnswers] = useState<Partial<Record<string, OpenCodeAnswer>>>({});
   const [name, setName] = useState("");
-  /** Null until the user picks one: the tile's mark on its colour. */
   const [icon, setIcon] = useState<AgentIcon | null>(null);
   const [pinnedLogo, setPinnedLogo] = useState<string | null>(null);
   const [hideFreeModels, setHideFreeModels] = useState(true);
@@ -317,7 +284,6 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState(false);
-  /** The local model guide found a server, so its form takes over. */
   const [localFound, setLocalFound] = useState(false);
   const warnFirst = useDatacenterWarning(host);
   const endpoint = useLocalModelForm(isDisabled);
@@ -331,7 +297,6 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
 
   const opencodeReady = opencodeMajor(opencode) >= 2;
   const integrations = useQuery({
-    // Keyed by version, so an updated OpenCode answers afresh.
     queryKey: workspaceKey("getOpenCodeIntegrations", opencode?.version),
     queryFn: ({ signal }) => api.getOpenCodeIntegrations(signal),
     enabled: opencodeReady && (expanded || method?.kind === "opencode" || method?.kind === "oauth"),
@@ -339,17 +304,15 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
   });
   const listing = tile?.methods.find((signIn) => signIn.kind === "opencode");
   const entry = listing && integrations.data?.find((item) => item.id === listing.id);
-  // How OpenCode signs in to a provider from its list, sign-ins before keys.
   const ways: (OAuthSignIn | KeySignIn)[] = entry && tile ? [
     ...entry.methods.flatMap((item): OAuthSignIn[] => item.type === "oauth" && !item.label.endsWith("(legacy)") ? [{ kind: "oauth", integration: entry.id, method: item.id, label: item.label }] : []),
-    ...entry.methods.flatMap((item): KeySignIn[] => item.type === "key" ? [{ kind: "key", id: entry.id, platform: tile.name, keyUrl: listing?.keyUrl }] : []),
+    ...entry.methods.flatMap((item): KeySignIn[] => item.type === "key" ? [{ kind: "key", id: entry.id, platform: tile.name, keyUrl: listing.keyUrl }] : []),
   ] : [];
 
   const harnessFor = (signIn: SignIn) =>
     signIn.kind === "agent" || signIn.kind === "profile" ? harnesses.find((h) => h.id === signIn.harness && !h.profile)
       : signIn.kind === "native" ? harnesses.find((h) => h.logo === signIn.logo)
         : undefined;
-  // A sign-in this server cannot offer drops off its tile, and a tile with none left goes.
   const offered = (candidate: AgentTile): AgentTile | null => {
     const methods = candidate.methods.filter((signIn) => !(signIn.kind === "agent" || signIn.kind === "profile" || signIn.kind === "native") || harnessFor(signIn));
     return methods.length ? { ...candidate, methods } : null;
@@ -369,20 +332,19 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
 
   const methodHarness = method ? harnessFor(method) : undefined;
   const recheck = useAgentRefresh(methodHarness?.id ?? "opencode", step);
-  // An agent already working when its sign-in began stays listed; one this dialog signs in waits for it to finish.
   const workingAtStart = useRef(new Map<string, boolean>());
   if (methodHarness && !workingAtStart.current.has(methodHarness.id)) workingAtStart.current.set(methodHarness.id, methodHarness.agentReady && !methodHarness.authCheckFailed);
   const adding = saved?.kind === "profile" ? saved.id
     : saved?.kind === "own" ? methodHarness?.id ?? null
     : saved && !saved.replaced ? `opencode:${saved.id}`
     : (method?.kind === "agent" || method?.kind === "native") && methodHarness && !workingAtStart.current.get(methodHarness.id) ? methodHarness.id : null;
-  useEffect(() => onAdding?.(adding), [adding]);
-  useEffect(() => () => onAdding?.(null), []);
+  const onAddingRef = useRef(onAdding);
+  onAddingRef.current = onAdding;
+  useEffect(() => { onAddingRef.current?.(adding); }, [adding]);
+  useEffect(() => () => { onAddingRef.current?.(null); }, []);
   const backedByOpenCode = method?.kind === "key" || method?.kind === "oauth" || method?.kind === "opencode" || method?.kind === "endpoint";
   const profileEntry = saved?.kind === "profile" ? harnesses.find((h) => h.profile?.id === saved.id) : undefined;
   const modelsReady = !checking && (backedByOpenCode ? opencodeReady && !opencode?.catalogPending : Boolean((profileEntry ?? methodHarness)?.agentReady));
-  // Names the user would see twice: every added agent's, and the agents' own sign-ins Settings lists
-  // (counted while a re-check can't yet say).
   const takenNames = (except?: string) => [
     ...harnesses.flatMap((h) => h.profile ? [h.profile.name] : (h.id === "claude-code" || h.id === "codex") && (h.agentReady || h.authenticated || h.catalogPending) ? [h.label?.name ?? h.name] : []),
     ...(providers.data ?? []).filter((provider) => provider.id !== except).map((provider) => provider.name),
@@ -394,15 +356,15 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
     target?.focus();
   }, [step, method, ways.length]);
 
-  // Saved keys and endpoints reach OpenCode's catalog only once it re-checks. Before paint, so the step never
-  // shows the catalog from before the sign-in.
+  const backedByOpenCodeRef = useRef(backedByOpenCode);
+  backedByOpenCodeRef.current = backedByOpenCode;
   useLayoutEffect(() => {
-    if (step !== "name" || !backedByOpenCode || !opencodeReady) return;
+    if (step !== "name" || !backedByOpenCodeRef.current || !opencodeReady) return;
     let current = true;
     setChecking(true);
     void refreshHarness("opencode").catch(() => {}).finally(() => { if (current) setChecking(false); });
     return () => { current = false; };
-  }, [step, opencodeReady]);
+  }, [step, opencodeReady, refreshHarness]);
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -414,9 +376,7 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
     finally { setBusy(false); }
   };
 
-  /** Claude Code and Codex sign in to an account of OpenResearch's own beside the user's own install, once that works. */
   const createProfile = (signIn: Extract<SignIn, { kind: "profile" }>, from: AgentTile) => run(async () => {
-    // Named as the agent is elsewhere, so a second Codex account reads "Codex 2" rather than its tile's "OpenAI Codex".
     const agentName = harnesses.find((h) => h.id === signIn.harness && !h.profile)?.name ?? from.name;
     const profileName = freeName(agentName, takenNames());
     const { id } = await api.createAgentProfile({ harness: signIn.harness, name: profileName });
@@ -439,12 +399,9 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
     setOauth({ ...await api.startOpenCodeSignIn({ integration: signIn.integration, method: methodId, name: recordName, ...(answer ? { answer } : {}) }), replaced: Boolean(target?.connected) });
     setName(recordName);
   });
-  /** What a sign-in does first, once OpenCode can take it. */
   const begin = (signIn: SignIn | null, from: AgentTile, canSignIn = opencodeReady) => {
     if (signIn?.kind === "profile") {
-      // The first account is the user's own install's: it signs in there, and OpenResearch keeps no copy.
       const own = harnesses.find((h) => h.id === signIn.harness && !h.profile);
-      // A Claude Code its provider signs in elsewhere takes no account login of its own.
       const ownSignIn = own && !own.authenticated && (!own.installed || own.id !== "claude-code" || own.loginEligible);
       const start = ownSignIn
         ? () => {
@@ -453,7 +410,8 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
           setName(name);
         }
         : () => createProfile(signIn, from);
-      void (signIn.harness === "claude-code" ? warnFirst(start, () => leave("provider")) : start());
+      if (signIn.harness === "claude-code") void warnFirst(start, () => leave("provider"));
+      else start();
     }
     if (signIn?.kind === "oauth" && canSignIn) void startOAuth(signIn, from);
   };
@@ -473,19 +431,21 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
     choose(next.methods.length === 1 ? next.methods[0] : null, next);
     setStep("signin");
   };
-  // Once, though development renders mount twice: picking a tile may start a sign-in.
   const opened = useRef(false);
-  useEffect(() => {
+  const openTile = useRef(() => {});
+  openTile.current = () => {
     const start = opening && [...RECOMMENDED_TILES, endpointTile].find((candidate) => candidate.id === opening);
     const shown = start && offered(start);
     if (opened.current || !shown) return;
     opened.current = true;
     if (step === "provider") pick(shown);
-  }, [harnessQuery.data]);
-  // A provider OpenCode signs in to only one way starts it as soon as OpenCode lists it.
-  useLayoutEffect(() => {
+  };
+  useEffect(() => { openTile.current(); }, [harnessQuery.data]);
+  const chooseOnlyWay = useRef(() => {});
+  chooseOnlyWay.current = () => {
     if (method?.kind === "opencode" && ways.length === 1) choose(ways[0]);
-  }, [method, ways.length]);
+  };
+  useLayoutEffect(() => { chooseOnlyWay.current(); }, [method, ways.length]);
   const discard = async () => {
     if (oauth && !signedIn) await api.cancelOpenCodeSignIn(oauth.attempt).catch(() => {});
     if (saved?.kind === "profile") await api.removeAgentProfile(saved.id);
@@ -500,14 +460,12 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
   const go = async (target: Step | "choices" | "close") => {
     setError(null);
     if (discards(target)) await discard();
-    // Opened on a tile, the wizard's provider step is the page that opened it.
     if (target === "close" || (target === "provider" && opening)) { cancel(); return; }
     if (target === "choices") { choose(listing ?? null); return; }
     if (target === "provider") { setTile(null); choose(null); }
     setStep(target);
   };
   const leave = (target: Step | "choices" | "close") => {
-    // Only what the user signed in to is worth a confirm.
     if (!signedIn || !saved || !discards(target)) { go(target).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause))); return; }
     showCustomDialog({ component: DiscardDialog, props: { trigger: target === "close" ? "close" : "back" }, onConfirm: () => go(target), onCancel: "close" });
   };
@@ -519,7 +477,6 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
   };
 
   const saveKey = (signIn: KeySignIn) => run(async () => {
-    // Coming back to change the key replaces the one this dialog saved.
     if (saved?.kind === "provider") await api.replaceOpenCodeProviderKey(saved.id, key.trim());
     else {
       const recordName = freeName(tile?.name ?? signIn.platform, takenNames());
@@ -531,13 +488,12 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
     setStep("name");
   });
   const connectEndpoint = () => run(async () => {
-    const request = endpoint.request;
+    const { request } = endpoint;
     if (!request) return;
     const { model, created } = await api.connectLocalModel(request);
     const id = model.slice(0, model.indexOf("/"));
     const previous = saved?.kind === "endpoint" ? saved : null;
     const same = previous?.id === id && previous.model === request.model;
-    // Coming back to change the model replaces the one this dialog saved.
     if (previous && !same && !previous.replaced) await api.removeLocalModel(previous.id, previous.model);
     const connectionName = endpoints.data?.find((connection) => connection.id === id)?.name ?? request.name;
     const recordName = previous?.id === id ? name : freeName(connectionName, takenNames(id));
@@ -566,7 +522,6 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
   const recommended = RECOMMENDED_TILES.flatMap((candidate) => offered(candidate) ?? []);
   const labs = LABS.flatMap((candidate) => offered(candidate) ?? []);
   const routes = [OPENROUTER, localTile, endpointTile];
-  // A tile also answers to the providers it signs in to, so "moonshot" finds Kimi.
   const matches = (candidate: AgentTile) => [
     candidate.id,
     candidate.name,
@@ -575,7 +530,6 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
   ].some((term) => term.toLowerCase().includes(search));
   const known = [...recommended, ...labs, ...routes, ...MORE_PROVIDERS];
   const later = (candidate: AgentTile) => Number(!candidate.name.toLowerCase().startsWith(search));
-  // Each provider shows once: as the tile that offers it, else as OpenCode lists it.
   const providerMatches = search ? [
     ...known.filter(matches),
     ...(integrations.data ?? [])
@@ -607,7 +561,6 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
         : m.add_agent_sign_in_title({ name: tile.name });
   const logo = (size: number) => tile?.id === "endpoint" || (tile?.id === "local" && localFound) ? <EndpointMark server={endpoint.server} size={size} /> : tile && <TileMark tile={tile} size={size} />;
 
-  /** OpenCode is there to sign in with, or what it takes to get it. */
   const opencodeGate = (): ReactNode => {
     if (opencodeReady) return null;
     const commands = setupCommands.data?.opencode;
@@ -619,7 +572,6 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
   const gate = step === "signin" && backedByOpenCode ? opencodeGate() : null;
   let body: ReactNode;
   let primary: ReactNode = null;
-  /** Starts again what failed before the step had anything to show. */
   let retry: (() => void) | null = null;
   if (step === "provider" || !tile) {
     body = <>
@@ -677,7 +629,6 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
       </div>
     </>;
   } else if (step === "signin" && !method) {
-    // Where the lab's own agent stands beside one OpenCode way in, the choice is which agent runs it.
     const versusAgent = tile.methods.some((signIn) => signIn.kind === "native") && tile.methods.filter((signIn) => signIn.kind === "key" || signIn.kind === "oauth").length === 1;
     body = <MethodList methods={tile.methods.map((signIn) => {
       const harness = harnessFor(signIn);
@@ -717,11 +668,14 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
     primary = <Button type="submit" form={formId} variant="primary" disabled={(!key.trim() && !saved) || disabled}>{busy && <Spinner />}{m.onboarding_continue()}</Button>;
   } else if (step === "signin" && method?.kind === "oauth" && questions && !oauth) {
     const shown = askedFields(questions.fields, answers);
-    const answered = Object.fromEntries(shown.flatMap((field) => answers[field.key] === undefined || answers[field.key] === "" ? [] : [[field.key, answers[field.key]]]));
+    const answered = Object.fromEntries(shown.flatMap((field) => {
+      const answer = answers[field.key];
+      return answer === undefined || answer === "" ? [] : [[field.key, answer]];
+    }));
     body = <SignInQuestions formId={formId} fields={shown} answers={answers} disabled={disabled}
       onAnswer={(key, value) => setAnswers((current) => ({ ...current, [key]: value }))}
       onSubmit={() => void startOAuth(questions.signIn, questions.from, answered)} />;
-    primary = <Button type="submit" form={formId} variant="primary" disabled={shown.some((field) => field.required && answered[field.key] === undefined) || disabled}>
+    primary = <Button type="submit" form={formId} variant="primary" disabled={shown.some((field) => field.required && !(field.key in answered)) || disabled}>
       {busy && <Spinner />}{m.onboarding_continue()}
     </Button>;
   } else if (step === "signin" && method?.kind === "oauth") {
@@ -759,7 +713,6 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
     const commands = setupCommands.data?.[methodHarness.id];
     const starting = <p role="status" className="m-0 flex items-center gap-2 text-sm text-subtext"><Spinner />{m.harness_setup_signin_starting()}</p>;
     body = signedIn ? <SignedIn />
-      // A remote machine signs agents in here; installing one there is its own setup's.
       : setupCommands.isError || (remote && !methodHarness.installed) ? <AgentSignIn harness={methodHarness} remote={remote} disabled={isDisabled} onReady={() => {}} onEdit={() => {}} />
         : !commands ? starting
         : saved?.kind === "profile" || saved?.kind === "own" ? (
@@ -767,7 +720,6 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
             key={saved.kind === "profile" ? saved.id : saved.kind}
             harness={methodHarness}
             commands={commands}
-            // Installing, updating, or repairing the agent comes first; the sign-in is the account's.
             action={methodHarness.installed && !methodHarness.installBroken && methodHarness.authState !== "unsupported" ? "login" : undefined}
             profile={saved.kind === "profile" ? saved.id : undefined}
             disabled={isDisabled}
@@ -777,7 +729,6 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
     retry = saved ? null : () => void createProfile(method, tile);
     primary = <Button variant="primary" disabled={!signedIn || disabled} onClick={() => setStep("name")}>{m.onboarding_continue()}</Button>;
   } else if (step === "signin" && method && methodHarness) {
-    // An agent that already works on this computer has nothing left to set up.
     const ready = signedIn || (methodHarness.agentReady && !methodHarness.authCheckFailed);
     body = ready
       ? <SignedIn />
@@ -792,7 +743,6 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
           onReady={() => { setSignedIn(true); setStep("name"); }}
           onEdit={(definition) => { cancel(); onEditAcp(definition); }}
         />;
-    // An installed agent that takes a key: Continue saves it and checks the agent.
     const keyForm = !ready && !remote && methodHarness.id.startsWith("acp:") && methodHarness.installed && !methodHarness.adapterMissing && Boolean(methodHarness.authEnvKey);
     primary = keyForm
       ? <Button type="submit" form={formId} variant="primary" disabled={disabled}>{m.onboarding_continue()}</Button>
@@ -858,7 +808,6 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
   const canGoBack = index > 0;
 
   return (
-    // Its height follows the step, up to the window's.
     <DialogContent
       initialFocus={() => bodyRef.current?.querySelector<HTMLElement>("input:not([type=hidden]), [data-autofocus]") ?? bodyRef.current}
       className="flex max-h-[calc(100vh_-_40px)] w-180 flex-col p-0 text-text"
@@ -890,10 +839,8 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
   );
 }
 
-/** The hosts each workspace has warned about, so the page and every wizard it opens warn once between them. */
 const warnedHosts = new WeakMap<QueryClient, Set<string>>();
 
-/** Runs a Claude Code sign-in on remote machine `host` only after warning, once, that a subscription signed in from a datacenter IP may be flagged. */
 export function useDatacenterWarning(host: string | undefined) {
   const { queryClient, queries, dialogs } = useWorkspace();
   const mounted = useRef(false);
@@ -926,7 +873,6 @@ function ClaudeDatacenterWarning({ host, ip, confirm, cancel }: DialogContentPro
   </DialogContent>;
 }
 
-/** Earlier steps are links back; the current and later ones are not. */
 function StepBar({ labels, current, disabled, onStep }: { labels: string[]; current: number; disabled: boolean; onStep: (index: number) => void }) {
   return (
     <ol className="m-0 mt-4 grid list-none grid-cols-3 gap-1 rounded-xl border border-border bg-surface p-1">
@@ -982,7 +928,6 @@ function SearchField({ label, value, onChange }: { label: string; value: string;
   );
 }
 
-/** The ways one tile or provider signs in. */
 function MethodList({ methods, disabled }: { methods: { label: string; detail: string; mark: ReactNode; select: () => void }[]; disabled: boolean }) {
   return <div className="grid gap-2">
     {methods.map((method, index) => (
@@ -1004,19 +949,17 @@ function MethodList({ methods, disabled }: { methods: { label: string; detail: s
   </div>;
 }
 
-/** The questions shown for `answers`: each field only while its every `when` holds. */
-function askedFields(fields: OpenCodeFormField[], answers: Record<string, OpenCodeAnswer>) {
+function askedFields(fields: OpenCodeFormField[], answers: Partial<Record<string, OpenCodeAnswer>>) {
   return fields.filter((field) => (field.when ?? []).every((rule) => {
     const answer = answers[rule.key];
     return answer !== undefined && (rule.op === "eq") === (answer === rule.value);
   }));
 }
 
-/** OpenCode's questions before a sign-in: a choice per option list, else a text or number field. */
 function SignInQuestions({ formId, fields, answers, disabled, onAnswer, onSubmit }: {
   formId: string;
   fields: OpenCodeFormField[];
-  answers: Record<string, OpenCodeAnswer>;
+  answers: Partial<Record<string, OpenCodeAnswer>>;
   disabled: boolean;
   onAnswer: (key: string, value: OpenCodeAnswer) => void;
   onSubmit: () => void;
@@ -1067,7 +1010,6 @@ function SignInQuestions({ formId, fields, answers, disabled, onAnswer, onSubmit
   </form>;
 }
 
-/** A provider's sign-in through OpenCode: its page, and its code when the page shows one. */
 function OAuthPanel({ signIn, disabled, onComplete, onRetry }: {
   signIn: OpenCodeSignIn;
   disabled: boolean;
@@ -1080,7 +1022,6 @@ function OAuthPanel({ signIn, disabled, onComplete, onRetry }: {
   const [code, setCode] = useState("");
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
-  /** Status checks failed in a row, each waiting twice as long as the last. */
   const [misses, setMisses] = useState(0);
   const completeRef = useRef(onComplete);
   completeRef.current = onComplete;
@@ -1100,7 +1041,7 @@ function OAuthPanel({ signIn, disabled, onComplete, onRetry }: {
       });
     }, 1500 * 2 ** misses);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [signIn.attempt, status, misses]);
+  }, [signIn.attempt, status, misses, getOpenCodeSignIn]);
 
   const send = async () => {
     if (!code.trim() || sending) return;
@@ -1114,7 +1055,6 @@ function OAuthPanel({ signIn, disabled, onComplete, onRetry }: {
   };
 
   const ended = status.status === "failed" || status.status === "expired";
-  // A device sign-in's code sits in OpenCode's instructions, as in "Enter code: DEBC-F0E3".
   const deviceCode = signIn.mode === "auto" ? /\bcode:?\s+([A-Z0-9]{3,}(?:-[A-Z0-9]{3,})+)\b/i.exec(signIn.instructions)?.[1] : undefined;
   return <div className="flex flex-col gap-3">
     <SignInSteps url={signIn.url} message={deviceCode ? m.add_agent_oauth_device_steps : signIn.mode === "code" ? m.harness_setup_signin_steps_code : m.harness_setup_signin_steps} />
@@ -1141,7 +1081,6 @@ function OAuthPanel({ signIn, disabled, onComplete, onRetry }: {
   </div>;
 }
 
-/** Signs a saved provider in again through OpenCode; `start` begins each attempt. */
 export function OpenCodeSignInDialog({ name, first, start, confirm, cancel, isDisabled }: DialogContentProps<void> & {
   name: string;
   first: OpenCodeSignIn;
@@ -1166,7 +1105,6 @@ export function OpenCodeSignInDialog({ name, first, start, confirm, cancel, isDi
   </DialogContent>;
 }
 
-/** An agent's own setup: install, then its sign-in; or what blocks it here. */
 function AgentSignIn({ harness, commands, remote, disabled, definition, formId, onReady, onEdit }: {
   harness: Harness;
   commands?: HarnessSetupCommands;
@@ -1201,12 +1139,11 @@ function AgentSignIn({ harness, commands, remote, disabled, definition, formId, 
   </div>;
 }
 
-/** `owner` is the record's saved name, which a second key's models carry after their own. */
 function ModelList({ models, harness, owner }: { models: HarnessModel[]; harness?: HarnessId; owner?: string }) {
   const own = (model: HarnessModel) => owner && model.displayName?.endsWith(` · ${owner}`) ? { ...model, displayName: model.displayName.slice(0, -` · ${owner}`.length) } : model;
   const lines = agentModelLines(harness ?? "opencode", models.map(own));
   if (lines.length <= 1) {
-    const model = lines[0].offers[0].model;
+    const { model } = lines[0].offers[0];
     return <p className="m-0 flex items-center gap-2 text-sm wrap-anywhere"><ModelMark model={model} harness={harness} size={16} />{models.length === 1 ? harnessModelLabel(model) : tidyModelName(lines[0].label)}</p>;
   }
   const shown = lines.slice(0, 10);

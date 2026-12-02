@@ -2,7 +2,6 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Spinner } from "../components/ui";
 import { m } from "../paraglide/messages.js";
 
-/** The tab sign-in reserves during the click, until the server says where alphaXiv's page is. */
 export const Route = createFileRoute("/remote-launch")({ component: SignInTab });
 
 function SignInTab() {

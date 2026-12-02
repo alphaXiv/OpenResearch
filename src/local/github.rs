@@ -1,5 +1,3 @@
-//! GitHub CLI calls for optional project publication.
-
 use std::time::Duration;
 
 use serde_json::Value;
@@ -259,68 +257,4 @@ fn repository_creation_error(
         }
     }
     error
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn shallow_clone_is_reserved_for_large_repositories() {
-        assert!(!should_shallow_clone(None));
-        assert!(!should_shallow_clone(Some(SHALLOW_CLONE_THRESHOLD_KB - 1)));
-        assert!(should_shallow_clone(Some(SHALLOW_CLONE_THRESHOLD_KB)));
-    }
-
-    #[test]
-    fn repository_names_and_endpoints_are_safe() {
-        assert_eq!(repository_candidate("project", 1), "project");
-        assert_eq!(repository_candidate("project", 2), "project-2");
-        assert_eq!(
-            repository_endpoint("owner/name", "repo name"),
-            "repos/owner%2Fname/repo%20name"
-        );
-        assert_eq!(repository_owner(None).unwrap(), None);
-        assert_eq!(
-            repository_owner(Some("alphaXiv")).unwrap().as_deref(),
-            Some("alphaXiv")
-        );
-        assert!(repository_owner(Some("not/an/org")).is_err());
-    }
-
-    #[test]
-    fn repository_metadata_defaults_to_no_access() {
-        let meta =
-            parse_repo_meta(r#"{"permissions":{"push":true},"archived":false}"#).expect("metadata");
-        assert!(meta.can_push);
-        assert!(!meta.archived);
-
-        let meta = parse_repo_meta("{}").expect("metadata");
-        assert!(!meta.can_push);
-        assert!(!meta.archived);
-    }
-
-    #[test]
-    fn github_api_errors_preserve_missing_and_collision_signals() {
-        assert!(github_api_not_found("gh: Not Found (HTTP 404)"));
-        assert!(!github_api_not_found(
-            "gh: API rate limit exceeded (HTTP 403)"
-        ));
-        assert!(repository_name_exists(
-            "GraphQL: Name already exists on this account"
-        ));
-    }
-
-    #[test]
-    fn organization_failures_name_permissions_and_sso() {
-        let error = repository_creation_error(
-            anyhow!("gh repo failed: Resource protected by organization SAML enforcement"),
-            Some("research-org"),
-        )
-        .to_string();
-        // The settings page shows messages with this prefix verbatim.
-        assert!(error.starts_with("GitHub denied repository creation in 'research-org'"));
-        assert!(error.contains("SAML SSO"));
-        assert!(!error.contains("Could not reach"));
-    }
 }

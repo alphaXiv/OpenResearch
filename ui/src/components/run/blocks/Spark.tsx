@@ -1,6 +1,5 @@
 import type { Point } from "../../../runMonitor/types";
 
-/** A signal's recent course, with its latest value as a dot; nothing until two points exist. */
 export function Spark({ points, width = 64, height = 20 }: { points: Point[]; width?: number; height?: number }) {
   const values = points.flatMap(([, y]) => y !== null && Number.isFinite(y) ? [y] : []);
   if (values.length < 2) return null;

@@ -65,7 +65,7 @@ function isFenceStart(text: string, index: number): boolean {
 }
 
 function fencedRegionEnd(text: string, index: number): number {
-  const character = text[index]!;
+  const character = text[index];
   const openingLength = runLength(text, index, character);
   const openingLineStart = text.lastIndexOf("\n", index - 1) + 1;
   const openingLineEnd = text.indexOf("\n", index);
@@ -112,7 +112,7 @@ function mentionRegionEnd(text: string, index: number, allowUnclosed: boolean): 
   if (!/^<(?:file|run)\b/i.test(text.slice(index))) return null;
   let quote: string | null = null;
   for (let cursor = index + 1; cursor < text.length; cursor += 1) {
-    const character = text[cursor]!;
+    const character = text[cursor];
     if (quote) {
       if (character === quote && text[cursor - 1] !== "\\") quote = null;
     } else if (character === '"' || character === "'") {
@@ -143,7 +143,6 @@ function looksLikeNumberLedMath(content: string, amountLength: number): boolean 
   return /^[A-Za-z][A-Za-z0-9]*$/.test(remainder);
 }
 
-/** Escape legacy currency markers without mutating stored transcript content. */
 export function normalizeCurrencyDollars(
   text: string,
   { predictMath = false }: NormalizationOptions = {},
@@ -153,9 +152,9 @@ export function normalizeCurrencyDollars(
   const protectedMath = new Set<number>();
 
   for (let position = 0; position < dollars.length; position += 1) {
-    const index = dollars[position]!;
+    const index = dollars[position];
     if (protectedMath.has(index)) continue;
-    const next = dollars[position + 1];
+    const next = dollars.at(position + 1);
     const amount = CURRENCY_AMOUNT.exec(text.slice(index + 1));
 
     if (!amount) {
@@ -203,8 +202,8 @@ export function normalizeCurrencyDollars(
     }
   }
   for (let index = 0; index + 1 < flowCandidates.length; index += 2) {
-    mathFlowTriples.add(flowCandidates[index]!);
-    mathFlowTriples.add(flowCandidates[index + 1]!);
+    mathFlowTriples.add(flowCandidates[index]);
+    mathFlowTriples.add(flowCandidates[index + 1]);
   }
 
   const standaloneTriples = new Set<number>();
@@ -230,7 +229,6 @@ export function normalizeCurrencyDollars(
   return normalized;
 }
 
-/** The prose between opaque regions `source[start, end)`, normalized. */
 function normalizeProse(source: string, start: number, end: number, options: NormalizationOptions): string {
   const startsLine = start === 0 || source[start - 1] === "\n";
   const endsLine = end === source.length || source[end] === "\n";
@@ -241,8 +239,6 @@ function normalizeProse(source: string, start: number, end: number, options: Nor
         .map((source) => `<${source}>`)
         .join(" "))
     .replace(/\\\[([\s\S]+?)\\\]/g, (_, inner: string) => `$$${inner}$$`)
-    // `$$x$$` alone on its line is display math; remark-math only treats `$$` on its own lines as a block.
-    // A match touching either end of the fragment shares its line with an opaque region, so it is not alone.
     .replace(/^([ \t]*)\$\$([^\n$]+?)\$\$[ \t]*$/gm, (match, indent: string, inner: string, offset: number) =>
       (offset === 0 && !startsLine) || (offset + match.length === end - start && !endsLine)
         ? match
@@ -257,7 +253,6 @@ function normalizeProse(source: string, start: number, end: number, options: Nor
   return normalizeCurrencyDollars(normalizedMath, options);
 }
 
-/** Normalize citations, math, and legacy currency while leaving code and mention tags opaque. */
 export function normalizeMarkdownForRendering(
   text: string,
   options: NormalizationOptions = {},

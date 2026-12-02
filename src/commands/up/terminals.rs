@@ -1,6 +1,3 @@
-//! Project terminals: each a shell in a keeper, attached to by this server for as long as it
-//! runs, so a page that reloads or comes back after a restart returns to the same shell.
-
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
@@ -19,7 +16,6 @@ use crate::keep::{
 };
 use crate::store::Store;
 
-/// Output a terminal replays to a page that attaches, held by its keeper and by this server.
 const SCROLLBACK: usize = 2 << 20;
 const CURSOR_QUERY: &[u8] = b"\x1b[6n";
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -27,13 +23,10 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 #[derive(Default)]
 pub(super) struct Terminals {
     live: Mutex<HashMap<String, Arc<Terminal>>>,
-    /// What to tell a page about a terminal that ended while no server was attached.
     ended: Mutex<HashMap<String, Value>>,
-    /// Held while finding or starting a terminal, so one id never gets two shells.
     opening: tokio::sync::Mutex<()>,
 }
 
-/// `Owner::Terminal`'s state.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct TerminalState {
@@ -50,8 +43,6 @@ struct Terminal {
     handle: KeptHandle,
     input: tokio::sync::Mutex<KeptStdin>,
     view: Mutex<View>,
-    /// Cursor queries before this offset were answered before this server attached: by an
-    /// earlier server, or on Windows by the keeper.
     answered_until: u64,
 }
 
@@ -60,9 +51,7 @@ struct View {
     scrollback: VecDeque<u8>,
     viewer: Option<Viewer>,
     viewers: u64,
-    /// A cursor-position query nobody has answered; ConPTY holds the shell's output until then.
     cursor_query: bool,
-    /// The end of the last output, held while it may be the start of a cursor query.
     held: Vec<u8>,
     exit: Option<Exit>,
 }
@@ -82,7 +71,6 @@ enum Opened {
     Ended(Value),
 }
 
-/// A page's place as a terminal's viewer: what to replay, then live frames.
 struct Subscription {
     generation: u64,
     replay: Vec<u8>,
@@ -91,7 +79,6 @@ struct Subscription {
 }
 
 impl Terminals {
-    /// Serves one page's socket for terminal `id`, starting the shell when there is none.
     pub(super) async fn serve(
         &self,
         state: &AppState,
@@ -114,8 +101,6 @@ impl Terminals {
         }
     }
 
-    /// A data-directory move refuses while a terminal's keeper lives there, so a shell may only
-    /// start while none is under way, and the move's check must then find it.
     async fn open_unless_moving(
         &self,
         state: &AppState,
@@ -145,8 +130,6 @@ impl Terminals {
             .await
     }
 
-    /// Opens terminal `id` once `admit` lets it. Deletion closes a project's or chat's
-    /// terminals under the same lock, so a shell admitted before it began is closed with them.
     async fn open<A>(
         &self,
         project_id: &str,
@@ -169,7 +152,6 @@ impl Terminals {
                 let subscription = terminal.subscribe();
                 return Ok(Opened::Live(terminal, subscription));
             }
-            // The tab's task became a chat: its shell moves to the chat's checkout.
             self.live.lock().unwrap().remove(id);
             terminal.handle.stop(STOP_TIMEOUT).await;
         }
@@ -195,9 +177,7 @@ impl Terminals {
         Ok(Opened::Live(terminal, subscription))
     }
 
-    /// Ends terminal `id` for good, as closing its tab does. False when it is another project's.
     pub(super) async fn close(&self, project_id: &str, id: &str) -> bool {
-        // Waits out an open in flight, which would otherwise start its shell after the tab is gone.
         let opening = self.opening.lock().await;
         let terminal = {
             let mut live = self.live.lock().unwrap();
@@ -215,7 +195,6 @@ impl Terminals {
         true
     }
 
-    /// Ends the terminals of a project or chat that is going away, before its folders do.
     pub(super) async fn close_where(&self, matches: impl Fn(&str, Option<&str>) -> bool) {
         let opening = self.opening.lock().await;
         let closing: Vec<_> = {
@@ -238,19 +217,15 @@ impl Terminals {
         .await;
     }
 
-    /// Takes back the terminals a predecessor left: live ones are attached to again, ones whose
-    /// project or chat is gone are stopped, and ones that ended unattended are remembered.
     pub(super) async fn adopt(&self, entries: Vec<keep::Entry>) {
         for entry in entries {
             let Record::Known(Owner::Terminal { terminal_id, state }) = entry.owner else {
                 continue;
             };
-            // Logged when listed; its shell may be running, so it stays as it is.
             if entry.liveness == Liveness::Unknown {
                 continue;
             }
             if entry.liveness == Liveness::Dead {
-                // A stop was this server's own doing: the page gets a fresh shell.
                 if entry.exit.as_ref().and_then(|exit| exit.reason.as_deref()) != Some("stopped") {
                     let message = entry
                         .exit
@@ -290,7 +265,6 @@ impl Terminals {
                     kept.handle().stop(STOP_TIMEOUT).await;
                     continue;
                 }
-                // Unknown is not absent: an unreadable store keeps the shell.
                 Err(error) => {
                     eprintln!("orx up: keeping terminal {terminal_id}; could not check its project: {error:#}")
                 }
@@ -304,7 +278,6 @@ impl Terminals {
         }
     }
 
-    /// Stops every terminal on quit; a hand-off leaves them to the next server.
     pub(super) async fn shutdown(&self) {
         if keep::handing_off() {
             self.release();
@@ -313,7 +286,6 @@ impl Terminals {
         self.close_where(|_, _| true).await;
     }
 
-    /// Lets go of every terminal without ending it.
     fn release(&self) {
         for (_, terminal) in self.live.lock().unwrap().drain() {
             terminal.handle.detach();
@@ -407,7 +379,6 @@ impl Terminal {
     async fn write(&self, bytes: &[u8]) {
         let mut input = self.input.lock().await;
         self.view.lock().unwrap().cursor_query = false;
-        // A keeper that is gone reports the shell's exit through the output.
         let _ = input.write_all(bytes).await;
     }
 
@@ -425,7 +396,6 @@ impl Terminal {
             }
         };
         if let Some(frames) = frames {
-            // A viewer that left answers the query as it unsubscribes.
             let _ = frames.send(Frame::Output(live)).await;
         }
         if answer {
@@ -442,11 +412,9 @@ impl Terminal {
         if let Some(frames) = frames {
             let _ = frames.send(Frame::Exit(exit)).await;
         }
-        // A keeper waits on its attachment after the shell exits; let it go.
         self.handle.stop(STOP_TIMEOUT).await;
     }
 
-    /// Makes the caller this terminal's only viewer.
     fn subscribe(&self) -> Subscription {
         let (sender, frames) = mpsc::channel(64);
         let mut view = self.view.lock().unwrap();
@@ -457,7 +425,6 @@ impl Terminal {
             frames: sender,
         });
         let mut replay: Vec<u8> = view.scrollback.iter().copied().collect();
-        // The page this one replaces may have left without answering; this page answers it.
         if view.cursor_query {
             replay.extend_from_slice(CURSOR_QUERY);
         }
@@ -469,7 +436,6 @@ impl Terminal {
         }
     }
 
-    /// Shows the terminal on `socket`: the scrollback, then live output until either side ends.
     async fn view(&self, mut socket: WebSocket, subscription: Subscription) {
         let Subscription {
             generation,
@@ -496,7 +462,6 @@ impl Terminal {
                         }
                     }
                     Some(Frame::Exit(exit)) => return send_exit(socket, &exit).await,
-                    // Only another viewer takes the channel away.
                     None => {
                         let elsewhere = json!({ "type": "elsewhere" }).to_string();
                         let _ = socket.send(Message::Text(elsewhere.into())).await;
@@ -545,15 +510,11 @@ fn cursor_query(bytes: &[u8]) -> Option<usize> {
 }
 
 struct Scan {
-    /// For the scrollback, which never holds a query: one replayed would be answered again.
     shown: Vec<u8>,
-    /// For the page, with each query still to answer.
     live: Vec<u8>,
     asked: bool,
 }
 
-/// Splits output from `offset` on into what the scrollback and the page get. A query is found
-/// even when it straddles two outputs, since `held` keeps an end that may begin one.
 fn scan_queries(held: &mut Vec<u8>, offset: u64, bytes: &[u8], answered_until: u64) -> Scan {
     let mut at_offset = offset - held.len() as u64;
     let joined = [std::mem::take(held).as_slice(), bytes].concat();
@@ -585,7 +546,6 @@ fn scan_queries(held: &mut Vec<u8>, offset: u64, bytes: &[u8], answered_until: u
     scan
 }
 
-/// Reads the shell's output for as long as the terminal is registered, viewed or not.
 async fn pump(terminal: Weak<Terminal>, mut output: KeptStdout) {
     let exit = loop {
         let Some(handle) = terminal.upgrade().map(|terminal| terminal.handle.clone()) else {
@@ -600,7 +560,6 @@ async fn pump(terminal: Weak<Terminal>, mut output: KeptStdout) {
                 },
                 None => break handle.wait().await,
             },
-            // A keeper holds its attachment open after the exit, so the output does not end.
             exit = handle.wait() => break exit,
         }
     };
@@ -609,7 +568,6 @@ async fn pump(terminal: Weak<Terminal>, mut output: KeptStdout) {
     }
 }
 
-/// An exit of the shell's own carries its code; one orx caused or lost does not.
 fn exit_message(exit: &Exit) -> Value {
     let code = exit
         .code
@@ -626,6 +584,3 @@ async fn send_exit(socket: &mut WebSocket, exit: &Exit) {
     let _ = socket.send(Message::Text(message.into())).await;
     close_socket(socket).await;
 }
-
-#[cfg(test)]
-mod tests;

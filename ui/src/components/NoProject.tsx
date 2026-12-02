@@ -7,17 +7,15 @@ import type { DialogContentProps } from "../dialog";
 import { autoDir, ltr } from "../i18n";
 import { m } from "../paraglide/messages.js";
 import { mutMoveChatToProject } from "../queries/projects";
-import { useWorkspace } from "../workspace";
+import { useWorkspace, type Workspace } from "../workspace";
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import { defaultProjectPath, useDebouncedValue } from "./NewProjectForm";
 import { Button, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, IconButton, Input, Spinner, Tooltip, showAlert } from "./ui";
 
 export type ProjectProposal = { name: string; path: string };
 
-/** What the app calls a project: one nobody has named yet is a new project. */
 export const projectLabel = (project: Pick<Project, "name" | "unnamed">) => project.unnamed ? m.projects_home_new_project() : project.name;
 
-/** The project `orx project create --name … [--path …]` proposes, from its argv after `orx`. */
 export function projectProposal(argv: readonly string[] | null): ProjectProposal | null {
   if (argv?.[0] !== "project" || argv[1] !== "create") return null;
   const flag = (name: string) => {
@@ -30,7 +28,6 @@ export function projectProposal(argv: readonly string[] | null): ProjectProposal
   return { name, path: flag("--path")?.trim() || defaultProjectPath(name) };
 }
 
-/** Name a chat without a project and choose the folder its code moves to. */
 function CreateProjectDialog({ confirm, cancel, cancelable, isDisabled, isPending, errorMessage, initial, title, description }: DialogContentProps<ProjectProposal> & {
   initial?: Partial<ProjectProposal>;
   title: string;
@@ -90,27 +87,21 @@ function CreateProjectDialog({ confirm, cancel, cancelable, isDisabled, isPendin
   );
 }
 
-/** Opens the dialog that makes `session` a project of its own: a chat without a
- * project becomes one, and a chat in `project` moves into a new one, starting
- * from the agent's `proposal` when the user reviews one. */
-export function useCreateProject() {
-  const workspace = useWorkspace();
-  return (project: Project, session: Pick<ChatSession, "id">, proposal?: ProjectProposal & { id: string }) =>
-    workspace.dialogs.showCustomDialog({
-      component: CreateProjectDialog,
-      props: {
-        initial: proposal ?? (project.scratch && !project.unnamed ? { name: project.name } : undefined),
-        title: project.scratch ? m.create_project_title() : m.create_project_move_title(),
-        description: project.scratch ? m.create_project_folder_description() : m.create_project_split_description({ project: autoDir(project.name) }),
-      },
-      onConfirm: async ({ name, path }) => {
-        await mutMoveChatToProject.runAsHeadlessPromise(workspace, session.id, { name, path, project: project.id, scratch: project.scratch, proposal: proposal?.id ?? "" }, {});
-      },
-      onCancel: "close",
-    });
+export function showCreateProject(workspace: Workspace, project: Project, session: Pick<ChatSession, "id">, proposal?: ProjectProposal & { id: string }) {
+  workspace.dialogs.showCustomDialog({
+    component: CreateProjectDialog,
+    props: {
+      initial: proposal ?? (project.scratch && !project.unnamed ? { name: project.name } : undefined),
+      title: project.scratch ? m.create_project_title() : m.create_project_move_title(),
+      description: project.scratch ? m.create_project_folder_description() : m.create_project_split_description({ project: autoDir(project.name) }),
+    },
+    onConfirm: async ({ name, path }) => {
+      await mutMoveChatToProject.runAsHeadlessPromise(workspace, session.id, { name, path, project: project.id, scratch: project.scratch, proposal: proposal?.id ?? "" }, {});
+    },
+    onCancel: "close",
+  });
 }
 
-/** The move waiting for the chat's turn to end, with a way to call it off. */
 export function PendingProjectMove({ session }: { session: ChatSession }) {
   const { cancelChatProjectMove } = useWorkspace().api;
   if (!session.pendingProject) return null;
@@ -127,19 +118,15 @@ export function PendingProjectMove({ session }: { session: ChatSession }) {
   );
 }
 
-/** An agent's `orx project create`: the project it proposes, until the user creates it or another. */
 export function ProjectProposalCard({ id, proposal, proposedAt, project, session }: {
-  /** The tool call that proposed it. */
   id: string;
   proposal: ProjectProposal;
-  /** When the agent proposed it; a project made since then is this one or replaced it. */
   proposedAt: number;
   project: Project | undefined;
   session: ChatSession | undefined;
 }) {
-  const createProject = useCreateProject();
+  const workspace = useWorkspace();
   const madeSince = project && !project.scratch && project.createdAt >= proposedAt;
-  // Without a recorded proposal, as from an older orx, the project made since is taken to be this one.
   const created = madeSince && (project.proposal == null || project.proposal === id);
   const pending = session?.pendingProject;
   const waiting = pending && (pending.proposal == null || pending.proposal === id);
@@ -152,7 +139,7 @@ export function ProjectProposalCard({ id, proposal, proposedAt, project, session
       </span>
       {madeSince ? <span className="flex h-6 shrink-0 items-center text-sm text-subtext">{created ? m.create_project_created() : m.create_project_not_created()}</span>
         : waiting ? <PendingProjectMove session={session} />
-          : project && session && <Button size="small" className="shrink-0" onClick={() => createProject(project, session, { ...proposal, id })}>{m.create_project_review()}</Button>}
+          : project && session && <Button size="small" className="shrink-0" onClick={() => showCreateProject(workspace, project, session, { ...proposal, id })}>{m.create_project_review()}</Button>}
     </div>
   );
 }

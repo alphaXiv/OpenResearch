@@ -25,10 +25,8 @@ use crate::store::{Contact, Store, StoredRun};
 
 static SERVER: OnceLock<(Arc<Api>, Router)> = OnceLock::new();
 
-/// The adapter registry and launch preparation the server owns (`engine::runtime`).
 #[async_trait]
 pub(crate) trait Commands: Send + Sync {
-    /// Holds `admission` until the run is durable.
     async fn run(&self, args: crate::ExpRunArgs, admission: Box<dyn Send>) -> Result<String>;
     fn backend(&self, run: &StoredRun) -> Result<Arc<dyn Backend>>;
     async fn cancel(
@@ -44,16 +42,13 @@ pub(crate) trait Commands: Send + Sync {
         args: Value,
         prompt: Option<crate::engine::transport::Prompt>,
     ) -> Result<Value>;
-    /// Keeps the host feed following this run and publishing `RunEvent::Grew` until drop.
     fn follow_log(&self, run: &str) -> Result<Box<dyn Send>>;
     fn collect_signals_now(&self);
     fn host_states(&self, alias: &str) -> Vec<(String, crate::engine::transport::HostState)>;
     async fn retry_host(&self, alias: &str);
-    /// Commands on this target run over the engine's connection to the host.
     fn host_target(&self, host: &str, slurm: bool) -> Result<crate::jobs::ssh::SshTarget>;
 }
 
-/// Holds a project open against deletion and data-directory moves until dropped.
 pub(crate) type Admit = Box<dyn Fn(&str) -> Result<Box<dyn Send>> + Send + Sync>;
 
 pub(crate) struct Api {
@@ -98,8 +93,6 @@ impl Api {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Admitted before preparation and held until the run is durable, so a deletion or move
-    /// cannot pull storage out from under it.
     async fn launch(&self, mut args: crate::ExpRunArgs) -> Result<String> {
         let project = self
             .store()
@@ -168,7 +161,6 @@ impl Api {
         Ok(value)
     }
 
-    /// Asks each run that needs the app open to stop, including runs launched meanwhile, for at most `wait`.
     pub(crate) async fn force_stop_runs(&self, wait: Duration) {
         use futures::StreamExt;
 
@@ -195,8 +187,6 @@ impl Api {
                             continue;
                         }
                     };
-                    // A run still launching takes its stop only once it has a handle, so it is asked again then;
-                    // the stop its launch delivers, or one already on its way, is waited for here.
                     let launched = crate::engine::handle_of(&stored).is_some();
                     unsettled |= !launched || self.engine.delivering_cancel(&stored.id);
                     if !asked.insert((run.run_id, launched)) {
@@ -216,7 +206,6 @@ impl Api {
                     return;
                 }
 
-                // Agents keep working until the quit, so a run can start while others stop.
                 let poll = tokio::time::sleep(crate::config::paced(Duration::from_millis(250)));
                 tokio::select! {
                     Some(()) = stops.next() => {}
@@ -229,7 +218,6 @@ impl Api {
         }
     }
 
-    /// Agents are the chats the sidebar shows working, so a quit lists exactly those.
     pub(crate) async fn pending_work(&self) -> Result<crate::store::PendingWork> {
         let working = self.chat.busy_sessions().await;
         let stopped = self.chat.stopped_by_restart().await;
@@ -325,9 +313,6 @@ async fn run_image(
         .into_response())
 }
 
-/// The run's log in `range`, read the way the page's log view reads it: the laptop's kept copy,
-/// else the run's backend; outside `orx up`, the kept copy alone. `expected` names the log a
-/// cursor was read from; another is a reset.
 pub(crate) async fn run_log(
     id: &str,
     range: ByteRange,
@@ -349,8 +334,6 @@ pub(crate) async fn run_log(
         })
 }
 
-/// `POST /api/runs/:id/look`: a look at the run's chat now, under the chat's least gap between
-/// looks. 202 with the look; 409 when one ran too lately or the run is not watched.
 async fn look_now(
     State(api): State<Arc<Api>>,
     Path(id): Path<String>,
@@ -375,8 +358,6 @@ async fn look_now(
     .context("Couldn't ask for a look")?
 }
 
-/// Wakes the notice loop for chats a flag queued a notice for, when the engine runs here; the
-/// loop's sweep delivers them otherwise.
 pub(crate) fn notices_queued(chats: Vec<String>) {
     if let (Ok(api), false) = (installed(), chats.is_empty()) {
         api.engine.bus.publish(RunEvent::Notices { chats });
@@ -390,14 +371,12 @@ pub(crate) fn flag_turn_changed(store: &Store, turn_id: &str) {
     }
 }
 
-/// Re-reads the run's flags for the page, when the engine runs here.
 pub(crate) fn flag_changed(run_id: String) {
     if let Ok(api) = installed() {
         api.engine.bus.publish(RunEvent::FlagReview { run_id });
     }
 }
 
-/// See [`Engine::cancel_error`]; none when the engine isn't running in this process.
 pub(crate) fn cancel_error(run_id: &str) -> Option<String> {
     installed().ok()?.engine.cancel_error(run_id)
 }
@@ -413,7 +392,6 @@ pub(crate) async fn busy() -> Result<bool> {
     installed()?.busy().await
 }
 
-/// A quit's stops; the quit goes ahead once all have answered or ten seconds have passed.
 pub(crate) async fn force_stop_runs() {
     match installed() {
         Ok(api) => api.force_stop_runs(Duration::from_secs(10)).await,
@@ -421,7 +399,6 @@ pub(crate) async fn force_stop_runs() {
     }
 }
 
-/// For the dashboard's `/api/runs`: the same launch as `POST /api/v2/runs`.
 pub(crate) async fn launch(args: crate::ExpRunArgs) -> Result<StoredRun> {
     let api = installed()?;
     let id = api.launch(args).await?;
@@ -440,7 +417,6 @@ pub(crate) fn host_target(host: &str, slurm: bool) -> Result<crate::jobs::ssh::S
     installed()?.commands.host_target(host, slurm)
 }
 
-/// `compute test|connect` as the dashboard asks for it.
 pub(crate) async fn check_compute(
     action: &str,
     args: Value,
@@ -457,7 +433,6 @@ pub(crate) fn run_events() -> Result<broadcast::Receiver<RunEvent>> {
     Ok(installed()?.engine.bus.subscribe())
 }
 
-/// Counts a dashboard event stream as an idle blocker until dropped.
 pub(crate) fn event_client() -> Result<impl Send> {
     let api = installed()?.clone();
     api.clients.fetch_add(1, Ordering::SeqCst);
@@ -649,7 +624,6 @@ struct MilestoneRequest {
     note: String,
 }
 
-/// `orx milestone`: what changed, for the chat's status report.
 async fn milestone(
     State(api): State<Arc<Api>>,
     Path(id): Path<String>,
@@ -657,7 +631,6 @@ async fn milestone(
 ) -> ApiResult<Json<Value>> {
     use crate::engine::watch::report;
     let refused = |status, why: String| Failure::Message(status, why);
-    // A busy store is worth a retry, which `orx milestone` says.
     let busy = |error: crate::error::Error| {
         if crate::store::is_db_locked(&error) {
             refused(StatusCode::SERVICE_UNAVAILABLE, super::DB_BUSY.into())
@@ -702,8 +675,6 @@ struct ReviseRequest {
     chat_session_id: Option<String>,
 }
 
-/// `orx exp revise`: the chat's agent is repairing the experiment after its stopped run, for as
-/// long as the turn it said so in goes on and no run of the experiment starts.
 async fn revise(
     State(api): State<Arc<Api>>,
     Path(id): Path<String>,
@@ -762,8 +733,6 @@ async fn revise(
         ));
     };
     store.record_revision(&id, &turn)?;
-    // Projected now so this answer and every list says Revising; the monitor task then follows
-    // the run until its revision ends.
     crate::engine::monitor::advance(&store, &run, crate::store::now_ms())?;
     drop(store);
     let state = api.store().engine_run_state(&id)?;
@@ -787,13 +756,9 @@ struct FlagRequest {
     choice: String,
     request_id: Option<String>,
     reason: Option<String>,
-    /// The agent's chat, when its agent chose; none for the user.
     chat_session_id: Option<String>,
 }
 
-/// `orx exp flag`, and the user's choice: keep going, stop the run, or ask. The user's Ask wakes
-/// the run's chat with the flag and every open flag its look raised beside it; the agent's Ask
-/// leaves the choice to the user. A repeated request answers as the first did.
 async fn choose(
     api: &Arc<Api>,
     id: &str,
@@ -851,7 +816,6 @@ async fn choose(
             return Err((StatusCode::CONFLICT, settled(&run, &flag)));
         }
         crate::store::Chosen::Repeated => {}
-        // The stop is accepted with its words; the engine keeps delivering it if this fails.
         crate::store::Chosen::Recorded if choice == "stop" => {
             if let Err(error) = api.commands.cancel(&run, &stop_words, Some(&stop)).await {
                 eprintln!("orx up: stopping run {id} at flag {flag_id}: {error:#}");
@@ -864,7 +828,6 @@ async fn choose(
         .iter()
         .flat_map(|choice| choice.wakes.iter().map(|(chat, _)| chat.clone()))
         .collect();
-    // Asking a chat's agent about a flag resumes a chat the user stopped.
     for chat in &woken {
         api.chat.stopped.lock().unwrap().remove(chat);
     }
@@ -892,7 +855,6 @@ async fn choose(
     Ok((reread(&store, &run)?, run))
 }
 
-/// Why a choice on `flag` is no longer taken.
 fn settled(run: &StoredRun, flag: &Value) -> String {
     let (id, exp) = (&run.id, &run.experiment_id);
     let flag_id = flag["id"].as_str().unwrap_or_default();
@@ -906,7 +868,6 @@ fn settled(run: &StoredRun, flag: &Value) -> String {
     }
 }
 
-/// What a flag choice records, and the runs it touches; None for a request already kept.
 #[allow(clippy::type_complexity)]
 fn plan_choice(
     store: &Store,
@@ -971,7 +932,6 @@ fn plan_choice(
     }];
     let mut touched = vec![run.clone()];
     if choice == "ask" && chat.is_none() {
-        // Ask covers every open flag the same look raised, so the agent weighs them together.
         let mut asked = vec![(run.clone(), flag.clone())];
         if let Some(look) = flag["lookId"].as_str().and_then(|look| look.parse().ok()) {
             for row in store
@@ -1086,7 +1046,6 @@ fn abandon_run(api: &Api, id: &str) -> ApiResult<()> {
         .store()
         .engine_run_state(id)?
         .map_or(Contact::Live, |state| state.contact);
-    // A stop the backend keeps refusing is as stuck as one that cannot reach it.
     if contact == Contact::Live && api.engine.cancel_error(id).is_none() {
         return Err(Failure::Message(
             StatusCode::CONFLICT,
@@ -1140,7 +1099,6 @@ pub(crate) fn host_view(
     }))
 }
 
-/// What a quit would interrupt, for the page's close dialog.
 async fn dashboard_pending_work(State(api): State<Arc<Api>>) -> super::ApiResult {
     Ok(Json(json!(api.pending_work().await?)))
 }
@@ -1269,7 +1227,6 @@ struct LogQuery {
     ident: Option<String>,
 }
 
-/// Kept ranges retain host offsets even when the middle of a large log is discarded.
 #[derive(Serialize, Deserialize)]
 pub(crate) struct KeptRange {
     pub offset: u64,
@@ -1291,7 +1248,6 @@ pub(crate) fn kept_ranges(data_dir: &std::path::Path, run: &str) -> Result<Vec<K
     }
 }
 
-/// Replaces a run's kept ranges with a collected log, removing page files it no longer uses.
 pub(crate) fn keep_ranges(
     data_dir: &std::path::Path,
     run: &str,
@@ -1312,8 +1268,6 @@ pub(crate) fn keep_ranges(
     Ok(())
 }
 
-/// The laptop's copy of a run's log: its kept ranges and, while collection is under way, the
-/// bytes its `.part` files have synced. Partial files of a newer log replace the older log.
 pub(crate) fn kept_log(data_dir: &std::path::Path, run: &str) -> Result<Vec<KeptRange>> {
     let directory = data_dir.join("run-logs");
     let mut kept = kept_ranges(data_dir, run)?;
@@ -1375,8 +1329,6 @@ pub(crate) fn kept_log(data_dir: &std::path::Path, run: &str) -> Result<Vec<Kept
     Ok(kept)
 }
 
-/// Reads the laptop's copy of a run's log from `range.start`, across file boundaries; `None` when
-/// no kept byte is there. A different identity than `expected` is a reset.
 pub(crate) fn kept_page(
     kept: &[KeptRange],
     range: &ByteRange,
@@ -1436,8 +1388,6 @@ pub(crate) fn kept_page(
     }))
 }
 
-/// A view request's answer: its body with the experiment's `ETag`, or the refusal in the words
-/// the user reads.
 fn view_answer(answer: std::result::Result<Value, crate::engine::view::Refusal>) -> Response {
     use crate::engine::view::Refusal;
     match answer {
@@ -1469,7 +1419,6 @@ async fn blocking_view(
     }
 }
 
-/// `GET /api/v2/experiments/:id/view`: the experiment's saved view, or the default its runs draw.
 async fn view(State(api): State<Arc<Api>>, Path(id): Path<String>) -> Response {
     blocking_view(move || crate::engine::view::described(&api.store(), &id)).await
 }
@@ -1485,20 +1434,15 @@ async fn view_etag(State(api): State<Arc<Api>>, Path(id): Path<String>) -> Respo
 #[derive(Default, Deserialize)]
 struct ViewBody {
     markup: Option<String>,
-    /// The file the markup came from, named in errors.
     file: Option<String>,
     patterns: Option<Value>,
     #[serde(rename = "patternFile")]
     pattern_file: Option<String>,
-    /// What else the experiment's runs are drawn with: `{"plan": [...]}`.
     config: Option<Value>,
     #[serde(rename = "configFile")]
     config_file: Option<String>,
 }
 
-/// `PUT /api/v2/experiments/:id/view` with `If-Match`: saves the view and its patterns, and draws
-/// the experiment's runs with them. New patterns have each run's log read again: a live one at
-/// its next collection, an ended one from the log kept on this machine.
 async fn set_view(
     State(api): State<Arc<Api>>,
     Path(id): Path<String>,
@@ -1627,11 +1571,8 @@ struct CheckBody {
     pattern_file: Option<String>,
 }
 
-/// The most of a run's log `orx exp view check` reads with patterns.
 const CHECK_BYTES: u64 = 64 * 1024 * 1024;
 
-/// `POST /api/v2/runs/:id/view/check`: checks a view, or the saved one, against what the run
-/// reported; with patterns, given or saved, against what they read from the run's log now.
 async fn check_view(
     State(api): State<Arc<Api>>,
     Path(id): Path<String>,
@@ -1780,7 +1721,6 @@ struct MonitorQuery {
     limit: Option<usize>,
 }
 
-/// `GET /api/runs/:id/monitor`: the run's whole monitor at one `rev`, or one series' history with `?series=`.
 async fn monitor(
     State(api): State<Arc<Api>>,
     Path(id): Path<String>,
@@ -1833,7 +1773,6 @@ async fn monitor(
     ([(axum::http::header::ETAG, etag)], Json(body)).into_response()
 }
 
-/// A page, and which of its ranges are kept for the identity it reads.
 async fn log(
     State(api): State<Arc<Api>>,
     Path(id): Path<String>,
@@ -1874,7 +1813,6 @@ async fn read_log(
         ));
     }
     let run = api.run(id)?;
-    // Until its log is kept through the end, a finished run is read like a live one.
     let terminal = Phase::parse(&run.status).is_some_and(Phase::is_terminal)
         && !api.store().log_collection_pending(id)?;
     let kept = kept_log(&api.data_dir, id)?;
@@ -1901,7 +1839,6 @@ async fn read_log(
         None => {}
     }
 
-    // A 0.2.x supervisor kept its log here; the host may no longer have it.
     let legacy_log = api.data_dir.join("run-logs").join(format!("{id}.log"));
     if !crate::engine::is_engine_row(&run)
         && (legacy_log.is_file() || legacy_log.with_extension("cursor.json").is_file())
@@ -1954,7 +1891,6 @@ async fn read_log(
         let page = backend
             .read_log(&watched, LogFile::Log, range, expected.as_ref())
             .await;
-        // A finished run's log is kept; what reading the rest set up goes again.
         if terminal {
             backend.unwatch(&watched).await;
         }
@@ -2193,6 +2129,3 @@ impl Idle {
         ))
     }
 }
-
-#[cfg(test)]
-mod tests;

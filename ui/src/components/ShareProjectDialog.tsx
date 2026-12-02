@@ -12,8 +12,9 @@ import { mutPublishProject } from "../queries/projects";
 import { useSignIn } from "./AccountChip";
 import { OperationProgressBar } from "./OperationProgressBar";
 import { Button, ButtonLink, DialogContent, DialogTitle, IconButton, Input, Spinner, showAlert } from "./ui";
+import { writeClipboard } from "../clipboard";
+import { errorText } from "../errorText";
 
-/** `share::MAX_FILE_BYTES` in the backend. */
 const SHARE_FILE_LIMIT_BYTES = 50 * 1024 * 1024;
 
 export function showShareExclusions(count: number) {
@@ -33,20 +34,17 @@ export function ShareProjectDialog({ project, remote, returnFocus, cancel, confi
   const chatsQuery = useQuery(listChatSessionsQuery(project.id));
   const chats = chatsQuery.data?.filter((chat) => !chat.sideParentSessionId);
   const choice: ShareChoice = { chats: chats?.map((chat) => chat.id) ?? [], logs: true, artifacts: true };
-  // Asked of the machine that publishes: in an SSH workspace that is the remote, not this laptop.
   const linkQuery = useQuery({
     ...getProjectLinkQuery(project.id),
-    // `orx login` on the remote happens in a shell, so nothing else tells this dialog.
     refetchInterval: (query) => remote && query.state.data?.signedIn === false ? 3_000 : false,
   });
   const signedIn = linkQuery.data?.signedIn === true;
   const link = linkQuery.data?.sharedProject ?? null;
   const publish = useMutate(mutPublishProject);
   const [progress, setProgress] = useState<OperationProgress | null>(null);
-  const publishError = publish.error === undefined ? null : publish.error instanceof Error ? publish.error.message : String(publish.error);
+  const publishError = publish.error === undefined ? null : errorText(publish.error);
   const publishRef = useRef<HTMLButtonElement>(null);
   const busy = pending || publish.isMutating;
-  // Without the chat list the file would quietly leave every chat out, so sharing waits for it.
   const ready = Boolean(chats);
   const save = () => { publish.clear(); confirm(choice); };
 
@@ -65,7 +63,7 @@ export function ShareProjectDialog({ project, remote, returnFocus, cancel, confi
         </label>
         <div className="mt-2 flex flex-wrap gap-2">
           <Button type="button" size="small" onClick={() => {
-            void navigator.clipboard.writeText(link.url).then(() => showAlert(m.share_link_copied(), "success"));
+            void writeClipboard(link.url).then((copied) => { if (copied) showAlert(m.share_link_copied(), "success"); });
           }}><Copy size={14} />{m.share_copy_link()}</Button>
           <ButtonLink size="small" target="_blank" rel="noreferrer"
             className="border-text bg-text text-background no-underline [&:hover:not(:disabled)]:bg-text/85 [&:active:not(:disabled)]:bg-text/75"

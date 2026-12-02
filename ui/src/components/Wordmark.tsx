@@ -10,8 +10,6 @@ export function BrandMark({ fill = "#9a2036" }: { fill?: string }) {
   );
 }
 
-// OpenResearch wordmark: logo mark + name, sized by the parent's font-size.
-// Single source for the brand lockup (home and onboarding).
 export function Wordmark() {
   return (
     <span className="wordmark inline-flex items-center gap-[0.4em] text-text [&_svg]:w-[1em] [&_svg]:h-[1em] [&_svg]:shrink-0">

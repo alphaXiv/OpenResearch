@@ -1,6 +1,3 @@
-// Brand mark for a harness/provider, rendered inline because the UI is
-// rust-embedded and CSP-locked.
-
 import type { ReactNode } from "react";
 import type { HarnessId, HarnessModel } from "../api";
 import { Box, Plug } from "lucide-react";
@@ -96,7 +93,6 @@ import yi from "../assets/harnesses/yi.svg";
 import zai from "../assets/harnesses/zai.svg";
 import zcode from "../assets/harnesses/zcode.png";
 
-/** Vendor marks, and emoji standing in for models no lab owns; monochrome ones take the text colour, so they hold up in either theme. */
 const BRANDS = {
   ai2: { image: ai2, colour: true, name: "Ai2" },
   ai21: { image: ai21, colour: false, name: "AI21 Labs" },
@@ -192,14 +188,12 @@ const BRANDS = {
 } satisfies Record<string, { image: string; colour: boolean; name?: string }>;
 export type Brand = keyof typeof BRANDS | "kimi" | "oh-my-pi";
 
-/** Every vendor mark with a name, for the logo picker; stealth models' emoji have none. */
 export const NAMED_BRANDS: { brand: Brand; name: string }[] = [
   ...Object.entries(BRANDS).flatMap(([brand, entry]) => "name" in entry ? [{ brand: brand as Brand, name: entry.name }] : []),
   { brand: "kimi", name: "Kimi" },
   { brand: "oh-my-pi", name: "oh-my-pi" },
 ];
 
-/** Agents' own marks, pinned by these names; every other logo goes by its brand's. */
 const AGENT_LOGOS: { slug: string; name: string; harness: HarnessId }[] = [
   { slug: "claude", name: "Claude", harness: "claude-code" },
   { slug: "openai", name: "OpenAI", harness: "codex" },
@@ -208,16 +202,13 @@ const AGENT_LOGOS: { slug: string; name: string; harness: HarnessId }[] = [
   { slug: "antigravity", name: "Antigravity", harness: "antigravity" },
 ];
 
-/** Every logo a row can pin, by name. */
 export const LOGOS: { slug: string; name: string }[] = [
   ...AGENT_LOGOS.map(({ slug, name }) => ({ slug, name })),
   ...NAMED_BRANDS.map(({ brand, name }) => ({ slug: brand, name })),
 ].sort((a, b) => a.name.localeCompare(b.name));
 
-/** A logo's slug or name with case, spaces and punctuation gone, as `thinking-machines` and `Thinking Machines` both read. */
 export const squashName = (text: string) => text.toLowerCase().replace(/[^a-z0-9]/g, "");
 
-/** The mark a pinned logo draws, by its slug or name, or nothing for one no logo has. */
 export function logoMark(pin: string | undefined): ((size: number) => ReactNode) | undefined {
   if (!pin) return undefined;
   const slug = (LOGOS.find((logo) => logo.slug === pin) ?? LOGOS.find((logo) => squashName(logo.slug) === squashName(pin) || squashName(logo.name) === squashName(pin)))?.slug;
@@ -227,8 +218,8 @@ export function logoMark(pin: string | undefined): ((size: number) => ReactNode)
   return undefined;
 }
 
-const ACP_LOGOS: Record<string, Brand> = { dsh: "deepseek", kimi: "kimi", mcode: "minimax", "zcode-acp-server": "zcode", "pi-acp": "pi", devin: "devin", grok: "grok", omp: "oh-my-pi", fx: "fx" };
-const ACP_PRESET_LOGOS: Record<string, Brand> = {
+const ACP_LOGOS: Partial<Record<string, Brand>> = { dsh: "deepseek", kimi: "kimi", mcode: "minimax", "zcode-acp-server": "zcode", "pi-acp": "pi", devin: "devin", grok: "grok", omp: "oh-my-pi", fx: "fx" };
+const ACP_PRESET_LOGOS: Partial<Record<string, Brand>> = {
   "acp:dee4a440-fd64-4217-a4a7-1d4c148c0dd1": "deepseek",
   "acp:a8b48911-e95c-42cb-bc35-bab3aa83e5e2": "kimi",
   "acp:1dba9897-707b-4cd8-b595-c8c26115f563": "minimax",
@@ -261,8 +252,6 @@ export function HarnessLogo({ harness, logo, size = 16 }: { harness: HarnessId; 
     );
   }
   if (harness === "cursor") {
-    // Official 2.5D cube + inset cursor (Cursor brand kit). The 2D silhouette
-    // collapses to a diamond at the 14px picker size.
     return (
       <svg className={cls} width={size} height={size} viewBox="388 395 191 191" fill="none" aria-hidden="true">
         <path
@@ -289,7 +278,6 @@ export function HarnessLogo({ harness, logo, size = 16 }: { harness: HarnessId; 
     );
   }
   if (harness === "antigravity") {
-    // Official Google Antigravity levitation arch (Google brand assets).
     return (
       <svg className={cls} width={size} height={size} viewBox="13 18 85 80" fill="#3186FF" aria-hidden="true">
         <path d="M89.6992 93.695C94.3659 97.195 101.366 94.8617 94.9492 88.445C75.6992 69.7783 79.7825 18.445 55.8659 18.445C31.9492 18.445 36.0325 69.7783 16.7825 88.445C9.78251 95.445 17.3658 97.195 22.0325 93.695C40.1159 81.445 38.9492 59.8617 55.8659 59.8617C72.7825 59.8617 71.6159 81.445 89.6992 93.695Z" />
@@ -303,11 +291,6 @@ export function HarnessLogo({ harness, logo, size = 16 }: { harness: HarnessId; 
   );
 }
 
-/**
- * Model families by the lab that makes them, in the order the model picker lists labs, with the name the lab goes by
- * for its section and its own logo where its models wear another mark. A model nothing here names lists under Other
- * models.
- */
 const MODEL_LABS: [pattern: RegExp, lab: Brand | "claude" | "openai" | "cursor", name: string, logo?: Brand][] = [
   [/claude|opus|sonnet|haiku|mythos|fable/, "claude", "Anthropic", "anthropic"],
   [/chatgpt|\bgpt|\bo\d\b|codex|dall-?e/, "openai", "OpenAI"],
@@ -375,16 +358,11 @@ export type Lab = (typeof MODEL_LABS)[number][1];
 
 export const LABS = MODEL_LABS.map(([, lab, name]) => ({ lab, name }));
 
-/**
- * The lab behind a model; one its lab's own agent lists under a name no pattern knows is still that lab's. An id's
- * first segment is OpenCode's provider, which hosts other labs' models, so only the rest decides.
- */
 export function modelLab(model: Pick<HarnessModel, "id" | "displayName">, harness?: HarnessId): Lab | undefined {
   const name = modelName(model);
   return MODEL_LABS.find(([pattern]) => pattern.test(name))?.[1] ?? (harness ? agentLab(harness) : undefined);
 }
 
-/** The lab a provider's or brand's name points at, read as a model's name would be. */
 export function labNamed(text: string): Lab | undefined {
   const name = text.toLowerCase();
   return MODEL_LABS.find(([pattern]) => pattern.test(name))?.[1];
@@ -394,7 +372,6 @@ function modelName(model: Pick<HarnessModel, "id" | "displayName">) {
   return `${model.id.split("/").slice(1).join(" ") || model.id} ${model.displayName ?? ""}`.toLowerCase();
 }
 
-/** The lab an agent belongs to, when it is that lab's own: Claude Code is Anthropic's, DeepSeek Harness DeepSeek's. */
 export function agentLab(harness: HarnessId, logo?: string): Lab | undefined {
   if (harness === "claude-code") return "claude";
   if (harness === "codex") return "openai";
@@ -404,7 +381,6 @@ export function agentLab(harness: HarnessId, logo?: string): Lab | undefined {
   return brand === "zcode" ? "zai" : MODEL_LABS.find(([, lab]) => lab === brand)?.[1];
 }
 
-/** Models whose mark isn't their lab's: Doubao's own, and emoji for stealth models, which no lab owns. */
 const MODEL_MARKS: [pattern: RegExp, brand: Brand][] = [
   [/doubao/, "doubao"],
   [/\box[- ]alpha/, "oxalpha"],
@@ -429,13 +405,11 @@ export function ModelMark({ model, harness, size }: { model: MarkedModel; harnes
   return own ? <BrandMark brand={own} size={size} /> : <FamilyMark lab={modelLab(model, harness)} size={size} />;
 }
 
-/** The lab's own logo: Anthropic's, not Claude's. */
 export function LabMark({ lab, size }: { lab: Lab | undefined; size: number }) {
   const logo = MODEL_LABS.find(([, entry]) => entry === lab)?.[3];
   return logo ? <BrandMark brand={logo} size={size} /> : <FamilyMark lab={lab} size={size} />;
 }
 
-/** The mark a lab's models share, using Claude Code's, Codex's and Cursor's own for theirs; a neutral one for no lab. */
 function FamilyMark({ lab, size }: { lab: Lab | undefined; size: number }) {
   if (lab === "claude") return <HarnessLogo harness="claude-code" size={size} />;
   if (lab === "openai") return <HarnessLogo harness="codex" size={size} />;
@@ -446,7 +420,6 @@ function FamilyMark({ lab, size }: { lab: Lab | undefined; size: number }) {
 
 export function BrandMark({ brand, size }: { brand: Brand; size: number }) {
   if (brand === "kimi") {
-    // Kimi's K follows the text colour; its dot keeps the brand blue.
     return (
       <svg className="block shrink-0" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
         <path fill="#1783FF" d="M21.846 0a1.923 1.923 0 110 3.846H20.15a.226.226 0 01-.227-.226V1.923C19.923.861 20.784 0 21.846 0z" />
@@ -455,7 +428,6 @@ export function BrandMark({ brand, size }: { brand: Brand; size: number }) {
     );
   }
   if (brand === "oh-my-pi") {
-    // The π follows the text colour; its plug keeps the brand orange.
     return (
       <svg className="block shrink-0" width={size} height={size} viewBox="8 -7 104 104" aria-hidden="true">
         <path fill="currentColor" d="M12 8h96a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H87v35H75V20H37v60a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2V20H12a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2Z" />
@@ -470,7 +442,6 @@ export function BrandMark({ brand, size }: { brand: Brand; size: number }) {
   return <Glyph image={image} size={size} />;
 }
 
-/** A model's maker mark in the current colour, whatever colours its logo has. */
 export function ModelGlyph({ model, size }: { model: MarkedModel; size: number }) {
   if (model.icon) return <Glyph image={iconUrl(model.icon)} size={size} />;
   const lab = modelLab(model);
@@ -480,7 +451,6 @@ export function ModelGlyph({ model, size }: { model: MarkedModel; size: number }
   return <Glyph image={BRANDS[logo as keyof typeof BRANDS].image} size={size} />;
 }
 
-/** `image`'s shape filled with the current colour. */
 function Glyph({ image, size }: { image: string; size: number }) {
   return <span className="block shrink-0 bg-current" style={{ width: size, height: size, maskImage: `url(${JSON.stringify(image)})`, maskSize: "contain", maskPosition: "center", maskRepeat: "no-repeat" }} aria-hidden="true" />;
 }

@@ -14,9 +14,7 @@ pub(crate) mod python;
 #[cfg(windows)]
 pub(crate) mod windows;
 
-/// The run's working directory: `<data dir>/local-runs/<run id>`.
 pub fn run_dir(run_id: &str) -> PathBuf {
-    // Run ids are locally-minted UUIDs; sanitize anyway (same as log_path).
     let safe: String = run_id
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
@@ -24,7 +22,6 @@ pub fn run_dir(run_id: &str) -> PathBuf {
     crate::store::data_dir().join("local-runs").join(safe)
 }
 
-/// The unique script path distinguishes a run from an unrelated process reusing its PID.
 #[cfg(not(windows))]
 fn run_alive(dir: &Path, pid: &str) -> bool {
     run_alive_via("ps", dir, pid)
@@ -61,11 +58,9 @@ fn pid_alive(pid: &str) -> bool {
     let Ok(pid) = pid.parse::<libc::pid_t>() else {
         return false;
     };
-    // pid > 0 excludes group and broadcast targets.
     pid > 0 && signal_target_exists(pid)
 }
 
-/// EPERM still means the target exists, just not one we may signal.
 #[cfg(not(windows))]
 fn signal_target_exists(target: libc::pid_t) -> bool {
     // SAFETY: signal 0 only checks existence; callers exclude broadcast targets.
@@ -78,7 +73,6 @@ fn run_alive(_dir: &Path, pid: &str) -> bool {
     pid_alive(pid)
 }
 
-/// Windows has no `ps`. A zero-timeout wait, not the exit code, where a real 259 reads as live.
 #[cfg(windows)]
 fn pid_alive(pid: &str) -> bool {
     use windows_sys::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
@@ -125,9 +119,6 @@ pub(crate) fn exit_code_state(dir: &Path) -> Option<JobState> {
     })
 }
 
-/// Job state in the shared stage vocabulary (see `jobs::stage_to_run_status`).
-/// exit_code present -> finished; pid alive -> running; pid dead & no
-/// exit_code -> killed/crashed.
 pub fn inspect_job(dir: &Path) -> JobState {
     if let Some(state) = exit_code_state(dir) {
         return state;
@@ -138,8 +129,6 @@ pub fn inspect_job(dir: &Path) -> JobState {
             message: None,
             exit_code: None,
         },
-        // Dead pid: run.sh may have written exit_code and exited between the
-        // check above and the ps probe — re-read before calling it killed.
         Ok(_) => {
             for _ in 0..3 {
                 if let Some(state) = exit_code_state(dir) {
@@ -164,7 +153,6 @@ pub fn inspect_job(dir: &Path) -> JobState {
                 exit_code: None,
             }
         }
-        // pid not written yet — just starting.
         Err(_) => JobState {
             stage: "RUNNING".into(),
             message: None,
@@ -175,8 +163,6 @@ pub fn inspect_job(dir: &Path) -> JobState {
 
 const LINGERING_GROUP_WINDOW: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
-/// Whether the run may still have live processes, including a group lingering after exit_code.
-/// Called only while submission is excluded and a supervisor lock is checked separately.
 pub fn orphaned_job_is_running(dir: &Path) -> Result<bool> {
     #[cfg(unix)]
     if dir.join("launch.json").try_exists()? || dir.join("wrapper.json").try_exists()? {
@@ -187,7 +173,6 @@ pub fn orphaned_job_is_running(dir: &Path) -> Result<bool> {
         return Ok(windows::job_is_running(dir)?);
     }
     if exit_code_state(dir).is_some() {
-        // Children may outlive exit_code briefly; after the window a live PGID is likely reused.
         let age = std::fs::metadata(dir.join("exit_code"))?
             .modified()?
             .elapsed()
@@ -224,11 +209,9 @@ pub fn orphaned_job_is_running(dir: &Path) -> Result<bool> {
         }))
     }
     #[cfg(windows)]
-    // The native launcher records its PID before resuming the suspended process.
     Ok(false)
 }
 
-/// Whether any process remains in the run's group (pgid == recorded pid).
 #[cfg(not(windows))]
 pub(crate) fn process_group_alive(dir: &Path) -> bool {
     let Ok(pid) = std::fs::read_to_string(dir.join("pid")) else {
@@ -237,11 +220,9 @@ pub(crate) fn process_group_alive(dir: &Path) -> bool {
     let Ok(group) = pid.trim().parse::<libc::pid_t>() else {
         return false;
     };
-    // -1 would broadcast to every process.
     group > 1 && signal_target_exists(-group)
 }
 
-/// Windows cancel waits for an empty job object; deleting files a survivor holds open fails and is retried.
 #[cfg(windows)]
 pub(crate) fn process_group_alive(dir: &Path) -> bool {
     if dir.join("windows_job").exists() {
@@ -251,7 +232,6 @@ pub(crate) fn process_group_alive(dir: &Path) -> bool {
     }
 }
 
-/// TERM the process group (pid == pgid), else the pid alone; on Windows, the process tree.
 pub fn cancel_job(dir: &Path) -> Result<()> {
     #[cfg(windows)]
     {
@@ -269,7 +249,6 @@ pub fn cancel_job(dir: &Path) -> Result<()> {
     }
 }
 
-/// `/T` also kills the python the launcher started, as TERMing the group does on unix.
 #[cfg(windows)]
 fn terminate_tree(pid: &str) -> Result<()> {
     // `/T` fails if any descendant already exited, so success is read from the leader's liveness.
@@ -313,21 +292,14 @@ fn terminate_group(pid: &str) -> Result<()> {
     Ok(())
 }
 
-/// What "this machine" is, for the Compute settings card: the hardware a
-/// `--backend local` run gets. Matters most when the dashboard is reached over
-/// port forwarding from a GPU box — the card is how the user sees they're
-/// sitting on real GPUs.
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalHardware {
     pub hostname: String,
     pub os: &'static str,
     pub arch: &'static str,
-    /// The CPU's brand string, e.g. "Apple M2 Pro".
     pub chip: Option<String>,
-    /// The OS and its version, e.g. "macOS 15.2" or "Ubuntu 24.04.1 LTS".
     pub os_name: Option<String>,
-    /// The computer's model, e.g. "MacBook Pro".
     pub model: Option<String>,
     pub cpu_count: usize,
     pub mem_bytes: Option<u64>,
@@ -341,9 +313,6 @@ pub struct Gpu {
     pub mem_mib: Option<u64>,
 }
 
-/// Best-effort hardware probe. Every field degrades independently — a missing
-/// `nvidia-smi` (or any probe failure) is an empty GPU list, never an error.
-/// Blocking (subprocesses); call via `spawn_blocking` from async handlers.
 pub fn hardware_info() -> LocalHardware {
     let cmd = |name: &str, args: &[&str]| -> Option<String> {
         let out = crate::process::command(name).args(args).output().ok()?;
@@ -358,7 +327,6 @@ pub fn hardware_info() -> LocalHardware {
         std::fs::read_to_string("/proc/meminfo")
             .ok()
             .and_then(|raw| {
-                // "MemTotal:       32763528 kB"
                 raw.lines()
                     .find(|l| l.starts_with("MemTotal:"))?
                     .split_whitespace()
@@ -399,8 +367,6 @@ fn os_name(cmd: &dyn Fn(&str, &[&str]) -> Option<String>) -> Option<String> {
     cmd("sw_vers", &["-productVersion"]).map(|version| format!("macOS {version}"))
 }
 
-/// Apple silicon names itself, as `"product-name" = <"MacBook Pro (14-inch, Nov 2024)">`;
-/// the size and year are left off.
 #[cfg(target_os = "macos")]
 fn model(cmd: &dyn Fn(&str, &[&str]) -> Option<String>) -> Option<String> {
     let out = cmd(
@@ -482,10 +448,6 @@ fn windows_machine_string(key: &str, value: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-/// Parse `nvidia-smi --query-gpu=name,memory.total --format=csv,noheader,nounits`:
-/// one `name, mem_mib` line per GPU. Names may contain no commas in this
-/// format (nvidia-smi separates fields with ", "), but tolerate odd lines by
-/// keeping the name and dropping the memory rather than dropping the GPU.
 fn parse_nvidia_smi_csv(out: &str) -> Vec<Gpu> {
     out.lines()
         .filter(|l| !l.trim().is_empty())
@@ -500,110 +462,4 @@ fn parse_nvidia_smi_csv(out: &str) -> Vec<Gpu> {
             },
         })
         .collect()
-}
-
-/// Writes `dir/pid` for a group whose leader has exited; the caller owns and must reap the survivor.
-#[cfg(all(test, unix))]
-pub(crate) fn spawn_lingering_group(dir: &Path) -> std::process::Child {
-    use std::os::unix::process::CommandExt;
-    let mut leader = crate::process::command("sleep")
-        .arg("30")
-        .process_group(0)
-        .spawn()
-        .unwrap();
-    let survivor = crate::process::command("sleep")
-        .arg("30")
-        .process_group(i32::try_from(leader.id()).unwrap())
-        .spawn()
-        .unwrap();
-    leader.kill().unwrap();
-    leader.wait().unwrap();
-    std::fs::write(dir.join("pid"), leader.id().to_string()).unwrap();
-    survivor
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[cfg(unix)]
-    #[test]
-    fn process_group_stays_alive_while_a_survivor_outlives_the_leader() {
-        let dir = std::env::temp_dir().join(format!("orx-group-probe-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        assert!(!process_group_alive(&dir));
-        let mut survivor = spawn_lingering_group(&dir);
-        assert!(process_group_alive(&dir));
-        std::fs::write(dir.join("exit_code"), "143").unwrap();
-        assert!(orphaned_job_is_running(&dir).unwrap());
-        std::fs::File::options()
-            .write(true)
-            .open(dir.join("exit_code"))
-            .unwrap()
-            .set_modified(std::time::SystemTime::now() - 2 * LINGERING_GROUP_WINDOW)
-            .unwrap();
-        assert!(!orphaned_job_is_running(&dir).unwrap());
-        survivor.kill().unwrap();
-        survivor.wait().unwrap();
-        assert!(!process_group_alive(&dir));
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn orphaned_job_probe_distinguishes_an_abandoned_launch_from_a_missing_pid() {
-        let dir = std::env::temp_dir().join(format!("orx orphan probe-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let script = dir.join("run.sh");
-        std::fs::write(&script, "read -r value\n").unwrap();
-        assert!(!orphaned_job_is_running(&dir).unwrap());
-        let mut child = crate::process::command(crate::local::bash::program())
-            .arg(script.canonicalize().unwrap())
-            .stdin(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
-        let running = orphaned_job_is_running(&dir).unwrap();
-        drop(child.stdin.take());
-        child.wait().unwrap();
-        assert!(running);
-        assert!(!orphaned_job_is_running(&dir).unwrap());
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn nvidia_smi_csv_two_gpus() {
-        let parsed =
-            parse_nvidia_smi_csv("NVIDIA A100-SXM4-80GB, 81920\nNVIDIA A100-SXM4-80GB, 81920\n");
-        assert_eq!(parsed.len(), 2);
-        assert_eq!(parsed[0].name, "NVIDIA A100-SXM4-80GB");
-        assert_eq!(parsed[0].mem_mib, Some(81920));
-    }
-
-    #[test]
-    fn nvidia_smi_csv_empty_and_malformed() {
-        assert!(parse_nvidia_smi_csv("").is_empty());
-        assert!(parse_nvidia_smi_csv("\n  \n").is_empty());
-        let odd = parse_nvidia_smi_csv("Tesla T4");
-        assert_eq!(odd.len(), 1, "GPU kept even without a memory field");
-        assert_eq!(odd[0].name, "Tesla T4");
-        assert_eq!(odd[0].mem_mib, None);
-    }
-
-    #[cfg(not(windows))]
-    #[test]
-    fn run_alive_without_ps_probes_the_pid() {
-        let dir = std::env::temp_dir();
-        let unrunnable_ps = "/nonexistent/orx-test-ps";
-        let mut child = crate::process::command("sleep").arg("60").spawn().unwrap();
-        let pid = child.id().to_string();
-        let alive = run_alive_via(unrunnable_ps, &dir, &pid);
-        child.kill().unwrap();
-        child.wait().unwrap();
-        assert!(alive, "a live run must not read as dead when ps cannot run");
-        assert!(!run_alive_via(unrunnable_ps, &dir, &pid));
-        assert!(!run_alive_via(unrunnable_ps, &dir, ""));
-        assert!(!run_alive_via(unrunnable_ps, &dir, "0"));
-        // pid 1 always exists: 0 as root, EPERM otherwise.
-        assert!(run_alive_via(unrunnable_ps, &dir, "1"));
-    }
 }

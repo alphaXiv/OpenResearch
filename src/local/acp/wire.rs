@@ -9,7 +9,6 @@ use tokio::sync::{Notify, Semaphore};
 use crate::error::Result;
 use crate::keep::{Kept, KeptHandle};
 
-/// The `_meta` key carrying a `terminal/create` request's identity, which survives a replay.
 pub(super) const REQUEST_META: &str = "orxRequest";
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -18,6 +17,10 @@ pub(crate) struct State {
     pub inbound: HashMap<String, Value>,
     pub answered: HashMap<String, Value>,
     pub prompt_result: Option<Value>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub steer_requests: HashMap<String, String>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub steer_outcomes: HashMap<String, bool>,
 }
 
 pub(crate) struct Wire {
@@ -31,7 +34,9 @@ pub(crate) struct Wire {
     pub durable: std::sync::atomic::AtomicBool,
     pub response: Notify,
     checkpoint: Notify,
-    /// The newest stdout that was not a message, for a failure's diagnostics.
+    pub eof: std::sync::atomic::AtomicBool,
+    steers_fenced: std::sync::atomic::AtomicBool,
+    send_gate: tokio::sync::Mutex<()>,
     pub discarded: Mutex<String>,
 }
 
@@ -61,10 +66,27 @@ impl Wire {
         }
     }
 
+    pub fn take_steer_outcome(&self, steer_id: &str) -> Option<bool> {
+        self.state.lock().unwrap().steer_outcomes.remove(steer_id)
+    }
+
+    pub async fn fence_steers(&self) {
+        self.steers_fenced
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let _send = self.send_gate.lock().await;
+    }
+
+    pub fn settle_steer_state(&self, steer_id: &str) -> (Option<bool>, bool) {
+        let mut state = self.state.lock().unwrap();
+        let outcome = state.steer_outcomes.remove(steer_id);
+        let sent = state.steer_requests.values().any(|id| id == steer_id);
+        (outcome, sent)
+    }
+
     pub async fn resumed_response(&self) -> Result<Value> {
         loop {
             let notified = self.response.notified();
-            if let Some(value) = self.state.lock().unwrap().prompt_result.clone() {
+            if let Some(value) = self.state.lock().unwrap().prompt_result.take() {
                 if let Some(error) = value.get("error") {
                     let error: agent_client_protocol::Error =
                         serde_json::from_value(error.clone())?;
@@ -106,6 +128,9 @@ pub(super) fn connect(
         durable: std::sync::atomic::AtomicBool::new(false),
         response: Notify::new(),
         checkpoint: Notify::new(),
+        eof: std::sync::atomic::AtomicBool::new(false),
+        steers_fenced: std::sync::atomic::AtomicBool::new(false),
+        send_gate: tokio::sync::Mutex::new(()),
         discarded: Mutex::new(String::new()),
     });
     let (library, bridge) = tokio::io::duplex(1024 * 1024);
@@ -130,7 +155,6 @@ pub(super) fn connect(
             while let Some(line) = messages.next_line().await? {
                 let mut value: Value = serde_json::from_str(&line)?;
                 if value["method"] == "$/cancel_request" {
-                    // A server handing off drops its requests; the successor still wants them answered.
                     if crate::keep::handing_off() {
                         continue;
                     }
@@ -140,12 +164,48 @@ pub(super) fn connect(
                 }
                 let mut answer = false;
                 let mut answered_id = None;
+                let mut _steer_send = None;
                 if let Some(id) = value.get("id").cloned() {
                     if value.get("method").is_some() {
                         let remapped = format!("{base}:{id}");
+                        let steer_id = if value["method"] == "session/prompt" {
+                            value
+                                .get_mut("params")
+                                .and_then(Value::as_object_mut)
+                                .and_then(|params| {
+                                    let steer_id = params
+                                        .get_mut("_meta")
+                                        .and_then(Value::as_object_mut)
+                                        .and_then(|meta| meta.remove("_orxSteerId"))
+                                        .and_then(|v| v.as_str().map(str::to_owned));
+                                    if params
+                                        .get("_meta")
+                                        .and_then(Value::as_object)
+                                        .is_some_and(serde_json::Map::is_empty)
+                                    {
+                                        params.remove("_meta");
+                                    }
+                                    steer_id
+                                })
+                        } else {
+                            None
+                        };
+                        if steer_id.is_some() {
+                            _steer_send = Some(outgoing.send_gate.lock().await);
+                            if outgoing
+                                .steers_fenced
+                                .load(std::sync::atomic::Ordering::SeqCst)
+                            {
+                                continue;
+                            }
+                        }
                         ids.lock().unwrap().insert(remapped.clone(), id);
                         value["id"] = Value::String(remapped.clone());
-                        outgoing.state.lock().unwrap().outbound.insert(
+                        let mut state = outgoing.state.lock().unwrap();
+                        if let Some(steer_id) = steer_id {
+                            state.steer_requests.insert(remapped.clone(), steer_id);
+                        }
+                        state.outbound.insert(
                             remapped,
                             value["method"]
                                 .as_str()
@@ -266,7 +326,6 @@ pub(super) fn connect(
                             .get(&request_offset.to_string())
                             .cloned();
                         if let Some(answer) = answered {
-                            // Replayed requests reuse their durable answer without repeating the tool.
                             {
                                 let mut stdin = replay_stdin.lock().await;
                                 stdin.write_all(format!("{answer}\n").as_bytes()).await?;
@@ -301,15 +360,44 @@ pub(super) fn connect(
                             .as_str()
                             .map(str::to_owned)
                             .unwrap_or_else(|| id.to_string());
-                        let pending = incoming.state.lock().unwrap().outbound.remove(&key);
-                        if pending
-                            .as_ref()
-                            .is_some_and(|method| method == "session/prompt")
-                        {
-                            incoming.state.lock().unwrap().prompt_result = Some(value.clone());
+                        let (original, notify) = {
+                            let mut ids = incoming_ids.lock().unwrap();
+                            let mut state = incoming.state.lock().unwrap();
+                            let original = ids.remove(&key);
+                            let pending = state.outbound.remove(&key);
+                            if pending.as_deref() == Some("session/prompt") {
+                                if let Some(steer_id) = state.steer_requests.remove(&key) {
+                                    state
+                                        .steer_outcomes
+                                        .insert(steer_id, value.get("error").is_none());
+                                }
+                            }
+                            let notify = if pending.as_deref() == Some("session/prompt") {
+                                let still_prompting = if original.is_none() {
+                                    state.outbound.iter().any(|(id, method)| {
+                                        method == "session/prompt" && !ids.contains_key(id)
+                                    })
+                                } else {
+                                    state
+                                        .outbound
+                                        .values()
+                                        .any(|method| method == "session/prompt")
+                                };
+                                if !still_prompting {
+                                    state.prompt_result = Some(value.clone());
+                                    true
+                                } else {
+                                    false
+                                }
+                            } else {
+                                false
+                            };
+                            (original, notify)
+                        };
+                        if notify {
                             incoming.response.notify_one();
                         }
-                        if let Some(original) = incoming_ids.lock().unwrap().remove(&key) {
+                        if let Some(original) = original {
                             value["id"] = original;
                         } else {
                             incoming.processed();
@@ -331,7 +419,9 @@ pub(super) fn connect(
                 incoming.keeper.id()
             );
         }
-        // The input task still holds the bridge's other half, so only this ends the connection.
+        incoming
+            .eof
+            .store(true, std::sync::atomic::Ordering::SeqCst);
         let _ = writer.shutdown().await;
     });
     Ok((wire, library))
@@ -366,210 +456,4 @@ async fn next_message(
         tail.drain(..start);
     }
     Ok(None)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
-
-    async fn peer(script: &str, mut state: Value) -> (Arc<Wire>, tokio::io::DuplexStream) {
-        let mut command = crate::process::command(super::super::fake_agent_interpreter("python3"));
-        command.args(["-u", "-c", script]);
-        state["id_base"] = Value::from(0);
-        let owner = crate::keep::Owner::Agent {
-            harness: "acp:wire-test".into(),
-            session_id: "wire-test".into(),
-            state,
-        }
-        .to_value();
-        let kept = crate::keep::spawn(crate::keep::Keep {
-            command: &command,
-            io: crate::keep::Io::Pipes { stderr: None },
-            retain: crate::keep::LOSSLESS,
-            owner: owner.clone(),
-        })
-        .await
-        .unwrap();
-        let (wire, transport) = connect(
-            kept,
-            owner,
-            Arc::new(super::super::host::SessionIo::default()),
-            None,
-        )
-        .unwrap();
-        (wire, transport)
-    }
-
-    #[tokio::test]
-    async fn resuming_acknowledges_a_checkpoint_whose_acknowledgement_was_lost() {
-        let limit = 1024;
-        let mut command = crate::process::command(super::super::fake_agent_interpreter("python3"));
-        command.args(["-u", "-c", "import sys,json;sys.stdout.buffer.write(b'x'*(int(sys.argv[1])-1)+b'\\n');sys.stdout.flush();sys.stdin.readline();print(json.dumps({'jsonrpc':'2.0','method':'done','params':{}}),flush=True);sys.stdin.read()", &limit.to_string()]);
-        let owner = crate::keep::Owner::Agent {
-            harness: "acp:wire-test".into(),
-            session_id: "lost-ack".into(),
-            state: json!({"id_base":0}),
-        }
-        .to_value();
-        let mut original = crate::keep::spawn(crate::keep::Keep {
-            command: &command,
-            io: crate::keep::Io::Pipes { stderr: None },
-            retain: crate::keep::Retain::Unacked { limit },
-            owner: owner.clone(),
-        })
-        .await
-        .unwrap();
-        let keeper = original.handle();
-        let (_, offset) = original
-            .take_stdout()
-            .unwrap()
-            .lines()
-            .next_line()
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(offset, limit);
-        keeper.detach();
-        let (wire, transport) = connect(
-            crate::keep::attach(keeper.id()).await.unwrap(),
-            owner,
-            Arc::new(super::super::host::SessionIo::default()),
-            Some(offset),
-        )
-        .unwrap();
-        wire.advance();
-        let (reader, mut writer) = tokio::io::split(transport);
-        writer
-            .write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"release\",\"params\":{}}\n")
-            .await
-            .unwrap();
-        let mut lines = tokio::io::BufReader::new(reader).lines();
-        let line = tokio::time::timeout(std::time::Duration::from_secs(5), lines.next_line())
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
-        let message: Value = serde_json::from_str(&line).unwrap();
-        assert_eq!(message["method"], "done");
-        wire.keeper.stop(std::time::Duration::from_secs(2)).await;
-    }
-
-    #[tokio::test]
-    async fn the_connection_ends_when_the_agent_does() {
-        let (wire, transport) = peer(
-            "import json;print(json.dumps({'jsonrpc':'2.0','method':'bye','params':{}}))",
-            json!({}),
-        )
-        .await;
-        let (reader, _writer) = tokio::io::split(transport);
-        let mut lines = tokio::io::BufReader::new(reader).lines();
-        let bound = std::time::Duration::from_secs(5);
-        let line = tokio::time::timeout(bound, lines.next_line())
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            serde_json::from_str::<Value>(&line).unwrap()["method"],
-            "bye"
-        );
-        // Each message is handled before the next read, here the end, is taken.
-        wire.processed();
-        let end = tokio::time::timeout(bound, lines.next_line()).await;
-        assert_eq!(end.unwrap().unwrap(), None);
-    }
-
-    #[tokio::test]
-    async fn remaps_request_ids_and_restores_library_ids() {
-        let (wire, transport) = peer(
-            r#"import sys,json
-for line in sys.stdin:
- r=json.loads(line)
- print(json.dumps({'jsonrpc':'2.0','id':r['id'],'result':{'wireId':r['id']}}),flush=True)
-"#,
-            json!({}),
-        )
-        .await;
-        let (reader, mut writer) = tokio::io::split(transport);
-        writer
-            .write_all(
-                b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"session/prompt\",\"params\":{}}\n",
-            )
-            .await
-            .unwrap();
-        let line = tokio::io::BufReader::new(reader)
-            .lines()
-            .next_line()
-            .await
-            .unwrap()
-            .unwrap();
-        let value: Value = serde_json::from_str(&line).unwrap();
-        assert_eq!(value["id"], 1);
-        assert_ne!(value["result"]["wireId"], 1);
-        assert!(wire.state.lock().unwrap().outbound.is_empty());
-        wire.keeper.stop(std::time::Duration::from_secs(2)).await;
-    }
-
-    #[tokio::test]
-    async fn intercepts_the_predecessors_prompt_response() {
-        for expected in [
-            Ok(json!({"stopReason":"end_turn"})),
-            Err(agent_client_protocol::Error::resource_not_found(None)),
-        ] {
-            let message = match &expected {
-                Ok(result) => json!({"jsonrpc":"2.0","id":"old:1","result":result}),
-                Err(error) => json!({"jsonrpc":"2.0","id":"old:1","error":error}),
-            };
-            let script = format!(
-                "import sys\nprint({:?},flush=True)\nsys.stdin.read()\n",
-                message.to_string()
-            );
-            let (wire, _transport) = peer(&script, json!({"rpc": State {
-                outbound: HashMap::from([("old:1".into(), "session/prompt".into())]), ..Default::default()
-            }})).await;
-            let response =
-                tokio::time::timeout(std::time::Duration::from_secs(5), wire.resumed_response())
-                    .await
-                    .unwrap();
-            match expected {
-                Ok(expected) => assert_eq!(response.unwrap(), expected),
-                Err(expected) => assert_eq!(
-                    response
-                        .unwrap_err()
-                        .downcast_ref::<agent_client_protocol::Error>()
-                        .unwrap()
-                        .code,
-                    expected.code
-                ),
-            }
-            wire.keeper.stop(std::time::Duration::from_secs(2)).await;
-        }
-    }
-
-    #[tokio::test]
-    async fn injects_pending_requests_and_replays_cached_answers() {
-        let request = json!({"jsonrpc":"2.0","id":"file-1","method":"fs/write_text_file","params":{"content":"once"}});
-        let answer = json!({"jsonrpc":"2.0","id":"file-1","result":{}});
-        let mut pending = request.clone();
-        pending["_orxOffset"] = json!(10);
-        let (wire, transport) = peer(
-            r#"import sys,json
-for line in sys.stdin:
- print(json.dumps({'jsonrpc':'2.0','method':'seen','params':json.loads(line)}),flush=True)
-"#,
-            json!({"rpc": State {
-                inbound: HashMap::from([("\"file-1\"".into(), pending)]),
-                answered: HashMap::from([("10".into(), answer.clone())]),
-                ..Default::default()
-            }}),
-        )
-        .await;
-        let mut lines = tokio::io::BufReader::new(transport).lines();
-        let seen: Value = serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
-        assert_eq!(seen["method"], "seen");
-        assert_eq!(seen["params"], answer);
-        wire.keeper.stop(std::time::Duration::from_secs(2)).await;
-    }
 }

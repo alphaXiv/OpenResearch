@@ -24,7 +24,6 @@ function Checkbox({ mixed = false, className, ...props }: InputHTMLAttributes<HT
   );
 }
 
-/** Settings → Agents → Models: which models the picker and delegation offer, and the order of the picker's categories. */
 export function ModelSettings({ heading }: { heading: ReactNode }) {
   const workspace = useWorkspace();
   const { getHarnessesQuery, getOpenCodeProvidersQuery, getLocalModelsQuery, getUiStateQuery } = workspace.queries;
@@ -65,7 +64,6 @@ export function ModelSettings({ heading }: { heading: ReactNode }) {
     mutUpdateUiState.run(workspace, { hiddenModels: on ? uiState.hiddenModels.filter((id) => !ids.includes(id)) : [...new Set([...uiState.hiddenModels, ...ids])] });
   };
 
-  // A grip drags its category among the others; where the pointer passes a header's middle, the category moves past it.
   const drag = (id: string) => ({
     onPointerDown: (event: PointerEvent<HTMLElement>) => {
       event.currentTarget.setPointerCapture(event.pointerId);

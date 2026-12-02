@@ -1,22 +1,16 @@
 use super::*;
 
-/// An agent account that refused a turn on its usage limit, until the limit resets.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageLimit {
     pub harness: String,
-    /// The agent profile's id; None for the user's own sign-in.
     pub profile: Option<String>,
-    /// Epoch ms.
     pub reset_at: i64,
-    /// When the account first refused a turn on this limit (epoch ms).
     #[serde(skip)]
     pub since: i64,
 }
 
 impl Store {
-    /// Records the account's limit, refused at `since`; a later refusal moves its reset and keeps
-    /// when it began.
     pub fn record_usage_limit(
         &self,
         harness: &str,
@@ -33,8 +27,6 @@ impl Store {
         Ok(())
     }
 
-    /// Forgets the account's limit, only the one resetting at `reset_at` when given, as when it
-    /// served a turn or spent a reset. The limit it forgot, if any.
     pub fn clear_usage_limit(
         &self,
         harness: &str,
@@ -53,8 +45,6 @@ impl Store {
             .optional()?)
     }
 
-    /// Every recorded limit, including those whose reset has passed but whose held chats have
-    /// not been sent yet.
     pub fn usage_limits(&self) -> Result<Vec<UsageLimit>> {
         let mut statement = self.conn.prepare(
             "SELECT harness, profile, reset_at, since FROM usage_limits ORDER BY reset_at",
@@ -70,8 +60,6 @@ impl Store {
             .find(|limit| limit.harness == harness && limit.profile.as_deref() == profile))
     }
 
-    /// Stops or restarts the chat's wait for its account's reset: while stopped, nothing the
-    /// chat holds is sent until the user sends it.
     pub fn set_chat_limit_timer_stopped(&self, session_id: &str, stopped: bool) -> Result<()> {
         if stopped {
             self.conn.execute(

@@ -1,4 +1,3 @@
-/** The test's side of the fake agent: scripts its turns and holds them at named points. @module */
 import { createServer, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
@@ -11,7 +10,7 @@ type Hold = { reached: PromiseWithResolvers<void>; response?: ServerResponse }
 export type Agent = Awaited<ReturnType<typeof startAgentScripts>>
 
 export async function startAgentScripts() {
-  const scripts: { match: string; steps: Step[] }[] = []
+  const scripts: { match: string | RegExp; steps: Step[] }[] = []
   const holds = new Map<string, Hold>()
   const unclaimed: string[] = []
   const starts: string[] = []
@@ -26,7 +25,7 @@ export async function startAgentScripts() {
     for await (const chunk of request) body += chunk
     if (request.url === '/turn') {
       const { text } = JSON.parse(body) as { text: string }
-      const index = scripts.findIndex(({ match }) => text.includes(match))
+      const index = scripts.findIndex(({ match }) => (typeof match === 'string' ? text.includes(match) : match.test(text)))
       if (index < 0) unclaimed.push(text)
       const steps = index < 0 ? [{ say: 'No e2e script matched this prompt.' }] : scripts.splice(index, 1)[0]!.steps
       response.setHeader('content-type', 'application/json').end(JSON.stringify(steps))
@@ -45,15 +44,12 @@ export async function startAgentScripts() {
 
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-    /** The next prompt containing `match` plays `steps`, once. */
-    script(match: string, steps: Step[]) {
+    script(match: string | RegExp, steps: Step[]) {
       scripts.push({ match, steps })
     },
-    /** The next chat session the agent starts stops at `name` before orx can send it a prompt. */
     holdStart(name: string) {
       starts.push(name)
     },
-    /** Resolves once a turn stops at `{ hold: name }`. */
     reached(name: string) {
       return hold(name).reached.promise
     },
@@ -63,10 +59,9 @@ export async function startAgentScripts() {
       entry.response.end()
       holds.delete(name)
     },
-    /** What the test left behind: scripts no prompt used, prompts no script matched. */
     finish() {
       const problems = [
-        ...scripts.map(({ match }) => `No prompt used the script for ${JSON.stringify(match)}`),
+        ...scripts.map(({ match }) => `No prompt used the script for ${typeof match === 'string' ? JSON.stringify(match) : match}`),
         ...unclaimed.map((text) => `No script matched the prompt ${JSON.stringify(text.slice(-200))}`),
         ...starts.map((name) => `No session started to stop at ${JSON.stringify(name)}`),
       ]

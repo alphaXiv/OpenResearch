@@ -1,11 +1,3 @@
-// Inline source editor: a transparent <textarea> layered over the same
-// refractor-highlighted lines CodeView renders read-only, so syntax colors stay
-// live while typing. It IS the view for editable files — there's no separate
-// mode, you just click and type. The textarea owns input, caret and selection;
-// the highlighted overlay is scroll-synced to it. Line numbers are absolutely
-// positioned out of the overlay's line boxes: anything in flow there is a wrap
-// opportunity the textarea doesn't have, which desyncs the two layers.
-// Token colors apply under a `.file-view` ancestor (see CodeView).
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { useHotkey } from "@tanstack/react-hotkeys";
 import {
@@ -32,23 +24,16 @@ export function CodeEditor({
 }: {
   value: string;
   onChange: (next: string) => void;
-  /** Cmd/Ctrl+S while focused — the viewer maps this to save. */
   onSave: () => void;
-  /** Focus left the editor — the viewer saves any pending edit. */
   onBlur?: () => void;
   readOnly?: boolean;
   path: string;
-  /** 1-based line to scroll to and place the caret on (from a `file:line` chip). */
   highlightLine?: number;
-  /** Bumped when a `file:line` chip reopens the already-open file at a new line,
-   * so the caret re-navigates even though `path` didn't change. */
   scrollRequest?: number;
   onScrollRequestHandled?: () => void;
   scrollPosition?: { top: number; left: number };
   onScrollPositionChange?: (position: { top: number; left: number }) => void;
 }) {
-  // A trailing newline opens a new (empty) line the caret can sit on, so unlike
-  // the read-only view every "\n" gets a row.
   const lines = useMemo(
     () => highlightLines(value, detectSyntaxLanguageFromFilePath(path)),
     [value, path],
@@ -58,7 +43,6 @@ export function CodeEditor({
   const taRef = useRef<HTMLTextAreaElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
 
-  // Keep the highlighted layer pinned to the textarea's scroll.
   const syncScroll = () => {
     const ta = taRef.current;
     if (ta && overlayRef.current) overlayRef.current.scrollTop = ta.scrollTop;
@@ -88,15 +72,10 @@ export function CodeEditor({
     ta.scrollLeft = initialScroll.current.left;
     syncScroll();
   }, [path]);
-  // Re-sync after content changes relayout (e.g. a newline shifts scrollHeight).
   useLayoutEffect(syncScroll, [value]);
 
-  // On open via a `file:line` chip, park the caret on that line and center it.
-  // Re-runs when the file changes (path) or a new chip targets the open file
-  // (scrollRequest) — which is also what makes it land: the first run sees the
-  // draft before FileViewer's passive effect has seeded it, and clearing the
-  // request re-runs this against real content.
-  useLayoutEffect(() => {
+  const parkCaret = useRef(() => {});
+  parkCaret.current = () => {
     const ta = taRef.current;
     if (!ta || !highlightLine || scrollRequest === undefined) return;
     const text = value.split("\n");
@@ -104,14 +83,12 @@ export function CodeEditor({
     let caret = 0;
     for (let i = 0; i < target - 1; i++) caret += text[i].length + 1;
     ta.setSelectionRange(caret, caret);
-    // The overlay wraps exactly like the textarea, so its row is where the line
-    // actually sits — line-height arithmetic would miss by every wrap.
     const row = overlayRef.current?.querySelector<HTMLElement>(`[data-line="${target}"]`);
     if (row) ta.scrollTop = Math.max(0, row.offsetTop - ta.clientHeight / 2);
     syncScroll();
     onScrollRequestHandled?.();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path, scrollRequest]);
+  };
+  useLayoutEffect(() => { parkCaret.current(); }, [path, scrollRequest]);
 
   useHotkey("Mod+S", onSave, { target: taRef, enabled: !readOnly });
 
@@ -121,9 +98,8 @@ export function CodeEditor({
       e.preventDefault();
       const ta = e.currentTarget;
       const { selectionStart, selectionEnd } = ta;
-      const next = value.slice(0, selectionStart) + "\t" + value.slice(selectionEnd);
+      const next = `${value.slice(0, selectionStart)}\t${value.slice(selectionEnd)}`;
       onChange(next);
-      // Restore the caret just past the inserted tab once React re-renders.
       requestAnimationFrame(() => {
         ta.selectionStart = ta.selectionEnd = selectionStart + 1;
       });
@@ -147,7 +123,6 @@ export function CodeEditor({
         {lines.map((line, i) => (
           <div
             key={i}
-            /* The scroll target for `file:line` — measured, so it's on the row. */
             data-line={i + 1}
             className="relative"
             style={{ paddingInlineStart: `${codeCh}ch` }}

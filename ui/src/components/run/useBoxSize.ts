@@ -1,6 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
-/** A box's size in CSS pixels, kept as it resizes; zero until it is laid out. */
 export function useBoxSize<T extends HTMLElement>() {
   const ref = useRef<T>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });

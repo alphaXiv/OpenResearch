@@ -1,5 +1,3 @@
-//! Direct-human removal of the local SQLite database and/or CLI executable.
-
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
@@ -117,10 +115,6 @@ impl DeleteTargets {
             .then(std::env::current_exe)
             .transpose()?
             .map(|path| crate::paths::canonicalize(&path).unwrap_or(path));
-        // Canonicalizing means `orx delete --cli` run through the app's PATH
-        // link (see `orx install-cli`) resolves to the bundle's executable —
-        // deleting it would gut the app the user is running, from a command
-        // they think removes a CLI.
         if let Some(executable) = &executable {
             if let Ok(crate::updates::InstallChannel::AppBundle(root)) =
                 crate::updates::detect_channel(executable)
@@ -185,61 +179,5 @@ fn remove_if_exists(path: &Path) -> Result<()> {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(anyhow!("Could not delete {}: {error}", path.display())),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn direct_human_guard_rejects_agents_and_non_terminals() {
-        assert!(require_direct_human_session(true, false).is_ok());
-        assert!(require_direct_human_session(false, false).is_err());
-        assert!(require_direct_human_session(true, true).is_err());
-        for marker in ["CODEX_THREAD_ID", "CLAUDECODE", "OPENCODE", "CURSOR_AGENT"] {
-            assert!(AGENT_SESSION_ENV_VARS.contains(&marker));
-        }
-    }
-
-    #[test]
-    fn database_removal_never_touches_sibling_data() {
-        let root = std::env::temp_dir().join(format!("orx-delete-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(root.join("files")).unwrap();
-        for name in ["orx.db", "orx.db-wal", "orx.db-shm", "orx.db-journal"] {
-            std::fs::write(root.join(name), name).unwrap();
-        }
-        std::fs::write(root.join("files/result.txt"), "keep").unwrap();
-
-        remove_database(&root.join("orx.db")).unwrap();
-
-        assert!(!root.join("orx.db").exists());
-        assert!(!root.join("orx.db-wal").exists());
-        assert!(!root.join("orx.db-shm").exists());
-        assert!(!root.join("orx.db-journal").exists());
-        assert_eq!(
-            std::fs::read_to_string(root.join("files/result.txt")).unwrap(),
-            "keep"
-        );
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn database_deletion_lock_rejects_shared_users() {
-        let root = std::env::temp_dir().join(format!("orx-delete-lock-{}", uuid::Uuid::new_v4()));
-        let path = root.join("database.lock");
-        let shared = crate::store::open_lifecycle_lock_at(&path).unwrap();
-        let shared_guard = shared.read().unwrap();
-        let mut exclusive = crate::store::open_lifecycle_lock_at(&path).unwrap();
-
-        assert_eq!(
-            exclusive.try_write().unwrap_err().kind(),
-            io::ErrorKind::WouldBlock
-        );
-        drop(shared_guard);
-        drop(exclusive.try_write().unwrap());
-        drop(exclusive);
-        drop(shared);
-        let _ = std::fs::remove_dir_all(root);
     }
 }

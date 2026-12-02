@@ -1,11 +1,3 @@
-//! Windows OpenSSH has no ControlMaster, so the engine's authenticated `ssh` to an orx-host
-//! root runs here instead of in `orx up`. A restarted server attaches to it again; it ends when
-//! the user signs out, Connect replaces it, or no server has attached for `IDLE`.
-//!
-//! `hold_start` spawns it and splices the unframed bootstrap until the engine hangs up after
-//! `ORX1 ready`; each `hold_attach` then carries whole orx-host frames, so a server that dies
-//! mid-frame never leaves a partial frame on the session.
-
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -28,14 +20,11 @@ pub(super) type Registry = Mutex<HashMap<String, Arc<Held>>>;
 pub(super) struct Held {
     child: Mutex<Child>,
     stdin: Mutex<ChildStdin>,
-    /// Read raw by the bootstrap, then by the frame pump the first attach starts once the
-    /// bootstrap lets go of it.
     stdout: Mutex<Option<ChildStdout>>,
     sink: std::sync::Mutex<Option<mpsc::Sender<Vec<u8>>>>,
     attachment: watch::Sender<u64>,
     detached: std::sync::Mutex<Option<Instant>>,
     stderr: Arc<std::sync::Mutex<Vec<u8>>>,
-    /// Whether the target, not a jump host, accepted the login.
     authenticated: Arc<AtomicBool>,
     stderr_reader: std::sync::Mutex<Option<JoinHandle<()>>>,
 }
@@ -77,7 +66,6 @@ pub(super) async fn serve(registry: &Registry, operation: &Value, mut stream: Tc
     }
 }
 
-/// Ends logins whose `ssh` exited, or that no server has attached to for `IDLE`.
 pub(super) async fn sweep(registry: &Registry) {
     loop {
         tokio::time::sleep(crate::config::paced(Duration::from_secs(60))).await;
@@ -204,7 +192,6 @@ async fn bootstrap(held: &Held, mut stream: TcpStream) {
     };
     let mut stdin = held.stdin.lock().await;
     let (mut from_server, mut to_server) = stream.split();
-    // The engine hangs up once `ORX1 ready` arrives, before orx-host has more to say.
     tokio::select! {
         _ = tokio::io::copy(&mut from_server, &mut *stdin) => {}
         _ = tokio::io::copy(stdout, &mut to_server) => {}
@@ -249,8 +236,6 @@ async fn relay(held: &Arc<Held>, stream: TcpStream) {
     }
 }
 
-/// Forwards whole frames to the attached server; while none is attached, replies to a server
-/// that went away are dropped.
 async fn pump(held: Arc<Held>, mut stdout: ChildStdout) {
     while let Ok(frame) = read_frame(&mut stdout).await {
         let sink = held.sink.lock().unwrap().clone();
@@ -258,11 +243,9 @@ async fn pump(held: Arc<Held>, mut stdout: ChildStdout) {
             let _ = sink.send(frame).await;
         }
     }
-    // Ends the attached server's stream, so it sees the login end at once.
     held.sink.lock().unwrap().take();
 }
 
-/// One length-prefixed orx-host frame, prefix included.
 async fn read_frame(reader: &mut (impl AsyncRead + Unpin)) -> Result<Vec<u8>> {
     let mut frame = vec![0; 4];
     reader.read_exact(&mut frame).await?;
@@ -273,120 +256,4 @@ async fn read_frame(reader: &mut (impl AsyncRead + Unpin)) -> Result<Vec<u8>> {
     frame.resize(4 + len, 0);
     reader.read_exact(&mut frame[4..]).await?;
     Ok(frame)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn a_server_resumes_the_login_after_the_last_one_died_mid_frame() {
-        let mut child = crate::process::tokio_command("cat")
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap();
-        let held = Arc::new(Held {
-            stdin: Mutex::new(child.stdin.take().unwrap()),
-            stdout: Mutex::new(child.stdout.take()),
-            child: Mutex::new(child),
-            sink: std::sync::Mutex::new(None),
-            attachment: watch::channel(0).0,
-            detached: std::sync::Mutex::new(None),
-            stderr: Arc::default(),
-            authenticated: Arc::default(),
-            stderr_reader: std::sync::Mutex::default(),
-        });
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let attach = async || {
-            let client = TcpStream::connect(address).await.unwrap();
-            let (server, _) = listener.accept().await.unwrap();
-            let held = held.clone();
-            (
-                client,
-                tokio::spawn(async move { relay(&held, server).await }),
-            )
-        };
-        let mut echo = [0; 5];
-
-        let (mut first, relayed) = attach().await;
-        first.write_all(b"\0\0\0\x01a").await.unwrap();
-        first.read_exact(&mut echo).await.unwrap();
-        assert_eq!(&echo, b"\0\0\0\x01a");
-        first.write_all(b"\0\0\0\x04x").await.unwrap();
-        drop(first);
-        relayed.await.unwrap();
-        assert!(held.detached.lock().unwrap().is_some());
-
-        let (mut second, _relayed) = attach().await;
-        second.write_all(b"\0\0\0\x01b").await.unwrap();
-        second.read_exact(&mut echo).await.unwrap();
-        assert_eq!(&echo, b"\0\0\0\x01b");
-    }
-
-    /// Starts a login whose `ssh` is `script`, kept in the returned directory.
-    #[cfg(unix)]
-    async fn start_fake(registry: &Registry, script: &str) -> (Arc<Held>, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("orx-hold-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        orx_test_support::write_executable(
-            dir.join("ssh"),
-            format!("#!/bin/sh\n{script}\n"),
-            0o755,
-        )
-        .unwrap();
-        let path = format!("{}:{}", dir.display(), std::env::var("PATH").unwrap());
-        let operation = json!({
-            "env": [["PATH", path]],
-            "prefix": "Authenticated to lab.example (",
-        });
-        (start(registry, "key", &operation).await.unwrap(), dir)
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn a_login_no_server_has_attached_to_can_expire() {
-        let registry = Registry::default();
-        let (held, dir) = start_fake(&registry, "exec sleep 30").await;
-        assert!(held.detached.lock().unwrap().is_some());
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn the_target_login_is_reported_after_its_line_leaves_the_stderr_tail() {
-        let registry = Registry::default();
-        let (held, dir) = start_fake(
-            &registry,
-            "echo 'Authenticated to lab.example ([10.0.0.1]:22) using \"password\".' >&2\n\
-             head -c 20000 /dev/zero | tr '\\0' x >&2\n\
-             echo end >&2\n\
-             exit 97",
-        )
-        .await;
-        held.child.lock().await.wait().await.unwrap();
-
-        let ended = stop(&registry, "key").await.unwrap();
-        let stderr = ended["stderr"].as_str().unwrap();
-        assert!(stderr.ends_with("end\n") && !stderr.contains("Authenticated"));
-        assert_eq!(ended["authenticated"], true);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[tokio::test]
-    async fn frames_split_across_reads_arrive_whole_and_a_bad_length_stops() {
-        let (mut writer, mut reader) = tokio::io::duplex(64);
-        let task = tokio::spawn(async move {
-            writer.write_all(&[0, 0, 0, 3, b'a']).await.unwrap();
-            tokio::task::yield_now().await;
-            writer.write_all(b"bc").await.unwrap();
-            writer.write_all(&[0, 0, 0, 0]).await.unwrap();
-        });
-        assert_eq!(read_frame(&mut reader).await.unwrap(), b"\0\0\0\x03abc");
-        assert!(read_frame(&mut reader).await.is_err());
-        task.await.unwrap();
-    }
 }

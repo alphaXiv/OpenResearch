@@ -2741,7 +2741,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "openresearch-cli"
-version = "0.2.30"
+version = "0.2.31"
 dependencies = [
  "aes",
  "agent-client-protocol",
@@ -2841,11 +2841,9 @@ dependencies = [
  "cc",
  "fd-lock",
  "libc",
- "orx-host",
  "orx-host-proto",
  "orx-keep",
  "orx-signals",
- "orx-test-support",
  "serde",
  "serde_json",
  "sha2",
@@ -2890,7 +2888,6 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "libc",
- "sha2",
  "socket2",
  "tempfile",
 ]

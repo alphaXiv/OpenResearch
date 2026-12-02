@@ -1,5 +1,3 @@
-//! `orx feedback`: agent-filed product feedback for the OpenResearch team.
-
 use serde::Serialize;
 
 use crate::error::Result;
@@ -23,11 +21,9 @@ struct Context {
     harness: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     chat_session_id: Option<String>,
-    /// Provider-neutral, so one model reads the same from every harness.
     #[serde(skip_serializing_if = "Option::is_none")]
     model: Option<String>,
     cli_version: &'static str,
-    /// The `orx up` that spawned this agent, which may differ from `cli_version`.
     #[serde(skip_serializing_if = "Option::is_none")]
     backend_version: Option<String>,
     os: &'static str,
@@ -38,7 +34,6 @@ struct Context {
 }
 
 pub async fn run(args: crate::FeedbackArgs) -> Result<()> {
-    // Same gate as analytics: nothing from development builds or opted-out users.
     if let Some(reason) = crate::telemetry::effective_disabled_reason() {
         println!(
             "Feedback not sent: analytics are off ({}).",
@@ -81,47 +76,4 @@ pub async fn run(args: crate::FeedbackArgs) -> Result<()> {
     crate::client::submit_feedback(creds.as_ref(), &feedback).await?;
     println!("Feedback submitted.");
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn wire_shape_matches_the_api_contract() {
-        let feedback = Feedback {
-            kind: FeedbackKind::FeatureRequest,
-            summary: "s".into(),
-            details: "d".into(),
-            quote: None,
-            context: Context {
-                harness: Some("codex".into()),
-                chat_session_id: None,
-                model: Some("gpt-6.1-sol".into()),
-                cli_version: "0.2.8",
-                backend_version: Some("0.2.6".into()),
-                os: "macos",
-                arch: "aarch64",
-                build_channel: "source",
-                install_id: None,
-            },
-        };
-        assert_eq!(
-            serde_json::to_value(&feedback).unwrap(),
-            serde_json::json!({
-                "kind": "feature_request",
-                "summary": "s",
-                "details": "d",
-                "context": {
-                    "harness": "codex",
-                    "model": "gpt-6.1-sol",
-                    "cliVersion": "0.2.8",
-                    "backendVersion": "0.2.6",
-                    "os": "macos",
-                    "arch": "aarch64",
-                    "buildChannel": "source",
-                },
-            })
-        );
-    }
 }

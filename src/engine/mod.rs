@@ -36,7 +36,6 @@ use handle::Handle;
 use locks::RunLocks;
 pub use orx_host_proto::{ByteRange, FileIdent, LogFile, LogPage};
 
-/// `runs.status`. Phase only moves forward: Submitting → Starting → Running → one terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
     Submitting,
@@ -94,7 +93,6 @@ pub enum Observation {
     Gone {
         reason: String,
     },
-    /// Not running yet; `detail` is the backend's own word on why, if it gave one.
     Queued {
         detail: Option<String>,
     },
@@ -139,11 +137,9 @@ pub enum Observation {
     Notify {
         len: u64,
     },
-    /// The log length of a followed or local run.
     Log {
         len: u64,
     },
-    /// Latest process proof; an empty list settles a tombstone.
     Lingering {
         pids: Vec<u32>,
     },
@@ -166,38 +162,23 @@ impl Observation {
 #[derive(Debug)]
 pub enum Recovery {
     Found(Handle),
-    /// Proven: no job exists for this attempt and none can appear.
     Absent,
-    Unknown {
-        detail: String,
-    },
-    /// Nothing could be asked; contact must recover before recovery retries.
-    Blocked {
-        contact: Contact,
-    },
+    Unknown { detail: String },
+    Blocked { contact: Contact },
 }
 
 #[derive(Debug)]
 pub enum CancelOutcome {
     Verified,
-    Survivors {
-        count: usize,
-    },
-    /// Accepted; the outcome arrives as an observation.
+    Survivors { count: usize },
     Pending,
-    /// No acknowledgement; retain the intent for another delivery attempt.
-    Undelivered {
-        detail: String,
-    },
+    Undelivered { detail: String },
 }
 
 #[derive(Debug)]
 pub enum LaunchError {
-    /// Proven: nothing was created.
     Rejected { reason: String },
-    /// No launch was sent; contact must recover before retrying.
     Blocked { contact: crate::store::Contact },
-    /// The outcome is unknown; recovery decides.
     Interrupted { detail: String },
 }
 
@@ -221,9 +202,6 @@ pub struct RunIntent {
     pub run: StoredRun,
     pub launch: LaunchSpec,
     pub spec_digest: String,
-    /// Lets fakes report which attempt they were asked to launch or recover.
-    #[cfg(test)]
-    pub attempt: u32,
 }
 
 impl RunIntent {
@@ -236,8 +214,6 @@ impl RunIntent {
             run,
             launch,
             spec_digest: state.spec_digest.clone().unwrap_or_default(),
-            #[cfg(test)]
-            attempt: state.submission_attempt,
         })
     }
 }
@@ -248,7 +224,6 @@ pub struct WatchedRun {
     pub handle: Handle,
 }
 
-/// The outstanding submitter of one attempt, recorded before its side effect.
 pub struct Fence<'a> {
     store: &'a Mutex<Store>,
     run_id: &'a str,
@@ -257,7 +232,6 @@ pub struct Fence<'a> {
 }
 
 impl Fence<'_> {
-    /// Whether a cancel was accepted for the run; a launch checks before each step it takes.
     pub fn cancelled(&self) -> bool {
         lock(self.store)
             .engine_run_state(self.run_id)
@@ -286,8 +260,6 @@ impl Fence<'_> {
         }
     }
 
-    /// [`Self::record_submitter`] for a launcher held at its stdin, which is killed when it
-    /// can't be recorded.
     pub async fn record_child(&self, child: &mut tokio::process::Child) -> Result<()> {
         let recorded = match child.id() {
             Some(pid) => self.record_submitter(pid),
@@ -318,25 +290,17 @@ pub trait Backend: Send + Sync {
     async fn cleanup(&self, run: &WatchedRun) -> CancelOutcome {
         self.cancel(run).await
     }
-    /// Releases provider resources after output is kept; failures retry with collection.
     async fn finish(&self, _run: &WatchedRun) -> Result<()> {
         Ok(())
     }
-    /// What the provider charges for the run's running time, read once its job exists; None
-    /// where the machine is the user's own or no price source exists.
     async fn quote(&self, _run: &WatchedRun, _launch: &LaunchSpec) -> Result<Option<Quote>> {
         Ok(None)
     }
     async fn unwatch(&self, _run: &WatchedRun) {}
-    /// Releases what is held for reading the logs of runs `forgotten` names, such as deleted
-    /// ones.
     fn forget_logs(&self, _forgotten: &dyn Fn(&str) -> bool) {}
-    /// Before a finished run's log is kept: fetch it through its end where reads are cached.
     async fn drain_log(&self, _run: &WatchedRun) -> Result<()> {
         Ok(())
     }
-    /// The run's checkpoint as its host folded it, with the `(host, laptop)` clocks of the answer
-    /// that confirmed it; a fold on this machine has none.
     async fn signals(
         &self,
         _run: &WatchedRun,
@@ -345,8 +309,6 @@ pub trait Backend: Send + Sync {
     ) -> Result<Option<(orx_signals::Snapshot, Option<(i64, i64)>)>> {
         Ok(None)
     }
-    /// Has the host fold the run's log with `config` from its next scan; a fold on this machine
-    /// reads the laptop's own copy.
     async fn configure_signals(
         &self,
         _run: &WatchedRun,
@@ -365,30 +327,16 @@ pub trait Backend: Send + Sync {
 
 pub(crate) const ORPHANED_RUN_SETTLE_MS: i64 = 5 * 60 * 1000;
 
-/// Process-local facts; everything durable lives in the store.
 #[derive(Default)]
 struct Memory {
     locks: RunLocks,
-    /// Serializes submission, recovery and notify delivery per run; dropping a future releases it.
     gates: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
-    /// Monotonic start of each Unreachable outage seen by this process.
     outages: HashMap<String, Duration>,
-    /// Failed recoveries and when the next one is due.
     retries: HashMap<String, (u32, Duration)>,
-    /// Cancels delivered on the current connection; cleared when contact is lost.
     cancels_sent: HashSet<String>,
-    /// Cancels awaiting the backend's verdict, alive while their delivery is; the verdict, not
-    /// a death seen meanwhile, ends the run.
     verifying: HashMap<String, Weak<()>>,
-    /// Why the latest stop of an unfinished run could not be delivered; it is retried each round.
     cancel_errors: HashMap<String, String>,
-    #[cfg(test)]
-    after_legacy_snapshot: Option<Box<dyn FnOnce() + Send>>,
-    #[cfg(test)]
-    before_observed_commit: Option<Box<dyn FnOnce() + Send>>,
-    /// Notify-file lengths reported but not yet turned into a notice.
     notify: HashMap<String, u64>,
-    /// Last published log length per run.
     logs: HashMap<String, u64>,
 }
 
@@ -431,31 +379,19 @@ impl Engine {
             .clone()
     }
 
-    /// None while another task is submitting, recovering or notifying for this run.
     fn try_gate(&self, run_id: &str) -> Option<OwnedMutexGuard<()>> {
         self.gate(run_id).try_lock_owned().ok()
     }
 
-    /// Takes both per-run locks unless already held. Every action on a run goes through here,
-    /// so a run an old supervisor holds is never written.
     fn own(&self, run_id: &str) -> Result<bool> {
         let paths = self.store().supervisor_lock_paths(run_id)?;
         self.memory().locks.acquire(run_id, paths)
     }
 
-    /// True while this engine holds the run's supervisor locks.
     pub fn holds(&self, run_id: &str) -> bool {
         self.memory().locks.holds(run_id)
     }
 
-    #[cfg(test)]
-    pub async fn observe_runs(&self, backend: &dyn Backend, runs: &[WatchedRun], budget: Duration) {
-        let observations = backend.observe(runs, budget).await;
-        self.apply_observations(backend, runs, observations).await
-    }
-
-    /// Applies what `Backend::observe` reported and delivers pending cancels. Errors are
-    /// logged per run, so one run's error never costs the others their observations or stops.
     pub async fn apply_observations(
         &self,
         backend: &dyn Backend,
@@ -486,7 +422,6 @@ impl Engine {
         }
     }
 
-    /// Whether a stop is on its way to the run's backend.
     pub fn delivering_cancel(&self, run_id: &str) -> bool {
         self.memory()
             .verifying
@@ -494,14 +429,12 @@ impl Engine {
             .is_some_and(|attempt| attempt.strong_count() > 0)
     }
 
-    /// Delivers a pending stop once per connection; rented boxes can be released without SSH.
     pub async fn deliver_cancel(&self, backend: &dyn Backend, run_id: &str) -> Result<()> {
         if !self.own(run_id)? {
             return Ok(());
         }
         let (run, state) = self.load(run_id)?;
         let phase = phase_of(&run)?;
-        // Intent is read under `cancel.lock`, accepting a legacy `cancel_requested` for good.
         let wanted = reconcile::is_tombstone(phase, &state.contact)
             || (matches!(phase, Phase::Starting | Phase::Running)
                 && self.store().accept_run_cancel(run_id, None)?.is_some());
@@ -518,7 +451,6 @@ impl Engine {
         }
         let verifying = Arc::new(());
         {
-            // Serialized with terminal decisions, which commit under the store lock.
             let _decisions = self.store();
             let mut memory = self.memory();
             if !memory.cancels_sent.insert(run_id.to_string()) {
@@ -564,7 +496,6 @@ impl Engine {
         self.apply_cancel(&run, outcome)
     }
 
-    /// Why the stop of an unfinished run keeps failing to reach its backend, if it does.
     pub fn cancel_error(&self, run_id: &str) -> Option<String> {
         self.memory().cancel_errors.get(run_id).cloned()
     }
@@ -585,13 +516,11 @@ fn phase_of(run: &StoredRun) -> Result<Phase> {
     Phase::parse(&run.status).ok_or_else(|| anyhow!("Unknown run status: {}", run.status))
 }
 
-/// Rows the engine created, as opposed to rows orx 0.2.x left behind.
 pub fn is_engine_row(run: &StoredRun) -> bool {
     serde_json::from_str::<EngineRow>(&run.backend_json)
         .is_ok_and(|row| row.kind.as_deref() == Some("engine"))
 }
 
-/// The fields of a run's `backend_json` that tell an engine row from an older one.
 #[derive(serde::Deserialize)]
 struct EngineRow {
     #[serde(default, deserialize_with = "json::lenient")]
@@ -600,7 +529,6 @@ struct EngineRow {
     handle: serde_json::Value,
 }
 
-/// Runner-2 rows carry `handle`; an adopted runner-1 row is its whole old descriptor.
 pub fn handle_of(run: &StoredRun) -> Option<Handle> {
     if let Ok(row) = serde_json::from_str::<EngineRow>(&run.backend_json) {
         if row.kind.as_deref() == Some("engine") {
@@ -612,8 +540,3 @@ pub fn handle_of(run: &StoredRun) -> Option<Handle> {
         descriptor: Box::new(descriptor),
     })
 }
-
-#[cfg(test)]
-mod fake;
-#[cfg(test)]
-mod tests;

@@ -11,6 +11,8 @@ import { QueryDevtools } from "./components/QueryDevtools";
 import { ServerStopped, UpdateHandoff } from "./components/UpdateBanner";
 import { Button, Spinner } from "./components/ui";
 import { mutCreateRemoteSession } from "./queries/settings";
+import { QueryEvents } from "./queries/Events";
+import { usable } from "./RemoteRuntime";
 import { getThemePreference } from "./theme";
 import { m } from "./paraglide/messages.js";
 import { getLocale } from "./paraglide/runtime.js";
@@ -30,7 +32,6 @@ function createMachine(queryClient: QueryClient, id: string, initialLocation = "
 
 type Machine = ReturnType<typeof createMachine>;
 
-// A file the desktop app was asked to open is on this computer, whichever machine is active.
 const isSharedFileOpen = (href: string) => href.startsWith("/open?");
 
 function browserLocation() {
@@ -42,13 +43,17 @@ function browserLocation() {
 function WorkspaceView({
   machine,
   active,
+  streaming,
   replace,
 }: {
   machine: Machine;
   active: boolean;
+  streaming: boolean;
   replace: () => void;
 }) {
   const { workspace, router, id } = machine;
+  const [streamed, setStreamed] = useState(streaming);
+  if (streaming && !streamed) setStreamed(true);
   const { DialogManager } = workspace.dialogs;
   const element = useRef<HTMLDivElement>(null);
   const [dom] = useState(() => ({
@@ -136,6 +141,7 @@ function WorkspaceView({
             {import.meta.env.DEV && <QueryDevtools />}
           </Activity>
           <div ref={attachPortals} />
+          {streamed && <QueryEvents />}
         </div>
       </WorkspaceDomContext>
     </WorkspaceContext>
@@ -158,6 +164,9 @@ function MachineWorkspaces({
     new URL(location.href).searchParams.get("machine"),
   );
   const [restoring, setRestoring] = useState(Boolean(requested));
+  const restoringRef = useRef(restoring);
+  restoringRef.current = restoring;
+  const [placeholder] = useState(() => location.pathname === "/remote-launch");
   useEffect(() => {
     const flush = () => {
       for (const { workspace } of workspaces.values())
@@ -168,6 +177,7 @@ function MachineWorkspaces({
   }, [workspaces]);
   const ownerRuntime = useQuery(owner.queries.getRuntimeQuery());
   const canSwitch = ownerRuntime.data?.kind === "local";
+  const localReachable = canSwitch || (ownerRuntime.data?.kind === "ssh" && usable(ownerRuntime.data.session.status));
   const sessionsQuery = useQuery({
     ...owner.queries.listRemoteSessionsQuery(),
     enabled: canSwitch,
@@ -183,7 +193,7 @@ function MachineWorkspaces({
   const workspacesRef = useRef(workspaces);
   workspacesRef.current = workspaces;
 
-  async function connect(host: string) {
+  async function connect(host: string, href?: string) {
     const session = await mutCreateRemoteSession.runAsHeadlessPromise(owner, host, {
       theme: getThemePreference(),
       locale: getLocale(),
@@ -195,12 +205,23 @@ function MachineWorkspaces({
       ...(current ?? []).filter((entry) => entry.id !== session.id),
       session,
     ]);
+    const existing = workspacesRef.current.get(session.id);
+    if (existing && href) void existing.router.navigate({ href });
     setWorkspaces((current) =>
       current.has(session.id)
         ? current
-        : new Map(current).set(session.id, createMachine(owner.queryClient, session.id)),
+        : new Map(current).set(session.id, createMachine(owner.queryClient, session.id, href)),
     );
     setActiveId(session.id);
+  }
+
+  async function open(id: string, href: string) {
+    const session = sessions.find((entry) => entry.id === id);
+    if (session?.status === "disconnected") return connect(session.host, href);
+    const machine = workspacesRef.current.get(id);
+    if (!machine) throw new Error(m.remote_machine_disconnected());
+    void machine.router.navigate({ href });
+    setActiveId(id);
   }
 
   useEffect(() => {
@@ -214,7 +235,6 @@ function MachineWorkspaces({
   }, [local]);
 
   useEffect(() => {
-    // The window's pending work is the local machine's, whichever machine is showing.
     const closeRequest = (event: Event) => {
       if (!(event instanceof CustomEvent)) return;
       const showing = workspaces.get(activeId) ?? local;
@@ -239,28 +259,25 @@ function MachineWorkspaces({
   }, [local]);
 
   useEffect(() => {
-    if (!sessionsQuery.data) return;
+    if (!sessionsQuery.data || placeholder) return;
+    const restoringNow = restoringRef.current;
     const live = new Set(sessionsQuery.data.map((session) => session.id));
     setWorkspaces((current) => {
       const kept = new Map(
         [...current].filter(([id]) => id === "local" || live.has(id)),
       );
-      return kept.size === current.size ? current : kept;
+      for (const id of live) {
+        if (!kept.has(id)) kept.set(id, createMachine(owner.queryClient, id, restoringNow && id === requested ? browserLocation() : "/"));
+      }
+      return kept.size === current.size && [...kept.keys()].every((id) => current.has(id)) ? current : kept;
     });
     setActiveId((id) => (id === "local" || live.has(id) ? id : "local"));
-  }, [sessionsQuery.data]);
+  }, [sessionsQuery.data, placeholder, owner.queryClient, requested]);
 
   useEffect(() => {
     if (!restoring || !sessionsQuery.data || !requested) return;
-    const session = sessionsQuery.data.find((entry) => entry.id === requested);
-    if (session) {
-      setWorkspaces((current) =>
-        new Map(current).set(
-          session.id,
-          createMachine(owner.queryClient, session.id, browserLocation()),
-        ),
-      );
-      setActiveId(session.id);
+    if (sessionsQuery.data.some((entry) => entry.id === requested)) {
+      setActiveId(requested);
       setRestoring(false);
     }
   }, [requested, restoring, sessionsQuery.data]);
@@ -311,8 +328,14 @@ function MachineWorkspaces({
         hosts,
         hostsError: savedHostsQuery.error?.message ?? null,
         canSwitch,
+        machines: [...workspaces].map(([id, machine]) => ({
+          id,
+          workspace: machine.workspace,
+          session: sessions.find((session) => session.id === id) ?? null,
+        })),
         selectLocal: () => setActiveId("local"),
         connect,
+        open,
       }}
     >
       {canSwitch && <UpdateHandoff workspace={owner} />}
@@ -322,6 +345,7 @@ function MachineWorkspaces({
           key={machine.workspace.identity}
           machine={machine}
           active={id === activeId}
+          streaming={!placeholder && (id === "local" ? localReachable : usable(sessions.find((session) => session.id === id)?.status ?? "disconnected"))}
           replace={
             id === "local"
               ? replaceLocal

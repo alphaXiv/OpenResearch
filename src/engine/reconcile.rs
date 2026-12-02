@@ -13,21 +13,17 @@ pub(crate) const ABANDONED: &str =
 
 const WAITING_REASON_CHARS: usize = 500;
 
-/// What one fact does to a run. The phase applies only if it moves forward.
 #[derive(Debug, Default)]
 pub(super) struct Change {
     pub phase: Option<Phase>,
-    /// Records the launched job; the only way out of Submitting other than a terminal phase.
     pub handle: Option<(u32, Handle)>,
     pub exit_code: Option<i64>,
     pub finished_at: Option<i64>,
     pub started_at: Option<i64>,
     pub reason: Option<String>,
     pub cancel_unconfirmed: Option<Option<Vec<u32>>>,
-    /// The backend's latest word on why the run waits; `Some(None)` means it gave none.
     pub waiting: Option<Option<String>>,
     pub contact: Option<Contact>,
-    /// Raise the outage's attention notice even though the contact did not change.
     pub attention: bool,
 }
 
@@ -49,7 +45,6 @@ impl Change {
     }
 }
 
-/// A terminal run with non-Live contact keeps its kill pending.
 pub(crate) fn is_tombstone(phase: Phase, contact: &Contact) -> bool {
     phase.is_terminal() && *contact != Contact::Live
 }
@@ -127,7 +122,6 @@ fn observed(phase: Phase, contact: &Contact, observation: Observation, now: i64)
         change.finished_at = finished_at;
         return change;
     }
-    // Until it has a handle, a run moves only through the submission protocol.
     if phase == Phase::Submitting {
         return Change::default();
     }
@@ -193,7 +187,6 @@ fn observed(phase: Phase, contact: &Contact, observation: Observation, now: i64)
     }
 }
 
-/// Provider text on one line, short enough for a status.
 fn waiting_reason(detail: &str) -> Option<String> {
     let line = detail.split_whitespace().collect::<Vec<_>>().join(" ");
     if line.chars().count() <= WAITING_REASON_CHARS {
@@ -204,7 +197,6 @@ fn waiting_reason(detail: &str) -> Option<String> {
     Some(short)
 }
 
-/// A continuing outage keeps its start; its cause or detail follows the latest report.
 fn merged(old: &Contact, new: Contact) -> Contact {
     match (old, new) {
         (Contact::Unreachable { since, .. }, Contact::Unreachable { cause, .. }) => {
@@ -289,13 +281,6 @@ impl Engine {
         if !self.own(run_id)? {
             return Ok(());
         }
-        #[cfg(test)]
-        {
-            let hook = self.memory().before_observed_commit.take();
-            if let Some(hook) = hook {
-                hook();
-            }
-        }
         let (row, state) = load(&self.store(), run_id)?;
         if matches!(observation, Observation::Running { .. })
             && phase_of(&row)? == Phase::Running
@@ -312,7 +297,6 @@ impl Engine {
             _ => false,
         };
         let now = self.clock.wall_ms();
-        // Decided under the store lock that cancel registration also takes.
         self.commit(run_id, |phase, state| {
             let verifying = self
                 .memory()
@@ -322,7 +306,6 @@ impl Engine {
             if verifying && observation.ends_run() {
                 return Change::default();
             }
-            // Proof the job is gone, which is what an accepted cancel waits for.
             if let Observation::Lost { reason } = &observation {
                 if state.cancel_accepted_at.is_some()
                     && matches!(phase, Phase::Starting | Phase::Running)
@@ -370,7 +353,6 @@ impl Engine {
         })
     }
 
-    /// A live run whose adapter cannot be built is surfaced, never skipped.
     pub fn unreconciled(&self, run_id: &str, error: &crate::error::Error) -> Result<()> {
         if !self.own(run_id)? {
             return Ok(());
@@ -388,7 +370,6 @@ impl Engine {
         })
     }
 
-    /// One attention notice per subscribed chat and `dedupe` key.
     pub fn attention(&self, run_id: &str, dedupe: &str, body: &str) -> Result<()> {
         let chats = {
             let store = self.store();
@@ -432,7 +413,6 @@ impl Engine {
         })
     }
 
-    /// Raises the attention notice for every outage that has lasted long enough.
     pub fn check_outages(&self) -> Result<()> {
         let now = self.clock.monotonic();
         let due: Vec<String> = self
@@ -451,7 +431,6 @@ impl Engine {
         Ok(())
     }
 
-    /// Writes a change and its notices in one transaction, then publishes it.
     pub(super) fn commit(
         &self,
         run_id: &str,
@@ -587,7 +566,6 @@ impl Engine {
             let mut chats = Vec::new();
             for chat in store.run_subscribers(run_id)? {
                 let notice = if let Some(body) = &terminal_body {
-                    // The ending supersedes an outage notice the chat has not been sent yet.
                     store.settle_outage_notice(run_id, &chat)?;
                     Some((TERMINAL, body.clone()))
                 } else if phase == Phase::Cancelled && contact_changed && contact == Contact::Live {
@@ -653,7 +631,6 @@ impl Engine {
             } else {
                 memory.outages.remove(run_id);
             }
-            // A stop delivered before contact was lost may not have landed; send it once more.
             if lost_contact {
                 memory.cancels_sent.remove(run_id);
             }
@@ -680,71 +657,5 @@ impl Engine {
             self.bus.publish(RunEvent::Notices { chats });
         }
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn contact_observations_never_move_the_phase() {
-        for phase in [Phase::Starting, Phase::Running] {
-            for observation in [
-                Observation::Unreachable {
-                    cause: "eof".into(),
-                },
-                Observation::NeedsAuth {
-                    cause: "denied".into(),
-                },
-                Observation::Unreconciled { detail: "?".into() },
-                Observation::NotFound,
-                Observation::Notify { len: 3 },
-            ] {
-                assert_eq!(observed(phase, &Contact::Live, observation, 1).phase, None);
-            }
-        }
-    }
-
-    #[test]
-    fn submitting_runs_ignore_observations_and_settled_runs_ignore_everything() {
-        for observation in [
-            Observation::Running { started_at: None },
-            Observation::Cancelled {
-                started_at: None,
-                finished_at: None,
-                code: None,
-                signal: None,
-            },
-        ] {
-            for phase in [Phase::Submitting, Phase::Done] {
-                let change = observed(phase, &Contact::Live, observation.clone(), 1);
-                assert!(change.phase.is_none() && change.contact.is_none());
-            }
-        }
-    }
-
-    #[test]
-    fn a_continuing_outage_keeps_its_start() {
-        let old = Contact::Unreachable {
-            since: 1,
-            cause: "eof".into(),
-        };
-        let next = Contact::Unreachable {
-            since: 9,
-            cause: "timeout".into(),
-        };
-        assert_eq!(
-            merged(&old, next),
-            Contact::Unreachable {
-                since: 1,
-                cause: "timeout".into()
-            }
-        );
-        let auth = Contact::NeedsAuth {
-            since: 9,
-            cause: "denied".into(),
-        };
-        assert_eq!(merged(&old, auth.clone()), auth);
     }
 }

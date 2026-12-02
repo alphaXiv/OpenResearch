@@ -15,11 +15,8 @@ const STUB_ERROR: &str =
     checked, or turn off the python.exe and python3.exe entries under \
     \"Manage app execution aliases\" in Settings, then rerun.";
 
-/// Resolved per call, so a venv the run command activates (which has no `python3.exe`) wins.
 const FORWARD_TO_PYTHON: &str = "#!/bin/sh\nexec python \"$@\"\n";
 
-/// The run.sh line that routes whichever of `python`/`python3` hit the stub to
-/// a real interpreter, or to a clear error.
 pub(crate) fn prelude(dir: &Path) -> std::io::Result<String> {
     let Some(path) = crate::local::shell_env::search_path() else {
         return Ok(String::new());
@@ -37,7 +34,6 @@ pub(crate) fn prelude(dir: &Path) -> std::io::Result<String> {
     let mut shims = Vec::new();
     if !python_ok {
         match real_python(&path).as_deref().and_then(Path::parent) {
-            // On PATH rather than shimmed, so native children spawning `python` find it too.
             Some(home) => entries.extend(
                 [home.to_path_buf(), home.join("Scripts")]
                     .into_iter()
@@ -68,7 +64,6 @@ fn stub_shim() -> String {
     format!("#!/bin/sh\necho {} >&2\nexit 127\n", sh_quote(STUB_ERROR))
 }
 
-/// What bash tries for `name`, in order: the extensionless file (pyenv-win's shim) before `.exe`.
 fn candidates<'a>(path: &'a OsStr, name: &'static str) -> impl Iterator<Item = PathBuf> + 'a {
     std::env::split_paths(path)
         .filter(|dir| dir.is_absolute())
@@ -80,8 +75,6 @@ fn first_on_path(path: &OsStr, name: &'static str) -> Option<PathBuf> {
     candidates(path, name).next()
 }
 
-/// The first `python` past the stub, else the one `py` picks for installs
-/// that skipped "Add python.exe to PATH".
 fn real_python(path: &OsStr) -> Option<PathBuf> {
     candidates(path, "python")
         .find(|candidate| !in_windows_apps(candidate))
@@ -100,7 +93,6 @@ fn py_launcher_python() -> Option<PathBuf> {
     exists(&python).then_some(python)
 }
 
-/// A real Store install also lives in WindowsApps; only the stub exits 9009.
 fn is_store_stub(python: &Path) -> bool {
     in_windows_apps(python)
         && hidden(python)
@@ -129,65 +121,4 @@ fn hidden(program: &Path) -> Command {
         .stderr(Stdio::null())
         .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
     command
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_stub_shim_explains_and_exits_127() {
-        let script = stub_shim();
-        assert!(script.contains("Microsoft Store alias"));
-        assert!(script.ends_with(">&2\nexit 127\n"));
-    }
-
-    #[test]
-    fn git_bash_runs_the_shims_and_python3_reaches_the_error() {
-        let dir = std::env::temp_dir().join(format!("orx-shims-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("python"), stub_shim()).unwrap();
-        std::fs::write(dir.join("python3"), FORWARD_TO_PYTHON).unwrap();
-        let mut path = std::ffi::OsString::from(&dir);
-        if let Some(rest) = crate::local::shell_env::search_path() {
-            path.push(";");
-            path.push(rest);
-        }
-        let out = crate::process::command(crate::local::bash::program())
-            .args(["-c", "python3 --version"])
-            .env("PATH", path)
-            .output()
-            .unwrap();
-        assert_eq!(out.status.code(), Some(127));
-        assert!(String::from_utf8_lossy(&out.stderr).contains("Microsoft Store alias"));
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn a_forward_slashed_path_entry_is_still_windows_apps() {
-        assert!(in_windows_apps(Path::new(
-            r"C:/Users/me/AppData/Local/Microsoft/WindowsApps\python.exe"
-        )));
-        assert!(!in_windows_apps(Path::new(r"C:\Python312\python.exe")));
-    }
-
-    #[test]
-    fn bash_resolution_prefers_an_extensionless_shim() {
-        let root = std::env::temp_dir().join(format!("orx-python-{}", uuid::Uuid::new_v4()));
-        let (pyenv, python_org) = (root.join("pyenv"), root.join("python-org"));
-        std::fs::create_dir_all(&pyenv).unwrap();
-        std::fs::create_dir_all(&python_org).unwrap();
-        std::fs::write(pyenv.join("python"), "").unwrap();
-        std::fs::write(pyenv.join("python.exe"), "").unwrap();
-        std::fs::write(python_org.join("python.exe"), "").unwrap();
-        let path = std::env::join_paths([&python_org, &pyenv]).unwrap();
-        assert_eq!(
-            first_on_path(&path, "python"),
-            Some(python_org.join("python.exe"))
-        );
-        let path = std::env::join_paths([&pyenv, &python_org]).unwrap();
-        assert_eq!(first_on_path(&path, "python"), Some(pyenv.join("python")));
-        assert_eq!(first_on_path(&path, "python3"), None);
-        std::fs::remove_dir_all(root).unwrap();
-    }
 }

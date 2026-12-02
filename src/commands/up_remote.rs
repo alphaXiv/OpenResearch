@@ -1,15 +1,3 @@
-//! `orx up --remote <host>` — run `orx up` on a remote box and forward it here.
-//!
-//! This is the laptop-side half of remote access. Unlike a bare `orx up` on a
-//! box you SSH'd into (which can only *print* an `ssh -L` command — see
-//! `crate::remote`), here orx owns the SSH client, so it can set up the local
-//! forward itself: it starts `orx up` on the remote, tunnels the port to this
-//! machine, waits for the server to come up, and opens the browser.
-//!
-//! Transport is the `ssh` binary with the same multiplexing/BatchMode options
-//! the SSH job backend uses (`crate::jobs::ssh`); auth is the user's own
-//! `~/.ssh/config` + agent/keys — orx never reads a key.
-
 use std::collections::HashMap;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -38,14 +26,10 @@ use crate::error::{anyhow, Result};
 use crate::jobs::ssh::{HostKeyPolicy, SshTarget};
 use crate::{browser, UpArgs};
 
-/// How long to wait for the remote server to answer through the forward.
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(60);
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const PREPARE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
-/// The level of the remote API this build serves, which only grows from
-/// [`MIN_DASHBOARD_PROTOCOL`] on. Bump it when the UI must know a route exists before calling it.
 pub(crate) const DASHBOARD_PROTOCOL: u32 = 9;
-/// The oldest remote API this laptop drives; every server from it on keeps each route and field it shipped.
 const MIN_DASHBOARD_PROTOCOL: u32 = 8;
 
 fn drivable(protocol: Option<u32>) -> bool {
@@ -60,7 +44,6 @@ pub(crate) enum RemoteSessionStatus {
     NeedsUpdate,
     Applying,
     Connected,
-    /// Connected and usable while this computer's build installs beside the running host.
     Updating,
     Reconnecting,
     Restarting,
@@ -100,18 +83,14 @@ pub(crate) struct RemoteSessionInfo {
     pub user: Option<String>,
     pub status: RemoteSessionStatus,
     pub version: Option<String>,
-    /// The remote's `orx version --build-id`: its version, or its canary tag.
     pub build_id: Option<String>,
     pub dashboard_protocol: Option<u32>,
     pub gateway_url: String,
     pub error: Option<String>,
-    /// The repair command the dashboard can offer to run on the host when the
-    /// current error is a permission rejection `chmod` can address.
     pub repair_command: Option<String>,
     pub install_paths: Option<RemoteInstallPathsInfo>,
     pub ui_preferences: RemoteUiPreferences,
     pub can_start_new_host: bool,
-    /// The host runs a build older than this computer's, which can install its own there.
     pub update_available: bool,
 }
 
@@ -404,7 +383,6 @@ impl RemoteSessionManager {
                 Ok::<_, crate::error::Error>(())
             }
             .await;
-            // One unreadable session must not keep the others, or the server, from starting.
             if let Err(error) = result {
                 eprintln!(
                     "orx up: could not restore remote session {}: {error:#}",
@@ -441,7 +419,6 @@ impl RemoteSessionManager {
         Ok(info)
     }
 
-    /// Closes the host's session, if any, and drops it from the list.
     pub(crate) async fn forget(&self, host: &str) -> Result<()> {
         let session = {
             let mut registry = self.registry.lock().await;
@@ -797,8 +774,6 @@ async fn prepare_remote_session_inner(session: Arc<RemoteSession>, generation: u
     .await;
 }
 
-/// Installs this computer's build on the host, then connects to it. `requested` names the paths
-/// for a first install; an update keeps the host's binary path and storage.
 async fn install_and_connect(
     session: Arc<RemoteSession>,
     requested: Option<RemoteInstallPathsInfo>,
@@ -855,7 +830,6 @@ async fn install_and_connect(
     };
     {
         let mut info = session.info.write().await;
-        // The connection may have dropped while the binary was found.
         if session.generation.load(Ordering::SeqCst) != generation
             || live && info.status != previous
         {
@@ -891,7 +865,6 @@ async fn install_and_connect(
         Err(error) => {
             let repair_command = repair_command_for(&error);
             update_session_if_current(&session, generation, |info| {
-                // A failed update leaves the running host, and this connection to it, as they were.
                 if live {
                     if info.status == RemoteSessionStatus::Updating {
                         info.status = RemoteSessionStatus::Connected;
@@ -921,7 +894,6 @@ async fn install_and_connect(
         );
         info.install_paths = None;
     }
-    // From here the host restarts, so the old connection must stop reporting on it.
     let generation = if live {
         let generation = advance_generation(&session, false);
         if let Some(control) = session.connection.lock().await.take() {
@@ -1241,7 +1213,6 @@ async fn connect_once(
             protocol,
         ));
     }
-    // Another computer may have updated the host since this one last attached.
     update_session_if_current(session, generation, |info| {
         info.set_build(
             &descriptor.version,
@@ -1421,7 +1392,6 @@ async fn forward_alphaxiv(
     token: &str,
 ) -> std::convert::Infallible {
     let url = format!("http://127.0.0.1:{port}/_orx/alphaxiv");
-    // What the host last answered for; unknown until the first answer.
     let mut forwarded = None;
     loop {
         match crate::alphaxiv::forwardable().await {
@@ -1451,7 +1421,6 @@ async fn forward_alphaxiv(
                             let error = response.text().await.unwrap_or_default();
                             eprintln!("orx: {host} refused this laptop's alphaXiv sign-in ({status}): {error}");
                         }
-                        // A host that failed on its side is asked again.
                         if !status.is_server_error() {
                             forwarded = Some(access);
                         }
@@ -1469,7 +1438,6 @@ async fn forward_alphaxiv(
 }
 
 fn retryable_ssh_transport_error(error: &str) -> bool {
-    // A busy host that misses the control timeout is still running; give it another chance.
     if error.contains(HOST_NOT_RESPONDING) {
         return true;
     }
@@ -1628,11 +1596,9 @@ async fn gateway_ssh_repair(
             "No repair is pending for this session.".into(),
         );
     };
-    // The command stays server-derived: the client only asks for it to run.
     super::up::ssh_run_to_target(headers, ws, host, session.target.clone(), command).await
 }
 
-/// Who may reach `orx up`: its own machine, or with `--host 0.0.0.0` its private network too.
 #[derive(Clone, Copy)]
 pub(crate) enum Reach {
     Loopback,
@@ -1764,7 +1730,6 @@ pub(crate) fn host_allowed(value: &str, reach: Reach) -> bool {
             })
 }
 
-/// Loopback, RFC 1918, link-local and CGNAT (Tailscale) IPv4; a LAN bind is `0.0.0.0` only.
 fn private_address(address: std::net::IpAddr) -> bool {
     let std::net::IpAddr::V4(v4) = address else {
         return false;
@@ -1974,7 +1939,6 @@ async fn proxy_request(
         .unwrap_or("/");
     let url = format!("{origin}{path}");
     let method = request.method().clone();
-    // A shared project upload streams past the JSON request cap; the dashboard bounds it.
     let (parts, body) = if path.split('?').next() == Some("/api/projects/import") {
         request.into_parts()
     } else {
@@ -2240,7 +2204,6 @@ pub async fn run(host: &str, args: UpArgs) -> Result<()> {
 pub(crate) struct RemoteOrx {
     pub path: String,
     pub version: String,
-    /// `None` for a binary too old to report one.
     pub build_id: Option<String>,
 }
 
@@ -2318,30 +2281,20 @@ fn parse_remote_orx(output: &str) -> Option<RemoteOrx> {
     })
 }
 
-/// What the remote trust probe found at one candidate path.
 enum RemoteOrxProbe {
-    /// Nothing executable there, or the candidate vanished mid-check.
     Missing,
-    /// A binary that passed the ownership and permission checks.
     Trusted(RemoteOrx),
-    /// A binary that exists but may not be executed; the reason it was refused.
     Rejected(RemoteOrxRejection),
 }
 
-/// A remote `orx` candidate the probe refused to run, with the remote-reported
-/// reasons so the diagnostic can name the offending paths.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RemoteOrxRejection {
     path: String,
-    /// Not owned by the remote user or root.
     not_owned: bool,
-    /// Group- or world-writable paths (the binary and/or its directory).
     writable: Vec<String>,
 }
 
 impl RemoteOrxRejection {
-    /// The `chmod` that clears every writable entry, when the rejection is one
-    /// chmod can address. Ownership problems still need a manual repair.
     fn repair_command(&self) -> Option<String> {
         (!self.writable.is_empty()).then(|| {
             format!(
@@ -2356,8 +2309,6 @@ impl RemoteOrxRejection {
     }
 }
 
-/// The rejection packaged as an error so the repair command travels with the
-/// diagnostic to the session state that reports it.
 #[derive(Debug)]
 struct RemoteOrxRejected {
     host: String,
@@ -2380,7 +2331,6 @@ fn repair_command_for(error: &crate::error::Error) -> Option<String> {
 
 fn parse_remote_orx_rejection(output: &str) -> Option<RemoteOrxRejection> {
     let path = marker_value(output, REMOTE_REJECTED_MARKER)?;
-    // Multiple path records mean a newline split the path; no fragment is safe to repair.
     let repairable = output
         .lines()
         .filter(|line| line.starts_with(REMOTE_REJECTED_MARKER))
@@ -2406,9 +2356,6 @@ fn parse_remote_orx_rejection(output: &str) -> Option<RemoteOrxRejection> {
     })
 }
 
-/// Explain a refused `orx` candidate: what is wrong, how to inspect it, and
-/// that fixing ownership or permissions is an explicit manual step — a shared
-/// install directory is never modified automatically.
 fn remote_orx_rejection_error(host: &str, rejection: &RemoteOrxRejection) -> crate::error::Error {
     crate::error::Error::new(RemoteOrxRejected {
         host: host.to_string(),
@@ -2495,10 +2442,7 @@ fn posix_path_parent(path: &str) -> Option<String> {
         .map(|(parent, _)| posix_parent(parent))
 }
 
-/// The parent directory of a path on the *remote* machine, checked as a string: the remote
-/// is POSIX, and Windows `Path` rules would reject it or rejoin it with backslashes.
 fn storage_root(path: &str, filename: &str, label: &str) -> Result<String> {
-    // Only `..` is refused; an interior `.` (which a probe can report) was always allowed.
     if !is_posix_absolute(path) {
         return Err(anyhow!("{label} must be an absolute path without . or .."));
     }
@@ -2511,7 +2455,6 @@ fn storage_root(path: &str, filename: &str, label: &str) -> Result<String> {
     Ok(posix_parent(parent))
 }
 
-/// An empty remainder from `rsplit_once` is the root itself.
 fn posix_parent(parent: &str) -> String {
     if parent.is_empty() {
         "/".to_string()
@@ -2645,8 +2588,6 @@ fn apply_remote_settings(
     paths
 }
 
-/// Resolve the authenticated remote user's existing binary once, then launch
-/// that exact path so a different non-interactive PATH cannot select another.
 pub(crate) async fn find_remote_orx(target: &SshTarget, host: &str) -> Result<Option<RemoteOrx>> {
     let probe = remote_login_orx_cmd(&remote_orx_probe(
         "p=$(command -v orx 2>/dev/null || true); \
@@ -2671,18 +2612,6 @@ pub(crate) async fn find_remote_orx(target: &SshTarget, host: &str) -> Result<Op
     }
 }
 
-/// The remote trust probe shared by discovery and explicit-path checks.
-/// `resolve_candidate` assigns the candidate path to `p`. For a candidate that
-/// may be executed it prints the PATH/VERSION markers; for one that exists but
-/// fails the ownership/permission checks it prints REJECTED markers instead —
-/// the binary is never run, but the rejection reaches the user instead of
-/// looking like "no binary installed".
-///
-/// Every value is emitted line-by-line through `orx_probe_emit`, which puts the
-/// marker in front of *each* output line. A candidate path containing a newline
-/// (a file an attacker could plant in a shared directory) therefore produces
-/// extra marker-prefixed lines rather than raw lines that could forge a
-/// trusted PATH/VERSION result.
 fn remote_orx_probe(resolve_candidate: &str) -> String {
     format!(
         "orx_probe_emit() {{ while IFS= read -r orx_line; do printf '%s%s\\n' \"$1\" \"$orx_line\"; done; }}; \
@@ -2750,8 +2679,6 @@ pub(crate) async fn install_remote_orx(
     paths: &RemoteInstallPaths,
 ) -> Result<RemoteOrx> {
     let (cargo, _, _) = validated_roots(paths)?;
-    // A canary keeps the stable version number but may speak a newer protocol,
-    // so it installs its own build rather than the release with that number.
     if let Some(tag) = option_env!("ORX_DESKTOP_CANARY_TAG") {
         install_canary_orx(target, host, &paths.binary, tag).await?;
     } else {
@@ -2779,11 +2706,8 @@ pub(crate) fn remote_installer(version: &str) -> String {
     )
 }
 
-/// The canary CLI target every canary publishes, so its absence means the
-/// whole build is gone.
 const CANARY_REFERENCE_TARGET: &str = "x86_64-unknown-linux-musl";
 
-/// The canary CLI archive for a remote's `uname -sm`.
 fn canary_cli_target(uname: &str) -> Option<&'static str> {
     match uname.split_whitespace().collect::<Vec<_>>()[..] {
         ["Linux", "x86_64"] => Some("x86_64-unknown-linux-musl"),
@@ -2794,7 +2718,6 @@ fn canary_cli_target(uname: &str) -> Option<&'static str> {
     }
 }
 
-/// Install canary `tag`'s own headless `orx` at `binary`, unless it is already there.
 async fn install_canary_orx(target: &SshTarget, host: &str, binary: &str, tag: &str) -> Result<()> {
     if let RemoteOrxProbe::Trusted(orx) = probe_remote_orx_path(target, host, binary).await? {
         if orx.build_id.as_deref() == Some(tag) {
@@ -2923,27 +2846,6 @@ fn canary_install_result(
     }
 }
 
-/// Turn the `--remote` value into an [`SshTarget`], supporting a trailing
-/// `:PORT` so boxes on a non-standard SSH port (RunPod / openresearch dev nodes,
-/// reached as `root@1.2.3.4:38455`) work with no `~/.ssh/config` entry.
-///
-/// - `alias` / `user@host` (no port) → a bare alias: `~/.ssh/config` alone
-///   decides everything, exactly as before.
-/// - `user@<hostname>:PORT` → `-p PORT` only; the user's own config/known_hosts
-///   still govern host-key checking, since a name they typed may be one they've
-///   pinned. We must not silently weaken verification for it.
-/// - `user@<ip>:PORT` → `-p PORT` plus `StrictHostKeyChecking=accept-new`
-///   (trust-on-first-use against the real `known_hosts`). A raw IP is the
-///   freshly-provisioned-box case (RunPod/openresearch): nothing is pinned yet,
-///   so first-use auto-accept lets `orx up --remote` connect without a prompt,
-///   while a later key change is still caught. Caveat: if a provider recycles
-///   that IP:port onto a *different* box, the pin now mismatches and ssh refuses
-///   until the user runs `ssh-keygen -R`; that loud failure is the safe choice
-///   over silently trusting whatever answers.
-///
-/// A trailing `:PORT` is only recognized when it's `1..=65535` and the address
-/// isn't a raw (unbracketed) IPv6 literal — so IPv6 hosts and aliases containing
-/// colons are left untouched rather than mis-split into host + bogus port.
 fn parse_remote_target(host: &str) -> SshTarget {
     match split_host_port(host) {
         Some((dest, port)) => {
@@ -2958,25 +2860,12 @@ fn parse_remote_target(host: &str) -> SshTarget {
     }
 }
 
-/// `(host, PORT)` when `host` ends in `:<port>` with `port` in `1..=65535` and
-/// `host` is not a raw (unbracketed) IPv6 literal. Returns `None` for aliases,
-/// bare `user@host`, `host:0`, out-of-range ports, and `2001:db8::1`-style
-/// addresses, so those keep their exact prior behavior instead of being
-/// mis-parsed into a host + spurious port.
 fn split_host_port(host: &str) -> Option<(String, u16)> {
     let (head, tail) = host.rsplit_once(':')?;
-    // Reject if the port isn't purely numeric and in range (0 and >65535 are
-    // not usable ports, so treat them as "no port here", not a silent -p 0).
     if tail.is_empty() || !tail.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     let port = tail.parse::<u16>().ok().filter(|&p| p != 0)?;
-    // Disambiguate IPv6: a `:` remaining in the host means the split colon was
-    // *inside* an address (raw `2001:db8::1`, or an unclosed `[…`), not a port
-    // separator. Only a bracketed literal (`[2001:db8::1]`) is a valid host half
-    // here — mirroring how ssh requires brackets for an IPv6 host with a port.
-    // Check the part *after* any `user@`, so `user@[::1]:2222` isn't mistaken for
-    // an unbracketed literal (its `head` starts with `user@`, not `[`).
     let host_only = strip_user(head);
     let bracketed_v6 = host_only.starts_with('[') && host_only.ends_with(']');
     if host_only.contains(':') && !bracketed_v6 {
@@ -2985,20 +2874,13 @@ fn split_host_port(host: &str) -> Option<(String, u16)> {
     Some((head.to_string(), port))
 }
 
-/// The host portion of a destination, dropping an optional leading `user@`.
 fn strip_user(dest: &str) -> &str {
     dest.rsplit_once('@').map_or(dest, |(_, h)| h)
 }
 
-/// Whether `dest` (an alias or `user@host`) resolves to a bare IP literal — the
-/// signal that this is a freshly-provisioned box (nothing pinned) rather than a
-/// hostname the user may already trust. Strips an optional `user@` and matched
-/// IPv6 brackets before parsing.
 fn host_is_ip_literal(dest: &str) -> bool {
     use std::net::IpAddr;
     let host = strip_user(dest);
-    // Strip brackets only as a matched pair, so a malformed one-sided `[…`
-    // doesn't parse as an IP.
     let host = match (host.strip_prefix('['), host.strip_suffix(']')) {
         (Some(_), Some(_)) => &host[1..host.len() - 1],
         _ => host,
@@ -3006,16 +2888,6 @@ fn host_is_ip_literal(dest: &str) -> bool {
     host.parse::<IpAddr>().is_ok()
 }
 
-/// Dirs prepended to the remote `PATH` so `orx` is found on a non-interactive
-/// shell. These are *POSIX shell words* expanded on the remote (`$CARGO_HOME`,
-/// `$HOME`), not locally — so they adapt to the remote user and a relocated
-/// `CARGO_HOME`, whether that's `root` or `runpod`.
-///
-/// `${CARGO_HOME:-$HOME/.cargo}/bin` is where our installer lands `orx`
-/// (dist-workspace.toml sets `install-path = "CARGO_HOME"`, i.e. `~/.cargo/bin`
-/// unless the box overrides `$CARGO_HOME`); `$HOME/.local/bin` covers pip/uv-style
-/// drops. The "not installed" error above names these as `~/.cargo/bin` and
-/// `~/.local/bin` — keep the two in step.
 const REMOTE_ORX_PATH: &str = "${CARGO_HOME:-$HOME/.cargo}/bin:$HOME/.local/bin";
 
 fn remote_host_cmd(path: &str, paths: &RemoteInstallPaths, operation: &str) -> Result<String> {
@@ -3094,7 +2966,6 @@ async fn ensure_remote_host(
         .ok_or_else(|| anyhow!("The remote OpenResearch host returned an invalid descriptor."))
 }
 
-/// A host that misses one control timeout is busy, not gone: ask again before reporting it.
 async fn retry_busy_host<T, F, Fut>(mut run: F) -> Result<T>
 where
     F: FnMut() -> Fut,
@@ -3139,24 +3010,6 @@ async fn remote_dashboard_protocol(
     }))
 }
 
-/// Wrap a remote command so `orx` is found even though ssh runs it in a shell
-/// that skips the box's `~/.bashrc`/`~/.profile`, and so it runs under POSIX
-/// `sh` regardless of the remote user's login shell.
-///
-/// Two problems this solves, both hit on real boxes:
-/// 1. **PATH.** ssh runs the command non-interactively, so `~/.bashrc`/`~/.profile`
-///    aren't sourced; on a minimal image (RunPod's Ubuntu, etc.) `orx`'s install
-///    dir isn't on the default `PATH`, so a bare `command -v orx` / `orx up` fails
-///    even when `which orx` works when you're logged in. We prepend
-///    [`REMOTE_ORX_PATH`].
-/// 2. **Login shell.** ssh runs the command under the remote user's *login* shell,
-///    which may be csh/tcsh/fish — none of which understand `export VAR=val`. We
-///    hand the whole POSIX body to `sh -c` so it's interpreted by `/bin/sh`
-///    whatever the login shell is. (This mirrors how the job backends run their
-///    payload through an explicit `bash`/`sh`, never the bare login shell.)
-///
-/// The PATH dirs are left as literal `$…`/`${…}` shell words for the *inner* `sh`
-/// to expand on the remote, so they adapt to that box's user and `CARGO_HOME`.
 fn remote_orx_cmd(cmd: &str) -> String {
     let body = format!(r#"export PATH="{REMOTE_ORX_PATH}:$PATH"; {cmd}"#);
     // `sh -c '<body>'`: the login shell sees three plain words and execs /bin/sh,
@@ -3165,8 +3018,6 @@ fn remote_orx_cmd(cmd: &str) -> String {
     format!("sh -c {}", crate::jobs::ssh::sh_quote(&body))
 }
 
-/// Discover through the account's login environment, then hand the probe back
-/// to POSIX sh so custom bash/zsh/fish startup syntax cannot change its meaning.
 pub(crate) fn remote_login_orx_cmd(cmd: &str) -> String {
     let body = format!(r#"export PATH="{REMOTE_ORX_PATH}:$PATH"; {cmd}"#);
     let login_command = format!("exec /bin/sh -c {}", crate::jobs::ssh::sh_quote(&body));
@@ -3177,14 +3028,10 @@ pub(crate) fn remote_login_orx_cmd(cmd: &str) -> String {
     format!("sh -c {}", crate::jobs::ssh::sh_quote(&outer))
 }
 
-/// The `-L` forward value. Local bind pinned to `127.0.0.1` (see the call site).
 pub(crate) fn forward_spec(local_port: u16, remote_port: u16) -> String {
     format!("127.0.0.1:{local_port}:127.0.0.1:{remote_port}")
 }
 
-/// Build `ssh <opts> -L <forward> -- <dest> <remote_cmd>` over the settings
-/// ControlMaster, where the platform has one. The session launcher replaces
-/// stdin with its credential pipe.
 pub(crate) fn ssh_forward_command(
     target: &SshTarget,
     forward: &str,
@@ -3203,1398 +3050,5 @@ pub(crate) fn ssh_spawn_error(error: std::io::Error, purpose: &str) -> crate::er
         anyhow!("`ssh` not found on PATH — {purpose} needs the OpenSSH client.")
     } else {
         anyhow!("Could not run ssh: {error}")
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn sample_paths() -> RemoteInstallPaths {
-        RemoteInstallPaths {
-            user: "me".into(),
-            binary: "/home/me/.cargo/bin/orx".into(),
-            database: "/home/me/.local/share/openresearch/orx.db".into(),
-            cache: "/scratch/me/openresearch/repos".into(),
-            settings: "/home/me/.config/openresearch/settings.json".into(),
-        }
-    }
-
-    fn sample_session() -> RemoteSession {
-        RemoteSession {
-            target: parse_remote_target("example"),
-            client: crate::net::loopback_client().build().unwrap(),
-            info: RwLock::new(RemoteSessionInfo {
-                id: "session".into(),
-                host: "example".into(),
-                user: None,
-                status: RemoteSessionStatus::Connecting,
-                version: None,
-                build_id: None,
-                dashboard_protocol: None,
-                gateway_url: "http://127.0.0.1:1".into(),
-                error: None,
-                repair_command: None,
-                install_paths: None,
-                ui_preferences: RemoteUiPreferences::default(),
-                can_start_new_host: false,
-                update_available: false,
-            }),
-            route: RwLock::new(None),
-            operation: Mutex::new(()),
-            connection: Mutex::new(None),
-            gateway_task: Mutex::new(None),
-            generation: AtomicU64::new(0),
-            dev_origin: None,
-            expected_instance: std::sync::RwLock::new(None),
-        }
-    }
-
-    #[tokio::test]
-    async fn disconnect_reports_a_session_record_it_cannot_remove() {
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-        let session = Arc::new(sample_session());
-        let record = saved_sessions_dir().join("session.json");
-        std::fs::create_dir_all(&record).unwrap();
-        let error = disconnect_session(&session).await.unwrap_err().to_string();
-        assert!(error.contains(record.to_str().unwrap()), "{error}");
-        assert_eq!(
-            session.info.read().await.status,
-            RemoteSessionStatus::Disconnected
-        );
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn startup_restores_page_id_and_pins_the_previous_host() {
-        use std::os::unix::fs::PermissionsExt as _;
-        if !crate::config::in_test_child(&["PATH"]) {
-            return;
-        }
-        let fakes = crate::store::data_dir().join("fake-ssh");
-        std::fs::create_dir_all(&fakes).unwrap();
-        let ssh = fakes.join("ssh");
-        std::fs::write(&ssh, "#!/bin/sh\nexit 255\n").unwrap();
-        std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
-        std::env::set_var("PATH", &fakes);
-        let session = sample_session();
-        let id = uuid::Uuid::new_v4().to_string();
-        session.info.write().await.id = id.clone();
-        *session.expected_instance.write().unwrap() = Some("previous-instance".into());
-        save_session(&session).await.unwrap();
-        let manager = RemoteSessionManager::new();
-        manager.restore().await.unwrap();
-        let restored = manager.session(&id).await.unwrap();
-        assert_eq!(
-            restored.info.read().await.host,
-            session.info.read().await.host
-        );
-        assert_eq!(
-            restored.expected_instance.read().unwrap().as_deref(),
-            Some("previous-instance")
-        );
-        let response = manager
-            .serve_workspace(
-                &id,
-                Request::builder()
-                    .uri(format!("/_orx/workspaces/{id}/_orx/runtime"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await;
-        assert_eq!(response.status(), StatusCode::OK);
-        manager.shutdown().await;
-        assert!(!saved_sessions_dir().join(format!("{id}.json")).exists());
-    }
-
-    #[tokio::test]
-    async fn workspace_routes_pin_the_session_token_and_rewrite_redirects() {
-        let manager = RemoteSessionManager::new();
-        let mut servers = Vec::new();
-        for id in ["alpha", "beta"] {
-            let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
-                .await
-                .unwrap();
-            let port = listener.local_addr().unwrap().port();
-            let app = Router::new().fallback(move |request: Request| async move {
-                assert_eq!(request.headers()[header::AUTHORIZATION], format!("Bearer {id}"));
-                if request.uri().path() == "/api/redirect" {
-                    return (StatusCode::FOUND, [(header::LOCATION, "/api/file?path=plot.png")]).into_response();
-                }
-                Json(serde_json::json!({ "machine": id, "path": request.uri().to_string(), "method": request.method().as_str() })).into_response()
-            });
-            servers.push(tokio::spawn(async move {
-                axum::serve(listener, app).await.unwrap();
-            }));
-            let session = sample_session();
-            session.info.write().await.id = id.into();
-            *session.route.write().await = Some(UpstreamRoute {
-                port,
-                token: id.into(),
-            });
-            manager
-                .registry
-                .lock()
-                .await
-                .by_id
-                .insert(id.into(), Arc::new(session));
-        }
-
-        for id in ["alpha", "beta", "alpha"] {
-            let request = Request::builder()
-                .method("POST")
-                .uri(format!("/_orx/workspaces/{id}/api/same-id?value=1"))
-                .header(header::HOST, "127.0.0.1:4791")
-                .body(Body::empty())
-                .unwrap();
-            let response = manager.serve_workspace(id, request).await;
-            assert_eq!(response.status(), StatusCode::OK);
-            let body = axum::body::to_bytes(response.into_body(), 1024)
-                .await
-                .unwrap();
-            let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
-            assert_eq!(value["machine"], id);
-            assert_eq!(value["path"], "/api/same-id?value=1");
-            assert_eq!(value["method"], "POST");
-        }
-        let redirect = manager
-            .serve_workspace(
-                "alpha",
-                Request::builder()
-                    .uri("/_orx/workspaces/alpha/api/redirect")
-                    .header(header::HOST, "127.0.0.1:4791")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await;
-        assert_eq!(
-            redirect.headers()[header::LOCATION],
-            "/_orx/workspaces/alpha/api/file?path=plot.png"
-        );
-        // The page can't reach the host's alphaXiv sign-in, which bears the session's token.
-        let browser = manager
-            .serve_workspace(
-                "alpha",
-                Request::builder()
-                    .method("PUT")
-                    .uri("/_orx/workspaces/alpha/_orx/alphaxiv")
-                    .header(header::HOST, "127.0.0.1:4791")
-                    .body(Body::from("{}"))
-                    .unwrap(),
-            )
-            .await;
-        let body = axum::body::to_bytes(browser.into_body(), 1 << 20)
-            .await
-            .unwrap();
-        assert!(serde_json::from_slice::<serde_json::Value>(&body).is_err());
-        let missing = manager
-            .serve_workspace("missing", Request::new(Body::empty()))
-            .await;
-        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
-        for server in servers {
-            server.abort();
-        }
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn an_attachment_keeps_the_hosts_alphaxiv_token_current() {
-        if !crate::config::in_test_child(&["ALPHAXIV_API_URL", "ORX_TEST_SPEEDUP"]) {
-            return;
-        }
-        // Ticks every 10 ms; a token is renewed with under a second left.
-        std::env::set_var("ORX_TEST_SPEEDUP", "600");
-
-        let refreshes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let issued = refreshes.clone();
-        let alphaxiv = Router::new()
-            .route(
-                "/auth/oauth2/token",
-                post(move || async move {
-                    let n = issued.fetch_add(1, Ordering::SeqCst) + 1;
-                    Json(serde_json::json!({
-                        "access_token": format!("access-{n}"),
-                        "refresh_token": format!("refresh-{n}"),
-                        "expires_in": 3600,
-                    }))
-                }),
-            )
-            .route("/auth/oauth2/revoke", post(|| async {}));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let api = format!("http://{}", listener.local_addr().unwrap());
-        tokio::spawn(async move { axum::serve(listener, alphaxiv).await.unwrap() });
-
-        // A host recording what reaches it. `older` answers the way a host
-        // without the route does, with its dashboard page; `flaky` fails its
-        // first answer.
-        let host = |mode: &'static str| async move {
-            let (sender, received) = tokio::sync::mpsc::unbounded_channel();
-            let failed = Arc::new(std::sync::atomic::AtomicBool::new(mode != "flaky"));
-            let app = Router::new().route(
-                "/_orx/alphaxiv",
-                axum::routing::any(move |request: Request| {
-                    let sender = sender.clone();
-                    let failed = failed.clone();
-                    async move {
-                        let method = request.method().to_string();
-                        let bearer = request.headers()[header::AUTHORIZATION]
-                            .to_str()
-                            .unwrap()
-                            .to_owned();
-                        let body = axum::body::to_bytes(request.into_body(), 1 << 16)
-                            .await
-                            .unwrap();
-                        let access = serde_json::from_slice::<serde_json::Value>(&body)
-                            .ok()
-                            .and_then(|body| Some(body["accessToken"].as_str()?.to_owned()))
-                            .unwrap_or_default();
-                        sender.send((method, bearer, access)).unwrap();
-                        if mode == "older" {
-                            "<!doctype html>".into_response()
-                        } else if !failed.swap(true, Ordering::SeqCst) {
-                            StatusCode::SERVICE_UNAVAILABLE.into_response()
-                        } else {
-                            StatusCode::NO_CONTENT.into_response()
-                        }
-                    }
-                }),
-            );
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let port = listener.local_addr().unwrap().port();
-            tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-            (port, received)
-        };
-        async fn next(
-            received: &mut tokio::sync::mpsc::UnboundedReceiver<(String, String, String)>,
-        ) -> (String, String, String) {
-            tokio::time::timeout(Duration::from_secs(10), received.recv())
-                .await
-                .unwrap()
-                .unwrap()
-        }
-        let sign_in = |access: &str, expires_in_ms: i64| {
-            let config = crate::config::config_dir();
-            std::fs::create_dir_all(&config).unwrap();
-            let tokens = serde_json::json!({
-                "apiUrl": api,
-                "accessToken": access,
-                "refreshToken": "refresh-0",
-                "expiresAtMs": crate::store::now_ms() + expires_in_ms,
-            });
-            // Whole, as orx writes it, so the forwarder never reads half a file.
-            crate::local::git::atomic_write_with_mode(
-                &config.join("alphaxiv.json"),
-                tokens.to_string().as_bytes(),
-                Some(0o600),
-            )
-            .unwrap();
-        };
-        let client = crate::net::loopback_client().build().unwrap();
-
-        // Signed out at attach: whatever an earlier laptop left is withdrawn.
-        let (port, mut received) = host("ok").await;
-        let forwarding = tokio::spawn({
-            let client = client.clone();
-            async move { forward_alphaxiv(&client, "box", port, "attachment").await }
-        });
-        let (method, bearer, _) = next(&mut received).await;
-        assert_eq!(
-            (method.as_str(), bearer.as_str()),
-            ("DELETE", "Bearer attachment")
-        );
-
-        // Signed in: the access token goes over, and only it.
-        sign_in("access-0", 3_600_000);
-        let (method, _, access) = next(&mut received).await;
-        assert_eq!((method.as_str(), access.as_str()), ("PUT", "access-0"));
-        // Close to expiry: renewed once on the laptop, and the renewal follows.
-        sign_in("access-0", 500);
-        let (_, _, access) = next(&mut received).await;
-        assert_eq!(access, "access-1");
-        assert_eq!(refreshes.load(Ordering::SeqCst), 1);
-        // Signing out on the laptop signs the host out too.
-        crate::alphaxiv::sign_out().await.unwrap();
-        let (method, _, _) = next(&mut received).await;
-        assert_eq!(method, "DELETE");
-        forwarding.abort();
-
-        // A host that failed to save is asked again with the same token.
-        sign_in("access-a", 3_600_000);
-        let (port, mut received) = host("flaky").await;
-        let forwarding = tokio::spawn({
-            let client = client.clone();
-            async move { forward_alphaxiv(&client, "box", port, "attachment").await }
-        });
-        assert_eq!(next(&mut received).await.2, "access-a");
-        assert_eq!(next(&mut received).await.2, "access-a");
-        forwarding.abort();
-
-        // An older host is told once per token and the attachment carries on.
-        let (port, mut received) = host("older").await;
-        let forwarding =
-            tokio::spawn(async move { forward_alphaxiv(&client, "box", port, "attachment").await });
-        assert_eq!(next(&mut received).await.2, "access-a");
-        sign_in("access-b", 3_600_000);
-        assert_eq!(next(&mut received).await.2, "access-b");
-        assert!(!forwarding.is_finished());
-        forwarding.abort();
-    }
-
-    #[tokio::test]
-    async fn forgetting_a_host_closes_its_session_and_drops_it_from_the_list() {
-        let manager = RemoteSessionManager::new();
-        let session = Arc::new(sample_session());
-        let gateway = tokio::spawn(std::future::pending::<()>());
-        let gateway_ended = gateway.abort_handle();
-        *session.gateway_task.lock().await = Some(gateway);
-        {
-            let mut registry = manager.registry.lock().await;
-            registry.by_host.insert("example".into(), "session".into());
-            registry.by_id.insert("session".into(), session.clone());
-        }
-
-        manager.forget("other").await.unwrap();
-        assert_eq!(manager.list().await.len(), 1);
-
-        manager.forget("example").await.unwrap();
-        assert!(manager.list().await.is_empty());
-        assert!(manager.get("session").await.is_none());
-        assert!(matches!(
-            session.info.read().await.status,
-            RemoteSessionStatus::Disconnected
-        ));
-        tokio::task::yield_now().await;
-        assert!(gateway_ended.is_finished());
-    }
-
-    #[test]
-    fn stale_prepare_cannot_restore_a_cleared_expected_instance() {
-        let session = sample_session();
-        let stale = advance_generation(&session, false);
-        let current = advance_generation(&session, true);
-
-        assert!(!set_expected_instance_if_current(
-            &session,
-            stale,
-            "stale".into()
-        ));
-        assert_eq!(session.generation.load(Ordering::SeqCst), current);
-        assert_eq!(*session.expected_instance.read().unwrap(), None);
-    }
-
-    #[test]
-    fn forward_and_remote_attach_use_the_daemon_port() {
-        assert_eq!(forward_spec(4899, 4900), "127.0.0.1:4899:127.0.0.1:4900");
-        let command =
-            remote_attach_cmd("/home/me/.cargo/bin/orx", "instance-1", &sample_paths()).unwrap();
-        assert!(command.contains("/home/me/.cargo/bin/orx"));
-        assert!(command.contains("remote-host attach --expected-instance"));
-        assert!(command.contains("instance-1"));
-        assert!(command.contains("ORX_DATA_DIR="));
-        assert!(command.contains("ORX_CACHE_DIR="));
-    }
-
-    #[test]
-    fn reconnect_retries_transport_but_not_authentication_failures() {
-        assert!(retryable_ssh_transport_error(
-            "ssh ini failed (exit 255): Connection timed out"
-        ));
-        assert!(!retryable_ssh_transport_error(
-            "ssh ini failed (exit 255): Permission denied (publickey)"
-        ));
-        assert!(!retryable_ssh_transport_error(
-            "ssh ini failed (exit 1): expected host is no longer running"
-        ));
-        assert!(retryable_ssh_transport_error(
-            "ssh ini failed (exit 1): orx remote-host: The persistent OpenResearch host is not responding. Try again in a moment."
-        ));
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_busy_host_is_asked_again_before_it_is_reported() {
-        let busy = || anyhow!("ssh ini failed (exit 1): orx remote-host: {HOST_NOT_RESPONDING}");
-        let mut calls = 0;
-        let recovered = retry_busy_host(|| {
-            calls += 1;
-            let result = if calls < 3 { Err(busy()) } else { Ok(calls) };
-            async move { result }
-        })
-        .await;
-        assert_eq!(recovered.unwrap(), 3);
-
-        let mut calls = 0;
-        let stuck = retry_busy_host(|| {
-            calls += 1;
-            async move { Err::<(), _>(busy()) }
-        })
-        .await;
-        assert!(stuck.unwrap_err().to_string().contains(HOST_NOT_RESPONDING));
-        assert_eq!(calls, 3);
-
-        let mut calls = 0;
-        let gone = retry_busy_host(|| {
-            calls += 1;
-            async move {
-                Err::<(), _>(anyhow!(
-                    "The expected OpenResearch host is no longer running."
-                ))
-            }
-        })
-        .await;
-        assert!(gone.is_err());
-        assert_eq!(calls, 1);
-    }
-
-    #[test]
-    fn missing_or_replaced_expected_host_can_be_restarted() {
-        assert!(can_start_new_host(
-            "The expected OpenResearch host is no longer running.",
-            true
-        ));
-        assert!(can_start_new_host(
-            "A different OpenResearch host is running on node-2.",
-            true
-        ));
-        assert!(!can_start_new_host(
-            "A different OpenResearch host is running on node-2.",
-            false
-        ));
-    }
-
-    #[test]
-    fn a_host_too_old_to_drive_is_named_with_both_builds_and_the_fix() {
-        let older = protocol_too_old("box", Some("canary-9"), "0.1.0", Some(7));
-        assert!(older.contains("'box'"));
-        assert!(older.contains("canary-9"));
-        assert!(older.contains("protocol 7"));
-        assert!(older.contains(crate::updates::current_build_id()));
-        assert!(older.contains("choose Update"));
-
-        let unknown = protocol_too_old("box", None, "0.1.0", None);
-        assert!(unknown.contains("0.1.0"));
-        assert!(unknown.contains("unknown dashboard protocol"));
-    }
-
-    #[tokio::test]
-    async fn an_attachment_to_a_host_on_another_protocol_ends_with_the_cause() {
-        let expected = HostDescriptor {
-            instance_id: "instance".into(),
-            restarting_until: None,
-            hostname: "box".into(),
-            port: 1,
-            version: "9.9.9".into(),
-            build_id: None,
-            dashboard_protocol: DASHBOARD_PROTOCOL,
-            control_protocol: CONTROL_PROTOCOL,
-        };
-        let health = |protocol: u32, instance: &'static str, version: &'static str| {
-            let expected = expected.clone();
-            async move {
-                let app = Router::new().route(
-                    "/api/health",
-                    get(move || async move {
-                        Json(serde_json::json!({
-                            "ok": true,
-                            "version": version,
-                            "dashboardProtocol": protocol,
-                            "instanceId": instance,
-                        }))
-                    }),
-                );
-                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-                let port = listener.local_addr().unwrap().port();
-                tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-                let client = crate::net::loopback_client().build().unwrap();
-                authenticated_health(&client, "box", port, "token", &expected).await
-            }
-        };
-
-        assert!(health(DASHBOARD_PROTOCOL, "instance", "9.9.9")
-            .await
-            .is_ok());
-
-        assert!(
-            health(DASHBOARD_PROTOCOL + 1, "instance", "9.9.9")
-                .await
-                .is_ok(),
-            "a newer API keeps every route this laptop calls"
-        );
-
-        let Err(ConnectionEnd::Terminal(older)) =
-            health(MIN_DASHBOARD_PROTOCOL - 1, "instance", "0.1.0").await
-        else {
-            panic!("a protocol below the floor must end the attachment");
-        };
-        assert!(
-            older.contains("'box'") && older.contains("0.1.0") && older.contains("choose Update")
-        );
-
-        let Err(ConnectionEnd::Terminal(replaced)) =
-            health(DASHBOARD_PROTOCOL, "other", "9.9.9").await
-        else {
-            panic!("another instance must end the attachment");
-        };
-        assert!(can_start_new_host(&replaced, true));
-
-        let Err(ConnectionEnd::Terminal(changed)) =
-            health(DASHBOARD_PROTOCOL, "instance", "9.9.10").await
-        else {
-            panic!("a changed version must end the attachment");
-        };
-        assert!(changed.contains("9.9.9") && changed.contains("9.9.10"));
-    }
-
-    #[test]
-    fn framing_headers_do_not_block_same_origin_file_previews() {
-        let html = secure_response(
-            Response::builder()
-                .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
-                .body(Body::empty())
-                .unwrap(),
-        );
-        assert_eq!(html.headers()["x-frame-options"], "DENY");
-
-        let pdf = secure_response(
-            Response::builder()
-                .header(header::CONTENT_TYPE, "application/pdf")
-                .body(Body::empty())
-                .unwrap(),
-        );
-        assert!(!pdf.headers().contains_key("x-frame-options"));
-        assert!(!pdf.headers().contains_key("content-security-policy"));
-    }
-
-    #[test]
-    fn remote_orx_cmd_forces_posix_sh_and_keeps_expansions_literal() {
-        let wrapped = remote_orx_cmd("orx up");
-        // Runs under an explicit POSIX `sh -c`, not the remote's login shell —
-        // so a csh/tcsh/fish login shell can't choke on `export VAR=val`.
-        assert!(wrapped.starts_with("sh -c "));
-        // The installer dir (CARGO_HOME-aware) and ~/.local/bin are both on PATH,
-        // and every `$…`/`${…}` stays LITERAL for the *remote* sh to expand — so
-        // it adapts to the box's user (root or `runpod`) and its CARGO_HOME. The
-        // presence of the raw tokens proves nothing was expanded on the laptop.
-        assert!(wrapped.contains("${CARGO_HOME:-$HOME/.cargo}/bin"));
-        assert!(wrapped.contains("$HOME/.local/bin"));
-        assert!(wrapped.contains("orx up"));
-    }
-
-    #[test]
-    fn discovery_probe_is_also_wrapped() {
-        let probe = remote_login_orx_cmd("command -v orx");
-        assert!(probe.starts_with("sh -c "));
-        assert!(probe.contains("${SHELL:-/bin/sh}"));
-        assert!(probe.contains("-ilc"));
-        assert!(probe.contains("${CARGO_HOME:-$HOME/.cargo}/bin"));
-        assert!(probe.contains("command -v orx"));
-    }
-
-    #[test]
-    fn remote_install_uses_the_release_installer_in_the_login_environment() {
-        let command = remote_login_orx_cmd(&remote_installer("1.2.3"));
-        assert!(command.contains("openresearch-cli-installer.sh"));
-        assert!(command.contains("/releases/download/v1.2.3/"));
-        assert!(!command.contains("releases/latest"));
-        assert!(command.contains("${CARGO_HOME:-$HOME/.cargo}/bin"));
-    }
-
-    #[test]
-    fn loopback_hosts_are_narrow() {
-        for host in [
-            "localhost",
-            "localhost:4791",
-            "127.0.0.1:4791",
-            "[::1]:4791",
-        ] {
-            assert!(host_allowed(host, Reach::Loopback), "{host}");
-        }
-        for host in [
-            "example.com",
-            "127.0.0.2.evil.test",
-            "[2001:db8::1]:4791",
-            "192.168.1.5:4791",
-        ] {
-            assert!(!host_allowed(host, Reach::Loopback), "{host}");
-        }
-    }
-
-    #[test]
-    fn lan_hosts_stay_private_and_literal() {
-        for host in [
-            "localhost:4791",
-            "127.0.0.1:4791",
-            "192.168.1.75:4791",
-            "10.0.0.5",
-            "172.16.3.4:4791",
-            "100.92.54.38:4791",
-            "169.254.1.1:4791",
-        ] {
-            assert!(host_allowed(host, Reach::Lan), "{host}");
-        }
-        for host in [
-            "workstation.local:4791",
-            "192.168.1.75.evil.test",
-            "8.8.8.8:4791",
-            "100.128.0.1:4791",
-            "172.32.0.1:4791",
-            "[fd7a:115c::1]:4791",
-        ] {
-            assert!(!host_allowed(host, Reach::Lan), "{host}");
-        }
-    }
-
-    #[test]
-    fn proxy_headers_strip_browser_credentials_and_connection_nominees() {
-        let mut source = HeaderMap::new();
-        source.insert(
-            header::AUTHORIZATION,
-            HeaderValue::from_static("browser secret"),
-        );
-        source.insert(header::COOKIE, HeaderValue::from_static("browser cookie"));
-        source.insert(header::HOST, HeaderValue::from_static("127.0.0.1:5000"));
-        source.insert(header::CONNECTION, HeaderValue::from_static("x-secret"));
-        source.insert("x-secret", HeaderValue::from_static("remove me"));
-        source.insert(
-            header::REFERER,
-            HeaderValue::from_static("http://127.0.0.1:5000/project"),
-        );
-
-        let headers = sanitized_request_headers(source, "http://127.0.0.1:6000", Some("session"));
-        assert_eq!(
-            headers.get(header::AUTHORIZATION).unwrap(),
-            "Bearer session"
-        );
-        assert_eq!(
-            headers.get(header::ORIGIN).unwrap(),
-            "http://127.0.0.1:6000"
-        );
-        assert_eq!(
-            headers.get(header::REFERER).unwrap(),
-            "http://127.0.0.1:6000/"
-        );
-        assert!(!headers.contains_key(header::COOKIE));
-        assert_eq!(headers.get(header::HOST).unwrap(), "127.0.0.1:6000");
-        assert!(!headers.contains_key("x-secret"));
-    }
-
-    #[test]
-    fn loopback_redirects_only_rewrite_the_selected_upstream_port() {
-        assert_eq!(
-            rewrite_loopback_location(
-                "http://localhost:6000/project?p=1#files",
-                "http://127.0.0.1:5000",
-                "http://127.0.0.1:6000",
-            )
-            .as_deref(),
-            Some("http://127.0.0.1:5000/project?p=1#files")
-        );
-        assert!(rewrite_loopback_location(
-            "http://localhost:7000/project",
-            "http://127.0.0.1:5000",
-            "http://127.0.0.1:6000",
-        )
-        .is_none());
-    }
-
-    #[test]
-    fn discovery_ignores_shell_noise_and_returns_the_exact_binary() {
-        let found = parse_remote_orx(
-            "welcome\nORX_REMOTE_PATH=/srv/users/me/bin/orx\nORX_REMOTE_VERSION=orx 1.2.3\n",
-        )
-        .unwrap();
-        assert_eq!(found.path, "/srv/users/me/bin/orx");
-        assert_eq!(found.version, "1.2.3");
-        assert_eq!(found.build_id, None, "a binary too old to report its build");
-    }
-
-    #[test]
-    fn canary_cli_targets_follow_uname() {
-        for (uname, target) in [
-            ("Linux x86_64", Some("x86_64-unknown-linux-musl")),
-            ("Linux aarch64\n", Some("aarch64-unknown-linux-musl")),
-            ("Darwin arm64", Some("aarch64-apple-darwin")),
-            ("Darwin x86_64", Some("x86_64-apple-darwin")),
-            ("Linux armv7l", None),
-            ("Linux i686", None),
-            ("FreeBSD amd64", None),
-            ("Linux", None),
-        ] {
-            assert_eq!(canary_cli_target(uname), target, "{uname}");
-        }
-    }
-
-    #[test]
-    fn a_missing_canary_cli_says_whether_the_build_or_the_platform_is_gone() {
-        let expired = canary_cli_missing("gpu", "canary-20261101.2", "aarch64-apple-darwin", false)
-            .to_string();
-        assert!(expired.contains("no longer available"), "{expired}");
-        assert!(
-            expired.contains("Update OpenResearch on this computer"),
-            "{expired}"
-        );
-
-        let platform = canary_cli_missing("gpu", "canary-20261101.2", "aarch64-apple-darwin", true)
-            .to_string();
-        assert!(platform.contains("aarch64-apple-darwin"), "{platform}");
-        assert!(platform.contains("stable releases"), "{platform}");
-    }
-
-    #[test]
-    fn a_canary_install_without_a_report_is_not_success() {
-        let error = canary_install_result("gpu", "https://x", "a", "/b/bin/orx", "welcome\n")
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("without reporting a result"), "{error}");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn canary_installer_installs_only_the_verified_archive() {
-        use sha2::{Digest, Sha256};
-        use std::os::unix::fs::PermissionsExt;
-
-        let base = std::env::temp_dir().join(format!("orx-canary-install-{}", std::process::id()));
-        std::fs::remove_dir_all(&base).ok();
-        let source = base.join("source");
-        let fakes = base.join("fakes");
-        std::fs::create_dir_all(&source).unwrap();
-        std::fs::create_dir_all(&fakes).unwrap();
-        std::fs::write(source.join("orx"), "#!/bin/sh\necho canary\n").unwrap();
-        std::fs::set_permissions(source.join("orx"), std::fs::Permissions::from_mode(0o755))
-            .unwrap();
-        let archive = base.join("archive.tar.gz");
-        let packed = crate::process::command("tar")
-            .arg("-czf")
-            .arg(&archive)
-            .arg("-C")
-            .arg(&source)
-            .arg("orx")
-            .status()
-            .unwrap();
-        assert!(packed.success());
-        let sha256 = format!("{:x}", Sha256::digest(std::fs::read(&archive).unwrap()));
-
-        let curl = fakes.join("curl");
-        std::fs::write(
-            &curl,
-            "#!/bin/sh\n\
-             while [ $# -gt 0 ]; do [ \"$1\" = -o ] && out=$2; shift; done\n\
-             if [ -n \"$ORX_TEST_CURL_FAILS\" ]; then echo 'curl: (22) The requested URL returned error: 404' >&2; exit 22; fi\n\
-             cp \"$ORX_TEST_ARCHIVE\" \"$out\"\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&curl, std::fs::Permissions::from_mode(0o755)).unwrap();
-
-        let url = "https://example.test/canary-20261112.3--OpenResearch-cli-x.tar.gz";
-        let install = |sha256: &str, binary: &std::path::Path, curl_fails: bool| {
-            let binary = binary.to_str().unwrap();
-            let script = canary_cli_installer(url, sha256, binary).unwrap();
-            let path = format!("{}:{}", fakes.display(), std::env::var("PATH").unwrap());
-            let mut command = crate::process::command("sh");
-            command
-                .arg("-c")
-                .arg(&script)
-                .env("PATH", path)
-                .env("ORX_TEST_ARCHIVE", &archive);
-            if curl_fails {
-                command.env("ORX_TEST_CURL_FAILS", "1");
-            }
-            let output = command.output().unwrap();
-            assert!(output.status.success(), "{output:?}");
-            canary_install_result(
-                "gpu",
-                url,
-                sha256,
-                binary,
-                &String::from_utf8(output.stdout).unwrap(),
-            )
-        };
-
-        let binary = base.join("home/.cargo/bin/orx");
-        std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
-        std::fs::write(&binary, "old binary").unwrap();
-        let mut running_image = std::fs::File::open(&binary).unwrap();
-        install(&sha256, &binary, false).unwrap();
-        let mut previous = String::new();
-        std::io::Read::read_to_string(&mut running_image, &mut previous).unwrap();
-        assert_eq!(previous, "old binary");
-        assert_eq!(
-            std::fs::read_to_string(&binary).unwrap(),
-            "#!/bin/sh\necho canary\n"
-        );
-        assert_eq!(
-            std::fs::metadata(&binary).unwrap().permissions().mode() & 0o777,
-            0o755
-        );
-        let leftovers: Vec<_> = std::fs::read_dir(binary.parent().unwrap())
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name())
-            .collect();
-        assert_eq!(leftovers, ["orx"]);
-
-        std::fs::write(&binary, "previous").unwrap();
-        let tampered = install(&"0".repeat(64), &binary, false)
-            .unwrap_err()
-            .to_string();
-        assert!(
-            tampered.contains("doesn't match its published checksum"),
-            "{tampered}"
-        );
-        assert!(tampered.contains(&sha256), "{tampered}");
-        assert_eq!(std::fs::read_to_string(&binary).unwrap(), "previous");
-
-        let unreachable = install(&sha256, &binary, true).unwrap_err().to_string();
-        assert!(
-            unreachable.contains("'gpu' couldn't download"),
-            "{unreachable}"
-        );
-        assert!(
-            unreachable.contains(url) && unreachable.contains("404"),
-            "{unreachable}"
-        );
-        assert_eq!(std::fs::read_to_string(&binary).unwrap(), "previous");
-
-        std::fs::write(base.join("not-a-directory"), "").unwrap();
-        let blocked = base.join("not-a-directory/bin/orx");
-        let unwritable = install(&sha256, &blocked, false).unwrap_err().to_string();
-        assert!(
-            unwritable.contains("Couldn't install `orx` at"),
-            "{unwritable}"
-        );
-        assert!(
-            unwritable.contains(blocked.to_str().unwrap()),
-            "{unwritable}"
-        );
-
-        std::fs::remove_dir_all(&base).ok();
-    }
-
-    #[test]
-    fn discovery_reports_refused_candidates_with_the_reason() {
-        let rejection = parse_remote_orx_rejection(
-            "welcome\n\
-             ORX_REMOTE_REJECTED=/srv/shared/bin/orx\n\
-             ORX_REMOTE_REJECTED_WRITABLE=/srv/shared/bin\n",
-        )
-        .unwrap();
-        assert_eq!(rejection.path, "/srv/shared/bin/orx");
-        assert!(!rejection.not_owned);
-        assert_eq!(rejection.writable, ["/srv/shared/bin".to_string()]);
-
-        let rejection = parse_remote_orx_rejection(
-            "ORX_REMOTE_REJECTED=/opt/orx\nORX_REMOTE_REJECTED_OWNER=/opt/orx\n",
-        )
-        .unwrap();
-        assert!(rejection.not_owned);
-        assert!(rejection.writable.is_empty());
-
-        assert!(parse_remote_orx_rejection(
-            "ORX_REMOTE_PATH=/srv/users/me/bin/orx\nORX_REMOTE_VERSION=orx 1.2.3\n"
-        )
-        .is_none());
-        assert!(parse_remote_orx_rejection("garbage\n").is_none());
-
-        let error = remote_orx_rejection_error(
-            "example",
-            &RemoteOrxRejection {
-                path: "/srv/shared/bin/orx".into(),
-                not_owned: false,
-                writable: vec!["/srv/shared/bin".into()],
-            },
-        )
-        .to_string();
-        assert!(error.contains("/srv/shared/bin/orx"), "{error}");
-        assert!(
-            error.contains("/srv/shared/bin is group- or world-writable"),
-            "{error}"
-        );
-        assert!(error.contains("chmod go-w"), "{error}");
-    }
-
-    #[test]
-    fn probe_marks_refusals_without_running_the_binary() {
-        let probe = remote_orx_probe("p=/candidate;");
-        assert!(probe.contains("ORX_REMOTE_PATH="));
-        assert!(probe.contains("ORX_REMOTE_REJECTED="));
-        assert!(probe.contains("ORX_REMOTE_REJECTED_OWNER="));
-        assert!(probe.contains("ORX_REMOTE_REJECTED_WRITABLE="));
-        // `--version` runs the candidate: it must stay inside the trusted
-        // branch, before the `else` that only reports the refusal.
-        let version = probe.find("--version").unwrap();
-        let refusal = probe.find("ORX_REMOTE_REJECTED=").unwrap();
-        assert!(version < refusal);
-    }
-
-    #[test]
-    fn rejection_markers_outrank_injected_trust_lines() {
-        // A refused path can smuggle forged PATH/VERSION lines into the probe
-        // output (e.g. inside a filename containing a newline); the rejection
-        // must still win so the forged path is never executed.
-        let output = "ORX_REMOTE_REJECTED=/srv/shared/orx\n\
-                      ORX_REMOTE_PATH=/srv/shared/payload\n\
-                      ORX_REMOTE_VERSION=orx 0.2.18\n";
-        match classify_probe_output(output) {
-            RemoteOrxProbe::Rejected(rejection) => {
-                assert_eq!(rejection.path, "/srv/shared/orx")
-            }
-            _ => panic!("injected trust lines must not outrank a rejection"),
-        }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn probe_executes_only_trusted_candidates() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let base = std::env::temp_dir().join(format!("orx-probe-{}", std::process::id()));
-        let trusted_dir = base.join("trusted");
-        let refused_dir = base.join("refused");
-        std::fs::create_dir_all(&trusted_dir).unwrap();
-        // A permissive umask must not turn the trusted fixture group-writable.
-        std::fs::set_permissions(&trusted_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
-        std::fs::create_dir_all(&refused_dir).unwrap();
-        // World-writable install directory: the scenario the probe must refuse.
-        std::fs::set_permissions(&refused_dir, std::fs::Permissions::from_mode(0o777)).unwrap();
-
-        let flag = base.join("ran");
-        for dir in [&trusted_dir, &refused_dir] {
-            let binary = dir.join("orx");
-            orx_test_support::write_executable(
-                &binary,
-                format!(
-                    "#!/bin/sh\ntouch {}\ncase \"$*\" in *--build-id*) echo canary-20261112.3 ;; *) echo 'orx 9.9.9' ;; esac\n",
-                    crate::jobs::ssh::sh_quote(flag.to_str().unwrap())
-                ),
-                0o755,
-            )
-            .unwrap();
-        }
-
-        let run_probe = |binary: &std::path::Path| -> String {
-            let probe = remote_orx_probe(&format!(
-                "p={};",
-                crate::jobs::ssh::sh_quote(binary.to_str().unwrap())
-            ));
-            let output = crate::process::command("sh")
-                .arg("-c")
-                .arg(&probe)
-                .output()
-                .unwrap();
-            assert!(output.status.success(), "{output:?}");
-            String::from_utf8(output.stdout).unwrap()
-        };
-
-        let trusted = run_probe(&trusted_dir.join("orx"));
-        let RemoteOrxProbe::Trusted(found) = classify_probe_output(&trusted) else {
-            panic!("trusted candidate was not reported: {trusted}");
-        };
-        assert_eq!(found.version, "9.9.9");
-        assert_eq!(found.build_id.as_deref(), Some("canary-20261112.3"));
-        assert!(flag.exists(), "trusted candidate should have run");
-        std::fs::remove_file(&flag).unwrap();
-
-        let refused = run_probe(&refused_dir.join("orx"));
-        assert!(refused.contains("ORX_REMOTE_REJECTED="), "{refused}");
-        assert!(
-            refused.contains("ORX_REMOTE_REJECTED_WRITABLE="),
-            "{refused}"
-        );
-        assert!(
-            !refused
-                .lines()
-                .any(|line| line.starts_with("ORX_REMOTE_PATH=")),
-            "{refused}"
-        );
-        assert!(!flag.exists(), "refused candidate must not run");
-
-        std::fs::remove_dir_all(&base).ok();
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn probe_trusts_group_writable_only_for_a_private_primary_group() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let dir = std::env::temp_dir().join(format!("orx-probe-group-{}", std::process::id()));
-        std::fs::create_dir(&dir).unwrap();
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o775)).unwrap();
-        let binary = dir.join("orx");
-        orx_test_support::write_executable(&binary, "#!/bin/sh\necho 'orx 9.9.9'\n", 0o755)
-            .unwrap();
-
-        let probe = remote_orx_probe(&format!(
-            "p={};",
-            crate::jobs::ssh::sh_quote(binary.to_str().unwrap())
-        ));
-        let output = crate::process::command("sh")
-            .arg("-c")
-            .arg(&probe)
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        let output = String::from_utf8(output.stdout).unwrap();
-        let group = crate::process::command("id").arg("-gn").output().unwrap();
-        let user = crate::process::command("id").arg("-un").output().unwrap();
-        assert!(group.status.success() && user.status.success());
-        if group.stdout == user.stdout {
-            assert!(output.contains("ORX_REMOTE_VERSION="), "{output}");
-            assert!(!output.contains("ORX_REMOTE_REJECTED="), "{output}");
-        } else {
-            assert!(output.contains("ORX_REMOTE_REJECTED_WRITABLE="), "{output}");
-            assert!(!output.contains("ORX_REMOTE_VERSION="), "{output}");
-        }
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn posix_path_parent_resolves_parents_without_local_os_rules() {
-        assert_eq!(
-            posix_path_parent("/home/user/.config/openresearch/settings.json"),
-            Some("/home/user/.config/openresearch".into())
-        );
-        assert_eq!(posix_path_parent("/settings.json"), Some("/".into()));
-        assert_eq!(posix_path_parent("/"), None);
-        assert_eq!(posix_path_parent("relative/settings.json"), None);
-        assert_eq!(posix_path_parent("/home/../etc"), None);
-    }
-
-    #[test]
-    fn apply_remote_settings_honors_posix_paths_and_joins_cleanly() {
-        let initial = sample_paths();
-        let settings = serde_json::json!({
-            "orxBinaryPath": "/custom/bin/orx",
-            "dataDir": "/custom/data",
-            "cacheDir": "/custom/cache",
-        });
-        let applied = apply_remote_settings(initial.clone(), &settings);
-        assert_eq!(applied.binary, "/custom/bin/orx");
-        assert_eq!(applied.database, "/custom/data/orx.db");
-        assert_eq!(applied.cache, "/custom/cache/repos");
-
-        let settings_slashes = serde_json::json!({
-            "dataDir": "/custom/data/",
-            "cacheDir": "/custom/cache/",
-        });
-        let applied_slashes = apply_remote_settings(initial.clone(), &settings_slashes);
-        assert_eq!(applied_slashes.database, "/custom/data/orx.db");
-        assert_eq!(applied_slashes.cache, "/custom/cache/repos");
-
-        let invalid = serde_json::json!({
-            "orxBinaryPath": "C:\\Program Files\\orx.exe",
-            "dataDir": "relative/data",
-            "cacheDir": "/escape/../cache",
-        });
-        let unapplied = apply_remote_settings(initial.clone(), &invalid);
-        assert_eq!(unapplied.binary, initial.binary);
-        assert_eq!(unapplied.database, initial.database);
-        assert_eq!(unapplied.cache, initial.cache);
-    }
-
-    #[test]
-    fn install_paths_ignore_shell_noise_and_require_absolute_paths() {
-        let paths = parse_remote_install_paths(
-            "welcome\nORX_REMOTE_USER=me\n\
-             ORX_REMOTE_INSTALL_PATH=/home/me/.cargo/bin/orx\n\
-             ORX_REMOTE_DATABASE_PATH=/home/me/.local/share/openresearch/orx.db\n\
-             ORX_REMOTE_CACHE_PATH=/home/me/.cache/openresearch/repos\n\
-             ORX_REMOTE_SETTINGS_PATH=/home/me/.config/openresearch/settings.json\n",
-        )
-        .unwrap();
-        assert_eq!(paths.user, "me");
-        assert_eq!(paths.binary, "/home/me/.cargo/bin/orx");
-        assert_eq!(paths.database, "/home/me/.local/share/openresearch/orx.db");
-        assert_eq!(paths.cache, "/home/me/.cache/openresearch/repos");
-
-        assert!(parse_remote_install_paths(
-            "ORX_REMOTE_USER=me\n\
-             ORX_REMOTE_INSTALL_PATH=.cargo/bin/orx\n\
-             ORX_REMOTE_DATABASE_PATH=/data/orx.db\n\
-             ORX_REMOTE_CACHE_PATH=/cache/repos\n\
-             ORX_REMOTE_SETTINGS_PATH=/home/me/.config/openresearch/settings.json\n"
-        )
-        .is_none());
-
-        assert!(validated_roots(&sample_paths()).is_ok());
-        assert!(validated_roots(&sample_paths().with_requested(
-            "/home/me/orx".into(),
-            "/data/orx.db".into(),
-            "/cache/repos".into(),
-        ))
-        .is_err());
-    }
-
-    #[test]
-    fn updates_keep_existing_storage_and_target_the_detected_binary() {
-        let current = sample_paths();
-        let updated = install_paths_for_request(
-            current.clone(),
-            Some(RemoteInstallPathsInfo {
-                binary: "/ignored/bin/orx".into(),
-                database: "/ignored/orx.db".into(),
-                cache: "/ignored/repos".into(),
-            }),
-            Some("/opt/openresearch/bin/orx".into()),
-        );
-        assert_eq!(updated.binary, "/opt/openresearch/bin/orx");
-        assert_eq!(updated.database, current.database);
-        assert_eq!(updated.cache, current.cache);
-    }
-
-    #[test]
-    fn rejection_error_carries_a_scoped_quoted_repair_command() {
-        let rejection = RemoteOrxRejection {
-            path: "/home/u/.cargo/bin/orx".into(),
-            not_owned: false,
-            writable: vec!["/home/u/.cargo/bin/orx".into(), "/home/u/.cargo/bin".into()],
-        };
-        assert_eq!(
-            rejection.repair_command().as_deref(),
-            Some("chmod go-w '/home/u/.cargo/bin/orx' '/home/u/.cargo/bin'")
-        );
-        let error = remote_orx_rejection_error("mybox", &rejection);
-        assert_eq!(
-            repair_command_for(&error).as_deref(),
-            Some("chmod go-w '/home/u/.cargo/bin/orx' '/home/u/.cargo/bin'")
-        );
-
-        // Injected writable lines beyond the binary and its directory are
-        // dropped: they must never become chmod targets.
-        let injected = format!(
-            "{marker}{path}\n{writable}{path}\n{writable}{dir}\n{writable}/elsewhere/planted\n{writable}relative/path\n",
-            marker = REMOTE_REJECTED_MARKER,
-            writable = REMOTE_REJECTED_WRITABLE_MARKER,
-            path = "/home/u/.cargo/bin/orx",
-            dir = "/home/u/.cargo/bin",
-        );
-        assert_eq!(
-            parse_remote_orx_rejection(&injected)
-                .and_then(|r| r.repair_command())
-                .as_deref(),
-            Some("chmod go-w '/home/u/.cargo/bin/orx' '/home/u/.cargo/bin'")
-        );
-
-        // Ownership-only rejections offer no chmod: it cannot fix ownership.
-        let error = remote_orx_rejection_error(
-            "mybox",
-            &RemoteOrxRejection {
-                path: "/x/orx".into(),
-                not_owned: true,
-                writable: vec![],
-            },
-        );
-        assert_eq!(repair_command_for(&error), None);
-    }
-
-    #[test]
-    fn newline_split_rejection_paths_offer_no_repair() {
-        let rejection = parse_remote_orx_rejection(
-            "ORX_REMOTE_REJECTED=/srv/shared/prefix\n\
-             ORX_REMOTE_REJECTED=/home/user/project/orx\n\
-             ORX_REMOTE_REJECTED_WRITABLE=/srv/shared/prefix\n\
-             ORX_REMOTE_REJECTED_WRITABLE=/home/user/project/orx\n\
-             ORX_REMOTE_REJECTED_WRITABLE=/srv/shared/prefix\n\
-             ORX_REMOTE_REJECTED_WRITABLE=/home/user/project\n",
-        )
-        .unwrap();
-        assert!(rejection.writable.is_empty());
-        assert_eq!(rejection.repair_command(), None);
-        assert!(matches!(
-            classify_probe_output(
-                "ORX_REMOTE_REJECTED=/srv/shared/prefix\n\
-                 ORX_REMOTE_REJECTED=/home/user/project/orx\n\
-                 ORX_REMOTE_PATH=/trusted/orx\n\
-                 ORX_REMOTE_VERSION=orx 9.9.9\n"
-            ),
-            RemoteOrxProbe::Rejected(_)
-        ));
-    }
-
-    #[test]
-    fn remote_status_wire_model_has_nine_states() {
-        let statuses = [
-            RemoteSessionStatus::Connecting,
-            RemoteSessionStatus::NeedsInstall,
-            RemoteSessionStatus::NeedsUpdate,
-            RemoteSessionStatus::Applying,
-            RemoteSessionStatus::Connected,
-            RemoteSessionStatus::Updating,
-            RemoteSessionStatus::Reconnecting,
-            RemoteSessionStatus::Restarting,
-            RemoteSessionStatus::Disconnected,
-        ];
-        let names = statuses
-            .into_iter()
-            .map(|status| serde_json::to_value(status).unwrap())
-            .collect::<Vec<_>>();
-        assert_eq!(
-            names,
-            [
-                "connecting",
-                "needsInstall",
-                "needsUpdate",
-                "applying",
-                "connected",
-                "updating",
-                "reconnecting",
-                "restarting",
-                "disconnected",
-            ]
-        );
-    }
-
-    #[test]
-    fn tunnel_uses_the_platform_control_master_and_exits_on_forward_failure() {
-        let opts = crate::jobs::ssh::forward_args(
-            &SshTarget::alias("mybox"),
-            "127.0.0.1:7:localhost:7",
-            "orx up",
-        )
-        .unwrap();
-        let joined = opts.join(" ");
-        assert!(joined.contains("-o ExitOnForwardFailure=yes"));
-        assert!(joined.contains("-o BatchMode=yes"));
-        let master = if cfg!(unix) { "auto" } else { "no" };
-        assert!(joined.contains(&format!("-o ControlMaster={master}")));
-        assert!(opts.contains(&"-T".to_string()));
-    }
-
-    #[test]
-    fn ssh_args_are_ordered_opts_then_forward_then_dest_then_cmd() {
-        let target = SshTarget::alias("mybox");
-        let args =
-            crate::jobs::ssh::forward_args(&target, "127.0.0.1:7:localhost:7", "orx up").unwrap();
-        // -L and its value are adjacent and precede the `--` separator.
-        let l = args.iter().position(|a| a == "-L").unwrap();
-        assert_eq!(args[l + 1], "127.0.0.1:7:localhost:7");
-        let sep = args.iter().position(|a| a == "--").unwrap();
-        assert!(l < sep, "-L must come before --");
-        // dest then the remote command follow the separator, in that order.
-        assert_eq!(args[sep + 1], "mybox");
-        assert_eq!(args[sep + 2], "orx up");
-    }
-
-    #[test]
-    fn remote_storage_roots_allow_dot_but_not_dot_dot() {
-        assert_eq!(
-            storage_root("/home/u/./orx/orx.db", "orx.db", "Database").unwrap(),
-            "/home/u/./orx"
-        );
-        assert!(storage_root("/home/u/../orx/orx.db", "orx.db", "Database").is_err());
-    }
-
-    #[test]
-    fn extra_opts_land_before_the_separator() {
-        let target = SshTarget {
-            dest: "mybox".into(),
-            managed_generation: None,
-            auth_agent: None,
-            run_id: None,
-            transport: None,
-            extra_opts: vec!["-p".into(), "2222".into()],
-        };
-        let args =
-            crate::jobs::ssh::forward_args(&target, "127.0.0.1:7:localhost:7", "orx up").unwrap();
-        let sep = args.iter().position(|a| a == "--").unwrap();
-        let p = args.iter().position(|a| a == "-p").unwrap();
-        assert!(p < sep, "extra_opts must precede the -- separator");
-        assert_eq!(args[p + 1], "2222");
-    }
-
-    #[test]
-    fn bare_alias_and_userhost_stay_plain_aliases() {
-        // No port, no imposed opts — `~/.ssh/config` keeps full control.
-        for h in ["mybox", "root@example.com"] {
-            let t = parse_remote_target(h);
-            assert_eq!(t.dest, h);
-            assert!(t.extra_opts.is_empty(), "{h} should get no extra opts");
-        }
-    }
-
-    #[test]
-    fn ip_with_port_gets_accept_new_tofu_not_devnull() {
-        // The RunPod / openresearch case: root@<ip>:38455 → -p 38455 plus genuine
-        // trust-on-first-use (accept-new against real known_hosts). It must NOT
-        // use UserKnownHostsFile=/dev/null (that's accept-every-time, reserved
-        // for provider-managed boxes).
-        let t = parse_remote_target("root@38.128.232.245:38455");
-        assert_eq!(t.dest, "root@38.128.232.245");
-        let joined = t.extra_opts.join(" ");
-        assert!(joined.contains("-p 38455"));
-        assert!(joined.contains("StrictHostKeyChecking=accept-new"));
-        assert!(
-            !joined.contains("/dev/null"),
-            "user-typed host must keep its real known_hosts"
-        );
-        // And it flows all the way into the ssh argv, before the `--`.
-        let args = crate::jobs::ssh::forward_args(&t, "127.0.0.1:7:localhost:7", "orx up").unwrap();
-        let sep = args.iter().position(|a| a == "--").unwrap();
-        let p = args.iter().position(|a| a == "-p").unwrap();
-        assert!(p < sep && args[p + 1] == "38455");
-        assert_eq!(args[sep + 1], "root@38.128.232.245");
-    }
-
-    #[test]
-    fn hostname_with_port_gets_dash_p_only_no_hostkey_override() {
-        // A *name* the user typed may be one they've pinned — appending :PORT
-        // must not silently downgrade host-key verification. Only `-p` is added.
-        let t = parse_remote_target("root@example.com:2222");
-        assert_eq!(t.dest, "root@example.com");
-        assert_eq!(t.extra_opts, vec!["-p".to_string(), "2222".to_string()]);
-    }
-
-    #[test]
-    fn ipv6_and_odd_trailing_colons_are_not_treated_as_ports() {
-        // Bracketed IPv6 without a port: colon is inside the literal.
-        assert_eq!(parse_remote_target("[::1]").dest, "[::1]");
-        assert!(parse_remote_target("[::1]").extra_opts.is_empty());
-        // RAW (unbracketed) IPv6 must NOT be mis-split into host + port.
-        assert_eq!(parse_remote_target("2001:db8::5").dest, "2001:db8::5");
-        assert!(parse_remote_target("2001:db8::5").extra_opts.is_empty());
-        // A trailing colon with no digits, non-numeric, or :0 isn't a port.
-        assert!(parse_remote_target("host:").extra_opts.is_empty());
-        assert!(parse_remote_target("host:abc").extra_opts.is_empty());
-        assert!(parse_remote_target("host:0").extra_opts.is_empty());
-        assert_eq!(parse_remote_target("host:0").dest, "host:0");
-        // >u16 falls through to a bare alias (ssh will surface the bad host).
-        assert!(parse_remote_target("host:99999").extra_opts.is_empty());
-        // Bracketed IPv6 *with* a port is honored (and an IP literal → accept-new).
-        let t = parse_remote_target("[2001:db8::1]:2222");
-        assert_eq!(t.dest, "[2001:db8::1]");
-        let joined = t.extra_opts.join(" ");
-        assert!(joined.contains("-p 2222"));
-        assert!(joined.contains("StrictHostKeyChecking=accept-new"));
-    }
-
-    #[test]
-    fn user_prefixed_bracketed_ipv6_keeps_its_port() {
-        // Regression: `user@[::1]:2222` must NOT drop the port (the bracket check
-        // has to look past the `user@` prefix, or it silently connects on :22).
-        let t = parse_remote_target("root@[::1]:2222");
-        assert_eq!(t.dest, "root@[::1]");
-        let joined = t.extra_opts.join(" ");
-        assert!(joined.contains("-p 2222"), "port must survive: {joined}");
-        // `[::1]` is a loopback IP literal → accept-new TOFU.
-        assert!(joined.contains("StrictHostKeyChecking=accept-new"));
-    }
-
-    #[test]
-    fn host_is_ip_literal_classifies_forms() {
-        // IPs in every shape we can be handed → true.
-        for d in [
-            "1.2.3.4",
-            "root@1.2.3.4",
-            "[2001:db8::1]",
-            "root@[::1]",
-            "::ffff:1.2.3.4",
-        ] {
-            assert!(host_is_ip_literal(d), "{d} should be an IP literal");
-        }
-        // Hostnames (incl. a numeric-looking one) → false.
-        for d in ["example.com", "root@example.com", "1.2.3.4.example.com"] {
-            assert!(!host_is_ip_literal(d), "{d} should be a hostname");
-        }
-        // A malformed one-sided bracket must NOT parse as an IP.
-        assert!(!host_is_ip_literal("[1.2.3.4"));
     }
 }

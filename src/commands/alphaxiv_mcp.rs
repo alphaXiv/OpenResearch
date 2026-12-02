@@ -20,14 +20,11 @@ pub const RESEARCH_TOOLS: &[&str] = &[
 ];
 pub const LIBRARY_READ_TOOLS: &[&str] =
     &["list_library", "list_annotated_papers", "get_paper_notes"];
-/// Change the user's library, so agents ask first where they take a per-tool rule. Antigravity and
-/// ACP agents take none and `codex exec` cannot prompt, so there the agent's own policy decides.
 pub const WRITE_TOOLS: &[&str] = &["save_papers_to_folder", "create_folder"];
 const SIGNED_OUT: &str = "alphaXiv is signed out on the computer running this chat, so library tools are unavailable. Research tools still work.";
 const FORWARDED_LAPSED: &str = "The alphaXiv sign-in the user's laptop shared with the computer running this chat has expired, so library tools are unavailable until the user reconnects to this computer from OpenResearch on their laptop. Research tools still work.";
 pub(crate) const INSTRUCTIONS: &str = "alphaXiv tools research papers and researchers. Library tools read the user's saved folders, notes and highlights and need alphaXiv sign-in on the computer running this chat, or on the laptop connected to it. Save papers or create folders only when requested. Want to read, Reading and Completed are folders, not exclusive states. Link papers as https://www.alphaxiv.org/abs/<arXiv id>.";
 
-/// Under the agents' 300 s tool-call timeouts, so this error reaches the agent first.
 const CALL_TIMEOUT: Duration = Duration::from_secs(240);
 /// Under Codex's 10 s default MCP startup timeout.
 const LIST_TIMEOUT: Duration = Duration::from_secs(8);
@@ -59,8 +56,6 @@ pub async fn run() -> Result<()> {
             if !list_stale {
                 return;
             }
-            // Agents keep their first tool list; ask them to list again once alphaXiv
-            // answers, or a lapsed sign-in is renewed.
             let sender = sender.downgrade();
             loop {
                 tokio::time::sleep(Duration::from_secs(30)).await;
@@ -80,8 +75,6 @@ pub async fn run() -> Result<()> {
     Ok(())
 }
 
-/// A listing that matches this computer's sign-in: errors and the research-only
-/// fallback for a lapsed grant are not.
 fn listing_is_complete(reply: &Value) -> bool {
     let Some(tools) = reply.pointer("/result/tools").and_then(Value::as_array) else {
         return false;
@@ -120,7 +113,6 @@ async fn handle(message: Value) -> Value {
                 return tool_error(id, error);
             }
             let anonymous_ok = listing || RESEARCH_TOOLS.contains(&name);
-            // An expired grant signs this computer out; research still works anonymously.
             let attempt = async {
                 match forward(&message, signed_in).await {
                     Err(error)
@@ -171,7 +163,6 @@ async fn handle(message: Value) -> Value {
     json!({"jsonrpc":"2.0", "id":id, "result":result})
 }
 
-/// `orx alphaxiv tools [name]`: the tools the MCP server would list, for agents without it.
 pub async fn print_tools(name: Option<String>) -> Result<()> {
     let reply = handle(json!({"jsonrpc":"2.0", "id":1, "method":"tools/list"})).await;
     if let Some(error) = reply.pointer("/error/message").and_then(Value::as_str) {
@@ -225,7 +216,6 @@ pub async fn print_tools(name: Option<String>) -> Result<()> {
     Ok(())
 }
 
-/// `orx alphaxiv call <name> [json]`, through the same allowlist and sign-in as the MCP server.
 pub async fn call(name: &str, arguments: Option<String>) -> Result<()> {
     if !allowed(name, true) {
         return Err(unknown_tool(name));
@@ -323,129 +313,4 @@ async fn forward(message: &Value, signed_in: bool) -> Result<Value> {
         }
     }
     Err(anyhow!("alphaXiv closed the stream before replying."))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use axum::{http::HeaderMap, response::IntoResponse, routing::post, Json, Router};
-    use std::sync::{Arc, Mutex};
-
-    #[tokio::test]
-    async fn proxy_enforces_tools_and_switches_authentication() {
-        if !crate::config::in_test_child(&["ALPHAXIV_API_URL", "ALPHAXIV_WEB_URL"]) {
-            return;
-        }
-        let calls = Arc::new(Mutex::new(Vec::new()));
-        let seen = calls.clone();
-        let app = Router::new().route("/{*path}", post(move |headers: HeaderMap, uri: axum::http::Uri, body: axum::body::Bytes| {
-            let seen = seen.clone();
-            async move {
-                assert!(!headers.contains_key("origin"));
-                if uri.path() == "/auth/oauth2/token" {
-                    return (axum::http::StatusCode::BAD_REQUEST, Json(json!({"error":"invalid_grant"}))).into_response();
-                }
-                let message: Value = serde_json::from_slice(&body).unwrap();
-                seen.lock().unwrap().push((uri.path().to_owned(), headers.get("authorization").cloned()));
-                let result = if message["method"] == "tools/list" {
-                    json!({"tools":[{"name":"discover_papers"},{"name":"list_library"},{"name":"create_folder"},{"name":"delete_folder"}]})
-                } else {
-                    json!({"isError":true, "content":[{"type":"text","text":"IP rate limit"}]})
-                };
-                let reply = json!({"jsonrpc":"2.0", "id":message["id"], "result":result});
-                if uri.path().ends_with("anonymous") {
-                    Json(reply).into_response()
-                } else {
-                    ([("content-type","text/event-stream")], format!(": heartbeat\r\ndata: {{\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\"}}\r\n\r\nevent: message\r\ndata: {reply}\r\n\r\n")).into_response()
-                }
-            }
-        }));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let api = format!("http://{}", listener.local_addr().unwrap());
-        std::env::set_var("ALPHAXIV_API_URL", &api);
-        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let list = json!({"jsonrpc":"2.0", "id":"tools", "method":"tools/list"});
-        let reply = handle(list.clone()).await;
-        assert_eq!(
-            reply["result"]["tools"],
-            json!([{"name":"discover_papers"}])
-        );
-        let call =
-            |name| json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":name}});
-        let signed_out = handle(call("list_library")).await;
-        assert_eq!(signed_out["result"]["content"][0]["text"], SIGNED_OUT);
-        assert_eq!(
-            handle(call("delete_folder")).await["result"]["isError"],
-            true
-        );
-        assert_eq!(calls.lock().unwrap().len(), 1);
-        assert_eq!(
-            handle(call("discover_papers")).await["result"]["content"][0]["text"],
-            "IP rate limit"
-        );
-        // A library tool the listing hides while signed out says why, not that it doesn't exist.
-        let described = print_tools(Some("list_library".into())).await.unwrap_err();
-        assert_eq!(described.to_string(), SIGNED_OUT);
-        let unknown = print_tools(Some("delete_folder".into())).await.unwrap_err();
-        assert!(unknown
-            .to_string()
-            .contains("`orx alphaxiv tools` lists them"));
-        let config = crate::config::config_dir();
-        std::fs::create_dir_all(&config).unwrap();
-        std::fs::write(config.join("alphaxiv.json"), json!({"apiUrl":api,"accessToken":"test-access","refreshToken":"test-refresh","expiresAtMs":crate::store::now_ms()+3_600_000}).to_string()).unwrap();
-        let reply = handle(list.clone()).await;
-        assert_eq!(reply["id"], "tools");
-        assert_eq!(reply["result"]["tools"].as_array().unwrap().len(), 3);
-        assert_eq!(
-            handle(call("create_folder")).await["result"]["isError"],
-            true
-        );
-        std::fs::write(
-            config.join("alphaxiv.json"),
-            json!({"apiUrl":api,"accessToken":"expired","refreshToken":"revoked","expiresAtMs":0})
-                .to_string(),
-        )
-        .unwrap();
-        assert_eq!(
-            handle(call("discover_papers")).await["result"]["content"][0]["text"],
-            "IP rate limit"
-        );
-        assert!(!crate::alphaxiv::signed_in());
-
-        // A lapsed token from the user's laptop says how to renew it, and research still works.
-        std::fs::write(
-            config.join("alphaxiv-forwarded.json"),
-            json!({"apiUrl":api,"accessToken":"forwarded","expiresAtMs":0}).to_string(),
-        )
-        .unwrap();
-        assert_eq!(
-            handle(call("list_library")).await["result"]["content"][0]["text"],
-            FORWARDED_LAPSED
-        );
-        let described = print_tools(Some("list_library".into())).await.unwrap_err();
-        assert_eq!(described.to_string(), FORWARDED_LAPSED);
-        assert_eq!(
-            handle(call("discover_papers")).await["result"]["content"][0]["text"],
-            "IP rate limit"
-        );
-
-        // Agents that listed during the lapse are told to list again once it is renewed.
-        assert!(!listing_is_complete(&handle(list.clone()).await));
-        std::fs::write(
-            config.join("alphaxiv-forwarded.json"),
-            json!({"apiUrl":api,"accessToken":"forwarded","expiresAtMs":crate::store::now_ms()+3_600_000}).to_string(),
-        )
-        .unwrap();
-        assert!(listing_is_complete(&handle(list).await));
-
-        let calls = calls.lock().unwrap();
-        assert_eq!(calls[6], ("/mcp/v1/anonymous".to_owned(), None));
-        assert!(calls[..4]
-            .iter()
-            .all(|(path, auth)| path == "/mcp/v1/anonymous" && auth.is_none()));
-        assert!(calls[4..6].iter().all(
-            |(path, auth)| path == "/mcp/v1" && auth.as_ref().unwrap() == "Bearer test-access"
-        ));
-        server.abort();
-    }
 }

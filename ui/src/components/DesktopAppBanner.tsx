@@ -7,9 +7,8 @@ import { ButtonLink, IconButton } from "./ui";
 const DISMISSED_KEY = "desktop-app-banner-dismissed-on";
 const RELEASES = "https://github.com/alphaXiv/OpenResearch/releases/latest";
 
-// Null when the platform names no asset: the viewer picks one from the release page.
 function asset(): string | null {
-  const platform = navigator.platform;
+  const { platform } = navigator;
   if (/Mac/.test(platform)) return "OpenResearch.dmg";
   if (/Win/.test(platform)) return "OpenResearch-Setup.exe";
   if (/Linux x86_64/.test(platform)) return "OpenResearch-x86_64.AppImage";
@@ -17,7 +16,6 @@ function asset(): string | null {
   return null;
 }
 
-// Dismissing lasts until the viewer's next calendar day.
 function today(): string {
   return new Date().toDateString();
 }
@@ -30,10 +28,8 @@ function dismissedToday(): boolean {
   }
 }
 
-/** Points browser-dashboard users at the desktop app, which reads the same projects. */
 export function DesktopAppBanner() {
   const [dismissed, setDismissed] = useState(dismissedToday);
-  // Dashboards stay open for days: re-check when the tab comes back.
   useEffect(() => {
     const recheck = () => setDismissed(dismissedToday());
     window.addEventListener("focus", recheck);
@@ -45,7 +41,6 @@ export function DesktopAppBanner() {
     try {
       localStorage.setItem(DISMISSED_KEY, today());
     } catch {
-      // Storage is off: the banner returns on the next load.
     }
     setDismissed(true);
   };

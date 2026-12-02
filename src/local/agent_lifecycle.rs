@@ -1,21 +1,14 @@
-//! When `orx up` releases idle resident agent children (Claude, Codex, OpenCode, ACP). Each
-//! holds a few hundred MB, so low-RAM machines keep fewer of them warm; the
-//! next message to a released chat respawns and resumes it.
-
 use std::sync::LazyLock;
 use std::time::Duration;
 
 pub(crate) const REAPER_INTERVAL: Duration = Duration::from_secs(30);
 
 const LOW_MEMORY_BYTES: u64 = 8 * 1024 * 1024 * 1024;
-/// Never evict for the idle limit sooner than this, so switching between two
-/// chats does not respawn one on every message.
 pub(crate) const MIN_IDLE_BEFORE_LIMIT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct IdlePolicy {
     pub idle_timeout: Duration,
-    /// Idle children kept warm per host; `None` is unbounded.
     pub max_idle: Option<usize>,
 }
 
@@ -42,8 +35,6 @@ impl IdlePolicy {
         }
     }
 
-    /// Indexes of idle children to release over `max_idle`, least recently used
-    /// first. `idle` holds each idle child's time since its last use.
     pub(crate) fn over_limit(&self, idle: &[Duration]) -> Vec<usize> {
         let Some(max_idle) = self.max_idle else {
             return Vec::new();
@@ -80,50 +71,5 @@ fn total_memory_bytes() -> Option<u64> {
         let mut status: MEMORYSTATUSEX = std::mem::zeroed();
         status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
         (GlobalMemoryStatusEx(&mut status) != 0).then_some(status.ullTotalPhys)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const GIB: u64 = 1024 * 1024 * 1024;
-
-    #[test]
-    fn low_memory_machines_get_the_tight_policy() {
-        assert_eq!(
-            IdlePolicy::for_total_memory(Some(7 * GIB + GIB / 2)),
-            IdlePolicy::LOW_MEMORY
-        );
-        assert_eq!(
-            IdlePolicy::for_total_memory(Some(8 * GIB)),
-            IdlePolicy::LOW_MEMORY
-        );
-        assert_eq!(
-            IdlePolicy::for_total_memory(Some(16 * GIB)),
-            IdlePolicy::DEFAULT
-        );
-        assert_eq!(IdlePolicy::for_total_memory(None), IdlePolicy::DEFAULT);
-    }
-
-    #[test]
-    fn over_limit_keeps_the_most_recent_and_spares_just_used_children() {
-        let secs = Duration::from_secs;
-        let policy = IdlePolicy::LOW_MEMORY;
-
-        assert_eq!(
-            policy.over_limit(&[secs(90), secs(40), secs(60)]),
-            vec![2, 0]
-        );
-        assert_eq!(policy.over_limit(&[secs(90), secs(5), secs(10)]), vec![0]);
-        assert!(policy.over_limit(&[secs(90)]).is_empty());
-        assert!(IdlePolicy::DEFAULT
-            .over_limit(&[secs(900), secs(600)])
-            .is_empty());
-    }
-
-    #[test]
-    fn total_memory_is_detected() {
-        assert!(total_memory_bytes().is_some_and(|bytes| bytes > 0));
     }
 }

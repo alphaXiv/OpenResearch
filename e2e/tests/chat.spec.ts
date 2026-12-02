@@ -84,7 +84,6 @@ test('a drag that starts beside a reply selects from the line it started on', as
   const lineHeight = await paragraph.evaluate((element) => Number.parseFloat(getComputedStyle(element).lineHeight))
   const beside = { x: (pane.x + text.x) / 2, y: text.y + lineHeight * 1.5 }
 
-  // WebKit anchors a press that lands outside every row at the start of the transcript.
   const pressed = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('[role=article]')?.textContent ?? '', beside)
   expect(pressed).toContain(reply)
 

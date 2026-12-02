@@ -23,21 +23,16 @@ use crate::store::Contact;
 #[derive(Default, Serialize, Deserialize)]
 pub struct LaunchOptions {
     pub run_sh: Option<String>,
-    /// Secrets are added at launch and never stored with the intent.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
     pub cancel_sh: Option<String>,
-    /// Runs inside this container, so run.sh and cancel.sh are built at launch.
     pub container: Option<crate::jobs::ssh::ContainerRun>,
-    /// A saved container the runtime resolves into `container` before the intent is stored.
     pub container_reference: Option<String>,
-    /// The engine root on the host, which selects the host connection.
     pub root: Option<String>,
 }
 
 struct SignalTransfer {
     summary: orx_host_proto::SignalsSummary,
-    /// The `(host, laptop)` clocks of the answer that gave `summary`.
     clock: Option<(i64, i64)>,
     bytes: Vec<u8>,
 }
@@ -45,7 +40,6 @@ struct SignalTransfer {
 #[derive(Default)]
 struct Feed {
     summaries: HashMap<String, Summary>,
-    /// The `(host, laptop)` clocks of the last feed answer for each run, changed or not.
     clocks: HashMap<String, (i64, i64)>,
     signal_pages: HashMap<String, Arc<tokio::sync::Mutex<Option<SignalTransfer>>>>,
 }
@@ -58,7 +52,6 @@ pub struct Ssh {
     followers: Mutex<HashMap<String, usize>>,
 }
 
-/// Dropping the last subscription stops log-length checks in the host feed.
 pub struct LogSubscription {
     adapter: std::sync::Arc<Ssh>,
     run: String,
@@ -131,7 +124,6 @@ impl Ssh {
         }
     }
 
-    /// The contact a request the host never answered leaves a run with.
     fn contact(&self, error: &crate::error::Error) -> Contact {
         let state = error
             .downcast_ref::<Unavailable>()
@@ -146,7 +138,6 @@ impl Ssh {
         }
     }
 
-    /// What recovery knows when its request went unanswered.
     pub(super) fn unanswered(&self, error: crate::error::Error) -> Recovery {
         if error.downcast_ref::<Unavailable>().is_some() {
             Recovery::Blocked {
@@ -185,8 +176,6 @@ impl Ssh {
         let submitting = matches!(&request, Request::Launch(_) | Request::SlurmSubmit { .. });
         let pinning = matches!(&request, Request::PinSource { .. });
         match self.conn.request(request).await {
-            // Staging sends no launch: a busy lock or a blob swept before its pin retries next
-            // tick, and any other refusal fails the run with the host's cause.
             Ok(Response::Error {
                 code: ErrorCode::Busy,
                 ..
@@ -299,9 +288,6 @@ impl Ssh {
         Ok(())
     }
 
-    /// Holds the staged blob in the run dir against source sweeps, one bounded slice per
-    /// request when it must be copied. A cancel accepted meanwhile fails as Interrupted, so
-    /// recovery decides what comes next; a blob swept since staging is staged again next tick.
     pub(super) async fn pin_source(
         &self,
         run: &str,
@@ -363,7 +349,6 @@ impl Ssh {
                     .map(|(key, value)| format!("export {key}={}", sh_quote(value)))
                     .collect::<Vec<_>>()
                     .join("\n");
-                // orx-host links the staged archive into the run dir as source.tar.
                 let source = metadata.source_digest.is_some().then_some("source.tar");
                 (
                     container.engine_run_sh(&exports, &run_sh, source),
@@ -410,11 +395,6 @@ impl Ssh {
             )),
             response => bail!("Unexpected signal inspection: {response:?}"),
         }
-    }
-
-    #[cfg(test)]
-    pub async fn summary(&self, run: &str) -> Option<Summary> {
-        self.feed.lock().await.summaries.get(run).cloned()
     }
 
     pub(super) async fn changes(
@@ -467,7 +447,6 @@ impl Ssh {
                 feed.summaries.insert(run, summary);
             }
         }
-        // Replay current facts after reconnect, including when the remote summary did not change.
         Ok(runs
             .iter()
             .map(|run| {
@@ -617,7 +596,6 @@ pub(super) fn observations(run: String, summary: &Summary) -> Vec<(String, Obser
             },
         ));
     }
-    // Persist attention before terminal runs leave the watch set.
     result.push((run.clone(), observation));
     if settled {
         result.push((run.clone(), Observation::Lingering { pids: Vec::new() }));
@@ -676,8 +654,6 @@ impl Backend for Ssh {
                         Ok(_) => Recovery::Unknown {
                             detail: UNEXPECTED.into(),
                         },
-                        // Nothing started, and a relaunch is refused the same way, failing the run
-                        // with the reason.
                         Err(LaunchError::Rejected { .. }) => Recovery::Absent,
                         Err(LaunchError::Blocked { contact }) => Recovery::Blocked { contact },
                         Err(LaunchError::Interrupted { detail }) => Recovery::Unknown { detail },
@@ -883,13 +859,11 @@ impl Backend for Ssh {
             .or_default()
             .clone();
         let mut transfer = transfer.lock().await;
-        // The feed and partial transfers can outlive the connection that advertised signals.
         let advertised = self.conn.advertises_signals();
         if !advertised {
             *transfer = None;
         }
         if transfer.is_none() {
-            // A final read never trusts a summary from the live feed, which may hold an old error.
             let cached = if terminal || !advertised {
                 None
             } else {
@@ -1034,7 +1008,6 @@ impl Backend for Ssh {
             )),
             _ => LogTarget::Run(run.id.clone()),
         };
-        // Sub-ranges small enough for one frame, all of the same log file.
         let mut bytes = Vec::new();
         let mut identity = ident.cloned();
         let mut start = range.start;

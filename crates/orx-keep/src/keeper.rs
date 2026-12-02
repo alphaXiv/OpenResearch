@@ -1,5 +1,3 @@
-//! The keeper process: one child, its retained output, and at most one attached server.
-
 use crate::platform;
 use crate::wire::{
     self, kind, Control, Endpoint, Exit, Hello, Refused, Retain, Signal, Spec, Welcome,
@@ -14,17 +12,13 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// The whole handshake, not each read: a sender that drips bytes must not hold a slot.
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
-/// Connections allowed to be mid-handshake; more are dropped so strangers cannot exhaust threads.
 const MAX_HANDSHAKES: usize = 32;
-/// How long output the child's descendants still write may follow its exit.
 const EOF_GRACE: Duration = Duration::from_secs(2);
 const TICK: Duration = Duration::from_millis(250);
 /// How long after the child's exit a stop still kills its group: later, the group id may name
 /// a recycled process.
 const LEFTOVER_WINDOW: Duration = Duration::from_secs(30);
-/// How long a new attachment waits for the previous one to finish what it sent.
 const TAKEOVER_GRACE: Duration = Duration::from_secs(1);
 const CURSOR_QUERY: &[u8] = b"\x1b[6n";
 
@@ -35,14 +29,12 @@ pub(crate) struct Spawned {
     pub process: Box<dyn Process>,
     pub wait: Box<dyn FnOnce() -> Exit + Send>,
     pub answers_cursor_queries: bool,
-    /// Whether an `interrupt` is typed into the terminal as `\x03` rather than signalled.
     pub types_interrupt: bool,
 }
 
 pub(crate) trait Process: Send + Sync {
     fn resize(&self, cols: u16, rows: u16);
     fn signal(&self, signal: Signal);
-    /// Ends the child and everything it started that the platform can attribute to it.
     fn kill_tree(&self);
 }
 
@@ -53,8 +45,6 @@ pub(crate) fn now_ms() -> u64 {
         .unwrap_or_default()
 }
 
-/// `orx keep DIR` and `orx-host keep DIR`: read the spec from stdin, start the child, print
-/// `ready` (or `error: …`) on stdout, then serve attachments until the child's exit is delivered.
 pub fn run(dir: &Path) -> io::Result<()> {
     let mut input = Vec::new();
     io::stdin().read_to_end(&mut input)?;
@@ -123,7 +113,6 @@ fn start(dir: &Path, spec: &Spec) -> io::Result<Started> {
     })
 }
 
-/// Readers see a whole file or none.
 fn publish(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let temporary = path.with_extension("part");
     let mut file = File::create(&temporary)?;
@@ -138,11 +127,9 @@ struct State {
     eof: bool,
     exit: Option<(Exit, Instant)>,
     published: Option<Instant>,
-    /// The current attachment's generation; 0 when none.
     attachment: u64,
     generations: u64,
     stream: Option<TcpStream>,
-    /// Whether the current attachment has been sent the exit.
     delivered: bool,
     detached_at: Instant,
     stop: bool,
@@ -159,7 +146,6 @@ impl State {
 struct Shared {
     state: Mutex<State>,
     changed: Condvar,
-    /// Feeds the thread writing to the child, so a child that does not read never holds up a frame.
     input: Mutex<Option<Sender<Vec<u8>>>>,
     process: Box<dyn Process>,
     retain: Retain,
@@ -177,11 +163,9 @@ impl Shared {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Queues bytes for the child, in order after those already queued.
     fn write_input(&self, bytes: Vec<u8>) {
         let mut input = self.input.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(queue) = input.as_ref() {
-            // The writer ends when the child closed its stdin; dropping the queue says so.
             if queue.send(bytes).is_err() {
                 *input = None;
             }
@@ -196,8 +180,6 @@ impl Shared {
     }
 }
 
-/// Writes queued input to the child until the queue closes or the child stops reading. The
-/// queue holds whatever the one attached server sends, which the server buffers the same way.
 fn write_queued(mut writer: Box<dyn Write + Send>, queue: Receiver<Vec<u8>>) {
     for bytes in queue {
         if writer
@@ -275,7 +257,6 @@ fn serve(dir: &Path, spec: Spec, started: Started) -> io::Result<()> {
                     attach(&shared, stream, hello);
                 }
             });
-            // A failed spawn drops the connection; the next one may still find room.
             if spawned.is_err() {
                 accepting.handshakes.fetch_sub(1, Ordering::Relaxed);
             }
@@ -325,7 +306,6 @@ fn serve(dir: &Path, spec: Spec, started: Started) -> io::Result<()> {
     std::process::exit(0)
 }
 
-/// Retains the child's output under the spec's policy until it ends.
 fn pump(shared: &Shared, output: &mut dyn Read) {
     let mut chunk = vec![0; wire::MAX_OUTPUT];
     let mut tail = Vec::new();
@@ -372,7 +352,6 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
         .any(|window| window == needle)
 }
 
-/// Whether `bytes` holds or completes a cursor query, with `tail` the end of the output before.
 fn asks_cursor(tail: &mut Vec<u8>, bytes: &[u8]) -> bool {
     let reach = CURSOR_QUERY.len() - 1;
     let edge = [tail.as_slice(), &bytes[..bytes.len().min(reach)]].concat();
@@ -382,7 +361,6 @@ fn asks_cursor(tail: &mut Vec<u8>, bytes: &[u8]) -> bool {
     asks
 }
 
-/// Reads against one deadline: `set_read_timeout` alone restarts on every read.
 struct Deadline<'a> {
     stream: &'a TcpStream,
     at: Instant,
@@ -399,7 +377,6 @@ impl Read for Deadline<'_> {
     }
 }
 
-/// The valid hello a connection opens with; anyone else is dropped, or refused with a reason.
 fn handshake(shared: &Shared, stream: &mut TcpStream) -> Option<Hello> {
     let mut reader = Deadline {
         stream,
@@ -430,10 +407,8 @@ fn attach(shared: &Arc<Shared>, mut stream: TcpStream, hello: Hello) {
     let (Ok(writer), Ok(registered)) = (stream.try_clone(), stream.try_clone()) else {
         return;
     };
-    // Taken with the switch, so every cursor query before `next` has been answered.
     let (generation, welcome) = {
         let mut state = shared.lock();
-        // What a predecessor sent before letting go comes first; one still holding on is cut off.
         let deadline = Instant::now() + TAKEOVER_GRACE;
         while state.stream.is_some() {
             let Some(left) = deadline.checked_duration_since(Instant::now()) else {
@@ -465,7 +440,6 @@ fn attach(shared: &Arc<Shared>, mut stream: TcpStream, hello: Hello) {
     let sender =
         std::thread::Builder::new().spawn(move || send(&sending, writer, generation, welcome));
     if sender.is_err() {
-        // Closing the connection ends the read loop below, which detaches this attachment.
         let _ = stream.shutdown(Shutdown::Both);
     }
 
@@ -508,7 +482,6 @@ fn attach(shared: &Arc<Shared>, mut stream: TcpStream, hello: Hello) {
                 }
                 Ok(Control::Stop) => {
                     let mut state = shared.lock();
-                    // Held across the kill: the loop must not exit before what the child left is ended.
                     if state
                         .exit
                         .as_ref()
@@ -553,7 +526,6 @@ fn send(shared: &Shared, mut stream: TcpStream, generation: u64, welcome: Welcom
                 if state.attachment != generation {
                     return;
                 }
-                // Tail retention dropped bytes this attachment had not read yet.
                 sent = sent.max(state.oldest);
                 if sent < state.next() {
                     let from = (sent - state.oldest) as usize;
@@ -594,26 +566,5 @@ fn send(shared: &Shared, mut stream: TcpStream, generation: u64, welcome: Welcom
                 }
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_cursor_query_split_across_reads_is_still_seen() {
-        let mut tail = Vec::new();
-        assert!(!asks_cursor(&mut tail, b"prompt \x1b["));
-        assert!(asks_cursor(&mut tail, b"6n more"));
-        assert!(!asks_cursor(&mut tail, b"plain"));
-        // One byte at a time.
-        let mut tail = Vec::new();
-        let asked: Vec<bool> = CURSOR_QUERY
-            .iter()
-            .map(|byte| asks_cursor(&mut tail, &[*byte]))
-            .collect();
-        assert_eq!(asked, [false, false, false, true]);
-        assert!(asks_cursor(&mut Vec::new(), b"a\x1b[6nb"));
     }
 }

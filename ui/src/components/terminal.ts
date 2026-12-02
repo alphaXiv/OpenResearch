@@ -2,7 +2,6 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal } from "@xterm/xterm";
 
-/** `dark` is the always-dark log terminal; `app` follows the light/dark theme. */
 export type TerminalPalette = "dark" | "app";
 
 const ANSI_NAMES = [
@@ -15,8 +14,6 @@ function readTheme(disableStdin: boolean, palette: TerminalPalette) {
   const rootStyles = getComputedStyle(root);
   const token = (name: string) =>
     rootStyles.getPropertyValue(palette === "app" ? `--term-app-${name}` : `--term-${name}`).trim();
-  // xterm's default ANSI colors assume a dark background; the light theme
-  // supplies its own so bright prompts stay legible.
   const ansi: Record<string, string> = {};
   if (palette === "app" && root.dataset.theme !== "dark") {
     for (const name of ANSI_NAMES) {
@@ -81,7 +78,6 @@ export function mountTerminal(
       leave: () => terminal.element?.removeAttribute("title"),
     } : undefined,
   });
-  // An app-themed terminal must follow a theme toggle while it is open.
   const themeObserver =
     palette === "app"
       ? new MutationObserver(() => {
@@ -109,7 +105,7 @@ export function mountTerminal(
   };
   wrap.addEventListener("scroll", onPanelScroll);
   const trimEmptyRows = () => {
-    const element = terminal.element;
+    const { element } = terminal;
     const screen = element?.querySelector(".xterm-screen");
     const viewport = element?.querySelector(".xterm-viewport");
     if (!element || !(screen instanceof HTMLElement) || !(viewport instanceof HTMLElement)) return;
@@ -124,19 +120,16 @@ export function mountTerminal(
     const screenHeight = screen.getBoundingClientRect().height;
     element.style.height = `${Math.max(wrap.clientHeight, Math.min(rows, terminal.rows) * screenHeight / terminal.rows)}px`;
     element.style.overflow = "hidden";
-    // Preserve xterm's full scrollback viewport while clipping unused screen rows.
     viewport.style.height = `${screenHeight}px`;
   };
   const resize = () => {
     try {
       const dimensions = fit.proposeDimensions();
       if (dimensions) {
-        // Keep interactive screens usable inside short, scrollable panels.
         terminal.resize(dimensions.cols, Math.max(dimensions.rows, disableStdin ? 1 : 40));
         trimEmptyRows();
       }
     } catch {
-      // The container may briefly have zero size while a panel opens or closes.
     }
   };
   resize();

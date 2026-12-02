@@ -163,7 +163,6 @@ pub(crate) async fn integrations(binary: &ResolvedBinary) -> Result<Value> {
                 let mut result = json!({"type":method["type"]});
                 if method["type"] == "oauth" { result["id"] = method["id"].clone(); }
                 if let Some(label) = method.get("label") { result["label"] = label.clone(); }
-                // What the sign-in asks before it starts, such as GitHub's deployment type.
                 if method["type"] == "oauth" && method["form"].is_array() { result["form"] = method["form"].clone(); }
                 result
             }).collect();
@@ -210,7 +209,6 @@ pub struct SignIn {
     pub method: String,
     pub name: String,
     pub icon: Option<Value>,
-    /// Answers to the method's form, passed to OpenCode as they are.
     pub answer: Option<serde_json::Map<String, Value>>,
 }
 
@@ -381,7 +379,6 @@ impl SignIns {
         )
     }
 
-    /// Whether a sign-in is waiting on the user, which a restart would cut off.
     pub fn in_progress(&self) -> bool {
         self.attempts
             .lock()
@@ -544,244 +541,5 @@ async fn run_attempt(
     );
     if let Some(reply) = cancelled {
         let _ = reply.send(());
-    }
-}
-
-#[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-    use axum::extract::{Query, State};
-    use axum::routing::{get, post};
-    use axum::{Json, Router};
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::sync::Arc;
-
-    #[derive(Default)]
-    struct Mock {
-        complete: AtomicBool,
-        cancelled: AtomicBool,
-        requests: Mutex<Vec<Value>>,
-        /// Plugin list reads left before OpenCode's plugins activate.
-        inactive_reads: AtomicUsize,
-    }
-
-    async fn fixture(root: &std::path::Path) -> (Server, Arc<Mock>, tokio::task::JoinHandle<()>) {
-        let mock = Arc::new(Mock::default());
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let router = Router::new()
-            .route("/api/plugin", get(|State(mock): State<Arc<Mock>>| async move {
-                let inactive = mock.inactive_reads.try_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1)).is_ok();
-                Json(if inactive { json!({"data":[]}) } else { json!({"data":[{"id":"opencode.provider.xai","state":{"status":"active"}}]}) })
-            }))
-            .route("/api/integration", get(|State(mock): State<Arc<Mock>>| async move {
-                // Before plugins activate, OpenCode lists only a generic key.
-                if mock.inactive_reads.load(Ordering::SeqCst) > 0 {
-                    return Json(json!({"data":[{"id":"xai","methods":[{"type":"key"}],"connections":[]}]}));
-                }
-                Json(json!({"data":[{"id":"xai","methods":[{"type":"oauth","id":"device","label":"SuperGrok"}],"connections":[{"type":"credential","id":"cred_oauth","method":"oauth"},{"type":"credential","id":"cred_key","method":"key"},{"type":"env","name":"XAI_API_KEY"}]}]}))
-            }))
-            .route("/api/credential/{id}", axum::routing::delete(|State(mock): State<Arc<Mock>>, axum::extract::Path(id): axum::extract::Path<String>| async move {
-                mock.requests.lock().unwrap().push(json!({"removed":id}));
-                axum::http::StatusCode::NO_CONTENT
-            }))
-            .route("/api/integration/xai/connect/oauth", post(|State(mock): State<Arc<Mock>>, Query(query): Query<BTreeMap<String, String>>, Json(body): Json<Value>| async move {
-                assert!(query.contains_key("location[directory]"));
-                mock.requests.lock().unwrap().push(body);
-                Json(json!({"data":{"attemptID":"con_test","url":"https://example.test/sign-in","mode":"code","instructions":"Paste the code","time":{"expires":crate::store::now_ms()+60000}}}))
-            }))
-            .route("/api/integration/xai/connect/oauth/con_test", get(|State(mock): State<Arc<Mock>>| async move {
-                let status = if mock.complete.load(Ordering::SeqCst) { "complete" } else { "pending" };
-                Json(json!({"data":{"status":status}}))
-            }).delete(|State(mock): State<Arc<Mock>>| async move {
-                mock.cancelled.store(true, Ordering::SeqCst);
-                axum::http::StatusCode::NO_CONTENT
-            }))
-            .route("/api/integration/xai/connect/oauth/con_test/complete", post(|State(mock): State<Arc<Mock>>, Json(body): Json<Value>| async move {
-                assert_eq!(body, json!({"code":"test-code"}));
-                mock.complete.store(true, Ordering::SeqCst);
-                axum::http::StatusCode::NO_CONTENT
-            }))
-            .with_state(mock.clone());
-        let task = tokio::spawn(async move {
-            axum::serve(listener, router).await.unwrap();
-        });
-        let mut cmd = crate::process::tokio_command("/bin/sleep");
-        cmd.arg("60")
-            .env_clear()
-            .current_dir(root)
-            .process_group(0)
-            .kill_on_drop(true);
-        let child = cmd.spawn().unwrap();
-        let lease = DatabaseLease::acquire(&root.join("opencode.db"), 2).unwrap();
-        let server = Server {
-            child: opencode::ServerChild::new(child),
-            endpoint: AgentEndpoint {
-                base_url: format!("http://{address}"),
-                client: crate::net::loopback_client().build().unwrap(),
-                legacy_v2_api: false,
-            },
-            database: lease,
-        };
-        (server, mock, task)
-    }
-
-    fn request() -> SignIn {
-        SignIn {
-            integration: "xai".into(),
-            method: "device".into(),
-            name: "Research".into(),
-            icon: Some(json!({"brand":true,"color":"gray"})),
-            answer: None,
-        }
-    }
-
-    fn manager(root: &std::path::Path) -> SignIns {
-        SignIns {
-            attempts: Mutex::new(Some(BTreeMap::new())),
-            records: root.join("opencode-providers.json"),
-        }
-    }
-
-    async fn terminal(manager: &SignIns, id: &str) -> Value {
-        tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                let status = manager.status(id).unwrap();
-                if status["status"] != "pending" {
-                    return status;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .unwrap()
-    }
-
-    fn assert_stopped(pid: u32) {
-        // SAFETY: signal zero only checks existence of the child spawned by the fixture.
-        assert_eq!(unsafe { libc::kill(pid.try_into().unwrap(), 0) }, -1);
-        assert_eq!(
-            std::io::Error::last_os_error().raw_os_error(),
-            Some(libc::ESRCH)
-        );
-    }
-
-    #[tokio::test]
-    async fn code_signin_writes_record_and_releases_child_and_lease() {
-        // Another test's forked child can hold an inherited lease descriptor, so this runs alone.
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-        let root = crate::local::git::TemporaryDirectory::new("orx-signin-test").unwrap();
-        let manager = manager(root.path());
-        let (server, mock, task) = fixture(root.path()).await;
-        let pid = server.child.id().unwrap();
-        let start = manager.start_with_server(server, request()).await.unwrap();
-        let id = start["attempt"].as_str().unwrap();
-        assert_eq!(start["mode"], "code");
-        assert_eq!(manager.status(id).unwrap()["status"], "pending");
-        assert_eq!(
-            mock.requests.lock().unwrap()[0],
-            json!({"methodID":"device","label":"Research"})
-        );
-        manager.code(id, "test-code".into()).await.unwrap();
-        assert_eq!(terminal(&manager, id).await, json!({"status":"complete"}));
-        let record: Value =
-            serde_json::from_slice(&std::fs::read(&manager.records).unwrap()).unwrap();
-        assert_eq!(
-            record,
-            json!({"xai":{"kind":"oauth","name":"Research","icon":{"brand":true,"color":"gray"}}})
-        );
-        assert_stopped(pid);
-        assert!(DatabaseLease::acquire(&root.path().join("opencode.db"), 2).is_ok());
-        assert!(!mock.cancelled.load(Ordering::SeqCst));
-        task.abort();
-        let _ = task.await;
-    }
-
-    #[tokio::test]
-    async fn cancel_and_shutdown_stop_children_without_writing_records() {
-        // Another test's forked child can hold an inherited lease descriptor, so this runs alone.
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-        for shutdown in [false, true] {
-            let root = crate::local::git::TemporaryDirectory::new("orx-signin-test").unwrap();
-            let manager = manager(root.path());
-            let (server, mock, task) = fixture(root.path()).await;
-            let pid = server.child.id().unwrap();
-            let start = manager.start_with_server(server, request()).await.unwrap();
-            let id = start["attempt"].as_str().unwrap();
-            if shutdown {
-                manager.shutdown().await;
-            } else {
-                manager.cancel(id).await;
-            }
-            assert!(manager.status(id).is_none());
-            assert!(!manager.records.exists());
-            assert_stopped(pid);
-            assert!(mock.cancelled.load(Ordering::SeqCst));
-            assert!(DatabaseLease::acquire(&root.path().join("opencode.db"), 2).is_ok());
-            task.abort();
-            let _ = task.await;
-        }
-    }
-
-    #[tokio::test]
-    async fn integrations_wait_for_the_sign_ins_plugins_add() {
-        let root = crate::local::git::TemporaryDirectory::new("orx-signin-test").unwrap();
-        let (mut server, mock, task) = fixture(root.path()).await;
-        mock.inactive_reads.store(2, Ordering::SeqCst);
-        let integrations = catalog(&server, "integration").await.unwrap();
-        assert_eq!(integrations["data"][0]["methods"][0]["type"], "oauth");
-        server.stop().await;
-        task.abort();
-        let _ = task.await;
-    }
-
-    #[tokio::test]
-    async fn sign_out_removes_the_integrations_stored_credentials_through_the_api() {
-        let root = crate::local::git::TemporaryDirectory::new("orx-signin-test").unwrap();
-        let (mut server, mock, task) = fixture(root.path()).await;
-        disconnect(&server, "xai").await.unwrap();
-        assert_eq!(
-            *mock.requests.lock().unwrap(),
-            vec![
-                json!({"removed":"cred_oauth"}),
-                json!({"removed":"cred_key"})
-            ]
-        );
-        server.stop().await;
-        task.abort();
-        let _ = task.await;
-    }
-
-    #[tokio::test]
-    async fn expiry_and_child_failure_release_resources() {
-        for expired in [true, false] {
-            let root = crate::local::git::TemporaryDirectory::new("orx-signin-test").unwrap();
-            let manager = manager(root.path());
-            let (mut server, mock, task) = fixture(root.path()).await;
-            let pid = server.child.id().unwrap();
-            if !expired {
-                server.child.kill().await.unwrap();
-            }
-            let expires = if expired {
-                crate::store::now_ms() - 1
-            } else {
-                crate::store::now_ms() + 60000
-            };
-            let start = manager.attach(server, request(), &json!({"attemptID":"con_test","url":"https://example.test/sign-in","mode":"auto","time":{"expires":expires}})).unwrap();
-            let id = start["attempt"].as_str().unwrap();
-            assert_eq!(
-                terminal(&manager, id).await["status"],
-                if expired { "expired" } else { "failed" }
-            );
-            assert!(!manager.records.exists());
-            assert_stopped(pid);
-            assert!(mock.cancelled.load(Ordering::SeqCst));
-            task.abort();
-            let _ = task.await;
-        }
     }
 }

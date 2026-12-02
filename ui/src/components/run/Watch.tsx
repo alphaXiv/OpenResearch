@@ -15,25 +15,19 @@ import { Button, Tooltip } from "../ui";
 import { cn } from "../ui/cn";
 import { Sentence } from "./Sentence";
 
-/** A look's cost, which is often a fraction of a cent: never rounded to nothing. */
 const usd = (value: number) => new Intl.NumberFormat(getLocale(), {
   style: "currency",
   currency: "USD",
   ...(value < 1 ? { maximumSignificantDigits: 2 } : {}),
 }).format(value);
 
-/**
- * The page's Watch section: one line per change in what the watcher said, each opening to its whole text and how
- * it came about, then how many looks it took and what they cost, and Look now. A run nobody watches says why.
- */
 export function Watch({ monitor, runId, agent, tone, live, now }: { monitor: Pick<RunMonitor, "watch" | "view" | "flags">; runId: string; agent: string | null; tone: Tone; live: boolean; now: number }) {
   const workspace = useWorkspace();
   const look = useMutate(mutLookNow);
   const [refused, setRefused] = useState<string | LookTooSoonError | null>(null);
   const { watch } = monitor;
   const looks = watch.looks.filter((look) => look.said !== "error" && look.said !== "interrupted");
-  const flags = monitor.flags;
-  // A flag a tripwire or a rule raised stands in the journal beside the looks, in time order.
+  const { flags } = monitor;
   const rows = journalRows([...watch.looks, ...flags.filter((flag) => !flag.lookId).map(flagLook)].sort((a, b) => a.at - b.at));
   const lastLook = watch.looks.at(-1)?.id;
   useEffect(() => setRefused(null), [runId, lastLook]);
@@ -105,7 +99,6 @@ export function Watch({ monitor, runId, agent, tone, live, now }: { monitor: Pic
   );
 }
 
-/** One change in the journal: its time and words on one line, which open to the whole text and how it came about. */
 function Entry({ row, latest, raised, monitor, agent, tone }: {
   row: JournalRow;
   latest: boolean;

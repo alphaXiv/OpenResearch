@@ -1,10 +1,6 @@
-//! The run view an agent writes: markup orx parses, checks and serves as a tree. The markup is
-//! stored as written and the tree is derived from it on every read, never stored beside it.
-
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
-/// The elements this orx draws; grows as the slices that feed new blocks land.
 pub(crate) const ELEMENTS: &[&str] = &[
     "signal", "view", "chart", "series", "stats", "table", "text", "cells", "bars", "media",
 ];
@@ -25,8 +21,6 @@ const BLOCK: [&str; 2] = ["phase", "title"];
 const CHART: [&str; 9] = [
     "y", "x", "from", "by", "x-scale", "y-scale", "x-range", "mark", "ghost",
 ];
-/// How a stats block or a signal compares with the parent's run: at the same stage and step, or
-/// with the value the parent ended with.
 const VS: [&str; 2] = ["step", "final"];
 
 pub(super) fn outcome(value: &Value) -> &str {
@@ -62,7 +56,6 @@ fn text_signals(text: &str) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
-/// Where in the markup something is wrong, and what.
 #[derive(Debug)]
 pub(crate) struct Problem {
     pub line: u32,
@@ -71,7 +64,6 @@ pub(crate) struct Problem {
 }
 
 impl Problem {
-    /// The whole error an agent reads: where, what, and the command that fixes it.
     pub(crate) fn text(&self, source: &str, fix: &str) -> String {
         format!(
             "View {source}:{}:{}: {}. {fix}",
@@ -88,7 +80,6 @@ enum Kind {
     Outcome(String),
 }
 
-/// A name the view draws, to be checked against what runs report.
 #[derive(Debug)]
 struct Reference {
     path: String,
@@ -98,7 +89,6 @@ struct Reference {
     name: String,
 }
 
-/// A view as parsed: its tree and every name it refers to.
 #[derive(Debug)]
 pub(crate) struct Compiled {
     pub tree: Value,
@@ -106,7 +96,6 @@ pub(crate) struct Compiled {
     declared: Vec<String>,
 }
 
-/// What a run, or the runs of an experiment, reported: measures, and tables with their columns.
 #[derive(Debug, Default)]
 pub(crate) struct Seen {
     pub signals: Vec<String>,
@@ -167,9 +156,6 @@ fn listed<'a>(names: impl IntoIterator<Item = &'a String>) -> String {
 }
 
 impl Compiled {
-    /// Every name the view draws that the runs did not report. A name is pending while nothing of
-    /// its kind was reported (or, for a declared signal, until it is): it may arrive in a later
-    /// stage. Returns the pending names, or the first name that cannot be right.
     pub(crate) fn check(&self, seen: &Seen) -> Result<Vec<String>, Problem> {
         self.check_with_patterns(seen, &Seen::default())
     }
@@ -234,7 +220,6 @@ struct Parser<'a> {
     references: Vec<Reference>,
 }
 
-/// The markup is wrapped in this element, on the first line, to parse it as one document.
 const WRAPPER: &str = "<orx>";
 
 impl Parser<'_> {
@@ -277,7 +262,6 @@ impl Parser<'_> {
         });
     }
 
-    /// The element's attributes, each one this element accepts.
     fn attributes<'n>(
         &self,
         node: roxmltree::Node<'n, 'n>,
@@ -844,8 +828,6 @@ impl Parser<'_> {
     }
 }
 
-/// Parses and checks the markup's own rules; [`Compiled::check`] then checks its names against
-/// what runs reported.
 pub(crate) fn compile(markup: &str) -> Result<Compiled, Problem> {
     let first = |message: String| Problem {
         line: 1,
@@ -1031,7 +1013,6 @@ fn escape(text: &str) -> String {
         .replace('<', "&lt;")
 }
 
-/// The markup that draws `tree`, for a view orx derived rather than one an agent wrote.
 pub(crate) fn markup(tree: &Value) -> String {
     let names = |value: &Value| {
         value
@@ -1139,14 +1120,12 @@ pub(crate) fn markup(tree: &Value) -> String {
     lines.join("\n") + "\n"
 }
 
-/// The experiment's monitor settings' version, for `If-Match`: changes with every write.
 pub(crate) fn etag(raw: Option<&str>) -> String {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(raw.unwrap_or_default().as_bytes());
     format!("\"{}\"", &format!("{digest:x}")[..16])
 }
 
-/// The view's markup in the experiment's stored monitor settings.
 pub(crate) fn stored(experiment: &str, raw: Option<&str>) -> crate::error::Result<Option<String>> {
     let Some(raw) = raw else {
         return Ok(None);
@@ -1157,7 +1136,6 @@ pub(crate) fn stored(experiment: &str, raw: Option<&str>) -> crate::error::Resul
     Ok(settings["view"].as_str().map(str::to_owned))
 }
 
-/// The patterns in the experiment's stored monitor settings.
 pub(crate) fn stored_patterns(
     experiment: &str,
     raw: Option<&str>,
@@ -1178,7 +1156,6 @@ pub(crate) fn stored_patterns(
     })
 }
 
-/// The stage plan in the experiment's stored monitor settings; empty when none is declared.
 pub(crate) fn stored_plan(
     experiment: &str,
     raw: Option<&str>,
@@ -1197,10 +1174,8 @@ pub(crate) fn stored_plan(
     }
 }
 
-/// The keys `--config` takes; this orx reads no other.
 const CONFIG_KEYS: [&str; 4] = ["plan", "rules", "brief", "watch"];
 
-/// What the watcher's brief may say, by label: each label's text at most a few sentences.
 pub(crate) const BRIEF_LABELS: [&str; 6] = [
     "question",
     "healthy",
@@ -1209,24 +1184,17 @@ pub(crate) const BRIEF_LABELS: [&str; 6] = [
     "from_parent",
     "decided",
 ];
-/// A brief's whole text, in UTF-8 bytes: about 800 tokens.
 const MAX_BRIEF: usize = 3200;
-/// The bounds of the watcher's gaps, in seconds: `minGapS` between looks a change brings,
-/// `maxGapS` the longest silence while a run keeps printing.
 const GAPS: [(&str, u64, u64); 2] = [("minGapS", 30, 3600), ("maxGapS", 60, 86_400)];
 
-/// What a configuration an agent gave sets, by key; a key left out is `None`.
 #[derive(Debug, Default)]
 pub(crate) struct Config {
     pub plan: Option<Vec<orx_signals::Stage>>,
     pub rules: Option<Vec<super::rules::Rule>>,
-    /// An empty brief clears it.
     pub brief: Option<Map<String, Value>>,
-    /// An empty object clears it.
     pub watch: Option<Map<String, Value>>,
 }
 
-/// A configuration as an agent gave it, or why it cannot be used.
 pub(crate) fn config_of(given: &Value, source: &Source, fix: &str) -> Result<Config, Refusal> {
     let file = source.config.unwrap_or("<config>");
     let refuse = |why: String| Refusal::Invalid(format!("Config {file}: {why}. {fix}"));
@@ -1316,7 +1284,6 @@ pub(crate) fn config_of(given: &Value, source: &Source, fix: &str) -> Result<Con
     })
 }
 
-/// Patterns as an agent gave them, compiled, or why they cannot be used.
 pub(crate) fn patterns(
     given: &Value,
     source: &Source,
@@ -1353,7 +1320,6 @@ pub(crate) fn patterns(
     Ok((config, compiled))
 }
 
-/// Why a view request was refused, each with the status the API answers it with.
 #[derive(Debug)]
 pub(crate) enum Refusal {
     Missing(String),
@@ -1370,7 +1336,6 @@ pub(crate) enum ChartEdit {
     Smooth { signal: String, weight: Option<f64> },
 }
 
-/// Patch just the selected attribute so an agent's formatting and comments survive.
 pub(crate) fn edit_chart(markup: &str, block: usize, edit: ChartEdit) -> Result<String, Refusal> {
     let unreadable = || {
         Refusal::Invalid("This chart's view couldn't be read. Reopen the run and try again.".into())
@@ -1452,13 +1417,9 @@ impl From<crate::error::Error> for Refusal {
     }
 }
 
-/// How an error names the markup and the command that fixes it: the file it came from, else
-/// standard input.
 pub(crate) struct Source<'a> {
     pub file: Option<&'a str>,
-    /// The file the patterns came from.
     pub patterns: Option<&'a str>,
-    /// The file the configuration came from.
     pub config: Option<&'a str>,
 }
 
@@ -1477,7 +1438,6 @@ impl Source<'_> {
 
 const NEWEST_RUNS: usize = 16;
 
-/// What the experiment's newest runs reported, with the newest run that reported anything.
 fn seen_on(
     store: &crate::store::Store,
     experiment: &str,
@@ -1506,13 +1466,11 @@ fn experiment_of(
         .ok_or_else(|| Refusal::Missing(format!("Experiment {id} not found.")))
 }
 
-/// The raw settings' version, even when this orx cannot describe the saved view.
 pub(crate) fn raw_etag(store: &crate::store::Store, id: &str) -> Result<String, Refusal> {
     experiment_of(store, id)?;
     Ok(etag(store.run_monitor_json(id)?.as_deref()))
 }
 
-/// The saved markup and its tree, or the default drawn from the newest run's first signal.
 pub(crate) fn described(store: &crate::store::Store, id: &str) -> Result<Value, Refusal> {
     experiment_of(store, id)?;
     let raw = store.run_monitor_json(id)?;
@@ -1563,8 +1521,6 @@ fn view_of(store: &crate::store::Store, id: &str, raw: Option<&str>) -> Result<V
     )
 }
 
-/// Saves the view's `markup` if it parses and names only signals the experiment's runs
-/// reported or may still report, and `patterns` if each compiles. Omitted settings are kept.
 pub(crate) fn set(
     store: &crate::store::Store,
     id: &str,
@@ -1714,8 +1670,6 @@ pub(crate) fn set(
     Ok(answer)
 }
 
-/// `POST /api/v2/runs/:id/view/check`: checks `markup`, or the view its experiment saved, against
-/// what the run reported, and says what it reported.
 pub(crate) fn check(
     store: &crate::store::Store,
     run: &str,
@@ -2531,7 +2485,6 @@ pub(crate) fn instrumentation(
             .is_some_and(|start| now.saturating_sub(start) >= 120_000)
     };
     if let Some(replay) = replay {
-        // A live writer can advance beyond the fold whose view is being checked.
         let complete = replay.coverage.complete
             || (snapshot.is_some_and(|known| replay.cursor.offset >= known.cursor.offset)
                 && replay
@@ -2727,7 +2680,6 @@ pub(crate) fn instrumentation(
     problems
 }
 
-/// The run's log as it reads now, folded afresh with `patterns`, counting what each matched.
 pub(crate) async fn fold_for_check<F, Fut>(
     id: &str,
     patterns: std::sync::Arc<orx_signals::Patterns>,
@@ -2789,821 +2741,4 @@ where
             return Ok(folded.unwrap());
         }
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn authored_text_checks_and_reads_its_latest_signals() {
-        let markup = r#"<signal name="loss" digits="2"/><view><text title="Validation">Loss is **{loss}** &amp; measured.</text></view>"#;
-        let compiled = compile(markup).unwrap();
-        assert_eq!(
-            compiled.tree["blocks"][0],
-            json!({
-                "title": "Validation", "text": "Loss is **{loss}** & measured."
-            })
-        );
-        let seen = Seen {
-            signals: vec!["rate".into()],
-            ..Seen::default()
-        };
-        assert_eq!(compiled.check(&seen).unwrap(), ["loss"]);
-        let typo = compile(&markup.replace("{loss}", "{los}")).unwrap();
-        assert!(typo.check(&seen).unwrap_err().message.contains("los"));
-        for text in [
-            "",
-            " ",
-            "{loss",
-            "loss}",
-            "{{loss}}",
-            "{}",
-            "{loss.vs}",
-            "{loss rate}",
-            "<stats of='loss' />",
-        ] {
-            assert!(
-                compile(&format!("<view><text>{text}</text></view>")).is_err(),
-                "{text:?}"
-            );
-        }
-        let mut monitor = json!({"view": compiled.tree});
-        let show = |monitor: &Value| shown(&shown_run(), monitor, &Value::Null, &[], None, None);
-        assert!(show(&monitor).contains("Loss is — & measured."));
-        monitor["latest"]["loss"] = json!(2.3);
-        assert!(show(&monitor).contains("Loss is 2.30 & measured."));
-    }
-
-    #[test]
-    fn authored_outcomes_check_the_table_and_its_columns() {
-        let fixture: Value =
-            serde_json::from_str(include_str!("../../tests/contracts/run-view-outcomes.json"))
-                .unwrap();
-        let compiled = compile(fixture["markup"].as_str().unwrap()).unwrap();
-        assert_eq!(compiled.tree, fixture["tree"]);
-        let cells = compile(r#"<view><cells from="items" /></view>"#).unwrap();
-        let bars = compile(r#"<view><bars from="items" by="category" /></view>"#).unwrap();
-        assert_eq!(cells.check(&Seen::default()).unwrap(), ["items", "outcome"]);
-        assert_eq!(
-            bars.check(&Seen::default()).unwrap(),
-            ["items", "outcome", "category"]
-        );
-        let mut seen = Seen::default();
-        seen.tables.insert("cases".into(), vec!["outcome".into()]);
-        assert!(cells
-            .check(&seen)
-            .unwrap_err()
-            .message
-            .contains("no table \"items\""));
-        seen.tables.insert("items".into(), vec!["score".into()]);
-        assert_eq!(cells.check(&seen).unwrap(), ["outcome"]);
-        seen.tables.get_mut("items").unwrap().push("outcome".into());
-        assert!(cells.check(&seen).unwrap().is_empty());
-        assert!(bars
-            .check(&seen)
-            .unwrap_err()
-            .message
-            .contains("no column \"category\""));
-        for block in [
-            "<cells />",
-            "<bars from='items' />",
-            "<bars from='bad-table' by='category' />",
-        ] {
-            assert!(compile(&format!("<view>{block}</view>")).is_err());
-        }
-    }
-
-    #[test]
-    fn authored_blocks_wait_for_their_stage_and_name_the_missing_inputs() {
-        let config = orx_signals::Config::default();
-        let snapshot = check_snapshot(
-            "::orx:: {\"phase\":\"eval\",\"of\":8,\"row\":\"items\",\"m\":{\"category\":\"proofs\"}}\n",
-            &config,
-        );
-        let view = compile(r#"<view><text phase="eval">Loss is {loss}.</text><cells from="items" phase="eval" /><bars from="items" by="split" phase="eval" /><text phase="later">Rate is {rate}.</text></view>"#).unwrap().tree;
-        let mut monitor =
-            json!({"view":view,"asOf":120999,"phases":[{"name":"eval","startedAt":1000}]});
-        assert!(instrumentation(&monitor, Some(&snapshot), &config, None, false).is_empty());
-        monitor["asOf"] = json!(121000);
-        let problems = instrumentation(&monitor, Some(&snapshot), &config, None, false);
-        assert_eq!(problems.len(), 1, "{problems:?}");
-        assert!(problems[0].contains("items.outcome, items.split, loss"));
-        assert!(!problems[0].contains("rate"));
-    }
-
-    #[test]
-    fn media_globs_are_run_relative_and_bounded() {
-        let compiled = compile(r#"<view><media glob="samples/*.png" last="6" /></view>"#).unwrap();
-        assert_eq!(
-            compiled.tree["blocks"][0],
-            json!({"media": "samples/*.png", "last": 6})
-        );
-        for glob in [
-            "/samples/*.png",
-            "../*.png",
-            "samples/../*.png",
-            "*/sample.png",
-            "samples/**.png",
-            "samples/?.png",
-            "samples/[ab].png",
-            "C:/*.png",
-            "samples//*.png",
-            "samples/image.png",
-        ] {
-            let problem = compile(&format!(r#"<view><media glob="{glob}" /></view>"#)).unwrap_err();
-            assert!(problem.message.contains("glob"), "{glob}: {problem:?}");
-        }
-        for last in ["0", "7"] {
-            let problem = compile(&format!(
-                r#"<view><media glob="*.png" last="{last}" /></view>"#
-            ))
-            .unwrap_err();
-            assert!(problem.message.contains("last"), "{problem:?}");
-        }
-    }
-
-    #[test]
-    fn charts_draw_the_parent_unless_the_view_turns_it_off() {
-        let default = compile(r#"<view><chart y="loss"/></view>"#).unwrap().tree;
-        assert_eq!(default["blocks"][0]["ghost"], "parent");
-        let off = compile(r#"<view><chart y="loss" ghost="false"/></view>"#)
-            .unwrap()
-            .tree;
-        assert_eq!(off["blocks"][0]["ghost"], "false");
-        let series = compile(r#"<view><chart from="scores"><series x="step" y="score" ghost="false"/></chart></view>"#).unwrap().tree;
-        assert_eq!(series["blocks"][0]["ghost"], "parent");
-        assert_eq!(series["blocks"][0]["series"][0]["ghost"], false);
-    }
-
-    fn shown_run() -> crate::store::StoredRun {
-        crate::store::StoredRun {
-            id: "run-1".into(),
-            experiment_id: "exp-1".into(),
-            project_id: "project-1".into(),
-            status: "running".into(),
-            backend_json: "{}".into(),
-            command: "train".into(),
-            created_at: 0,
-            updated_at: 1000,
-            ended_at: None,
-            exit_code: None,
-            commit_sha: None,
-            result_markdown: None,
-            cancel_requested: false,
-            cancel_reason: None,
-            chat_session_id: None,
-        }
-    }
-
-    #[test]
-    fn view_show_skips_charts_the_strip_cannot_draw() {
-        let view = compile(
-            r#"<view>
-            <chart y="signed" y-scale="log" />
-            <chart from="parts" x="step" y="score" by="part" />
-            <chart y="loss" />
-        </view>"#,
-        )
-        .unwrap()
-        .tree;
-        let mut rows: Vec<_> = (0..9)
-            .map(|part| json!({"part": part, "step": 1, "score": 1}))
-            .collect();
-        rows.push(json!({"part": 8, "step": 2, "score": 2}));
-        let mut monitor = json!({
-            "view": view,
-            "series": {"signed": [[1, -1], [2, 0]], "loss": [[1, 2], [2, 1]]},
-            "rows": {"parts": rows},
-        });
-        let text = shown(&shown_run(), &monitor, &Value::Null, &[], None, None);
-        assert!(text.contains("Card chart: loss (loss)"), "{text}");
-        monitor["view"]["blocks"].as_array_mut().unwrap().remove(0);
-        let text = shown(&shown_run(), &monitor, &Value::Null, &[], None, None);
-        assert!(text.contains("Card chart: loss (loss)"), "{text}");
-    }
-
-    #[test]
-    fn view_show_separates_the_compact_card_from_the_run_page() {
-        let view = compile(r#"<signal name="val_bpb" label="Base val bpb" digits="3"/><view headline="val_bpb"><chart y="val_bpb" phase="train"/><chart y="loss" phase="train"/><stats of="loss"/></view>"#).unwrap().tree;
-        let mut monitor = json!({
-            "view":view, "headline":"val_bpb", "latest":{"val_bpb":1.941,"loss":2},
-            "progress":{"phase":0}, "phases":[{"name":"train"}],
-            "series":{"val_bpb":[[0,3.196],[100,1.941]],"loss":[[0,3],[100,2]]}
-        });
-        let summary = json!({"stage":{"name":"train","done":100,"of":1000}});
-        let text = shown(&shown_run(), &monitor, &summary, &[], None, None);
-        let (above, page) = text.split_once("On the run page").unwrap();
-        assert!(above.contains("Above the chat"));
-        assert!(above.contains("Card headline: Base val bpb (val_bpb) = 1.941"));
-        assert!(
-            above.contains("2 points: step 0 = 3.196, step 100 = 1.941"),
-            "{above}"
-        );
-        assert!(!above.contains("Chart 2"));
-        assert!(!above.contains("Declared plan"));
-        assert!(page.contains("Chart 2"));
-        monitor["series"]["val_bpb"] = json!([[0, 3.196]]);
-        let text = shown(&shown_run(), &monitor, &summary, &[], None, None);
-        let (above, _) = text.split_once("On the run page").unwrap();
-        assert!(above.contains("Card chart: loss (loss)"));
-        monitor["series"]["loss"] = json!([]);
-        let text = shown(&shown_run(), &monitor, &summary, &[], None, None);
-        assert!(text.contains("Card chart: none (no active chart has two points)"));
-    }
-
-    #[test]
-    fn view_show_reads_summary_parts_chart_data_flags_stats_and_missing_patterns() {
-        let config: orx_signals::Config =
-            serde_json::from_value(json!({"patterns":[{"regex":"^never (?P<missing>\\d+)$"}]}))
-                .unwrap();
-        let replay = check_snapshot("a log line\n", &config);
-        let view = compile(r#"<signal name="loss" label="Training loss" digits="3" better="lower" pick="best"/><signal name="missing"/><view headline="loss missing"><chart y="loss missing" ghost="parent"/><stats of="loss"/></view>"#).unwrap().tree;
-        let monitor = json!({
-            "view":view,"availability":{"state":"live"},"asOf":1000,
-            "phases":[{"name":"setup","of":1},{"name":"train","of":20},{"name":"eval","of":1}],
-            "progress":{"phase":1},"x":{"name":"step","max":20},
-            "latest":{"loss":1.25},"best":{"loss":1.0},"headline":"loss",
-            "series":{"loss":[[0,2],[5,null],[10,1.25]]},
-            "parent":{"series":{"loss":[[0,3],[20,1]]}},
-            "flags":[{"id":"f1","state":"waking","detail":"Loss **{loss}** needs review."}],
-        });
-        let summary = json!({"stage":{"name":"train","done":10,"of":20,"unit":"steps"},"estimate":{"loMs":5000,"midMs":10000,"hiMs":15000,"at":1000,"pending":false,"floor":false},"sentence":{"template":"Loss **{loss}**."},"bindings":{"loss":1.25}});
-        let plan = orx_signals::plan(
-            &json!([{"phase":"setup","of":1},{"phase":"train","of":20},{"phase":"eval","of":1}]),
-            true,
-        )
-        .unwrap();
-        let text = shown(&shown_run(), &monitor, &summary, &plan, Some(&replay), None);
-        for expected in [
-            "Stage: train; done=10; of=20; unit=steps",
-            "* 2 train (of=20)",
-            "UI folds stages",
-            "Time left: 10s",
-            "Watcher: Loss 1.250.",
-            "Open flag",
-            "flag f1",
-            "observed x=0 .. 10; total=20",
-            "finite retained points=2",
-            "parent ghost=on (finite points=2",
-            "Stats: best Training loss (loss) = 1.000",
-            "names not observed in collected data: missing",
-            "never matched in the checked log",
-        ] {
-            assert!(text.contains(expected), "missing {expected:?} in {text}");
-        }
-    }
-
-    #[test]
-    fn view_show_reports_parent_comparisons_for_stats_and_charts() {
-        let view = compile(r#"<signal name="loss" digits="2" better="lower" vs="final"/><signal name="rate" better="higher"/><signal name="best" pick="best" better="lower"/><view headline="loss"><chart y="loss rate"/><stats of="loss rate best" vs="step"/><stats of="loss"/></view>"#).unwrap().tree;
-        let monitor = json!({
-            "view": view, "latest":{"loss":2,"rate":10,"best":1}, "best":{"best":0.5},
-            "versus":{
-                "step":{
-                    "loss":{"parent":3,"step":10,"d":-1,"mag":1,"good":true,"flat":false},
-                    "rate":{"parent":10,"step":10,"d":0,"mag":0,"good":false,"flat":true},
-                    "best":{"parent":2,"step":10,"d":-1,"mag":1,"good":true,"flat":false}
-                },
-                "final":{"loss":{"parent":1,"d":1,"mag":1,"good":false,"flat":false}}
-            }
-        });
-        let text = shown(&shown_run(), &monitor, &json!({}), &[], None, None);
-        for expected in [
-            "Chart 1 comparison: loss; vs=final; parent=1.00; difference=1.00 worse than the parent",
-            "Chart 1 comparison: rate; vs=step; parent=10; step=10; difference=level with the parent",
-            "Stats comparison: loss; vs=step; parent=3.00; step=10; difference=1.00 better than the parent",
-            "Stats comparison: loss; vs=final; parent=1.00; difference=1.00 worse than the parent",
-        ] {
-            assert!(text.contains(expected), "missing {expected:?} in {text}");
-        }
-        assert!(!text.contains("Stats comparison: best"), "{text}");
-
-        let mut ended = shown_run();
-        ended.status = "done".into();
-        let ended_text = shown(&ended, &monitor, &json!({}), &[], None, None);
-        assert!(
-            ended_text.contains("Chart 1 comparison: rate; vs=final; unavailable"),
-            "{ended_text}"
-        );
-        assert!(
-            ended_text.contains("Stats comparison: loss; vs=step; parent=3.00; step=10"),
-            "{ended_text}"
-        );
-    }
-
-    #[test]
-    fn compact_table_chart_needs_two_points_in_one_line_and_reads_explicit_axes() {
-        let view =
-            compile(r#"<view><chart from="scores" x="width" y="score" by="method"/></view>"#)
-                .unwrap()
-                .tree;
-        let mut monitor = json!({"view":view,"rows":{"scores":[
-            {"width":1,"score":0.8,"method":"a"}, {"width":2,"score":0.7,"method":"b"}
-        ]}});
-        let text = shown(&shown_run(), &monitor, &json!({}), &[], None, None);
-        assert!(text
-            .split("On the run page")
-            .next()
-            .unwrap()
-            .contains("Card chart: none"));
-        monitor["rows"]["scores"][1]["method"] = json!("a");
-        let text = shown(&shown_run(), &monitor, &json!({}), &[], None, None);
-        assert!(
-            text.contains("2 points: width 1 = 0.8, width 2 = 0.7"),
-            "{text}"
-        );
-        monitor["view"] =
-            compile(r#"<view><chart from="scores"><series x="width" y="score"/></chart></view>"#)
-                .unwrap()
-                .tree;
-        let text = shown(&shown_run(), &monitor, &json!({}), &[], None, None);
-        assert!(
-            text.contains("2 points: width 1 = 0.8, width 2 = 0.7"),
-            "{text}"
-        );
-    }
-
-    #[test]
-    fn view_show_handles_table_series_disabled_ghosts_and_unknown_reads() {
-        let view = compile(r#"<view headline="score"><chart from="scores" ghost="parent"><series x="width" y="score" ghost="false"/></chart></view>"#).unwrap().tree;
-        let monitor = json!({"view":view,"availability":{"state":"stale","reason":"host disconnected"},"asOf":1000,"latest":{"score":0.5},"headline":"score","rows":{"scores":[{"width":"10","score":"0.5"},{"width":20,"score":null}]},"parent":{"rows":{"scores":[{"width":1,"score":0.1}]}}});
-        let text = shown(
-            &shown_run(),
-            &monitor,
-            &json!({}),
-            &[],
-            None,
-            Some("the log is unavailable"),
-        );
-        for expected in [
-            "Data: stale",
-            "host disconnected",
-            "Stage: none reported",
-            "Time left: unknown",
-            "table=scores; y=score; x=width; observed x=10 .. 10",
-            "finite retained points=1; parent ghost=off",
-            "names not observed in collected data: none",
-            "Pattern matches: unknown. the log is unavailable",
-        ] {
-            assert!(text.contains(expected), "missing {expected:?} in {text}");
-        }
-        assert!(!text.contains("never matched"));
-    }
-
-    fn check_snapshot(log: &str, config: &orx_signals::Config) -> orx_signals::Snapshot {
-        let mut snapshot = orx_signals::Snapshot::new("check", "1-7", "check");
-        snapshot.tally = Some(Default::default());
-        snapshot.configure(Some(std::sync::Arc::new(
-            orx_signals::Patterns::compile(config).unwrap(),
-        )));
-        snapshot.feed(log.as_bytes(), true, 1000, true).unwrap();
-        snapshot
-    }
-
-    #[test]
-    fn instrumentation_gives_chart_stages_two_minutes_to_report() {
-        let config = orx_signals::Config::default();
-        let snapshot = check_snapshot(
-            "::orx:: {\"phase\":\"train\",\"step\":1,\"m\":{\"loss\":2}}\n",
-            &config,
-        );
-        let view = compile(r#"<signal name="loss"/><signal name="val_bpb"/><view headline="val_bpb"><chart y="val_bpb" phase="train"/></view>"#).unwrap().tree;
-        let mut monitor =
-            json!({"view":view,"asOf":1000,"phases":[{"name":"train","of":10,"startedAt":1000}]});
-        assert!(instrumentation(&monitor, Some(&snapshot), &config, None, false).is_empty());
-        monitor["asOf"] = json!(121000);
-        let problems = instrumentation(&monitor, Some(&snapshot), &config, None, false);
-        assert!(problems.iter().any(|p| p.contains("val_bpb")));
-        monitor["phases"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({"name":"train","of":10,"startedAt":121000}));
-        assert!(instrumentation(&monitor, Some(&snapshot), &config, None, false).is_empty());
-        monitor["phases"].as_array_mut().unwrap().truncate(1);
-        monitor["view"]["blocks"][0]
-            .as_object_mut()
-            .unwrap()
-            .remove("phase");
-        monitor["asOf"] = json!(120999);
-        assert!(instrumentation(&monitor, Some(&snapshot), &config, None, false).is_empty());
-        monitor["asOf"] = json!(121000);
-        assert!(!instrumentation(&monitor, Some(&snapshot), &config, None, false).is_empty());
-        let setup = check_snapshot(
-            "::orx:: {\"phase\":\"download\",\"step\":1,\"of\":9}\n",
-            &config,
-        );
-        monitor["phases"] = json!([{"name":"download","of":9,"startedAt":0}]);
-        monitor["asOf"] = json!(600000);
-        assert!(instrumentation(&monitor, Some(&setup), &config, None, false).is_empty());
-    }
-
-    #[test]
-    fn instrumentation_waits_for_patterns_view_phase_and_stage_grace() {
-        let config: orx_signals::Config = serde_json::from_value(json!({"patterns":[
-            {"regex":"^summary (?P<accuracy>\\d+)$","row":"summary"}
-        ]}))
-        .unwrap();
-        for markup in [
-            r#"<view headline="loss"><chart y="loss" phase="train"/><chart y="accuracy" phase="summary"/></view>"#,
-            r#"<view headline="loss"><chart y="loss" phase="train"/><table name="summary" columns="accuracy" phase="summary"/></view>"#,
-        ] {
-            let mut snapshot = check_snapshot(
-                "::orx:: {\"phase\":\"train\",\"step\":1,\"of\":10,\"m\":{\"loss\":2}}\n",
-                &config,
-            );
-            let view = compile(markup).unwrap().tree;
-            let mut monitor = json!({"view":view,"asOf":600000,"phases":[{"name":"train","startedAt":1000,"of":10},{"name":"summary"},{"name":"export"}]});
-            assert!(
-                instrumentation(&monitor, Some(&snapshot), &config, Some(&snapshot), false)
-                    .is_empty()
-            );
-            snapshot = check_snapshot(
-                concat!(
-                    "::orx:: {\"phase\":\"train\",\"step\":1,\"of\":10,\"m\":{\"loss\":2}}\n",
-                    "::orx:: {\"phase\":\"summary\",\"step\":0,\"of\":1}\n"
-                ),
-                &config,
-            );
-            monitor["phases"][1]["startedAt"] = json!(599000);
-            assert!(
-                instrumentation(&monitor, Some(&snapshot), &config, Some(&snapshot), false)
-                    .is_empty()
-            );
-            monitor["asOf"] = json!(719000);
-            assert!(
-                instrumentation(&monitor, Some(&snapshot), &config, Some(&snapshot), false)
-                    .iter()
-                    .any(|p| p.contains("Pattern 1"))
-            );
-            monitor["asOf"] = json!(600000);
-
-            assert!(
-                instrumentation(&monitor, Some(&snapshot), &config, Some(&snapshot), true)
-                    .iter()
-                    .any(|p| p.contains("Pattern 1"))
-            );
-        }
-    }
-
-    #[test]
-    fn a_block_names_its_reported_stage_verbatim() {
-        let phase = " train ";
-        let stages = orx_signals::plan(&json!([{ "phase": phase }]), true).unwrap();
-        let view = compile(r#"<view><chart y="loss" phase=" train " /></view>"#)
-            .unwrap()
-            .tree;
-        assert_eq!(view["blocks"][0]["phase"], stages[0].phase);
-    }
-
-    #[test]
-    fn instrumentation_reports_each_missing_part_and_its_fix() {
-        let config: orx_signals::Config = serde_json::from_value(json!({"patterns":[
-            {"regex":"^loss (?P<loss>\\d+)$","phase":"train"},
-            {"regex":"^accuracy (?P<accuracy>\\d+)$","phase":"eval"}
-        ]}))
-        .unwrap();
-        let snapshot = check_snapshot(
-            "::orx:: {\"phase\":\"train\",\"step\":1,\"m\":{\"loss\":2}}\n",
-            &config,
-        );
-        let view = compile(r#"<signal name="accuracy"/><signal name="missing"/><view headline="accuracy"><chart y="missing"/></view>"#).unwrap().tree;
-        let monitor =
-            json!({"view":view,"asOf":121000,"phases":[{"name":"train","startedAt":1000}]});
-        let problems = instrumentation(&monitor, Some(&snapshot), &config, Some(&snapshot), false);
-        assert_eq!(problems.len(), 4, "{problems:?}");
-        assert!(problems.iter().any(|p| p.contains("--pattern PATH")));
-        assert!(problems
-            .iter()
-            .any(|p| p.contains("accuracy") && p.contains("headline")));
-        assert!(problems
-            .iter()
-            .any(|p| p.contains("missing") && p.contains("--file PATH")));
-        assert!(problems
-            .iter()
-            .any(|p| p.contains("train") && p.contains("total=")));
-        assert!(!problems.iter().any(|p| p.contains("Pattern 2")));
-    }
-
-    #[test]
-    fn instrumentation_accepts_planned_totals_and_a_headline_fallback_until_eval() {
-        let config: orx_signals::Config = serde_json::from_value(json!({"patterns":[
-            {"regex":"^accuracy (?P<accuracy>\\d+)$","phase":"eval"}
-        ]}))
-        .unwrap();
-        let snapshot = check_snapshot(
-            "::orx:: {\"phase\":\"train\",\"step\":1,\"m\":{\"loss\":2}}\n",
-            &config,
-        );
-        let view = compile(r#"<signal name="accuracy"/><signal name="loss"/><view headline="accuracy loss"><chart y="loss" phase="train"/><chart y="accuracy" phase="eval"/></view>"#).unwrap().tree;
-        let monitor = json!({"view":view,"asOf":121000,"phases":[{"name":"train","startedAt":1000,"of":10},{"name":"eval","startedAt":1000,"of":5}]});
-        assert!(
-            instrumentation(&monitor, Some(&snapshot), &config, Some(&snapshot), false).is_empty()
-        );
-    }
-
-    #[tokio::test]
-    async fn instrumentation_does_not_spend_warning_on_a_capped_replay() {
-        let config: orx_signals::Config = serde_json::from_value(json!({"patterns":[
-            {"regex":"^accuracy (?P<accuracy>\\d+) of (?P<of>\\d+)$","phase":"eval"}
-        ]}))
-        .unwrap();
-        let mut log =
-            "::orx:: {\"phase\":\"train\",\"step\":1,\"of\":2,\"m\":{\"loss\":2}}\n".to_owned();
-        log.push_str(&"training output\n".repeat(80_000));
-        log.push_str("::orx:: {\"phase\":\"eval\",\"step\":1,\"of\":2}\naccuracy 1 of 2\n");
-        let snapshot = check_snapshot(&log, &config);
-        let patterns = std::sync::Arc::new(orx_signals::Patterns::compile(&config).unwrap());
-        let replay = fold_for_check("check", patterns, 1024 * 1024, |range, _| {
-            let end = (range.end as usize).min(log.len());
-            std::future::ready(Ok(super::super::LogPage::Data {
-                len: Some(log.len() as u64),
-                ident: super::super::FileIdent { dev: 1, ino: 7 },
-                start: range.start,
-                bytes: log.as_bytes()[range.start as usize..end].to_vec(),
-                eof: end == log.len(),
-            }))
-        })
-        .await
-        .unwrap();
-        assert!(replay.cursor.offset < snapshot.cursor.offset);
-        assert_eq!(replay.tally.as_ref().unwrap().hits[0].matched, 0);
-        assert_eq!(snapshot.tally.as_ref().unwrap().hits[0].matched, 1);
-        let view = compile(r#"<view headline="loss"><chart y="loss" phase="train"/><chart y="accuracy" phase="eval"/></view>"#).unwrap().tree;
-        let monitor = json!({"view":view,"asOf":121000,"phases":[{"name":"train","startedAt":1000},{"name":"eval","startedAt":1000}]});
-        let problems = instrumentation(&monitor, Some(&snapshot), &config, Some(&replay), false);
-        assert!(problems.is_empty(), "{problems:?}");
-
-        let mut missing_total = snapshot.clone();
-        missing_total.phases.last_mut().unwrap().of = None;
-        let problems = instrumentation(
-            &monitor,
-            Some(&missing_total),
-            &config,
-            Some(&replay),
-            false,
-        );
-        assert_eq!(problems.len(), 1, "{problems:?}");
-        assert!(problems[0].contains("eval") && problems[0].contains("total="));
-    }
-
-    #[test]
-    fn instrumentation_accepts_headlines_and_curves_from_reported_rows() {
-        let config = orx_signals::Config::default();
-        let snapshot = check_snapshot("::orx:: {\"phase\":\"eval\",\"step\":1,\"of\":2,\"row\":\"scores\",\"m\":{\"item\":1,\"accuracy\":0.5}}\n", &config);
-        for view in [
-            super::super::monitor::default_view(Some(&snapshot)),
-            compile(r#"<view headline="accuracy"><chart y="accuracy"/><chart from="scores" x="item" y="accuracy"/></view>"#).unwrap().tree,
-        ] {
-            let monitor = json!({"view":view,"asOf":121000,"phases":[{"name":"eval","startedAt":1000}]});
-            assert!(instrumentation(&monitor, Some(&snapshot), &config, None, false).is_empty());
-        }
-    }
-
-    #[test]
-    fn instrumentation_checks_chart_columns_and_each_stage_occurrence() {
-        let config = orx_signals::Config::default();
-        let snapshot = check_snapshot(concat!(
-            "::orx:: {\"phase\":\"train\",\"step\":1}\n",
-            "::orx:: {\"phase\":\"eval\",\"of\":1,\"row\":\"scores\",\"m\":{\"task\":\"a\",\"other\":2}}\n",
-            "::orx:: {\"phase\":\"train\",\"step\":1}\n"
-        ), &config);
-        let view = compile(r#"<view><chart from="scores" x="task" y="accuracy" by="arm"/></view>"#)
-            .unwrap()
-            .tree;
-        let monitor = json!({"view":view,"asOf":121000,"phases":[{"name":"train","startedAt":1000,"of":10},{"name":"eval","startedAt":1000,"of":1},{"name":"train","startedAt":1000}]});
-        let problems = instrumentation(&monitor, Some(&snapshot), &config, None, false);
-        assert_eq!(problems.len(), 2, "{problems:?}");
-        assert!(problems.iter().any(|p| p.contains("scores.accuracy")));
-        assert!(problems.iter().any(|p| p.contains("scores.arm")));
-        assert!(problems
-            .iter()
-            .any(|p| p.contains("train") && p.contains("total=")));
-    }
-
-    #[test]
-    fn instrumentation_uses_the_runs_plan_instead_of_an_older_experiment_plan() {
-        let config = orx_signals::Config::default();
-        let snapshot = check_snapshot("::orx:: {\"plan\":[{\"phase\":\"train\",\"of\":5}],\"phase\":\"train\",\"step\":1,\"m\":{\"loss\":2}}\n", &config);
-        let monitor = json!({"view":compile("<view><chart y=\"loss\"/></view>").unwrap().tree,"asOf":121000,"phases":[{"name":"train","startedAt":1000,"of":10}]});
-        assert!(instrumentation(&monitor, Some(&snapshot), &config, None, false).is_empty());
-        let snapshot = check_snapshot("::orx:: {\"plan\":[{\"phase\":\"train\"}],\"phase\":\"train\",\"step\":1,\"m\":{\"loss\":2}}\n", &config);
-        let problems = instrumentation(&monitor, Some(&snapshot), &config, None, false);
-        assert_eq!(problems.len(), 1, "{problems:?}");
-        assert!(problems[0].contains("total="));
-    }
-
-    #[tokio::test]
-    async fn checking_a_bounded_or_replaced_log_never_claims_complete_evidence() {
-        let page = super::super::LogPage::Data {
-            len: None,
-            ident: super::super::FileIdent { dev: 1, ino: 7 },
-            start: 0,
-            bytes: b"loss 2\n".to_vec(),
-            eof: false,
-        };
-        let patterns = std::sync::Arc::new(
-            orx_signals::Patterns::compile(&orx_signals::Config::default()).unwrap(),
-        );
-        let prefix = fold_for_check("bounded", patterns.clone(), 7, |_, _| {
-            std::future::ready(Ok(page.clone()))
-        })
-        .await
-        .unwrap();
-        assert!(!prefix.coverage.complete);
-        let mut pages =
-            std::collections::VecDeque::from([page, super::super::LogPage::Reset { info: None }]);
-        let failed = fold_for_check("replaced", patterns, 1024, |_, _| {
-            std::future::ready(Ok(pages.pop_front().unwrap()))
-        })
-        .await;
-        assert!(failed.is_err());
-    }
-
-    /// A codec benchmark: a frontier against a reference, from a table the run prints at its end.
-    pub(crate) const FRONTIER: &str = r#"<signal name="front_gain" label="Frontier gain" better="higher" sign="true" />
-<signal name="valid" label="Bit-exact" labels='{"1":"valid","0":"invalid"}' />
-<signal name="cand_kb" label="Size" unit="KB" better="lower" />
-<signal name="cand_ms" label="Compress time" unit="ms" better="lower" />
-
-<view headline="front_gain">
-  <chart from="levels" x-scale="log" ghost="parent" title="Size against compress time">
-    <series x="ref_ms" y="ref_kb" label="Reference build" ghost="false" />
-    <series x="cand_ms" y="cand_kb" label="Candidate" />
-  </chart>
-  <stats of="front_gain speedup_mean size_gain_mean valid" vs="final" />
-  <table name="levels" columns="level speedup size_ratio cand_ms cand_kb" />
-</view>
-"#;
-
-    fn problem(markup: &str) -> Problem {
-        compile(markup).expect_err("the markup should be refused")
-    }
-
-    #[test]
-    fn the_frontier_parses_to_the_tree_the_page_draws() {
-        let tree = compile(FRONTIER).unwrap().tree;
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/contracts/run-view-frontier.json");
-        let fixture = json!({"markup": FRONTIER, "tree": tree});
-        if std::env::var_os("ORX_WRITE_CONTRACTS").is_some() {
-            std::fs::write(
-                &path,
-                serde_json::to_string_pretty(&fixture).unwrap() + "\n",
-            )
-            .unwrap();
-        }
-        let expected: Value =
-            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(fixture, expected);
-        assert_eq!(
-            tree["blocks"][0],
-            json!({
-                "chart": [], "from": "levels",
-                "series": [
-                    {"x": "ref_ms", "y": "ref_kb", "label": "Reference build", "ghost": false},
-                    {"x": "cand_ms", "y": "cand_kb", "label": "Candidate"},
-                ],
-                "xScale": "log", "ghost": "parent", "title": "Size against compress time",
-            })
-        );
-        assert_eq!(
-            tree["signals"]["valid"]["labels"],
-            json!({"1": "valid", "0": "invalid"})
-        );
-        assert_eq!(tree["headline"], json!(["front_gain"]));
-    }
-
-    #[test]
-    fn each_mistake_says_where_and_what() {
-        let unknown = problem("<view><html/></view>");
-        assert_eq!((unknown.line, unknown.column), (1, 7));
-        assert!(unknown
-            .message
-            .starts_with("unknown element \"html\"; allowed: "));
-
-        let cases = [
-            ("<view>\n  <chart y=\"loss\" scale=\"log\"/>\n</view>", 2, 19, "unknown attribute \"scale\" on <chart>; allowed: y, x, from, by, x-scale, y-scale, x-range, mark, ghost, phase, title"),
-            ("<signal name=\"loss\" digits=\"13\"/><view/>", 1, 21, "digits=\"13\" must be a whole number from 0 to 12"),
-            ("<signal name=\"loss\" better=\"down\"/><view/>", 1, 21, "better=\"down\" is not one of lower, higher"),
-            ("<signal name=\"a\"/><signal name=\"a\"/><view/>", 1, 19, "signal \"a\" is declared twice"),
-            ("<signal name=\"a\"/>", 1, 1, "a view needs one <view> holding its blocks, after its <signal> declarations"),
-            ("<view/><view/>", 1, 8, "a view has exactly one <view>"),
-            ("<chart y=\"a\"/><view/>", 1, 1, "<chart> goes inside <view>; only <signal> and <view> stand alone"),
-            ("<view><signal name=\"a\"/><chart y=\"a\"/></view>", 1, 7, "<signal> goes before <view>, not inside it: move it above <view> and keep it, since its label, unit and better reach every block"),
-            ("<view><series x=\"a\" y=\"b\"/></view>", 1, 7, "<series> goes inside a <chart>"),
-            ("<view><chart/></view>", 1, 7, "<chart> needs y=\"…\", the signals it draws, or <series x=\"…\" y=\"…\"/> inside it"),
-            ("<view><chart y=\"loss\" x=\"step\"/></view>", 1, 23, "x names a table column: add from=\"TABLE\" or leave x out to use the run's reported steps or elapsed time"),
-            ("<view><chart from=\"t\" y=\"a\"/></view>", 1, 7, "a chart from a table needs x=\"COLUMN\", the column across the bottom"),
-            ("<view><chart y=\"a b c d e f g h i\"/></view>", 1, 14, "y names 9 signals; at most 8"),
-            ("<view><chart y=\"val-loss\"/></view>", 1, 14, "\"val-loss\" in y is not a name: use letters, digits and _, starting with a letter or _ (at most 64)"),
-            ("<view>loss</view>", 1, 7, "text is not allowed in a view; put words in label=\"…\" or title=\"…\""),
-            ("<view><chart y=\"a\"></view>", 1, 20, "the markup is not well formed: expected 'chart' tag, not 'view'"),
-            ("<!DOCTYPE x [<!ENTITY a \"b\">]><view/>", 1, 1, "a view has no XML declaration, DTD or entities"),
-            ("<signal name=\"v\" values='{\"1\":\"valid\"}'/><view/>", 1, 18, "unknown attribute \"values\" on <signal>; allowed: name, label, unit, digits, better, smooth, as, scale, sign, pick, vs, labels"),
-            ("<signal name=\"v\" pick=\"best\"/><view/>", 1, 1, "signal \"v\" picks its best value but declares no better=\"lower|higher\""),
-            ("<view><chart y=\"a\"><series x=\"b\" y=\"c\"/></chart></view>", 1, 7, "a chart takes y=\"…\" or <series> inside it, not both"),
-            ("<view><chart><series x=\"b\" y=\"c\"/></chart></view>", 1, 14, "<series> draws columns of a table: add from=\"TABLE\" to the chart"),
-            ("<view><chart from=\"t\" ghost=\"parent\"><series x=\"b\" y=\"c\" ghost=\"no\"/></chart></view>", 1, 58, "ghost=\"no\" is not one of true, false"),
-            ("<view><chart from=\"t\" x=\"a\" y=\"b\" x-range=\"run\"/></view>", 1, 35, "x-range sets how far a chart over the run's steps reaches; a chart from a table spans its points"),
-            ("<view><chart y=\"loss\" x-range=\"all\"/></view>", 1, 23, "x-range=\"all\" is not one of run, parent"),
-            ("<view><stats of=\"loss\" vs=\"parent\"/></view>", 1, 24, "vs=\"parent\" is not one of step, final"),
-            ("<signal name=\"loss\" vs=\"best\"/><view/>", 1, 21, "vs=\"best\" is not one of step, final"),
-            ("<view><table name=\"t\" columns=\"a b\" vs=\"here\"/></view>", 1, 37, "vs=\"here\" is not one of parent, step, final"),
-        ];
-        for (markup, line, column, message) in cases {
-            let problem = problem(markup);
-            assert_eq!(
-                (problem.line, problem.column, problem.message.as_str()),
-                (line, column, message),
-                "{markup}"
-            );
-        }
-        assert!(problem(&format!("<view/>{}", " ".repeat(MAX_BYTES)))
-            .message
-            .starts_with("the view is"));
-    }
-
-    #[test]
-    fn a_name_is_checked_against_what_the_runs_reported() {
-        let view = compile(
-            "<signal name=\"val_loss\" />\n<view headline=\"loss\">\n  <chart y=\"loss val_los\" />\n  <table name=\"eval\" columns=\"task score\" />\n</view>",
-        )
-        .unwrap();
-        assert_eq!(
-            view.check(&Seen::default()).unwrap(),
-            vec!["loss", "val_los", "eval", "task", "score"],
-            "nothing reported yet: every name may still arrive"
-        );
-        let seen = Seen {
-            signals: vec!["loss".into(), "val_loss".into(), "lr".into()],
-            tables: BTreeMap::new(),
-        };
-        let problem = view.check(&seen).unwrap_err();
-        assert_eq!(
-            (problem.line, problem.column, problem.message.as_str()),
-            (
-                3,
-                3,
-                "blocks[0].chart[1]: no signal \"val_los\"; seen: loss, val_loss, lr"
-            )
-        );
-        assert_eq!(
-            problem.text("view.xml", "Run `orx exp view set e1 --file view.xml`."),
-            "View view.xml:3:3: blocks[0].chart[1]: no signal \"val_los\"; seen: loss, val_loss, lr. Run `orx exp view set e1 --file view.xml`."
-        );
-
-        let fixed = compile("<signal name=\"val_loss\" />\n<view>\n  <chart y=\"loss val_loss\" />\n  <table name=\"eval\" columns=\"task scor\" />\n</view>").unwrap();
-        assert_eq!(fixed.check(&seen).unwrap(), vec!["eval", "task", "scor"]);
-        let seen = Seen {
-            tables: [(
-                "eval".to_owned(),
-                vec!["task".to_owned(), "score".to_owned()],
-            )]
-            .into(),
-            ..seen
-        };
-        assert_eq!(
-            fixed.check(&seen).unwrap_err().message,
-            "blocks[1].columns[1]: table \"eval\" has no column \"scor\"; seen: task, score"
-        );
-    }
-
-    #[test]
-    fn a_derived_view_reads_back_as_itself() {
-        let tree = compile(FRONTIER).unwrap().tree;
-        assert_eq!(compile(&markup(&tree)).unwrap().tree, tree);
-        let over_steps = compile("<signal name=\"loss\" vs=\"step\" />\n<view><chart y=\"loss\" ghost=\"parent\" x-range=\"parent\" /><table name=\"eval\" columns=\"task score\" vs=\"final\" /></view>").unwrap().tree;
-        assert_eq!(over_steps["blocks"][0]["xRange"], "parent");
-        assert_eq!(compile(&markup(&over_steps)).unwrap().tree, over_steps);
-        let default = json!({
-            "signals": {"loss": {"label": "loss"}, "lr": {"label": "lr"}},
-            "headline": ["loss"],
-            "blocks": [{"chart": ["loss"], "ghost": "parent"}, {"table": "eval", "columns": ["task", "score"]}, {"stats": ["lr"]}],
-        });
-        let text = markup(&default);
-        assert_eq!(
-            text,
-            "<signal name=\"loss\" />\n<signal name=\"lr\" />\n<view headline=\"loss\">\n  <chart y=\"loss\" ghost=\"parent\" />\n  <table name=\"eval\" columns=\"task score\" />\n  <stats of=\"lr\" />\n</view>\n"
-        );
-        assert_eq!(compile(&text).unwrap().tree, default);
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn watch_gaps_are_checked_against_the_same_defaults_as_scheduling() {
-    let source = Source {
-        file: None,
-        patterns: None,
-        config: None,
-    };
-    let refused = |settings: Value| match config_of(&settings, &source, "") {
-        Err(Refusal::Invalid(message)) => message,
-        _ => panic!("accepted {settings}"),
-    };
-    assert_eq!(
-        refused(json!({"watch": {"maxGapS": 60}})),
-        refused(json!({"watch": {"minGapS": 120, "maxGapS": 60}}))
-    );
 }

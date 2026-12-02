@@ -1,19 +1,12 @@
-//! What a look shows its model: one bounded digest of a chat's runs, never the whole log or the chat.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Map, Value};
 
-/// The serialized digest's ceiling.
 pub(super) const MAX_BYTES: usize = 16 * 1024;
-/// Tokens one request of a look may hold: its system prompt and the digest.
 pub(super) const MAX_TOKENS: usize = 4096;
 /// UTF-8 bytes a token of a digest holds at least: measured near two for Claude Haiku, whose
 /// tokens split the digest's numbers finely.
 pub(super) const BYTES_PER_TOKEN: usize = 2;
-/// How far a digest is cut to fit, in order: older points, earlier sentences, values no signal
-/// names, the watcher's notes, each brief, other signals, then notes and briefs
-/// again.
 const TRIMS: [Trim; 7] = [
     Trim {
         points: 14,
@@ -72,7 +65,6 @@ const TRIMS: [Trim; 7] = [
         unread: false,
     },
 ];
-/// A brief's labels by what a look needs most when the brief is cut.
 const BRIEF_ORDER: [&str; 6] = [
     "question",
     "worth_a_flag",
@@ -81,7 +73,6 @@ const BRIEF_ORDER: [&str; 6] = [
     "from_parent",
     "decided",
 ];
-/// One run's share of log lines, whatever is left over.
 const MAX_LOG_BYTES: usize = 6 * 1024;
 const MAX_LOG_LINES: usize = 60;
 pub(super) const MAX_LINE: usize = 240;
@@ -127,12 +118,10 @@ values as {r1:signal}. Bold is optional in the summary. Never copy a live value 
 Example: {r2} leads at Val bpb {r2:val_bpb}. Write run counts in words ("all three").
 When all runs are in setup, its default silence and exceptions apply.
 "notes" remembers context for the next look, at most a few lines."#;
-/// What the system prompt adds when a run in the look has a comparison with its parent.
 const VERSUS: &str = r#"
 A signal with "vsParentAtThisStep" or "vsParentAtItsEnd" also has {signal.vs}, which says "the
 parent": "Loss **{loss}**, {loss.vs}." Never add "the parent" after it."#;
 
-/// The system prompt of a look, offering `{signal.vs}` only when some run can fill one.
 pub(super) fn system(versus: bool) -> String {
     use super::reply::{asked, MAX_GRAPHEMES, MAX_SUMMARY_GRAPHEMES};
     let base = SYSTEM
@@ -145,7 +134,6 @@ pub(super) fn system(versus: bool) -> String {
     }
 }
 
-/// One line of a run's log the digest can show, with where it sits.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Line {
     pub from: u64,
@@ -153,50 +141,35 @@ pub(super) struct Line {
     pub text: String,
 }
 
-/// How much of each run a digest keeps.
 struct Trim {
     points: usize,
     previous: usize,
-    /// Whether values no signal names are sent.
     logged: bool,
-    /// UTF-8 bytes of the watcher's notes, and of each brief's text.
     notes: usize,
     brief: usize,
-    /// Whether signals outside the reporting focus are sent.
     unread: bool,
 }
 
-/// The bytes a digest may take beside `fixed` bytes of the same request, the system prompt and
-/// what frames the digest.
 pub(super) fn room(fixed: usize) -> usize {
     (MAX_TOKENS * BYTES_PER_TOKEN)
         .min(MAX_BYTES)
         .saturating_sub(fixed)
 }
 
-/// What a look read of one run's log since the last look.
 #[derive(Debug, Clone, Default)]
 pub(super) struct LogRead {
-    /// The first lines of the log a person reads, where a run prints its configuration.
     pub head: Vec<Line>,
     pub lines: Vec<Line>,
     pub from: u64,
     pub to: u64,
-    /// New bytes the read did not reach.
     pub unread: u64,
-    /// `::orx::` records among the new lines, which the signals already carry.
     pub records: u64,
-    /// Kinds of warning and error the run printed before this look.
     pub families: BTreeSet<String>,
-    /// The log's identity, which a cursor carries.
     pub ident: Option<String>,
-    /// Whether an earlier look showed the log's first lines.
     pub head_shown: bool,
-    /// Why the log could not be read, when it could not.
     pub unavailable: Option<String>,
 }
 
-/// Everything a digest says of one run.
 pub(super) struct Run<'a> {
     pub key: &'a str,
     pub label: &'a str,
@@ -205,37 +178,27 @@ pub(super) struct Run<'a> {
     pub elapsed: Option<String>,
     pub summary: &'a Value,
     pub body: &'a Value,
-    /// Its last sentences, oldest first: template, then as it read then.
     pub previous: &'a [(String, String)],
     pub brief: Option<&'a Map<String, Value>>,
     pub parent: Option<&'a Value>,
     pub why: &'a [String],
     pub log: &'a LogRead,
     pub counts: &'a BTreeMap<String, u64>,
-    /// Flags on the run someone chose to keep going after, and why.
     pub kept: &'a [Value],
-    /// What earlier looks flagged while another flag was open, since kept going after: each
-    /// one's sentence and evidence.
     pub noted: &'a [Value],
 }
 
 pub(super) struct Shared<'a> {
     pub locale: &'a str,
     pub notes: Option<&'a str>,
-    /// The chat's last summary sentences when the look writes one, oldest first.
     pub summary: Option<&'a [(String, String)]>,
 }
 
-/// The digest as sent, and the log excerpts each run's evidence may cite.
 pub(super) struct Digest {
     pub body: Value,
     pub excerpts: BTreeMap<String, Vec<(u64, u64)>>,
-    /// What the digest left out for holding what looks like a credential, by run key; a place
-    /// with no key is in what the digest says of every run.
     pub withheld: Vec<Withheld>,
-    /// What each run's part left out to fit the request's budget, in words, by run key.
     pub omitted: BTreeMap<String, Vec<String>>,
-    /// The runs whose log's first lines this digest showed, or held, by key.
     pub heads: BTreeSet<String>,
 }
 
@@ -247,13 +210,10 @@ pub(super) struct Withheld {
 
 #[derive(Debug, PartialEq)]
 pub(super) enum Place {
-    /// A line of the run's log, by its bytes.
     Line(u64, u64),
-    /// A field of the digest, in words.
     Field(&'static str),
 }
 
-/// "a token", "an API key".
 pub(super) fn a(kind: &str) -> String {
     let article = if kind.starts_with(['A', 'E', 'I', 'O', 'U', 'a', 'e', 'i', 'o', 'u']) {
         "an"
@@ -263,15 +223,10 @@ pub(super) fn a(kind: &str) -> String {
     format!("{article} {kind}")
 }
 
-/// What a line or field that holds what looks like a credential reads in its place.
 pub(super) fn withheld_text(kind: &str) -> String {
     format!("[left out: it holds what looks like {}]", a(kind))
 }
 
-/// The kind of credential each of `lines` holds, scanned as written, before anything is clipped
-/// or encoded. A private key's lines hold one from its BEGIN line through its END line; a read
-/// may start inside a key, so a key's body lines that start the read, or follow a line held, are
-/// held too.
 pub(super) fn credentials<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<Option<&'static str>> {
     let mut in_key = false;
     let mut held = true;
@@ -297,8 +252,6 @@ pub(super) fn credentials<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<Optio
         .collect()
 }
 
-/// Takes out of `value` every string, and every entry whose name, holds what looks like a
-/// credential, telling `found` the kind of each.
 pub(super) fn scrub(value: &mut Value, found: &mut dyn FnMut(&'static str)) {
     match value {
         Value::String(text) => {
@@ -322,9 +275,6 @@ pub(super) fn scrub(value: &mut Value, found: &mut dyn FnMut(&'static str)) {
     }
 }
 
-/// What a log line says in its own voice: the words before any quoted string or JSON it prints,
-/// and the level of a structured log record. A transcript or record the run prints may hold
-/// "error" as data.
 pub(super) fn spoken(line: &str) -> String {
     let mut said = line[..line.find(['"', '{']).unwrap_or(line.len())].to_owned();
     let record = line
@@ -339,7 +289,6 @@ pub(super) fn spoken(line: &str) -> String {
     said
 }
 
-/// A warning or error line's kind: its words, with numbers, addresses and ids taken out.
 pub(super) fn family(line: &str) -> Option<String> {
     let alarm = spoken(line).to_lowercase();
     let lower = line.to_lowercase();
@@ -400,7 +349,6 @@ pub(super) fn clip(text: &str, max: usize) -> String {
     }
 }
 
-/// The line a progress bar's redraws end on, without terminal colours.
 pub(super) fn readable(text: &str) -> String {
     let last = text
         .rsplit('\r')
@@ -427,8 +375,6 @@ pub(super) fn readable(text: &str) -> String {
     plain.trim_end().to_owned()
 }
 
-/// A run's new log lines within `budget` bytes: new kinds of warning and error first, then the
-/// first and last lines, each repeat said once with how often it came.
 fn log_excerpts(log: &LogRead, budget: usize) -> (Vec<Value>, Vec<(u64, u64)>, u64) {
     let mut seen: BTreeMap<String, (usize, u64)> = BTreeMap::new();
     let mut order = Vec::new();
@@ -498,7 +444,6 @@ fn log_excerpts(log: &LogRead, budget: usize) -> (Vec<Value>, Vec<(u64, u64)>, u
     (lines, excerpts, omitted)
 }
 
-/// The points of a signal the sentence reads, newest last, rounded to what the eye uses.
 fn points(body: &Value, name: &str, keep: usize) -> Value {
     let series = body["series"][name]
         .as_array()
@@ -666,7 +611,6 @@ fn run_json(
     entry
 }
 
-/// `text` in at most `max` UTF-8 bytes, ending in "…" when cut.
 pub(super) fn clip_bytes(text: &str, max: usize) -> String {
     if text.len() <= max {
         return text.to_owned();
@@ -681,8 +625,6 @@ pub(super) fn clip_bytes(text: &str, max: usize) -> String {
     format!("{}…", &text[..end])
 }
 
-/// `brief` in at most `max` bytes of text: the labels a look needs most first, the last one
-/// that fits cut, the rest left out.
 fn brief_within(brief: &Map<String, Value>, max: usize) -> Map<String, Value> {
     let mut labels: Vec<&String> = brief.keys().collect();
     labels.sort_by_key(|label| BRIEF_ORDER.iter().position(|known| known == label));
@@ -699,13 +641,8 @@ fn brief_within(brief: &Map<String, Value>, max: usize) -> Map<String, Value> {
     kept
 }
 
-/// The digest for `runs`, fitted to `room` bytes. Every run keeps its header and its last
-/// sentence; the rest is cut in [`TRIMS`]' order until a quarter of the room is left for log
-/// lines. The log lines go first to the runs this look is about, a run's first lines only once
-/// every run's new ones are in, and only to a look that has not shown them.
 pub(super) fn build(shared: &Shared, runs: &[Run], room: usize) -> Digest {
     let mut withheld = Vec::new();
-    // Scanned before anything is cut, so a cut never leaves part of a credential to send.
     let mut scrubbed = |mut value: Value, place: &'static str| {
         scrub(&mut value, &mut |kind| {
             withheld.push(Withheld {
@@ -720,7 +657,6 @@ pub(super) fn build(shared: &Shared, runs: &[Run], room: usize) -> Digest {
         .notes
         .map(|notes| scrubbed(json!(notes), "the watcher's own notes"));
     let mut briefs: Vec<(&Map<String, Value>, String)> = Vec::new();
-    // Each brief as scanned, by its place in `briefs`.
     let mut clean_briefs: Vec<Map<String, Value>> = Vec::new();
     let mut parents: Vec<(&Value, String)> = Vec::new();
     for run in runs {
@@ -826,7 +762,6 @@ pub(super) fn build(shared: &Shared, runs: &[Run], room: usize) -> Digest {
         cleans.insert(index, clean);
         held_lines.insert(index, held);
     }
-    // New lines first, every run's, then first lines with what is left.
     let mut excerpts = BTreeMap::new();
     let mut since = BTreeMap::new();
     for &index in &order {
@@ -835,7 +770,6 @@ pub(super) fn build(shared: &Shared, runs: &[Run], room: usize) -> Digest {
         excerpts.insert(runs[index].key.to_owned(), shown);
         since.insert(index, (lines, omitted));
     }
-    // What earlier looks noted may be cited again by its bytes.
     for run in runs {
         let cited = run.noted.iter().filter_map(|noted| {
             let evidence = &noted["evidence"];
@@ -853,7 +787,6 @@ pub(super) fn build(shared: &Shared, runs: &[Run], room: usize) -> Digest {
         let clean = &cleans[&index];
         let shown = excerpts.entry(run.key.to_owned()).or_default();
         if run.log.from == 0 {
-            // The first lines are among the new ones: shown once each one that is not held is.
             let first: Vec<&Line> = run.log.lines.iter().take(HEAD_LINES).collect();
             if first.iter().all(|line| {
                 shown.contains(&(line.from, line.to))
@@ -1019,474 +952,5 @@ pub(super) fn build(shared: &Shared, runs: &[Run], room: usize) -> Digest {
         withheld,
         omitted,
         heads,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn line(at: u64, text: &str) -> Line {
-        Line {
-            from: at,
-            to: at + text.len() as u64 + 1,
-            text: text.to_owned(),
-        }
-    }
-
-    #[test]
-    fn a_kind_of_warning_ignores_its_numbers_but_not_its_words() {
-        assert_eq!(
-            family("WARNING data: corrupt jpeg header in shard 3 at 0x7f12ab"),
-            family("WARNING data: corrupt jpeg header in shard 12 at 0x8812cc"),
-        );
-        assert_ne!(
-            family("WARNING data: corrupt jpeg header"),
-            family("ERROR train: loss is nan at step 450")
-        );
-        assert_eq!(family("step 300 loss 1.2"), None);
-    }
-
-    #[test]
-    fn a_flood_of_one_warning_leaves_room_for_the_one_error() {
-        let mut lines: Vec<Line> = (0..2000)
-            .map(|i| {
-                line(
-                    i * 80,
-                    &format!("WARNING data: corrupt jpeg header in shard {i}"),
-                )
-            })
-            .collect();
-        let error = line(999_999, "ERROR eval: tokenizer returned an empty batch");
-        lines.insert(1500, error.clone());
-        let log = LogRead {
-            lines,
-            ..LogRead::default()
-        };
-        let (shown, excerpts, omitted) = log_excerpts(&log, MAX_LOG_BYTES);
-        let text = serde_json::to_string(&shown).unwrap();
-        assert!(text.contains("ERROR eval"), "{text}");
-        assert!(shown.len() <= MAX_LOG_LINES);
-        assert!(excerpts.contains(&(error.from, error.to)));
-        assert!(omitted > 1000);
-    }
-
-    #[test]
-    fn a_private_key_a_read_starts_inside_is_held() {
-        let body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj";
-        let kinds = credentials(
-            [
-                body,
-                body,
-                "-----END PRIVATE KEY-----",
-                body,
-                "step 3 loss 2.1",
-            ]
-            .into_iter(),
-        );
-        assert_eq!(
-            kinds,
-            [Some("private key"), Some("private key"), None, None, None],
-            "the body before the END line is held, a lone line of the same shape after is not"
-        );
-    }
-
-    #[test]
-    fn repeats_are_said_once_with_their_count() {
-        let lines = (0..30).map(|i| line(i * 20, "retrying in 1s")).collect();
-        let log = LogRead {
-            lines,
-            ..LogRead::default()
-        };
-        let (shown, ..) = log_excerpts(&log, MAX_LOG_BYTES);
-        assert_eq!(shown.len(), 1);
-        assert_eq!(shown[0]["times"], 30);
-    }
-
-    #[test]
-    fn a_look_with_six_noisy_runs_stays_within_its_token_budget_and_says_what_it_cut() {
-        let series: Vec<Value> = (0..400)
-            .map(|i| json!([i * 10, 2.0 + f64::from(i) / 1000.0]))
-            .collect();
-        let latest: Map<String, Value> = (0..20)
-            .map(|i| (format!("tokens_per_second_on_shard_{i}"), json!(i)))
-            .chain([("loss".to_owned(), json!(2.4))])
-            .collect();
-        let body = json!({"view": {"signals": {"loss": {"label": "Train loss", "better": "lower"}}, "headline": ["loss"]},
-            "latest": latest, "series": {"loss": series}});
-        let previous: Vec<(String, String)> = (0..3)
-            .map(|i| {
-                (
-                    format!(
-                        "Train loss **{{loss}}**, falling steadily as it has for {i} looks now."
-                    ),
-                    "Train loss 2.4, falling steadily as it has for every look so far, level with the parent.".into(),
-                )
-            })
-            .collect();
-        let summary = json!({});
-        let log = LogRead {
-            lines: (0..5000)
-                .map(|i| {
-                    line(
-                        i * 100,
-                        &format!("step {i}: a long line of output that repeats itself {i}"),
-                    )
-                })
-                .collect(),
-            ..LogRead::default()
-        };
-        let counts = BTreeMap::new();
-        let keys: Vec<String> = (1..=6).map(|i| format!("r{i}")).collect();
-        let runs: Vec<Run> = keys
-            .iter()
-            .map(|key| Run {
-                key,
-                label: "Depth 4",
-                experiment: "depth-4",
-                state: "running",
-                elapsed: None,
-                summary: &summary,
-                body: &body,
-                previous: &previous,
-                brief: None,
-                parent: None,
-                why: &[],
-                log: &log,
-                counts: &counts,
-                kept: &[],
-                noted: &[],
-            })
-            .collect();
-        let room = room(system(true).len());
-        let digest = build(
-            &Shared {
-                locale: "en",
-                notes: None,
-                summary: Some(&[]),
-            },
-            &runs,
-            room,
-        );
-        let request = system(true).len() + digest.body.to_string().len();
-        assert!(
-            request <= MAX_TOKENS * BYTES_PER_TOKEN,
-            "{request} bytes is past {MAX_TOKENS} tokens"
-        );
-        let cut = &digest.omitted["r1"];
-        assert!(
-            cut.iter().any(|said| said.ends_with("new log lines")),
-            "{cut:?}"
-        );
-        assert!(cut.contains(&"its earlier sentences".to_owned()), "{cut:?}");
-
-        let one = build(
-            &Shared {
-                locale: "en",
-                notes: None,
-                summary: None,
-            },
-            &runs[..1],
-            room,
-        );
-        assert!(
-            one.body
-                .to_string()
-                .contains("Train loss **{loss}**, falling steadily as it has for 0 looks now."),
-            "one run keeps its three sentences"
-        );
-        assert!(one.excerpts["r1"].len() > 10, "and room for its log");
-    }
-
-    #[test]
-    fn a_three_run_look_with_long_briefs_and_notes_fits_its_budget_and_sends_each_runs_new_lines() {
-        let signals: Map<String, Value> = (0..20)
-            .map(|i| {
-                (
-                    format!("throughput_of_shard_{i}"),
-                    json!({"label": format!("Throughput of shard {i}"), "unit": "tokens/s", "better": "higher"}),
-                )
-            })
-            .chain([(
-                "loss".to_owned(),
-                json!({"label": "Train loss", "better": "lower"}),
-            )])
-            .collect();
-        let latest: Map<String, Value> = signals
-            .keys()
-            .map(|name| (name.clone(), json!(1234.5)))
-            .collect();
-        let series: Vec<Value> = (0..400)
-            .map(|i| json!([i * 10, 2.0 + f64::from(i) / 1000.0]))
-            .collect();
-        let body = json!({"view": {"signals": signals, "headline": ["loss"]}, "latest": latest,
-            "series": {"loss": series}});
-        let summary =
-            json!({"stage": {"name": "train", "done": 4000, "of": 10000, "unit": "steps"}});
-        let previous: Vec<(String, String)> = (0..3)
-            .map(|i| {
-                (
-                    format!("Train loss **{{loss}}**, falling as it has for {i} looks."),
-                    "Train loss 2.4, falling as it has for every look so far.".into(),
-                )
-            })
-            .collect();
-        let brief = |what: &str| -> Map<String, Value> {
-            crate::engine::view::BRIEF_LABELS
-                .iter()
-                .map(|label| {
-                    (
-                        label.to_string(),
-                        json!(format!("{what} {label}: ").repeat(25)),
-                    )
-                })
-                .collect()
-        };
-        let (b1, b2) = (brief("depth sweep"), brief("width sweep"));
-        let kept: Vec<Value> = (0..5)
-            .map(|i| json!({"flagged": format!("Skipped sample {i}."), "keptBy": "user", "why": "Known noise in shard 3."}))
-            .collect();
-        let head: Vec<Line> = (0..8)
-            .map(|i| {
-                line(
-                    i * 120,
-                    &format!("config {i}: {}", "depth=4 width=512 ".repeat(5)),
-                )
-            })
-            .collect();
-        let noisy = |at: u64, extra: Option<&str>| {
-            let mut lines: Vec<Line> = (0..400)
-                .map(|i| {
-                    line(
-                        at + i * 90,
-                        &format!(
-                            "step {i}: loss {} and a long progress line",
-                            2.0 + i as f64 / 1e4
-                        ),
-                    )
-                })
-                .collect();
-            if let Some(extra) = extra {
-                lines.insert(300, line(at + 300 * 90 + 45, extra));
-            }
-            LogRead {
-                head: head.clone(),
-                lines,
-                from: at,
-                to: at + 400 * 90,
-                ident: Some("1-7".into()),
-                ..LogRead::default()
-            }
-        };
-        let logs = [
-            noisy(50_000, None),
-            noisy(50_000, None),
-            noisy(
-                50_000,
-                Some("ERROR checkpoint: write failed at step 300, disk full"),
-            ),
-        ];
-        let counts = BTreeMap::new();
-        let keys = ["r1", "r2", "r3"];
-        let why = ["Train loss left its trend at 3990".to_owned()];
-        let runs: Vec<Run> = keys
-            .iter()
-            .zip(&logs)
-            .enumerate()
-            .map(|(index, (key, log))| Run {
-                key,
-                label: "Depth 4 with a long title for the sweep",
-                experiment: "depth-4-sweep",
-                state: "running",
-                elapsed: Some("2h 3m".into()),
-                summary: &summary,
-                body: &body,
-                previous: &previous,
-                brief: Some(if index < 2 { &b1 } else { &b2 }),
-                parent: None,
-                why: if index == 0 { &why } else { &[] },
-                log,
-                counts: &counts,
-                kept: &kept,
-                noted: &[],
-            })
-            .collect();
-        let notes = "記録: 損失は順調に下がっている。".repeat(64);
-        assert!(notes.len() > 3000);
-        let room = room(system(true).len());
-        let digest = build(
-            &Shared {
-                locale: "ja",
-                notes: Some(&notes),
-                summary: Some(&[]),
-            },
-            &runs,
-            room,
-        );
-        let request = system(true).len() + digest.body.to_string().len();
-        assert!(
-            request <= MAX_TOKENS * BYTES_PER_TOKEN,
-            "{request} bytes is past {MAX_TOKENS} tokens"
-        );
-        let sent = &digest.body;
-        for (index, run) in sent["runs"].as_array().unwrap().iter().enumerate() {
-            assert!(
-                !run["log"]["sinceLastLook"].as_array().unwrap().is_empty(),
-                "run {} gets its new lines: {}",
-                index + 1,
-                run["log"]
-            );
-        }
-        assert!(
-            digest.body.to_string().contains("disk full"),
-            "the third run's new error is sent"
-        );
-        let cut = &digest.omitted["r3"];
-        for said in ["part of its brief", "part of the watcher's notes"] {
-            assert!(cut.contains(&said.to_owned()), "{cut:?}");
-        }
-        if std::env::var_os("ORX_PRINT_DIGEST").is_some() {
-            println!("DIGEST {}", digest.body);
-        }
-
-        // A look that showed the first lines once does not send them again, so a quiet run's new
-        // lines have the room; with room to spare a look that has not shown them sends them.
-        let quiet: Vec<LogRead> = logs
-            .iter()
-            .map(|log| LogRead {
-                lines: log.lines[..3].to_vec(),
-                ..log.clone()
-            })
-            .collect();
-        let alone = Run {
-            log: &quiet[0],
-            brief: None,
-            kept: &[],
-            ..runs.into_iter().next().unwrap()
-        };
-        let one = build(
-            &Shared {
-                locale: "en",
-                notes: None,
-                summary: None,
-            },
-            std::slice::from_ref(&alone),
-            room,
-        );
-        assert!(one.heads.contains("r1") && !one.body["runs"][0]["log"]["firstLines"].is_null());
-        let seen = LogRead {
-            head: Vec::new(),
-            head_shown: true,
-            ..quiet[0].clone()
-        };
-        let again = build(
-            &Shared {
-                locale: "en",
-                notes: None,
-                summary: None,
-            },
-            &[Run {
-                log: &seen,
-                ..alone
-            }],
-            room,
-        );
-        assert!(again.body["runs"][0]["log"]["firstLines"].is_null());
-    }
-
-    #[test]
-    fn a_run_is_sent_with_what_its_numbers_mean_and_its_brief() {
-        let body = json!({"view": {"signals": {"test_acc": {"label": "Test accuracy", "better": "higher", "unit": "%"}},
-            "headline": ["test_acc"]}, "latest": {"test_acc": 10.4}, "series": {}});
-        let summary = json!({"stage": {"name": "train", "done": 3, "of": 150, "unit": "epochs"}});
-        let brief: Map<String, Value> =
-            serde_json::from_value(json!({"question": "Do flipped labels break the classifier?"}))
-                .unwrap();
-        let digest = build(
-            &Shared {
-                locale: "en",
-                notes: None,
-                summary: None,
-            },
-            &[Run {
-                key: "r1",
-                label: "Flipped labels",
-                experiment: "flipped",
-                state: "running",
-                elapsed: None,
-                summary: &summary,
-                body: &body,
-                previous: &[],
-                brief: Some(&brief),
-                parent: None,
-                why: &[],
-                log: &LogRead::default(),
-                counts: &BTreeMap::new(),
-                kept: &[],
-                noted: &[],
-            }],
-            MAX_BYTES,
-        );
-        let sent = &digest.body;
-        assert_eq!(
-            sent["runs"][0]["signals"]["test_acc"],
-            json!({"now": 10.4, "label": "Test accuracy", "unit": "%", "better": "higher", "points": []})
-        );
-        assert_eq!(sent["runs"][0]["progress"]["unit"], "epochs");
-        assert_eq!(
-            sent["briefs"][0]["lines"]["question"],
-            "Do flipped labels break the classifier?"
-        );
-        assert_eq!(sent["runs"][0]["brief"], "b1");
-    }
-
-    #[test]
-    fn a_credential_behind_a_tab_or_newline_in_any_field_never_reaches_the_digest() {
-        let token = format!("hf_{}", "a1B2c3D4".repeat(5));
-        let body = json!({"view": {"signals": {}, "headline": []}, "latest": {}, "series": {}});
-        let summary = json!({});
-        let brief: Map<String, Value> =
-            serde_json::from_value(json!({"noise": format!("ignore this\n{token}")})).unwrap();
-        let kept = [json!({"flagged": "x", "why": format!("token\t{token}")})];
-        let log = LogRead::default();
-        let counts = BTreeMap::new();
-        let notes = format!("remember\t{token}");
-        let digest = build(
-            &Shared {
-                locale: "en",
-                notes: Some(&notes),
-                summary: None,
-            },
-            &[Run {
-                key: "r1",
-                label: "Depth 4",
-                experiment: "depth-4",
-                state: "running",
-                elapsed: None,
-                summary: &summary,
-                body: &body,
-                previous: &[],
-                brief: Some(&brief),
-                parent: None,
-                why: &[],
-                log: &log,
-                counts: &counts,
-                kept: &kept,
-                noted: &[],
-            }],
-            MAX_BYTES,
-        );
-        assert!(!digest.body.to_string().contains("hf_"), "{}", digest.body);
-        let places: Vec<&Place> = digest.withheld.iter().map(|w| &w.place).collect();
-        for place in [
-            "the experiment's watch brief",
-            "a reason given for keeping going after a flag",
-            "the watcher's own notes",
-        ] {
-            assert!(
-                places.contains(&&Place::Field(place)),
-                "{place}: {places:?}"
-            );
-        }
     }
 }

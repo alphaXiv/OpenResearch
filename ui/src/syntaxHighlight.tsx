@@ -1,8 +1,3 @@
-// Shared refractor highlighting used by the file viewer (path → language) and
-// chat markdown code blocks (fence info → language). Both render the resulting
-// hast into <span class="token …"> nodes styled by the .token theme in
-// Tailwind utilities on the markdown container.
-
 import type { ReactNode } from "react";
 import { refractor } from "refractor";
 import latex from "refractor/latex";
@@ -17,8 +12,6 @@ interface HastNode {
   children?: HastNode[];
 }
 
-/** Tokenize `code`, best-effort: null when the language isn't registered, the
- * input is too large, or tokenizing throws — callers fall back to plain text. */
 function tokenize(code: string, lang: string | null, maxBytes: number): HastNode[] | null {
   if (!lang || !refractor.registered(lang) || code.length > maxBytes) return null;
   try {
@@ -38,21 +31,15 @@ function hastToReact(node: HastNode, key: number): ReactNode {
   );
 }
 
-/** Highlight `code` in `lang`, best-effort: returns the raw string when the
- * language isn't registered, the input is too large, or tokenizing throws. */
 export function highlight(code: string, lang: string | null, maxBytes = 300_000): ReactNode {
   return tokenize(code, lang, maxBytes)?.map(hastToReact) ?? code;
 }
 
-/** Highlight `code` and split it into one node per source line, so callers can
- * pair each line with a gutter number that stays put when the line wraps. */
 export function highlightLines(code: string, lang: string | null, maxBytes = 300_000): ReactNode[] {
   const tokens = tokenize(code, lang, maxBytes);
   if (!tokens) return code.split("\n");
   const lines: ReactNode[][] = [];
   let line: ReactNode[] = [];
-  // Class names of the token spans enclosing the text being emitted; a token
-  // that straddles a newline is reopened on the next line.
   const open: string[] = [];
   let key = 0;
   const emit = (text: string) => {
@@ -83,7 +70,6 @@ export function highlightLines(code: string, lang: string | null, maxBytes = 300
   return lines;
 }
 
-/** A `highlightLines` entry with no content — an empty source line. */
 export function isBlankLine(line: ReactNode): boolean {
   return Array.isArray(line) ? line.length === 0 : line === "";
 }

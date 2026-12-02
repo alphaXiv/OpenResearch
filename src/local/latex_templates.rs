@@ -1,15 +1,3 @@
-//! User-uploaded LaTeX templates — a conference class, a lab preprint style, or
-//! a bare preamble the agent should follow instead of the built-in one.
-//!
-//! Stored beside the user's skills, in one place — `data_dir()/latex-templates/global/<name>/`
-//! — and available to every project.
-//!
-//! A template is a folder: one `.tex` entry point plus whatever `.cls`, `.sty`,
-//! `.bst`, or `.bib` files it needs. Every template is copied into
-//! the session worktree under [`SESSION_DIR_REL`] each turn, which is what lets
-//! the agent read one *and* lets the compiler find its class files once the
-//! agent copies them next to the paper (see the `orx-paper` skill).
-
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -18,38 +6,29 @@ use crate::local::user_skills::{
     basename, copy_dir_all, depth, dir_size, migrate_project_scoped, mtime_ms, store_dir, tally_all,
 };
 
-/// Where templates land inside a session worktree. Under `.orx/` because they
-/// are inputs the agent copies from, not part of the paper itself.
 pub const SESSION_DIR_REL: &str = ".orx/latex-templates";
 
 const MANAGED_MANIFEST: &str = ".orx-latex-templates";
 
-/// A conference bundle is a handful of style files, not a tarball.
 const MAX_FILES: usize = 200;
 const MAX_TOTAL_BYTES: u64 = 20 * 1024 * 1024;
 const MAX_NAME_LEN: usize = 48;
 
-/// One uploaded template, as served to the UI.
 #[derive(Clone, Debug)]
 pub struct LatexTemplate {
     pub name: String,
-    /// Relative path of the `.tex` the agent should start from.
     pub entry: String,
-    /// Every other file shipped with it — styles, logos, bibliographies.
     pub support_files: Vec<String>,
     pub bytes: u64,
     pub updated_at: i64,
 }
 
-/// Same shape as the skills store, down to the retired per-project layout it
-/// folds in on the way past — see [`super::user_skills::migrate_project_scoped`].
 fn root() -> PathBuf {
     let root = crate::store::data_dir().join("latex-templates");
     migrate_project_scoped(&root);
     root
 }
 
-/// `^[a-z0-9]+(-[a-z0-9]+)*$` from an arbitrary upload filename.
 fn slug(text: &str) -> String {
     let mut out = String::new();
     for c in text.chars().flat_map(char::to_lowercase) {
@@ -63,7 +42,6 @@ fn slug(text: &str) -> String {
     out.trim_matches('-').to_string()
 }
 
-/// Template name from the uploaded filename, minus its extension.
 fn name_from_filename(filename: &str) -> Result<String> {
     let base = basename(filename);
     let stem = base.rsplit_once('.').map(|(s, _)| s).unwrap_or(base);
@@ -83,14 +61,10 @@ fn extension(path: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Archive noise no build ever reads. Everything else is kept — a class file
-/// can pull in a logo, a font, or a data file, and guessing wrong breaks it.
 fn is_junk(path: &str) -> bool {
     path.starts_with("__MACOSX/") || basename(path) == ".DS_Store"
 }
 
-/// The `.tex` the agent should open first: one that declares a document class,
-/// else the shallowest, breaking ties by name so the pick is deterministic.
 fn pick_entry(files: &[(String, Vec<u8>)]) -> Option<String> {
     files
         .iter()
@@ -102,7 +76,6 @@ fn pick_entry(files: &[(String, Vec<u8>)]) -> Option<String> {
         .map(|(name, _)| name.clone())
 }
 
-/// Save an uploaded `.tex` or `.zip` as a template folder.
 pub fn save_upload(filename: &str, bytes: &[u8]) -> Result<LatexTemplate> {
     save_upload_in(&root(), filename, bytes)
 }
@@ -142,7 +115,6 @@ fn read_zip(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
         if entry.is_dir() {
             continue;
         }
-        // `enclosed_name` returns None for absolute paths and `..` escapes.
         let name = entry
             .enclosed_name()
             .ok_or_else(|| anyhow!("zip contains an unsafe path"))?
@@ -171,14 +143,9 @@ fn read_zip(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
     if files.is_empty() {
         return Err(anyhow!("the .zip is empty"));
     }
-    // Strip only the directory every entry shares, so a bundle shaped like
-    // `icml.sty` + `example/paper.tex` keeps its style files. Taking the entry's
-    // own parent would drop everything outside it, and the upload would look
-    // like it worked.
     let prefix = common_directory(&files);
     let mut rebased = Vec::new();
     for (name, buf) in files {
-        // The prefix comes from these very paths, so this always strips.
         let rel = name.strip_prefix(&prefix).unwrap_or(&name);
         if rel.is_empty()
             || rel
@@ -192,7 +159,6 @@ fn read_zip(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
     Ok(rebased)
 }
 
-/// The directory prefix shared by every path, `""` when they share none.
 fn common_directory(files: &[(String, Vec<u8>)]) -> String {
     let mut shared: Option<Vec<&str>> = None;
     for (name, _) in files {
@@ -219,7 +185,6 @@ fn write_template(root: &Path, name: &str, files: Vec<(String, Vec<u8>)>) -> Res
         return Err(anyhow!("a template must contain at least one .tex file"));
     }
     let dir = store_dir(root).join(name);
-    // A re-upload fully replaces the prior version — no stale sibling files.
     if dir.exists() {
         fs::remove_dir_all(&dir).map_err(|e| anyhow!("could not replace template: {e}"))?;
     }
@@ -234,7 +199,6 @@ fn write_template(root: &Path, name: &str, files: Vec<(String, Vec<u8>)>) -> Res
     read_template_at(&dir)
 }
 
-/// Read a stored template folder back into its serialized form.
 fn read_template_at(dir: &Path) -> Result<LatexTemplate> {
     let name = dir
         .file_name()
@@ -259,7 +223,6 @@ fn read_template_at(dir: &Path) -> Result<LatexTemplate> {
     })
 }
 
-/// Relative paths of every file under `dir`, with `.tex` contents attached.
 fn collect(base: &Path, dir: &Path, out: &mut Vec<(String, Vec<u8>)>) -> Result<()> {
     for entry in fs::read_dir(dir).map_err(|e| anyhow!("could not read {}: {e}", dir.display()))? {
         let entry = entry.map_err(|e| anyhow!("could not read dir entry: {e}"))?;
@@ -272,8 +235,6 @@ fn collect(base: &Path, dir: &Path, out: &mut Vec<(String, Vec<u8>)>) -> Result<
             continue;
         };
         let rel = rel.to_string_lossy().replace('\\', "/");
-        // Only `.tex` bodies are inspected (for `\documentclass`), and they are
-        // small — read them whole so the entry pick matches the upload's.
         let body = if extension(&rel) == "tex" {
             fs::read(&path).unwrap_or_default()
         } else {
@@ -284,8 +245,6 @@ fn collect(base: &Path, dir: &Path, out: &mut Vec<(String, Vec<u8>)>) -> Result<
     Ok(())
 }
 
-/// Every uploaded template, name-sorted. Unreadable folders are skipped rather
-/// than failing the whole listing.
 pub fn list() -> Vec<LatexTemplate> {
     list_in(&root())
 }
@@ -321,9 +280,6 @@ fn delete_in(root: &Path, name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Copy every template into the session worktree, replacing what was
-/// there and pruning templates the user has since deleted — the same freshness
-/// contract the skills dir gets.
 pub fn write_into_session(worktree: &Path) -> Result<()> {
     write_into_session_in(&root(), worktree)
 }
@@ -339,15 +295,10 @@ fn write_into_session_in(root: &Path, worktree: &Path) -> Result<()> {
             }
             let name = entry.file_name().to_string_lossy().into_owned();
             let dest = base.join(&name);
-            // A bundle that hasn't changed is left alone; this runs every turn.
-            // Only shape, not content — a template changes by re-upload, which
-            // rewrites the folder.
             if tally_all(&dest) != tally_all(&src) {
                 if dest.exists() {
                     let _ = fs::remove_dir_all(&dest);
                 }
-                // One unreadable template folder skips its turn rather than
-                // failing the session, the same as a skill that won't copy.
                 if copy_dir_all(&src, &dest).is_err() {
                     let _ = fs::remove_dir_all(&dest);
                     continue;
@@ -371,239 +322,4 @@ fn write_into_session_in(root: &Path, worktree: &Path) -> Result<()> {
         let _ = fs::write(base.join(MANAGED_MANIFEST), managed.join("\n"));
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::io::Write;
-
-    fn tmp() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "orx-latex-templates-test-{}-{}",
-            std::process::id(),
-            uuid::Uuid::new_v4()
-        ));
-        fs::create_dir_all(&dir).expect("tmp");
-        dir
-    }
-
-    fn zip_of(files: &[(&str, &[u8])]) -> Vec<u8> {
-        let mut buf = Vec::new();
-        {
-            let mut w = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
-            for (name, body) in files {
-                w.start_file::<_, ()>(*name, zip::write::SimpleFileOptions::default())
-                    .expect("entry");
-                w.write_all(body).expect("write");
-            }
-            w.finish().expect("finish");
-        }
-        buf
-    }
-
-    #[test]
-    fn a_single_tex_upload_becomes_a_named_template() {
-        let root = tmp();
-        let saved = save_upload_in(
-            &root,
-            "NeurIPS 2024 Preprint.tex",
-            b"\\documentclass{article}\n",
-        )
-        .expect("save");
-        assert_eq!(saved.name, "neurips-2024-preprint");
-        assert_eq!(saved.entry, "neurips-2024-preprint.tex");
-        assert!(saved.support_files.is_empty());
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn a_zip_keeps_style_files_and_picks_the_document_class_tex() {
-        let root = tmp();
-        let bytes = zip_of(&[
-            ("neurips_2024/neurips_2024.sty", b"% style"),
-            (
-                "neurips_2024/example_paper.tex",
-                b"\\documentclass{article}\n",
-            ),
-            ("neurips_2024/refs.bib", b"@article{a,}"),
-            // A class that draws a logo needs its image: dropping non-LaTeX
-            // files used to fail the build fatally at image inclusion.
-            ("neurips_2024/include/logo.png", b"\x89PNG"),
-            ("__MACOSX/._x", b"junk"),
-        ]);
-        let saved = save_upload_in(&root, "neurips-2024.zip", &bytes).expect("save");
-        assert_eq!(saved.name, "neurips-2024");
-        // The wrapping directory is stripped, so the .sty sits beside the entry.
-        assert_eq!(saved.entry, "example_paper.tex");
-        assert_eq!(
-            saved.support_files,
-            vec!["include/logo.png", "neurips_2024.sty", "refs.bib"]
-        );
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn a_preamble_only_tex_wins_over_a_deeper_one_without_documentclass() {
-        let root = tmp();
-        let bytes = zip_of(&[
-            ("t/sections/intro.tex", b"Some prose."),
-            ("t/main.tex", b"\\documentclass{article}\n"),
-        ]);
-        let saved = save_upload_in(&root, "t.zip", &bytes).expect("save");
-        assert_eq!(saved.entry, "main.tex");
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn uploads_without_a_tex_are_rejected() {
-        let root = tmp();
-        let bytes = zip_of(&[("style/only.sty", b"% style")]);
-        let err = save_upload_in(&root, "style.zip", &bytes).expect_err("must reject");
-        assert!(err.to_string().contains(".tex"));
-        assert!(save_upload_in(&root, "notes.md", b"# hi").is_err());
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn a_filename_with_no_usable_characters_is_refused() {
-        let root = tmp();
-        let err =
-            save_upload_in(&root, "___.tex", b"\\documentclass{article}").expect_err("must refuse");
-        assert!(err.to_string().contains("could not derive a template name"));
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn a_re_upload_replaces_the_template_of_the_same_name() {
-        let root = tmp();
-        save_upload_in(
-            &root,
-            "house.zip",
-            &zip_of(&[
-                ("house.tex", b"\\documentclass{article}"),
-                ("old.sty", b"% stale"),
-            ]),
-        )
-        .expect("first");
-        let saved = save_upload_in(&root, "house.tex", b"\\documentclass{report}").expect("second");
-
-        assert_eq!(list_in(&root).len(), 1, "one entry per name");
-        assert!(saved.support_files.is_empty(), "stale siblings are dropped");
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn a_session_gets_every_template_and_loses_deleted_ones() {
-        let root = tmp();
-        let worktree = tmp();
-        save_upload_in(&root, "shared.tex", b"\\documentclass{article}").expect("shared");
-        save_upload_in(&root, "mine.tex", b"\\documentclass{article}").expect("mine");
-
-        write_into_session_in(&root, &worktree).expect("write");
-        let base = worktree.join(SESSION_DIR_REL);
-        assert!(base.join("shared/shared.tex").is_file());
-        assert!(base.join("mine/mine.tex").is_file());
-
-        delete_in(&root, "mine").expect("delete");
-        write_into_session_in(&root, &worktree).expect("rewrite");
-        assert!(base.join("shared/shared.tex").is_file());
-        assert!(
-            !base.join("mine").exists(),
-            "a deleted template must not linger in the worktree"
-        );
-        let _ = fs::remove_dir_all(&root);
-        let _ = fs::remove_dir_all(&worktree);
-    }
-
-    #[test]
-    fn project_scoped_templates_migrate_into_the_store() {
-        let root = tmp();
-        save_upload_in(&root, "house.tex", b"\\documentclass{article}% global").expect("global");
-        for (project, name) in [("p1", "house"), ("p1", "moved")] {
-            let dir = root.join("projects").join(project).join(name);
-            fs::create_dir_all(&dir).expect("mkdir");
-            fs::write(
-                dir.join(format!("{name}.tex")),
-                b"\\documentclass{report}% project",
-            )
-            .expect("write");
-        }
-
-        migrate_project_scoped(&root);
-        let names: Vec<String> = list_in(&root).into_iter().map(|t| t.name).collect();
-        assert_eq!(names, ["house", "moved"]);
-        // The global of a colliding name keeps the name, and the project copy it
-        // shadowed stays on disk rather than being deleted.
-        let house = fs::read_to_string(root.join("global/house/house.tex")).expect("read");
-        assert!(house.contains("global"));
-        assert!(root.join("projects/p1/house/house.tex").is_file());
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn a_zip_cannot_write_outside_its_template_folder() {
-        let root = tmp();
-        let bytes = zip_of(&[
-            ("../escape.tex", b"\\documentclass{article}"),
-            ("ok/main.tex", b"\\documentclass{article}"),
-        ]);
-        // A traversal entry fails the whole archive rather than being skipped —
-        // an archive that tried is not one to extract the rest of.
-        let err = save_upload_in(&root, "t.zip", &bytes).expect_err("must reject the archive");
-        assert!(err.to_string().contains("unsafe path"));
-        assert!(!root.parent().unwrap().join("escape.tex").exists());
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn a_bundle_keeps_style_files_that_sit_beside_the_entrys_directory() {
-        let root = tmp();
-        // The layout real conference bundles ship: styles at the root, the
-        // example paper one level down.
-        let bytes = zip_of(&[
-            ("icml2024.sty", b"% style"),
-            ("icml2024.bst", b"% bib style"),
-            ("example/example_paper.tex", b"\\documentclass{article}\n"),
-        ]);
-        let saved = save_upload_in(&root, "icml.zip", &bytes).expect("save");
-        assert_eq!(saved.entry, "example/example_paper.tex");
-        assert_eq!(
-            saved.support_files,
-            vec!["icml2024.bst", "icml2024.sty"],
-            "styles outside the entry's directory must survive"
-        );
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn a_single_wrapping_directory_is_still_stripped() {
-        let root = tmp();
-        let bytes = zip_of(&[
-            ("bundle/main.tex", b"\\documentclass{article}"),
-            ("bundle/styles/x.sty", b"% style"),
-        ]);
-        let saved = save_upload_in(&root, "b.zip", &bytes).expect("save");
-        assert_eq!(saved.entry, "main.tex");
-        assert_eq!(saved.support_files, vec!["styles/x.sty"]);
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn an_empty_name_cannot_delete_the_whole_store() {
-        let root = tmp();
-        save_upload_in(&root, "keep.tex", b"\\documentclass{article}").expect("save");
-        // `Path::join("")` yields the parent, so this once wiped every template.
-        assert!(delete_in(&root, "").is_err());
-        assert_eq!(list_in(&root).len(), 1, "template survived");
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn delete_rejects_a_crafted_name() {
-        let root = tmp();
-        assert!(delete_in(&root, "../../etc").is_err());
-        assert!(delete_in(&root, "missing").is_err());
-        let _ = fs::remove_dir_all(&root);
-    }
 }

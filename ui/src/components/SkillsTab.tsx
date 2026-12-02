@@ -1,5 +1,5 @@
 import { useWorkspace } from "../workspace";
-import { type DialogContentProps } from "../dialog";
+import type { DialogContentProps } from "../dialog";
 import { useQuery } from "@tanstack/react-query";
 
 import { m } from "../paraglide/messages.js";
@@ -21,12 +21,11 @@ const SKILL_ROW_CLASS_NAME =
 const SKILL_NAME_CLASS_NAME = "text-sm font-normal text-text";
 const ROW_DETAIL_CLASS_NAME = "mt-1 mb-0 text-sm leading-relaxed text-text";
 
-/** Read a File into base64 (strips the `data:...;base64,` prefix). */
 function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
-      const result = reader.result;
+      const { result } = reader;
       if (typeof result !== "string") {
         reject(new Error("could not read file"));
         return;
@@ -75,7 +74,7 @@ function DropZone({
         e.preventDefault();
         setDragging(false);
         if (busy) return;
-        const file = e.dataTransfer.files?.[0];
+        const file = e.dataTransfer.files.item(0);
         if (file) onFile(file);
       }}
       onClick={() => {
@@ -118,7 +117,6 @@ function DropZone({
   );
 }
 
-/** Size and last-changed, shared by the skill and template rows. */
 function RowMeta({ bytes, updatedAt }: { bytes: number; updatedAt: number }) {
   return (
     <div className="shrink-0 text-end whitespace-nowrap pt-0.5 text-xs text-subtext">
@@ -152,7 +150,7 @@ function EditSkillDialog({
   const pendingRef = useRef(pending);
   pendingRef.current = pending;
   beforeCancel.current = () => {
-    if (pendingRef.current) return Promise.reject();
+    if (pendingRef.current) return Promise.reject(new Error("The skill is still saving"));
     if (!dirtyRef.current) return Promise.resolve();
     return new Promise<void>((resolve, reject) => {
       showConfirmDialog({
@@ -205,7 +203,6 @@ function EditSkillDialog({
   );
 }
 
-/** Uploaded skills can be edited or removed; discovered skills can be removed. */
 function SkillRow({
   skill,
 }: {
@@ -235,7 +232,7 @@ function SkillRow({
     } finally {
       setLoading(false);
     }
-  }, [skill.name]);
+  }, [skill.name, getUserSkillContent, workspace, showCustomDialog]);
 
   return (
     <div className="flex items-center gap-2 py-1 border-t border-t-border first:border-t-0">
@@ -336,8 +333,6 @@ function SkillDetectionDetails({ reports }: { reports: SkillDiscovery[] }) {
   </details>;
 }
 
-/** Everything the agent can invoke with `/name`: skills uploaded here, and the
- * ones already installed in the user's coding agents, mirrored automatically. */
 function SkillsCard() {
   const workspace = useWorkspace();
   const { listUserSkillsQuery } = workspace.queries;
@@ -394,7 +389,7 @@ function SkillsCard() {
         setBusy(false);
       }
     },
-    [],
+    [workspace],
   );
 
   return (
@@ -456,8 +451,6 @@ function SkillsCard() {
   );
 }
 
-/** LaTeX templates the `orx-paper` skill follows instead of its built-in
- * preamble — a conference class, a lab style. */
 function LatexTemplatesCard() {
   const workspace = useWorkspace();
   const { listLatexTemplatesQuery } = workspace.queries;
@@ -496,7 +489,7 @@ function LatexTemplatesCard() {
         setBusy(false);
       }
     },
-    [],
+    [workspace],
   );
 
   return (
@@ -539,7 +532,6 @@ function LatexTemplatesCard() {
   );
 }
 
-/** The instructions every agent follows in every project. A draft survives the file changing underneath it. */
 function InstructionsCard() {
   const workspace = useWorkspace();
   const query = useQuery(workspace.queries.getInstructionsQuery());
@@ -559,7 +551,6 @@ function InstructionsCard() {
     try {
       const next = await workspace.api.saveInstructions(edited.content, edited.base);
       workspace.setScopedQueryData(workspace.queries.getInstructionsQuery().queryKey, () => next);
-      // Cleared here too, since the editor may have unmounted; newer edits made since are kept.
       if (workspace.instructionsDraft.current === edited) workspace.instructionsDraft.current = null;
       setDraft((current) => (current === edited ? null : current));
     } catch (e) {
@@ -622,9 +613,6 @@ function InstructionsCard() {
   );
 }
 
-/** What the agent brings to every session: the skills it can invoke (uploaded
- * here or mirrored from the user's coding agents) and the LaTeX templates it
- * writes papers into. Everything applies to every project. */
 export function SkillsTab() {
   return <><InstructionsCard /><SkillsCard /><LatexTemplatesCard /></>;
 }

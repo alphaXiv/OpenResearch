@@ -20,7 +20,6 @@ use crate::error::{bail, Result};
 struct Options {
     #[serde(default)]
     directives: BTreeMap<String, String>,
-    /// The user's own `#SBATCH` arguments, written verbatim after `directives`.
     #[serde(default)]
     sbatch_args: Vec<String>,
 }
@@ -190,8 +189,6 @@ impl Backend for Slurm {
                     let id = (!job.job.is_empty()).then_some(job.job);
                     Recovery::Found(self.handle(id))
                 }
-                // The host cancels whatever the submission left: scancel by the run's name, and
-                // a cancelled receipt once no wrapper holds the run, which then ends it.
                 None if cancelled() => match self
                     .ssh
                     .request(Request::Cancel {

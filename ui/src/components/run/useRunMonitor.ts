@@ -5,30 +5,26 @@ import { monitorBehind } from "../../runMonitor/revision";
 import { useWorkspace } from "../../workspace";
 import type { StripMonitor } from "./RunStrip";
 
-/** How long a summary may run ahead of its monitor before the monitor is read again; its own event usually lands first. */
 const CATCH_UP_MS = 2_000;
 
-/**
- * Each run's whole live state, read while `reads` says so and again when the run's summary gets ahead of it. Null for
- * a run with no monitor to read, as against an older server. Across a generation the blocks wait for the reread
- * instead of drawing the old basis.
- */
 export function useRunMonitors(runs: Run[], reads: (run: Run) => boolean): StripMonitor[] {
   const workspace = useWorkspace();
   const { getRunMonitorQuery } = workspace.queries;
   const queries = useQueries({ queries: runs.map((run) => ({ ...getRunMonitorQuery(run.id), enabled: !!run.monitor && reads(run) })) });
 
   const behind = runs.flatMap((run, index) => {
-    const data = queries[index].data;
+    const { data } = queries[index];
     if (!data || !reads(run) || !monitorBehind(run.monitor, data)) return [];
     const regenerated = run.monitor!.generation !== data.generation;
-    // Keyed by the monitor's own revision, so later summaries never push its reread back.
     return [{ index, runId: run.id, regenerated, key: `${run.id}:${data.generation}:${data.rev}:${regenerated}` }];
   });
 
   const timers = useRef(new Map<string, number>());
   const behindKey = behind.map((entry) => entry.key).join(" ");
+  const behindRef = useRef(behind);
+  behindRef.current = behind;
   useEffect(() => {
+    const behind = behindRef.current;
     for (const [key, timer] of timers.current) {
       if (behind.some((entry) => entry.key === key)) continue;
       window.clearTimeout(timer);
@@ -40,7 +36,7 @@ export function useRunMonitors(runs: Run[], reads: (run: Run) => boolean): Strip
         void workspace.queryClient.refetchQueries({ queryKey: getRunMonitorQuery(runId).queryKey, exact: true });
       }, regenerated ? 0 : CATCH_UP_MS));
     }
-  }, [behindKey]);
+  }, [behindKey, workspace.queryClient, getRunMonitorQuery]);
   useEffect(() => () => timers.current.forEach((timer) => window.clearTimeout(timer)), []);
 
   return runs.map((run, index) => {
@@ -53,5 +49,4 @@ export function useRunMonitors(runs: Run[], reads: (run: Run) => boolean): Strip
   });
 }
 
-/** One run's whole live state, read for as long as it is shown. */
 export const useRunMonitor = (run: Run): StripMonitor => useRunMonitors([run], () => true)[0];

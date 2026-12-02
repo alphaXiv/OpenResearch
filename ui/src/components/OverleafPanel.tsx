@@ -9,11 +9,6 @@ import {
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import { EscapeScope } from "./EscapeScope";
 import { m } from "../paraglide/messages.js";
-// The shape follows what Overleaf allows: syncing needs a Git authentication
-// token and a project that already exists (its bridge cannot create one), and
-// the bridge is a paid feature. So the upload route — which creates a new
-// project and works on any account — is offered in every state, not only after
-// a refusal.
 
 import { createPortal } from "react-dom";
 import { CloudUpload, ExternalLink, X } from "lucide-react";
@@ -105,14 +100,11 @@ export function OverleafButton({ overleaf }: { overleaf: OverleafSync }) {
 
 const list = (paths: string[]) => autoDir(new Intl.ListFormat(getLocale()).format(paths.map(ltr)));
 
-/** What the last sync did. A failure outranks everything below it, so the line
- * never reads "in step" above a red one saying otherwise; conflicts carry their
- * own rows. */
 function status(overleaf: OverleafSync): string {
   if (overleaf.error) return m.overleaf_last_sync_failed();
   if (overleaf.syncing) return m.overleaf_syncing();
   if (overleaf.blocked) return m.overleaf_save_to_sync();
-  const last = overleaf.last;
+  const { last } = overleaf;
   if (!last) return m.overleaf_paper_stays_in_sync();
   if (last.pulled.length && last.pushed.length) return m.overleaf_pulled_and_pushed({ pulled: list(last.pulled), pushed: list(last.pushed) });
   if (last.pulled.length) return m.overleaf_pulled({ paths: list(last.pulled) });
@@ -134,8 +126,6 @@ function liveText(live: OverleafLiveStatus): string {
   return live.error ?? m.overleaf_live_stopped();
 }
 
-/** Read the session cookie from a signed-in browser, or paste it. Import is
- * the offer; the paste is what an unreadable browser falls back to. */
 function SessionForm({ overleaf, replacing }: { overleaf: OverleafSync; replacing?: boolean }) {
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
@@ -201,14 +191,10 @@ function SessionForm({ overleaf, replacing }: { overleaf: OverleafSync; replacin
   );
 }
 
-/** How the editor channel is doing, under the sync status. A channel that is
- * simply up is one quiet line; the rest carry a way back in. */
 function LiveSection({ overleaf }: { overleaf: OverleafSync }) {
   if (!overleaf.hasSession) return <SessionForm overleaf={overleaf} />;
-  const live = overleaf.live;
+  const { live } = overleaf;
   if (!live) return <p className="text-sm text-subtext">{m.overleaf_live_waiting()}</p>;
-  // The cookie is the problem (expired, or for another site): the way back in
-  // is a fresh one, not a retry with the same.
   const cookieRefused = live.state === "stopped" && live.needsSession;
   const dot =
     live.state === "live"
@@ -358,7 +344,7 @@ export function OverleafPanel({ overleaf }: { overleaf: OverleafSync }) {
   }
 
   return (
-    <form className="flex flex-col gap-1.5" onSubmit={submit}>
+    <form className="flex flex-col gap-1.5" onSubmit={(event) => { void submit(event); }}>
       <div className="pe-8 text-sm text-subtext">
         {needsToken
           ? m.overleaf_token_instructions()
@@ -403,8 +389,6 @@ export function OverleafPanel({ overleaf }: { overleaf: OverleafSync }) {
             {m.overleaf_panel_cancel()}
           </Button>
         ) : (
-          // A token can be rejected before this paper is ever linked, so the
-          // way to replace it has to live in this state too.
           overleaf.hasToken && (
             <Button variant="ghost" type="button" onClick={replaceToken}>
               {m.overleaf_panel_replace_the_overleaf_token()}

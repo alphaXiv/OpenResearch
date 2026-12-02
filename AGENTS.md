@@ -34,7 +34,7 @@ OpenResearch turns the coding agents a researcher already has (Claude Code, Code
 
 ## Errors
 
-- **Every failure reaches someone who can act on it.** One the user can fix becomes a message where they are looking ([orx-copy](.agents/skills/orx-copy/SKILL.md), "Errors"); one only a developer can fix is logged with its context. Discard an error (`let _ =`, `.ok()`, `unwrap_or_default()`, `.catch(() => {})`) only for best-effort work whose failure no one would notice: telemetry, a cache, a refresh that will run again.
+- **Every failure reaches someone who can act on it.** One the user can fix becomes a message where they are looking ([orx-copy](.agents/skills/orx-copy/SKILL.md), "Errors"); one only a developer can fix is logged with its context. Discard an error (`let _ =`, `.ok()`, `unwrap_or_default()`, `.catch(() => {})`) only for best-effort work whose failure no one would notice: telemetry, a cache, a refresh that will run again. Never silence a lint rule to do it.
 - **Unknown is not absent.** Failing to read, parse, reach or inspect something is reported as that, never treated as missing, empty, stopped or signed out.
 - **Each cause gets its own error,** raised where the cause is known and carrying the specific thing: the path, host, command or status (`.with_context(|| …)`). Never one generic message for several causes.
 - **The API's message is the user's message.** `ApiError` sends `{"error": …}` and the UI shows it as is, so write it for the user; 4xx when the request or the user's setup is at fault, 5xx when orx is.
@@ -48,7 +48,7 @@ A message reaches `orx up`, which starts or reuses the chat's agent in the chat'
 
 ## Architecture
 
-These documents introduce how the pieces of OpenResearch fit together: the reasons, invariants and boundaries a reader can't recover from the code. Exact behavior, numbers, flags, UI states and per-agent quirks live in the code and its comments. Read these before planning a change to a component. A change edits one only when it makes something the document says untrue, which is a deliberate architecture change the PR names; when an ordinary fix seems to need a doc edit, the detail belongs in a comment beside the code.
+These documents introduce how the pieces of OpenResearch fit together: the reasons, invariants and boundaries a reader can't recover from the code. Exact behavior, numbers, flags, UI states and per-agent quirks live in the code. Read these before planning a change to a component. A change edits one only when it makes something the document says untrue, which is a deliberate architecture change the PR names; when an ordinary fix seems to need a doc edit, the detail belongs in the code or the commit.
 
 - [Where state lives](arc/storage.md): directories, the store, locks, egress.
 - [Chats and agents](arc/agents.md): harnesses, isolation, permissions, recovery.
@@ -79,16 +79,16 @@ Test a UI change the way a user meets it: from its entry point (a tile, a menu, 
 
 ## Checks
 
-CI runs what the changed files need: `cargo fmt --all`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`; in `ui/`, `pnpm typecheck`, `pnpm lint:i18n`, `pnpm lint:styles`, `pnpm test`; `node --test scripts/*.test.mjs`, `node --test 'src/**/*.test.mjs'` and `node --test scripts/dev.test.ts`; `node e2e/run.ts` when `src/` or `ui/` change ([e2e/README.md](e2e/README.md)). `cargo fmt` is the only formatter: never run another, such as Prettier, and never reformat lines you didn't change. Release builds embed `ui/dist`: run `pnpm build` in `ui/` before `cargo build --release`.
+Pull requests run the fast checks for what the changed files need: `cargo fmt --all`, `cargo clippy --all-targets --locked -- -D warnings` (also on Windows and with `--features desktop` on Linux); in `ui/`, `pnpm typecheck`, `pnpm lint` (Oxlint), `pnpm build`, and `node ui/scripts/check-i18n.mjs` and `node ui/scripts/check-styles.mjs`, which run locally as `pnpm lint:i18n` and `pnpm lint:styles`; `pnpm --dir e2e typecheck`; actionlint and zizmor. `main` merges through a merge queue, which runs `node e2e/run.ts` ([e2e/README.md](e2e/README.md)) on the queued result when `src/` or `ui/` change. `cargo fmt` is the only formatter: never run another, such as Prettier, and never reformat lines you didn't change. Release builds embed `ui/dist`: run `pnpm build` in `ui/` before `cargo build --release`.
+
+Lint rules have no exceptions. Never add a comment or attribute that silences one (`oxlint-disable`, `#[allow]`, `#[expect]`, `cfg_attr(…, allow(…))`), and never loosen, skip or turn off a rule to get a change through: fix the code so it passes.
 
 ## Tests
 
-- Test through a module's interface or the running app. Never parse, regex or evaluate source text (`createSourceFile`, `new Function`, YAML splitting); if logic is buried in a component, render the component or move the logic out.
+- The only test suite is `e2e/`: Playwright journeys against the real `orx up` and dashboard. It runs in the merge queue, not on pull requests; run it locally with `node e2e/run.ts` when a change touches what a journey covers. Don't add unit tests; extend a spec in `e2e/tests/` or add one for a distinct journey.
 - Fake only what orx doesn't own: agent CLIs, ssh, cloud APIs, openresearch.sh, the network. Never replace an orx function with a reimplementation.
-- A test should fail when something a user would notice breaks, and keep passing when someone renames a function or rewords a message. Assert on what the user sees or what other code relies on; pin an exact string only when it is a contract, such as a CLI flag, a wire field or a stored value.
-- Test each shipped contract both ways: new code reads what an old version wrote, and old code that rewrites a record keeps the fields a newer version added. Fixtures live in `tests/contracts/`.
-- Tests never touch the user's machine. Under `cfg(test)` the data and config directories and every agent's native home live in a temporary root per process, a native home resolved outside it panics (`config::test_contained`; a launched `orx` gets the same homes from `tests/common/home.rs`), and a test that needs different environment variables runs in a child process (`config::in_test_child`). Never sleep on the clock; waits on background timers go through `config::paced`, which tests speed up. A test that needs a missing tool skips locally and fails in CI (`config::skip_without_tool`).
-- UI tests render real React in happy-dom through `ui/tests/register.mjs` and `render.mjs`; `e2e/` drives the real `orx up` and dashboard with a fake agent.
+- `e2e/` coordinates turns and local runs through `agent.script` and `runs.script` holds (`reached`/`release`), fails passing tests on uncaught `pageerror`s in pages watched by the shared `page` fixture, and rejects `mkfifo`, fixed sleeps (`waitForTimeout`, `timers/promises`, `new Promise` + `setTimeout`, and `setTimeout(` in source strings), `route.fulfill` and `.shots`/`ORX_E2E_SHOTS` captures in `e2e/lint.ts`. Background poll, retry and lease timers go through `config::paced` so e2e can speed them up.
+- A few release-only checks stay in Rust and run from the release workflows: `tests/packaged_host.rs`, the embedded host digest test in `src/engine/transport/ssh.rs` and the production telemetry contract in `src/telemetry.rs`.
 
 ## Code
 
@@ -96,7 +96,7 @@ CI runs what the changed files need: `cargo fmt --all`, `cargo clippy --all-targ
 - Use what exists before adding: the platform API before a native bridge, `createDialogs` in `ui/src/dialog.tsx` before any other dialog, the primitives in `ui/src/components/ui/` before new ones, a sibling's flow before a new one. A new dependency, or a diff that only adds, needs its reason in the PR.
 - UI work follows the skills in `.agents/skills/`: `orx-flows`, `orx-copy`, `orx-look`, `orx-testing`, `orx-accessibility`. `pnpm install` in `ui/` links them for Claude Code; a harness without skills reads them as files.
 - UI text goes through Paraglide, with each new key in every catalog in `ui/messages/`. Style with theme tokens (`bg-background`, `text-subtext`), never raw colors.
-- Default to no comment. Write one for a non-obvious why, an invariant the local code can't show, or a trap: one line, timeless, impersonal. History belongs in the commit. A comment about behavior that no longer exists is false; delete it with the behavior. Don't take this as an excuse to delete a comment that was already fine.
+- Comments on source code should not be written or edited by an agent. A human should explicitly ask for either of those. One exception: an agent may write and edit doc comments on clap types (anything deriving `Parser`, `Subcommand`, `Args` or `ValueEnum`), because they are `orx --help` text, not comments.
 
 ## Commits, issues and pull requests
 

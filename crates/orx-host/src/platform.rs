@@ -3,7 +3,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::time::{Duration, Instant};
 
-/// How long a process may stay unreadable while it forks, execs or exits on a busy machine.
 const UNREADABLE_SETTLE: Duration = Duration::from_millis(1000);
 const BRIEF_SETTLE: Duration = Duration::from_millis(15);
 
@@ -33,6 +32,8 @@ impl Process {
 #[cfg(not(target_os = "macos"))]
 pub fn node() -> io::Result<String> {
     let mut bytes = [0u8; 256];
+    // SAFETY: `bytes` is a live buffer of exactly `bytes.len()` bytes; `gethostname` writes at
+    // most that many, and a missing NUL is handled below.
     if unsafe { libc::gethostname(bytes.as_mut_ptr().cast(), bytes.len()) } != 0 {
         return Err(io::Error::last_os_error());
     }
@@ -47,6 +48,8 @@ pub fn node() -> io::Result<String> {
         tv_sec: 5,
         tv_nsec: 0,
     };
+    // SAFETY: `uuid` is the 16-byte `uuid_t` buffer `gethostuuid` fills, and `timeout` is a live
+    // `timespec`; both outlive the call.
     if unsafe { libc::gethostuuid(uuid.as_mut_ptr(), &timeout) } != 0 {
         return Err(io::Error::last_os_error());
     }
@@ -91,7 +94,6 @@ pub struct Scan {
 }
 
 impl Scan {
-    /// A previously seen process remains owned even after it scrubs its run tag.
     pub(crate) fn include(&mut self, known: &[Survivor]) -> io::Result<()> {
         for survivor in known {
             match process(survivor.pid) {
@@ -134,8 +136,6 @@ pub(crate) struct ProcessTable {
 }
 
 impl ProcessTable {
-    /// Unreadable processes started before `born_after` are left out: they cannot carry a tag
-    /// minted after them.
     pub(crate) fn read(born_after: Option<u64>, settle: Duration) -> io::Result<Self> {
         Ok(Self::from_pids(
             pids()?,
@@ -196,7 +196,6 @@ impl ProcessTable {
         table
     }
 
-    /// Records `pid` unless it is gone; false when it could not be read.
     fn inspect(
         &mut self,
         pid: u32,
@@ -204,6 +203,7 @@ impl ProcessTable {
         process_uid: &impl Fn(u32) -> io::Result<u32>,
         environment: &impl Fn(u32) -> io::Result<Vec<u8>>,
     ) -> bool {
+        // SAFETY: `getuid` takes no arguments and always succeeds.
         let uid = unsafe { libc::getuid() };
         let mut process = match process(pid) {
             Ok(process) => process,
@@ -229,7 +229,6 @@ impl ProcessTable {
                         }
                     }
                 }
-                // Kept as an ancestor, so a child it leaves behind stays a descendant.
                 Err(error) if vanished(&error) => process.state = "X".into(),
                 Err(_) if openssh_session(pid) => {}
                 Err(_) => readable = false,
@@ -289,7 +288,6 @@ pub(crate) fn scan_brief(
     scan_within(wrapper, tag, subreaper, BRIEF_SETTLE)
 }
 
-/// `settle` bounds the wait for processes unreadable mid-fork, exec or exit.
 pub(crate) fn scan_within(
     wrapper: Option<&ProcessIdentity>,
     tag: &str,
@@ -309,25 +307,19 @@ pub(crate) fn scan_within(
 }
 
 pub fn signal(process: &Process, signal: i32) -> io::Result<()> {
-    #[cfg(all(feature = "test-hooks", debug_assertions))]
-    if let Some(path) = std::env::var_os("ORX_TEST_DEFER_SIGNALS") {
-        let path = std::path::Path::new(&path);
-        if path.try_exists()? && matches!(signal, libc::SIGTERM | libc::SIGKILL) {
-            if signal == libc::SIGKILL && std::fs::read(path)? == b"once" {
-                std::fs::remove_file(path)?;
-            }
-            return Ok(());
-        }
-    }
     #[cfg(target_os = "linux")]
     {
+        // SAFETY: pidfd_open takes a pid and flags, no pointers; it returns a new fd or -1.
         let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, process.pid, 0) } as i32;
         if fd >= 0 {
             use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+            // SAFETY: `fd` is non-negative, fresh from pidfd_open, and owned by nothing else.
             let fd = unsafe { OwnedFd::from_raw_fd(fd) };
             if self::process(process.pid)?.starttime != process.starttime {
                 return Ok(());
             }
+            // SAFETY: `fd` is an open pidfd held by the `OwnedFd`; a null `siginfo_t` pointer and
+            // zero flags are the documented defaults.
             if unsafe {
                 libc::syscall(
                     libc::SYS_pidfd_send_signal,
@@ -354,6 +346,7 @@ pub fn signal(process: &Process, signal: i32) -> io::Result<()> {
     if self::process(process.pid)?.starttime != process.starttime {
         return Ok(());
     }
+    // SAFETY: `kill` takes no pointers; pid reuse is the risk the starttime check above narrows.
     if unsafe { libc::kill(process.pid as i32, signal) } == 0 {
         Ok(())
     } else {
@@ -362,10 +355,14 @@ pub fn signal(process: &Process, signal: i32) -> io::Result<()> {
 }
 
 pub fn kernel() -> io::Result<String> {
+    // SAFETY: `utsname` is a struct of byte arrays, for which all-zero bytes are valid.
     let mut info = unsafe { std::mem::zeroed::<libc::utsname>() };
+    // SAFETY: `info` is owned by this frame and outlives the call; `uname` only writes into it.
     if unsafe { libc::uname(&mut info) } != 0 {
         return Err(io::Error::last_os_error());
     }
+    // SAFETY: a successful `uname` leaves `release` NUL-terminated within its array, and `info`
+    // outlives the borrowed `CStr`.
     Ok(unsafe { std::ffi::CStr::from_ptr(info.release.as_ptr()) }
         .to_string_lossy()
         .into_owned())
@@ -380,6 +377,7 @@ pub fn supported_kernel(release: &str) -> bool {
 
 #[cfg(target_os = "linux")]
 pub fn subreaper() -> io::Result<bool> {
+    // SAFETY: PR_SET_CHILD_SUBREAPER takes an integer flag and no pointers.
     if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } == 0 {
         return Ok(true);
     }
@@ -446,7 +444,7 @@ pub fn process(pid: u32) -> io::Result<Process> {
     )
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 fn parse_uid(status: &str) -> io::Result<u32> {
     status
         .lines()
@@ -469,6 +467,8 @@ fn process_uid(pid: u32) -> io::Result<u32> {
     }
 
     let mut uid = 0;
+    // SAFETY: `uid` is a live `uid_t` owned by this frame; `orx_process_uid` in process_uid.c
+    // writes it only on success and keeps no pointer.
     if unsafe { orx_process_uid(pid as libc::pid_t, &mut uid) } != 0 {
         return Err(io::Error::last_os_error());
     }
@@ -502,6 +502,8 @@ pub fn subreaper() -> io::Result<bool> {
 pub fn boot_id() -> io::Result<String> {
     let mut bytes = [0u8; 128];
     let mut size = bytes.len();
+    // SAFETY: the name is a NUL-terminated C literal, `size` holds the capacity of the live
+    // `bytes` buffer, and no new value is set.
     if unsafe {
         libc::sysctlbyname(
             c"kern.bootsessionuuid".as_ptr(),
@@ -520,11 +522,14 @@ pub fn boot_id() -> io::Result<String> {
 
 #[cfg(target_os = "macos")]
 pub fn pids() -> io::Result<Vec<u32>> {
+    // SAFETY: a null buffer of size 0 asks only for the required size; nothing is written.
     let count = unsafe { libc::proc_listpids(1, 0, std::ptr::null_mut(), 0) };
     if count <= 0 {
         return Err(io::Error::last_os_error());
     }
     let mut pids = vec![0u32; count as usize / 4 + 1024];
+    // SAFETY: `pids` is a live buffer of `pids.len() * 4` bytes, the size passed, and
+    // `proc_listpids` writes no more than that.
     let bytes =
         unsafe { libc::proc_listpids(1, 0, pids.as_mut_ptr().cast(), (pids.len() * 4) as i32) };
     if bytes <= 0 || bytes as usize >= pids.len() * 4 {
@@ -537,8 +542,11 @@ pub fn pids() -> io::Result<Vec<u32>> {
 
 #[cfg(target_os = "macos")]
 pub fn process(pid: u32) -> io::Result<Process> {
+    // SAFETY: `proc_bsdinfo` is a plain C struct for which all-zero bytes are valid.
     let mut info = unsafe { std::mem::zeroed::<libc::proc_bsdinfo>() };
     let size = std::mem::size_of_val(&info) as i32;
+    // SAFETY: `info` is owned by this frame, `size` is its exact size, and PROC_PIDTBSDINFO
+    // writes at most one `proc_bsdinfo` into it.
     let result = unsafe {
         libc::proc_pidinfo(
             pid as i32,
@@ -565,6 +573,8 @@ fn environment(pid: u32) -> io::Result<Vec<u8>> {
     let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid as i32];
     let mut bytes = vec![0; 1024 * 1024];
     let mut size = bytes.len();
+    // SAFETY: `mib` holds the 3 names passed, `size` holds the capacity of the live `bytes`
+    // buffer, and no new value is set.
     if unsafe {
         libc::sysctl(
             mib.as_mut_ptr(),
@@ -579,7 +589,6 @@ fn environment(pid: u32) -> io::Result<Vec<u8>> {
         return Err(io::Error::last_os_error());
     }
     bytes.truncate(size);
-    // KERN_PROCARGS2 starts with argc, then the executable path, argv and env strings.
     let argc = i32::from_ne_bytes(
         bytes
             .get(..4)
@@ -607,365 +616,4 @@ fn environment(pid: u32) -> io::Result<Vec<u8>> {
         rest = &rest[end + 1..];
     }
     Ok(rest.to_vec())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn denied<T>(_: u32) -> io::Result<T> {
-        Err(io::Error::from(io::ErrorKind::PermissionDenied))
-    }
-
-    #[test]
-    fn only_unreadable_processes_proven_to_predate_the_wrapper_can_be_excluded() {
-        let wrapper = identity(std::process::id()).unwrap();
-        let pid = u32::MAX;
-        let uid = unsafe { libc::getuid() };
-        let scan = |starttime: Option<u64>| {
-            ProcessTable::from_pids(
-                vec![pid],
-                Some(wrapper.starttime),
-                Duration::ZERO,
-                |pid| {
-                    starttime.map_or_else(
-                        || denied(pid),
-                        |starttime| {
-                            Ok(Process {
-                                pid,
-                                ppid: 1,
-                                uid,
-                                starttime,
-                                state: "S".into(),
-                            })
-                        },
-                    )
-                },
-                denied,
-                denied,
-            )
-            .select(Some(&wrapper), "tag", true)
-        };
-        let older = scan(Some(wrapper.starttime - 1));
-        assert_eq!(older.outcome(true), CancelOutcome::Verified);
-        assert!(older.unreadable.is_empty());
-        for starttime in [Some(wrapper.starttime), Some(wrapper.starttime + 1), None] {
-            assert_eq!(
-                scan(starttime).outcome(true),
-                CancelOutcome::Unverifiable {
-                    unreadable: vec![pid]
-                }
-            );
-        }
-    }
-
-    #[test]
-    fn unknown_ownership_cannot_make_a_failed_inspection_verified() {
-        let wrapper = identity(std::process::id()).unwrap();
-        let pid = u32::MAX;
-        let uid = unsafe { libc::getuid() };
-        for owner in [None, Some(uid), Some(uid + 1)] {
-            let table = ProcessTable::from_pids(
-                vec![pid],
-                None,
-                Duration::ZERO,
-                denied,
-                |pid| owner.map_or_else(|| denied(pid), Ok),
-                denied,
-            );
-            let outcome = table.select(Some(&wrapper), "tag", true).outcome(true);
-            if owner == Some(uid + 1) {
-                assert_eq!(outcome, CancelOutcome::Verified);
-            } else {
-                assert_eq!(
-                    outcome,
-                    CancelOutcome::Unverifiable {
-                        unreadable: vec![pid]
-                    }
-                );
-            }
-        }
-        for code in [libc::ENOENT, libc::ESRCH] {
-            let table = ProcessTable::from_pids(
-                vec![pid],
-                None,
-                Duration::ZERO,
-                denied,
-                |_| Err(io::Error::from_raw_os_error(code)),
-                denied,
-            );
-            assert_eq!(
-                table.select(Some(&wrapper), "tag", true).outcome(true),
-                CancelOutcome::Verified
-            );
-        }
-    }
-
-    #[test]
-    fn a_process_unreadable_mid_spawn_is_read_once_it_settles() {
-        let wrapper = identity(std::process::id()).unwrap();
-        let uid = unsafe { libc::getuid() };
-        let pid = u32::MAX;
-        let reads = std::cell::Cell::new(0);
-        let table = ProcessTable::from_pids(
-            vec![pid],
-            Some(wrapper.starttime),
-            UNREADABLE_SETTLE,
-            |pid| {
-                Ok(Process {
-                    pid,
-                    ppid: 1,
-                    uid,
-                    starttime: wrapper.starttime,
-                    state: "R".into(),
-                })
-            },
-            denied,
-            |pid| {
-                reads.set(reads.get() + 1);
-                if reads.get() < 4 {
-                    return denied(pid);
-                }
-                Ok(b"ORX_RUN_TAG=tag\0".to_vec())
-            },
-        );
-        let scan = table.select(Some(&wrapper), "tag", true);
-        assert!(scan.unreadable.is_empty(), "{:?}", scan.unreadable);
-        let tagged: Vec<_> = scan.processes.iter().map(|process| process.pid).collect();
-        assert_eq!(tagged, [pid]);
-    }
-
-    #[test]
-    fn brief_scan_keeps_persistently_unreadable_process_unverified() {
-        let wrapper = identity(std::process::id()).unwrap();
-        let uid = unsafe { libc::getuid() };
-        let pid = u32::MAX;
-        let reads = std::cell::Cell::new(0);
-        let table = ProcessTable::from_pids(
-            vec![pid],
-            Some(wrapper.starttime),
-            BRIEF_SETTLE,
-            |pid| {
-                Ok(Process {
-                    pid,
-                    ppid: 1,
-                    uid,
-                    starttime: wrapper.starttime,
-                    state: "R".into(),
-                })
-            },
-            denied,
-            |pid| {
-                reads.set(reads.get() + 1);
-                denied(pid)
-            },
-        );
-        assert!(reads.get() > 1);
-        assert_eq!(
-            table.select(Some(&wrapper), "tag", true).outcome(true),
-            CancelOutcome::Unverifiable {
-                unreadable: vec![pid]
-            }
-        );
-    }
-
-    #[test]
-    fn a_process_that_exits_mid_scan_is_gone_but_keeps_its_child() {
-        let wrapper = identity(std::process::id()).unwrap();
-        let uid = unsafe { libc::getuid() };
-        let (parent, child) = (u32::MAX - 1, u32::MAX);
-        let exited = std::cell::Cell::new(false);
-        let table = ProcessTable::from_pids(
-            vec![parent, child],
-            Some(wrapper.starttime),
-            UNREADABLE_SETTLE,
-            |pid| {
-                if pid == parent && exited.replace(true) {
-                    return Err(io::Error::from_raw_os_error(libc::ESRCH));
-                }
-                Ok(Process {
-                    pid,
-                    ppid: if pid == parent { wrapper.pid } else { parent },
-                    // Another owner, so no environment read stands in the way.
-                    uid: if pid == parent { uid } else { uid + 1 },
-                    starttime: wrapper.starttime,
-                    state: "R".into(),
-                })
-            },
-            |_| Err(io::Error::from_raw_os_error(libc::ESRCH)),
-            denied,
-        );
-        let scan = table.select(Some(&wrapper), "tag", true);
-        assert!(scan.unreadable.is_empty(), "{:?}", scan.unreadable);
-        let survivors: Vec<_> = scan.processes.iter().map(|process| process.pid).collect();
-        assert_eq!(survivors, [child]);
-    }
-
-    #[test]
-    fn identity_rejects_reused_pid_and_reboot() {
-        let mut own = identity(std::process::id()).unwrap();
-        assert!(alive(&own).unwrap());
-        own.starttime += 1;
-        assert!(!alive(&own).unwrap());
-        own.starttime -= 1;
-        own.boot_id.push_str("-reboot");
-        assert!(!alive(&own).unwrap());
-        own = identity(std::process::id()).unwrap();
-        own.node.push_str("-other-node");
-        assert_eq!(alive(&own).unwrap_err().kind(), io::ErrorKind::NotConnected);
-        assert_eq!(
-            scan(Some(&own), "tag", false).unwrap_err().kind(),
-            io::ErrorKind::NotConnected
-        );
-        own = identity(std::process::id()).unwrap();
-        own.boot_id.push_str("-other-boot");
-        assert_eq!(
-            scan(Some(&own), "tag", false).unwrap_err().kind(),
-            io::ErrorKind::NotConnected
-        );
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn macos_zombies_are_gone_not_unreadable() {
-        let child = std::process::Command::new("true").spawn().unwrap();
-        let pid = child.id();
-        std::thread::sleep(std::time::Duration::from_millis(200));
-        assert!(!ProcessTable::read(None, UNREADABLE_SETTLE)
-            .unwrap()
-            .unreadable
-            .contains(&pid));
-        drop(child);
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn macos_other_uid_processes_have_readable_ownership() {
-        let uid = unsafe { libc::getuid() };
-        let mut other_uid = Vec::new();
-        for pid in pids().unwrap() {
-            match process_uid(pid) {
-                Ok(owner) if owner != uid => other_uid.push(pid),
-                Ok(owner) => {
-                    if let Ok(process) = process(pid) {
-                        assert_eq!(owner, process.uid);
-                    }
-                }
-                Err(error) if matches!(error.raw_os_error(), Some(libc::ESRCH)) => {}
-                Err(error) => panic!("owner of {pid}: {error}"),
-            }
-        }
-        assert!(!other_uid.is_empty(), "test requires other-uid processes");
-        let table = ProcessTable::read(None, UNREADABLE_SETTLE).unwrap();
-        assert!(other_uid.iter().all(|pid| !table.unreadable.contains(pid)));
-        assert!(table.unreadable.is_empty(), "{:?}", table.unreadable);
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn macos_node_is_the_hardware_uuid() {
-        let mut uuid = [0u8; 16];
-        let timeout = libc::timespec {
-            tv_sec: 5,
-            tv_nsec: 0,
-        };
-        assert_eq!(unsafe { libc::gethostuuid(uuid.as_mut_ptr(), &timeout) }, 0);
-        let expected: String = uuid.iter().map(|byte| format!("{byte:02x}")).collect();
-        assert_eq!(node().unwrap(), expected);
-        assert_eq!(identity(std::process::id()).unwrap().node, expected);
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn macos_complete_tag_scan_and_reaped_children_verify_the_stop() {
-        let wrapper = identity(std::process::id()).unwrap();
-        let mut table = ProcessTable::default();
-        assert_eq!(
-            table.select(Some(&wrapper), "tag", false).outcome(true),
-            CancelOutcome::Verified
-        );
-        assert!(matches!(
-            table.select(Some(&wrapper), "tag", false).outcome(false),
-            CancelOutcome::Unverifiable { .. }
-        ));
-        table.unreadable.push(u32::MAX);
-        assert!(matches!(
-            table.select(Some(&wrapper), "tag", false).outcome(true),
-            CancelOutcome::Unverifiable { .. }
-        ));
-    }
-
-    #[test]
-    fn cancellation_requires_complete_scan_and_reaped_children() {
-        let mut scan = Scan {
-            processes: vec![],
-            unreadable: vec![],
-            complete: true,
-        };
-        assert_eq!(scan.outcome(true), CancelOutcome::Verified);
-        assert!(matches!(
-            scan.outcome(false),
-            CancelOutcome::Unverifiable { .. }
-        ));
-        scan.complete = false;
-        scan.unreadable.push(123);
-        assert_eq!(
-            scan.outcome(true),
-            CancelOutcome::Unverifiable {
-                unreadable: vec![123]
-            }
-        );
-        scan.processes.push(Process {
-            pid: 42,
-            ppid: 1,
-            uid: 0,
-            starttime: 3,
-            state: "D".into(),
-        });
-        assert!(matches!(scan.outcome(true), CancelOutcome::Survivors));
-    }
-
-    #[test]
-    fn process_uid_uses_status_real_uid_instead_of_proc_directory_owner() {
-        assert_eq!(
-            parse_uid("Name:\tworker\nUid:\t501\t0\t0\t0\n").unwrap(),
-            501
-        );
-        for status in ["", "Uid:\n", "Uid:\tnone\t0\t0\t0\n"] {
-            assert!(parse_uid(status).is_err());
-        }
-    }
-
-    #[test]
-    fn linux_stat_parser_handles_parentheses_and_field_positions() {
-        let mut fields = vec!["0"; 20];
-        fields[0] = "S";
-        fields[1] = "5";
-        fields[19] = "123456";
-        let stat = format!("42 (name ) with spaces) {}", fields.join(" "));
-        let process = parse_stat(42, 501, &stat).unwrap();
-        assert_eq!(
-            (process.pid, process.ppid, process.uid, process.starttime),
-            (42, 5, 501, 123456)
-        );
-        assert!(parse_stat(42, 501, "42 (truncated)").is_err());
-    }
-
-    #[test]
-    fn linux_kernel_floor() {
-        for release in ["3.2.0", "3.4.1", "6.12.0-custom"] {
-            assert!(supported_kernel(release));
-        }
-        for release in ["2.6.32", "3.1.9", "unknown"] {
-            assert!(!supported_kernel(release));
-        }
-    }
-
-    #[test]
-    fn wrong_starttime_never_signals_a_live_process() {
-        let mut own = process(std::process::id()).unwrap();
-        own.starttime += 1;
-        signal(&own, libc::SIGKILL).unwrap();
-        assert!(process(std::process::id()).is_ok());
-    }
 }

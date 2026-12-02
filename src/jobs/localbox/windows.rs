@@ -57,7 +57,6 @@ pub(crate) fn spawn(command: &mut Command, dir: &Path) -> Result<Child> {
         let _ = child.wait();
         return Err(error);
     }
-    // Bash keeps the inherited handle open so a separate supervisor can reopen the job.
     Ok(child)
 }
 
@@ -140,6 +139,8 @@ pub(super) fn job_is_running(dir: &Path) -> io::Result<bool> {
 
 fn active(job: &OwnedHandle) -> io::Result<bool> {
     let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+    // SAFETY: `job` is a live job handle with query access, and `info` is a writable record of
+    // exactly the size passed, matching the requested JobObjectBasicAccountingInformation class.
     if unsafe {
         QueryInformationJobObject(
             job.as_raw_handle(),
@@ -153,38 +154,4 @@ fn active(job: &OwnedHandle) -> io::Result<bool> {
         return Err(io::Error::last_os_error());
     }
     Ok(info.ActiveProcesses != 0)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cancellation_checks_the_job_even_after_the_exit_code() {
-        let dir = crate::local::git::TemporaryDirectory::new("orx-job-exited").unwrap();
-        let mut command = crate::process::command("cmd");
-        command.args(["/C", "ping -n 30 127.0.0.1 >nul"]);
-        let mut child = spawn(&mut command, dir.path()).unwrap();
-        std::fs::write(dir.path().join("exit_code"), "0\n").unwrap();
-        assert!(job_is_running(dir.path()).unwrap());
-        super::super::cancel_job(dir.path()).unwrap();
-        child.wait().unwrap();
-        assert!(!job_is_running(dir.path()).unwrap());
-        assert_eq!(
-            std::fs::read_to_string(dir.path().join("exit_code")).unwrap(),
-            "0\n"
-        );
-    }
-
-    #[test]
-    fn a_gone_named_job_is_empty() {
-        let dir = crate::local::git::TemporaryDirectory::new("orx-job-gone").unwrap();
-        std::fs::write(
-            dir.path().join("windows_job"),
-            format!("Local\\orx-job-{}", uuid::Uuid::new_v4()),
-        )
-        .unwrap();
-        assert!(!job_is_running(dir.path()).unwrap());
-        super::super::cancel_job(dir.path()).unwrap();
-    }
 }

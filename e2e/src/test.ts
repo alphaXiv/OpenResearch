@@ -1,20 +1,14 @@
-/**
- * Fixtures every spec imports instead of `@playwright/test`'s. A worker owns one onboarded
- * `orx up` that its tests share, each in a project of its own; `launchOrx` gives a test a server
- * of its own when it needs onboarding or a restart. @module
- */
 import { readFileSync, rmSync, statSync } from 'node:fs'
 import { test as base, expect, type Page } from '@playwright/test'
-import { recordApi } from './api-contract.ts'
 import { startAgentScripts, type Agent } from './agent.ts'
 import { startOrx, type Orx, type Project } from './orx.ts'
 import { listedEgress, startOutside, type Outside } from './outside.ts'
+import { startRunScripts, type Runs } from './run.ts'
 
 export { expect }
 
 export const composer = (page: Page) => page.getByRole('textbox', { name: /^(Describe |Ask a follow-up)/ })
 
-/** Types a chat message and sends it with Enter, as a user does. */
 export async function send(page: Page, text: string) {
   await composer(page).click()
   await composer(page).fill(text)
@@ -24,12 +18,20 @@ export async function send(page: Page, text: string) {
 const size = (file: string) => statSync(file, { throwIfNoEntry: false })?.size ?? 0
 const since = (file: string, offset: number) => (size(file) ? readFileSync(file).subarray(offset).toString() : '')
 
-export const test = base.extend<{ launchOrx: (options?: { ownBuild?: boolean; appWindow?: boolean }) => Promise<Orx>; project: Project }, { agent: Agent; outside: Outside; orx: Orx }>({
+export const test = base.extend<{ launchOrx: (options?: { ownBuild?: boolean; appWindow?: boolean; prewarm?: boolean }) => Promise<Orx>; project: Project }, { agent: Agent; runs: Runs; outside: Outside; orx: Orx }>({
   agent: [
     async ({}, use) => {
       const agent = await startAgentScripts()
       await use(agent)
       await agent.close()
+    },
+    { scope: 'worker' },
+  ],
+  runs: [
+    async ({}, use) => {
+      const runs = await startRunScripts()
+      await use(runs)
+      await runs.close()
     },
     { scope: 'worker' },
   ],
@@ -70,28 +72,46 @@ export const test = base.extend<{ launchOrx: (options?: { ownBuild?: boolean; ap
 
   project: async ({ orx }, use, info) => use(await orx.createProject(`e2e-${info.testId.slice(-8)}-${info.repeatEachIndex}`)),
 
-  /**
-   * Attaches what the browser, the worker's server, the agent and the outside saw during the test.
-   * Fails a passing test that left a script unplayed, sent the agent an unscripted prompt, or sent
-   * anything off the machine that `listedEgress` does not name.
-   */
-  page: async ({ page, agent, outside, orx }, use, info) => {
+  page: async ({ page, context, browser, agent, runs, outside, orx }, use, info) => {
     const offsets = { log: size(orx.log), agent: size(orx.agentLog), outside: outside.requests.length }
-    const browser: string[] = []
-    page.on('console', (message) => browser.push(`[${message.type()}] ${message.text()}`))
-    page.on('pageerror', (error) => browser.push(`[pageerror] ${error.stack ?? error.message}`))
-    if (process.env.ORX_E2E_RECORD_API) recordApi(page, process.env.ORX_E2E_RECORD_API)
+    const browserLog: string[] = []
+    const pageErrors: string[] = []
+    const watched = new WeakSet<Page>()
+    const watchPage = (target: Page) => {
+      if (watched.has(target)) return
+      watched.add(target)
+      target.on('console', (message) => browserLog.push(`[${message.type()}] ${message.text()}`))
+      target.on('pageerror', (error) => {
+        const text = error.stack ?? error.message
+        browserLog.push(`[pageerror] ${text}`)
+        pageErrors.push(`Uncaught page error: ${text}`)
+      })
+    }
+    watchPage(page)
+    context.on('page', watchPage)
+    const originalNewContext = browser.newContext.bind(browser)
+    browser.newContext = async (...args) => {
+      const extra = await originalNewContext(...args)
+      extra.on('page', watchPage)
+      return extra
+    }
 
-    await use(page)
+    try {
+      await use(page)
+    } finally {
+      browser.newContext = originalNewContext
+    }
 
     const attach = (name: string, body: string) => info.attach(name, { body, contentType: 'text/plain' })
     const requests = outside.requests.slice(offsets.outside)
-    await attach('browser.log', browser.join('\n'))
+    await attach('browser.log', browserLog.join('\n'))
     await attach('orx.log', since(orx.log, offsets.log))
     await attach('agent.log', since(orx.agentLog, offsets.agent))
     await attach('outside.log', requests.map(({ service, method, target }) => `${service} ${method} ${target}`).join('\n'))
     const problems = [
       ...agent.finish(),
+      ...runs.finish(),
+      ...pageErrors,
       ...requests.filter((request) => !listedEgress(request)).map(({ method, target }) => `Unlisted request off the machine: ${method} ${target}`),
     ]
     if (!problems.length) return

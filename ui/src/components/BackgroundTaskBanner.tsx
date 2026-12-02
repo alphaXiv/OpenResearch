@@ -7,6 +7,7 @@ import { m } from "../paraglide/messages.js";
 import { mutStopBackgroundTask } from "../queries/chat";
 import { useWorkspace } from "../workspace";
 import { Button } from "./ui";
+import { errorText } from "../errorText";
 
 type BackgroundTask = NonNullable<NonNullable<ChatSession["background"]>["tasks"]>[number];
 
@@ -14,7 +15,7 @@ function BackgroundTaskStop({ sessionId, taskId, nameId }: { sessionId: string; 
   const workspace = useWorkspace();
   const stop = useMutate(mutStopBackgroundTask);
   const labelId = useId();
-  const error = stop.error === undefined ? null : stop.error instanceof Error ? stop.error.message : String(stop.error);
+  const error = stop.error === undefined ? null : errorText(stop.error);
   return (
     <>
       <Button
@@ -34,7 +35,6 @@ function BackgroundTaskStop({ sessionId, taskId, nameId }: { sessionId: string; 
 
 const taskName = (task: BackgroundTask) => task.name || (task.chat ? m.chat_untitled() : "");
 
-/** Tasks the agent left running when its turn ended, each with a Stop; it picks the chat back up when they finish. */
 export function BackgroundTaskBanner({ sessionId, background }: { sessionId: string; background: ChatSession["background"] }) {
   const [now, setNow] = useState(Date.now);
   const nameId = useId();
@@ -74,7 +74,7 @@ export function BackgroundTaskBanner({ sessionId, background }: { sessionId: str
     );
   }
 
-  const task = tasks[0];
+  const task = tasks.at(0);
   const name = task ? taskName(task) : "";
   return (
     <div className={`${className} flex min-w-0 flex-wrap items-center gap-2`}>
