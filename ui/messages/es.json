@@ -2884,5 +2884,9 @@
   "chat_instructions_approve": "Aprobar",
   "chat_instructions_decline": "Rechazar",
   "chat_instructions_approved": "Aprobaste el cambio en tus instrucciones",
-  "chat_instructions_declined": "Rechazaste el cambio en tus instrucciones"
+  "chat_instructions_declined": "Rechazaste el cambio en tus instrucciones",
+  "chat_no_worktree_title": "Este chat no tiene worktree",
+  "chat_no_worktree_body": "No había espacio en disco para un worktree cuando empezó este chat, así que sus cambios van directamente a la carpeta del proyecto, que puede ser tu propia copia de trabajo. Usa este chat para liberar espacio en disco y luego empieza un chat nuevo para los experimentos.",
+  "chat_worktree_restored": "Se restauró el worktree de este chat en {head}. Los cambios que nunca se confirmaron se perdieron.",
+  "chat_worktree_restored_kept": "Los archivos encontrados en su lugar están en {path}."
 }

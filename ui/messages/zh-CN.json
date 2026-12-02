@@ -2884,5 +2884,9 @@
   "chat_instructions_approve": "批准",
   "chat_instructions_decline": "拒绝",
   "chat_instructions_approved": "已批准指令修改",
-  "chat_instructions_declined": "已拒绝指令修改"
+  "chat_instructions_declined": "已拒绝指令修改",
+  "chat_no_worktree_title": "此聊天没有 worktree",
+  "chat_no_worktree_body": "此聊天开始时磁盘空间不足，无法创建 worktree，因此它的更改会直接写入项目文件夹，这可能是你自己的检出目录。请用此聊天释放磁盘空间，然后新开一个聊天来做实验。",
+  "chat_worktree_restored": "已在 {head} 上恢复此聊天的 worktree。从未提交的更改已丢失。",
+  "chat_worktree_restored_kept": "在原位置找到的文件位于 {path}。"
 }

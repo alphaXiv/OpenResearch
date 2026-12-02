@@ -1946,6 +1946,8 @@ export interface ChatSession {
   goal?: string | null;
   /** The user stopped this chat's wait for its account's usage reset: nothing it holds sends on its own. */
   limitTimerStopped?: boolean | null;
+  /** The chat runs in the project's own checkout: there was no disk space for its worktree. Null when unknown. */
+  projectCheckout?: boolean | null;
   reasoningLevel: string | null;
   /** Hidden from the default Recents list, but fully intact and resumable. */
   archived: boolean;

@@ -739,6 +739,24 @@ describe("launching a new chat", () => {
   });
 });
 
+describe("a chat's checkout", () => {
+  test("a chat without a worktree says where its changes land, and a restore is told in the turn", async () => {
+    const restored: ChatPart = { id: "worktree-restored", type: "tool", tool: "worktree_restored", state: { status: "completed", input: { head: "exp/lr-sweep", kept: null } } };
+    await renderChat("/projects/p/tasks/s", {
+      sessions: [session("s", { projectCheckout: true }), session("other")],
+      transcripts: { s: [userMessage("u1", "Try a lower learning rate"), assistantMessage("a1", [restored, { id: "answer", type: "text", phase: "final_answer", text: "Lowered it to 3e-4." }], "u1")] },
+    });
+    assert.ok(find('[role="note"]', m.chat_no_worktree_title()));
+    assert.ok(find('[role="status"][data-worktree-restored]', "exp/lr-sweep"));
+    assert.ok(find('[data-message-id="a1"]', "Lowered it to 3e-4."));
+  });
+
+  test("a chat in its own worktree shows no banner", async () => {
+    await renderChat("/projects/p/tasks/s", { sessions: [session("s", { projectCheckout: false })] });
+    assert.equal(find('[role="note"]', m.chat_no_worktree_title()), null);
+  });
+});
+
 describe("a pending plan", () => {
   const plan = (id: string, synthesized = false) => assistantMessage(id, [{
     id: `${id}-plan`, type: "prompt",

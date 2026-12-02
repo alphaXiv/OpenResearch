@@ -552,10 +552,32 @@ async fn delegate(state: &AppState, caller: &StoredChatSession, args: &Value) ->
         title,
         own_worktree,
     );
+    // A delegate of its own gets its worktree before its row; a shared one uses its delegator's.
+    let worktree = match (own_worktree, store.get_chat_session(&child.id)?) {
+        (true, None) => {
+            let project = store
+                .get_local_project(&caller.project_id)?
+                .ok_or_else(|| anyhow!("This chat's project is gone."))?;
+            let id = child.id.clone();
+            let made = project.clone();
+            tokio::task::spawn_blocking(move || {
+                crate::local::chat::create_chat_worktree(&made, &id)
+            })
+            .await
+            .map_err(|e| anyhow!("worktree task failed: {e}"))??;
+            Some(project)
+        }
+        _ => None,
+    };
     let created = match store.create_chat_session(&child) {
         Ok(()) => true,
         Err(_) if request.is_some() && store.get_chat_session(&child.id)?.is_some() => false,
-        Err(error) => return Err(error),
+        Err(error) => {
+            if let Some(project) = &worktree {
+                crate::local::git::remove_session_worktree(project, &child.id);
+            }
+            return Err(error);
+        }
     };
     // A chat its starter does not hear from stands as the user's, like a
     // delegate the user kept.
@@ -566,6 +588,9 @@ async fn delegate(state: &AppState, caller: &StoredChatSession, args: &Value) ->
         {
             if created {
                 store.delete_chat_session(&child.id)?;
+                if let Some(project) = &worktree {
+                    crate::local::git::remove_session_worktree(project, &child.id);
+                }
             }
             return Err(error);
         }

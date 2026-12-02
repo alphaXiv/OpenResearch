@@ -1295,31 +1295,131 @@ pub(crate) fn restore_local_repository(
     result
 }
 
-/// Ensure a private worktree of the hub clone for one chat session, so
-/// parallel agents on the same project never share (or stomp) a checkout.
-/// Worktrees share the hub's object store and refs: a branch created in one
-/// is immediately visible in all, one `fetch` updates everyone, and git
-/// refuses to check out a branch that another worktree already holds.
+/// Where a chat's agent, terminals and `!` commands run.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SessionCheckout {
+    /// The chat's own worktree.
+    Worktree(PathBuf),
+    /// The project's regular checkout: Git has no record of the chat's worktree, so it
+    /// was never created (the disk was full when the chat started).
+    Project(PathBuf),
+}
+
+impl SessionCheckout {
+    pub fn dir(&self) -> &Path {
+        match self {
+            Self::Worktree(dir) | Self::Project(dir) => dir,
+        }
+    }
+
+    pub fn into_dir(self) -> PathBuf {
+        match self {
+            Self::Worktree(dir) | Self::Project(dir) => dir,
+        }
+    }
+}
+
+/// What creating a chat's worktree came to.
+#[derive(Debug, PartialEq, Eq)]
+pub enum WorktreeCreation {
+    Created,
+    /// The disk was full; nothing is left behind and the chat runs in the project's checkout.
+    OutOfSpace,
+}
+
+/// The ref a chat's worktree starts from: the baseline tip, or a demo chat's own commit.
+fn session_start_ref<'a>(project: &'a crate::local::model::LocalProject, owner: &str) -> &'a str {
+    super::demo::session_start_ref(&project.github_owner, &project.github_repo, owner)
+        .unwrap_or(&project.baseline_branch)
+}
+
+/// Create the private worktree a new chat runs in, before the chat exists, so
+/// parallel agents on the same project never share (or stomp) a checkout and
+/// nothing can reach the folder while it is being made. Worktrees share the
+/// hub's object store and refs: a branch created in one is immediately visible
+/// in all, and git refuses to check out a branch another worktree holds.
 ///
 /// The worktree starts **detached** on the baseline tip — checking out the
 /// baseline branch itself would claim it and block every sibling; the agent
 /// checks out its own experiment branch from there.
+pub fn create_session_worktree(
+    project: &crate::local::model::LocalProject,
+    session_id: &str,
+) -> Result<WorktreeCreation> {
+    let repo = Path::new(&project.repo_path);
+    if !is_repository(repo) {
+        return Err(anyhow!("{} is not a Git repository", repo.display()));
+    }
+    let dir = session_worktree_path(&project.id, session_id);
+    create_worktree(repo, &dir, session_start_ref(project, session_id))
+}
+
+/// The checkout a chat runs in, restoring its worktree from Git's record if the
+/// folder vanished. Side chats resolve to the worktree of the chat they branched from.
 pub fn ensure_session_worktree(
     store: &crate::store::Store,
     project: &crate::local::model::LocalProject,
     session_id: &str,
-) -> Result<PathBuf> {
-    let repo_path = Path::new(&project.repo_path);
-    if !is_repository(repo_path) {
-        return Err(anyhow!("{} is not a Git repository", repo_path.display()));
+) -> Result<SessionCheckout> {
+    let repo = Path::new(&project.repo_path);
+    if !is_repository(repo) {
+        return Err(anyhow!("{} is not a Git repository", repo.display()));
     }
     let owner = store.chat_worktree_owner(session_id)?;
     let dir = owner_worktree_path(project, &owner);
-    let start_ref =
-        super::demo::session_start_ref(&project.github_owner, &project.github_repo, &owner)
-            .unwrap_or(&project.baseline_branch);
-    git(Some(repo_path), &["rev-parse", "--verify", start_ref])?;
-    ensure_worktree_from(repo_path, dir, start_ref, true)
+    let start_ref = session_start_ref(project, &owner);
+    git(Some(repo), &["rev-parse", "--verify", start_ref])?;
+    Ok(if open_worktree(repo, &dir, start_ref)? {
+        SessionCheckout::Worktree(dir)
+    } else {
+        SessionCheckout::Project(repo.to_path_buf())
+    })
+}
+
+/// Whether a chat runs in the project's checkout because its worktree was never created.
+pub fn session_in_project_checkout(
+    store: &crate::store::Store,
+    project: &crate::local::model::LocalProject,
+    session_id: &str,
+) -> Result<bool> {
+    let dir = existing_session_worktree_path(store, project, session_id)?;
+    if has_git_link(&dir)? {
+        return Ok(false);
+    }
+    Ok(lost_worktree_head(Path::new(&project.repo_path), &dir)?.is_none())
+}
+
+/// The restore of the chat's worktree that no chat sharing it has been told about yet:
+/// where it was checked out, and where files found in its place were kept.
+pub fn take_worktree_restore(dir: &Path) -> Option<WorktreeRestore> {
+    let slot = folder_slots()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(dir)
+        .cloned()?;
+    let mut untold = slot
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    untold.take()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorktreeRestore {
+    /// The branch, else the commit, the worktree was recreated on.
+    pub head: String,
+    pub kept: Option<PathBuf>,
+}
+
+type FolderSlot = std::sync::Arc<std::sync::Mutex<Option<WorktreeRestore>>>;
+
+/// One lock per worktree folder, taken only to restore a vanished one: a chat
+/// and its side chats share a folder and may notice it gone at once, while
+/// chats in different folders never wait on each other.
+fn folder_slots() -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf, FolderSlot>> {
+    static SLOTS: std::sync::LazyLock<
+        std::sync::Mutex<std::collections::HashMap<PathBuf, FolderSlot>>,
+    > = std::sync::LazyLock::new(Default::default);
+    &SLOTS
 }
 
 pub(crate) fn ensure_session_worktree_in(
@@ -1332,12 +1432,17 @@ pub(crate) fn ensure_session_worktree_in(
 ) -> Result<PathBuf> {
     let start_ref =
         super::demo::session_start_ref(owner, repo_name, session_id).unwrap_or(baseline_branch);
-    ensure_worktree_from(repo, dir.to_path_buf(), start_ref, true)
+    if !open_worktree(repo, dir, start_ref)? {
+        require_created(dir, create_worktree(repo, dir, start_ref)?)?;
+    }
+    Ok(dir.to_path_buf())
 }
 
 pub fn ensure_worktree_at(repo: &Path, dir: &Path, start_ref: &str) -> Result<PathBuf> {
-    if dir.join(".git").exists() && git(Some(dir), &["rev-parse", "--is-inside-work-tree"]).is_ok()
-    {
+    if has_git_link(dir)? {
+        if git(Some(dir), &["rev-parse", "--is-inside-work-tree"]).is_err() {
+            return Err(unopenable_worktree(dir));
+        }
         let expected = git(Some(repo), &["rev-parse", start_ref])?;
         let actual = git(Some(dir), &["rev-parse", "HEAD"])?;
         let status = git(Some(dir), &["status", "--porcelain"])?;
@@ -1347,91 +1452,202 @@ pub fn ensure_worktree_at(repo: &Path, dir: &Path, start_ref: &str) -> Result<Pa
                 dir.display()
             ));
         }
+        return Ok(dir.to_path_buf());
     }
-    ensure_worktree_from(repo, dir.to_path_buf(), start_ref, false)
+    forget_vanished_worktree(repo, dir);
+    require_created(dir, create_worktree(repo, dir, start_ref)?)?;
+    Ok(dir.to_path_buf())
 }
 
-/// `restore_lost` recreates a vanished but still-registered worktree at its last
-/// checkout instead of `start_ref`, so an agent resumes its own work.
-fn ensure_worktree_from(
-    repo: &Path,
-    dir: PathBuf,
-    start_ref: &str,
-    restore_lost: bool,
-) -> Result<PathBuf> {
-    // In-process turns, terminals and slash commands race to create the same session's worktree.
-    static WORKTREE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _guard = WORKTREE_LOCK
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    let has_git = dir
-        .join(".git")
+fn require_created(dir: &Path, creation: WorktreeCreation) -> Result<()> {
+    match creation {
+        WorktreeCreation::Created => Ok(()),
+        WorktreeCreation::OutOfSpace => Err(anyhow!(
+            "There is no space left on the disk for the worktree at {}. Free some space and try again.",
+            dir.display()
+        )),
+    }
+}
+
+fn has_git_link(dir: &Path) -> Result<bool> {
+    dir.join(".git")
         .try_exists()
-        .map_err(|e| anyhow!("Could not inspect worktree {}: {}", dir.display(), e))?;
-    if has_git {
-        if git(Some(&dir), &["rev-parse", "--is-inside-work-tree"]).is_ok() {
-            return Ok(dir);
+        .map_err(|e| anyhow!("Could not inspect worktree {}: {}", dir.display(), e))
+}
+
+fn unopenable_worktree(dir: &Path) -> anyhow::Error {
+    anyhow!(
+        "Cannot open worktree {}. Its files have been preserved; repair its Git links before retrying.",
+        dir.display()
+    )
+}
+
+/// Drops the registration of a worktree whose folder is gone. `remove --force` deletes a
+/// live checkout, so it only runs once the folder is confirmed missing; prune would also
+/// erase other vanished chats' records.
+fn forget_vanished_worktree(repo: &Path, dir: &Path) {
+    if matches!(dir.try_exists(), Ok(false)) {
+        // Best effort: with no registration there is nothing to drop and git says so.
+        let _ = git(
+            Some(repo),
+            &["worktree", "remove", "--force", &dir.to_string_lossy()],
+        );
+    }
+}
+
+/// Creates a worktree at `dir`, which nothing else may touch until this returns. Checks
+/// out in a second step so a failed checkout leaves the folder for orx to roll back.
+fn create_worktree(repo: &Path, dir: &Path, start_ref: &str) -> Result<WorktreeCreation> {
+    // Create the parent first so git and lost_worktree_head resolve symlinks to the registered path.
+    if let Some(parent) = dir.parent() {
+        match std::fs::create_dir_all(parent) {
+            Err(e) if e.kind() == std::io::ErrorKind::StorageFull => {
+                return Ok(WorktreeCreation::OutOfSpace)
+            }
+            Err(e) => return Err(anyhow!("Could not create {}: {}", parent.display(), e)),
+            Ok(()) => {}
         }
+    }
+    // An empty folder at the path would make git refuse it; one with files might hold work and stays.
+    if std::fs::remove_dir(dir).is_err() && dir.exists() {
         return Err(anyhow!(
-            "Cannot open worktree {}. Its files have been preserved; repair its Git links before retrying.",
+            "Could not create a worktree at {}: the folder already exists. Move it aside and try again.",
             dir.display()
         ));
+    }
+    let target = dir.to_string_lossy();
+    // Git removes what a failed `add` made.
+    if let Err(error) = git(
+        Some(repo),
+        &[
+            "worktree",
+            "add",
+            "--no-checkout",
+            "--detach",
+            &target,
+            start_ref,
+        ],
+    ) {
+        return if out_of_space(&error, dir.parent()) {
+            Ok(WorktreeCreation::OutOfSpace)
+        } else {
+            Err(error)
+        };
+    }
+    let Err(error) = git(Some(dir), &["reset", "--hard", "--quiet"]) else {
+        return Ok(WorktreeCreation::Created);
+    };
+    let full = out_of_space(&error, Some(dir));
+    roll_back_worktree(repo, dir)?;
+    if full {
+        Ok(WorktreeCreation::OutOfSpace)
+    } else {
+        Err(error)
+    }
+}
+
+/// Git names the cause only when it has one ("No space left on device"); a checkout that
+/// runs out of space just says it was "unable to write file", so ask the disk itself.
+fn out_of_space(error: &anyhow::Error, near: Option<&Path>) -> bool {
+    error.to_string().contains("No space left on device") || near.is_some_and(disk_is_full)
+}
+
+fn disk_is_full(dir: &Path) -> bool {
+    let probe = dir.join(format!(".orx-space-{}", uuid::Uuid::new_v4()));
+    let written = std::fs::write(&probe, [0u8; 64 * 1024]);
+    if probe.exists() {
+        if let Err(error) = std::fs::remove_file(&probe) {
+            eprintln!("orx: could not remove {}: {error}", probe.display());
+        }
+    }
+    matches!(written, Err(e) if e.kind() == std::io::ErrorKind::StorageFull)
+}
+
+/// Removes a worktree that `create_worktree` made but could not finish, and its registration.
+fn roll_back_worktree(repo: &Path, dir: &Path) -> Result<()> {
+    let removed = std::fs::remove_dir_all(dir).map_err(anyhow::Error::from);
+    let forgotten = removed.and_then(|()| {
+        git(
+            Some(repo),
+            &["worktree", "remove", "--force", &dir.to_string_lossy()],
+        )
+    });
+    forgotten.map(drop).map_err(|error| {
+        anyhow!(
+            "Could not remove the unfinished worktree at {}: {error}. Remove it with `git worktree remove {}` in {}.",
+            dir.display(),
+            dir.display(),
+            repo.display()
+        )
+    })
+}
+
+/// Opens the worktree at `dir`, recreating it at its last checkout if the folder vanished
+/// while Git still records it. False when Git has no record: it was never created.
+fn open_worktree(repo: &Path, dir: &Path, start_ref: &str) -> Result<bool> {
+    let opened = |dir: &Path| {
+        if git(Some(dir), &["rev-parse", "--is-inside-work-tree"]).is_ok() {
+            Ok(true)
+        } else {
+            Err(unopenable_worktree(dir))
+        }
+    };
+    if has_git_link(dir)? {
+        return opened(dir);
+    }
+    let slot = folder_slots()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .entry(dir.to_path_buf())
+        .or_default()
+        .clone();
+    let mut untold = slot
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // Another caller may have restored it while this one waited.
+    if has_git_link(dir)? {
+        return opened(dir);
     }
     // Create the parent first so git and lost_worktree_head resolve symlinks to the registered path.
     if let Some(parent) = dir.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| anyhow!("Could not create {}: {}", parent.display(), e))?;
     }
-    // An empty dir left at the path would make git refuse to treat the worktree as missing.
-    let _ = std::fs::remove_dir(&dir);
-    // Read the lost checkout before the `worktree remove` below erases its registration.
-    let lost = if restore_lost {
-        lost_worktree_head(repo, &dir)
-    } else {
-        None
+    // An empty dir left at the path would make git refuse to treat the worktree as missing;
+    // one with files fails to go and is moved aside below.
+    let _ = std::fs::remove_dir(dir);
+    // Read the lost checkout before `forget_vanished_worktree` erases its registration.
+    let Some(lost) = lost_worktree_head(repo, dir)? else {
+        return Ok(false);
     };
     // An agent that recreates its vanished worktree leaves files there that block `worktree add`.
     let stamp = crate::store::now_ms().to_string();
-    let stray = if restore_lost {
-        set_aside_stray_dir(&dir, &stamp)?
-    } else {
-        None
-    };
-    // Clears a stale registration (prune would also erase other vanished sessions' checkouts).
-    // `remove --force` deletes a live checkout, so it only runs once the dir is confirmed gone.
-    if matches!(dir.try_exists(), Ok(false)) {
-        let _ = git(
-            Some(repo),
-            &["worktree", "remove", "--force", &dir.to_string_lossy()],
-        );
-    }
-    let added = add_worktree(repo, &dir, lost.as_deref(), start_ref);
-    if let Some(stray) = stray {
-        settle_stray_dir(&dir, &stray, &stamp, added.is_ok());
-    }
-    added.map(|()| dir)
+    let stray = set_aside_stray_dir(dir, &stamp)?;
+    forget_vanished_worktree(repo, dir);
+    let added = add_worktree(repo, dir, &lost, start_ref);
+    let kept = stray.and_then(|stray| settle_stray_dir(dir, &stray, &stamp, added.is_ok()));
+    let head = added?;
+    eprintln!("orx: restored missing worktree {} at {head}", dir.display());
+    *untold = Some(WorktreeRestore { head, kept });
+    Ok(true)
 }
 
-fn add_worktree(repo: &Path, dir: &Path, lost: Option<&str>, start_ref: &str) -> Result<()> {
+/// Checks out `lost` again, else `start_ref`; returns which.
+fn add_worktree(repo: &Path, dir: &Path, lost: &str, start_ref: &str) -> Result<String> {
     let target = dir.to_string_lossy();
-    if let Some(head) = lost {
-        // A commit sha checks out detached; a branch name checks out the branch.
-        match git(Some(repo), &["worktree", "add", &target, head]) {
-            Ok(_) => {
-                eprintln!("orx: restored missing worktree {} at {head}", dir.display());
-                return Ok(());
-            }
-            Err(err) => eprintln!(
-                "orx: could not restore missing worktree {} at {head}: {err}",
-                dir.display()
-            ),
-        }
+    // A commit sha checks out detached; a branch name checks out the branch.
+    match git(Some(repo), &["worktree", "add", &target, lost]) {
+        Ok(_) => return Ok(lost.to_string()),
+        Err(err) => eprintln!(
+            "orx: could not restore missing worktree {} at {lost}: {err}",
+            dir.display()
+        ),
     }
     git(
         Some(repo),
         &["worktree", "add", "--detach", &target, start_ref],
     )?;
-    Ok(())
+    Ok(start_ref.to_string())
 }
 
 fn set_aside_stray_dir(dir: &Path, stamp: &str) -> Result<Option<PathBuf>> {
@@ -1446,8 +1662,9 @@ fn set_aside_stray_dir(dir: &Path, stamp: &str) -> Result<Option<PathBuf>> {
     Ok(Some(stray))
 }
 
-/// Keeps set-aside files inside the restored worktree, or puts them back if the restore failed.
-fn settle_stray_dir(dir: &Path, stray: &Path, stamp: &str, restored: bool) {
+/// Keeps set-aside files inside the restored worktree, or puts them back if the restore
+/// failed. Returns where they were kept.
+fn settle_stray_dir(dir: &Path, stray: &Path, stamp: &str, restored: bool) -> Option<PathBuf> {
     let recovered = dir.join(".openresearch").join("recovered");
     let kept = recovered.join(stamp);
     let moved = if restored {
@@ -1455,30 +1672,37 @@ fn settle_stray_dir(dir: &Path, stray: &Path, stamp: &str, restored: bool) {
     } else {
         std::fs::rename(stray, dir)
     };
-    if let Err(err) = moved {
-        eprintln!(
-            "orx: left files found in missing worktree {} at {}: {err}",
-            dir.display(),
-            stray.display()
-        );
-    } else if restored {
-        eprintln!(
-            "orx: kept files found in missing worktree {} at {}",
-            dir.display(),
-            kept.display()
-        );
+    match moved {
+        Err(err) => {
+            eprintln!(
+                "orx: left files found in missing worktree {} at {}: {err}",
+                dir.display(),
+                stray.display()
+            );
+            None
+        }
+        Ok(()) if restored => {
+            eprintln!(
+                "orx: kept files found in missing worktree {} at {}",
+                dir.display(),
+                kept.display()
+            );
+            Some(kept)
+        }
+        Ok(()) => None,
     }
 }
 
 /// What a still-registered worktree at `dir` had checked out: its branch, else its commit.
-fn lost_worktree_head(repo: &Path, dir: &Path) -> Option<String> {
+/// None when Git has no record of it.
+fn lost_worktree_head(repo: &Path, dir: &Path) -> Result<Option<String>> {
     let canonical_dir = dir
         .parent()
         .and_then(|parent| crate::paths::canonicalize(parent).ok())
         .zip(dir.file_name())
         .map(|(parent, name)| parent.join(name));
-    let list = git(Some(repo), &["worktree", "list", "--porcelain"]).ok()?;
-    list.split("\n\n").find_map(|entry| {
+    let list = git(Some(repo), &["worktree", "list", "--porcelain"])?;
+    Ok(list.split("\n\n").find_map(|entry| {
         let mut path = None;
         let mut sha = None;
         let mut branch = None;
@@ -1496,7 +1720,7 @@ fn lost_worktree_head(repo: &Path, dir: &Path) -> Option<String> {
             return None;
         }
         branch.or(sha).map(str::to_string)
-    })
+    }))
 }
 
 /// Remove a session's worktree (on session/project delete). Uncommitted
@@ -2480,8 +2704,14 @@ mod tests {
         let parent = repo.with_extension("worktrees");
         let first = parent.join("first");
         let second = parent.join("second");
-        ensure_worktree_from(&repo, first.clone(), "main", true).unwrap();
-        ensure_worktree_from(&repo, second.clone(), "main", true).unwrap();
+        assert_eq!(
+            create_worktree(&repo, &first, "main").unwrap(),
+            WorktreeCreation::Created
+        );
+        assert_eq!(
+            create_worktree(&repo, &second, "main").unwrap(),
+            WorktreeCreation::Created
+        );
 
         remove_session_worktree_at(&repo, &first);
         assert!(!first.exists());
@@ -2831,14 +3061,17 @@ mod tests {
     fn vanished_worktree_is_restored_on_its_branch() {
         let hub = temp_repo();
         let dir = hub.with_extension("session");
-        ensure_worktree_from(&hub, dir.clone(), "main", true).unwrap();
+        assert_eq!(
+            create_worktree(&hub, &dir, "main").unwrap(),
+            WorktreeCreation::Created
+        );
         run(&dir, &["switch", "-q", "-c", "exp/square"]);
         write(&dir, "result.txt", "42\n");
         run(&dir, &["add", "-A"]);
         run(&dir, &["commit", "-q", "-m", "result"]);
         std::fs::remove_dir_all(&dir).unwrap();
 
-        ensure_worktree_from(&hub, dir.clone(), "main", true).unwrap();
+        assert!(open_worktree(&hub, &dir, "main").unwrap());
         assert_eq!(run(&dir, &["branch", "--show-current"]), "exp/square");
         assert!(dir.join("result.txt").is_file());
         let _ = std::fs::remove_dir_all(&dir);
@@ -2849,14 +3082,17 @@ mod tests {
     fn vanished_detached_worktree_is_restored_at_its_commit() {
         let hub = temp_repo();
         let dir = hub.with_extension("session");
-        ensure_worktree_from(&hub, dir.clone(), "main", true).unwrap();
+        assert_eq!(
+            create_worktree(&hub, &dir, "main").unwrap(),
+            WorktreeCreation::Created
+        );
         write(&dir, "scratch.txt", "draft\n");
         run(&dir, &["add", "-A"]);
         run(&dir, &["commit", "-q", "-m", "detached work"]);
         let head = run(&dir, &["rev-parse", "HEAD"]);
         std::fs::remove_dir_all(&dir).unwrap();
 
-        ensure_worktree_from(&hub, dir.clone(), "main", true).unwrap();
+        assert!(open_worktree(&hub, &dir, "main").unwrap());
         assert_eq!(run(&dir, &["rev-parse", "HEAD"]), head);
         assert_eq!(run(&dir, &["branch", "--show-current"]), "");
         let _ = std::fs::remove_dir_all(&dir);
@@ -2885,13 +3121,16 @@ mod tests {
         let first = hub.with_extension("first");
         let second = hub.with_extension("second");
         for (dir, branch) in [(&first, "exp/first"), (&second, "exp/second")] {
-            ensure_worktree_from(&hub, dir.clone(), "main", true).unwrap();
+            assert_eq!(
+                create_worktree(&hub, dir, "main").unwrap(),
+                WorktreeCreation::Created
+            );
             run(dir, &["switch", "-q", "-c", branch]);
             std::fs::remove_dir_all(dir).unwrap();
         }
 
-        ensure_worktree_from(&hub, first.clone(), "main", true).unwrap();
-        ensure_worktree_from(&hub, second.clone(), "main", true).unwrap();
+        assert!(open_worktree(&hub, &first, "main").unwrap());
+        assert!(open_worktree(&hub, &second, "main").unwrap());
         assert_eq!(run(&second, &["branch", "--show-current"]), "exp/second");
         for dir in [&first, &second, &hub] {
             let _ = std::fs::remove_dir_all(dir);
@@ -2907,11 +3146,14 @@ mod tests {
         std::fs::create_dir_all(&real).unwrap();
         std::os::unix::fs::symlink(&real, &link).unwrap();
         let dir = link.join("project").join("session");
-        ensure_worktree_from(&hub, dir.clone(), "main", true).unwrap();
+        assert_eq!(
+            create_worktree(&hub, &dir, "main").unwrap(),
+            WorktreeCreation::Created
+        );
         run(&dir, &["switch", "-q", "-c", "exp/linked"]);
         std::fs::remove_dir_all(real.join("project")).unwrap();
 
-        ensure_worktree_from(&hub, dir.clone(), "main", true).unwrap();
+        assert!(open_worktree(&hub, &dir, "main").unwrap());
         assert_eq!(run(&dir, &["branch", "--show-current"]), "exp/linked");
         for path in [&link, &real, &hub] {
             let _ = std::fs::remove_dir_all(path);
@@ -2922,12 +3164,15 @@ mod tests {
     fn vanished_worktree_behind_an_empty_dir_is_restored() {
         let hub = temp_repo();
         let dir = hub.with_extension("session");
-        ensure_worktree_from(&hub, dir.clone(), "main", true).unwrap();
+        assert_eq!(
+            create_worktree(&hub, &dir, "main").unwrap(),
+            WorktreeCreation::Created
+        );
         run(&dir, &["switch", "-q", "-c", "exp/empty"]);
         std::fs::remove_dir_all(&dir).unwrap();
         std::fs::create_dir(&dir).unwrap();
 
-        ensure_worktree_from(&hub, dir.clone(), "main", true).unwrap();
+        assert!(open_worktree(&hub, &dir, "main").unwrap());
         assert_eq!(run(&dir, &["branch", "--show-current"]), "exp/empty");
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&hub);
@@ -2937,13 +3182,16 @@ mod tests {
     fn vanished_worktree_recreated_with_files_is_restored_and_keeps_them() {
         let hub = temp_repo();
         let dir = hub.with_extension("session");
-        ensure_worktree_from(&hub, dir.clone(), "main", true).unwrap();
+        assert_eq!(
+            create_worktree(&hub, &dir, "main").unwrap(),
+            WorktreeCreation::Created
+        );
         run(&dir, &["switch", "-q", "-c", "exp/stray"]);
         std::fs::remove_dir_all(&dir).unwrap();
         std::fs::create_dir(&dir).unwrap();
         write(&dir, "figure.png", "plot\n");
 
-        ensure_worktree_from(&hub, dir.clone(), "main", true).unwrap();
+        assert!(open_worktree(&hub, &dir, "main").unwrap());
         assert_eq!(run(&dir, &["branch", "--show-current"]), "exp/stray");
         let mut recovered = std::fs::read_dir(dir.join(".openresearch").join("recovered")).unwrap();
         let kept = recovered.next().unwrap().unwrap().path();
@@ -2957,13 +3205,17 @@ mod tests {
     }
 
     #[test]
-    fn failed_add_puts_stray_files_back() {
+    fn failed_restore_puts_stray_files_back() {
         let hub = temp_repo();
         let dir = hub.with_extension("session");
+        create_worktree(&hub, &dir, "main").unwrap();
+        run(&dir, &["switch", "-q", "-c", "exp/gone"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+        run(&hub, &["update-ref", "-d", "refs/heads/exp/gone"]);
         std::fs::create_dir(&dir).unwrap();
         write(&dir, "figure.png", "plot\n");
 
-        assert!(ensure_worktree_from(&hub, dir.clone(), "no-such-ref", true).is_err());
+        assert!(open_worktree(&hub, &dir, "no-such-ref").is_err());
         assert_eq!(
             std::fs::read_to_string(dir.join("figure.png")).unwrap(),
             "plot\n"
@@ -2981,15 +3233,83 @@ mod tests {
     fn seeded_worktree_never_moves_recreated_files() {
         let hub = temp_repo();
         let dir = hub.with_extension("seeded");
-        ensure_worktree_from(&hub, dir.clone(), "main", false).unwrap();
+        create_worktree(&hub, &dir, "main").unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         std::fs::create_dir(&dir).unwrap();
         write(&dir, "figure.png", "plot\n");
 
-        assert!(ensure_worktree_from(&hub, dir.clone(), "main", false).is_err());
+        assert!(ensure_worktree_at(&hub, &dir, "main").is_err());
         assert!(dir.join("figure.png").is_file());
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&hub);
+    }
+
+    #[test]
+    fn a_failed_checkout_leaves_no_worktree_behind() {
+        let hub = temp_repo();
+        let dir = hub.with_extension("session");
+        // A required smudge filter that fails makes `reset --hard` fail after `add` succeeded.
+        write(&hub, ".gitattributes", "*.bin filter=broken\n");
+        write(&hub, "weights.bin", "0\n");
+        run(&hub, &["add", "-A"]);
+        run(&hub, &["commit", "-q", "-m", "weights"]);
+        run(&hub, &["config", "filter.broken.smudge", "false"]);
+        run(&hub, &["config", "filter.broken.required", "true"]);
+
+        assert!(create_worktree(&hub, &dir, "main").is_err());
+        assert!(!dir.exists());
+        assert!(lost_worktree_head(&hub, &dir).unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&hub);
+    }
+
+    #[test]
+    fn a_folder_git_never_recorded_runs_in_the_project_checkout() {
+        let hub = temp_repo();
+        let dir = hub.with_extension("session");
+
+        assert!(!open_worktree(&hub, &dir, "main").unwrap());
+        assert!(!dir.exists());
+        let _ = std::fs::remove_dir_all(&hub);
+    }
+
+    #[test]
+    fn chats_sharing_a_vanished_worktree_restore_it_once() {
+        let hub = temp_repo();
+        let dir = hub.with_extension("session");
+        create_worktree(&hub, &dir, "main").unwrap();
+        run(&dir, &["switch", "-q", "-c", "exp/shared"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        std::thread::scope(|scope| {
+            let opens: Vec<_> = (0..4)
+                .map(|_| scope.spawn(|| open_worktree(&hub, &dir, "main")))
+                .collect();
+            for open in opens {
+                assert!(open.join().unwrap().unwrap());
+            }
+        });
+        assert_eq!(run(&dir, &["branch", "--show-current"]), "exp/shared");
+        let registered = run(&hub, &["worktree", "list", "--porcelain"])
+            .lines()
+            .filter(|line| line.starts_with("worktree "))
+            .count();
+        assert_eq!(registered, 2);
+        let restore = take_worktree_restore(&dir).unwrap();
+        assert_eq!(restore.head, "exp/shared");
+        assert_eq!(take_worktree_restore(&dir), None);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&hub);
+    }
+
+    #[test]
+    fn running_out_of_space_is_told_apart_from_other_failures() {
+        let dir = std::env::temp_dir();
+        // What git 2.43 printed on a full tmpfs when it could not write the worktree's `.git` file.
+        let full = anyhow!("git worktree add --no-checkout --detach /full/wt HEAD failed: Preparing worktree (detached HEAD b409729)\nfatal: could not write to '/full/wt/.git': No space left on device");
+        assert!(out_of_space(&full, Some(&dir)));
+        // A checkout that ran out of space names no cause; the disk here has room.
+        let unwritten = anyhow!("git reset --hard --quiet failed: error: unable to write file f22.txt\nfatal: Could not reset index file to revision 'HEAD'.");
+        assert!(!out_of_space(&unwritten, Some(&dir)));
     }
 
     #[cfg(unix)]

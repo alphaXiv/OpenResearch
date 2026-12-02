@@ -1515,6 +1515,23 @@ fn imported_rows(
     Ok(rows)
 }
 
+/// Makes a new chat's worktree before its row exists, so nothing can reach the
+/// folder while it is created. A full disk leaves the chat in the project's
+/// checkout, which its banner says; any other failure means no chat.
+pub fn create_chat_worktree(project: &LocalProject, session_id: &str) -> Result<()> {
+    match crate::local::git::create_session_worktree(project, session_id) {
+        Ok(crate::local::git::WorktreeCreation::Created) => Ok(()),
+        Ok(crate::local::git::WorktreeCreation::OutOfSpace) => {
+            eprintln!(
+                "orx up: no disk space for chat {session_id}'s worktree; it runs in {}",
+                project.repo_path
+            );
+            Ok(())
+        }
+        Err(error) => Err(anyhow!("Could not create this chat's worktree: {error}")),
+    }
+}
+
 /// Adopt a chat from an agent's own CLI: a session bound to its native id, with
 /// the transcript backfilled. The messages are a readable copy — the agent
 /// resumes from its own session, not from these.
@@ -1575,20 +1592,66 @@ pub fn import_native_chat(
     // One immediate transaction: a half-written import owns the native id,
     // which would hide the chat from the picker with no way to adopt it again,
     // and the ownership check above has to hold until the row is in.
-    let tx = store.begin_immediate()?;
-    if let Some(existing) = store.chat_session_for_native_id(native_id)? {
+    create_chat_worktree(&project, &session.id)?;
+    let inserted = (|| -> Result<Option<StoredChatSession>> {
+        let tx = store.begin_immediate()?;
+        if let Some(existing) = store.chat_session_for_native_id(native_id)? {
+            return Ok(Some(existing));
+        }
+        store.create_chat_session(&session)?;
+        for row in &rows {
+            store.upsert_chat_message(row)?;
+        }
+        store.set_chat_session_active_leaf(&session.id, Some(&leaf))?;
+        tx.commit()?;
+        Ok(None)
+    })();
+    if !matches!(inserted, Ok(None)) {
+        crate::local::git::remove_session_worktree(&project, &session.id);
+    }
+    if let Some(existing) = inserted? {
         return Ok(existing);
     }
-    store.create_chat_session(&session)?;
-    for row in &rows {
-        store.upsert_chat_message(row)?;
-    }
-    store.set_chat_session_active_leaf(&session.id, Some(&leaf))?;
-    tx.commit()?;
     store
         .get_chat_session(&session.id)?
         .ok_or_else(|| anyhow!("chat session is gone"))
 }
+
+/// Restores the chat's worktree if it vanished, and tells the chat about a restore that
+/// this turn, a terminal, a `!` command or a chat sharing the folder made.
+async fn tell_worktree_restore(ctx: &mut TurnCtx) {
+    let (project, session_id) = (ctx.project.clone(), ctx.session_id.clone());
+    let restore = tokio::task::spawn_blocking(move || {
+        let checkout =
+            crate::local::git::ensure_session_worktree(&Store::open()?, &project, &session_id)?;
+        Ok::<_, crate::error::Error>(crate::local::git::take_worktree_restore(checkout.dir()))
+    })
+    .await;
+    match restore {
+        Ok(Ok(Some(restore))) => {
+            let mut part = WirePart::tool(
+                "worktree-restored",
+                WORKTREE_RESTORED_TOOL,
+                "completed",
+                None,
+            );
+            if let Some(state) = part.state.as_mut() {
+                state.input = Some(json!({
+                    "head": restore.head,
+                    "kept": restore.kept.map(|kept| kept.display().to_string()),
+                }));
+            }
+            ctx.upsert_part(part);
+        }
+        Ok(Ok(None)) => {}
+        // The harness opens the same checkout next and fails the turn with this cause.
+        Ok(Err(error)) => eprintln!("orx up: chat {}'s worktree: {error}", ctx.session_id),
+        Err(error) => eprintln!("orx up: chat {}'s worktree check: {error}", ctx.session_id),
+    }
+}
+
+/// A turn's note that the chat's vanished worktree was recreated from Git's record.
+const WORKTREE_RESTORED_TOOL: &str = "worktree_restored";
 
 pub fn session_json(s: &StoredChatSession, busy: bool) -> Value {
     session_json_with(Store::open().ok().as_ref(), s, busy)
@@ -1639,6 +1702,13 @@ pub fn session_json_with(store: Option<&Store>, s: &StoredChatSession, busy: boo
                 "requestedAt": waiting.requested_at,
             })
         });
+    // Shows the banner saying the chat runs in the project's own checkout.
+    let project_checkout = store.and_then(|store| {
+        let project = store.get_local_project(&s.project_id).ok().flatten()?;
+        crate::local::git::session_in_project_checkout(store, &project, &s.id)
+            .map_err(|error| eprintln!("orx up: checkout of {}: {error}", s.id))
+            .ok()
+    });
     // Null when unknown.
     let limit_timer_stopped = store.and_then(|store| {
         store
@@ -1678,6 +1748,7 @@ pub fn session_json_with(store: Option<&Store>, s: &StoredChatSession, busy: boo
         "delegate": delegate,
         "goal": s.goal,
         "limitTimerStopped": limit_timer_stopped,
+        "projectCheckout": project_checkout,
     })
 }
 
@@ -8413,6 +8484,7 @@ impl ChatHost {
                     None,
                 )
             });
+            tell_worktree_restore(&mut ctx).await;
             let profile = ctx
                 .profile
                 .as_deref()

@@ -8753,15 +8753,17 @@ fn project_terminal_root(project_id: &str, session_id: Option<&str>) -> Result<s
     root.map_err(|ApiError(_, message)| anyhow!(message))
 }
 
-/// The worktree the harness will create on its first turn, so a command run
-/// before any message acts on the same checkout the agent sees.
+/// The checkout the chat's agent works in, so a command acts on what the agent sees.
 fn session_checkout_root(
     store: &Store,
     project: &local::model::LocalProject,
     session_id: &str,
 ) -> std::result::Result<std::path::PathBuf, ApiError> {
     match local::git::ensure_session_worktree(store, project, session_id) {
-        Ok(dir) => Ok(crate::paths::canonicalize(&dir).unwrap_or(dir)),
+        Ok(checkout) => {
+            let dir = checkout.into_dir();
+            Ok(crate::paths::canonicalize(&dir).unwrap_or(dir))
+        }
         Err(error) => {
             eprintln!("orx up: session worktree unavailable, using the clone: {error}");
             resolve_checkout_root(store, project, Some(session_id)).map(|(root, _)| root)
@@ -11362,9 +11364,26 @@ async fn create_chat_session(
         created_at: now_ms(),
         updated_at: now_ms(),
     };
-    store.create_chat_session(&session)?;
-    if let Some(disabled) = &disabled_lit_sources {
-        store.set_chat_lit_sources(&session.id, Some(disabled))?;
+    let project = store
+        .get_local_project(&session.project_id)?
+        .ok_or_else(|| not_found("project"))?;
+    let created = {
+        let (project, id) = (project.clone(), session.id.clone());
+        tokio::task::spawn_blocking(move || local::chat::create_chat_worktree(&project, &id))
+            .await
+            .map_err(|e| ApiError::from(anyhow!("worktree task failed: {e}")))?
+    };
+    created?;
+    let stored = store.create_chat_session(&session).and_then(|()| {
+        disabled_lit_sources.as_ref().map_or(Ok(()), |disabled| {
+            store
+                .set_chat_lit_sources(&session.id, Some(disabled))
+                .map(drop)
+        })
+    });
+    if let Err(error) = stored {
+        local::git::remove_session_worktree(&project, &session.id);
+        return Err(error.into());
     }
     state.chat.emit_session(Some(session.clone())).await;
     Ok(Json(

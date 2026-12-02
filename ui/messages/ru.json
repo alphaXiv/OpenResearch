@@ -2884,5 +2884,9 @@
   "chat_instructions_approve": "Одобрить",
   "chat_instructions_decline": "Отклонить",
   "chat_instructions_approved": "Изменение инструкций одобрено",
-  "chat_instructions_declined": "Изменение инструкций отклонено"
+  "chat_instructions_declined": "Изменение инструкций отклонено",
+  "chat_no_worktree_title": "У этого чата нет worktree",
+  "chat_no_worktree_body": "Когда этот чат начался, на диске не было места для worktree, поэтому его изменения попадают прямо в папку проекта, которая может быть вашей собственной рабочей копией. Освободите место на диске в этом чате, а затем начните новый чат для экспериментов.",
+  "chat_worktree_restored": "Worktree этого чата восстановлен на {head}. Незакоммиченные изменения потеряны.",
+  "chat_worktree_restored_kept": "Файлы, найденные на его месте, лежат в {path}."
 }
