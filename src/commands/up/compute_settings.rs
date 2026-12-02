@@ -1,6 +1,79 @@
 use super::*;
 use std::collections::BTreeMap;
 
+pub(super) fn routes() -> Router<AppState> {
+    Router::new()
+        .route(
+            "/api/settings/ssh/config",
+            get(ssh_config).put(save_ssh_config),
+        )
+        .route("/api/settings/hf", get(hf_settings).post(set_hf_token))
+        .route("/api/settings/hf/namespace", post(set_hf_namespace))
+        .route(
+            "/api/settings/tinker",
+            get(tinker_settings).post(set_tinker_key),
+        )
+        .route(
+            "/api/settings/k8s",
+            get(k8s_settings).post(set_k8s_settings),
+        )
+        .route(
+            "/api/settings/modal",
+            get(modal_settings).post(set_modal_token),
+        )
+        .route(
+            "/api/settings/vercel",
+            get(vercel_settings).post(set_vercel),
+        )
+        .route("/api/settings/vercel/scopes", post(vercel_scopes_route))
+        .route(
+            "/api/settings/ssh",
+            get(ssh_settings).post(save_ssh_settings),
+        )
+        .route("/api/settings/ssh/default", post(save_ssh_default))
+        .route("/api/settings/ssh/master", get(ssh_master_status))
+        .route("/api/settings/ssh/preflight", post(ssh_preflight))
+        .route("/api/settings/ssh/hosts", post(add_compute_host))
+        .route(
+            "/api/settings/ssh/hosts/{host}",
+            axum::routing::delete(remove_compute_host),
+        )
+        .route("/api/remote/hosts", get(remote_hosts).post(add_remote_host))
+        .route(
+            "/api/remote/hosts/{host}",
+            axum::routing::delete(remove_remote_host),
+        )
+        .route(
+            "/api/settings/slurm",
+            get(slurm_settings).post(set_slurm_settings),
+        )
+        .route("/api/settings/slurm/preflight", post(slurm_preflight))
+        .route(
+            "/api/settings/ray",
+            get(ray_settings).post(set_ray_settings),
+        )
+        .route("/api/settings/ray/preflight", post(ray_preflight))
+        .route("/api/trackio/projects/{id}/runs", get(trackio_project_runs))
+        .route(
+            "/api/trackio/projects/{id}/runs/{run}/metrics",
+            get(trackio_run_metrics),
+        )
+        .route("/api/settings/trackio/preflight", post(trackio_preflight))
+        .route("/api/settings/compute", get(compute_settings))
+        .route("/api/settings/compute/default", post(set_compute_default))
+        .route("/api/settings/local", get(local_machine_settings))
+        .route("/api/settings/openresearch", get(openresearch_settings))
+        .route("/api/account/openresearch", get(openresearch_account))
+        .route(
+            "/api/settings/openresearch/logout",
+            post(openresearch_logout),
+        )
+        .route(
+            "/api/settings/openresearch/ssh-key",
+            post(add_openresearch_ssh_key),
+        )
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct HfSettings {
