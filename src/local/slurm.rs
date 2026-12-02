@@ -1,13 +1,8 @@
-//! Slurm launch intents: a batch job on a Slurm cluster reached via its login node.
-//! `--host` names an `~/.ssh/config` alias (defaultable in the slurm settings); `--flavor`
-//! asks for GPUs as a GRES spec, `--cpus`/`--mem` for cores and host memory.
-
 use crate::error::{anyhow, Result};
 use crate::jobs::{slurm, BackendDescriptor};
 use crate::store::LaunchSpec;
 use std::collections::BTreeMap;
 
-/// The launch-summary line for a Slurm job that asked for cores or memory.
 pub fn requested_resources(backend: &BackendDescriptor) -> Option<String> {
     if backend.cpus_per_task.is_none() && backend.mem.is_none() {
         return None;
@@ -21,8 +16,6 @@ pub fn requested_resources(backend: &BackendDescriptor) -> Option<String> {
     ))
 }
 
-/// The `exp status` line. Runs launched before cpus/mem were recorded may have
-/// requested them, so an empty descriptor is unknown rather than the default.
 pub fn status_resources(backend: &BackendDescriptor) -> String {
     match requested_resources(backend) {
         Some(resources) => format!("requested {resources}"),
@@ -40,8 +33,6 @@ pub fn launch_spec(args: &crate::ExpRunArgs, command: &str) -> Result<LaunchSpec
     if args.manifest.is_some() {
         return Err(anyhow!("--manifest only applies with --backend k8s."));
     }
-    // HF and Modal CPU shapes would become the nonsense GRES `gpu:cpu-basic` and die
-    // with an opaque sbatch error.
     if let Some(flavor) = &args.flavor {
         let flavor = flavor.trim();
         if flavor.to_ascii_lowercase().starts_with("cpu") && !flavor.eq_ignore_ascii_case("cpu") {
@@ -98,23 +89,17 @@ pub fn launch_spec(args: &crate::ExpRunArgs, command: &str) -> Result<LaunchSpec
     })
 }
 
-/// `#SBATCH` lines: the ones orx writes, where flags beat the saved defaults and neither
-/// leaves the cluster's own, then the user's own arguments, saved before per-run.
 fn directives(
     args: &crate::ExpRunArgs,
     settings: slurm::SlurmSettings,
 ) -> Result<(BTreeMap<String, String>, Vec<String>)> {
     let time_limit_secs =
         slurm::resolve_time_limit(args.timeout.as_deref(), settings.time_limit.as_deref())?;
-    // Worth asking for explicitly on a GPU run: a partition that hands out one core and
-    // `DefMemPerCPU` with it will starve a dataloader feeding an H100.
     let cpus_per_task = args.cpus.or(settings.cpus_per_task).filter(|c| *c > 0);
     let mem = match args.mem.as_deref().or(settings.mem.as_deref()) {
         Some(m) => Some(slurm::parse_mem(m)?),
         None => None,
     };
-    // Some clusters' job-submit plugins refuse a job that names no task count; others refuse
-    // `--ntasks` itself and turn this off.
     let mut directives = BTreeMap::new();
     if settings.request_one_task != Some(false) {
         directives.insert("ntasks".to_string(), "1".to_string());

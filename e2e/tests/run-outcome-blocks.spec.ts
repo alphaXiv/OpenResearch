@@ -81,7 +81,6 @@ test('an agent authors, checks and cites text, cells and bars outcome blocks', a
     expect(output).toContain(line)
   }
 
-  // A figure citation renders block 0; rotate each outcome block to the lead on this single run.
   for (const [kind, file, pattern] of [
     ['text', null, textPattern],
     ['cells', 'cells.xml', cellsPattern],
@@ -105,7 +104,6 @@ test('an agent authors, checks and cites text, cells and bars outcome blocks', a
     }
   }
 
-  // The run page renders all three outcome blocks together at both desktop and narrow widths.
   await page.setViewportSize({ width: 1440, height: 950 })
   await page.getByRole('button', { name: 'Experiments', exact: true }).click()
   await page.getByRole('list', { name: 'Experiments' }).getByRole('button', { name: 'Benchmark results', exact: true }).click()

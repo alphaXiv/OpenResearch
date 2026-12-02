@@ -57,7 +57,6 @@ pub(crate) fn spawn(command: &mut Command, dir: &Path) -> Result<Child> {
         let _ = child.wait();
         return Err(error);
     }
-    // Bash keeps the inherited handle open so a separate supervisor can reopen the job.
     Ok(child)
 }
 
@@ -140,6 +139,8 @@ pub(super) fn job_is_running(dir: &Path) -> io::Result<bool> {
 
 fn active(job: &OwnedHandle) -> io::Result<bool> {
     let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+    // SAFETY: `job` is a live job handle with query access, and `info` is a writable record of
+    // exactly the size passed, matching the requested JobObjectBasicAccountingInformation class.
     if unsafe {
         QueryInformationJobObject(
             job.as_raw_handle(),

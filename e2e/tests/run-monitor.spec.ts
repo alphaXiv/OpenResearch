@@ -6,7 +6,6 @@ import type { Orx, Project } from '../src/orx.ts'
 import type { RunStep } from '../src/run.ts'
 import { expect as baseExpect, send, test } from '../src/test.ts'
 
-// Waits on the run or the agent, which a busy machine slows, get this budget.
 const expect = baseExpect.configure({ timeout: 30_000 })
 
 async function launch(page: Page, agent: Agent, project: Project, title: string, command: string) {
@@ -26,7 +25,6 @@ async function launch(page: Page, agent: Agent, project: Project, title: string,
   return banner
 }
 
-/** The Latest run section of the experiment page in the side pane. */
 const latestRun = (page: Page) => page.locator('section', { has: page.getByRole('heading', { name: 'Latest run', exact: true }) })
 
 async function openRunPage(page: Page, banner: Locator, name: RegExp) {
@@ -34,7 +32,6 @@ async function openRunPage(page: Page, banner: Locator, name: RegExp) {
   await page.getByRole('dialog').getByRole('link', { name }).click()
 }
 
-/** Text as the page writes it, numbers wrapped in direction isolates. */
 const said = (text: string) => new RegExp(text.replace(/\d+/g, (n) => `[⁦⁨]?${n}[⁩]?`))
 
 const stepsOf = async (page: Page, orx: Orx, runId: string) => {
@@ -42,13 +39,11 @@ const stepsOf = async (page: Page, orx: Orx, runId: string) => {
   return { monitor, x: (monitor.series.loss ?? []).map(([x]: [number]) => x) as number[] }
 }
 
-/** The text of each drawn row's cell under the column headed `name`, newest first. */
 const column = (table: Locator, name: string) => table.evaluate((root, colName) => {
   const index = Array.from(root.querySelectorAll('thead th')).findIndex((head) => head.textContent === colName)
   return Array.from(root.querySelectorAll<HTMLTableRowElement>('tbody tr:not([aria-hidden])')).map((row) => row.cells[index]?.textContent?.replace(/[⁦-⁩]/g, ''))
 }, name)
 
-/** The shell an agent runs to settle the open flag of `run` the way `choice` says. */
 const settle = (exp: string, run: string, choice: string, reason: string) =>
   `f=$(orx exp status ${exp} --run ${run} --json | ${process.execPath} -e 'const status = JSON.parse(require("node:fs").readFileSync(0, "utf8")); console.log(status.flags.findLast((flag) => !["kept", "stopped"].includes(flag.state)).id)') && orx exp flag ${run} --flag "$f" --${choice} --reason '${reason}'`
 
@@ -294,7 +289,6 @@ test('a run with a metric and virtualized rows follows live updates and holds sc
   await expect(control).toHaveText(said('30 new rows'))
   expect(await under()).toEqual(reading)
 
-  // The second batch crosses the 2,048-row cap where the oldest rows leave.
   runs.release(moreGate)
   await expect(control).toHaveText(said('60 new rows'))
   expect(await under()).toEqual(reading)

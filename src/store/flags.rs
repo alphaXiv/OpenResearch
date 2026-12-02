@@ -10,32 +10,22 @@ pub(crate) fn flag_ask_dedupe(request: Option<&str>) -> String {
     format!("ask:{}", request.unwrap_or_default())
 }
 
-/// A flag to append to a run's journal, with the notice each chat it wakes is sent.
 pub(crate) struct NewFlag {
     pub run_id: String,
-    /// The flag as the journal keeps it: id, source, fingerprint, sentence, evidence.
     pub body: Value,
-    /// Chat, then the frozen wake text.
     pub wakes: Vec<(String, String)>,
-    /// What wakes the same chats instead when a look's flag is noted under one still open.
     pub noted: Vec<(String, String)>,
-    /// Raised only while the run has no flag still open, so one trouble wakes once.
     pub only_if_clear: bool,
 }
 
-/// What became of a flag asked to be raised.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Raise {
     Raised,
-    /// The run was cancelled or its stop was accepted.
     Stopped,
-    /// The run raised this fingerprint before.
     Repeated,
-    /// The run has a flag still open.
     Waits,
 }
 
-/// What a run's journal holds of one flag or choice.
 #[derive(Debug, Clone)]
 pub(crate) struct FlagEvent {
     pub seq: i64,
@@ -44,7 +34,6 @@ pub(crate) struct FlagEvent {
     pub body: Value,
 }
 
-/// How far a notice that wakes a chat with a flag got.
 #[derive(Debug, Clone)]
 pub(crate) struct FlagNotice {
     pub id: i64,
@@ -55,24 +44,19 @@ pub(crate) struct FlagNotice {
     pub attached: bool,
     pub delivered: bool,
     pub retired: bool,
-    /// The state of the turn that carries it, once there is one.
     pub turn: Option<String>,
 }
 
-/// A choice on one run's flag, with the notices it wakes chats with: chat, then frozen text.
 pub(crate) struct FlagChoice {
     pub run_id: String,
     pub body: Value,
     pub wakes: Vec<(String, String)>,
 }
 
-/// What recording a choice did.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Chosen {
     Recorded,
-    /// A choice with this request id is already kept.
     Repeated,
-    /// Another choice settled the flag first.
     Settled,
 }
 
@@ -80,7 +64,6 @@ fn settles(event: &FlagEvent) -> bool {
     event.kind == "choice" && matches!(event.body["c"].as_str(), Some("keep" | "stop"))
 }
 
-/// The id of the run's newest flag no choice settled.
 pub(super) fn open_flag(events: &[FlagEvent]) -> Option<&str> {
     let settled: BTreeSet<&str> = events
         .iter()
@@ -96,7 +79,6 @@ pub(super) fn open_flag(events: &[FlagEvent]) -> Option<&str> {
 }
 
 impl Store {
-    /// A claim can still be withdrawn until a chat turn has frozen its payload.
     pub(crate) fn retire_unadmitted_flag_wakes(&self, now: i64) -> Result<()> {
         self.conn.execute(
             "UPDATE flag_wakes AS w SET retired_at = ?1, client_turn_id = NULL,
@@ -129,7 +111,6 @@ impl Store {
         Ok(())
     }
 
-    /// Revalidates and reads one claim inside the transaction that admits its chat turn.
     pub(crate) fn admit_flag_wakes(&self, chat: &str, turn: &str, now: i64) -> Result<Vec<String>> {
         self.retire_unadmitted_flag_wakes(now)?;
         self.conn.execute(
@@ -180,8 +161,6 @@ impl Store {
         Ok(bodies)
     }
 
-    /// The run's flags, the choices made on them and what looks noted while one was open,
-    /// oldest first.
     pub(crate) fn run_flag_events(&self, run_id: &str) -> Result<Vec<FlagEvent>> {
         let mut stmt = self.conn.prepare(
             "SELECT seq, kind, created_at, body_json FROM run_monitor_events
@@ -210,7 +189,6 @@ impl Store {
         Ok(events)
     }
 
-    /// The notices that woke, or will wake, chats with the run's flags.
     pub(crate) fn run_flag_notices(&self, run_id: &str) -> Result<Vec<FlagNotice>> {
         let mut stmt = self.conn.prepare(
             "SELECT n.chat_session_id, n.dedupe, n.client_turn_id IS NOT NULL,
@@ -259,7 +237,6 @@ impl Store {
         Ok(())
     }
 
-    /// A recovered prompt keeps the same wakes, with delivery confirmed by its new turn.
     pub(crate) fn reattach_flag_wakes(
         tx: &rusqlite::Transaction<'_>,
         chat: &str,
@@ -276,7 +253,6 @@ impl Store {
         Ok(())
     }
 
-    /// Released Retry can complete the carrying turn with only its base prompt.
     pub(crate) fn retire_unconfirmed_flag_attachments(
         &self,
         chat: Option<&str>,
@@ -300,7 +276,6 @@ impl Store {
         Ok(runs.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Runs with a flag no one chose on whose wake ended: retired, or its turn finished or failed.
     pub(crate) fn flag_follow_up_runs(&self, turn: Option<(&str, &str)>) -> Result<Vec<String>> {
         let (chat, client_turn_id) = turn.unzip();
         let mut stmt = self.conn.prepare(
@@ -381,7 +356,6 @@ impl Store {
         )? == 1)
     }
 
-    /// An attached flag can only be sent as part of its owning turn.
     pub(crate) fn attach_flag_notice(
         &self,
         run: &str,
@@ -426,8 +400,6 @@ impl Store {
         Ok(runs.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// Appends each flag that still applies, with the notices that wake its chats, in one
-    /// transaction. Returns what became of each.
     pub(crate) fn raise_flags(&self, flags: &[NewFlag], now: i64) -> Result<Vec<Raise>> {
         let tx = self.begin_immediate()?;
         let raised = self.append_flags(flags, now)?;
@@ -435,8 +407,6 @@ impl Store {
         Ok(raised)
     }
 
-    /// [`Self::raise_flags`] inside a caller's transaction. A flag whose fingerprint the run has
-    /// raised before is not raised again; another run of the experiment raises it afresh.
     pub(crate) fn append_flags<'a>(
         &self,
         flags: impl IntoIterator<Item = &'a NewFlag>,
@@ -484,12 +454,6 @@ impl Store {
         Ok(raised)
     }
 
-    /// Keeps a choice on a run's flag, and on the other flags of its look an Ask takes along,
-    /// with the notices each wakes chats with, in one transaction, so they wake as one turn.
-    /// The first choice is the one asked for: nothing is kept when another choice settled its
-    /// flag first, the run's stop was accepted first, or this request was kept already; a flag
-    /// taken along is skipped if settled or stopping. A Stop's `stop` accepts the run's cancel with who
-    /// asked in the same transaction, so the choice and the stop's words are one winner's.
     pub(crate) fn record_flag_choices(
         &self,
         choices: &[FlagChoice],

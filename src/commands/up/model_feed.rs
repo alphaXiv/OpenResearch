@@ -1,8 +1,3 @@
-//! The model feed openresearch.sh publishes: the models the picker lists as Free first, the nudge
-//! it shows people with free models on, the models released lately, and the free endpoints OpenCode
-//! runs as providers. `orx up` keeps the feed in the cache directory as served, and the dashboard
-//! reads it from `/api/model-feed`.
-
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -15,31 +10,25 @@ use super::public_feed::PublicFeed;
 use super::ApiError;
 use crate::error::{anyhow, Result};
 
-/// What orx reads of the feed. Its fields only grow, so unknown ones are ignored, and an item
-/// holding a value this orx doesn't know is dropped, never the whole feed.
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub(super) struct ModelFeed {
     #[serde(deserialize_with = "known_items")]
     featured: Vec<FeaturedModel>,
     #[serde(deserialize_with = "known_item")]
     nudge: Option<ModelNudge>,
-    /// Served as each release's line key and day, which the picker marks New by.
     #[serde(
         default,
         deserialize_with = "known_items",
         serialize_with = "release_days"
     )]
     releases: Vec<ModelRelease>,
-    /// Read where OpenCode starts, and by the picker as models of their own.
     #[serde(default, deserialize_with = "known_items", skip_serializing)]
     endpoints: Vec<HostedEndpoint>,
 }
 
-/// An OpenAI-compatible endpoint whose models are free to everyone with free models on.
 #[derive(Debug, Deserialize)]
 #[serde(try_from = "EndpointWire")]
 pub(crate) struct HostedEndpoint {
-    /// OpenCode's provider id for it, which outlives a change to its address.
     pub(crate) id: String,
     pub(crate) base_url: reqwest::Url,
     pub(crate) key: String,
@@ -96,7 +85,6 @@ pub(crate) struct HostedModel {
     icon: Option<ModelIcon>,
 }
 
-/// An image that replaces the mark the picker matches from the model's name.
 #[derive(Debug, Serialize, Deserialize)]
 struct ModelIcon {
     #[serde(rename = "type")]
@@ -114,12 +102,10 @@ enum IconType {
 
 #[derive(Debug, Deserialize)]
 struct ModelRelease {
-    /// models.dev's canonical `provider/id`.
     model: String,
     date: Day,
 }
 
-/// A calendar day, `YYYY-MM-DD`, so days order as strings.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String")]
 pub(super) struct Day(String);
@@ -141,7 +127,6 @@ impl TryFrom<String> for Day {
     }
 }
 
-/// Releases keyed the way the picker groups models, each with the earliest day any names it.
 fn release_days<S: Serializer>(
     releases: &[ModelRelease],
     serializer: S,
@@ -202,12 +187,10 @@ pub(super) fn known_item<'de, D: Deserializer<'de>, T: DeserializeOwned>(
     Ok(Option::<Value>::deserialize(item)?.and_then(|item| serde_json::from_value(item).ok()))
 }
 
-/// The cached feed where losing it costs nothing: the next fetch rewrites an unreadable cache.
 fn cached() -> Option<ModelFeed> {
     FEED.read::<ModelFeed>().ok()
 }
 
-/// The endpoints OpenCode is given as providers: none while free models are off.
 pub(crate) fn hosted_endpoints() -> Vec<HostedEndpoint> {
     if !crate::local::harness::opencode::free_models_offered() {
         return Vec::new();
@@ -215,7 +198,6 @@ pub(crate) fn hosted_endpoints() -> Vec<HostedEndpoint> {
     cached().map(|feed| feed.endpoints).unwrap_or_default()
 }
 
-/// Fails a turn on a hosted model OpenCode isn't given now, saying why: OpenCode itself would only go idle.
 pub(crate) fn ensure_offered(model: &str) -> Result<()> {
     let Some((provider, id)) = model
         .split_once('/')
@@ -242,9 +224,6 @@ pub(crate) fn ensure_offered(model: &str) -> Result<()> {
     }
 }
 
-/// Adds to the agents' models what the feed knows of them. Claude Code gets each Anthropic release it runs
-/// but doesn't list yet, beside the version it does: it lists the models its build knew of and runs any id,
-/// so a release reaches the picker, and sub-agents, before an update lists it. A hosted model gets its icon.
 pub(super) fn annotate_models(payload: &mut Value) {
     if let Some(feed) = cached() {
         annotate(payload, &feed);
@@ -286,8 +265,6 @@ fn hosted_icon<'a>(endpoints: &'a [HostedEndpoint], id: &str) -> Option<&'a Mode
         .as_ref()
 }
 
-/// Where `release` goes among Claude Code's `models`, and the model it adds: none when it's listed, isn't
-/// Anthropic's, or has no older version listed to stand beside.
 fn unlisted_release(models: &[Value], release: &str) -> Option<(usize, Value)> {
     use crate::local::model_routes::{canonical, parse};
 
@@ -341,8 +318,6 @@ pub(super) static FEED: PublicFeed = PublicFeed {
     absent: None,
 };
 
-/// Keeps the feed current. A new feed re-reads the agents' models, since the releases it dates can add
-/// one to Claude Code's, and re-detects OpenCode, whose providers include its endpoints.
 pub(super) fn spawn_refresh(state: super::AppState) {
     FEED.spawn_refresh::<ModelFeed, _, _>(move || {
         let state = state.clone();
@@ -350,7 +325,6 @@ pub(super) fn spawn_refresh(state: super::AppState) {
     });
 }
 
-/// The cached feed, or the empty one before the first fetch lands.
 pub(super) async fn model_feed() -> std::result::Result<Json<ModelFeed>, ApiError> {
     Ok(Json(FEED.read::<ModelFeed>()?))
 }

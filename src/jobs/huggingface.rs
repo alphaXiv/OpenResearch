@@ -1,14 +1,3 @@
-//! Hugging Face Jobs client — the REST surface behind `hf jobs`.
-//!
-//! Paths and body shapes mirror huggingface_hub's `hf_api.py`/`_jobs_api.py`:
-//!   POST {endpoint}/api/jobs/{namespace}            run a job
-//!   GET  {endpoint}/api/jobs/{namespace}/{id}       inspect
-//!   GET  {endpoint}/api/jobs/{namespace}/{id}/logs  SSE log stream, `?tail=N` for the last N lines
-//!   POST {endpoint}/api/jobs/{namespace}/{id}/cancel
-//!   GET  {endpoint}/api/whoami-v2                   token → namespace
-//! Wire fields are camelCase; `timeoutSeconds` is integer seconds; auth is a
-//! plain `Bearer` header on every call including the log stream.
-
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::path::Path;
@@ -23,7 +12,6 @@ use serde_json::json;
 use super::managed_env::ManagedEnv;
 use crate::error::{anyhow, Result};
 
-/// Prints the job JSON, or exits 1 after printing `{"failed": "staging" | "job", "status", "message"}`.
 const SOURCE_LAUNCHER: &str = r#"
 import contextlib, json, sys
 from huggingface_hub import HfApi
@@ -76,7 +64,6 @@ pub fn endpoint() -> String {
     std::env::var("HF_ENDPOINT").unwrap_or_else(|_| "https://huggingface.co".to_string())
 }
 
-/// Which link of the resolution chain produced the token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TokenSource {
     Env,
@@ -84,14 +71,10 @@ pub enum TokenSource {
     HfCache,
 }
 
-/// Resolve the HF token: `HF_TOKEN` env first, then the box's synced env file
-/// (`~/.openresearch/env` — where the org credential/env-var lands, invisible
-/// to non-interactive shells), then the hf CLI's token file.
 pub fn resolve_token() -> Result<String> {
     resolve_token_with_source().map(|(tok, _)| tok)
 }
 
-/// `resolve_token`, but also reports which source won (settings UI).
 pub fn resolve_token_with_source() -> Result<(String, TokenSource)> {
     if let Ok(tok) = std::env::var("HF_TOKEN") {
         let tok = tok.trim().to_string();
@@ -130,7 +113,6 @@ fn http() -> &'static Client {
     })
 }
 
-/// `flavor`'s price on Hugging Face Jobs, from the public hardware list.
 pub async fn hardware_price(endpoint: &str, flavor: &str) -> Result<crate::store::Quote> {
     hardware_price_with(http(), endpoint, flavor).await
 }
@@ -195,10 +177,8 @@ pub struct JobStatus {
 pub struct JobInfo {
     pub id: String,
     pub status: JobStatus,
-    /// ISO 8601; None until the job runs.
     #[serde(default)]
     pub started_at: Option<String>,
-    /// ISO 8601; None until the job ends.
     #[serde(default)]
     pub finished_at: Option<String>,
 }
@@ -224,20 +204,15 @@ async fn check(res: reqwest::Response, what: &str) -> Result<reqwest::Response> 
     ))
 }
 
-/// whoami-v2 as orx reads it: the one parser, shared by launch, preflight, Settings and the
-/// watcher, so the membership rule and the job permission are read the same way everywhere.
 #[derive(Debug, Clone, Deserialize)]
 pub struct WhoAmI {
     pub name: String,
     #[serde(default)]
     pub orgs: Vec<OrgSummary>,
-    /// Kept as JSON: its shape varies by token kind, and an unexpected one must not make the
-    /// account unreadable, only the job permission unknown.
     #[serde(default)]
     auth: serde_json::Value,
 }
 
-/// An organization the token's account belongs to, as whoami-v2 describes it.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OrgSummary {
@@ -250,8 +225,6 @@ pub struct OrgSummary {
     pub role: Option<String>,
 }
 
-/// A namespace the token's account is neither nor a member of. One wording for every surface;
-/// each surface adds only how to change the choice there.
 #[derive(Debug, Clone)]
 pub struct NotMember {
     pub account: String,
@@ -273,7 +246,6 @@ impl std::fmt::Display for NotMember {
 }
 
 impl WhoAmI {
-    /// Jobs can launch in `namespace` only when it is the account or one of its organizations.
     pub fn check_member(&self, namespace: &str) -> std::result::Result<(), NotMember> {
         if self.name == namespace || self.orgs.iter().any(|org| org.name == namespace) {
             return Ok(());
@@ -288,9 +260,6 @@ impl WhoAmI {
         })
     }
 
-    /// Can this token submit jobs in `namespace`? `None` when the token doesn't say.
-    /// A fine-grained token counts only a global grant or the grant scoped to `namespace`:
-    /// `job.write` on the personal account doesn't let it launch in an organization.
     pub fn jobs_write(&self, namespace: &str) -> Option<bool> {
         let token = &self.auth["accessToken"];
         match token["role"].as_str() {
@@ -330,15 +299,12 @@ pub async fn who(token: &str) -> Result<WhoAmI> {
     Ok(check(res, "whoami").await?.json().await?)
 }
 
-/// The token's account name — the default jobs namespace.
 pub async fn whoami(token: &str) -> Result<String> {
     Ok(who(token).await?.name)
 }
 
-/// The account or organization jobs launch in and are billed to, when the user chose one.
 pub const NAMESPACE: &str = "ORX_HF_NAMESPACE";
 
-/// The chosen namespace and where it came from: a non-empty process value, then the synced env.
 pub fn saved_namespace() -> Option<(String, &'static str)> {
     let present = |v: String| Some(v.trim().to_string()).filter(|v| !v.is_empty());
     std::env::var(NAMESPACE)
@@ -352,7 +318,6 @@ pub fn saved_namespace() -> Option<(String, &'static str)> {
         })
 }
 
-/// The chosen namespace when the token's account is it or a member of it; the account otherwise.
 pub fn pick_namespace(who: &WhoAmI, saved: Option<&str>) -> std::result::Result<String, NotMember> {
     match saved {
         None => Ok(who.name.clone()),
@@ -360,8 +325,6 @@ pub fn pick_namespace(who: &WhoAmI, saved: Option<&str>) -> std::result::Result<
     }
 }
 
-/// Where this token's jobs launch: one whoami call, checked against the chosen namespace.
-/// Launch and preflight errors are what agents read, so they name the command that changes it.
 pub async fn jobs_namespace(token: &str) -> Result<String> {
     let who = who(token).await?;
     let saved = saved_namespace();
@@ -387,8 +350,6 @@ pub async fn jobs_namespace(token: &str) -> Result<String> {
     Ok(namespace)
 }
 
-/// After a 404 for job `job_id` in `namespace`: `None` when the token's account is `namespace`
-/// or a member of it, so the job is gone; otherwise why the 404 proves nothing.
 pub(crate) fn unseen(who: &WhoAmI, namespace: &str, job_id: &str) -> Option<String> {
     who.check_member(namespace).err().map(|_| {
         format!(
@@ -400,7 +361,6 @@ pub(crate) fn unseen(who: &WhoAmI, namespace: &str, job_id: &str) -> Option<Stri
     })
 }
 
-/// The private bucket `sync_job_volume` stages each run's source into.
 const STAGING_BUCKET: &str = "jobs-artifacts";
 
 pub fn staging_forbidden(namespace: &str) -> String {
@@ -413,8 +373,6 @@ pub fn staging_forbidden(namespace: &str) -> String {
     )
 }
 
-/// Whether the token can do what source staging does first: create the staging bucket, or
-/// read it when it already exists. Creating it early is harmless; staging creates the same one.
 pub async fn can_stage_source(token: &str, namespace: &str) -> Result<bool> {
     let url = format!("{}/api/buckets/{namespace}/{STAGING_BUCKET}", endpoint());
     let unreachable = |e: reqwest::Error| anyhow!("Could not reach Hugging Face: {}", e);
@@ -460,9 +418,6 @@ pub struct JobSubmission {
     pub labels: HashMap<String, String>,
 }
 
-/// Sync the immutable archive into the private `jobs-artifacts` bucket and
-/// mount it into the Job. The digest-derived remote name makes retries upload
-/// nothing when the exact source was already staged.
 pub async fn run_job_with_source(
     token: &str,
     namespace: &str,
@@ -537,7 +492,6 @@ pub async fn run_job_with_source(
     })
 }
 
-/// A step of `SOURCE_LAUNCHER` that failed.
 #[derive(Deserialize)]
 struct LaunchFailure {
     failed: String,
@@ -595,7 +549,6 @@ pub async fn inspect_job(token: &str, namespace: &str, job_id: &str) -> Result<O
     Ok(Some(job))
 }
 
-/// False when HF answers 404, as for [`inspect_job`].
 pub async fn cancel_job(token: &str, namespace: &str, job_id: &str) -> Result<bool> {
     let res = http()
         .post(format!(
@@ -619,41 +572,30 @@ pub async fn cancel_job(token: &str, namespace: &str, job_id: &str) -> Result<bo
 /// marker on the pieces; a replay may split a line that the live stream sent whole.
 const PARTIAL_EVENT: usize = 16 * 1024;
 
-/// Lines a reconnect asks for first. A tail that does not reach back past what was kept may
-/// have skipped output, so the reconnect falls back to the whole replay.
 const RESUME_TAIL: usize = 100;
 
-/// Where the run log left off: the timestamp of the newest line kept, and how many bytes of
-/// lines carrying it were written, so a replay chunked differently resumes at the same byte.
 #[derive(Default, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LogResume {
     key: String,
     tied: u64,
 }
 
-/// One connection's progress through the events HF replays.
 struct Pass {
-    /// Bytes of lines at the resume timestamp this replay has yet to repeat.
     tied: u64,
     caught_up: bool,
-    /// The previous event was a piece of a longer line, so this one continues it.
     continues: bool,
     line: Line,
 }
 
-/// What a replayed line is to the resume point; a continuation inherits its line's.
 #[derive(Clone, Copy, PartialEq)]
 enum Line {
     Kept,
     Tied,
     Skipped,
-    /// Kept without moving the resume point: unstamped, or stamped earlier after catching up.
     Untracked,
 }
 
 impl LogResume {
-    /// The part of `event` not yet written, judged by the timestamp of the line it belongs to.
-    /// Only the replay is filtered, as for [`crate::jobs::kubernetes::LogResume`].
     fn admit<'a>(&mut self, pass: &mut Pass, key: Option<String>, event: &'a [u8]) -> &'a [u8] {
         if !pass.continues {
             pass.line = match key {
@@ -688,21 +630,12 @@ impl LogResume {
     }
 }
 
-/// How one connection to the log stream ended.
 enum Ended {
     Closed,
     Idle,
-    /// The tail began after what was kept.
     Gap,
 }
 
-/// Follows the job's SSE log stream from `resume`, handing `sink` new lines' bytes with the
-/// resume point past them. A line gets back the newline the stream strips, unless it continues
-/// in the next event.
-///
-/// The server replays its retained history on every connection, so a reconnect asks for a
-/// short tail and drops what `resume` says was written. True when the server closed the stream;
-/// false after `idle` without log data, which keep-alive comments do not count as.
 pub async fn stream_logs(
     token: &str,
     namespace: &str,
@@ -769,14 +702,12 @@ async fn stream_once(
             Ok(Ok(Some(c))) => c,
         };
         buf.extend_from_slice(&chunk);
-        // One hand-off per chunk, since each moves the resume point the caller saves.
         let mut batch = Vec::new();
-        // SSE frames are newline-delimited; process complete lines only.
         while let Some(pos) = buf.iter().position(|b| *b == b'\n') {
             let line: Vec<u8> = buf.drain(..=pos).collect();
             let line = String::from_utf8_lossy(&line);
             let Some(json) = line.trim_end().strip_prefix("data: ") else {
-                continue; // keep-alive comments, event: lines, blanks
+                continue;
             };
             let Ok(event) = serde_json::from_str::<LogEvent>(json) else {
                 continue;
@@ -815,7 +746,6 @@ async fn stream_once(
     }
 }
 
-/// Parse a human duration ("90s", "30m", "4h", "1d", or bare seconds).
 pub fn parse_timeout(value: &str) -> Result<u64> {
     let v = value.trim();
     let (num, factor) = match v.chars().last() {

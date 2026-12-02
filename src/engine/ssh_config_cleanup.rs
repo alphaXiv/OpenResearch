@@ -7,11 +7,9 @@ use crate::error::Result;
 use crate::jobs::BackendDescriptor;
 
 impl Engine {
-    /// Refresh sharing only after this store's legacy supervisors release ownership.
     pub fn retire_ssh_config(&self, home: &Path) -> Result<bool> {
         let store = self.store();
         let transaction = store.begin_immediate()?;
-        // LIMIT -1 also includes terminal rows whose legacy supervisor may still be exiting.
         for run in store.list_runs(usize::MAX)? {
             if self.memory().locks.holds(&run.id) {
                 continue;

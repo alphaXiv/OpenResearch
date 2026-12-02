@@ -1,5 +1,3 @@
-//! Independent literature retrieval primitives for the main agent.
-
 use crate::client::{
     discover_openalex, discover_papers_by_embedding, discover_papers_by_keyword, discover_pubmed,
     LitHit, OpenAlexDiscoveryOptions, PaperDiscoveryOptions, PubmedDiscoveryOptions,

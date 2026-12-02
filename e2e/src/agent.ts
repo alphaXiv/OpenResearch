@@ -1,4 +1,3 @@
-/** The test's side of the fake agent: scripts its turns and holds them at named points. @module */
 import { createServer, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
@@ -45,15 +44,12 @@ export async function startAgentScripts() {
 
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-    /** The next prompt containing, or matching, `match` plays `steps`, once. */
     script(match: string | RegExp, steps: Step[]) {
       scripts.push({ match, steps })
     },
-    /** The next chat session the agent starts stops at `name` before orx can send it a prompt. */
     holdStart(name: string) {
       starts.push(name)
     },
-    /** Resolves once a turn stops at `{ hold: name }`. */
     reached(name: string) {
       return hold(name).reached.promise
     },
@@ -63,7 +59,6 @@ export async function startAgentScripts() {
       entry.response.end()
       holds.delete(name)
     },
-    /** What the test left behind: scripts no prompt used, prompts no script matched. */
     finish() {
       const problems = [
         ...scripts.map(({ match }) => `No prompt used the script for ${typeof match === 'string' ? JSON.stringify(match) : match}`),

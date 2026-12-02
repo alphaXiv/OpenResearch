@@ -1,9 +1,3 @@
-//! The signed-in user's alphaXiv library, read with this computer's own alphaXiv
-//! tokens: `orx login` signs in at alphaXiv as a native app (RFC 8252), or with a
-//! code approved on another device (RFC 8628), and keeps them owner-only in the
-//! config directory. A host without its own reads with the access token an
-//! attached laptop forwards.
-
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -15,24 +9,19 @@ use sha2::{Digest, Sha256};
 use crate::config;
 use crate::error::{anyhow, Result};
 
-/// alphaXiv's public OAuth client for OpenResearch on the desktop.
 const CLIENT_ID: &str = "openresearch-desktop";
 const SCOPE: &str = "openid email profile";
 const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
-/// RFC 8628 §3.5: each `slow_down` lengthens the polling interval by this much.
 const SLOW_DOWN: Duration = Duration::from_secs(5);
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const PROFILE_TTL: Duration = Duration::from_secs(600);
 const MAX_PROFILE_AREAS: usize = 20;
-/// A laptop renews the access token it forwards below this much life, so a
-/// host's copy lasts at least this long after the laptop goes offline.
 const FORWARDED_MIN_LIFE: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Debug)]
 pub enum NotConnected {
     SignedOut,
-    /// The access token an attached laptop forwarded expired or was refused.
     ForwardedLapsed,
 }
 impl std::fmt::Display for NotConnected {
@@ -57,7 +46,6 @@ impl std::fmt::Display for HttpFailure {
 }
 impl std::error::Error for HttpFailure {}
 
-/// alphaXiv's token endpoint refused a grant, with its OAuth error code (RFC 6749 §5.2).
 #[derive(Debug)]
 struct Refused {
     status: reqwest::StatusCode,
@@ -81,7 +69,6 @@ fn refusal(error: &crate::error::Error) -> Option<&str> {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Tokens {
-    /// The alphaXiv that issued them, the only one they work at.
     api_url: String,
     access_token: String,
     refresh_token: String,
@@ -96,8 +83,6 @@ struct TokenResponse {
     id_token: Option<String>,
 }
 
-/// An access token without the refresh token that renews it: what a laptop
-/// forwards to a host it is attached to, which never refreshes it.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Access {
@@ -127,8 +112,6 @@ impl Tokens {
     }
 }
 
-/// One trip to alphaXiv's sign-in: a loopback redirect, PKCE, and a nonce the
-/// id_token must carry back.
 pub struct Authorization {
     pub url: String,
     pub state: String,
@@ -176,8 +159,6 @@ impl Authorization {
         })
     }
 
-    /// Redeems the callback's `code` for the tokens to keep and the id_token
-    /// OpenResearch signs in with.
     pub async fn redeem(&self, code: &str) -> Result<(Tokens, String)> {
         let mut response = token_request(
             &self.api_url,
@@ -198,12 +179,8 @@ impl Authorization {
     }
 }
 
-/// A sign-in approved in a browser on any device (RFC 8628), for a computer that
-/// alphaXiv can't send a browser back to.
 pub struct DeviceAuthorization {
-    /// alphaXiv's page that approves it, with the code filled in.
     pub url: String,
-    /// What that page shows, so the user can tell it is this sign-in.
     pub code: String,
     api_url: String,
     device_code: String,
@@ -264,7 +241,6 @@ impl DeviceAuthorization {
             })
             .ok_or_else(|| anyhow!("alphaXiv returned an incorrect sign-in code."))?;
 
-        // The link is shown to the user and opened by the dashboard, so it must lead to alphaXiv.
         let site = url::Url::parse(&config::alphaxiv_web_url())?;
         let bare = |url: &url::Url| {
             url.host_str()
@@ -289,8 +265,6 @@ impl DeviceAuthorization {
         })
     }
 
-    /// Waits for the user to approve the sign-in, then returns the tokens to keep
-    /// and the id_token OpenResearch signs in with.
     pub async fn redeem(&self) -> Result<(Tokens, String)> {
         let expired = || {
             anyhow!("The sign-in code expired before it was approved. Try again for a new code.")
@@ -313,7 +287,6 @@ impl DeviceAuthorization {
                 Err(error) => error,
             };
             match refusal(&error) {
-                // alphaXiv rules on a late approval; the deadline only ends a code it never settles.
                 Some("authorization_pending" | "slow_down")
                     if tokio::time::Instant::now() >= deadline =>
                 {
@@ -333,9 +306,6 @@ impl DeviceAuthorization {
     }
 }
 
-/// The id_token's `nonce`. Its signature needs no check here: it came straight
-/// from alphaXiv's token endpoint (OIDC Core 3.1.3.7), and OpenResearch
-/// verifies it before trusting it.
 fn id_token_nonce(id_token: &str) -> Option<String> {
     jwt_claim(id_token, "nonce")
 }
@@ -385,13 +355,10 @@ fn forwarded_path() -> PathBuf {
     config::config_dir().join("alphaxiv-forwarded.json")
 }
 
-/// Own or forwarded; a forwarded token that lapsed still counts, so agents
-/// don't restart each time a laptop goes offline.
 pub fn signed_in() -> bool {
     signed_in_checked().unwrap_or(false)
 }
 
-/// [`signed_in`], with an error when the token files cannot be checked.
 pub fn signed_in_checked() -> std::io::Result<bool> {
     Ok(tokens_path().try_exists()? || forwarded_path().try_exists()?)
 }
@@ -428,9 +395,6 @@ async fn lock() -> Result<crate::file_lock::FileLock> {
     .await??)
 }
 
-/// Keeps `tokens`, and the OpenResearch `credentials` they signed in with, in
-/// place of any others, revoking the tokens they replace. On failure neither
-/// changes.
 pub async fn store(tokens: &Tokens, credentials: Option<&config::Credentials>) -> Result<()> {
     let lock = lock().await?;
     let previous = load();
@@ -451,7 +415,6 @@ pub async fn store(tokens: &Tokens, credentials: Option<&config::Credentials>) -
     Ok(())
 }
 
-/// Revokes the refresh token at alphaXiv, best effort.
 pub async fn revoke(tokens: &Tokens) {
     let _ = crate::client::http()
         .post(format!("{}/auth/oauth2/revoke", tokens.api_url))
@@ -465,7 +428,6 @@ pub async fn revoke(tokens: &Tokens) {
         .await;
 }
 
-/// Forgets the stored tokens, revoking them first.
 pub async fn sign_out() -> Result<()> {
     if !tokens_path().exists() {
         return Ok(());
@@ -477,8 +439,6 @@ pub async fn sign_out() -> Result<()> {
     remove(tokens_path())
 }
 
-/// Keeps the access token an attached laptop forwarded, as sent, so fields a
-/// newer laptop adds survive. It is only ever sent to this computer's alphaXiv.
 pub fn keep_forwarded(body: &[u8]) -> Result<()> {
     let rejected = |message: String| HttpFailure {
         status: reqwest::StatusCode::BAD_REQUEST,
@@ -507,8 +467,6 @@ pub fn forget_forwarded() -> Result<()> {
     remove(forwarded_path())
 }
 
-/// This computer's own access token for a host it is attached to, renewed
-/// early; `None` while signed out.
 pub async fn forwardable() -> Result<Option<Access>> {
     let min_life_ms = config::paced(FORWARDED_MIN_LIFE).as_millis() as i64;
     match fresh_tokens(None, min_life_ms).await {
@@ -518,8 +476,6 @@ pub async fn forwardable() -> Result<Option<Access>> {
     }
 }
 
-/// This computer's own sign-in, else the access token an attached laptop
-/// forwarded, which only that laptop renews.
 async fn access(rejected: Option<String>) -> Result<Access> {
     if tokens_path().exists() {
         return Ok(fresh_tokens(rejected, 60_000).await?.into());
@@ -548,11 +504,7 @@ async fn access(rejected: Option<String>) -> Result<Access> {
     Ok(forwarded)
 }
 
-/// The stored tokens, refreshed when the access token has under `min_life_ms`
-/// left or is the one alphaXiv just `rejected`.
 async fn fresh_tokens(rejected: Option<String>, min_life_ms: i64) -> Result<Tokens> {
-    // A task of its own, so a caller that gives up mid-refresh can't drop the
-    // rotated refresh token before it is saved.
     tokio::spawn(async move {
         let fresh = |tokens: &Tokens| {
             Some(&tokens.access_token) != rejected.as_ref()
@@ -564,7 +516,6 @@ async fn fresh_tokens(rejected: Option<String>, min_life_ms: i64) -> Result<Toke
         }
 
         let _lock = lock().await?;
-        // Another process may have refreshed them while this one waited.
         let tokens = load().ok_or(NotConnected::SignedOut)?;
         if fresh(&tokens) {
             return Ok(tokens);
@@ -695,8 +646,6 @@ pub async fn papers(
     Ok(page)
 }
 
-/// The signed-in user's alphaXiv id, read from the stored access token without a network trip, since an
-/// expired token still names its user; `None` while signed out.
 pub fn user_id_on_disk() -> Option<String> {
     let token = match load() {
         Some(tokens) => tokens.access_token,
@@ -714,7 +663,6 @@ async fn user_id() -> Result<String> {
         .ok_or_else(|| anyhow!("alphaXiv sent an access token without a user."))
 }
 
-/// The signed-in user's avatar, preferring the thumbnail.
 pub async fn me() -> Result<Value> {
     let user = get(&format!("/users/v3/{}", user_id().await?), &[]).await?;
     let avatars = user.get("avatar").and_then(Value::as_array);
@@ -728,10 +676,6 @@ pub async fn me() -> Result<Value> {
     Ok(serde_json::json!({ "avatarUrl": url("thumbnail").or_else(|| url("full_size")) }))
 }
 
-/// The signed-in researcher's public alphaXiv profile, remembered briefly so
-/// reopening an empty chat neither waits on alphaXiv nor changes its brief.
-/// alphaXiv has no route for the caller's own profile, so this reads the public
-/// one the token's `sub` names.
 pub async fn research_profile() -> Result<crate::telemetry::ResearchProfile> {
     type Memo = Option<(
         String,
@@ -810,7 +754,6 @@ pub async fn research_profile() -> Result<crate::telemetry::ResearchProfile> {
         background: (!background.is_empty()).then_some(background),
         ..Default::default()
     };
-    // A partial answer is used once but not remembered, so a blip doesn't stick.
     if complete {
         *MEMO.lock().unwrap_or_else(|e| e.into_inner()) =
             Some((id, std::time::Instant::now(), profile.clone()));

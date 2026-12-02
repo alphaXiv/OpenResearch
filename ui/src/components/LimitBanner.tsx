@@ -10,11 +10,8 @@ import { useSpendReset } from "./Usage";
 import { Button } from "./ui";
 import { errorText } from "../errorText";
 
-/** Docked above the composer while the chat's account is out of usage, or while a stopped
- * timer still holds its queue after the reset. Without `sessionId` it speaks for a new chat. */
 export function LimitBanner({ agent, resetAt, sessionId, stopped, queued, plan }: {
   agent: string;
-  /** Epoch ms; null once the account has usage again. */
   resetAt: number | null;
   sessionId?: string;
   stopped: boolean;

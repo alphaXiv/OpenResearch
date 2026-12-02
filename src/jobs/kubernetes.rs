@@ -1,31 +1,3 @@
-//! Kubernetes backend — the user's own cluster via kubectl shell-outs.
-//!
-//! Everything goes through the `kubectl` binary rather than a client crate:
-//! it inherits the user's kubeconfig auth verbatim (including exec plugins,
-//! which managed clusters like CoreWeave/EKS/GKE rely on) at zero dependency
-//! cost.
-//!
-//! There is deliberately no resource abstraction (no flavors, no topology
-//! knobs): a run is a **manifest committed on the experiment branch**, so
-//! compute shape is versioned, diffable code like everything else in the
-//! tree. orx owns only the run contract, not the shape:
-//!
-//! - the manifest must contain exactly one Job (or mark one of several with
-//!   the `orx-primary: "true"` label) — its completion/failure is the run's;
-//! - the Job's container command must reference `$ORX_SCRIPT`, the injected
-//!   env var holding the snapshot-and-run script (the run command stays the
-//!   experiment's fixed contract);
-//! - orx injects run labels, the `orx-env` Secret ref, and defaults for
-//!   `ttlSecondsAfterFinished` / `backoffLimit` when the manifest doesn't set
-//!   them, and sets `activeDeadlineSeconds` once the script container starts;
-//! - `{{ORX_RUN}}` in the manifest text is replaced with a run-unique,
-//!   DNS-safe id — use it in resource names so re-runs don't collide;
-//! - every applied resource is recorded on the run, and cancel deletes
-//!   exactly that list.
-//!
-//! Job stages are mapped onto the HF stage vocabulary (SCHEDULING/RUNNING/
-//! COMPLETED/ERROR/CANCELED/DELETED) that the engine's API adapters read.
-
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -38,29 +10,17 @@ use tokio::io::AsyncWriteExt as _;
 
 use crate::error::{anyhow, Context as _, Result};
 
-/// Env vars land in this namespace-local Secret; the primary Job gets an
-/// `envFrom` ref injected (`optional: true`, so an empty env file is fine);
-/// auxiliary resources reference it themselves if they need the keys.
-/// Re-synced on every launch; pods read it once at start.
 pub const ENV_SECRET: &str = "orx-env";
 
-/// Label that picks the primary Job when a manifest contains several.
 const PRIMARY_LABEL: &str = "orx-primary";
 
-// --- settings ---------------------------------------------------------------
-
-/// User-tunable k8s settings, stored at
-/// `$XDG_CONFIG_HOME/openresearch/k8s.json`. No secrets in here — kubectl
-/// holds all auth.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct K8sSettings {
-    /// kubeconfig context; `None` = kubectl's current-context.
     #[serde(default)]
     pub context: Option<String>,
     #[serde(default = "default_namespace")]
     pub namespace: String,
-    /// Fields from a newer orx, kept across this version's saves.
     #[serde(flatten)]
     unknown: serde_json::Map<String, serde_json::Value>,
 }
@@ -83,7 +43,6 @@ fn settings_path() -> std::path::PathBuf {
     crate::config::config_dir().join("k8s.json")
 }
 
-/// `Ok(None)` when the file is missing or unreadable — k8s not configured.
 pub fn load_settings() -> Result<Option<K8sSettings>> {
     let raw = match std::fs::read_to_string(settings_path()) {
         Ok(raw) => raw,
@@ -109,10 +68,6 @@ pub fn save_settings(settings: &K8sSettings) -> Result<()> {
     Ok(())
 }
 
-// --- kubectl plumbing ---------------------------------------------------------
-
-/// Run kubectl with the given args (plus `--context` when set), feeding
-/// `stdin` if provided. Non-zero exit → Err carrying stderr.
 pub(crate) async fn kubectl(
     context: Option<&str>,
     args: &[&str],
@@ -152,7 +107,7 @@ async fn kubectl_fenced(
     if let Some(body) = stdin {
         let mut pipe = child.stdin.take().expect("piped stdin");
         pipe.write_all(body.as_bytes()).await?;
-        drop(pipe); // close so kubectl sees EOF
+        drop(pipe);
     }
     let out = child.wait_with_output().await?;
     if !out.status.success() {
@@ -162,7 +117,6 @@ async fn kubectl_fenced(
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// All kubeconfig contexts plus the current one (None when unset).
 pub async fn list_contexts() -> Result<(Vec<String>, Option<String>)> {
     let all = kubectl(None, &["config", "get-contexts", "-o", "name"], None).await?;
     let contexts: Vec<String> = all
@@ -179,14 +133,12 @@ pub async fn list_contexts() -> Result<(Vec<String>, Option<String>)> {
     Ok((contexts, current))
 }
 
-/// Cluster-facing health for the settings UI and the startup warning.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Preflight {
     pub kubectl_found: bool,
     pub reachable: bool,
     pub can_create_jobs: bool,
-    /// orx patches a running Job's deadline to start its timeout.
     pub can_patch_jobs: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -220,7 +172,6 @@ pub async fn preflight(context: Option<&str>, namespace: &str) -> Preflight {
     }
 }
 
-/// Whether kubectl may `verb` Jobs in `namespace`; an error when the API server didn't answer.
 async fn can_i(context: Option<&str>, verb: &str, namespace: &str) -> Result<bool, String> {
     // "yes"/"no" on stdout both mean the API server responded; it exits 1 on "no", so run it
     // raw rather than through the exit-code-checking runner.
@@ -241,41 +192,25 @@ async fn can_i(context: Option<&str>, verb: &str, namespace: &str) -> Result<boo
     }
 }
 
-// --- manifest submission --------------------------------------------------------
-
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct ManifestSpec {
-    /// Raw manifest text as committed on the experiment branch (YAML or JSON,
-    /// multi-document fine).
     pub manifest: String,
-    /// Snapshot-and-run script; injected as the `ORX_SCRIPT` env var on the
-    /// primary Job's containers.
     pub script: String,
-    /// Run-unique DNS-safe token substituted for `{{ORX_RUN}}`.
     pub run_token: String,
-    /// Synced into the `orx-env` Secret.
     #[serde(default)]
     pub env: HashMap<String, String>,
-    /// Counted from the script container's start, unless the manifest sets
-    /// `activeDeadlineSeconds`.
     pub timeout_seconds: u64,
     pub labels: HashMap<String, String>,
-    /// Set on the primary Job's containers, not in the shared `orx-env` Secret.
     #[serde(default)]
     pub pod_env: Vec<(String, String)>,
     pub source_archive: PathBuf,
 }
 
 pub struct Submitted {
-    /// The primary Job's name (post-`{{ORX_RUN}}` substitution).
     pub job_name: String,
-    /// Everything created, as `kind/name`, in creation order.
     pub resources: Vec<String>,
 }
 
-/// Sync the env Secret, then validate and create the manifest's resources.
-/// On a partial failure everything already created is rolled back. The source
-/// is copied in once the pod runs, which may be long after.
 pub(crate) async fn run_manifest(
     context: Option<&str>,
     namespace: &str,
@@ -283,7 +218,6 @@ pub(crate) async fn run_manifest(
     fence: Option<&crate::engine::Fence<'_>>,
 ) -> Result<Submitted> {
     if !spec.env.is_empty() {
-        // stringData via stdin — values never appear on a command line.
         let secret = json!({
             "apiVersion": "v1",
             "kind": "Secret",
@@ -335,8 +269,6 @@ pub(crate) async fn prepared_manifest(
     spec: &ManifestSpec,
 ) -> Result<(Vec<Value>, String)> {
     let rendered = spec.manifest.replace("{{ORX_RUN}}", &spec.run_token);
-    // YAML → JSON plus schema sanity in one step, without a YAML dependency;
-    // kubectl still asks the cluster which kinds it serves.
     let converted = kubectl(
         context,
         &[
@@ -366,8 +298,6 @@ pub(crate) async fn prepared_manifest(
             error
         }
     })?;
-    // Multi-doc manifests come back as *concatenated* JSON objects, not a
-    // List — read the stream.
     let mut converted_docs: Vec<Value> = Vec::new();
     for v in serde_json::Deserializer::from_str(&converted).into_iter::<Value>() {
         converted_docs.push(v.map_err(|e| invalid(e.into()))?);
@@ -385,9 +315,6 @@ pub(crate) async fn prepared_manifest(
     Ok((docs, job_name))
 }
 
-/// What kubectl prints for a manifest it can't parse, decode, map or validate. kubectl exits 1
-/// for every failure and has no structured error output, so its prose is all there is; any
-/// other dry-run failure, such as one reaching the cluster, may pass on a retry.
 const INVALID_MANIFEST: [&str; 5] = [
     "error parsing STDIN:",
     "unable to decode \"STDIN\":",
@@ -396,7 +323,6 @@ const INVALID_MANIFEST: [&str; 5] = [
     "no matches for kind",
 ];
 
-/// A manifest turned down before the cluster saw it, so nothing was created.
 fn invalid(error: crate::error::Error) -> crate::error::Error {
     super::Refused {
         status: None,
@@ -405,8 +331,6 @@ fn invalid(error: crate::error::Error) -> crate::error::Error {
     .into()
 }
 
-/// kubectl's error as a [`super::Refused`] when the API server answered it with a 4xx
-/// `Error from server (<StatusReason>)`; anything else may have taken effect.
 fn refused(error: crate::error::Error) -> crate::error::Error {
     let message = error.to_string();
     let reason = message
@@ -435,7 +359,6 @@ fn refused(error: crate::error::Error) -> crate::error::Error {
     .into()
 }
 
-/// Whether the source is already in `pod`, as a lost reply or an earlier orx may have left it.
 pub(crate) async fn source_staged(context: Option<&str>, namespace: &str, pod: &str) -> bool {
     kubectl(
         context,
@@ -455,8 +378,6 @@ pub(crate) async fn source_staged(context: Option<&str>, namespace: &str, pod: &
     .is_ok()
 }
 
-/// Copies the archive into `pod`'s script container and publishes it there; once published it
-/// never changes, so a repeated or interrupted copy is safe.
 pub(crate) async fn stage_source(
     context: Option<&str>,
     namespace: &str,
@@ -480,9 +401,6 @@ pub(crate) async fn stage_source(
     Ok(())
 }
 
-/// Sets the Job's deadline to `timeout_seconds` after its script container in `pod` started, so
-/// waiting for capacity or an image pull doesn't count; a deadline the manifest set stays. Derived
-/// from recorded start times, so a repeat after orx restarts patches the same value.
 pub(crate) async fn start_deadline(
     context: Option<&str>,
     namespace: &str,
@@ -554,7 +472,6 @@ pub(crate) async fn start_deadline(
     Ok(())
 }
 
-/// Seconds since the epoch of a Kubernetes timestamp, which is always UTC to the second.
 fn epoch_seconds(time: &str) -> Option<i64> {
     if time.len() != 20 || !time.ends_with('Z') {
         return None;
@@ -563,7 +480,6 @@ fn epoch_seconds(time: &str) -> Option<i64> {
     let (year, month, day) = (field(0..4)?, field(5..7)?, field(8..10)?);
     let (hour, minute, second) = (field(11..13)?, field(14..16)?, field(17..19)?);
 
-    // Days since 1970-01-01 in the proleptic Gregorian calendar (Hinnant's days_from_civil).
     let year = if month <= 2 { year - 1 } else { year };
     let era = year.div_euclid(400);
     let year_of_era = year - era * 400;
@@ -573,8 +489,6 @@ fn epoch_seconds(time: &str) -> Option<i64> {
     Some(days * 86_400 + hour * 3_600 + minute * 60 + second)
 }
 
-/// How the pod ended and which container's logs explain it, once its script container (the
-/// default container `prepare_docs` annotates) or the whole pod has.
 fn pod_exit(pod: &Value) -> Option<(String, String)> {
     let script = pod["metadata"]["annotations"]["kubectl.kubernetes.io/default-container"]
         .as_str()?
@@ -589,7 +503,6 @@ fn pod_exit(pod: &Value) -> Option<(String, String)> {
     {
         return Some((format!("code {code}"), script));
     }
-    // Only a finished pod: a restartable init sidecar may exit nonzero and restart.
     let phase = status["phase"]
         .as_str()
         .filter(|p| matches!(*p, "Failed" | "Succeeded"))?;
@@ -616,17 +529,6 @@ pub(crate) fn resource_handle(doc: &Value) -> String {
     )
 }
 
-/// Lint the converted manifest and inject the orx-owned pieces. Returns the
-/// docs ready to create plus the primary Job's name.
-///
-/// Lint rules (submit-time, loud): at least one doc; every doc named (no
-/// generateName — orx must know what it created); no foreign namespace;
-/// exactly one Job, or exactly one labelled `orx-primary: "true"`; the
-/// primary Job's containers must reference `$ORX_SCRIPT`.
-///
-/// Injections: run labels on every doc (and the primary Job's pod template);
-/// `ORX_SCRIPT` and the run context env + `orx-env` envFrom on the primary Job's containers;
-/// `ttlSecondsAfterFinished` / `backoffLimit` defaults on the primary Job when absent.
 fn prepare_docs(
     converted: Vec<Value>,
     namespace: &str,
@@ -634,8 +536,6 @@ fn prepare_docs(
     labels: &HashMap<String, String>,
     pod_env: &[(String, String)],
 ) -> Result<(Vec<Value>, String)> {
-    // Flatten kubectl's shapes: a stream of objects, any of which may itself
-    // be a v1 List.
     let mut docs: Vec<Value> = Vec::new();
     for v in converted {
         if v["kind"] == "List" {
@@ -771,7 +671,6 @@ fn prepare_docs(
             .as_array_mut()
             .map(std::mem::take)
             .unwrap_or_default();
-        // orx finds a run's Trackio data by these, so the manifest cannot override them.
         let forced = [
             "ORX_SCRIPT",
             crate::config::RUN_ID_ENV,
@@ -782,17 +681,12 @@ fn prepare_docs(
             .filter(|e| !forced.iter().any(|name| e["name"] == *name))
             .collect();
         let mut env = vec![json!({ "name": "ORX_SCRIPT", "value": script })];
-        // Per-pod, not in the shared `orx-env` Secret a pending pod may read after a later launch;
-        // first, so manifest entries can reference them as `$(ORX_RUN_ID)`.
         for (name, value) in pod_env {
             if !manifest_env.iter().any(|e| e["name"] == *name) {
                 env.push(json!({ "name": name, "value": value }));
             }
         }
         env.extend(manifest_env);
-        // Default the container's Python to unbuffered so the job's prints
-        // stream live (kubectl logs -f can't flush what the app never wrote).
-        // A user-set value in the manifest wins.
         if !env.iter().any(|e| e["name"] == super::PYTHONUNBUFFERED) {
             env.push(json!({ "name": super::PYTHONUNBUFFERED, "value": "1" }));
         }
@@ -834,15 +728,11 @@ fn prepare_docs(
     Ok((docs, job_name))
 }
 
-// --- job lifecycle ------------------------------------------------------------
-
-/// Job state in the shared stage vocabulary.
 #[derive(Debug, Clone)]
 pub struct JobState {
     pub stage: String,
     pub message: Option<String>,
     pub exit_code: Option<i32>,
-    /// Why the pod can never start while the Job still waits for it, such as a missing image.
     pub unstartable: Option<String>,
 }
 
@@ -867,7 +757,6 @@ pub async fn inspect_job(context: Option<&str>, namespace: &str, name: &str) -> 
     };
     let job: Value = serde_json::from_str(&raw)?;
     let status = &job["status"];
-    // 1 for plain jobs; the pod count for Indexed jobs.
     let completions = job["spec"]["completions"].as_u64().unwrap_or(1).max(1);
 
     let empty = Vec::new();
@@ -921,7 +810,6 @@ pub async fn inspect_job(context: Option<&str>, namespace: &str, name: &str) -> 
                 .and_then(|code| i32::try_from(code).ok())
                 .filter(|code| *code != 0)
         });
-        // Without a script exit code the run log is empty; say which container ended it.
         let ended = pods
             .iter()
             .find_map(|pod| Some((pod["metadata"]["name"].as_str()?, pod_exit(pod)?)));
@@ -946,8 +834,6 @@ pub async fn inspect_job(context: Option<&str>, namespace: &str, name: &str) -> 
         });
     }
 
-    // Live: RUNNING once every expected pod's script container has started (the whole gang for
-    // Indexed jobs), SCHEDULING before that with the scheduler's or kubelet's reason.
     let mut waiting = None;
     let mut unstartable = None;
     let mut live = 0u64;
@@ -1019,8 +905,6 @@ pub async fn inspect_job(context: Option<&str>, namespace: &str, name: &str) -> 
     })
 }
 
-/// Why `pod` can never pull its image, when `container` waits for `reason`; `None` while the
-/// pull runs or may still succeed on kubelet's next retry.
 async fn unpullable(
     context: Option<&str>,
     namespace: &str,
@@ -1046,7 +930,6 @@ async fn unpullable(
     let detail = match reason {
         "InvalidImageName" | "ErrImageNeverPull" => message.to_string(),
         "ErrImagePull" | "ImagePullBackOff" if permanent(message) => message.to_string(),
-        // Older kubelets back off with only "Back-off pulling image"; the error is in the events.
         "ImagePullBackOff" => {
             let selector =
                 format!("involvedObject.kind=Pod,involvedObject.name={pod},reason=Failed");
@@ -1069,8 +952,6 @@ async fn unpullable(
                 format!("Could not read why pod {namespace}/{pod} can't pull its image")
             })?;
             let events: Value = serde_json::from_str(&events)?;
-            // Only this container's pulls of its current image; an older or another container's
-            // error may since have cleared.
             let field = format!("{{{}}}", container["name"].as_str().unwrap_or_default());
             let image = format!("\"{}\"", container["image"].as_str().unwrap_or_default());
             let at = |event: &Value| {
@@ -1106,9 +987,6 @@ async fn unpullable(
     )))
 }
 
-/// Cancel/cleanup = delete the run's recorded resources (`kind/name` handles),
-/// newest first and the Job last: recovery reads resources left without their
-/// Job as a run that may have completed. Missing → already gone.
 pub async fn delete_resources(
     context: Option<&str>,
     namespace: &str,
@@ -1138,10 +1016,6 @@ pub async fn delete_resources(
     Ok(())
 }
 
-/// The pod whose stdout is the run log: the completion-index-0 pod for
-/// Indexed jobs (the annotation exists on any cluster with Indexed jobs),
-/// else the job's first pod by name. `None` while no pod exists yet.
-/// `None` while no pod is scheduled; a failed lookup is an error, never "no pod".
 pub(crate) async fn leader_pod(
     context: Option<&str>,
     namespace: &str,
@@ -1179,8 +1053,6 @@ pub(crate) async fn leader_pod(
     Ok(names.first().map(|n| n.to_string()))
 }
 
-/// RFC3339Nano with trailing zeros trimmed doesn't sort as text; pad the
-/// fraction to 9 digits. Assumes a fixed offset (nodes log in UTC).
 pub(crate) fn sort_key(ts: &str) -> Option<String> {
     let secs = ts.get(..19)?;
     if secs.as_bytes()[10] != b'T' {
@@ -1197,15 +1069,12 @@ pub(crate) fn sort_key(ts: &str) -> Option<String> {
     Some(format!("{secs}.{frac:0<9}{offset}"))
 }
 
-/// Where the run log left off: the newest kubelet timestamp written and the
-/// lines that carried it, so a reconnect resumes there even after log rotation.
 #[derive(Default, Clone, Serialize, Deserialize)]
 pub struct LogResume {
     key: String,
     tied: Vec<String>,
 }
 
-/// One reconnect's progress through the lines kubelet replays.
 #[derive(Default)]
 struct Pass {
     replayed_ties: Vec<bool>,
@@ -1213,12 +1082,8 @@ struct Pass {
 }
 
 impl LogResume {
-    /// The text of a `--timestamps` line not yet written. Only the replay is
-    /// filtered: interleaved stdout/stderr can step timestamps back mid-stream,
-    /// so an older-stamped line racing a reconnect may be dropped.
     fn admit<'a>(&mut self, pass: &mut Pass, raw: &'a str) -> Option<&'a str> {
         let (ts, text) = raw.split_once(' ').unwrap_or((raw, ""));
-        // kubelet prefixes every line; keep anything else rather than drop it.
         let Some(key) = sort_key(ts) else {
             return Some(raw);
         };
@@ -1226,7 +1091,6 @@ impl LogResume {
             Ordering::Less if !pass.caught_up => return None,
             Ordering::Less => {}
             Ordering::Equal => {
-                // Match by text: rotation can drop part of the tied group.
                 if !pass.caught_up {
                     pass.replayed_ties.resize(self.tied.len(), false);
                     let written = (0..self.tied.len())
@@ -1248,20 +1112,6 @@ impl LogResume {
     }
 }
 
-/// One pass over `kubectl logs -f` on the job's leader pod, invoking `sink`
-/// per line past `resume`.
-///
-/// Resumes by kubelet timestamp (`--since-time` plus a client-side filter),
-/// not line count: kubelet serves only the current log file, so after
-/// rotation a replay from the start is shorter than what was already written.
-/// Ends when kubectl exits (pod gone/finished) or after `idle` silence; the
-/// supervisor re-checks job state and reconnects if still live. True only when
-/// kubectl's stream closed or the Job and its pods are gone, never for an
-/// unscheduled pod or an idle stop.
-///
-/// Only the leader pod is captured: a stable single stream keeps the resume
-/// point sound, and the leader is where the driver's output lives. Other pods
-/// stay reachable via `kubectl logs`.
 pub async fn stream_logs(
     context: Option<&str>,
     namespace: &str,
@@ -1291,7 +1141,7 @@ pub async fn stream_logs(
         .stdin(Stdio::null())
         .kill_on_drop(true)
         .stdout(Stdio::piped())
-        .stderr(Stdio::null()) // "waiting to start" noise; state comes from inspect
+        .stderr(Stdio::null())
         .spawn()
         .map_err(|e| anyhow!("Could not run kubectl logs: {}", e))?;
 
@@ -1304,7 +1154,7 @@ pub async fn stream_logs(
             None => Ok(lines.next_line().await),
         };
         match next {
-            Err(_) => return Ok(false), // idle — let the caller re-check state
+            Err(_) => return Ok(false),
             Ok(Err(e)) => return Err(anyhow!("Could not read kubectl logs output: {}", e)),
             Ok(Ok(None)) => {
                 let status = child.wait().await?;

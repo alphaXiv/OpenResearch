@@ -47,10 +47,8 @@ interface RemoteConnection {
 
 const RemoteConnectionContext = createContext<RemoteConnection | null>(null);
 
-/** Non-null while the remote link is down but the workspace stays usable; the composer disables itself. */
 export const useRemoteConnection = () => useContext(RemoteConnectionContext);
 
-/** A tab tucked behind the top edge of the composer box. */
 export function RemoteConnectionStrip() {
   const connection = useRemoteConnection();
   const [busy, setBusy] = useState(false);

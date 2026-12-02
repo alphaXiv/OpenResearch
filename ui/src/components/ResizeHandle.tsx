@@ -3,10 +3,6 @@ import { m } from "../paraglide/messages.js";
 
 const KEYBOARD_STEP = 24;
 
-/**
- * A grip on the top edge of the nearest positioned ancestor; dragging up grows
- * it. `height` is the height the user chose, or null for the natural one.
- */
 export function ResizeHandle({
   label,
   height,
@@ -19,11 +15,9 @@ export function ResizeHandle({
   height: number | null;
   min: number;
   max?: number;
-  /** The height the box has right now. */
   measure: () => number;
   onChange: (height: number | null) => void;
 }) {
-  /** The height the box last measured or was resized to, reported to assistive technology. */
   const [measured, setMeasured] = useState<number | null>(null);
   const measureNow = useRef(measure);
   measureNow.current = measure;

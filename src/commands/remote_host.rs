@@ -1,7 +1,3 @@
-//! Persistent SSH remote host and its private same-user control channel.
-
-// Windows compiles out the Unix-socket half; what only it reaches stays ungated, since the
-// half returns intact once the channel has a Windows transport.
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
 use std::collections::HashSet;
@@ -50,7 +46,6 @@ pub(crate) struct HostDescriptor {
     pub hostname: String,
     pub port: u16,
     pub version: String,
-    /// Absent from hosts that predate it.
     #[serde(default)]
     pub build_id: Option<String>,
     pub dashboard_protocol: u32,
@@ -181,7 +176,6 @@ impl Drop for DashboardLock {
 }
 
 impl DashboardLock {
-    /// The engine lock: exclusive, so one server owns the data directory's runs.
     pub(crate) fn acquire(data_dir: &Path) -> Result<Self> {
         let path = shared_path(data_dir, "lock")?;
         let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
@@ -249,7 +243,6 @@ impl ControlServer {
     }
 }
 
-/// No Unix sockets on Windows: refuse `--remote-host` rather than start a host nothing can reach.
 #[cfg(not(unix))]
 pub(crate) async fn start_control_server(
     _descriptor: HostDescriptor,
@@ -507,7 +500,6 @@ async fn stop_preview(chat: &ChatHost, auth: &RemoteAuth) -> StopPreview {
     }
 }
 
-/// The whole `orx remote-host` surface talks over the control socket.
 #[cfg(not(unix))]
 pub(crate) async fn run(_args: RemoteHostArgs) -> Result<()> {
     Err(anyhow!(
@@ -731,8 +723,6 @@ enum LiveHost {
     Missing,
 }
 
-/// A host that holds the lock but answers too slowly is an error: it is neither gone nor
-/// another dashboard.
 #[cfg(unix)]
 async fn live_descriptor(data_dir: &Path) -> Result<LiveHost> {
     let response = match control_exchange(data_dir, &ControlRequest::Status).await {
@@ -849,7 +839,6 @@ fn print_descriptor(descriptor: &HostDescriptor) -> Result<()> {
     Ok(())
 }
 
-// Startup children must inherit neither the readiness pipe nor its environment capability.
 static READY_PIPE: Mutex<Option<File>> = Mutex::new(None);
 
 pub(crate) fn prepare_readiness_pipe() -> Result<()> {
@@ -862,7 +851,10 @@ pub(crate) fn prepare_readiness_pipe() -> Result<()> {
         let pipe: usize = pipe.to_string_lossy().parse()?;
         use std::os::fd::FromRawFd as _;
         let pipe = i32::try_from(pipe)?;
+        // SAFETY: the parent passed this process the write end of its readiness pipe in
+        // ORX_SERVER_READY_PIPE, removed above, so nothing else here owns or closes the fd.
         let file = unsafe { File::from_raw_fd(pipe) };
+        // SAFETY: `pipe` is the open fd `file` now owns; F_SETFD only changes its flags.
         if unsafe { libc::fcntl(pipe, libc::F_SETFD, libc::FD_CLOEXEC) } == -1 {
             return Err(std::io::Error::last_os_error().into());
         }
@@ -963,6 +955,9 @@ fn spawn_detached_host(
     if let Some((_, path)) = &readiness {
         command.env("ORX_SERVER_READY_PIPE", path);
     }
+    // SAFETY: the pre_exec hook runs in the forked child before exec and only calls fcntl and
+    // setsid, which are async-signal-safe and allocate nothing. `ready_fd` is the pipe's write
+    // end, kept open by `readiness` until after spawn.
     #[cfg(unix)]
     unsafe {
         use std::os::fd::AsRawFd as _;
@@ -998,10 +993,12 @@ fn spawn_detached_host(
         use windows_sys::Win32::System::Console::{
             GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
         };
-        // A server inheriting this CLI's std pipes keeps whoever reads its output waiting until the server exits.
         let inheritable: Vec<_> = [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]
             .into_iter()
+            // SAFETY: GetStdHandle takes a constant id and only reads this process's handle table.
             .map(|id| unsafe { GetStdHandle(id) })
+            // SAFETY: `handle` came from GetStdHandle and `flags` outlives the call; an invalid or
+            // null handle makes GetHandleInformation fail rather than touch memory.
             .filter(|&handle| unsafe {
                 let mut flags = 0;
                 GetHandleInformation(handle, &mut flags) != 0
@@ -1011,6 +1008,7 @@ fn spawn_detached_host(
             .collect();
         let spawned = command.spawn();
         for handle in inheritable {
+            // SAFETY: `handle` is a std handle this process still owns; this restores the flag cleared above.
             unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) };
         }
         spawned
@@ -1096,8 +1094,6 @@ fn open_lock(path: &Path) -> Result<fd_lock::RwLock<File>> {
     if !metadata.is_file() {
         return Err(anyhow!("Unsafe OpenResearch dashboard lock."));
     }
-    // Windows has no uid or mode to check, so a lock under an ORX_DATA_DIR the
-    // user shares with someone else is guarded by its ACL alone.
     #[cfg(unix)]
     {
         if metadata_uid(&metadata) != effective_uid() {
@@ -1137,7 +1133,6 @@ fn control_socket_path(data_dir: &Path) -> Result<PathBuf> {
     runtime_path(data_dir, "sock")
 }
 
-/// The version the running server for `data_dir` announced, if one is published.
 pub(crate) fn served_version(data_dir: &Path) -> Option<String> {
     let descriptor: serde_json::Value =
         serde_json::from_slice(&std::fs::read(runtime_path(data_dir, "server.json").ok()?).ok()?)
@@ -1196,6 +1191,7 @@ fn directory_writable(path: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt as _;
 
     std::ffi::CString::new(path.as_os_str().as_bytes())
+        // SAFETY: `path` is a NUL-terminated CString that outlives the call; access only reads it.
         .is_ok_and(|path| unsafe { libc::access(path.as_ptr(), libc::W_OK | libc::X_OK) == 0 })
 }
 
@@ -1231,7 +1227,6 @@ fn normalize_lock_key(path: &Path) -> Result<PathBuf> {
 fn ensure_private_dir(path: &Path) -> Result<()> {
     use anyhow::Context as _;
     use std::os::unix::fs::DirBuilderExt as _;
-    // Another orx may win the race to create it, so verify an existing one instead of failing.
     match std::fs::DirBuilder::new().mode(0o700).create(path) {
         Ok(()) => return Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -1269,6 +1264,7 @@ fn read_descriptor(path: &Path) -> Option<HostDescriptor> {
 
 #[cfg(unix)]
 fn effective_uid() -> u32 {
+    // SAFETY: geteuid takes no arguments, cannot fail and touches no memory.
     unsafe { libc::geteuid() }
 }
 
@@ -1337,16 +1333,11 @@ impl ServerDescriptor {
         Ok(())
     }
 
-    /// Withdraws this server's descriptor before an exec relaunch, which keeps the pid and start time that vouch for it.
     pub(crate) fn withdraw(data_dir: &Path) -> Result<()> {
         std::fs::remove_file(runtime_path(data_dir, "server.json")?)?;
         Ok(())
     }
 
-    /// Tells discovery a successor is on its way, for up to [`RELAUNCH_WAIT`], so the CLI waits
-    /// for it instead of starting a server of its own; the successor's [`Self::publish`] ends it.
-    /// Once started, a successor is named by its pid, which a desktop window follows
-    /// (src/commands/app/FROZEN.md).
     pub(crate) fn announce_relaunch(data_dir: &Path, successor: Option<u32>) -> Result<()> {
         let until = crate::store::now_ms() + RELAUNCH_WAIT.as_millis() as i64;
         let mut announcement = serde_json::json!({ "until": until });
@@ -1360,7 +1351,6 @@ impl ServerDescriptor {
         )
     }
 
-    /// The successor a relaunching server named, while its announcement lasts.
     #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) fn announced_successor(data_dir: &Path) -> Option<u32> {
         let announcement: serde_json::Value = serde_json::from_slice(
@@ -1374,8 +1364,6 @@ impl ServerDescriptor {
             .and_then(|pid| u32::try_from(pid).ok())
     }
 
-    /// The successor a relaunching server announced, once it is live; `None` once the
-    /// announcement ends without one.
     async fn relaunched(data_dir: &Path) -> Result<Option<Self>> {
         loop {
             let announced = std::fs::read(runtime_path(data_dir, "relaunch.json")?)
@@ -1584,7 +1572,6 @@ pub(crate) async fn discover() -> Result<ServerDescriptor> {
     discover_at(canonical_data_dir()?).await
 }
 
-/// The longest a restart keeps callers waiting for the server that follows.
 pub(crate) const RELAUNCH_WAIT: Duration = Duration::from_secs(120);
 
 async fn discover_at(data_dir: PathBuf) -> Result<ServerDescriptor> {

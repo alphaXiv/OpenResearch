@@ -1,16 +1,3 @@
-//! The `instance` command group: standalone compute in an organization,
-//! independent of any experiment.
-//!
-//!   orx instance create <orgId> --gpu <id> [--count N] [--disk GB] [--provider P]
-//!   orx instance create <orgId> --cpu <cpu5c|cpu5g|cpu5m> [--vcpus 2|8|32]
-//!   orx instance list <orgId>
-//!   orx instance delete <sandboxId>
-//!
-//! Create is the CLI equivalent of the dashboard's org "Spin up" panel — it
-//! hits `POST /sandboxes`, which provisions an org-level (not project-scoped)
-//! box. List/delete double as the cleanup path for a `--backend openresearch`
-//! box whose automatic teardown failed.
-
 use crate::client::{
     create_sandbox, delete_sandbox, list_sandboxes, CreateSandboxBody, SandboxTarget,
 };
@@ -26,7 +13,6 @@ pub async fn run(args: crate::InstanceArgs) -> Result<()> {
     }
 }
 
-/// `orx instance list <orgId>` — every box in the org, one line each.
 async fn list(creds: &crate::config::Credentials, args: InstanceListArgs) -> Result<()> {
     let sandboxes = list_sandboxes(creds, &args.org_id).await?.sandboxes;
     if sandboxes.is_empty() {
@@ -52,7 +38,6 @@ async fn list(creds: &crate::config::Credentials, args: InstanceListArgs) -> Res
     Ok(())
 }
 
-/// `orx instance delete <sandboxId>` — terminate the box and its provider machine.
 async fn delete(creds: &crate::config::Credentials, args: InstanceDeleteArgs) -> Result<()> {
     delete_sandbox(creds, &args.sandbox_id).await?;
     println!(
@@ -62,16 +47,12 @@ async fn delete(creds: &crate::config::Credentials, args: InstanceDeleteArgs) ->
     Ok(())
 }
 
-/// `orx instance create <orgId> …` — provision a standalone GPU or CPU instance.
 async fn create(creds: &crate::config::Credentials, args: InstanceCreateArgs) -> Result<()> {
     let target = if let Some(gpu) = &args.gpu {
         SandboxTarget::New {
             gpu: gpu.to_ascii_uppercase(),
             gpu_count: args.count.unwrap_or(1),
             disk_gb: args.disk.unwrap_or(100),
-            // Omitted = the server picks the cheapest matching offer across all
-            // providers (matching the dashboard's spin-up). The server validates
-            // the name and 400s on an unknown provider, so no client-side check.
             provider: args.provider.clone(),
         }
     } else if let Some(cpu_flavor) = &args.cpu {
@@ -115,8 +96,6 @@ async fn create(creds: &crate::config::Credentials, args: InstanceCreateArgs) ->
     if let Some(price) = sandbox.price_per_hour {
         println!("  price:    ${:.2}/hr", price);
     }
-    // sshHostname is null until the box finishes provisioning, so there's no
-    // host to print yet — and there's no `orx` command to poll it.
     println!("\n  The box is provisioning; its SSH host appears once it's online.");
 
     Ok(())

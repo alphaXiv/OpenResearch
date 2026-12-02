@@ -1,5 +1,3 @@
-//! Local identifier resolution for CLI project, experiment, and run commands.
-
 use crate::error::{anyhow, Result};
 use crate::local::model::{LocalExperiment, LocalProject};
 use crate::store::{Store, StoredRun};
@@ -13,7 +11,6 @@ pub fn resolve_project(store: &Store, project_id: &str) -> Result<LocalProject> 
     })
 }
 
-/// The named project, or the one the command runs in when no id is given.
 pub fn resolve_project_or_current(store: &Store, project_id: Option<&str>) -> Result<LocalProject> {
     if let Some(id) = project_id {
         return resolve_project(store, id);
@@ -25,10 +22,7 @@ pub fn resolve_project_or_current(store: &Store, project_id: Option<&str>) -> Re
     })
 }
 
-/// The project of the chat that started this process, else the registered project
-/// whose folder holds the working directory.
 pub fn current_project(store: &Store) -> Result<Option<LocalProject>> {
-    // A cloud box exports its own chat ids, which this store doesn't hold; its folder still says.
     let chat = crate::local::chat::launching_chat_session()
         .map(|id| store.get_chat_session(&id))
         .transpose()?
@@ -38,7 +32,6 @@ pub fn current_project(store: &Store) -> Result<Option<LocalProject>> {
     }
     let cwd = std::env::current_dir()?;
     let cwd = cwd.canonicalize().unwrap_or(cwd);
-    // The deepest folder wins, so a project nested inside another is the one named.
     Ok(store
         .list_local_projects()?
         .into_iter()

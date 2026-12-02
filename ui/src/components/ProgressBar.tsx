@@ -9,9 +9,7 @@ export function ProgressBar({
 }: {
   value?: number;
   max?: number;
-  /** Left caption; defaults to the computed percent. */
   label?: string;
-  /** Right caption (e.g. a byte or token detail). */
   caption?: ReactNode;
   fillColor?: string;
 }) {

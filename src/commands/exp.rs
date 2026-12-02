@@ -1,18 +1,3 @@
-//! The `exp` command group: operate on a single experiment node by id.
-//!
-//!   orx exp status <expId>            inspect status, run command, latest run
-//!   orx exp run    <expId> …          launch a local orx-supervised run
-//!   orx exp cancel <expId>            cancel the in-flight run
-//!   orx exp wake   <expId>            send this chat the run's result when it finishes
-//!   orx exp archive <expId> --ancestors|--only|--descendants   hide the chosen scope
-//!   orx exp unarchive <expId> --ancestors|--only|--descendants restore the same nodes
-//!   orx exp move <expId> --parent <expId>|--baseline          re-parent a subtree
-//!   orx exp delete <expId>            permanently delete a leaf node, its runs and branch
-//!   orx exp view set|get|show|check … the view an experiment's runs are drawn with
-//!
-//! Unlike the project-scoped data commands, every verb here takes an
-//! *experiment* id from `orx project view <projectId>`.
-
 use std::time::{Duration, Instant};
 
 use crate::error::{anyhow, Result};
@@ -55,8 +40,6 @@ pub async fn run(args: crate::ExpArgs) -> Result<()> {
             .flag(run, flag, choice, reason.as_deref())
             .await;
     }
-    // `exp wait` opens its store itself: a transiently locked orx.db is
-    // retried inside the wait timeout rather than dying at startup.
     if let ExpCommand::Wait {
         exp_id,
         project,
@@ -360,7 +343,6 @@ async fn view(command: ViewCommand) -> Result<()> {
     }
 }
 
-/// The body `orx up` answered, or its error in the words it gave.
 async fn answer(request: reqwest::RequestBuilder) -> Result<serde_json::Value> {
     let response = request.send().await?;
     let status = response.status();
@@ -376,7 +358,6 @@ async fn answer(request: reqwest::RequestBuilder) -> Result<serde_json::Value> {
     ))
 }
 
-/// What `orx exp view check` prints: what the run reported, and what the view waits for.
 fn checked(report: &serde_json::Value) -> String {
     let names = |value: &serde_json::Value| {
         value
@@ -499,8 +480,6 @@ fn checked(report: &serde_json::Value) -> String {
     lines.join("\n")
 }
 
-/// Saves the view and patterns in `body` through `orx up`, which checks them against the
-/// experiment's runs and draws them with it; a concurrent edit is refused rather than overwritten.
 async fn set_view(exp_id: &str, body: serde_json::Value) -> Result<serde_json::Value> {
     let client = crate::plane::local_plane::ApiClient::discover().await?;
     let path = format!("experiments/{}/view", urlencoding::encode(exp_id));
@@ -613,14 +592,6 @@ fn wake(store: &Store, exp_id: &str) -> Result<()> {
     Ok(())
 }
 
-/// `orx exp wait …` — block on run state, one server event stream at a time.
-///
-/// Two modes, picked by argument:
-///   - `<expId>` — level trigger: wait until the experiment's latest run reaches a terminal state (done/failed/cancelled).
-///   - `--project` — edge trigger: snapshot every run in the project and return when the first run *completes* — i.e. transitions into a terminal state (done/failed/cancelled). A cancelled result can still report surviving processes; run starts and queued→running transitions are intentionally ignored.
-///
-/// Gives up after `--timeout` seconds (default 1800) with a non-zero exit so callers can
-/// branch on it.
 async fn wait(
     exp_id: Option<String>,
     project: Option<String>,
@@ -667,10 +638,6 @@ async fn wait(
     }
 }
 
-// --- job-launch helpers shared with the src/local/* backends -----------------
-
-/// Default docker image per flavor family: plain python for CPU flavors, a
-/// CUDA-ready pytorch image for GPU flavors. Override with --image.
 pub(crate) fn default_hf_image(flavor: &str) -> String {
     if flavor.starts_with("cpu") {
         "python:3.12".to_string()
@@ -679,12 +646,8 @@ pub(crate) fn default_hf_image(flavor: &str) -> String {
     }
 }
 
-/// The longest `--reason` a stop keeps.
 const MAX_REASON: usize = 2048;
 
-/// Who asked `orx exp cancel` to stop a run, and why if they said: the words recorded on the
-/// run and who stopped it. An agent's chat makes it the agent's stop. Refuses a reason that is
-/// empty or too long.
 pub(crate) fn exp_cancel_stop(
     chat_session_id: Option<&str>,
     reason: Option<&str>,
@@ -715,8 +678,6 @@ pub(crate) fn exp_cancel_stop(
     Ok((words, stop))
 }
 
-/// Records cancel intent for a run a 0.2.x supervisor owns, under the `cancel.lock` it reads
-/// the intent under.
 pub(crate) fn request_legacy_run_cancel(store: &Store, run_id: &str, reason: &str) -> Result<()> {
     let lock_path =
         crate::store::log_path(&crate::store::data_dir(), run_id).with_extension("cancel.lock");

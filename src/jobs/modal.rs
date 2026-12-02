@@ -1,18 +1,3 @@
-//! Modal Sandboxes backend — ephemeral serverless containers on Modal.com.
-//!
-//! Modal is Python-SDK-driven (there is no generic REST job-submit API), so
-//! every operation shells out to a bundled Python launcher that drives
-//! `modal.Sandbox`. Sandboxes are reconnectable by id (`Sandbox.from_id`),
-//! which is exactly what lets the engine reattach from a
-//! fresh process — the same reattach model the HF and k8s backends rely on.
-//!
-//! Transport is `<python> -c <LAUNCHER> <subcommand> [args]`, mirroring how the
-//! k8s backend shells out to `kubectl`. The interpreter is an orx-managed venv
-//! with the `modal` SDK, auto-provisioned on first launch (`ensure_env`), so the
-//! user never has to pip-install `modal` or juggle `$ORX_MODAL_PYTHON`. Auth is
-//! Modal's own: MODAL_TOKEN_ID / MODAL_TOKEN_SECRET (process env or the synced
-//! `~/.openresearch/env`) or `~/.modal.toml`.
-
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -24,20 +9,6 @@ use serde_json::{json, Value};
 use super::managed_env::ManagedEnv;
 use crate::error::{anyhow, Result};
 
-/// Bundled Python launcher. Subcommands (argv[1]):
-///   submit          spec JSON on stdin -> prints {"sandboxId": "sb-..."}
-///   status <id>     -> prints {"stage": "...", "message": "..."?}, or {"missing": true}
-///   logs <id> <from>  streams the sandbox's merged stdout/stderr from a resume point, as
-///                     frames: a JSON `[from, length]` line, then that many raw bytes
-///   cancel <id>     terminate the sandbox -> prints {"missing": bool}
-///   auth            one authenticated call that checks the configured token
-///   rates           -> the workspace's current prices, `{"<rate name>": "<decimal>"}`
-///   billed <since>  -> what each app cost from unix second `since`, in whole hours,
-///                      `{"<app name>": "<decimal>"}`
-///
-/// Exit 3 = the `modal` package isn't importable (surfaced as a friendly hint),
-/// 4 = Modal rejected the token, 5 = the token check could not reach Modal,
-/// 6 = Modal refused the sandbox, or submit terminated it (`jobs::Refused` on stderr).
 const LAUNCHER: &str = r#"
 import sys, json
 
@@ -224,7 +195,6 @@ else:
     sys.exit(2)
 "#;
 
-/// `Sandbox.create(tags=...)` arrived in modal 1.4.3, which requires Python 3.10.
 pub(crate) const MODAL_ENV: ManagedEnv = ManagedEnv {
     name: "modal",
     label: "Modal",
@@ -235,12 +205,6 @@ pub(crate) const MODAL_ENV: ManagedEnv = ManagedEnv {
     override_var: Some("ORX_MODAL_PYTHON"),
 };
 
-/// Ensure a usable Modal interpreter exists, provisioning the orx-managed venv
-/// on first use so `--backend modal` "just works" without the user pip-installing
-/// `modal` or setting `ORX_MODAL_PYTHON`. Idempotent and fast once built; a
-/// no-op when `ORX_MODAL_PYTHON` is set (the user owns that interpreter).
-/// Prints one-time progress to stderr. Only the launch path calls this — the
-/// supervisor relies on the env already being there.
 pub async fn ensure_env() -> Result<()> {
     if MODAL_ENV.override_python().is_some() {
         return Ok(());
@@ -255,16 +219,11 @@ pub async fn ensure_env() -> Result<()> {
     Ok(())
 }
 
-/// Modal auth to inject into the launcher subprocess: the inherited process env
-/// wins, otherwise the box's synced env file (`~/.openresearch/env`) — so creds
-/// set in `orx up` Settings → Environment reach Modal even when orx's own
-/// process env doesn't carry them. (`~/.modal.toml` is picked up by the SDK
-/// directly and needs nothing here.)
 fn modal_auth_env() -> Vec<(String, String)> {
     let mut out = Vec::new();
     for key in ["MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET"] {
         if std::env::var_os(key).is_some() {
-            continue; // already inherited
+            continue;
         }
         if let Some(v) = crate::config::synced_env_var(key) {
             out.push((key.to_string(), v));
@@ -286,7 +245,6 @@ fn missing_python_hint(e: &std::io::Error) -> crate::error::Error {
     }
 }
 
-/// Map a launcher non-zero exit into a useful error (exit codes at `LAUNCHER`).
 fn launcher_error(what: &str, code: Option<i32>, stderr: &str) -> crate::error::Error {
     let stderr = stderr.trim();
     if code == Some(3) || stderr == "modal-not-installed" {
@@ -329,8 +287,6 @@ fn launcher_error(what: &str, code: Option<i32>, stderr: &str) -> crate::error::
     )
 }
 
-/// Run the launcher and capture its output. A launcher past `limit` is killed and fails with
-/// exit 5's error.
 async fn launcher_capture(
     args: &[&str],
     stdin: Option<&str>,
@@ -341,8 +297,6 @@ async fn launcher_capture(
     cmd.arg("-c")
         .arg(LAUNCHER)
         .args(args)
-        // Unbuffer the launcher's own stdout: we read it line-by-line, so block
-        // buffering (stdout is a pipe here, not a TTY) would stall log streaming.
         .env(super::PYTHONUNBUFFERED, "1")
         .envs(modal_auth_env())
         .stdin(if stdin.is_some() {
@@ -361,7 +315,7 @@ async fn launcher_capture(
         use tokio::io::AsyncWriteExt as _;
         if let Some(mut pipe) = child.stdin.take() {
             let _ = pipe.write_all(input.as_bytes()).await;
-            drop(pipe); // EOF
+            drop(pipe);
         }
     }
     let output = child.wait_with_output();
@@ -386,17 +340,12 @@ async fn launcher_capture(
     Ok(out.stdout)
 }
 
-/// Resources resolved from a flavor name.
 pub struct ModalResources {
-    /// Modal GPU spec (e.g. "A10G", "A100-80GB", "H100:2"), or `None` for CPU.
     pub gpu: Option<String>,
     pub cpu: Option<f64>,
     pub memory: Option<u64>,
 }
 
-/// Map a `--flavor` name to Modal resources. CPU flavors (name starts with
-/// "cpu") get no GPU; anything else is treated as a Modal GPU spec and passed
-/// through uppercased, so `--flavor a100-80gb` and `--flavor h100:2` both work.
 pub fn resolve_flavor(name: &str) -> ModalResources {
     let n = name.trim();
     if n.is_empty() || n.eq_ignore_ascii_case("cpu") {
@@ -407,7 +356,6 @@ pub fn resolve_flavor(name: &str) -> ModalResources {
         };
     }
     if let Some(rest) = n.strip_prefix("cpu-").or_else(|| n.strip_prefix("cpu_")) {
-        // cpu-large / cpu-xlarge -> a bit more CPU/RAM; otherwise defaults.
         let (cpu, memory) = match rest.to_ascii_lowercase().as_str() {
             "large" => (Some(8.0), Some(32768)),
             "xlarge" => (Some(16.0), Some(65536)),
@@ -426,8 +374,6 @@ pub fn resolve_flavor(name: &str) -> ModalResources {
     }
 }
 
-/// Default docker image: plain python for CPU, a CUDA-ready pytorch image for
-/// GPU — same families as the HF/k8s defaults.
 pub fn default_image(gpu: bool) -> String {
     if gpu {
         "pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime".to_string()
@@ -438,32 +384,23 @@ pub fn default_image(gpu: bool) -> String {
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct ModalJobSpec {
-    /// `bash -c` payload (the shared snapshot-and-run script).
     pub script: String,
     pub image: String,
     pub gpu: Option<String>,
     pub cpu: Option<f64>,
     pub memory: Option<u64>,
-    /// Passed to the sandbox as an ephemeral Secret (tokens, synced env).
     #[serde(default)]
     pub env: HashMap<String, String>,
     pub timeout_seconds: u64,
-    /// The Modal app the sandbox runs in: [`run_app`] since Modal bills by app, or the shared
-    /// `openresearch` app of runs launched before.
     pub app: String,
-    /// Sandbox tags (or_run / or_experiment / or_project) for observability.
     pub tags: HashMap<String, String>,
     pub source_archive: Option<PathBuf>,
 }
 
-/// Submit the sandbox; returns its object id (the reattach handle). The launcher waits for its
-/// spec on stdin, so it creates nothing before it is recorded on `fence`.
 pub async fn run_job(
     spec: &ModalJobSpec,
     fence: Option<&crate::engine::Fence<'_>>,
 ) -> Result<String> {
-    // Default the sandbox's Python to unbuffered so the job's own prints stream
-    // live instead of block-buffering behind a pipe (see jobs::default_python_env).
     let env = super::default_python_env(&spec.env);
     let body = json!({
         "app": spec.app,
@@ -492,7 +429,6 @@ pub async fn run_job(
         .ok_or_else(|| anyhow!("modal submit returned no sandboxId"))
 }
 
-/// Sandbox state in the shared stage vocabulary (see `jobs::stage_to_run_status`).
 #[derive(Debug, Clone)]
 pub struct JobState {
     pub stage: String,
@@ -523,7 +459,6 @@ pub async fn inspect_job(sandbox_id: &str) -> Result<Option<JobState>> {
     }))
 }
 
-/// What a sandbox with `resources` costs per hour, at the workspace's own rates.
 pub async fn hourly_price(resources: &ModalResources) -> Result<crate::store::Quote> {
     let out = launcher_capture(&["rates"], None, Some(Duration::from_secs(60)), None).await?;
     let rates: HashMap<String, String> = serde_json::from_slice(&out)
@@ -537,13 +472,10 @@ pub async fn hourly_price(resources: &ModalResources) -> Result<crate::store::Qu
     })
 }
 
-/// The Modal app of the run's own, whose bill is the run's.
 pub fn run_app(run_id: &str) -> String {
     format!("orx-{run_id}")
 }
 
-/// What Modal billed each app from `since` (unix millis) through the last whole hour, in USD
-/// micros by app name. Modal reports at most seven days back, on Team and Enterprise plans.
 pub async fn billed_by_app(since: i64) -> Result<HashMap<String, u64>> {
     let since = (since / 1000).to_string();
     let out = launcher_capture(
@@ -568,7 +500,6 @@ pub async fn billed_by_app(since: i64) -> Result<HashMap<String, u64>> {
         .collect()
 }
 
-/// What Modal reserves for a sandbox that asks for no CPU or memory.
 const DEFAULT_CPU: f64 = 0.125;
 const DEFAULT_MEMORY_MIB: u64 = 128;
 
@@ -599,7 +530,6 @@ fn sandbox_hourly_micros(
             .trim_end_matches('!')
             .to_ascii_lowercase()
             .replace('-', "_");
-        // Modal's plain A100 is the 40 GB part.
         let fallback = (name == "a100").then(|| "gpu_hour_cost_a100_40gb".to_string());
         let names: Vec<String> = std::iter::once(format!("gpu_hour_cost_{name}"))
             .chain(fallback)
@@ -610,7 +540,6 @@ fn sandbox_hourly_micros(
     Ok((dollars * 1e6).round() as u64)
 }
 
-/// False when Modal raises `NotFoundError`, as for [`inspect_job`].
 pub async fn cancel_job(sandbox_id: &str) -> Result<bool> {
     let out = launcher_capture(&["cancel", sandbox_id], None, None, None).await?;
     let v: Value = serde_json::from_slice(&out)
@@ -618,9 +547,6 @@ pub async fn cancel_job(sandbox_id: &str) -> Result<bool> {
     Ok(v["missing"] != true)
 }
 
-/// Where the sandbox log left off: the provider position a reconnect replays from, and how
-/// many bytes past it were already written. Modal names positions by log batch on V1 sandboxes
-/// and by byte offset on V2; an SDK without either replays from the start.
 #[derive(Default, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LogResume {
     from: String,
@@ -628,7 +554,6 @@ pub struct LogResume {
 }
 
 impl LogResume {
-    /// Past the first `kept` bytes of the whole log.
     pub fn from_start(kept: u64) -> Self {
         Self {
             from: String::new(),
@@ -637,8 +562,6 @@ impl LogResume {
     }
 }
 
-/// Follows the sandbox's log stream from `resume`, handing `sink` its bytes as Modal sent
-/// them. True when the stream reached the sandbox's end; false after `idle` without output.
 pub async fn stream_logs(
     sandbox_id: &str,
     resume: &mut LogResume,
@@ -666,7 +589,6 @@ pub async fn stream_logs(
     });
 
     let mut stdout = BufReader::new(child.stdout.take().expect("piped stdout"));
-    // Bytes the replay resends before any new ones, which may span several positions.
     let mut replayed = resume.kept;
     let (mut point, mut past) = (resume.from.clone(), 0u64);
     loop {
@@ -718,25 +640,18 @@ pub async fn stream_logs(
     }
 }
 
-/// Modal's client keeps retrying an unreachable server for about a minute.
 const TOKEN_CHECK_LIMIT: Duration = Duration::from_secs(10);
 
-/// Detected Modal readiness for preflight.
 pub struct ModalStatus {
     pub modal_importable: bool,
     pub token_configured: bool,
     pub error: Option<String>,
 }
 
-/// Fail fast before doing any source staging or provider submission if
-/// Modal isn't usable — provisioning the orx-managed env on first use. Returns
-/// a friendly, actionable error otherwise.
-/// `caller_overrides` come from the calling shell.
 pub async fn preflight(
     caller_overrides: &std::collections::BTreeMap<String, String>,
 ) -> Result<()> {
     MODAL_ENV.require_caller_override(caller_overrides)?;
-    // Build the managed venv on first launch (no-op once it exists).
     ensure_env().await?;
     let s = detect().await;
     if !s.modal_importable {
@@ -764,9 +679,6 @@ pub async fn preflight(
     Ok(())
 }
 
-/// Where a Modal token would come from, if anywhere: process env, the synced
-/// env file, or `~/.modal.toml`. Sync and cheap (env + fs only) — safe for the
-/// compute-summary endpoint, which must not pay `detect()`'s python probe.
 pub fn token_source() -> Option<&'static str> {
     resolve_token().ok().flatten().map(|token| token.source)
 }
@@ -852,8 +764,6 @@ pub fn resolve_token() -> Result<Option<ModalToken>> {
     }
 }
 
-/// Best-effort probe: is a Modal interpreter present, is `modal` importable, and
-/// is a token configured (process env, the synced env file, or `~/.modal.toml`)?
 pub async fn detect() -> ModalStatus {
     let token_source = token_source();
     let token_configured = token_source.is_some();

@@ -1,18 +1,3 @@
-//! Compile a `.tex` file with whatever LaTeX toolchain the machine already has.
-//!
-//! Local-only, like `crate::editors`: `orx up` runs on the user's own machine,
-//! so the API process can shell out to their TeX install. Nothing is bundled —
-//! a machine with no toolchain gets a clear message instead of a silent
-//! failure. The documents are agent-authored, so every engine runs
-//! non-interactively and with shell escape off.
-//!
-//! The target is Overleaf parity, which means `latexmk` over a real TeX
-//! distribution: it picks the engine the document asks for, runs biber or
-//! bibtex when the bibliography needs it, and repeats passes until references
-//! settle. Where latexmk is absent we drive the engine directly and orchestrate
-//! that ourselves; where nothing but `tectonic` exists we use it and say so,
-//! since it is XeTeX and cannot honour a document that wants LuaLaTeX.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -21,8 +6,6 @@ use std::time::{Duration, Instant};
 use crate::error::{anyhow, Result};
 use crate::local::shell_env::find;
 
-/// The TeX engine a document is written for. Overleaf's default is pdfLaTeX and
-/// so is ours; a document says otherwise with a `% !TeX program` line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Program {
     Pdf,
@@ -31,8 +14,6 @@ pub enum Program {
 }
 
 impl Program {
-    /// The engine binary, for driving it without latexmk. Overleaf names its
-    /// engines the same way, so this doubles as the `engine` it accepts.
     pub(crate) fn binary(self) -> &'static str {
         match self {
             Program::Pdf => "pdflatex",
@@ -41,7 +22,6 @@ impl Program {
         }
     }
 
-    /// The latexmk flag that selects this engine.
     fn latexmk_flag(self) -> &'static str {
         match self {
             Program::Pdf => "-pdf",
@@ -50,40 +30,26 @@ impl Program {
         }
     }
 
-    /// True when tectonic — which is XeTeX — can stand in for this engine.
     fn served_by_tectonic(self) -> bool {
         matches!(self, Program::Xe)
     }
 }
 
-/// How we drive the compile, in preference order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Driver {
-    /// What Overleaf runs: engine selection, bibliography, repeat passes.
     Latexmk,
-    /// The engine binary itself; we orchestrate bibliography and passes.
     Direct,
-    /// Self-contained, fetches its own packages, but always XeTeX.
     Tectonic,
 }
 
-/// Only the first lines are scanned — a magic comment must precede the
-/// document, and this keeps a stray match deep in the body from mattering.
 const PROGRAM_COMMENT_LINES: usize = 16;
 
-/// Read a `% !TeX program = lualatex` line. TeXShop writes `TS-program`, most
-/// editors and Overleaf users write `program`; both appear in real papers, so
-/// both are accepted, case-insensitively.
 pub fn program_from_source(text: &str) -> Option<Program> {
     text.lines()
         .take(PROGRAM_COMMENT_LINES)
         .find_map(program_from_line)
 }
 
-/// One magic comment, or None if this line is not one. Kept separate so a line
-/// that fails to match moves on to the next: real papers stack these, and
-/// `% !TeX root` or `% !BIB program` above the engine line must not stop the
-/// scan before it is reached.
 fn program_from_line(line: &str) -> Option<Program> {
     let rest = line
         .trim_start_matches('\u{feff}')
@@ -108,44 +74,25 @@ fn program_from_line(line: &str) -> Option<Program> {
     }
 }
 
-/// Per engine invocation. latexmk and tectonic run their own passes inside one
-/// child, so for them this is the whole-document budget.
 const PASS_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Grace for the output readers once the process tree is gone. Reaching it
-/// means a descendant still holds the pipe, so the request completes without
-/// the transcript rather than hanging on `join`.
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// How much engine output to hand back. A LaTeX log is mostly font chatter and
-/// the useful part — the error and its line — is at the end.
 const LOG_TAIL_BYTES: usize = 8 * 1024;
 
 pub struct Compilation {
-    /// What ran, for the UI: `latexmk (xelatex)`, `tectonic`, `pdflatex`.
     pub engine: String,
-    /// Set when the toolchain could not honour the document's engine — the
-    /// result may be wrong in ways the log will not mention.
     pub note: Option<String>,
-    /// The PDF written next to the source, absent when none was produced.
     pub pdf: Option<PathBuf>,
-    /// The engine reported errors. A PDF may still exist: TeX recovers from
-    /// most of them, and a paper with a bad reference still beats no paper.
     pub had_errors: bool,
     pub log: String,
 }
 
-/// True when the tool is installed. That it runs is not checked; `find_engine`
-/// probes on every `.tex` tab and spawning five engines to ask their versions
-/// cost more than the case it caught.
 fn on_path(binary: &str) -> bool {
     find(binary).is_some()
 }
 
-/// Pick how to compile a document written for `program`. Split from the PATH
-/// lookup so the preference order is testable without a TeX install.
 fn choose_driver(program: Program, available: &dyn Fn(&str) -> bool) -> Option<Driver> {
-    // latexmk only helps if the engine it would drive is actually installed.
     if available("latexmk") && available(program.binary()) {
         return Some(Driver::Latexmk);
     }
@@ -158,10 +105,6 @@ fn choose_driver(program: Program, available: &dyn Fn(&str) -> bool) -> Option<D
     None
 }
 
-/// The install hint when this specific document has no driver, else None. The
-/// handler asks before compiling so the answer is a 400 naming what is missing
-/// rather than a 500 — `find_engine` alone cannot tell, since a machine with
-/// only xelatex can compile some documents and not others.
 pub fn missing_toolchain(source: &Path) -> Option<String> {
     let program = read_head(source)
         .and_then(|head| program_from_source(&head))
@@ -171,8 +114,6 @@ pub fn missing_toolchain(source: &Path) -> Option<String> {
         .then(install_hint)
 }
 
-/// The head of a file, for the magic comment: bounded, since a `.tex` can be
-/// large and only its first lines can carry one.
 fn read_head(source: &Path) -> Option<String> {
     use std::io::Read;
     let file = std::fs::File::open(source).ok()?;
@@ -181,17 +122,12 @@ fn read_head(source: &Path) -> Option<String> {
     Some(String::from_utf8_lossy(&buf).into_owned())
 }
 
-/// A label for whatever this machine could compile with, or None when it has no
-/// TeX at all. Used for the "can I compile here" probe, before any document.
 pub fn find_engine() -> Option<&'static str> {
     ["latexmk", "tectonic", "pdflatex", "xelatex", "lualatex"]
         .into_iter()
         .find(|binary| on_path(binary))
 }
 
-/// Guidance for the no-engine case. Tectonic comes first because it is the one
-/// a user can finish, and its XeTeX-only trade is named here because this is
-/// the last screen that can say so — the hint is gone once an engine exists.
 pub fn install_hint() -> String {
     let distribution = if cfg!(target_os = "macos") {
         "MacTeX"
@@ -206,8 +142,6 @@ pub fn install_hint() -> String {
     )
 }
 
-/// A command the user can paste. Only offered for platforms whose command is
-/// known to work — a wrong command pasted into a terminal is worse than none.
 pub fn install_command() -> Option<&'static str> {
     if cfg!(target_os = "macos") {
         Some("brew install tectonic")
@@ -240,9 +174,6 @@ fn pass_args(driver: Driver, program: Program, outdir: &Path, name: &str) -> Vec
             format!("-output-directory={outdir}"),
             source,
         ],
-        // Without continue-on-errors tectonic treats every TeX error as fatal,
-        // including ones LaTeX itself recovers from — microtype under XeTeX
-        // says "switching it off" and carries on everywhere else.
         Driver::Tectonic => vec![
             "--outdir".into(),
             outdir,
@@ -254,7 +185,6 @@ fn pass_args(driver: Driver, program: Program, outdir: &Path, name: &str) -> Vec
     }
 }
 
-/// The binary a driver invokes.
 fn driver_binary(driver: Driver, program: Program) -> &'static str {
     match driver {
         Driver::Latexmk => "latexmk",
@@ -263,12 +193,8 @@ fn driver_binary(driver: Driver, program: Program) -> &'static str {
     }
 }
 
-/// Engine passes once a bibliography tool has run — see the call site.
 const BIBLIOGRAPHY_PASSES: usize = 3;
 
-/// latexmk and tectonic repeat passes themselves. Driving an engine directly,
-/// we do it: one pass to emit the `.aux`, then another for cross-references —
-/// and a third when a bibliography tool ran in between.
 fn pass_count(driver: Driver) -> usize {
     match driver {
         Driver::Direct => 2,
@@ -276,8 +202,6 @@ fn pass_count(driver: Driver) -> usize {
     }
 }
 
-/// The bibliography tool a first pass asked for, if any. biber announces itself
-/// with a `.bcf` control file; classic bibtex writes `\bibdata` into the `.aux`.
 fn bibliography_tool(outdir: &Path, stem: &str) -> Option<&'static str> {
     if outdir.join(format!("{stem}.bcf")).is_file() {
         return Some("biber");
@@ -286,9 +210,6 @@ fn bibliography_tool(outdir: &Path, stem: &str) -> Option<&'static str> {
     aux.contains("\\bibdata").then_some("bibtex")
 }
 
-/// Run biber/bibtex over the first pass's output. Its cwd is the aux directory
-/// (both tools resolve their inputs relative to it), with `BIBINPUTS` pointing
-/// back at the source so a `.bib` beside the paper is still found.
 fn run_bibliography(
     tool: &'static str,
     outdir: &Path,
@@ -344,12 +265,6 @@ fn kill_process_tree(child: &mut std::process::Child) {
     let _ = child.kill();
 }
 
-/// Run one pass to completion, killing its process tree if it outlives the
-/// deadline. `-interaction=nonstopmode` plus a null stdin keeps a broken
-/// document off TeX's `?` prompt; the timeout is for a package loop.
-/// One tool invocation. `timed_out` is kept apart from `ok` because they call
-/// for opposite responses: a TeX error is worth continuing past, a timeout is
-/// not — each remaining pass would spend the same budget again.
 struct Run {
     ok: bool,
     timed_out: bool,
@@ -362,14 +277,10 @@ fn run_pass(binary: &str, dir: &Path, args: &[String]) -> Result<Run> {
     run_command(command, binary)
 }
 
-/// Run one tool to completion, killing its process tree if it outlives the
-/// deadline, and return whether it exited clean plus everything it printed.
 fn run_command(command: Command, label: &str) -> Result<Run> {
     run_with_timeout(command, label, PASS_TIMEOUT)
 }
 
-/// The runner proper. The timeout is a parameter so the kill path can be tested
-/// without waiting out a real pass budget.
 fn run_with_timeout(mut command: Command, label: &str, timeout: Duration) -> Result<Run> {
     command
         .stdin(Stdio::null())
@@ -384,8 +295,6 @@ fn run_with_timeout(mut command: Command, label: &str, timeout: Duration) -> Res
         .spawn()
         .map_err(|e| anyhow!("could not run {label}: {e}"))?;
 
-    // Drain both pipes on their own threads: a pass that fills one while we sit
-    // in the wait loop would otherwise deadlock against its own output.
     let (tx, rx) = mpsc::channel();
     for (stream, is_stdout) in [
         (child.stdout.take().map(Stream::Out), true),
@@ -456,9 +365,6 @@ enum Stream {
     Err(std::process::ChildStderr),
 }
 
-/// Unique per call. The counter is what actually guarantees it — two threads
-/// can read the same nanosecond, and this name is the only thing keeping
-/// concurrent writers off each other's staging file.
 fn unique_suffix() -> String {
     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -469,13 +375,10 @@ fn unique_suffix() -> String {
     format!("{}-{nanos}-{n}", std::process::id())
 }
 
-/// A scratch directory for the aux files, removed when the guard drops so a
-/// failed compile leaves nothing behind.
 struct ScratchDir(PathBuf);
 
 impl ScratchDir {
     fn new(stem: &str) -> Result<Self> {
-        // Nanos + pid keep concurrent compiles of the same file apart.
         let unique = unique_suffix();
         let dir = std::env::temp_dir().join(format!(
             "orx-latex-{}-{unique}",
@@ -493,8 +396,6 @@ impl Drop for ScratchDir {
     }
 }
 
-/// Compile `source` with `engine` and, on success, write the PDF beside it. Aux
-/// files stay in a scratch directory so a compile never litters the repository.
 pub fn compile(source: &Path) -> Result<Compilation> {
     let dir = source
         .parent()
@@ -510,9 +411,6 @@ pub fn compile(source: &Path) -> Result<Compilation> {
         .to_string_lossy()
         .into_owned();
 
-    // Only an explicit request can be unhonoured: with no magic comment the
-    // document expressed no preference, and warning about the default would
-    // put an amber banner on every paper a tectonic-only machine compiles.
     let requested = read_head(source).and_then(|head| program_from_source(&head));
     let program = requested.unwrap_or(Program::Pdf);
     let driver =
@@ -522,8 +420,6 @@ pub fn compile(source: &Path) -> Result<Compilation> {
         Driver::Latexmk => format!("latexmk ({})", program.binary()),
         _ => binary.to_string(),
     };
-    // tectonic is XeTeX whatever the document asked for. Compiling anyway beats
-    // refusing, but the result can differ from what the author intended.
     let unhonoured = requested.is_some_and(|p| !p.served_by_tectonic());
     let note = (driver == Driver::Tectonic && unhonoured).then(|| {
         format!(
@@ -538,7 +434,6 @@ pub fn compile(source: &Path) -> Result<Compilation> {
     let args = pass_args(driver, program, &scratch.0, &name);
 
     let mut log = String::new();
-    // Kept for the end of the transcript, where `tail` cannot trim them away.
     let mut warnings: Vec<String> = Vec::new();
     let mut clean = true;
     let mut passes = pass_count(driver);
@@ -546,16 +441,10 @@ pub fn compile(source: &Path) -> Result<Compilation> {
     while pass < passes {
         let run = run_pass(binary, dir, &args)?;
         log.push_str(&run.log);
-        // TeX exits non-zero for any error it merely recovered from, so a
-        // stray macro typo must not stop the remaining passes: doing that
-        // leaves every \ref reading "??" and skips the bibliography entirely.
         clean &= run.ok;
-        // A timeout is the exception: continuing spends the whole budget again
-        // on each remaining pass, and nothing downstream can cancel it.
         if run.timed_out {
             break;
         }
-        // Driving the engine ourselves, the bibliography runs between passes.
         if pass == 0 && driver == Driver::Direct {
             if let Some(tool) = bibliography_tool(&scratch.0, &stem) {
                 match run_bibliography(tool, &scratch.0, dir, &stem) {
@@ -566,28 +455,17 @@ pub fn compile(source: &Path) -> Result<Compilation> {
                             warnings.push(format!("{tool} failed — citations will not resolve."));
                         }
                     }
-                    // Not installed is a routine gap (biber ships separately
-                    // from TeX Live). The document still has a readable PDF, so
-                    // say what is missing rather than failing the whole compile.
                     Err(e) => {
                         clean = false;
-                        // run_command already says "could not run <tool>: …".
                         warnings.push(format!("{e} — citations will not resolve."));
                     }
                 }
-                // latex → bib → latex → latex: the first rerun pulls the .bbl
-                // in, the second settles the labels it renumbered. Stopping at
-                // one leaves every \cite reading "[?]" until a second compile.
                 passes = BIBLIOGRAPHY_PASSES;
             }
         }
         pass += 1;
     }
 
-    // The .log file says what happened far more precisely than the console
-    // transcript, so it goes last — but appended, not substituted: replacing
-    // would delete the bibliography transcript and any timeout notice, which
-    // are often the only record of why a PDF came out wrong.
     if let Ok(bytes) = std::fs::read(scratch.0.join(format!("{stem}.log"))) {
         log.push('\n');
         log.push_str(&String::from_utf8_lossy(&bytes));
@@ -597,7 +475,6 @@ pub fn compile(source: &Path) -> Result<Compilation> {
         log.push_str(warning);
         log.push('\n');
     }
-    // Detect before tailing — an error early in a long log would be cut off.
     let had_errors = !clean || reports_errors(&log);
 
     let produced = scratch.0.join(format!("{stem}.pdf"));
@@ -621,9 +498,6 @@ pub fn compile(source: &Path) -> Result<Compilation> {
     })
 }
 
-/// LaTeX writes an `\include`d file's `.aux` under the output directory, mirroring
-/// the source path — and aborts if the directory is not there. Create the ones
-/// the document names rather than mirroring a whole repository.
 fn mirror_input_directories(source: &Path, outdir: &Path) {
     let Ok(text) = std::fs::read_to_string(source) else {
         return;
@@ -637,7 +511,6 @@ fn mirror_input_directories(source: &Path, outdir: &Path) {
                 continue;
             };
             let nested = outdir.join(dir);
-            // The argument comes from the document; keep it under the scratch dir.
             if nested.starts_with(outdir) && !dir.contains("..") {
                 let _ = std::fs::create_dir_all(&nested);
             }
@@ -645,9 +518,6 @@ fn mirror_input_directories(source: &Path, outdir: &Path) {
     }
 }
 
-/// Publish the compiled PDF next to its source, the way a command-line compile
-/// would. Written through a sibling temp file and renamed so a reader never
-/// sees a half-copied PDF.
 fn write_pdf_beside(source: &Path, produced: &Path) -> Result<PathBuf> {
     let destination = source.with_extension("pdf");
     // `fs::copy` follows a symlink at the destination, so a repo carrying

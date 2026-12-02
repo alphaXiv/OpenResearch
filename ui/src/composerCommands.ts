@@ -14,7 +14,6 @@ export function commandLabel(skill: SkillInfo): string {
   return `${skill.plugin ? `${commandDisplayName(skill.plugin)}: ` : ""}${commandDisplayName(skill.name)}`;
 }
 
-/** Built-in commands the dashboard runs instead of sending, same on every harness. */
 export const COMPOSER_COMMANDS = ["plan", "goal", "new", "resume", "model", "compact", "copy", "export", "side"] as const;
 
 export type ComposerCommandName = (typeof COMPOSER_COMMANDS)[number];
@@ -47,7 +46,6 @@ export function isComposerCommand(name: string): name is ComposerCommandName {
   return COMPOSER_COMMANDS.some((command) => command === name);
 }
 
-/** Alternate spellings the agents' own CLIs use, accepted but not listed. */
 const COMMAND_ALIASES: Record<string, ComposerCommandName> = { clear: "new", summarize: "compact" };
 
 export function resolveComposerCommand(name: string): ComposerCommandName | null {
@@ -60,7 +58,6 @@ function aliasesOf(name: ComposerCommandName): string[] {
   return Object.keys(COMMAND_ALIASES).filter((alias) => COMMAND_ALIASES[alias] === name);
 }
 
-/** Menu filtering: a command is also reachable by the aliases it answers to. */
 export function commandMatchesQuery(skill: SkillInfo, query: string): boolean {
   if (skill.name.toLowerCase().startsWith(query)) return true;
   if (skill.plugin && `${skill.plugin}:${skill.name}`.toLowerCase().startsWith(query)) return true;
@@ -94,8 +91,6 @@ interface CommandSegment {
   command: boolean;
 }
 
-/** Split a message into plain runs and whole `/name` tokens naming a known
- * command, so both the composer and the transcript can chip them in place. */
 export function splitCommandTokens(
   text: string,
   isCommand: (name: string) => boolean,
@@ -116,8 +111,6 @@ export function splitCommandTokens(
   return segments;
 }
 
-/** Replace the `/query` token under the caret with the chosen command, leaving
- * the rest of the message where it was. */
 export function insertSlashCommand(
   text: string,
   context: SlashCommandContext,
@@ -126,7 +119,6 @@ export function insertSlashCommand(
   const before = text.slice(0, context.start);
   let after = text.slice(context.end);
   if (!/^\s/.test(after)) after = ` ${after}`;
-  // The caret lands past the space, where surrounding prose continues.
   const gap = /^[ \t]+/.exec(after)?.[0].length ?? 0;
   return {
     text: `${before}/${name}${after}`,
@@ -150,7 +142,6 @@ export function removeSlashCommand(
   return { text: before + after, cursor: before.length };
 }
 
-/** Plan is the one command a harness can lack; the rest are the dashboard's own. */
 function availableCommands(
   planActivation: "permission" | "command" | null | undefined,
 ): ComposerCommandName[] {
@@ -162,7 +153,6 @@ export function commandsForHarness(
   planActivation: "permission" | "command" | null | undefined,
   supportsCompaction = false,
 ): SkillInfo[] {
-  // Keep dashboard commands ahead of skills with the same name or alias.
   const availableSkills = skills.filter((skill) => !resolveComposerCommand(skill.name));
   for (const name of availableCommands(planActivation)) availableSkills.push(composerCommand(name, supportsCompaction));
   return availableSkills.sort((a, b) => {
@@ -171,15 +161,10 @@ export function commandsForHarness(
   });
 }
 
-/** Commands that read the rest of the message: Plan as the prompt to plan,
- * Goal as the goal to keep, Side as the side chat's first question. The rest
- * run only as a whole message, so prose mentioning `/export` or asking what
- * `/clear` does still reaches the agent. */
 export function takesArgument(name: ComposerCommandName): boolean {
   return name === "plan" || name === "goal" || name === "side";
 }
 
-/** The command a typed message runs instead of sending, minus its token. */
 export function parseComposerCommand(
   text: string,
   planActivation: "permission" | "command" | null | undefined,
@@ -190,7 +175,6 @@ export function parseComposerCommand(
       const token = new RegExp(`(^|\\s)\\/(?:${spellings})(?=\\s|$)`, "gi");
       if (token.test(text)) return { name, prompt: text.replace(token, "").trim() };
     } else if (name === "goal" || name === "side") {
-      // Anchored: the argument is what follows the token, so the token must lead.
       const token = new RegExp(`^\\/(?:${spellings})(?=\\s|$)`, "i");
       if (token.test(text.trim())) {
         return { name, prompt: text.trim().replace(token, "").trim() };

@@ -87,7 +87,6 @@ function ToolTargetOverflow({
   );
 }
 
-/** The label with each file it names a link to open that file, or the whole label when it names none of them by name. */
 function FileLinks({ label, files, onOpenFile }: { label: string; files: ActivityFile[]; onOpenFile: OpenTranscriptFile }) {
   const link = (file: ActivityFile, text: string, key?: number) => (
     <span
@@ -105,7 +104,6 @@ function FileLinks({ label, files, onOpenFile }: { label: string; files: Activit
   const pieces: ReactNode[] = [];
   let rest = label;
   for (const [index, file] of files.entries()) {
-    // Names go into labels inside isolates (`ltr`), which mark exactly where each one is.
     const name = ltr(file.name);
     const at = rest.indexOf(name);
     if (at < 0) continue;
@@ -116,7 +114,6 @@ function FileLinks({ label, files, onOpenFile }: { label: string; files: Activit
   return <>{pieces}{rest}</>;
 }
 
-/** What else a call or group did, as a count after its label; hovering or focusing it lists each step. */
 export function MoreSteps({ steps, className = "ms-1.5" }: { steps: string[]; className?: string }) {
   return (
     <Tooltip content={steps.join("\n")} className={`tool-more-steps text-muted font-normal ${className}`}>
@@ -125,7 +122,6 @@ export function MoreSteps({ steps, className = "ms-1.5" }: { steps: string[]; cl
   );
 }
 
-/** A label that fails to draw reads as its plain words, and the rows around it draw as usual. */
 export function ToolActivityLabel(props: Parameters<typeof RichLabel>[0]) {
   return (
     <Boundary name="work log row" rev={props.activity} fallback={props.activity.label}>

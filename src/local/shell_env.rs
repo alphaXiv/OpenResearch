@@ -1,30 +1,8 @@
-//! The slice of the user's shell environment that a Finder-launched app never
-//! inherits, and everything that has to agree with a terminal `orx`.
-//!
-//! A bundle started by launchd gets `PATH=/usr/bin:/bin:/usr/sbin:/sbin` and no
-//! shell rc sourced, so without this the app finds no `codex` at all and
-//! `claude`/`opencode` only at their installer drop locations, and it resolves
-//! its data and config directories to the defaults while the CLI on the same
-//! machine uses whatever the user exported. Two OpenResearch installs then
-//! disagree about which database they are looking at.
-//!
-//! App mode on macOS and Linux probes the shell once at startup
-//! ([`crate::commands::app`]) and installs the answer here (only PATH if it
-//! arrives after startup has moved on); every other entry point falls through
-//! to the process environment unchanged. The Linux AppImage also hands host
-//! programs the session's GTK settings ([`host_gui_env`]).
-//!
-//! Scope is orx's own resolution, every child it spawns ([`crate::process`]),
-//! and the dashboard's PTY terminals.
-
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-/// Deliberately short. These are the variables whose divergence makes the app
-/// and the CLI behave like different installs; credentials reach harness
-/// children through `chat::prepare_env` instead.
 pub const IMPORTED: [&str; 11] = [
     "PATH",
     "ORX_DATA_DIR",
@@ -41,7 +19,6 @@ pub const IMPORTED: [&str; 11] = [
 
 static OVERRIDE: OnceLock<HashMap<&'static str, OsString>> = OnceLock::new();
 
-/// Like `env::var_os`, but preferring what the user's shell reported.
 pub fn var(key: &str) -> Option<OsString> {
     OVERRIDE
         .get()
@@ -49,14 +26,11 @@ pub fn var(key: &str) -> Option<OsString> {
         .or_else(|| std::env::var_os(key))
 }
 
-/// The PATH to search for the binaries orx spawns, and to hand its children.
 #[cfg(not(windows))]
 pub fn search_path() -> Option<OsString> {
     var("PATH")
 }
 
-/// The PATH to search, extended by the registry's current PATH so a tool installed
-/// while orx runs is found without a restart, then by the Git orx installs.
 #[cfg(windows)]
 pub fn search_path() -> Option<OsString> {
     let base = var("PATH");
@@ -82,7 +56,6 @@ pub fn search_path() -> Option<OsString> {
     (base.is_some() || !path.is_empty()).then_some(path)
 }
 
-/// Windows paths compare case-insensitively, with or without a trailing separator.
 #[cfg(windows)]
 fn path_key(dir: &std::path::Path) -> String {
     dir.to_string_lossy()
@@ -90,7 +63,6 @@ fn path_key(dir: &std::path::Path) -> String {
         .to_lowercase()
 }
 
-/// The machine then user `Path`, as a new process would compose them, expanded.
 #[cfg(windows)]
 fn registry_path() -> Vec<PathBuf> {
     use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
@@ -108,7 +80,6 @@ fn registry_path() -> Vec<PathBuf> {
     .collect()
 }
 
-/// A string registry value, with environment variables expanded.
 #[cfg(windows)]
 pub(crate) fn registry_string(
     root: windows_sys::Win32::System::Registry::HKEY,
@@ -122,7 +93,6 @@ pub(crate) fn registry_string(
     let key: Vec<u16> = key.encode_utf16().chain(Some(0)).collect();
     let value: Vec<u16> = value.encode_utf16().chain(Some(0)).collect();
     let mut buffer = vec![0u16; 4096];
-    // Expansion can outgrow the size a first call reports, so retry on ERROR_MORE_DATA.
     for _ in 0..3 {
         let mut bytes = u32::try_from(buffer.len() * 2).ok()?;
         // SAFETY: both names are NUL-terminated and `bytes` is the buffer's size.
@@ -160,23 +130,15 @@ fn until_nul(wide: &[u16]) -> &[u16] {
         .map_or(wide, |end| &wide[..end])
 }
 
-/// What separates PATH entries when composing one for a child.
 #[cfg(not(windows))]
 pub const PATH_LIST_SEPARATOR: &str = ":";
 #[cfg(windows)]
 pub const PATH_LIST_SEPARATOR: &str = ";";
 
-/// Where `binary` lives: what detection reports and what [`crate::process`]
-/// runs for a bare name.
 pub fn find(binary: &str) -> Option<PathBuf> {
     every_install(binary, []).into_iter().next()
 }
 
-/// Every copy of the agent `binary` worth trying, best first: the one on PATH,
-/// then the directories installers drop CLIs into without putting them on PATH,
-/// then the agent's `own` install locations. Only when none has it, `npx`'s
-/// cache. The path is returned as it sits in its directory; a caller that needs
-/// the real binary behind a symlink composes with `resolve_symlinks`.
 pub fn installs(binary: &str, own: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
     every_install(binary, own)
 }
@@ -195,14 +157,12 @@ fn every_install(binary: &str, own: impl IntoIterator<Item = PathBuf>) -> Vec<Pa
     if !found.is_empty() {
         return found;
     }
-    // Last, since reading the cache costs a stat for every run it ever kept.
     npx_bins(npx_roots())
         .iter()
         .filter_map(|dir| find_in_dir(dir, binary))
         .collect()
 }
 
-/// Where npm keeps `npx` runs by default.
 fn npx_roots() -> Vec<PathBuf> {
     let windows_cache = cfg!(windows).then(crate::config::cache_dir).flatten();
     crate::config::home_dir()
@@ -212,8 +172,6 @@ fn npx_roots() -> Vec<PathBuf> {
         .collect()
 }
 
-/// Each `npx` run's `node_modules/.bin`, newest first: `npx -y <pkg>` installs
-/// nothing on PATH, and the most recent run is what `npx <pkg>` would start.
 fn npx_bins(roots: Vec<PathBuf>) -> Vec<PathBuf> {
     let mut bins: Vec<(std::time::SystemTime, PathBuf)> = roots
         .into_iter()
@@ -230,12 +188,10 @@ fn npx_bins(roots: Vec<PathBuf>) -> Vec<PathBuf> {
     bins.into_iter().map(|(_, bin)| bin).collect()
 }
 
-/// The first `binary` on the search PATH alone.
 pub fn find_on_path(binary: &str) -> Option<PathBuf> {
     search_in(&search_path()?, binary)
 }
 
-/// Where `binary` lives inside `dir`, trying the PATHEXT spellings a bare name lacks on Windows.
 pub fn find_in_dir(dir: &std::path::Path, binary: &str) -> Option<PathBuf> {
     candidate_names(binary)
         .into_iter()
@@ -243,7 +199,6 @@ pub fn find_in_dir(dir: &std::path::Path, binary: &str) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
-/// The first `binary` on `paths`, a PATH value.
 pub fn search_in(paths: &OsStr, binary: &str) -> Option<PathBuf> {
     // A relative entry (`""`, meaning cwd, or `bin`) names no fixed directory —
     // it resolves against whichever cwd is current, so it is never a place to
@@ -258,7 +213,6 @@ pub fn search_in(paths: &OsStr, binary: &str) -> Option<PathBuf> {
         .find(|candidate| is_executable(candidate))
 }
 
-/// Like execvp, pass over a non-executable file so a working binary later on PATH wins.
 #[cfg(unix)]
 fn is_executable(path: &std::path::Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
@@ -271,17 +225,13 @@ fn is_executable(path: &std::path::Path) -> bool {
     path.is_file()
 }
 
-/// The filenames `binary` may have inside one PATH directory, in the order to
-/// try them.
 #[cfg(not(windows))]
 fn candidate_names(binary: &str) -> Vec<String> {
     vec![binary.to_string()]
 }
 
-/// Windows executables carry a PATHEXT extension and npm CLIs ship `.cmd` shims, so try those.
 #[cfg(windows)]
 fn candidate_names(binary: &str) -> Vec<String> {
-    // Already extended (`bash.exe`): taken as written, the way cmd.exe does.
     if std::path::Path::new(binary).extension().is_some() {
         return vec![binary.to_string()];
     }
@@ -301,17 +251,10 @@ fn candidate_names(binary: &str) -> Vec<String> {
     names
 }
 
-/// Hand the imported variables to a child process. Every `orx` child re-resolves
-/// its directories from its own environment and only app mode ever probes, so
-/// without this a supervisor spawned by the app would write to the default
-/// store while the app read the user's. PATH is excluded — callers set it
-/// themselves, some of them prepending this binary's own directory first.
 pub fn export_to(mut set: impl FnMut(&'static str, &OsString)) {
     let Some(vars) = OVERRIDE.get() else {
         return;
     };
-    // In `IMPORTED` order: the adopted set is logged at startup, and a stable
-    // order keeps that line diffable across launches.
     for key in IMPORTED.iter().filter(|key| **key != "PATH") {
         if let Some(value) = vars.get(key) {
             set(key, value);
@@ -319,8 +262,6 @@ pub fn export_to(mut set: impl FnMut(&'static str, &OsString)) {
     }
 }
 
-/// What the Linux AppImage's AppRun overrides for its runtime (keep in step
-/// with linux/AppRun, which saves the session's values as `ORX_HOST_<name>`).
 const APPIMAGE_RUNTIME_VARS: [&str; 13] = [
     "LD_LIBRARY_PATH",
     "GDK_BACKEND",
@@ -337,21 +278,17 @@ const APPIMAGE_RUNTIME_VARS: [&str; 13] = [
     "XDG_DATA_DIRS",
 ];
 
-/// The session's own values (`None`: unset) of what AppRun set for its runtime,
-/// for host programs, which fail on the image's schemas. Empty outside the AppImage.
 pub fn host_gui_env() -> Vec<(&'static str, Option<OsString>)> {
     APPIMAGE_RUNTIME_VARS
         .iter()
         .filter_map(|var| {
             let saved = std::env::var_os(format!("ORX_HOST_{var}"))?;
             let saved = saved.to_str()?;
-            // AppRun writes `=<value>` for a set variable and `-` for an unset one.
             Some((*var, saved.strip_prefix('=').map(OsString::from)))
         })
         .collect()
 }
 
-/// [`host_gui_env`], applied to a command about to start a host program.
 pub fn restore_host_gui_env(command: &mut std::process::Command) {
     for (var, value) in host_gui_env() {
         match value {
@@ -369,18 +306,8 @@ pub fn set(vars: HashMap<&'static str, OsString>) {
     let _ = OVERRIDE.set(vars);
 }
 
-/// Parse the probe's stdout: [`IMPORTED`]'s values in order, NUL-separated,
-/// fenced between two `marker`s.
-///
-/// Requiring PATH to hold an absolute directory is what rejects a garbage or
-/// empty capture — including the literal `%s` left behind if the fence ever
-/// wraps the `printf` template rather than its output. Empty values mean the
-/// variable was unset in the shell and are dropped, so lookups fall through to
-/// the process environment.
 pub fn parse_probe(stdout: &str, marker: &str) -> Option<HashMap<&'static str, OsString>> {
     let mut fences = stdout.split(marker);
-    // `split` always yields a first element; the *third* is what proves the
-    // closing fence arrived rather than the probe being cut short.
     let payload = fences.nth(1)?;
     fences.next()?;
 

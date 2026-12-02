@@ -163,7 +163,6 @@ pub(crate) async fn integrations(binary: &ResolvedBinary) -> Result<Value> {
                 let mut result = json!({"type":method["type"]});
                 if method["type"] == "oauth" { result["id"] = method["id"].clone(); }
                 if let Some(label) = method.get("label") { result["label"] = label.clone(); }
-                // What the sign-in asks before it starts, such as GitHub's deployment type.
                 if method["type"] == "oauth" && method["form"].is_array() { result["form"] = method["form"].clone(); }
                 result
             }).collect();
@@ -210,7 +209,6 @@ pub struct SignIn {
     pub method: String,
     pub name: String,
     pub icon: Option<Value>,
-    /// Answers to the method's form, passed to OpenCode as they are.
     pub answer: Option<serde_json::Map<String, Value>>,
 }
 
@@ -381,7 +379,6 @@ impl SignIns {
         )
     }
 
-    /// Whether a sign-in is waiting on the user, which a restart would cut off.
     pub fn in_progress(&self) -> bool {
         self.attempts
             .lock()

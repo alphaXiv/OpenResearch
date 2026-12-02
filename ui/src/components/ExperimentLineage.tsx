@@ -43,7 +43,6 @@ const INK = "var(--lineage)";
 const LINE_OPACITY = 0.48;
 const DOT_OPACITY = 1;
 
-/** Status as a shape, so colour is never the only signal: ● done, ◆ failed, ⊘ stopped, ◐ running, ◌ stale, ○ not run. */
 function StatusShape({ status, cx, cy, r, color, background = "var(--base)" }: {
   status: HistoryStatus;
   cx: number;

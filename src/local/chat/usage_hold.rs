@@ -1,6 +1,3 @@
-//! An account out of usage holds its chats: what they would send waits for the limit's reset,
-//! then goes out on its own unless the user stopped that chat's timer.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,11 +8,9 @@ use crate::error::{anyhow, Result};
 use crate::local::harness::{failure_cause, FailureCause};
 use crate::store::{now_ms, Store, UsageLimit};
 
-/// An agent and the profile it signs in with; None is the user's own sign-in.
 pub(crate) type Account<'a> = (&'a str, Option<&'a str>);
 
 impl ChatHost {
-    /// The account refused a turn at `since` on its usage limit: hold its chats until `reset_at`.
     pub(crate) fn hold_for_usage_limit(
         self: &Arc<Self>,
         account: Account<'_>,
@@ -39,12 +34,10 @@ impl ChatHost {
         }
     }
 
-    /// The account served a turn or spent a reset, so its limit is gone: send what it held.
     pub(crate) fn lift_usage_limit(self: &Arc<Self>, account: Account<'_>) {
         self.lift(account, None);
     }
 
-    /// Clears the account's limit, only the one resetting at `reset_at` when given.
     fn lift(self: &Arc<Self>, account: Account<'_>, reset_at: Option<i64>) {
         let (harness, profile) = account;
         let lifted =
@@ -61,7 +54,6 @@ impl ChatHost {
         }
     }
 
-    /// Waits out every limit the last server left, sending at once what one already past holds.
     pub(crate) fn arm_usage_limits(self: &Arc<Self>) {
         match Store::open().and_then(|store| store.usage_limits()) {
             Ok(limits) => limits
@@ -83,11 +75,9 @@ impl ChatHost {
                 let slice = Duration::from_millis(left.min(60_000) as u64);
                 tokio::time::sleep(crate::config::paced(slice)).await;
             }
-            // The next server sends what the limit held.
             if host.exiting.load(std::sync::atomic::Ordering::SeqCst) {
                 return;
             }
-            // A later refusal moved the reset and waits for it on its own.
             host.lift(
                 (limit.harness.as_str(), limit.profile.as_deref()),
                 Some(limit.reset_at),
@@ -95,8 +85,6 @@ impl ChatHost {
         });
     }
 
-    /// Sends what each of the account's chats held since the limit began, skipping chats whose
-    /// timer the user stopped.
     fn release_account(self: &Arc<Self>, limit: UsageLimit) {
         let sessions = Store::open().and_then(|store| {
             let mut held = Vec::new();
@@ -125,8 +113,6 @@ impl ChatHost {
         }
     }
 
-    /// Continues the chat's last turn if a usage limit failed it after `since`, else sends its
-    /// queue.
     async fn release_chat(self: &Arc<Self>, session_id: &str, since: i64) {
         let limited = Store::open().and_then(|store| store.latest_chat_turn(session_id));
         let turn = match limited {
@@ -163,7 +149,6 @@ impl ChatHost {
         }
     }
 
-    /// Whether the chat's queue waits: its account is out of usage, or the user stopped its timer.
     pub(super) fn holds_queue(&self, session_id: &str) -> bool {
         let held = || -> Result<bool> {
             let store = Store::open()?;
@@ -181,8 +166,6 @@ impl ChatHost {
         })
     }
 
-    /// Stops the chat's wait for its account's reset, or starts it again; started once the
-    /// limit is gone, it sends what the chat held now.
     pub async fn set_limit_timer(self: &Arc<Self>, session_id: &str, stopped: bool) -> Result<()> {
         let store = Store::open()?;
         let session = store

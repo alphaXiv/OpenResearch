@@ -91,7 +91,6 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, events:
 
   const useOpenResearchAccount = () => useQuery(getOpenResearchAccountQuery(), queryClient);
 
-  /** Fails with `AlphaXivNotConnectedError` while the account has no alphaXiv connection. */
   const useAlphaXivFolders = () => {
     const account = useOpenResearchAccount();
     return useQuery({
@@ -101,7 +100,6 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, events:
     }, queryClient);
   };
 
-  /** Fails with `AlphaXivNotConnectedError` while the account has no alphaXiv connection. */
   const useAlphaXivMe = () => {
     const account = useOpenResearchAccount();
     return useQuery({
@@ -112,14 +110,12 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, events:
     }, queryClient);
   };
 
-  /** With a project, also that project's own variables. */
   const getEnvVarsQuery = (projectId?: string) => queryOptions({
     queryKey: workspaceKey("getEnvVars", projectId ?? null),
     queryFn: ({ signal }) => api.getEnvVars(projectId, signal),
     staleTime: 300_000,
   });
 
-  /** `live` polls while a run is in flight, so its Visualize button appears soon after it logs. */
   const getTrackioRunsQuery = (projectId: string, live: boolean) => queryOptions({
     queryKey: workspaceKey("getTrackioRuns", projectId),
     queryFn: ({ signal }) => api.getTrackioRuns(projectId, signal),
@@ -128,14 +124,12 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, events:
   });
 
   const getTrackioRunMetricsQuery = (projectId: string, runId: string, live: boolean) => queryOptions({
-    // Keyed by liveness too, so a run that just ended reads its final values once.
     queryKey: workspaceKey("getTrackioRunMetrics", projectId, runId, live),
     queryFn: ({ signal }) => api.getTrackioRunMetrics(projectId, runId, signal),
     staleTime: live ? 15_000 : 300_000,
     refetchInterval: live ? 30_000 : false,
   });
 
-  /** Also refetches once a run ends: Trackio flushes on `finish()`, after the last poll. */
   function useTrackioRuns(projectId: string, live: boolean) {
     const query = useQuery(getTrackioRunsQuery(projectId, live));
     const wasLive = useRef(live);
@@ -169,7 +163,6 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, events:
     setScopedQueryData(getEngineHostsQuery().queryKey, (hosts) => hosts && upsertEngineHost(hosts, host));
   }
 
-  /** The run engine's host connections, kept current by `host.updated` events. */
   function useEngineHosts() {
     useEffect(() => events.onEngineHost(setEngineHost), []);
     return useQuery(getEngineHostsQuery()).data;
@@ -211,12 +204,10 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, events:
     staleTime: 30_000,
   });
 
-  /** Plans, spend and, with `chat`, that chat's compute; null from an `orx up` without the route. */
   const getUsageQuery = (chat: string | null = null) => queryOptions({
     queryKey: workspaceKey("getUsage", chat),
     queryFn: ({ signal }) => api.getUsage(chat, signal),
     staleTime: 60_000,
-    // Paused while the window is hidden; the server re-reads plans only past a minute old.
     refetchInterval: 5 * 60_000,
   });
 
@@ -333,10 +324,8 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, events:
     return fetchHarnesses(refresh, retryRejected);
   }
 
-  /** Re-check one harness without waiting on the others' probes. */
   const refreshHarness = (harness: api.HarnessId) => fetchHarnesses(true, false, harness);
 
-  /** The server's cached answer, skipping any in-flight poll that may predate a publish. */
   const readHarnesses = () => fetchHarnesses(false, false);
 
   async function fetchHarnesses(refresh: boolean, retryRejected: boolean, harness?: api.HarnessId) {
@@ -362,7 +351,6 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, events:
   const getModelFeedQuery = () => queryOptions({
     queryKey: workspaceKey("getModelFeed"),
     queryFn: ({ signal }) => api.getModelFeed(signal),
-    // `orx up` replaces the feed in the background, the first time before the page may have read it.
     staleTime: 300_000,
     refetchInterval: 300_000,
   });
@@ -370,7 +358,6 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, events:
   const getAnnouncementQuery = () => queryOptions({
     queryKey: workspaceKey("getAnnouncement"),
     queryFn: ({ signal }) => api.getAnnouncement(signal),
-    // `orx up` fetches a new announcement hourly; this picks it up without a reload.
     staleTime: 300_000,
     refetchInterval: 600_000,
   });
@@ -446,7 +433,6 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, events:
 
 type UiStatePatch = Parameters<Api["updateUiState"]>[0];
 
-/** A field written again before this reply lands keeps the newer value. */
 export const mutUpdateUiState = mutations.define({
   id: "settings/ui-state",
   mutate: (ws: Workspace, changes: UiStatePatch) => ws.api.updateUiState(changes),
@@ -562,7 +548,6 @@ export const mutSaveHfNamespace = mutations.define({
   refetchOnSuccess: false,
 });
 
-/** Changes the machine's default, which every project without its own follows. */
 export const mutSetComputeDefault = mutations.define({
   id: "settings/compute-default",
   mutate: (ws: Workspace, choice: Parameters<Api["setComputeDefault"]>[0]) => ws.api.setComputeDefault(choice),
@@ -615,7 +600,6 @@ export const mutUpdateProjectSettings = mutations.define({
   refetchOnSuccess: false,
 });
 
-/** Changes the sources every project without its own choice follows. */
 export const mutSetLitSources = mutations.define({
   id: "settings/lit-sources",
   mutate: (ws: Workspace, sources: api.LitSourcesSettings) => ws.api.setLitSources(sources),
@@ -630,7 +614,6 @@ export const mutSetLitSources = mutations.define({
   refetchOnSuccess: false,
 });
 
-/** `null` returns the chat to its project's sources. */
 export const mutSetChatLitSources = mutations.define({
   id: "chat/lit-sources",
   mutate: (ws: Workspace, sessionId: string, disabled: api.LitSource[] | null) => ws.api.setChatLitSources(sessionId, disabled),
@@ -645,7 +628,6 @@ export const mutSetChatLitSources = mutations.define({
   refetchOnSuccess: false,
 });
 
-/** The re-read's result arrives as `usage.changed`, which refetches every usage query. */
 export const mutRefreshUsage = mutations.define({
   id: "usage/refresh",
   mutate: (ws: Workspace) => ws.api.refreshUsage(),
@@ -666,14 +648,12 @@ export const mutRetryEngineHost = mutations.define({
   refetchOnSuccess: false,
 });
 
-/** Each cached env list, keyed by the project it shows (null for none). */
 function envViews(ws: Workspace) {
   const family = ws.queries.getEnvVarsQuery().queryKey.slice(0, -1);
   return ws.queryClient.getQueryCache().findAll({ queryKey: family })
     .map((query) => ({ key: query.queryKey, projectId: query.queryKey.at(-1) as string | null }));
 }
 
-/** Shows a saved list everywhere it appears: the global one in every view, a project's in its own. */
 function showEnvSettings(ws: Workspace, projectId: string | undefined, saved: api.EnvSettings) {
   for (const view of envViews(ws)) {
     ws.queryClient.setQueryData<api.EnvSettings>(view.key, (shown) => shown && {
@@ -926,7 +906,6 @@ export const mutRemoveRemoteHost = mutations.define({
   id: "remote/host-remove",
   async mutate(ws: Workspace, host: string) {
     await ws.api.removeRemoteHost(host);
-    // Dropping the session closes its workspace, so it waits for the server.
     await ws.queryClient.invalidateQueries(ws.queries.listRemoteSessionsQuery());
   },
   optimistic({ helpers, args: [ws, host] }) {
@@ -1059,7 +1038,6 @@ export const mutSignOutOpenResearch = mutations.define({
   refetchOnSuccess: false,
 });
 
-/** Settles once the settings show the new key, so the step never offers to add it twice. */
 export const mutAddOpenResearchSshKey = mutations.define({
   id: "openresearch/ssh-key",
   async mutate(ws: Workspace) {
@@ -1106,7 +1084,6 @@ export const mutInstallRemote = mutations.define({
 
 export const mutUpdateRemote = mutations.define({
   id: "remote/update",
-  /** From this computer's workspace `id` names the machine; a remote's own workspace, as `orx up --remote` serves it, passes null. */
   mutate: (ws: Workspace, id: string | null) => id === null ? ws.api.updateCurrentRemote() : ws.api.updateRemoteSession(id),
   optimistic: () => {},
   describe: "update OpenResearch on the machine",

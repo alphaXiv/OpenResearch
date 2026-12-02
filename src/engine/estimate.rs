@@ -145,38 +145,26 @@ fn clock_time(field: &'static str, value: f64, at: f64) -> Result<f64, InputErro
 pub(crate) struct Input {
     pub now: f64,
     pub started_at: f64,
-    /// Unknown when the phase began in bytes read after the fact.
     pub phase_started_at: Option<f64>,
-    /// Last authoritative observation; freezes elapsed and cost during contact loss.
     pub as_of: f64,
     pub contact_lost: bool,
     pub phases: Vec<Phase>,
     pub current: usize,
-    /// A phase may have started even when its start time is unknown.
     pub current_started: bool,
-    /// Observed reports only, including resumed counts; never insert a phase origin.
     pub points: Vec<Point>,
-    /// Whether `points` are placed in time. Unplaced points keep their durations, so a range
-    /// is known, but where they lie, and so any stall, is not.
     pub placed: bool,
     pub ends_at: Option<f64>,
     pub machine_cost_unknown: bool,
     spend: Spend,
-    /// `phases` is the run's declared plan, stages to come included: a stage's weight is its
-    /// prior, so whole-run progress is unknown unless every stage has one, and a stage with no
-    /// prior leaves time left a floor.
     pub planned: bool,
 }
 
 #[derive(Debug)]
 pub(crate) struct Eta {
     pub range: Option<Range>,
-    /// Last valid progress time, or `cost.at` when no timing is available.
     pub at: f64,
     pub pending: bool,
-    /// Overrun from `cost.at`: `now` while live, `as_of` after contact loss.
     pub past_limit_ms: Option<f64>,
-    /// The range leaves out a stage to come whose length is unknown: the time left is at least it.
     pub floor: bool,
 }
 
@@ -250,7 +238,6 @@ fn phase_range(
         if goal > done {
             break;
         }
-        // A relative tolerance cannot turn a tiny partial slice into a full one.
         let tolerance = 4.0 * f64::EPSILON * goal.abs().max(first.done.abs());
         let at_first = (goal - first.done).abs() <= tolerance;
         if goal < first.done && !at_first {
@@ -299,7 +286,6 @@ fn phase_range(
             hi_ms: mid_ms * 1.6,
         }
     });
-    // The partial first slice is absent; the first observed full slice is warm-up.
     let usable = &durations[1.min(n)..];
     if usable.is_empty() {
         return (prior.filter(|_| rates.len() < 4).or(live).or(prior), n);
@@ -368,7 +354,6 @@ fn phase_range(
     )
 }
 
-/// All timestamps and durations are milliseconds; observations belong to one phase occurrence.
 pub(crate) fn estimate(input: &Input) -> Result<Output, InputError> {
     if input.current >= input.phases.len() {
         return Err(InputError::AboveMaximum {
@@ -519,7 +504,6 @@ pub(crate) fn estimate(input: &Input) -> Result<Output, InputError> {
                 Some((elapsed / (end - start)).clamp(0.0, 1.0))
             }
         });
-    // A stage in progress with no total is timed against its prior, when it has one.
     let prior_fill = phase
         .prior
         .zip(phase_started_at)
@@ -559,7 +543,6 @@ pub(crate) fn estimate(input: &Input) -> Result<Output, InputError> {
             },
         })
         .collect();
-    // Without a plan the stages to come are unknown, so a share of the whole run is too.
     let whole = if phases.len() > 1 && (weights_estimated || !input.planned) {
         None
     } else if open && !(input.planned && phases.len() > 1) {
@@ -614,7 +597,6 @@ pub(crate) fn estimate(input: &Input) -> Result<Output, InputError> {
     } else {
         None
     };
-    // Repeated unchanged reports must not refit the last range during a stall.
     let timed = &points[..points
         .iter()
         .rposition(|p| Some(p.at) == last_progress)
@@ -631,7 +613,6 @@ pub(crate) fn estimate(input: &Input) -> Result<Output, InputError> {
     } else {
         (None, 0)
     };
-    // A stage not yet started can be timed from the earlier run.
     let current_range = current_range.or_else(|| {
         let prior = unstarted_prior.filter(|_| input.planned && open)?;
         Some(Range {
@@ -661,7 +642,6 @@ pub(crate) fn estimate(input: &Input) -> Result<Output, InputError> {
         hi_ms: range.hi_ms + prior.hi_ms.max(prior.mid_ms * 1.2),
     };
     let mut total_range = current_range;
-    // A plan's stage with no prior is left out, so what is left is at least the rest.
     let mut floor = false;
     if input.planned {
         if current_range.is_none() && open {
@@ -707,7 +687,6 @@ pub(crate) fn estimate(input: &Input) -> Result<Output, InputError> {
         estimate: if input.planned && !(input.current_started && open) {
             match total_range {
                 Some(_) => Some(eta(total_range, floor)),
-                // Pending only while the stage's own pace is still being learned.
                 None => (input.phases[input.current].total.is_some() && current_range.is_none())
                     .then(|| eta(None, false)),
             }
@@ -731,33 +710,26 @@ pub(crate) fn estimate(input: &Input) -> Result<Output, InputError> {
     })
 }
 
-/// One stage of a run with a declared plan, as shown: one the run went through, one to come, or
-/// one it skipped.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Stage {
     pub name: String,
     pub of: Option<f64>,
     pub unit: Option<String>,
-    /// The index in the fold's phases of the occurrence that is this stage, once the run reached it.
     pub phase: Option<usize>,
     pub planned: bool,
     pub skipped: bool,
-    /// How long an earlier run took over the same stage.
     pub prior: Option<Prior>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Prior {
-    /// Scaled to this stage's total when both runs declared one.
     pub ms: f64,
     pub by: TimedBy,
     pub per_unit_ms: Option<f64>,
 }
 
-/// The run a stage's expected length comes from.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum TimedBy {
-    /// The experiment's own last run that finished.
     Earlier,
     Parent,
 }
@@ -783,12 +755,6 @@ pub(crate) fn prior_scale(
     }
 }
 
-/// Lays a run's phase occurrences over its plan, in order. An occurrence is the next planned stage
-/// of its name, and the planned stages it passed over were skipped; one the plan does not name is
-/// unplanned, and the plan grows by it there; with no plan, every occurrence is unplanned. A run
-/// that finished skipped the stages it never reached. A stage's prior is how long the first of
-/// `timed` that went through that occurrence with a comparable count took over it; each comes with
-/// whether that run finished.
 pub(crate) fn stages(
     plan: &[orx_signals::Stage],
     signals: Option<&orx_signals::Snapshot>,
@@ -844,7 +810,6 @@ pub(crate) fn stages(
                 .nth(*count)?;
             let scale = prior_scale(stage, phase).ok()?;
 
-            // The last stage of a run that finished ended with its log.
             let end = phase.ended_at.or(run
                 .timing
                 .last_log_at
@@ -861,7 +826,6 @@ pub(crate) fn stages(
     shown
 }
 
-/// What the laptop knows of a run besides its signals, on the laptop's clock.
 #[derive(Clone, Debug)]
 pub(crate) struct Run {
     pub started_at: f64,
@@ -870,13 +834,6 @@ pub(crate) struct Run {
     pub machine_cost_unknown: bool,
 }
 
-/// Evaluates a run in its host's time. `plan` is the run's stages as `stages` lays them, a
-/// declared plan's or, with none, the occurrences timed from earlier runs. Every time in a checkpoint is on the clock that folded
-/// it; `clock` is the `(host, laptop)` pair from the last successful collection, which maps the
-/// laptop's `now` and the run's own times onto that clock, so skew of any size changes nothing
-/// and output times are the host's. The pair's host time is what the data is known as of.
-/// Without a pair the checkpoint is read on its own clock, at its last time once it has ended.
-/// A report is placed only through the fold's anchor.
 pub(crate) fn with_signals(
     run: Run,
     signals: &orx_signals::Snapshot,
@@ -898,7 +855,6 @@ pub(crate) fn with_signals(
     let spend = match signals.spend {
         Some(usd) => Spend::Reported {
             usd,
-            // An unknown baseline keeps the original diagnostic and blocks extrapolation.
             at_phase_start: if signals.phases.len() <= 1 {
                 0.0
             } else {
@@ -933,7 +889,6 @@ pub(crate) fn with_signals(
             hi_ms: prior.ms,
         })
     };
-    // Stages to come and skipped ones have no reports; skipped ones take no time.
     let shown: Vec<&Stage> = plan.iter().filter(|stage| !stage.skipped).collect();
     let declared = plan.iter().any(|stage| stage.planned);
     let planned = |input: &mut Input| {
@@ -961,7 +916,6 @@ pub(crate) fn with_signals(
 
     input.current_started = true;
 
-    // `t` gives only differences; the anchor's read time is what places them.
     let offset = if phase.timing_source == "observed" {
         Some(0.0)
     } else {
@@ -989,9 +943,6 @@ pub(crate) fn with_signals(
         .started_at
         .map(|ms| ms as f64)
         .or(first_report.map(|point| point.at));
-    // Several bars leave the whole run open: one stage that fills against its time limit, since
-    // how many bars are still to come is unknown. So does a full bar or pattern-read counter on a
-    // run still going.
     let full = matches!(phase.source.as_str(), "detected" | "pattern")
         && !ended
         && phase

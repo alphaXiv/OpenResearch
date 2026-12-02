@@ -7,21 +7,6 @@ import { Button, MenuItem } from "./ui";
 
 const PROMPT_ACTIONS_CLASS_NAME = "prompt-actions plan-strip-actions flex flex-wrap justify-end gap-x-2 gap-y-1.5";
 
-/** Docked strip above the composer while a plan awaits the user's decision.
- * It owns the plan actions (the inline card renders compact, buttonless) so
- * the approval controls never scroll away with the transcript. Disappears when
- * the prompt resolves (the server re-emits the message with `resolved`).
- *
- * Claude-desktop parity — the actions mean:
- *  - Reject: plain rejection, no feedback; the model stops and waits.
- *  - Revise…: swaps the strip into its own inline textarea ("What should
- *    change? (optional)") with Back/Revise buttons — self-contained, not a
- *    detour through the main composer.
- *  - Accept and auto mode (primary): approve + resume under Auto — the
- *    default accept action. The caret menu holds Accept and bypass all
- *    (skip every gate, not just Auto's). No plain Accept edits tier here —
- *    the app has no story for partial (edits-only) approval.
- *  - Open plan: link in the title row → the end-pane plan tab. */
 export function PlanStrip({
   synthesized,
   agentLabel,
@@ -31,20 +16,12 @@ export function PlanStrip({
   onReject,
   onRevise,
 }: {
-  /** Card synthesized from the turn's final text (no ExitPlanMode call). */
   synthesized: boolean;
-  /** The harness's display name for the strip copy (e.g. "Claude Code",
-   * "Codex"); falls back to a generic label when the harness is unknown. */
   agentLabel: string;
   onView: (intent: TabOpenIntent) => void;
   onApprove: (resumeMode?: "auto" | "bypassPermissions") => void;
-  /** Claude approval chooses its next permission mode; Codex preserves the
-   * current permission choice and only leaves the independent Plan axis. */
   showResumeModes: boolean;
   onReject: () => void;
-  /** Revision feedback; always non-empty (a blank submit sends a generic
-   * "please revise" — note presence is what distinguishes revise from
-   * reject on the wire). */
   onRevise: (note: string) => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);

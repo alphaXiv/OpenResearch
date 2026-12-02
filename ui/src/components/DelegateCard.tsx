@@ -24,7 +24,6 @@ export function delegateStatusLabel(status: DelegateStatus): string {
   }
 }
 
-/** A chat this one delegated to, in the transcript where it was started. */
 export function DelegateCard({ session, status, onOpen }: {
   session: ChatSession;
   status: DelegateStatus;

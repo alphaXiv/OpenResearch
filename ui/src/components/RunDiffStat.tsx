@@ -26,8 +26,6 @@ export function RunDiffStat({ runId, parentSlug, wrap = (stat) => stat }: { runI
     } catch {
       return null;
     }
-    // A truncated single-file diff can trim down to a bare header that
-    // parses as one file with no hunks; "≥ +0 −0 · 1+ files" is noise.
     if (diff.truncated && files.every((f) => f.hunks.length === 0)) return null;
     let additions = 0;
     let deletions = 0;

@@ -11,16 +11,10 @@ import { Delta } from "../Delta";
 
 type Row = Record<string, SignalValue>;
 type TableBlock = { table: string; columns: string[]; last?: number; vs?: "parent" | VersusBy };
-/**
- * A row as the table draws it: `parent` is the parent's value of the compared column, `pending` a row the run hasn't
- * reached, and `id` the object whose identity keys it.
- */
 type Line = { id: object; row: Row; parent: SignalValue; pending: boolean };
 
-/** Rows a page shows when the view doesn't say. */
 const NEWEST = 10;
 
-/** Rows keep their identity while events append and slide them, so each keeps one key and redraws only when new. */
 const rowKeys = new WeakMap<object, number>();
 let nextKey = 0;
 const keyOf = (row: object) => {
@@ -37,7 +31,6 @@ function cellText(signals: Partial<Signals>, column: string, value: SignalValue 
 
 const count = (value: number) => ltr(fmtNumber(value));
 
-/** The rows of each value of the first column, in order. */
 function byKey(rows: Row[], key: string): Map<SignalValue, Row[]> {
   const keyed = new Map<SignalValue, Row[]>();
   for (const row of rows) {
@@ -48,11 +41,6 @@ function byKey(rows: Row[], key: string): Map<SignalValue, Row[]> {
   return keyed;
 }
 
-/**
- * Against the parent, a line for every row the parent has, matched by the first column: at a step, the run's nth row of
- * a key beside the parent's nth; at the end, the run's newest row of each key beside the parent's last. Rows the run
- * hasn't reached are pending; rows the parent never had come after.
- */
 function compared(rows: Row[], parentRows: Row[], key: string, column: string, by: VersusBy): Line[] {
   const own = byKey(rows, key);
   const seen = new Map<SignalValue, number>();
@@ -69,7 +57,6 @@ function compared(rows: Row[], parentRows: Row[], key: string, column: string, b
   return [...lines, ...extra.filter((row) => !matched.has(row)).map((row) => ({ id: row, row, parent: null, pending: false }))];
 }
 
-/** How many of `rows` came after `newest`, matched by value, since a reread brings the same rows as new objects. */
 function arrivedAfter(rows: Row[], newest: Row | undefined): number {
   if (!newest) return rows.length;
   const held = JSON.stringify(newest);
@@ -136,18 +123,12 @@ function Head({ columns, signals, vs, showChange, byNewest }: PageColumns) {
 
 const parentRowsOf = (monitor: RunMonitor, block: TableBlock) => block.vs ? monitor.parent?.rows?.[block.table] ?? null : null;
 
-/** Whether a page table lists more than one of its own rows, newest first, rather than the parent's rows in its order. */
 export const newestFirst = (monitor: RunMonitor, block: TableBlock) => parentRowsOf(monitor, block) === null && (monitor.rows[block.table] ?? []).length > 1;
 
-/** Height a row is guessed at before it is measured. */
 const ROW_HEIGHT = 37;
 
 type AllRowsProps = Columns & { lines: Line[]; rows: Row[]; title: string };
 
-/**
- * Every row, in a box of its own. While the reader is away from the newest row nothing in the box moves: arrivals are
- * held and counted in a control that returns to them, in a box drawn afresh at the top.
- */
 function AllRows(props: AllRowsProps) {
   const [returns, setReturns] = useState(0);
   return <RowBox key={returns} {...props} returned={returns > 0} onNewest={() => setReturns(returns + 1)} />;
@@ -216,10 +197,6 @@ function RowBox({ lines, rows, title, returned, onNewest, ...columns }: AllRowsP
   );
 }
 
-/**
- * A table of the rows a run reported. A strip shows the newest two and the first three columns. A page shows the
- * newest `last`, newest first, and all of them on request; against the parent, the parent's rows in its order.
- */
 export function Table({ monitor, block, size, live, title }: { monitor: RunMonitor; block: TableBlock; size: "strip" | "page"; live: boolean; title: string }) {
   const [all, setAll] = useState(false);
   const { signals }: { signals: Partial<Signals> } = monitor.view;

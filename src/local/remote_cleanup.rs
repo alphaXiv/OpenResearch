@@ -1,5 +1,3 @@
-//! Background removal of queued remote run dirs; the remote half lives in `jobs::ssh::cleanup`.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::AtomicBool;
 
@@ -8,10 +6,8 @@ use crate::jobs::ssh::cleanup::{self, Outcome, RemoteRun, SourceCache};
 use crate::jobs::BackendDescriptor;
 use crate::store::Store;
 
-/// Bounds one pass; the rest wait for the next.
 const BATCH: usize = 50;
 
-/// (run id, reason) pairs for the log.
 pub type Failures = Vec<(String, String)>;
 
 pub struct HostBatch {
@@ -23,13 +19,9 @@ pub struct HostBatch {
 pub struct HostResult {
     host: String,
     roots: BTreeSet<SourceCache>,
-    /// (run id, deleted flag the pass acted on, outcome).
     runs: Vec<(String, bool, Outcome)>,
 }
 
-/// Groups due entries and source sweeps by host. The keep setting is read when a run comes due,
-/// so it covers runs not yet cleaned up. Entries that need no cleanup leave the queue; ones orx
-/// cannot safely clean leave it too and come back as failures.
 pub fn plan(store: &Store) -> Result<(Vec<HostBatch>, Failures)> {
     let ssh = crate::config::ssh_settings()?;
     let slurm_keeps = crate::jobs::slurm::load_settings()?
@@ -69,7 +61,6 @@ pub fn plan(store: &Store) -> Result<(Vec<HostBatch>, Failures)> {
     Ok((batches, rejected))
 }
 
-/// Source digests that unfinished SSH/Slurm runs on `host` may still stage.
 fn active_source_digests(store: &Store, host: &str) -> Result<BTreeSet<String>> {
     let mut digests = BTreeSet::new();
     for run in store.list_engine_runs()? {
@@ -96,7 +87,6 @@ fn active_source_digests(store: &Store, host: &str) -> Result<BTreeSet<String>> 
     Ok(digests)
 }
 
-/// Over the engine's connection to each host when `orx up` runs one.
 pub async fn clean(
     batches: Vec<HostBatch>,
     moving: &AtomicBool,
@@ -156,13 +146,10 @@ pub async fn clean(
     results
 }
 
-/// Records outcomes and returns failures worth reporting; failed and busy runs retry later.
 pub fn record(store: &Store, results: Vec<HostResult>) -> Result<Failures> {
     let mut failures = Vec::new();
     for result in results {
-        // Engine sources are swept by the next pass that cleans a run on their host.
         for (root, _) in result.roots.iter().filter(|(_, engine)| !engine) {
-            // Run passes can leave tars too fresh to remove; a sweep-only pass is best effort.
             if result.runs.is_empty() {
                 store.finish_source_sweep(&result.host, root.as_deref())?;
             } else {
