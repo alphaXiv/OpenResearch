@@ -361,7 +361,8 @@ fn wait(
             .div_ceil(1_000_000)
             .min(i32::MAX as u128) as i32
     });
-    // Descriptors stay owned by this worker throughout the poll call.
+    // SAFETY: `sockets` is a writable array of exactly the length passed, and its descriptors
+    // stay owned by this worker throughout the poll call.
     let result =
         unsafe { libc::poll(sockets.as_mut_ptr(), sockets.len() as libc::nfds_t, timeout) };
     if result < 0 {

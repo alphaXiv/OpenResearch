@@ -157,6 +157,7 @@ fn prepare_snapshot_dir(path: &Path) -> Result<()> {
 
         // Follow symlinks: a user-owned link to a user-owned directory is fine.
         let metadata = std::fs::metadata(path)?;
+        // SAFETY: geteuid takes no arguments, cannot fail and touches no memory.
         if !metadata.file_type().is_dir() || metadata.uid() != unsafe { libc::geteuid() } {
             return Err(anyhow!(
                 "Source snapshot directory {} is not owned by the current user.",

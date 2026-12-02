@@ -560,6 +560,8 @@ impl Backend for Local {
                     }
                     if poll == 100 {
                         // The still-existing group retains its id after its leader exits.
+                        // SAFETY: kill only sends a signal; `pid` was checked positive above, so
+                        // `-pid` names that one process group, never a broadcast target.
                         unsafe {
                             libc::kill(-pid, libc::SIGKILL);
                         }
