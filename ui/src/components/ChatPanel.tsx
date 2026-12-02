@@ -2086,14 +2086,10 @@ function SwitchNotice({ part }: { part: ChatPart }) {
 function WorktreeRestoredNotice({ part }: { part: ChatPart }) {
   const input = part.state?.input ?? {};
   const head = inputString(input, "head") ?? "";
-  const kept = inputString(input, "kept");
   return (
     <div role="status" data-worktree-restored className="flex items-start gap-2 py-2 text-sm text-subtext">
       <FolderSync size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
-      <span className="min-w-0 wrap-anywhere">
-        {m.chat_worktree_restored({ head: ltr(head) })}
-        {kept && <> {m.chat_worktree_restored_kept({ path: ltr(kept) })}</>}
-      </span>
+      <span className="min-w-0 wrap-anywhere">{m.chat_worktree_restored({ head: ltr(head) })}</span>
     </div>
   );
 }

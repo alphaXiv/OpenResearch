@@ -2886,6 +2886,5 @@
   "chat_instructions_declined": "Đã từ chối thay đổi hướng dẫn",
   "chat_no_worktree_title": "Cuộc trò chuyện này không có worktree",
   "chat_no_worktree_body": "Khi cuộc trò chuyện này bắt đầu, ổ đĩa không còn chỗ cho worktree, nên các thay đổi của nó đi thẳng vào thư mục dự án, có thể là bản checkout của chính bạn. Hãy dùng cuộc trò chuyện này để giải phóng dung lượng ổ đĩa, rồi bắt đầu một cuộc trò chuyện mới cho các thử nghiệm.",
-  "chat_worktree_restored": "Đã khôi phục worktree của cuộc trò chuyện này tại {head}. Những thay đổi chưa từng được commit đã bị mất.",
-  "chat_worktree_restored_kept": "Các tệp tìm thấy ở vị trí đó nằm trong {path}."
+  "chat_worktree_restored": "Đã khôi phục worktree của cuộc trò chuyện này tại {head}. Những thay đổi chưa từng được commit đã bị mất."
 }

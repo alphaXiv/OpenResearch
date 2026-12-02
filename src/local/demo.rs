@@ -1998,48 +1998,6 @@ mod tests {
         }
     }
 
-    /// An install seeded with another experiment tree keeps it: the branch is trusted by ancestry.
-    #[test]
-    fn a_demo_branch_from_the_baseline_validates_whatever_its_tip() {
-        let root = std::env::temp_dir().join(format!("orx-demo-test-{}", uuid::Uuid::new_v4()));
-        let repo = root.join("repo");
-        std::fs::create_dir_all(&repo).unwrap();
-        build_worktree(&repo).unwrap();
-        let built = git(&repo, &["rev-parse", BRANCH]).unwrap();
-        git(&repo, &["checkout", "-q", BRANCH]).unwrap();
-        std::fs::write(repo.join("NOTES.md"), "earlier tree\n").unwrap();
-        git(&repo, &["add", "NOTES.md"]).unwrap();
-        commit(&repo, "An earlier experiment tree").unwrap();
-        git(&repo, &["checkout", "-q", "main"]).unwrap();
-        let tip = git(&repo, &["rev-parse", BRANCH]).unwrap();
-        assert_ne!(tip, built);
-
-        validate_worktree(&repo).unwrap();
-        for session_id in [SESSION_ID, FIGURE_SESSION_ID, LITERATURE_SESSION_ID] {
-            let worktree = root.join("worktrees").join(session_id);
-            crate::local::git::ensure_session_worktree_in(
-                &repo, &worktree, OWNER, REPO, "main", session_id,
-            )
-            .unwrap();
-            assert_eq!(git(&worktree, &["rev-parse", "HEAD"]).unwrap(), tip);
-        }
-
-        // Cache wiped, origin kept: onboarding restores the seeded tree, not a fresh one.
-        let bare = root.join("origin.git");
-        ensure_follow_up_branches(&repo).unwrap();
-        ensure_local_origin(&repo, &bare).unwrap();
-        std::fs::remove_dir_all(root.join("worktrees")).unwrap();
-        std::fs::remove_dir_all(&repo).unwrap();
-        assert_eq!(install_repository(&repo, &bare).unwrap(), tip);
-
-        git(&repo, &["checkout", "-q", "--orphan", "unrelated"]).unwrap();
-        commit(&repo, "Not from the baseline").unwrap();
-        git(&repo, &["checkout", "-q", "main"]).unwrap();
-        git(&repo, &["branch", "-f", BRANCH, "unrelated"]).unwrap();
-        assert!(validate_worktree(&repo).is_err());
-        let _ = std::fs::remove_dir_all(root);
-    }
-
     /// A foreign kept origin is named as the problem, before any clone is restored from it.
     #[test]
     fn a_foreign_kept_origin_is_rejected_before_restoring() {
@@ -2648,61 +2606,6 @@ mod tests {
                 .join("nanochat.git")
                 .to_string_lossy()
         );
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn cleared_cache_restores_from_local_origin_at_experiment_commit() {
-        let root = std::env::temp_dir().join(format!("orx-demo-test-{}", uuid::Uuid::new_v4()));
-        let data = root.join("data");
-        let repo = root.join("cache/repos").join(OWNER).join(REPO);
-        prepare_origin(&demo_bare_path_in(&data));
-        let worktrees = data.join("worktrees").join(PROJECT_ID);
-        let store = Store::open_at(data.clone()).unwrap();
-        seed_at(
-            &store,
-            &data,
-            &repo,
-            DemoSelection {
-                profile: None,
-                harness: "codex".into(),
-                model: None,
-                permission_mode: None,
-                reasoning_level: None,
-            },
-        )
-        .unwrap();
-        let experiment_sha = git(&repo, &["rev-parse", BRANCH]).unwrap();
-        std::fs::remove_dir_all(&worktrees).expect("clear the worktrees");
-        std::fs::remove_dir_all(&repo).expect("clear the cached clone");
-
-        crate::local::git::restore_local_repository(
-            &repo,
-            &data.join("demo-repos").join("nanochat.git"),
-            "main",
-        )
-        .unwrap();
-        assert_eq!(git(&repo, &["branch", "--show-current"]).unwrap(), "main");
-        assert_eq!(
-            git(&repo, &["rev-parse", "refs/heads/main"]).unwrap(),
-            BASELINE_SHA
-        );
-        assert_eq!(
-            git(&repo, &["rev-parse", &format!("refs/heads/{BRANCH}")]).unwrap(),
-            experiment_sha
-        );
-        for session_id in [SESSION_ID, FIGURE_SESSION_ID, LITERATURE_SESSION_ID] {
-            let worktree = worktrees.join(session_id);
-            crate::local::git::ensure_session_worktree_in(
-                &repo, &worktree, OWNER, REPO, "main", session_id,
-            )
-            .unwrap();
-            assert_eq!(
-                git(&worktree, &["rev-parse", "HEAD"]).unwrap(),
-                experiment_sha
-            );
-        }
-        drop(store);
         let _ = std::fs::remove_dir_all(root);
     }
 

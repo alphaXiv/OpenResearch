@@ -1520,8 +1520,8 @@ fn imported_rows(
 /// checkout, which its banner says; any other failure means no chat.
 pub fn create_chat_worktree(project: &LocalProject, session_id: &str) -> Result<()> {
     match crate::local::git::create_session_worktree(project, session_id) {
-        Ok(crate::local::git::WorktreeCreation::Created) => Ok(()),
-        Ok(crate::local::git::WorktreeCreation::OutOfSpace) => {
+        Ok(true) => Ok(()),
+        Ok(false) => {
             eprintln!(
                 "orx up: no disk space for chat {session_id}'s worktree; it runs in {}",
                 project.repo_path
@@ -1622,13 +1622,13 @@ pub fn import_native_chat(
 async fn tell_worktree_restore(ctx: &mut TurnCtx) {
     let (project, session_id) = (ctx.project.clone(), ctx.session_id.clone());
     let restore = tokio::task::spawn_blocking(move || {
-        let checkout =
+        let dir =
             crate::local::git::ensure_session_worktree(&Store::open()?, &project, &session_id)?;
-        Ok::<_, crate::error::Error>(crate::local::git::take_worktree_restore(checkout.dir()))
+        Ok::<_, crate::error::Error>(crate::local::git::take_worktree_restore(&dir))
     })
     .await;
     match restore {
-        Ok(Ok(Some(restore))) => {
+        Ok(Ok(Some(head))) => {
             let mut part = WirePart::tool(
                 "worktree-restored",
                 WORKTREE_RESTORED_TOOL,
@@ -1636,10 +1636,7 @@ async fn tell_worktree_restore(ctx: &mut TurnCtx) {
                 None,
             );
             if let Some(state) = part.state.as_mut() {
-                state.input = Some(json!({
-                    "head": restore.head,
-                    "kept": restore.kept.map(|kept| kept.display().to_string()),
-                }));
+                state.input = Some(json!({ "head": head }));
             }
             ctx.upsert_part(part);
         }

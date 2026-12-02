@@ -8760,10 +8760,7 @@ fn session_checkout_root(
     session_id: &str,
 ) -> std::result::Result<std::path::PathBuf, ApiError> {
     match local::git::ensure_session_worktree(store, project, session_id) {
-        Ok(checkout) => {
-            let dir = checkout.into_dir();
-            Ok(crate::paths::canonicalize(&dir).unwrap_or(dir))
-        }
+        Ok(dir) => Ok(crate::paths::canonicalize(&dir).unwrap_or(dir)),
         Err(error) => {
             eprintln!("orx up: session worktree unavailable, using the clone: {error}");
             resolve_checkout_root(store, project, Some(session_id)).map(|(root, _)| root)

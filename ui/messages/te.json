@@ -2886,6 +2886,5 @@
   "chat_instructions_declined": "సూచనల మార్పును తిరస్కరించారు",
   "chat_no_worktree_title": "ఈ చాట్‌కు worktree లేదు",
   "chat_no_worktree_body": "ఈ చాట్ మొదలైనప్పుడు worktree కోసం డిస్క్‌లో స్థలం లేదు, కాబట్టి దీని మార్పులు నేరుగా ప్రాజెక్ట్ ఫోల్డర్‌లోకి వెళ్తాయి, అది మీ స్వంత checkout కావచ్చు. ఈ చాట్‌తో డిస్క్ స్థలాన్ని ఖాళీ చేసి, ప్రయోగాల కోసం కొత్త చాట్ ప్రారంభించండి.",
-  "chat_worktree_restored": "ఈ చాట్ worktree ను {head} పై పునరుద్ధరించాం. commit చేయని మార్పులు పోయాయి.",
-  "chat_worktree_restored_kept": "దాని స్థానంలో కనిపించిన ఫైల్‌లు {path} లో ఉన్నాయి."
+  "chat_worktree_restored": "ఈ చాట్ worktree ను {head} పై పునరుద్ధరించాం. commit చేయని మార్పులు పోయాయి."
 }

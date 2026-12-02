@@ -2887,6 +2887,5 @@
   "chat_instructions_declined": "Declined the change to your instructions",
   "chat_no_worktree_title": "This chat has no worktree",
   "chat_no_worktree_body": "There was no disk space for a worktree when this chat started, so its changes land directly in the project's folder, which can be your own checkout. Use this chat to free up disk space, then start a new chat for experiments.",
-  "chat_worktree_restored": "Restored this chat's worktree on {head}. Changes that were never committed are lost.",
-  "chat_worktree_restored_kept": "Files found in its place are in {path}."
+  "chat_worktree_restored": "Restored this chat's worktree on {head}. Changes that were never committed are lost."
 }

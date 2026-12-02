@@ -2887,6 +2887,5 @@
   "chat_instructions_declined": "Odrzucono zmianę instrukcji",
   "chat_no_worktree_title": "Ten czat nie ma worktree",
   "chat_no_worktree_body": "Gdy ten czat się zaczynał, na dysku nie było miejsca na worktree, więc jego zmiany trafiają prosto do folderu projektu, który może być Twoją własną kopią roboczą. Użyj tego czatu, aby zwolnić miejsce na dysku, a potem zacznij nowy czat do eksperymentów.",
-  "chat_worktree_restored": "Przywrócono worktree tego czatu na {head}. Zmiany, które nie zostały zatwierdzone, przepadły.",
-  "chat_worktree_restored_kept": "Pliki znalezione w jego miejscu są w {path}."
+  "chat_worktree_restored": "Przywrócono worktree tego czatu na {head}. Zmiany, które nie zostały zatwierdzone, przepadły."
 }

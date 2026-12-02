@@ -741,7 +741,7 @@ describe("launching a new chat", () => {
 
 describe("a chat's checkout", () => {
   test("a chat without a worktree says where its changes land, and a restore is told in the turn", async () => {
-    const restored: ChatPart = { id: "worktree-restored", type: "tool", tool: "worktree_restored", state: { status: "completed", input: { head: "exp/lr-sweep", kept: null } } };
+    const restored: ChatPart = { id: "worktree-restored", type: "tool", tool: "worktree_restored", state: { status: "completed", input: { head: "exp/lr-sweep" } } };
     await renderChat("/projects/p/tasks/s", {
       sessions: [session("s", { projectCheckout: true }), session("other")],
       transcripts: { s: [userMessage("u1", "Try a lower learning rate"), assistantMessage("a1", [restored, { id: "answer", type: "text", phase: "final_answer", text: "Lowered it to 3e-4." }], "u1")] },

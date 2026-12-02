@@ -2887,6 +2887,5 @@
   "chat_instructions_declined": "Talimat değişikliği reddedildi",
   "chat_no_worktree_title": "Bu sohbetin worktree'si yok",
   "chat_no_worktree_body": "Bu sohbet başladığında worktree için diskte yer yoktu, bu yüzden değişiklikleri doğrudan projenin klasörüne gidiyor; bu klasör kendi çalışma kopyanız olabilir. Bu sohbetle disk alanı açın, ardından deneyler için yeni bir sohbet başlatın.",
-  "chat_worktree_restored": "Bu sohbetin worktree'si {head} üzerinde geri yüklendi. Commit edilmemiş değişiklikler kayboldu.",
-  "chat_worktree_restored_kept": "Yerinde bulunan dosyalar {path} içinde."
+  "chat_worktree_restored": "Bu sohbetin worktree'si {head} üzerinde geri yüklendi. Commit edilmemiş değişiklikler kayboldu."
 }

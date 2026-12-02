@@ -2887,6 +2887,5 @@
   "chat_instructions_declined": "지침 변경을 거절함",
   "chat_no_worktree_title": "이 채팅에는 worktree가 없습니다",
   "chat_no_worktree_body": "이 채팅을 시작할 때 worktree를 만들 디스크 공간이 없어서, 변경 사항이 프로젝트 폴더에 바로 적용됩니다. 이 폴더는 직접 쓰는 체크아웃일 수 있습니다. 이 채팅으로 디스크 공간을 확보한 다음, 실험용으로 새 채팅을 시작하세요.",
-  "chat_worktree_restored": "이 채팅의 worktree를 {head}에서 복원했습니다. 커밋하지 않은 변경 사항은 사라졌습니다.",
-  "chat_worktree_restored_kept": "그 자리에 있던 파일은 {path}에 있습니다."
+  "chat_worktree_restored": "이 채팅의 worktree를 {head}에서 복원했습니다. 커밋하지 않은 변경 사항은 사라졌습니다."
 }

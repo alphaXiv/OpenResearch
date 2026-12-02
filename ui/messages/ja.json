@@ -2887,6 +2887,5 @@
   "chat_instructions_declined": "指示の変更を却下しました",
   "chat_no_worktree_title": "このチャットには worktree がありません",
   "chat_no_worktree_body": "このチャットの開始時に worktree 用のディスク容量がなかったため、変更はプロジェクトのフォルダーに直接反映されます。これはあなた自身のチェックアウトの場合があります。このチャットでディスク容量を空けてから、実験用に新しいチャットを始めてください。",
-  "chat_worktree_restored": "このチャットの worktree を {head} で復元しました。コミットされていなかった変更は失われました。",
-  "chat_worktree_restored_kept": "その場所にあったファイルは {path} にあります。"
+  "chat_worktree_restored": "このチャットの worktree を {head} で復元しました。コミットされていなかった変更は失われました。"
 }
