@@ -5,7 +5,6 @@
  */
 import { readFileSync, rmSync, statSync } from 'node:fs'
 import { test as base, expect, type Page } from '@playwright/test'
-import { recordApi } from './api-contract.ts'
 import { startAgentScripts, type Agent } from './agent.ts'
 import { startOrx, type Orx, type Project } from './orx.ts'
 import { listedEgress, startOutside, type Outside } from './outside.ts'
@@ -108,7 +107,6 @@ export const test = base.extend<{ launchOrx: (options?: { ownBuild?: boolean; ap
       extra.on('page', watchPage)
       return extra
     }
-    if (process.env.ORX_E2E_RECORD_API) recordApi(page, process.env.ORX_E2E_RECORD_API)
 
     try {
       await use(page)

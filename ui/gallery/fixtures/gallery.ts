@@ -1,7 +1,7 @@
-import type { Run, RunBannerLevel, RunStatus } from "../../../src/api";
-import { runActive } from "../../../src/runDisplay";
-import { bindingsOf, runTone, statedFlag } from "../../../src/runMonitor/model";
-import type { ChatShownRun, Flag, RunMonitor, RunMonitorSummary } from "../../../src/runMonitor/types";
+import type { Run, RunBannerLevel, RunStatus } from "../../src/api";
+import { runActive } from "../../src/runDisplay";
+import { bindingsOf, runTone, statedFlag } from "../../src/runMonitor/model";
+import type { ChatShownRun, Flag, RunMonitor, RunMonitorSummary } from "../../src/runMonitor/types";
 import flaggedJson from "./flagged.json" with { type: "json" };
 import pipelineJson from "./pipeline.json" with { type: "json" };
 import runningJson from "./running.json" with { type: "json" };

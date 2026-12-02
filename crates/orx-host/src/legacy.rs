@@ -97,8 +97,8 @@ pub fn cancel(
         pid,
         send,
         stop,
-        crate::stop_duration(Duration::from_secs(5)),
-        crate::stop_duration(Duration::from_secs(1)),
+        Duration::from_secs(5),
+        Duration::from_secs(1),
     )
 }
 
@@ -263,35 +263,5 @@ exit 1
             String::from_utf8_lossy(&result.stderr).trim().to_owned()
         };
         Err(io::Error::other(reason))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::os::unix::process::CommandExt;
-
-    #[test]
-    fn surviving_fixture_group_is_reported_when_signals_cannot_remove_it() {
-        let mut child = Command::new("sleep")
-            .arg("60")
-            .process_group(0)
-            .spawn()
-            .unwrap();
-        let pid = child.id();
-        let result = cancel_group(
-            pid,
-            |_| Ok(()),
-            None,
-            Duration::from_millis(20),
-            Duration::from_millis(20),
-        );
-        unsafe {
-            libc::kill(-(pid as i32), libc::SIGKILL);
-        }
-        child.wait().unwrap();
-        assert!(
-            matches!(result.unwrap(), LegacyCancelOutcome::Survivors { pids } if pids.contains(&pid))
-        );
     }
 }

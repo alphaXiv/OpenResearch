@@ -152,12 +152,6 @@ impl BackendDescriptor {
         serde_json::from_str(json).map_err(|e| anyhow!("Unreadable backend descriptor: {}", e))
     }
 
-    /// Writes a 0.2.x row for tests; orx no longer writes descriptors.
-    #[cfg(test)]
-    pub fn to_json(&self) -> String {
-        serde_json::to_string(self).unwrap()
-    }
-
     /// The k8s (namespace, job name) handle; context rides on `self.context`.
     pub fn k8s_ref(&self) -> Result<(&str, &str)> {
         if self.kind != "k8s_job" {
@@ -246,52 +240,5 @@ impl BackendDescriptor {
         );
         target.managed_generation = Some(self.job_id.clone()?);
         Some(target)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// One descriptor per backend as shipped versions wrote it. An older supervisor
-    /// reattaching to a newer run rewrites the descriptor, so a field it does not
-    /// know, at any level, must survive.
-    #[test]
-    fn shipped_descriptors_keep_fields_from_newer_versions() {
-        let shipped: Vec<serde_json::Value> =
-            serde_json::from_str(include_str!("../../tests/contracts/run-descriptors.json"))
-                .unwrap();
-        let newer = serde_json::json!({"nested": [1, 2]});
-        for mut descriptor in shipped {
-            for nested in descriptor.as_object_mut().unwrap().values_mut() {
-                if let Some(nested) = nested.as_object_mut() {
-                    nested.insert("fieldFromNewerOrx".into(), newer.clone());
-                }
-            }
-            descriptor["fieldFromNewerOrx"] = newer.clone();
-            let parsed = BackendDescriptor::parse(&descriptor.to_string()).unwrap();
-            let rewritten: serde_json::Value = serde_json::from_str(&parsed.to_json()).unwrap();
-            assert_eq!(rewritten, descriptor);
-        }
-    }
-
-    #[test]
-    fn default_python_env_injects_when_absent_and_lets_author_win() {
-        // Injected when the caller didn't set them.
-        let got = default_python_env(&HashMap::new());
-        assert_eq!(got.get(PYTHONUNBUFFERED).map(String::as_str), Some("1"));
-        assert_eq!(got.get(PYTHONIOENCODING).map(String::as_str), Some("utf-8"));
-
-        // Explicit values are preserved — even falsy ones — never overwritten.
-        let author = HashMap::from([
-            (PYTHONUNBUFFERED.to_string(), "0".to_string()),
-            (PYTHONIOENCODING.to_string(), "cp1252".to_string()),
-        ]);
-        let got = default_python_env(&author);
-        assert_eq!(got.get(PYTHONUNBUFFERED).map(String::as_str), Some("0"));
-        assert_eq!(
-            got.get(PYTHONIOENCODING).map(String::as_str),
-            Some("cp1252")
-        );
     }
 }

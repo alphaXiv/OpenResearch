@@ -412,11 +412,6 @@ impl Ssh {
         }
     }
 
-    #[cfg(test)]
-    pub async fn summary(&self, run: &str) -> Option<Summary> {
-        self.feed.lock().await.summaries.get(run).cloned()
-    }
-
     pub(super) async fn changes(
         &self,
         runs: &[String],

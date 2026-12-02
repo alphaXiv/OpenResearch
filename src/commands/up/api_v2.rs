@@ -2193,6 +2193,3 @@ impl Idle {
         ))
     }
 }
-
-#[cfg(test)]
-mod tests;

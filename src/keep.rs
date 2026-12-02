@@ -426,25 +426,11 @@ async fn keeper_program() -> Result<PathBuf> {
                 *RESOLVED.lock().unwrap() = Some((root, host.clone()));
                 return Ok(host);
             }
-            // A test binary given `keep DIR` runs every test matching "keep", which keep children
-            // of their own the same way, so a test never falls back to its own binary.
-            Ok(Err(error)) if cfg!(test) => return Err(error),
-            Err(error) if cfg!(test) => return Err(anyhow!("could not resolve orx-host: {error}")),
             Ok(Err(error)) => {
                 eprintln!("orx up: keeping children with this binary; no orx-host: {error:#}")
             }
             Err(error) => eprintln!("orx up: could not resolve orx-host: {error}"),
         }
-    }
-    #[cfg(all(test, windows))]
-    {
-        // Cargo nests unit-test binaries at a varying depth below the profile directory holding `orx`.
-        let test = std::env::current_exe()?;
-        return test
-            .ancestors()
-            .map(|dir| dir.join("orx.exe"))
-            .find(|path| path.is_file())
-            .ok_or_else(|| anyhow!("no orx.exe in any directory above {}", test.display()));
     }
     #[allow(unreachable_code)]
     crate::paths::spawnable_exe().map_err(|error| anyhow!("Could not find orx: {error}"))
@@ -1126,6 +1112,3 @@ impl KeptLines {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

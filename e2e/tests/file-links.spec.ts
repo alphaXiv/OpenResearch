@@ -1,3 +1,4 @@
+import { createServer } from 'node:http'
 import { expect, send, test } from '../src/test.ts'
 
 test('file citations in chat and experiment descriptions open existing artifacts and never missing ones', async ({ page, project, agent, orx }) => {
@@ -53,6 +54,11 @@ test('file citations in chat and experiment descriptions open existing artifacts
 })
 
 test('links in an HTML artifact open its files and outside pages', async ({ page, project, agent, orx }) => {
+  const site = createServer((_, response) => response.end('<script>document.title = origin</script>')).unref()
+  await new Promise<void>((resolve) => site.listen(0, '127.0.0.1', resolve))
+  const address = site.address()
+  if (!address || typeof address === 'string') throw new Error('the outside site has no port')
+  const outside = `http://127.0.0.1:${address.port}`
   const listing = await page.request.get(`${orx.url}/api/projects/${project.id}/files`)
   await expect(listing).toBeOK()
   const { dir } = await listing.json()
@@ -60,11 +66,10 @@ test('links in an HTML artifact open its files and outside pages', async ({ page
     { run: [
       `mkdir -p '${dir}/reports' '${dir}/papers'`,
       `printf '# Paper\\n\\nAttention is enough.\\n' > '${dir}/papers/p.md'`,
-      `printf '<a href="#end">contents</a> <a href="../papers/p.md">paper</a> <a href="https://example.com/">site</a><p id="end" style="margin-top:200vh">end</p>' > '${dir}/reports/dash.html'`,
+      `printf '<a href="#end">contents</a> <a href="../papers/p.md">paper</a> <a href="${outside}/">site</a><p id="end" style="margin-top:200vh">end</p>' > '${dir}/reports/dash.html'`,
     ].join(' && ') },
     { say: 'Built <file path="reports/dash.html" />.\n\n![dashboard](artifacts/reports/dash.html)' },
   ])
-  await page.context().route('https://example.com/', (route) => route.fulfill({ body: '<script>document.title = origin</script>', contentType: 'text/html' }))
   await project.open(page)
   await send(page, 'Build the dashboard.')
 
@@ -91,6 +96,7 @@ test('links in an HTML artifact open its files and outside pages', async ({ page
     const tab = page.context().waitForEvent('page')
     await figure.getByRole('link', { name: 'site' }).click()
     // A popup that inherited the sandbox would have the opaque origin "null".
-    await expect(await tab).toHaveTitle('https://example.com')
+    await expect(await tab).toHaveTitle(outside)
   })
+  site.close()
 })

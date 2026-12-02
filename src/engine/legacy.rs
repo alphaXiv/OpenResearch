@@ -106,14 +106,6 @@ impl Engine {
             settled?;
         }
 
-        #[cfg(test)]
-        {
-            let hook = self.memory().after_legacy_snapshot.take();
-            if let Some(hook) = hook {
-                hook();
-            }
-        }
-
         let mut decisions = Vec::new();
         for (id, adoption) in tombstones {
             if !self.memory().locks.holds(&id) && self.own(&id)? {

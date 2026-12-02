@@ -27,55 +27,7 @@ pub(crate) fn save(alias: &str, answers: &Answers) -> Result<()> {
     platform::write(alias, &serde_json::to_vec(answers)?)
 }
 
-#[cfg(test)]
-pub(crate) const TEST_KEYCHAIN: &str = "ORX_TEST_KEYCHAIN";
-
-#[cfg(test)]
-mod platform {
-    //! A test never reaches the user's credential store. This one stays empty
-    //! unless a test, alone in its process (`config::in_test_child`), sets
-    //! `TEST_KEYCHAIN`, since concurrent tests share host aliases.
-    use super::*;
-    use std::collections::HashMap;
-    use std::sync::Mutex;
-
-    static ITEMS: Mutex<Option<HashMap<String, Vec<u8>>>> = Mutex::new(None);
-
-    fn enabled() -> bool {
-        std::env::var_os(TEST_KEYCHAIN).is_some()
-    }
-
-    pub(super) fn read(alias: &str) -> Result<Option<Vec<u8>>> {
-        if !enabled() {
-            return Ok(None);
-        }
-        Ok(ITEMS
-            .lock()
-            .unwrap()
-            .as_ref()
-            .and_then(|items| items.get(alias).cloned()))
-    }
-
-    pub(super) fn write(alias: &str, secret: &[u8]) -> Result<()> {
-        if enabled() {
-            ITEMS
-                .lock()
-                .unwrap()
-                .get_or_insert_with(HashMap::new)
-                .insert(alias.to_owned(), secret.to_vec());
-        }
-        Ok(())
-    }
-
-    pub(super) fn delete(alias: &str) -> Result<()> {
-        if let Some(items) = ITEMS.lock().unwrap().as_mut() {
-            items.remove(alias);
-        }
-        Ok(())
-    }
-}
-
-#[cfg(all(not(test), target_os = "macos"))]
+#[cfg(target_os = "macos")]
 mod platform {
     use super::*;
     use security_framework::passwords;
@@ -109,7 +61,7 @@ mod platform {
     }
 }
 
-#[cfg(all(not(test), windows))]
+#[cfg(windows)]
 mod platform {
     use super::*;
     use windows_sys::Win32::Foundation::{GetLastError, ERROR_NOT_FOUND};
@@ -185,7 +137,7 @@ mod platform {
     }
 }
 
-#[cfg(all(not(test), not(target_os = "macos"), not(windows)))]
+#[cfg(all(not(target_os = "macos"), not(windows)))]
 mod platform {
     //! `secret-tool` (libsecret) reads the secret from stdin, so it never
     //! reaches a command line.

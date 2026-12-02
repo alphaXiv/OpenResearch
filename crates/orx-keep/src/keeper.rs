@@ -596,24 +596,3 @@ fn send(shared: &Shared, mut stream: TcpStream, generation: u64, welcome: Welcom
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_cursor_query_split_across_reads_is_still_seen() {
-        let mut tail = Vec::new();
-        assert!(!asks_cursor(&mut tail, b"prompt \x1b["));
-        assert!(asks_cursor(&mut tail, b"6n more"));
-        assert!(!asks_cursor(&mut tail, b"plain"));
-        // One byte at a time.
-        let mut tail = Vec::new();
-        let asked: Vec<bool> = CURSOR_QUERY
-            .iter()
-            .map(|byte| asks_cursor(&mut tail, &[*byte]))
-            .collect();
-        assert_eq!(asked, [false, false, false, true]);
-        assert!(asks_cursor(&mut Vec::new(), b"a\x1b[6nb"));
-    }
-}

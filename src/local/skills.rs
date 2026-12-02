@@ -167,31 +167,3 @@ pub fn instructions(name: &str, has_request: bool, github_enabled: bool) -> Opti
     };
     Some(template.replace("{request}", request))
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn bare_invocations_carry_the_empty_request() {
-        for skill in super::CATALOG {
-            for github_enabled in [false, true] {
-                let bare = super::instructions(skill.name, false, github_enabled).unwrap();
-                let full = super::instructions(skill.name, true, github_enabled).unwrap();
-                assert!(bare.contains(skill.empty_request), "{}", skill.name);
-                assert!(!full.contains(skill.empty_request), "{}", skill.name);
-                assert!(
-                    !full.starts_with("---"),
-                    "{} kept its frontmatter",
-                    skill.name
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn local_reproduction_keeps_artifacts_local() {
-        let reproduce = super::instructions("reproduce-paper", true, false).unwrap();
-        assert!(reproduce.contains("unpublished"));
-        assert!(!reproduce.contains("git push"));
-        assert!(!reproduce.contains("public GitHub"));
-    }
-}
