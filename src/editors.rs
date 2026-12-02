@@ -1,15 +1,5 @@
-//! Open a file in the machine's default app for its type, or reveal it in the
-//! file manager.
-//!
-//! Local-only: `orx up` runs on the user's own machine, so the API process can
-//! hand a file to the OS opener, which routes it to whatever the user has set as
-//! the default for that file type (their editor, for source files). Spawned
-//! detached so the API never blocks on the editor.
-
 use std::process::{Command, Stdio};
 
-/// Spawns `cmd` detached with all stdio nulled, so the API never blocks on or
-/// inherits handles from the GUI app.
 fn spawn_detached(cmd: &mut Command) -> std::io::Result<()> {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -18,8 +8,6 @@ fn spawn_detached(cmd: &mut Command) -> std::io::Result<()> {
         .map(|_| ())
 }
 
-/// Opens `path` with the OS default application. Detached and non-blocking; the
-/// caller has already confirmed the file exists inside the project checkout.
 pub fn open_in_default_app(path: &std::path::Path) -> std::io::Result<()> {
     #[cfg(target_os = "macos")]
     let mut cmd = {
@@ -47,11 +35,9 @@ pub fn open_in_default_app(path: &std::path::Path) -> std::io::Result<()> {
     spawn_detached(&mut cmd)
 }
 
-/// Command that reveals `path` in the OS file manager (Linux opens directories or the file's parent).
 fn reveal_command(path: &std::path::Path) -> Command {
     #[cfg(target_os = "macos")]
     let cmd = {
-        // `open -R <path>` reveals the file in Finder with it selected.
         let mut c = crate::process::command("open");
         c.arg("-R").arg(path);
         c
@@ -69,7 +55,6 @@ fn reveal_command(path: &std::path::Path) -> Command {
     };
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let cmd = {
-        // No portable "select the file" opener on Linux, so open the containing directory.
         let mut c = crate::process::command("xdg-open");
         c.arg(if path.is_dir() {
             path
@@ -82,12 +67,10 @@ fn reveal_command(path: &std::path::Path) -> Command {
     cmd
 }
 
-/// Reveals `path` in the OS file manager, detached like [`open_in_default_app`].
 pub fn reveal_in_file_manager(path: &std::path::Path) -> std::io::Result<()> {
     spawn_detached(&mut reveal_command(path))
 }
 
-/// The directory handler named by the platform, if it can be identified.
 pub fn file_manager_name(_locale: &str) -> Option<String> {
     #[cfg(target_os = "macos")]
     {

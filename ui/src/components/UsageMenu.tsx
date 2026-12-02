@@ -12,7 +12,6 @@ import { Button } from "./ui";
 import { cn } from "./ui/cn";
 import { fmtEstimate, fmtMoney, fmtPercent, leftTone, lowestWindow, LOW_PERCENT, PLAN_GRID, PlanRows, Ring, UsageGauge, usePlanAgent, useUpdateAgent } from "./Usage";
 
-/** Amber at 80% of the context window, red at 95%. */
 function contextTone(percent: number) {
   if (percent >= 95) return { stroke: "var(--accent-red)", fill: "bg-accent-red" };
   if (percent >= 80) return { stroke: "var(--accent-amber)", fill: "bg-accent-amber" };
@@ -21,20 +20,13 @@ function contextTone(percent: number) {
 
 const RUNNING_REFETCH_MS = 10_000;
 
-/**
- * The composer's usage: a ring for the chat's context, then at most one text (its plan running low, or what a
- * pay-per-token chat has cost); its menu holds the context, the plan of the chat's account and what this chat cost.
- */
 export function UsageMenu({ usage, busy, harness, profile, sessionId, remote, onCompact }: {
   usage?: ContextUsage;
-  /** A turn is running; the chat's cost is read again when it ends. */
   busy: boolean;
   harness: HarnessId | undefined;
   profile: string | null | undefined;
-  /** The open chat; null before the first message. */
   sessionId: string | null;
   remote: boolean;
-  /** Present where the agent compacts on request. */
   onCompact?: () => void;
 }) {
   const { portalContainer } = useContext(WorkspaceDomContext);
@@ -57,8 +49,6 @@ export function UsageMenu({ usage, busy, harness, profile, sessionId, remote, on
   const used = usage?.usedTokens ?? 0;
   const contextWindow = used > 0 && usage?.contextWindow ? usage.contextWindow : null;
   const contextPercent = contextWindow ? Math.min(100, (used / contextWindow) * 100) : null;
-  // On a plan the cost is only what the tokens would have cost at API prices, which the menu leaves
-  // out; while the plans are unread, whether this chat is on one is unknown.
   const billed = report?.plans && !plan ? report.chat?.agent.filter((spent) => spent.micros > 0) ?? [] : [];
   const cost = billed.length > 0 ? billed.map((spent) => fmtMoney(spent.micros, spent.currency)).join(" + ") : null;
   const compute = report?.chat?.compute?.runs ? report.chat.compute : null;

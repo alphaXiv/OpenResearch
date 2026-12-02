@@ -31,15 +31,10 @@ function hasData(block: ViewBlock, monitor: RunMonitor): boolean {
   return "text" in block && !!block.text;
 }
 
-/**
- * Set inside a chat's status, where figures share a bounded box with text: each figure is one short chart named by its
- * experiments, and each run tag reads as a link on the result it labels.
- */
 export const InStatus = createContext(false);
 
 type OpenRun = (runId: string, intent: TabOpenIntent) => void;
 
-/** Finds the run an id or its prefix names in the project, with its experiment's name, once both lists load. */
 export function useCitedRuns(projectId: string | undefined) {
   const { listRunsQuery, listExperimentsQuery } = useWorkspace().queries;
   const runs = useQuery({ ...listRunsQuery(projectId ?? ""), enabled: !!projectId }).data;
@@ -52,7 +47,6 @@ export function useCitedRuns(projectId: string | undefined) {
   };
 }
 
-/** Text that opens a run's experiment, as a run chip opens the run; plain text without `onOpenRun`. */
 function RunLink({ runId, name, onOpenRun, className, description }: {
   runId: string;
   name: string;
@@ -73,12 +67,10 @@ function RunLink({ runId, name, onOpenRun, className, description }: {
   );
 }
 
-/** A run tag in a chat's status: the result its label states, else its experiment's name, linked to the experiment once it resolves. */
 export function StatusRunLink({ id, label, onOpenRun }: { id: string; label?: string; onOpenRun?: OpenRun }) {
   const scope = useContext(FileScopeContext);
   const { run, name } = useCitedRuns(scope?.projectId)(id);
   const resolved = run && name;
-  // Inline, so a line never breaks between the result and the punctuation after it.
   return (
     <RunLink
       runId={id}
@@ -90,10 +82,6 @@ export function StatusRunLink({ id, label, onOpenRun }: { id: string; label?: st
   );
 }
 
-/**
- * A run against its parent on one chart of the signal it leads with, each line named by its experiment; without a
- * parent, the run's own first chart under its experiment's name. Only the lead signal compares, so two lines stay two.
- */
 function CompactChart({ run, monitor, onOpenRun }: { run: Run; monitor: RunMonitor; onOpenRun?: OpenRun }) {
   const cited = useCitedRuns(run.projectId);
   const lead = monitor.headline;
@@ -138,7 +126,6 @@ function CompactChart({ run, monitor, onOpenRun }: { run: Run; monitor: RunMonit
   );
 }
 
-/** A message cites only a run in its own project; its first block shares the page's live monitor. */
 export function RunFigure({ id, onOpenRun, children }: { id: string; onOpenRun?: OpenRun; children: ReactNode }) {
   const workspace = useWorkspace();
   const scope = useContext(FileScopeContext);

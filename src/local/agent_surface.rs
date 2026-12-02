@@ -1,6 +1,3 @@
-//! `orx agent-surface FILE`: everything orx gives agents (the playbook, skills, slash
-//! prompts, fixed prompts, the CLI and MCP tools) as JSON, for `scripts/agent-surface.mjs`.
-
 use anyhow::Context;
 use clap::CommandFactory;
 use serde_json::{json, Value};
@@ -28,7 +25,6 @@ fn sample_project() -> LocalProject {
     }
 }
 
-/// Prompts sent or installed as written.
 fn fixed_prompts() -> Vec<(String, String)> {
     [
         ("chat-format.md", super::opencode::CHAT_FORMAT),
@@ -51,7 +47,6 @@ fn fixed_prompts() -> Vec<(String, String)> {
 
 const PLACEHOLDER: &str = "PLACEHOLDER";
 
-/// What follows `orx` in each code span and line that runs it.
 fn orx_spans(text: &str) -> impl Iterator<Item = &str> {
     text.split('`')
         .chain(text.lines())
@@ -59,10 +54,6 @@ fn orx_spans(text: &str) -> impl Iterator<Item = &str> {
         .filter(|span| span.is_empty() || span.starts_with(char::is_whitespace))
 }
 
-/// Expands a documented command line into concrete argument vectors: `<placeholder>`
-/// becomes one argument, each `[optional]` or `(choice)` group is included, a
-/// `|` inside a group or a `move/archive` word yields one variant per choice,
-/// and a trailing `# comment`, `> redirect` or `\` continuation is dropped.
 fn command_variants(span: &str) -> Vec<Vec<String>> {
     let mut line = String::new();
     let mut in_placeholder = false;
@@ -145,7 +136,6 @@ fn shell_words(line: &str) -> Vec<String> {
     words
 }
 
-/// Writes what agents are given as JSON to `path`.
 pub(crate) fn write(path: &std::path::Path) -> anyhow::Result<()> {
     use crate::commands::alphaxiv_mcp::{LIBRARY_READ_TOOLS, RESEARCH_TOOLS, WRITE_TOOLS};
     use crate::commands::up::agent_tools;
@@ -193,7 +183,6 @@ pub(crate) fn write(path: &std::path::Path) -> anyhow::Result<()> {
     for skill in full {
         texts.push((skill.name.to_owned(), skill.content.to_owned()));
         texts.push((skill.name.to_owned(), skill.description()));
-        // Scripts and templates are run or copied, not read.
         let docs = skill.resources.iter().filter(|r| r.path.ends_with(".md"));
         let mut resources = Vec::new();
         for resource in docs {

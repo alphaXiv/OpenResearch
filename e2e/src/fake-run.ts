@@ -1,7 +1,3 @@
-/**
- * A local experiment run the test scripts over loopback HTTP, mirroring `fake-agent.ts`.
- * Steps write stdout/stderr/files and hold at named points until the test releases them. @module
- */
 import { mkdirSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
@@ -43,7 +39,6 @@ for (const step of steps) {
     writeFileSync(step.write.path, step.write.content, step.write.encoding ?? 'utf8')
   } else if ('hold' in step) {
     const reply = await request(`/hold/${encodeURIComponent(id)}/${encodeURIComponent(step.hold)}`, 'POST')
-    // Teardown ends held runs with 410 so no background process lingers past its test.
     if (reply.status !== 200) process.exit(0)
   } else if ('exit' in step) {
     process.exit(step.exit)

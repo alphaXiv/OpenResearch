@@ -1,14 +1,3 @@
-//! Per-project artifacts directory — a plain folder on the user's machine
-//! (`<data dir>/files/<project slug>/`). The filesystem is the source of
-//! truth: no registry, no upload step. The dashboard's Artifacts tab is an
-//! explorer over this folder. Files may live directly at the root or in any
-//! user-chosen nested layout; no user-facing filename receives special handling.
-//!
-//! Serving is contained to the artifacts dir: requested paths are relative
-//! (`is_safe_rel_path`) and must still resolve inside it once symlinks are
-//! followed (`resolve_contained`), so nothing outside can be listed, read,
-//! or deleted through the API.
-
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -21,29 +10,19 @@ use crate::store::data_dir;
 
 use super::model::LocalProject;
 
-/// Files surfaced by the OS that aren't the user's or the agent's.
 const IGNORED: &[&str] = &[".DS_Store", "Thumbs.db"];
 
-/// Listing cap — a runaway directory shouldn't stall the 2Hz event loop.
 const MAX_ENTRIES: usize = 2000;
 
-/// `<data dir>/files/`. The physical name stays stable for compatibility even
-/// though the product surface is called Artifacts. A pre-v0.1.48 `artifacts/`
-/// root is still migrated in place when no `files/` root exists; when both
-/// exist, `files/` remains authoritative and the legacy root is untouched.
 pub(super) fn files_root() -> PathBuf {
     let root = data_dir().join("files");
     let legacy = data_dir().join("artifacts");
     if !root.exists() && legacy.is_dir() {
-        // Same filesystem (sibling dirs), so a plain rename; on failure fall
-        // through — ensure_dir will create the new root and the legacy dir
-        // simply stops being served.
         let _ = std::fs::rename(&legacy, &root);
     }
     root
 }
 
-/// `<data dir>/files/<slug>/` — slugs are unique per store and filesystem-safe.
 pub fn files_dir(project: &LocalProject) -> PathBuf {
     files_root().join(&project.slug)
 }
@@ -58,7 +37,6 @@ pub fn files_dir_display(project: &LocalProject) -> String {
     files_dir(project).to_string_lossy().into_owned()
 }
 
-/// Create the project's artifacts dir if missing and return it.
 pub fn ensure_dir(project: &LocalProject) -> Result<PathBuf> {
     let dir = files_dir(project);
     std::fs::create_dir_all(&dir)
@@ -66,7 +44,6 @@ pub fn ensure_dir(project: &LocalProject) -> Result<PathBuf> {
     Ok(dir)
 }
 
-/// What project deletion does with the artifacts folder.
 #[must_use]
 pub enum ArtifactCleanup {
     Keep,
@@ -143,9 +120,6 @@ fn plan_artifact_cleanup_at<'a>(
     })
 }
 
-/// Relative, no `..`/`.` segments, no backslashes — a requested path can't
-/// escape the artifacts dir. Lexical only; symlink containment is enforced by
-/// `resolve_contained`.
 pub fn is_safe_rel_path(p: &str) -> bool {
     !p.is_empty()
         && !p.starts_with('/')
@@ -155,18 +129,12 @@ pub fn is_safe_rel_path(p: &str) -> bool {
             .any(|seg| seg == ".." || seg == "." || seg.is_empty())
 }
 
-/// True when `path` resolves (following symlinks) to a location inside
-/// `canonical_base`. Anything that fails to resolve is treated as outside.
 fn resolves_inside(canonical_base: &Path, path: &Path) -> bool {
     crate::paths::canonicalize(path)
         .map(|c| c.starts_with(canonical_base))
         .unwrap_or(false)
 }
 
-/// Metadata for a listed entry: an escaping symlink yields `None` (skip), a
-/// contained symlink its *followed* target metadata (`DirEntry::metadata`
-/// never follows links). Shared by the tree walk and the fingerprint so both
-/// see exactly the same entries.
 fn followed_metadata(
     canonical_base: &Path,
     entry: &std::fs::DirEntry,
@@ -182,14 +150,6 @@ fn followed_metadata(
     }
 }
 
-/// Join `rel_path` onto `base` and resolve it, requiring the result to stay
-/// inside `base` once every symlink is followed. `is_safe_rel_path` already
-/// blocks lexical escapes (`..`); this closes the remaining hole — a symlink
-/// inside the dir pointing outside it. Internal symlinks still work.
-///
-/// Check and use are separate syscalls, so a link swapped in between could
-/// still escape — accepted: the API is localhost-only and the artifacts dir is
-/// written by the same user it would expose.
 pub(crate) fn resolve_contained(base: &Path, rel_path: &str) -> Result<PathBuf> {
     if !is_safe_rel_path(rel_path) {
         return Err(anyhow!("invalid file path: {rel_path}"));
@@ -235,7 +195,6 @@ impl FilePresentation {
     }
 }
 
-/// Best-effort content type from a file extension (serving files).
 pub fn content_type_for_path(path: &str) -> &'static str {
     let extension = path
         .rsplit_once('.')
@@ -370,15 +329,12 @@ pub fn content_disposition_for_path(path: &str) -> &'static str {
     }
 }
 
-/// One node of the artifacts tree: a file or a directory with its children.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArtifactEntry {
     pub name: String,
-    /// Directory-relative, `/`-joined — the id for read/delete endpoints.
     pub path: String,
     pub is_dir: bool,
-    /// 0 for directories.
     pub size: u64,
     pub modified_at: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -390,8 +346,6 @@ pub struct ArtifactEntry {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArtifactsListing {
-    /// Absolute path of the artifacts dir, shown in the UI so the user can
-    /// write or drop files into it.
     pub dir: String,
     pub entries: Vec<ArtifactEntry>,
     pub truncated: bool,
@@ -409,9 +363,6 @@ pub(super) fn is_ignored(name: &str) -> bool {
     name.starts_with('.') || IGNORED.contains(&name)
 }
 
-/// Recursively build the tree under `dir`, counting nodes against
-/// `MAX_ENTRIES`. Returns (children, hit_cap). Symlinks resolving outside
-/// `canonical_base` are skipped — the serve endpoints would refuse them.
 fn collect_tree(
     canonical_base: &Path,
     dir: &Path,
@@ -469,7 +420,6 @@ fn collect_tree(
     (out, truncated)
 }
 
-/// Scan the artifacts dir (creating it if missing) into a plain file tree.
 pub fn list(project: &LocalProject) -> Result<ArtifactsListing> {
     let dir = ensure_dir(project)?;
     let canonical = crate::paths::canonicalize(&dir)
@@ -483,7 +433,6 @@ pub fn list(project: &LocalProject) -> Result<ArtifactsListing> {
     })
 }
 
-/// A contained artifact path suitable for streaming without buffering.
 pub fn file_path(project: &LocalProject, rel_path: &str) -> Result<PathBuf> {
     resolve_contained(&files_dir(project), rel_path)
 }
@@ -496,11 +445,6 @@ pub(crate) fn artifact_version(size: u64, modified: SystemTime) -> String {
     format!("{size}-{nanos}")
 }
 
-/// Delete a file or folder in the artifacts dir.
-///
-/// The final component is deleted literally — a symlink is removed, never
-/// followed — but every parent segment must resolve inside the artifacts dir, or
-/// `a/b` with `a -> /elsewhere` would delete outside it.
 pub fn delete_entry(project: &LocalProject, rel_path: &str) -> Result<()> {
     if !is_safe_rel_path(rel_path) {
         return Err(anyhow!("invalid file path: {rel_path}"));
@@ -525,8 +469,6 @@ pub fn delete_entry(project: &LocalProject, rel_path: &str) -> Result<()> {
     .map_err(|e| anyhow!("Could not delete {}: {}", path.display(), e))
 }
 
-/// Cheap change fingerprint (paths + sizes + mtimes) for the SSE diff loop.
-/// A missing dir hashes to a stable value, so first creation is a change.
 pub fn fingerprint(project: &LocalProject) -> u64 {
     let mut hasher = DefaultHasher::new();
     if let Ok(canonical) = crate::paths::canonicalize(files_dir(project)) {
@@ -535,8 +477,6 @@ pub fn fingerprint(project: &LocalProject) -> u64 {
     hasher.finish()
 }
 
-/// Hash the tree under `dir`, skipping (like `collect_tree`) symlinks that
-/// resolve outside `base`, so the fingerprint tracks exactly what's listed.
 fn hash_dir(base: &Path, dir: &Path, hasher: &mut DefaultHasher, seen: &mut usize) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;

@@ -57,7 +57,6 @@ pub(crate) struct TokenUsage {
     pub reasoning_tokens: Option<u64>,
 }
 
-/// Money in millionths of `currency` (ISO 4217).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Cost {
@@ -66,7 +65,6 @@ pub(crate) struct Cost {
 }
 
 impl Cost {
-    /// An amount an agent reported; None unless it is finite, not negative, and names a currency.
     pub fn of(amount: f64, currency: &str) -> Option<Self> {
         let currency = currency.trim().to_ascii_uppercase();
         (amount.is_finite() && amount >= 0.0 && !currency.is_empty()).then(|| Self {
@@ -75,7 +73,6 @@ impl Cost {
         })
     }
 
-    /// What was added since `earlier` of the same running total; None when it can't be told.
     fn since(&self, earlier: &Cost) -> Option<Cost> {
         (self.currency == earlier.currency)
             .then(|| self.micros.checked_sub(earlier.micros))
@@ -87,12 +84,8 @@ impl Cost {
     }
 }
 
-/// What a usage sample cost, as its recorder knows it.
 pub(crate) enum SampleCost<'a> {
-    /// The agent's own figure.
     Reported(&'a Cost),
-    /// No figure: an agent that prices its own usage leaves the sample unpriced, and another's
-    /// tokens take the price list's, a context tier only when the sample is one request.
     Unreported { one_request: bool },
 }
 
@@ -112,13 +105,10 @@ const CHAT_COST: &str = "SELECT cost_currency, SUM(cost_micros) FROM (
      WHERE cost_micros IS NOT NULL
      GROUP BY cost_currency ORDER BY SUM(cost_micros) DESC";
 
-/// Agents that report what their usage cost, Claude Code's on a plan included.
 fn reports_own_cost(harness: &str) -> bool {
     matches!(harness, "claude-code" | "opencode") || harness.starts_with("acp:")
 }
 
-/// One model's native running total, with the cost the agent reported beside it. Stores from
-/// before costs hold the bare counters.
 #[derive(Serialize, Deserialize)]
 struct NativeTotal {
     #[serde(flatten)]
@@ -127,8 +117,6 @@ struct NativeTotal {
     cost: Option<Cost>,
 }
 
-/// An ACP session's running cost when a turn last read it, and what it was before that turn,
-/// so a replayed turn records the same amount.
 #[derive(Serialize, Deserialize)]
 struct AcpCostBaseline {
     execution: String,
@@ -171,8 +159,6 @@ impl TokenUsage {
     }
 }
 
-/// A chat report's explicit attribution from the native model label alone: `(attribution, reason)`.
-/// The model is reported only when exact; configured or selected models never reach here.
 fn chat_attribution(
     harness: &str,
     model: Option<&str>,
@@ -202,8 +188,6 @@ impl Store {
             .transpose()
     }
 
-    /// The distinct native models a chat's own invocations recorded since `since`
-    /// (ms); sub-agents' invocations belong to their own conversations.
     pub(crate) fn chat_invocation_models(
         &self,
         harness: &str,
@@ -242,8 +226,6 @@ impl Store {
         Ok(())
     }
 
-    /// A native turn's current model after a reroute; unlike tool invocations, a later reroute
-    /// replaces it.
     pub(crate) fn record_native_reroute(
         &self,
         call_id: &str,
@@ -255,7 +237,6 @@ impl Store {
         Ok(())
     }
 
-    /// Identities no chat owns are kept for a week.
     fn prune_unowned_invocations(&self) -> Result<()> {
         self.conn.execute(
             "DELETE FROM native_invocation_identities WHERE session_id IS NULL AND created_at < ?1",
@@ -301,9 +282,6 @@ impl Store {
         Ok(())
     }
 
-    /// A native turn's last counted cumulative total, shared by every execution that sees the turn
-    /// (a sub-agent outliving its parent's turn, a resume replaying it). Stores from before the
-    /// shared row fall back to the turn's recorded sample ids (`{scope}:{turn}:{generation}:{total}`).
     fn cumulative_baseline(
         &self,
         harness: &str,
@@ -336,7 +314,6 @@ impl Store {
         Ok(latest)
     }
 
-    /// Whether `total` is already this native turn's counted total.
     pub(crate) fn cumulative_counted(
         &self,
         harness: &str,
@@ -411,14 +388,12 @@ impl Store {
                 &delta,
                 SampleCost::Unreported { one_request },
             )?;
-            // A delta of two native totals covers its requests whole when both counters are known.
             tx.execute("UPDATE chat_usage_samples SET complete = ?3 WHERE execution_id = ?1 AND sample_id = ?2", params![execution_id, sample_id, delta.input_tokens.is_some() && delta.output_tokens.is_some()])?;
         }
         let baseline = CumulativeBaseline {
             usage: total.clone(),
             generation,
         };
-        // Keyed by harness, not execution: the baseline belongs to the native turn.
         tx.execute("INSERT INTO native_usage_baselines (execution_id, prefix, totals_json) VALUES (?1, ?2, ?3) ON CONFLICT(execution_id, prefix) DO UPDATE SET totals_json = excluded.totals_json", params![harness, prefix, serde_json::to_string(&baseline)?])?;
         tx.commit()?;
         Ok(())
@@ -476,13 +451,10 @@ impl Store {
                             || matches!((usage.output_tokens, previous.output_tokens), (Some(now), Some(before)) if now < before)
                     })
                 });
-                // A resumed process that didn't restore the session's totals counts from zero.
                 if reset {
                     baseline.clear();
                     tx.execute("UPDATE native_usage_baselines SET totals_json = '{}' WHERE execution_id = ?1 AND prefix = ?2", params![execution_id, prefix])?;
                 }
-                // The aggregate counts every request: its models replace their messages, and any
-                // other model keeps only its identity.
                 let models: Vec<_> = samples.iter().map(|(model, _, _, _)| model).collect();
                 tx.execute("DELETE FROM chat_usage_samples WHERE execution_id = ?1 AND substr(sample_id, 1, length(?2)) = ?2 AND (model IS NULL OR model IN (SELECT value FROM json_each(?3)))", params![execution_id, prefix, serde_json::to_string(&models)?])?;
                 tx.execute("UPDATE chat_usage_samples SET usage_json = ?3, complete = 0, cost_micros = NULL, cost_currency = NULL WHERE execution_id = ?1 AND substr(sample_id, 1, length(?2)) = ?2", params![execution_id, prefix, serde_json::to_string(&TokenUsage::default())?])?;
@@ -603,8 +575,6 @@ impl Store {
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         for (execution_id, harness, report_id, suppressed) in rows {
-            // One write lock from reading samples to closing, so a hook's concurrent sample is
-            // either in this report or rejected as late.
             let tx = self.begin_immediate()?;
             let mut samples = self.conn.prepare("SELECT s.model, s.provider, s.usage_json, s.complete, n.identity_json FROM chat_usage_samples s LEFT JOIN native_invocation_identities n ON n.harness = s.harness AND n.call_id = s.sample_id WHERE s.execution_id = ?1 AND substr(s.sample_id, 1, 5) != 'cost:' ORDER BY s.sample_id")?;
             let mut grouped = std::collections::BTreeMap::<
@@ -641,7 +611,6 @@ impl Store {
                     .or_default()
                     .push((usage, complete));
             }
-            // A model seen without tokens joins that model and provider's measured requests, if any.
             let measured: Vec<(Option<String>, Option<String>)> = grouped
                 .keys()
                 .filter(|(_, _, mask)| mask.contains(&true))
@@ -741,7 +710,6 @@ impl Store {
         Ok(())
     }
 
-    /// Callers hold a write transaction.
     fn finalize_usage_execution(
         &self,
         execution_id: &str,
@@ -800,8 +768,6 @@ impl Store {
         Ok(())
     }
 
-    /// One prompt response's samples `(model, counters, complete)`, all or none; a replay of the
-    /// response rewrites the same rows.
     pub(crate) fn record_acp_prompt_usage(
         &self,
         execution_id: &str,
@@ -831,8 +797,6 @@ impl Store {
         Ok(())
     }
 
-    /// Without a reported cost, the sample's tokens are priced from the model price list when
-    /// the agent doesn't price its own and the list has the exact model, else left unpriced.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn record_usage_sample(
         &self,
@@ -855,7 +819,6 @@ impl Store {
             SampleCost::Reported(cost) => Some(cost.clone()),
             SampleCost::Unreported { .. } if reports_own_cost(harness) => None,
             SampleCost::Unreported { one_request } => {
-                // The row's model may have arrived in an earlier or a later report than its tokens.
                 let (model, provider, usage): (Option<String>, Option<String>, String) =
                     self.conn.query_row(
                         "SELECT model, provider, usage_json FROM chat_usage_samples WHERE execution_id = ?1 AND sample_id = ?2",
@@ -885,9 +848,6 @@ impl Store {
         Ok(())
     }
 
-    /// The turn's share of an ACP session's running cost. It is the turn's whole cost, so the
-    /// turn's token samples carry none of their own. A first reading of a restored session
-    /// can't be split from its history and records nothing.
     pub(crate) fn record_acp_cost(
         &self,
         execution_id: &str,
@@ -921,7 +881,6 @@ impl Store {
                 currency: total.currency.clone(),
             }),
         };
-        // A total below the last one is a new process counting from zero.
         let spent = before
             .as_ref()
             .map(|before| total.since(before).unwrap_or_else(|| total.clone()));
@@ -950,7 +909,6 @@ impl Store {
         Ok(())
     }
 
-    /// What a chat's turns have cost so far, per currency.
     pub(crate) fn chat_cost(&self, session_id: &str) -> Result<Vec<Cost>> {
         let mut statement = self.conn.prepare(CHAT_COST)?;
         let late = format!("codex-late:{session_id}:");
@@ -966,9 +924,6 @@ impl Store {
         Ok(costs)
     }
 
-    /// The native model id behind the chat's latest reported call, sub-agents included; `None`
-    /// when that label names no model, such as Cursor's `Auto`. The chat's configured model is
-    /// no substitute: Claude Code's is an alias such as `opus`.
     pub(crate) fn last_reported_chat_model(&self, session_id: &str) -> Result<Option<String>> {
         let latest: Option<(String, String)> = self
             .conn

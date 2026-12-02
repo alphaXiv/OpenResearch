@@ -1,7 +1,3 @@
-//! The user's OpenResearch instructions: one file in the config directory that
-//! orx appends to every agent's playbook. Agents change it only through a card
-//! the user approves.
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -16,7 +12,6 @@ use crate::store::StoredChatSession;
 
 pub fn path() -> PathBuf {
     let dir = crate::config::config_dir();
-    // Each test thread gets its own file, so one test's instructions never reach another's turns.
     dir.join("AGENTS.md")
 }
 
@@ -31,7 +26,6 @@ pub fn version(content: &str) -> String {
     format!("{:x}", Sha256::digest(content.as_bytes()))
 }
 
-/// The file as it is; a missing file reads as empty.
 pub fn read(path: &Path) -> Result<Snapshot> {
     let (content, exists) = match std::fs::read_to_string(path) {
         Ok(content) => (content, true),
@@ -48,7 +42,6 @@ pub fn read(path: &Path) -> Result<Snapshot> {
     })
 }
 
-/// Saves `content` if the file is still at `base_version`; otherwise returns the file as it is now.
 pub fn write(
     path: &Path,
     content: &str,
@@ -59,7 +52,6 @@ pub fn write(
         .ok_or_else(|| anyhow!("{} has no parent directory", path.display()))?;
     std::fs::create_dir_all(parent)
         .with_context(|| format!("Couldn't create {}", parent.display()))?;
-    // Held across processes: dashboards with different data directories share this file.
     let lock_path = parent.join("AGENTS.md.lock");
     let lock = std::fs::OpenOptions::new()
         .create(true)
@@ -71,14 +63,12 @@ pub fn write(
         .with_context(|| format!("Couldn't lock {}", lock_path.display()))?;
     let _lock = crate::file_lock::FileLock::new(lock);
     let current = read(path)?;
-    // Already saved, as when an approval is answered again after the agent couldn't be told.
     if current.exists && current.content == content {
         return Ok(Ok(current));
     }
     if current.version != base_version {
         return Ok(Err(current));
     }
-    // Writes through a symlink, so instructions kept with the user's dotfiles stay there.
     let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     crate::local::git::atomic_write_with_mode(&target, content.as_bytes(), None).with_context(
         || {
@@ -95,7 +85,6 @@ pub fn write(
     }))
 }
 
-/// The change as `git diff` shows it, every line in context, for the card.
 fn diff(old: &str, new: &str) -> Result<String> {
     let dir = crate::local::git::TemporaryDirectory::new("orx-instructions-diff")?;
     for (side, content) in [("a", old), ("b", new)] {
@@ -125,7 +114,6 @@ fn diff(old: &str, new: &str) -> Result<String> {
 }
 
 impl ChatHost {
-    /// Shows the user a card offering `content` as their new instructions. Returns what the agent is told.
     pub async fn propose_instructions(
         self: &Arc<Self>,
         session_id: &str,
@@ -149,7 +137,6 @@ impl ChatHost {
             .into())
     }
 
-    /// Saves an approved proposal, resolves its card and tells the agent the outcome.
     pub(super) async fn answer_instructions(
         self: &Arc<Self>,
         session: StoredChatSession,
@@ -173,7 +160,6 @@ impl ChatHost {
         } else {
             "The user declined your proposed change to their OpenResearch instructions, so they stay as they were."
         };
-        // The card stays open until the agent is told, so a failed send can be answered again.
         self.send_message(
             &session.id,
             format!("{ORX_MESSAGE_PREFIX}{told}"),

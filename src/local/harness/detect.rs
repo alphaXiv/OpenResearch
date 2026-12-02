@@ -1,10 +1,3 @@
-//! Shared detection primitives for the harness registry — the wire types every
-//! harness reports (`HarnessInfo`, `ModelInfo`) and the best-effort probes
-//! (`--version`, auth-file reads, JWT decode) the per-harness impls build on.
-//!
-//! Detection is read-only and best-effort: missing files or unparseable JSON
-//! just mean "not detected", never an error.
-
 use std::future::Future;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -15,12 +8,6 @@ use serde_json::Value;
 
 pub(super) const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Bound on simultaneous detection children. Every probe below is a CLI
-/// spawn — cheap on Unix, but on Windows each costs seconds, and a fill that
-/// fires a dozen at once thrashes (AV scans, node bootstrap) enough that the
-/// probes then take *longer* than running a few at a time. A handful of lanes
-/// keeps the longest chains overlapped without the measured free-for-all
-/// slowdown. `ORX_DETECT_MAX_SPAWNS` overrides the default for tuning.
 fn detect_spawn() -> &'static tokio::sync::Semaphore {
     static SPAWN: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
     SPAWN.get_or_init(|| {
@@ -33,9 +20,6 @@ fn detect_spawn() -> &'static tokio::sync::Semaphore {
     })
 }
 
-/// A permit bounding simultaneous detection children — see [`detect_spawn`].
-/// Acquired *before* a probe's own timeout so queue time never counts as
-/// spawn time (which would misreport a queued probe as a hung one).
 pub(crate) async fn detect_spawn_permit() -> tokio::sync::SemaphorePermit<'static> {
     detect_spawn()
         .acquire()
@@ -43,11 +27,6 @@ pub(crate) async fn detect_spawn_permit() -> tokio::sync::SemaphorePermit<'stati
         .expect("detect spawn semaphore never closes")
 }
 
-/// Spawn `cmd` on the blocking pool under an already-held `permit`. The permit
-/// travels *into* the closure and comes back with the child: a caller dropped
-/// while `CreateProcess` is still mid-scan releases its lane when the spawn
-/// actually finishes, not when it gives up — the semaphore counts real
-/// children, and `kill_on_drop` reaps the process nobody waited for.
 pub(crate) async fn spawn_with_permit(
     mut cmd: tokio::process::Command,
     permit: tokio::sync::SemaphorePermit<'static>,
@@ -83,17 +62,10 @@ pub(crate) fn spawn_retrying_busy<T>(
     }
 }
 
-/// Run a detection child to completion under a deadline. The permit is
-/// acquired before the clock starts — a queued probe reports `None` only when
-/// execution itself exceeded `within`, never because it waited for a lane —
-/// then [`spawn_with_permit`] runs `CreateProcess` on the blocking pool (on
-/// Windows it blocks on the AV scan for seconds) and holds the lane for the
-/// child's whole run.
 pub(crate) async fn detect_spawn_output_timed(
     mut cmd: tokio::process::Command,
     within: Duration,
 ) -> Option<std::io::Result<std::process::Output>> {
-    // Detached with its lane: a caller that gives up neither kills the child nor frees the lane.
     tokio::spawn(async move {
         let permit = detect_spawn_permit().await;
         let deadline = tokio::time::Instant::now() + within;
@@ -110,9 +82,6 @@ pub(crate) async fn detect_spawn_output_timed(
     .unwrap_or_else(|error| Some(Err(std::io::Error::other(error))))
 }
 
-/// Same reasoning as [`spawn_with_permit`], for callers that drive the
-/// child's stdio themselves. The returned permit guards the caller's own IO
-/// loop — keep it alive until the child is reaped.
 pub(crate) async fn detect_spawn_child(
     cmd: tokio::process::Command,
 ) -> std::io::Result<(tokio::process::Child, tokio::sync::SemaphorePermit<'static>)> {
@@ -135,46 +104,22 @@ pub struct ModelInfo {
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context_window: Option<u64>,
-    /// Reasoning/effort choices this *specific* model accepts, led by the
-    /// `Default` sentinel. `None` means "this model has no list of its own" —
-    /// the composer then falls back to the harness-wide
-    /// [`HarnessOptions::reasoning_levels`](super::HarnessOptions).
-    ///
-    /// `Some(vec![])` is meaningfully different from `None`: it means the model
-    /// was *checked* and genuinely exposes no reasoning control (an OpenCode
-    /// model with an empty `variants` map), so the picker is hidden entirely
-    /// rather than falling back.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reasoning_levels: Option<Vec<super::options::OptionChoice>>,
-    /// The catalog's own human name for the model (`Opus`, `GPT-5.6 Sol`,
-    /// `Big Pickle`). Absent when the CLI does not provide a display name; then
-    /// UI derives a label from the id instead.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
-    /// The catalog's one-line blurb — for Claude this is where the resolved
-    /// version lives (`Opus 4.8 with 1M context · Best for everyday, complex
-    /// tasks`), since its picker aliases (`opus[1m]`) are unversioned.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// The tier that actually runs when the user picks nothing — set only when
-    /// the CLI reports it (codex's `defaultReasoningEffort`, resolved against a
-    /// `config.toml` override). When present, `reasoning_levels` carries no
-    /// `default` sentinel and the composer preselects this concrete tier.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_reasoning_level: Option<String>,
-    /// Additional processing tiers this model advertises (Codex Fast mode).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub service_tiers: Option<Vec<super::options::OptionChoice>>,
-    /// Whether the model accepts image input, when the catalog says (OpenCode).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image_input: Option<bool>,
-    /// The versioned model an unversioned alias runs today (Claude's
-    /// `opus[1m]` → `claude-opus-5-5`), which model routing joins on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolved_model: Option<String>,
 }
 
-/// The wire form adds whether the id names a free tier.
 impl Serialize for ModelInfo {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         #[derive(Serialize)]
@@ -198,8 +143,6 @@ impl<'de> serde::Deserialize<'de> for ModelInfo {
 }
 
 impl ModelInfo {
-    /// A model with no per-model reasoning metadata (falls back to the
-    /// harness-wide list).
     pub(super) fn new(id: impl Into<String>) -> Self {
         Self {
             id: id.into(),
@@ -214,18 +157,12 @@ impl ModelInfo {
         }
     }
 
-    /// Attach reasoning choices *with a known concrete default*: no sentinel
-    /// row, the default tier preselected instead. For catalogs that report
-    /// which tier runs when nothing is chosen (codex).
     pub(super) fn with_reasoning_default(mut self, ids: &[&str], default: &str) -> Self {
         self.reasoning_levels = Some(super::options::reasoning_tiers(ids));
-        // A default outside the advertised tiers would be unselectable — leave
-        // it unset then, and the composer preselects the first tier.
         self.default_reasoning_level = ids.contains(&default).then(|| default.to_string());
         self
     }
 
-    /// Attach the catalog's display name / description, when it has them.
     pub(super) fn with_label(
         mut self,
         display_name: Option<&str>,
@@ -236,8 +173,6 @@ impl ModelInfo {
         self
     }
 
-    /// Attach this model's own reasoning choices, from native ids. An empty
-    /// `ids` yields an empty (not absent) list — "checked, none supported".
     pub(super) fn with_reasoning(mut self, ids: &[&str]) -> Self {
         self.reasoning_levels = Some(if ids.is_empty() {
             Vec::new()
@@ -264,22 +199,17 @@ pub struct HarnessInfo {
     pub id: String,
     pub name: String,
     pub installed: bool,
-    /// On PATH, but the binary can't run: `--version` failed conclusively.
-    /// Never `agent_ready` — spawning it just dumps its own crash into the chat.
     pub install_broken: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bin_path: Option<String>,
-    /// `bin_path` is orx's own copy rather than the user's install.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub managed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
-    /// A signed-in setup was found (auth file / OAuth account).
     pub authenticated: bool,
-    /// Live credential readiness. Account metadata never implies this state.
     pub auth_state: HarnessAuthState,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub auth_method: Option<&'static str>, // "oauth" | "apiKey" | "thirdParty" | "local"
+    pub auth_method: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auth_provider: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -300,7 +230,6 @@ pub struct HarnessInfo {
     pub org: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plan: Option<String>,
-    /// Usable as a chat backend right now, including a reachable local provider.
     pub agent_ready: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_note: Option<String>,
@@ -314,21 +243,10 @@ pub struct HarnessInfo {
     pub adapter_missing: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub logo: Option<String>,
-    /// Setup is blocked by something the harness's own install/login commands
-    /// cannot repair — an environment credential that overrides the saved
-    /// login, a database the CLI will not open. Signing in again or updating
-    /// runs a command that provably cannot help, so the UI shows `agent_note`
-    /// as the repair instead of offering one.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub needs_config_repair: bool,
-    /// Whether a running turn accepts further user input, which is what lets
-    /// the composer steer instead of parking the message until the turn ends.
     pub supports_steering: bool,
     pub supports_compaction: bool,
-    /// Set when a snapshot detection answered from file/discovery evidence
-    /// and deferred the expensive probes — model catalog, live auth,
-    /// capability checks — to a background full pass that replaces the
-    /// entry. Everything on the card is provisional until the flag clears.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub catalog_pending: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -336,9 +254,7 @@ pub struct HarnessInfo {
     #[serde(skip)]
     pub configured_model: Option<String>,
     pub models: Vec<ModelInfo>,
-    /// Composer toggle vocabulary (permission modes, reasoning levels).
     pub options: super::HarnessOptions,
-    /// On OpenCode: the providers set up in the user's own OpenCode.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub found_providers: Vec<super::opencode::FoundProvider>,
 }
@@ -385,8 +301,6 @@ impl HarnessInfo {
         }
     }
 
-    /// Attach the chat model list. Each `ModelInfo` carries its own reasoning
-    /// choices where the harness knows them (issue #123).
     pub(super) fn with_models(mut self, models: Vec<ModelInfo>) -> Self {
         self.models = models;
         self
@@ -398,8 +312,6 @@ impl HarnessInfo {
         self.managed = super::managed::version_of(bin).is_some();
         match probe {
             BinProbe::Answered(version) => self.version = version,
-            // The evidence never reaches `agent_note` — that stays a clean
-            // "reinstall it" — so log it for the bug report that follows.
             BinProbe::Broken(evidence) => {
                 self.install_broken = true;
                 eprintln!("orx up: {} --version failed: {evidence}", bin.display());
@@ -431,26 +343,18 @@ pub(super) fn resolve_symlinks(path: PathBuf) -> PathBuf {
     crate::paths::canonicalize(&path).unwrap_or(path)
 }
 
-/// The first candidate that runs, in discovery order, with its `--version`
-/// answer, unless orx's own copy of the harness is newer. `minimum` is only
-/// for a harness that rejects old versions (Claude's OAuth gate); all-broken
-/// returns the first, so the caller says installed-but-broken rather than
-/// "not found".
 pub(super) async fn select_working(
     key: &'static str,
     candidates: Vec<PathBuf>,
     minimum: Option<(u64, u64, u64)>,
 ) -> Option<(PathBuf, BinProbe)> {
     let selected = select_working_from(candidates, minimum, super::managed::installed(key)).await;
-    // The sync `find_*` callers cannot probe; publishing the choice keeps them
-    // on the verified binary instead of the first PATH hit it skipped.
     if let Some((path, _)) = &selected {
         remember_selected(key, path);
     }
     selected
 }
 
-/// Remember the binary a detection pass picked — see `select_working`.
 pub(super) fn remember_selected(key: &'static str, path: &Path) {
     selected_bins()
         .lock()
@@ -458,9 +362,6 @@ pub(super) fn remember_selected(key: &'static str, path: &Path) {
         .insert(key, path.to_path_buf());
 }
 
-/// The executable the last detection pass selected for `key`, else orx's own
-/// copy, else the first candidate. A selection that no longer exists or has
-/// dropped out of discovery is stale and ignored.
 pub(super) fn selected_bin(key: &str, candidates: Vec<PathBuf>) -> Option<PathBuf> {
     let managed = super::managed::installed(key).map(|(bin, _)| bin);
     remembered_bin(key)
@@ -469,9 +370,6 @@ pub(super) fn selected_bin(key: &str, candidates: Vec<PathBuf>) -> Option<PathBu
         .or_else(|| candidates.into_iter().next())
 }
 
-/// The selection the last pass remembered for `key`, if it still exists —
-/// without re-running discovery. Lets a later pass trust the pick cheaply when
-/// validating it against the candidate list is itself expensive.
 pub(super) fn remembered_bin(key: &str) -> Option<PathBuf> {
     selected_bins()
         .lock()
@@ -488,17 +386,11 @@ fn selected_bins() -> &'static std::sync::Mutex<std::collections::HashMap<&'stat
     SELECTED.get_or_init(Default::default)
 }
 
-/// `managed` is orx's own copy, which wins over the user's working install only
-/// when it is newer, and over a broken or missing one always.
 pub(super) async fn select_working_from(
     candidates: Vec<PathBuf>,
     minimum: Option<(u64, u64, u64)>,
     managed: Option<(PathBuf, semver::Version)>,
 ) -> Option<(PathBuf, BinProbe)> {
-    // Probe candidates in parallel: a node CLI's `--version` can take seconds
-    // (cold start, AV scan). The pick still walks results in discovery order;
-    // this trades extra spawns (the old short-circuit probed one binary in
-    // the common case) for bounded wall-clock.
     let candidates = unique(candidates);
     let probes = futures::future::join_all(candidates.iter().map(|c| probe_bin(c))).await;
     let mut fallback: Option<(PathBuf, BinProbe)> = None;
@@ -506,13 +398,11 @@ pub(super) async fn select_working_from(
     for (candidate, probe) in candidates.into_iter().zip(probes) {
         let version = match &probe {
             BinProbe::Answered(version) => version.as_deref().and_then(parse_version),
-            // Not a working install: hold the first one only until something answers.
             BinProbe::Unknown | BinProbe::Broken(_) => {
                 fallback.get_or_insert((candidate, probe));
                 continue;
             }
         };
-        // Only a harness with a minimum keeps looking past a binary that ran.
         if minimum.is_some_and(|min| version.is_none_or(|version| version < min)) {
             if !matches!(fallback, Some((_, BinProbe::Answered(_)))) {
                 fallback = Some((candidate, probe));
@@ -539,10 +429,6 @@ pub(super) async fn select_working_from(
     }
 }
 
-/// Discovery order, one entry per path. `Vec::dedup` drops only *adjacent*
-/// repeats, and on Windows the same binary reached through two PATH spellings
-/// (`system32` vs `System32`) is not a repeat at all — the canonicalized key
-/// is what dedupes, or one install eats two multi-second `--version` spawns.
 pub(crate) fn unique(mut candidates: Vec<PathBuf>) -> Vec<PathBuf> {
     let mut seen = std::collections::HashSet::new();
     candidates.retain(|path| {
@@ -551,14 +437,6 @@ pub(crate) fn unique(mut candidates: Vec<PathBuf>) -> Vec<PathBuf> {
     candidates
 }
 
-/// Full-pass binary selection overlapped with speculative probes on the
-/// binary discovery already prefers (`selected_bin`: the remembered pick,
-/// else the first candidate). The catalog/auth children run concurrently
-/// with the `--version` sweep instead of behind it — each spawn costs
-/// seconds on Windows, and serializing them made the fill the sum of every
-/// probe rather than the slowest one. When selection lands on a different
-/// binary (a stale first candidate), the probes re-run on the winner; a
-/// failed selection discards the speculation.
 pub(super) async fn select_and_speculate<F, Fut, Out>(
     key: &'static str,
     candidates: Vec<PathBuf>,
@@ -601,10 +479,6 @@ where
     }
 }
 
-/// Binary selection shared by every `detect_at`: the snapshot pass answers
-/// install from discovery alone — the remembered or first existing candidate —
-/// with no `--version` child; the full pass supplies the version and any
-/// `Broken` verdict.
 pub(super) async fn record_selected(
     info: &mut HarnessInfo,
     snapshot: bool,
@@ -623,41 +497,23 @@ pub(super) async fn record_selected(
     }
 }
 
-/// What `<bin> --version` said about an install found on PATH.
 #[derive(Debug)]
 pub(super) enum BinProbe {
-    /// Ran and named itself — the first line, when it printed one.
     Answered(Option<String>),
-    /// Said nothing usable and failed in a way that won't fix itself. Every
-    /// healthy CLI answers `--version`, so this means the install is broken.
-    /// Carries the CLI's own first complaint, for the log.
     Broken(String),
-    /// No evidence either way (a timeout, a transient spawn failure); the
-    /// install is left alone and re-probed on the next detection pass.
     Unknown,
 }
 
-/// Whether `ORX_DETECT_TIMING` per-probe logging is on.
 pub(crate) fn detect_timing() -> bool {
     std::env::var_os("ORX_DETECT_TIMING").is_some()
 }
 
-// The timing sink of the catalog fill a probe belongs to, when it runs inside
-// one. Scoped by the fill task — one-off detects (`detect_harness`, refresh
-// sweeps) run outside it and their timings are never recorded, so a fill's
-// analytics payload can only carry its own probes. `tokio::spawn` does not
-// inherit task-locals, so speculative probes spawned mid-fill go through
-// `spawn_timed_probe`.
 tokio::task_local! {
     static DETECT_TIMINGS: std::sync::Arc<std::sync::Mutex<Vec<ProbeTiming>>>;
 }
 
-/// A catalog fill's probe-timing collector. Create one per fill, wrap the
-/// fill body in [`probe_timing_scope`], and drain it when the fill ends.
 pub(crate) type ProbeTimingSink = std::sync::Arc<std::sync::Mutex<Vec<ProbeTiming>>>;
 
-/// Run `fut` with `sink` as the ambient probe-timing collector — every probe
-/// the fill awaits (directly or through the detection stream) records into it.
 pub(crate) fn probe_timing_scope<F>(
     sink: ProbeTimingSink,
     fut: F,
@@ -668,8 +524,6 @@ where
     DETECT_TIMINGS.scope(sink, fut)
 }
 
-/// Spawn a probe that still belongs to the ambient fill: `tokio::spawn` drops
-/// task-locals, so the scope is re-applied inside the spawned task.
 pub(crate) fn spawn_timed_probe<F>(
     harness: &'static str,
     probe: &'static str,
@@ -686,24 +540,14 @@ where
     }
 }
 
-/// One probe's wall clock inside a detection pass, recorded for the
-/// `harness_detect_probe` analytics event. `probe` is a fixed label —
-/// `"select"`, `"spec"`, `"resolve"`, `"status"`, `"models"`, `"config"`,
-/// `"auth+ultracode"`, or `"total"` for the per-harness pass total — never a
-/// path or other machine-local value.
 pub(crate) struct ProbeTiming {
     pub(crate) harness: &'static str,
     pub(crate) probe: &'static str,
     pub(crate) ms: u64,
 }
 
-/// The cap is generous — a real fill records ~15 probes — and only bounds a
-/// fill that spawns pathological speculation.
 const MAX_PROBE_TIMINGS: usize = 64;
 
-/// Record one probe's wall clock. `timed_probe` calls this for every wrapped
-/// probe; `detect_one` uses it for the per-harness `"total"` row. Probes
-/// outside a fill scope are not recorded.
 pub(crate) fn record_probe_timing(harness: &'static str, probe: &'static str, ms: u64) {
     let Ok(sink) = DETECT_TIMINGS.try_with(|sink| sink.clone()) else {
         return;
@@ -716,10 +560,6 @@ pub(crate) fn record_probe_timing(harness: &'static str, probe: &'static str, ms
     }
 }
 
-/// Records on drop, so a probe cancelled mid-flight (an aborted speculation)
-/// still leaves its consumed wall clock in the fill's telemetry rather than
-/// disappearing. The sink is captured when the probe wraps — a dropped future
-/// cannot count on the task-local being set during teardown.
 struct ProbeTimingGuard {
     harness: &'static str,
     probe: &'static str,
@@ -756,10 +596,6 @@ impl Drop for ProbeTimingGuard {
     }
 }
 
-/// Times a detection probe: records its wall-clock duration — which includes
-/// any spawn-lane wait, since the permit is acquired inside `fut` — for the
-/// catalog fill's telemetry and, under `ORX_DETECT_TIMING`, logs start and
-/// end relative to the first instrumented probe.
 pub(crate) async fn timed_probe<T>(
     harness: &'static str,
     probe: &'static str,
@@ -779,19 +615,11 @@ pub(crate) async fn timed_probe<T>(
     out
 }
 
-/// Epoch for `ORX_DETECT_TIMING` start offsets: the first instrumented probe
-/// of the process, not process start itself.
 fn detect_epoch() -> std::time::Instant {
     static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     *EPOCH.get_or_init(std::time::Instant::now)
 }
 
-/// A version recoverable from the install path alone, where packaging bakes
-/// it into a directory name — codex's standalone layout is
-/// `releases/<semver>-<target-triple>/bin/codex.exe`, so the `<triple>` is
-/// what follows the semver. Skipping the `--version` child saves a
-/// multi-second spawn on Windows; the trade-off is no exec check, which the
-/// speculative probes still supply on authenticated installs.
 fn path_version(bin: &Path) -> Option<String> {
     let bin_dir = bin.parent()?.file_name()?.to_str()?;
     if !bin_dir.eq_ignore_ascii_case("bin") {
@@ -803,12 +631,6 @@ fn path_version(bin: &Path) -> Option<String> {
     Some(version.to_string())
 }
 
-/// The PE version resource of a binary whose publisher is known to stamp it —
-/// claude's native installer writes `FileVersion = 2.1.x.y`, matching what
-/// `--version` prints. Reading it needs no child process; on Windows each of
-/// those pays a multi-second Defender scan. Deliberately narrow: codex ships
-/// no version resource, and opencode's resource describes the embedded Bun
-/// runtime, not opencode — those keep their exec check.
 #[cfg(windows)]
 fn pe_version(bin: &Path) -> Option<String> {
     use std::os::windows::ffi::OsStrExt;
@@ -856,7 +678,6 @@ fn pe_version(_bin: &Path) -> Option<String> {
     None
 }
 
-/// `<bin> --version`, with a timeout (node CLIs can be slow).
 pub(super) async fn probe_bin(bin: &Path) -> BinProbe {
     let managed = super::managed::version_of(bin).is_some();
     if !managed {
@@ -866,8 +687,6 @@ pub(super) async fn probe_bin(bin: &Path) -> BinProbe {
     }
     let mut cmd = crate::process::tokio_command(bin);
     cmd.arg("--version").stdin(std::process::Stdio::null());
-    // An unparseable version downgrades a signed-in harness to `Unknown` —
-    // which is why a synced `FORCE_COLOR` must not reach the version line.
     crate::local::chat::prepare_env(&mut cmd);
     cmd.env("NO_COLOR", "1");
     let Some(result) = detect_spawn_output_timed(cmd, VERSION_TIMEOUT).await else {
@@ -875,8 +694,6 @@ pub(super) async fn probe_bin(bin: &Path) -> BinProbe {
     };
     let out = match result {
         Ok(out) => out,
-        // Only a stable cause is evidence of a broken install. Fork/descriptor
-        // pressure would otherwise tell a user to reinstall three working CLIs.
         Err(error) => {
             return match error.kind() {
                 ErrorKind::NotFound | ErrorKind::PermissionDenied => broken(&error.to_string()),
@@ -887,15 +704,12 @@ pub(super) async fn probe_bin(bin: &Path) -> BinProbe {
     if managed && !out.status.success() {
         return broken(&String::from_utf8_lossy(&out.stderr));
     }
-    // A version has a digit in it; anything else is the CLI complaining, and
-    // must not reach the `Version` row as though it were one.
     let version = String::from_utf8_lossy(&out.stdout)
         .lines()
         .next()
         .map(str::trim)
         .filter(|line| line.chars().any(|c| c.is_ascii_digit()))
         .map(str::to_string);
-    // A CLI that named itself works, whatever it did with its exit code.
     if version.is_none() && !out.status.success() {
         return broken(&String::from_utf8_lossy(&out.stderr));
     }
@@ -913,8 +727,6 @@ fn broken(evidence: &str) -> BinProbe {
     )
 }
 
-/// `<bin> --version`, first line — for callers that only want the version and
-/// treat every failure the same.
 pub(super) async fn bin_version(bin: &Path) -> Option<String> {
     match probe_bin(bin).await {
         BinProbe::Answered(version) => version,
@@ -922,9 +734,6 @@ pub(super) async fn bin_version(bin: &Path) -> Option<String> {
     }
 }
 
-/// An API key from the process env, else orx's own synced env file — the two
-/// sources `prepare_env` actually hands the harness child. Detecting only the
-/// former would report a working setup as signed out.
 pub(super) fn api_key(key: &str) -> Option<String> {
     std::env::var(key)
         .ok()
@@ -946,8 +755,6 @@ pub(super) fn nonempty_str(v: &Value, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Decode a JWT's payload without verifying — we only surface the account
-/// email and plan the user is already signed in as, locally.
 pub(super) fn jwt_payload(token: &str) -> Option<Value> {
     use base64::Engine as _;
     let payload = token.split('.').nth(1)?;
@@ -957,11 +764,6 @@ pub(super) fn jwt_payload(token: &str) -> Option<Value> {
     serde_json::from_slice(&bytes).ok()
 }
 
-/// Parse a `major.minor.patch` triple out of a `--version` line. The first
-/// whitespace-separated token that parses wins, so `"codex-cli 0.144.0"`,
-/// `"2.1.197 (Claude Code)"`, and a bare `"0.144.0"` all resolve; a `-suffix`
-/// on the patch is tolerated. `None` when no token has the shape, which each
-/// caller treats as "assume the older behaviour".
 pub(super) fn parse_version(version: &str) -> Option<(u64, u64, u64)> {
     version.split_whitespace().find_map(|token| {
         let mut parts = token.splitn(3, '.');

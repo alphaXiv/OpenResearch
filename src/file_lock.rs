@@ -5,7 +5,6 @@ use std::fs::File;
 pub struct FileLock(File);
 
 impl FileLock {
-    /// Takes `file` once it holds its lock.
     pub fn new(file: File) -> Self {
         Self(file)
     }
@@ -21,7 +20,6 @@ impl std::ops::Deref for FileLock {
 
 impl Drop for FileLock {
     fn drop(&mut self) {
-        // Closing still releases it if this fails, only later.
         let _ = self.0.unlock();
     }
 }

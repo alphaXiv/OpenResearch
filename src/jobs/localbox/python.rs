@@ -15,11 +15,8 @@ const STUB_ERROR: &str =
     checked, or turn off the python.exe and python3.exe entries under \
     \"Manage app execution aliases\" in Settings, then rerun.";
 
-/// Resolved per call, so a venv the run command activates (which has no `python3.exe`) wins.
 const FORWARD_TO_PYTHON: &str = "#!/bin/sh\nexec python \"$@\"\n";
 
-/// The run.sh line that routes whichever of `python`/`python3` hit the stub to
-/// a real interpreter, or to a clear error.
 pub(crate) fn prelude(dir: &Path) -> std::io::Result<String> {
     let Some(path) = crate::local::shell_env::search_path() else {
         return Ok(String::new());
@@ -37,7 +34,6 @@ pub(crate) fn prelude(dir: &Path) -> std::io::Result<String> {
     let mut shims = Vec::new();
     if !python_ok {
         match real_python(&path).as_deref().and_then(Path::parent) {
-            // On PATH rather than shimmed, so native children spawning `python` find it too.
             Some(home) => entries.extend(
                 [home.to_path_buf(), home.join("Scripts")]
                     .into_iter()
@@ -68,7 +64,6 @@ fn stub_shim() -> String {
     format!("#!/bin/sh\necho {} >&2\nexit 127\n", sh_quote(STUB_ERROR))
 }
 
-/// What bash tries for `name`, in order: the extensionless file (pyenv-win's shim) before `.exe`.
 fn candidates<'a>(path: &'a OsStr, name: &'static str) -> impl Iterator<Item = PathBuf> + 'a {
     std::env::split_paths(path)
         .filter(|dir| dir.is_absolute())
@@ -80,8 +75,6 @@ fn first_on_path(path: &OsStr, name: &'static str) -> Option<PathBuf> {
     candidates(path, name).next()
 }
 
-/// The first `python` past the stub, else the one `py` picks for installs
-/// that skipped "Add python.exe to PATH".
 fn real_python(path: &OsStr) -> Option<PathBuf> {
     candidates(path, "python")
         .find(|candidate| !in_windows_apps(candidate))
@@ -100,7 +93,6 @@ fn py_launcher_python() -> Option<PathBuf> {
     exists(&python).then_some(python)
 }
 
-/// A real Store install also lives in WindowsApps; only the stub exits 9009.
 fn is_store_stub(python: &Path) -> bool {
     in_windows_apps(python)
         && hidden(python)

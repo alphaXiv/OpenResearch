@@ -1,16 +1,3 @@
-//! `orx up` — the local autoresearch dashboard server.
-//!
-//! One axum process on 127.0.0.1 that owns the run engine and serves:
-//!   /            embedded SPA (rust-embed over ui/dist, index.html fallback)
-//!   /api/*       JSON over the local SQLite store + run-log files
-//!   /api/v2/*    the engine's API for the CLI and agents (`api_v2`)
-//!   /api/events  SSE: run changes from the engine, a 500ms diff for everything else
-//!
-//! Fully local: no OpenResearch api anywhere on these paths (the /api/papers
-//! routes proxy alphaXiv's public, token-free endpoints — needed because the
-//! browser can't call api.alphaxiv.org cross-origin). The normal dashboard is
-//! loopback-only; the hidden persistent-host mode also requires a session bearer.
-
 use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::io::IsTerminal as _;
@@ -68,7 +55,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
             eprintln!("orx up: could not relay stderr to the app window: {error}");
         }
     }
-    // orx's own clients reach the server on 127.0.0.1, which both of these binds serve.
     let reach = match args.host {
         std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST) => up_remote::Reach::Loopback,
         std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED) => up_remote::Reach::Lan,
@@ -101,28 +87,23 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let port = args.port;
     let persistent_host = args.remote_host;
     let data_dir = crate::commands::remote_host::canonical_data_dir()?;
-    // The engine lock: one engine per data directory.
     let dashboard_lock = DashboardLock::acquire(&data_dir)?;
-    // A laptop attached to an earlier host may have signed out since.
     if persistent_host {
         if let Err(error) = crate::alphaxiv::forget_forwarded() {
             eprintln!("orx up: could not forget the alphaXiv sign-in forwarded to the previous host: {error}");
         }
     }
-    // Blocks only for a relaunched server, whose predecessor still holds the port.
     updates::await_replaced_parent();
     let backend_lock = tokio::task::spawn_blocking(updates::BackendLock::acquire)
         .await
         .ok()
         .flatten();
-    // An install that finished while this process waited replaced the image it was started from.
     if backend_lock.is_some() && updates::updated_exe_on_disk().await {
         drop(backend_lock);
         let err = updates::relaunch();
         return Err(anyhow!("orx up: could not restart: {err}"));
     }
     let inherited = Lineage::inherited()?;
-    // The desktop app chose its port already, preferring this one.
     let recorded = inherited
         .as_ref()
         .map(|lineage| lineage.port)
@@ -155,22 +136,18 @@ pub async fn run(args: UpArgs) -> Result<()> {
             })?,
     };
     let actual_port = listener.local_addr()?.port();
-    // Kept agents call the port and bearer in their environment, so only their own lineage reaches them.
     let inherited = inherited.filter(|lineage| lineage.port == actual_port);
     let reachable = inherited.is_some();
     let lineage = inherited.unwrap_or_else(|| Lineage::fresh(actual_port));
     if let Err(error) = lineage.record() {
         eprintln!("orx up: agents started now will not survive a restart: {error:#}");
     }
-    // Agent sessions and the CLI present this bearer to the server's API.
     let token = lineage.token.clone();
     local::chat::set_up_auth_token(token.clone());
     local::chat::delegation::set_agent_key(lineage.agent_key);
     let remote_auth = persistent_host.then(|| RemoteAuth::new(&token));
-    // Open early so the schema exists before any request or agent spawn.
     {
         let store = Store::open()?;
-        // Under the engine lock, before any notice can be produced.
         store.migrate_run_wakeups()?;
     }
     let clock: Arc<dyn crate::engine::clock::Clock> =
@@ -187,8 +164,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let data_dir_move_in_progress = Arc::new(AtomicBool::new(false));
     let stopping = Arc::new(AtomicBool::new(false));
 
-    // Harnesses spawn lazily on the first message to one of their sessions;
-    // no eager agent bring-up. (--no-agent is now a no-op kept for compat.)
     let agent = Arc::new(AgentHost::new(args.model.clone()));
     agent.start_reaper();
     let codex = Arc::new(local::codex::CodexHost::new());
@@ -241,7 +216,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
     if let Err(error) = state.remote_sessions.restore().await {
         eprintln!("orx up: {error:#}");
     }
-    // Plan-mode turns hand this port to the `orx mcp` permission bridge.
     state.chat.set_up_port(actual_port);
     end_terminals_with_their_chats(&state);
     {
@@ -251,12 +225,10 @@ pub async fn run(args: UpArgs) -> Result<()> {
             .chat
             .set_project_change_guard(Box::new(move |project| {
                 let change = lifecycle.begin_delete(project)?;
-                // Checked after claiming: a move that raised its flag first counts this change.
                 let moving = moving.load(Ordering::SeqCst);
                 (!moving).then(|| Box::new(change) as Box<dyn Send>)
             }));
     }
-    // One dashboard owns the data directory, so any move still recorded was cut short.
     let recovered = tokio::task::spawn_blocking(|| match Store::open() {
         Ok(store) => local::projects::recover_project_moves(&store),
         Err(error) => {
@@ -266,9 +238,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     if let Err(error) = recovered.await {
         eprintln!("orx up: recovering interrupted project moves stopped: {error}");
     }
-    // Before serving: agents' calls must find their chats and turns taken back.
     local::chat::adopt_kept_work(&state.chat, reachable).await?;
-    // Before any queue, notice or lease sweep can take a quit turn's slot.
     state.chat.resume_quit_turns().await;
     {
         let chat = state.chat.clone();
@@ -289,7 +259,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
                 if let Err(err) = chat.reconcile_expired_turn_leases().await {
                     eprintln!("orx up: could not reconcile expired chat turns: {err}");
                 }
-                // Also picks up moves waiting from before a restart.
                 chat.apply_project_moves().await;
             }
         });
@@ -300,11 +269,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
     model_feed::spawn_refresh(state.clone());
     announcement::spawn_refresh();
     search::spawn_backfill(state.clone());
-    // A fresh install's demo worktree takes ~15 sequential git spawns — build
-    // it while the onboarding screen is up instead of inside the confirm click.
-    // On Windows those spawns run at idle priority (see `demo::prewarm`) so
-    // they only take cores the catalog fill's probes leave free. The data-dir
-    // gate keeps it from racing a mid-flight directory move.
     let skip_demo_prewarm = cfg!(debug_assertions)
         && std::env::var_os("ORX_SKIP_DEMO_PREWARM")
             .is_some_and(|value| !value.is_empty() && value != "0");
@@ -372,7 +336,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
             let started = tokio::time::Instant::now();
             loop {
                 tokio::time::sleep(Duration::from_secs(30)).await;
-                // An unreadable store is not proof of idleness.
                 if idle.check(&api, started.elapsed()).await.unwrap_or(false)
                     && stop_admitting_if_idle(&api).await.unwrap_or(false)
                 {
@@ -407,9 +370,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
     } else {
         None
     };
-    // In an SSH session the loopback URL only works on the remote box and there's
-    // no local browser to open — print forwarding guidance instead of the bare
-    // URL, and skip the (futile) browser-open. Otherwise, today's local flow.
     if let up_remote::Reach::Lan = reach {
         eprintln!(
             "orx up: serving your private network on port {actual_port}; it has no login, so anyone there can use it"
@@ -474,7 +434,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
                         .map(|(_, payload)| payload.clone());
                     match cached {
                         Some(payload) => payload,
-                        // Nothing detected yet, as when no page has opened: this starts detection.
                         None => detected_harnesses(&state, &HarnessQuery::default()).await,
                     }
                 }
@@ -483,7 +442,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
         stop,
     ));
     let mut restarting = false;
-    // A development rebuild, or a window gone without quitting, hands off like an update and exits.
     let mut handing_off = false;
     let mut explicit_stop = false;
     let served = tokio::select! {
@@ -504,12 +462,10 @@ pub async fn run(args: UpArgs) -> Result<()> {
             }
         } => Ok(()),
     };
-    // Reopening into another data directory leaves no successor to take its children back.
     let hand_off = handing_off || restarting && !state.reopen.load(Ordering::SeqCst);
     if persistent_host {
         stopping.store(true, std::sync::atomic::Ordering::SeqCst);
     }
-    // Before agents go down: a turn their shutdown ends must not start the next queued message.
     state.chat.stop_admitting();
     drop(stop_monitoring);
     for (name, task) in [
@@ -538,7 +494,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
         state.chat.acp.shutdown().await;
         local::chat::stop_kept(|_| true, "orx up stopped").await;
     }
-    // At once, so the next server resumes the turns this one let go.
     state.chat.release_turn_leases();
     if let Some(server) = control_server {
         server.shutdown().await;
@@ -570,8 +525,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
             if let Err(err) = updates::apply_now().await {
                 eprintln!("orx up: {err} Restarting on this version.");
             }
-            // Unless the updater counted it or still will, back off (deferred again, or it
-            // never started), or the relaunch restarts straight back into this.
             if !updates::updated_exe_on_disk().await
                 && updates::failure_count() == failures
                 && !updates::updater_running()
@@ -586,13 +539,10 @@ pub async fn run(args: UpArgs) -> Result<()> {
     Ok(())
 }
 
-/// What a server's agents carry in their environment to call it, kept per data directory
-/// beside its keepers so the successor that takes the agents back is the server they name.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Lineage {
     token: String,
-    /// What `orx mcp` tokens derive from (`delegation::agent_token`).
     agent_key: String,
     port: u16,
 }
@@ -611,8 +561,6 @@ impl Lineage {
         }
     }
 
-    /// The lineage the kept agents still running were started under, if any runs. A keeper
-    /// that might be an agent still running counts: drawing a fresh lineage would cut it off.
     fn inherited() -> Result<Option<Self>> {
         use crate::keep::{Liveness, Owner, Record};
         let survives = crate::keep::entries()?.into_iter().any(|entry| {
@@ -636,7 +584,6 @@ impl Lineage {
                 );
                 return Ok(None);
             }
-            // Starting without it would stop agents that may still be working.
             Err(error) => {
                 return Err(anyhow!(
                     "Could not read {}, which agents still running need to reach OpenResearch: {error}. Fix its permissions and start again.",
@@ -668,7 +615,6 @@ impl Lineage {
     }
 }
 
-/// A chat deleted from anywhere (its page, its parent's deletion, an agent) takes its terminals.
 fn end_terminals_with_their_chats(state: &AppState) {
     let terminals = state.terminals.clone();
     state.chat.set_session_teardown(Box::new(move |session_id| {
@@ -682,7 +628,6 @@ fn end_terminals_with_their_chats(state: &AppState) {
     }));
 }
 
-/// The port kept agents call, for the desktop app to serve on while any survives.
 #[cfg(desktop_app)]
 pub(crate) fn kept_agents_port() -> Option<u16> {
     Lineage::inherited()
@@ -693,14 +638,8 @@ pub(crate) fn kept_agents_port() -> Option<u16> {
         .map(|lineage| lineage.port)
 }
 
-/// A quit from the desktop window or an idle headless server. A stored permit covers a
-/// quit that lands before the server is waiting for one.
 static SHUTDOWN_REQUESTED: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
-/// Resolves when the process is asked to stop: SIGINT everywhere; on Unix also
-/// SIGTERM and SIGHUP (SIGHUP is what an SSH tunnel delivers on disconnect, so
-/// a `--remote`-launched server exits with its tunnel instead of leaking); and
-/// [`SHUTDOWN_REQUESTED`].
 async fn shutdown_signal() {
     tokio::select! {
         _ = SHUTDOWN_REQUESTED.notified() => {}
@@ -712,8 +651,6 @@ async fn os_shutdown_signal() {
     #[cfg(unix)]
     {
         use tokio::signal::unix::{signal, Signal, SignalKind};
-        // If a signal stream can't be installed, that arm simply never fires —
-        // fall back to whatever handlers do register rather than aborting.
         async fn wait(s: &mut Option<Signal>) {
             match s {
                 Some(s) => {
@@ -736,8 +673,6 @@ async fn os_shutdown_signal() {
     }
 }
 
-/// Resolves once the desktop window that started this server is gone: it holds the other end of
-/// stdin and never writes, so end of input, or a broken pipe, is its exit.
 async fn window_closed() {
     let (closed, gone) = tokio::sync::oneshot::channel();
     std::thread::spawn(move || {
@@ -750,20 +685,15 @@ async fn window_closed() {
     let _ = gone.await;
 }
 
-/// A `--app-window` server's stderr, which the window reads.
 struct StderrRelay {
-    /// The window's end, which a successor inherits in place of the relay's pipe.
     window: std::fs::File,
-    /// The relay's end, which fd 2 is again after a failed exec.
     #[cfg(unix)]
     writer: std::io::PipeWriter,
-    /// How many [`FLUSH`] markers the relay has passed.
     flushed: std::sync::Arc<(std::sync::Mutex<u64>, std::sync::Condvar)>,
 }
 
 static STDERR_RELAY: std::sync::OnceLock<StderrRelay> = std::sync::OnceLock::new();
 
-/// Written by [`flush_stderr`]; the relay drops it once all written before it is passed on.
 const FLUSH: &[u8] = b"\0orx: stderr flushed\n";
 
 /// Points stderr at a pipe of this process's own and relays it to the window's until a write
@@ -783,7 +713,6 @@ fn relay_stderr() -> std::io::Result<()> {
     let window = std::fs::File::from(window);
     let flushed = std::sync::Arc::<(std::sync::Mutex<u64>, std::sync::Condvar)>::default();
 
-    // Before stderr is the pipe: until then a failure leaves stderr as it was.
     let mut to = Some(window.try_clone()?);
     let passed = flushed.clone();
     std::thread::Builder::new().spawn(move || {
@@ -850,8 +779,6 @@ fn relay_stderr() -> std::io::Result<()> {
     Ok(())
 }
 
-/// Waits, up to a second, for the relay to pass on what stderr has had so far, which an exit or
-/// an exec would lose.
 pub(crate) fn flush_stderr() {
     use std::io::Write as _;
 
@@ -870,8 +797,6 @@ pub(crate) fn flush_stderr() {
     }
 }
 
-/// Execs `command` in place with the window's stderr, as the relay ends with this process; a
-/// failed exec leaves stderr the relay's again.
 #[cfg(unix)]
 pub(crate) fn exec(command: &mut std::process::Command) -> std::io::Error {
     use std::os::unix::process::CommandExt as _;
@@ -890,7 +815,6 @@ pub(crate) fn exec(command: &mut std::process::Command) -> std::io::Error {
     error
 }
 
-/// The stderr for a successor this server starts: the window's, which outlives the relay.
 pub(crate) fn successor_stderr() -> std::process::Stdio {
     STDERR_RELAY
         .get()
@@ -898,7 +822,6 @@ pub(crate) fn successor_stderr() -> std::process::Stdio {
         .map_or_else(std::process::Stdio::inherit, std::process::Stdio::from)
 }
 
-/// `node dev.ts restart` asks with SIGUSR2 for its next build to take this server's work back.
 async fn hand_off_signal() {
     #[cfg(unix)]
     if let Ok(mut signal) =
@@ -940,34 +863,21 @@ struct AppState {
     agent: Arc<AgentHost>,
     chat: Arc<ChatHost>,
     claude: Arc<local::claude::ClaudeHost>,
-    /// Harness detection cache — detection shells out to CLIs, so it's rate-
-    /// limited to once per TTL unless the UI asks for a refresh.
     harnesses: Arc<tokio::sync::Mutex<Option<(std::time::Instant, Value)>>>,
     project_lifecycle: Arc<ProjectLifecycle>,
     project_creation_lock: Arc<tokio::sync::Mutex<()>>,
     operations: Operations,
     publication_locks: Arc<tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
-    /// Single-flight guard for the background catalog fill: without it every
-    /// expired read would start its own full detection sweep.
     harness_fill_in_flight: Arc<std::sync::atomic::AtomicBool>,
     claude_catalog_queue: Arc<std::sync::Mutex<ClaudeCatalogQueue>>,
-    /// Set while a data-dir move is running. New chat turns and run launches
-    /// check it and refuse (409) so nothing starts writing the store mid-move —
-    /// closing the window between the move's in-flight check and its completion.
     data_dir_move_in_progress: Arc<std::sync::atomic::AtomicBool>,
-    /// Serializes wake-up store writes with a live data-directory move.
     data_dir_gate: Arc<tokio::sync::Mutex<()>>,
     remote_sessions: crate::commands::up_remote::RemoteSessionManager,
     remote_instance_id: Option<String>,
     stopping: Arc<AtomicBool>,
-    /// Both directories stay locked through the worker shutdown after a switch.
     dashboard_locks: Arc<std::sync::Mutex<Vec<DashboardLock>>>,
-    /// Fired by `POST /api/update/restart`; the serve loop relaunches on it.
     restart: Arc<tokio::sync::Notify>,
-    /// Serving a desktop window, which controls it through `/api/app-window`.
     app_window: bool,
-    /// Set with `restart` when the data directory changed: the engine reopens there, and no
-    /// update is installed first.
     reopen: Arc<AtomicBool>,
     trackio: Arc<crate::local::trackio::LocalServer>,
     opencode_signins: Arc<local::opencode_signin::SignIns>,
@@ -1073,7 +983,6 @@ impl ProjectLifecycle {
     }
 }
 
-/// Admits a launch the way the dashboard admits every project operation.
 fn launch_admission(
     lifecycle: Arc<ProjectLifecycle>,
     moving: Arc<AtomicBool>,
@@ -1086,7 +995,6 @@ fn launch_admission(
         let admission = lifecycle
             .admit(project)
             .ok_or_else(|| anyhow!("project deletion is in progress"))?;
-        // Checked after admitting: a move that raised its flag first counts this admission.
         if moving.load(Ordering::SeqCst) {
             return Err(anyhow!(
                 "A data-directory move is in progress. Try again once it finishes."
@@ -1592,16 +1500,10 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>, reach: up_remote::Re
             post(steer_queued_chat),
         )
         .route("/api/chat/sessions/{id}/respond", post(respond_chat))
-        // Internal: the `orx mcp` permission bridge's long-poll (plan
-        // mode). Token-authenticated in the handler; blocks until the surfaced
-        // card is answered.
         .route("/api/internal/permissions", post(bridge_permission))
-        // Internal: the orchestration tools `orx mcp` relays for an agent,
-        // authenticated in the handler by that chat's agent token.
         .route("/api/internal/mcp", post(agent_tools::agent_tools))
         .route("/api/chat/attachments/{*name}", get(chat_attachment))
         .route("/api/agent/status", get(agent_status));
-    // The window's control API, a contract with every window shipped (src/commands/app/FROZEN.md).
     let app = if state.app_window {
         app.route("/api/app-window", get(app_window_state))
             .route("/api/app-window/quit", post(quit_app_window))
@@ -1610,16 +1512,12 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>, reach: up_remote::Re
     };
     let app = app
         .fallback(spa)
-        // Chat attachments (PDFs, images) ride as base64 in the send-message
-        // JSON body; the 2 MB axum default rejects any real paper. Cap it well
-        // above the client-side per-file limit so a full message still fits.
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .with_state(state);
     server_router(app.merge(api_v2::router()), remote_auth, reach)
 }
 
 fn server_router(app: Router, remote_auth: Option<RemoteAuth>, reach: up_remote::Reach) -> Router {
-    // Outside `/api`, so no gateway forwards a browser's request to it.
     let forwarded_alphaxiv = axum::routing::put(keep_forwarded_alphaxiv)
         .delete(forget_forwarded_alphaxiv)
         .layer(DefaultBodyLimit::max(16 * 1024));
@@ -1652,7 +1550,6 @@ async fn require_remote_auth(
         )
         .into_response();
     }
-    // V2 checks its descriptor credential at the route layer, including the hello challenge.
     if path.starts_with("/api/v2/")
         || path == "/api/internal/permissions"
         || path == "/api/internal/mcp"
@@ -1683,7 +1580,6 @@ async fn require_remote_auth(
     }
 }
 
-/// An attached laptop's alphaXiv access token, for this host's agents and CLI.
 async fn keep_forwarded_alphaxiv(body: axum::body::Bytes) -> Result<StatusCode, ApiError> {
     crate::alphaxiv::keep_forwarded(&body).map_err(|error| {
         match error.downcast_ref::<crate::alphaxiv::HttpFailure>() {
@@ -1731,7 +1627,6 @@ fn remote_route_forbidden(path: &str) -> bool {
 
 fn is_remote_callback_route(method: &Method, path: &str) -> bool {
     if method == Method::GET {
-        // Older `orx agent spawn` clients' install preflight (read-only).
         return path
             .strip_prefix("/api/harnesses/")
             .and_then(|path| path.strip_suffix("/snapshot"))
@@ -1747,9 +1642,6 @@ fn is_remote_callback_route(method: &Method, path: &str) -> bool {
             .is_some_and(|id| !id.is_empty() && !id.contains('/'))
 }
 
-// --- error plumbing -------------------------------------------------------
-
-/// JSON error responses: `{"error": "..."}` with an explicit status.
 #[derive(Debug)]
 pub(crate) struct ApiError(StatusCode, String);
 
@@ -1779,8 +1671,6 @@ fn not_found(what: &str) -> ApiError {
 }
 
 type ApiResult = std::result::Result<Json<Value>, ApiError>;
-
-// --- wire types -----------------------------------------------------------
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1814,7 +1704,6 @@ struct ApiRun {
     lost_reason: Option<String>,
     host: Option<String>,
     notice_error: Option<String>,
-    /// The chat that launched the run; absent for a run the CLI started outside a chat.
     #[serde(skip_serializing_if = "Option::is_none")]
     chat_session_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1906,7 +1795,6 @@ impl ApiRun {
     }
 }
 
-/// Who stopped a cancelled run, when its stop was recorded: `{by, at, reason?, rule?}`.
 pub(crate) fn run_outcome(store: &Store, run: &StoredRun) -> Option<Value> {
     if run.status != "cancelled" {
         return None;
@@ -1928,7 +1816,6 @@ pub(crate) fn run_outcome(store: &Store, run: &StoredRun) -> Option<Value> {
     Some(outcome)
 }
 
-/// A run's monitor summary; a run whose monitor cannot be projected shows its lifecycle alone.
 pub(crate) fn run_monitor_summary(store: &Store, run: &StoredRun) -> Option<Value> {
     match crate::engine::monitor::current(store, run) {
         Ok(projection) => projection.map(|projection| projection.summary().clone()),
@@ -1938,8 +1825,6 @@ pub(crate) fn run_monitor_summary(store: &Store, run: &StoredRun) -> Option<Valu
         }
     }
 }
-
-// --- basic routes ---------------------------------------------------------
 
 async fn health(State(state): State<AppState>) -> Json<Value> {
     Json(json!({
@@ -2061,7 +1946,6 @@ async fn complete_onboarding(
         permission_mode,
         reasoning_level: nonempty(req.reasoning_level),
     };
-    // A request without areas carries no profile and must not erase a saved one.
     let profile = (!req.research_areas.is_empty())
         .then(|| {
             normalize_research_profile(
@@ -2110,12 +1994,9 @@ async fn complete_onboarding(
 #[derive(Deserialize)]
 struct SkillsQ {
     harness: Option<String>,
-    /// The open project, so a built-in skill's instructions can account for it.
     project: Option<String>,
 }
 
-/// Slash-skills the composer's `/` dropdown offers (expanded server-side): the
-/// built-in catalog, personal skills, and skills in the open project.
 async fn list_skills(Query(q): Query<SkillsQ>) -> ApiResult {
     tokio::task::spawn_blocking(move || {
         let project = q.project.as_deref().and_then(|id| {
@@ -2198,8 +2079,6 @@ async fn get_skill(Path(name): Path<String>, Query(q): Query<SkillsQ>) -> ApiRes
     Ok(Json(json!({ "name": name, "content": content })))
 }
 
-// --- user skills --------------------------------------------------------------
-
 fn user_skill_json(s: &crate::local::user_skills::UserSkill) -> Value {
     json!({
         "name": s.name,
@@ -2209,8 +2088,6 @@ fn user_skill_json(s: &crate::local::user_skills::UserSkill) -> Value {
     })
 }
 
-/// Everything the Customize tab lists: uploads plus the skills mirrored from the
-/// coding agents installed on this machine.
 async fn list_user_skills() -> ApiResult {
     tokio::task::spawn_blocking(|| {
         let (skills, discovery) = crate::local::user_skills::list();
@@ -2224,9 +2101,7 @@ async fn list_user_skills() -> ApiResult {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct UploadSkillReq {
-    /// Original upload filename — its extension picks `.zip` vs single file.
     filename: String,
-    /// The file bytes, base64 (same convention as chat attachments).
     content_base64: String,
 }
 
@@ -2366,19 +2241,11 @@ async fn delete_latex_template(Query(q): Query<DeleteByNameQ>) -> ApiResult {
     Ok(Json(json!({ "ok": true })))
 }
 
-/// Serialize a project for the UI, injecting the absolute artifacts directory
-/// so the dashboard can recognize artifact paths in chat links. `filesDir` is
-/// retained as a compatibility alias for older clients. Every project the UI
-/// receives must go through this — the SSE `project.updated` diff (fired on
-/// every visit, since `open_project` bumps `updated_at`) and `create_project`
-/// upsert into the same `projects` state as `list_projects`.
 fn project_json(p: &local::model::LocalProject) -> Value {
     project_json_with_artifacts_dir(p, local::files::files_dir_display(p))
 }
 
 fn project_json_with_artifacts_dir(p: &local::model::LocalProject, artifacts_dir: String) -> Value {
-    // LocalProject is all String/Option/i64, so this can't realistically fail;
-    // fail loud rather than emit a malformed `null` project if it ever does.
     let mut v = serde_json::to_value(p).expect("LocalProject serializes");
     if let Value::Object(map) = &mut v {
         let dir = Value::String(artifacts_dir);
@@ -2408,7 +2275,6 @@ async fn list_project_activity(State(state): State<AppState>) -> ApiResult {
         let store = Store::open()?;
         let mut active_agents = HashMap::<String, usize>::new();
         for (session_id, project_id) in store.list_chat_session_project_ids()? {
-            // Side chats and delegates stay out of project agent counts.
             if busy.contains(&session_id)
                 && store
                     .get_chat_session(&session_id)?
@@ -2447,11 +2313,9 @@ struct ProjectPathStatusQ {
 }
 
 async fn install_git() -> ApiResult {
-    // Spawned, so a page reload mid-install cannot orphan the extractor.
     tokio::spawn(local::portable_git::install())
         .await
         .map_err(|error| ApiError::from(anyhow!("Git install task failed: {error}")))?
-        // `:#` keeps the cause (DNS, TLS, proxy) behind the outer context.
         .map_err(|error| {
             eprintln!("orx up: Git install failed: {error:#}");
             ApiError(StatusCode::INTERNAL_SERVER_ERROR, format!("{error:#}"))
@@ -2515,8 +2379,6 @@ async fn pick_project_folder() -> ApiResult {
     })))
 }
 
-// --- papers (new-project "from a paper" flow; proxies alphaXiv) ------------
-
 #[derive(Deserialize)]
 struct PaperSearchQ {
     q: String,
@@ -2565,7 +2427,6 @@ struct CreateProjectReq {
     #[serde(default)]
     initialize_git: bool,
     github_sync_enabled: Option<bool>,
-    /// UI locale, for the starter prompts warmed up in the background.
     locale: Option<String>,
     starter_agent: Option<local::starter::Agent>,
 }
@@ -2594,8 +2455,6 @@ async fn create_project(
         .paper_id
         .map(|paper_id| paper_id.trim().to_string())
         .filter(|paper_id| !paper_id.is_empty());
-    // A paper with no linked repository starts blank, seeded with its PDF — the
-    // only content such a project has, so a failed download fails the request.
     let paper_pdf = match (paper_id.as_deref(), clone_url.as_deref()) {
         (Some(id), None) => Some(
             crate::client::fetch_paper_pdf(id)
@@ -2637,8 +2496,6 @@ async fn create_project(
     .await
     .map_err(|e| anyhow!("project task failed: {e}"))?;
     let (project, create_admission) = result.map_err(bad_request)?;
-    // Starter prompts take a model call; start it now so the empty chat that
-    // opens next usually finds them cached.
     local::starter::warm(project.clone(), locale, req.starter_agent);
     let _project_admission = state
         .project_lifecycle
@@ -2692,15 +2549,11 @@ async fn create_scratch_project(State(state): State<AppState>) -> ApiResult {
 struct ChatProjectReq {
     name: String,
     path: String,
-    /// The project the asker saw and whether it was a chat without a project;
-    /// older dashboards leave both out.
     project: Option<String>,
     scratch: Option<bool>,
-    /// The tool call id of the agent proposal confirmed, `""` for none; older dashboards leave it out.
     proposal: Option<String>,
 }
 
-/// Makes a chat a project of its own, now or once its turn ends.
 async fn move_chat_to_project(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -2727,7 +2580,6 @@ async fn move_chat_to_project(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CancelChatProjectMoveQ {
-    /// The request the asker saw; older dashboards cancel whichever is waiting.
     requested_at: Option<i64>,
 }
 
@@ -2886,7 +2738,6 @@ async fn create_independent_project_repository(
             legacy.push(session.id);
         }
     }
-    // `git worktree move` would pull a running turn's checkout out from under it.
     chat.while_idle(&legacy, || {
         local::git::migrate_legacy_project_worktrees(&project, &legacy)
     })
@@ -2897,7 +2748,6 @@ async fn create_independent_project_repository(
     let reroot_shallow = local::git::prepare_shallow_repository_for_publication(
         std::path::Path::new(&project.repo_path),
     )?;
-    // Named for the project as it is called now, as the preview shows it.
     let name = local::slugify(&project.name);
     let (owner, repo) = local::github::create_project_repo(&name, organization).await?;
     if reroot_shallow {
@@ -3076,7 +2926,6 @@ async fn share_project(
     let project = Store::open()?
         .get_local_project(&id)?
         .ok_or_else(|| not_found("project"))?;
-    // The worker owns the lease: a dropped request must not let a delete or move start mid-export.
     let (name, scratch, out, skipped) = tokio::task::spawn_blocking(move || -> Result<_> {
         let _admission = admission;
         let (scratch, out, manifest) = export_shared_project(&project, req)?;
@@ -3093,7 +2942,6 @@ async fn share_project(
     let file = tokio::fs::File::open(out)
         .await
         .map_err(|error| ApiError::from(anyhow!("Could not read the shared project: {error}")))?;
-    // Streamed from disk, since a project can outgrow memory; the stream keeps the scratch folder alive.
     let body = futures::StreamExt::map(tokio_util::io::ReaderStream::new(file), move |chunk| {
         let _keep = &scratch;
         chunk
@@ -3112,7 +2960,6 @@ async fn share_project(
         .map_err(|error| ApiError::from(anyhow!("share response failed: {error}")))
 }
 
-/// Writes the project's `.orx` file into a scratch folder, which removes it when dropped.
 fn export_shared_project(
     project: &local::model::LocalProject,
     req: ShareProjectReq,
@@ -3132,7 +2979,6 @@ fn export_shared_project(
         artifacts: req.artifacts,
     };
     let scratch = local::git::TemporaryDirectory::new("orx-share")?;
-    // A fixed name: project names can outgrow a file name's length limit.
     let out = scratch.path().join("project.orx");
     let manifest = local::share::export(&Store::open()?, project, &options, &out)?;
     Ok((scratch, out, manifest))
@@ -3147,7 +2993,6 @@ async fn openresearch_credentials() -> std::result::Result<crate::config::Creden
     })
 }
 
-/// Uploads the project as a `.orx` file to openresearch.sh; publishing again replaces the file behind the same link.
 async fn publish_project_link(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -3169,7 +3014,6 @@ async fn publish_project_link(
         query.background,
         "preparing",
         move |progress| async move {
-            // The worker owns the lease, released once the file is written; the upload needs no lease.
             let (_scratch, out, manifest) = tokio::task::spawn_blocking(move || {
                 let _admission = admission;
                 export_shared_project(&project, req)
@@ -3189,13 +3033,10 @@ async fn publish_project_link(
     .await
 }
 
-/// Whether this machine can publish, and the project's link if it has one. In an SSH
-/// workspace this answers for the remote, whose sign-in is not the laptop's.
 async fn get_project_link(Path(id): Path<String>) -> ApiResult {
     let Some(creds) = crate::config::load_credentials().await? else {
         return Ok(Json(json!({ "signedIn": false, "sharedProject": null })));
     };
-    // Only a hint: an older or unreachable server must not stand in the way of saving a file.
     match crate::client::find_published_project(&creds, &id).await {
         Err(error)
             if error
@@ -3210,7 +3051,6 @@ async fn get_project_link(Path(id): Path<String>) -> ApiResult {
     }
 }
 
-/// A published link's public details, shown before opening it.
 async fn get_published_project(Path(slug): Path<String>) -> ApiResult {
     let slug =
         crate::client::published_project_slug(&slug).ok_or_else(|| not_found("project link"))?;
@@ -3221,28 +3061,21 @@ async fn get_published_project(Path(slug): Path<String>) -> ApiResult {
     Ok(Json(json!({ "sharedProject": project })))
 }
 
-/// Most a shared project upload may be; it streams to disk, outside the JSON request cap.
 const SHARED_PROJECT_UPLOAD_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
 #[derive(Deserialize)]
 struct ImportSharedProjectQuery {
-    /// Folder to create the project in.
     path: String,
-    /// A `.orx` file on this machine; without it or `shared` the request body is the file.
     file: Option<String>,
-    /// The slug of a published project link to download.
     shared: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct BackgroundQuery {
-    /// Answer at once with an `operationId` to follow; without it the request waits for the result.
     #[serde(default)]
     background: bool,
 }
 
-/// Work a request starts and the page follows with `GET /api/operations/{id}`, so a slow
-/// network can neither time the request out nor cancel the work.
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Operation {
@@ -3255,12 +3088,10 @@ struct Operation {
     finished: Option<std::time::Instant>,
 }
 
-/// How long a finished operation stays readable, so a lost poll can ask again.
 const FINISHED_OPERATION_KEPT: Duration = Duration::from_secs(5 * 60);
 
 type Operations = Arc<std::sync::Mutex<HashMap<String, Operation>>>;
 
-/// Where background work reports how it is going; silent when the request waits instead.
 #[derive(Clone)]
 struct Progress(Option<(Operations, String)>);
 
@@ -3289,7 +3120,6 @@ impl Progress {
     }
 }
 
-/// Runs `work` in its own task: with `background` answers 202 with its `operationId`, else waits for its result.
 async fn run_operation<F>(
     operations: &Operations,
     background: bool,
@@ -3319,7 +3149,6 @@ where
         (operations.clone(), id.clone())
     }));
     let work = tokio::spawn(work(progress.clone()));
-    // The page's request ends at once, so the work itself holds off a restart.
     let active = Active::new();
     let task = tokio::spawn(async move {
         let _active = active;
@@ -3346,7 +3175,6 @@ where
     Ok(Json(result).into_response())
 }
 
-/// How background work is going; a finished one stays readable for a while.
 async fn get_operation(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
     let operation = state.operations.lock().unwrap().get(&id).cloned();
     let operation = operation.ok_or_else(|| {
@@ -3509,8 +3337,6 @@ async fn github_repo_access(Query(q): Query<RepoAccessQuery>) -> ApiResult {
     })))
 }
 
-/// Mark a project visited: bumps updated_at, which drives the recency sort
-/// and the SSE project.updated diff.
 async fn open_project(Path(id): Path<String>) -> ApiResult {
     let store = Store::open()?;
     store.touch_local_project(&id)?;
@@ -3520,7 +3346,6 @@ async fn open_project(Path(id): Path<String>) -> ApiResult {
     Ok(Json(json!({ "project": project_json(&project) })))
 }
 
-/// Present-vs-absent for PATCH fields: absent = leave, null = clear.
 fn double_option<'de, T, D>(d: D) -> std::result::Result<Option<Option<T>>, D::Error>
 where
     T: Deserialize<'de>,
@@ -3539,7 +3364,6 @@ struct UpdateProjectReq {
     icon: Option<Option<Value>>,
 }
 
-/// An agent's kinds of icon, where `brand` is the project's initials, or an image in its repository.
 fn validate_project_icon(icon: &Value) -> std::result::Result<(), ApiError> {
     let Some(file) = icon.get("file") else {
         return local::agent_profiles::validate_icon(icon).map_err(bad_request);
@@ -3601,8 +3425,6 @@ async fn update_project(
         run_command,
         req.icon.as_ref().map(Option::as_ref),
     )?;
-    // Re-read: update bumps updated_at, which is also what fires the SSE
-    // project.updated diff.
     let project = store
         .get_local_project(&id)?
         .ok_or_else(|| not_found("project"))?;
@@ -3614,21 +3436,15 @@ async fn update_project(
 struct DeleteProjectQuery {
     #[serde(default)]
     delete_artifacts: bool,
-    /// Only a scratch project left with no chats, checked under the deletion lease.
     #[serde(skip)]
     only_unused_scratch: bool,
 }
 
-/// Delete a project and everything hanging off it. Refuses while runs are in
-/// flight (deleting their rows would strand the supervisor mid-job) — but
-/// requests their cancellation, so a retry shortly after goes through. The
-/// registered repository folder is left untouched.
 async fn delete_project(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Query(query): Query<DeleteProjectQuery>,
 ) -> ApiResult {
-    // Finish destructive cleanup even if the HTTP request is canceled.
     tokio::spawn(delete_project_inner(state, id, query))
         .await
         .map_err(|error| ApiError::from(anyhow!("project deletion task failed: {error}")))?
@@ -3680,8 +3496,6 @@ async fn delete_project_inner(state: AppState, id: String, query: DeleteProjectQ
             in_flight.len()
         )));
     }
-    // Abort any in-flight chat turns before their rows disappear, and clean up
-    // each session's serve child + worktree (the rows cascade with the project).
     let sessions = store.list_chat_sessions_by_project(&id)?;
     let mut _session_deletions = Vec::with_capacity(sessions.len());
     for session in &sessions {
@@ -3705,7 +3519,6 @@ async fn delete_project_inner(state: AppState, id: String, query: DeleteProjectQ
         state.chat.acp.stop(&session.id).await;
     }
     let projects = store.list_local_projects()?;
-    // Refuse before anything is deleted; remove only once the rows are gone.
     let artifacts =
         local::files::plan_project_artifact_cleanup(&project, query.delete_artifacts, &projects)?;
     let session_ids = sessions
@@ -3713,7 +3526,6 @@ async fn delete_project_inner(state: AppState, id: String, query: DeleteProjectQ
         .map(|session| session.id.clone())
         .collect::<Vec<_>>();
     let project_id = id.clone();
-    // Row deletion can wait up to RUN_ARTIFACTS_WAIT for the run-artifacts lock, so keep it off the async workers.
     tokio::task::spawn_blocking(move || {
         let native_purge = (!session_ids.is_empty()).then_some(|| {
             local::chat::ChatHost::purge_native_history_blocking(&store, &session_ids)
@@ -3728,7 +3540,6 @@ async fn delete_project_inner(state: AppState, id: String, query: DeleteProjectQ
         local::chat::cleanup_session_worktree(&project, &session.id);
     }
     let _ = std::fs::remove_dir(local::git::worktrees_root(&id));
-    // The rows are gone, so a failure here is reported without failing the deletion.
     let artifacts_error = match tokio::task::spawn_blocking(move || artifacts.apply()).await {
         Ok(Ok(())) => None,
         Ok(Err(error)) => Some(format!("The project was deleted. {error}")),
@@ -3784,7 +3595,6 @@ async fn set_experiment_archive(
 async fn delete_experiment(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
     reject_if_moving(&state)?;
     let chat = state.chat.clone();
-    // Deletion can wait up to RUN_ARTIFACTS_WAIT for the run-artifacts lock.
     let (response, chats) =
         tokio::task::spawn_blocking(move || -> std::result::Result<_, ApiError> {
             let store = Store::open()?;
@@ -3808,7 +3618,6 @@ async fn delete_experiment(State(state): State<AppState>, Path(id): Path<String>
         })
         .await
         .map_err(|e| ApiError::from(anyhow!("Request worker failed: {e}")))??;
-    // Their sidebar cards showed the deleted runs; the deletion stands either way.
     for id in chats {
         match Store::open().and_then(|store| store.get_chat_session(&id)) {
             Ok(session) => {
@@ -3839,8 +3648,6 @@ async fn compute_backends() -> Json<Value> {
     Json(json!({ "backends": crate::compute::capabilities() }))
 }
 
-/// Dashboard requests omit `chat_session_id`; forwarded agent CLI requests use
-/// it only for run attribution and wakeups.
 #[derive(Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CreateRunReq {
@@ -3873,7 +3680,6 @@ struct CreateRunReq {
     force: bool,
     chat_session_id: Option<String>,
     agent_origin: Option<String>,
-    /// Absent from dashboard callers; checked against orx up's own config dir.
     caller_config_dir: Option<std::path::PathBuf>,
 }
 
@@ -3914,17 +3720,13 @@ impl CreateRunReq {
     }
 }
 
-/// A relative `XDG_CONFIG_HOME` names a different dir in each process's working directory.
 pub(crate) fn absolute_config_dir() -> std::path::PathBuf {
     let dir = crate::config::config_dir();
     std::path::absolute(&dir).unwrap_or(dir)
 }
 
-/// The settings in a config dir that pick where a run goes or which account it uses.
 pub(crate) type LaunchSettings = std::collections::BTreeMap<String, Option<String>>;
 
-/// The [`LaunchSettings`] a run of `args` would use from this process's config dir, and whether
-/// that dir sets any of them; `None` for a backend that reads none from it.
 pub(crate) async fn launch_settings(
     args: &crate::ExpRunArgs,
 ) -> Result<Option<(LaunchSettings, bool)>> {
@@ -3993,8 +3795,6 @@ pub(crate) async fn launch_settings(
     }))
 }
 
-/// Refuses a forwarded run that orx up would launch with other settings than the caller's,
-/// such as another cluster or namespace than the one the caller tested.
 pub(crate) async fn require_caller_settings(
     args: &crate::ExpRunArgs,
     own_dir: &std::path::Path,
@@ -4019,7 +3819,6 @@ pub(crate) async fn require_caller_settings(
         "Set XDG_CONFIG_HOME to {} and re-run, or restart orx up from this environment.",
         base.display()
     );
-    // An orx older than this check sends only its config dir, which orx up may not be able to read.
     let Some(caller) = &args.caller_compute_settings else {
         return Err(anyhow!(
             "This command uses the compute settings in {}, but orx up launches runs with \
@@ -4054,7 +3853,6 @@ async fn create_run(Json(req): Json<CreateRunReq>) -> ApiResult {
     store
         .get_local_experiment(&req.experiment_id)?
         .ok_or_else(|| not_found("experiment"))?;
-    // Dashboard callers may omit compute options; forwarded CLI requests arrive resolved.
     let run = api_v2::launch(req.into_run_args())
         .await
         .map_err(bad_request)?;
@@ -4070,14 +3868,8 @@ async fn get_run(Path(id): Path<String>) -> ApiResult {
     Ok(Json(json!({ "run": ApiRun::new(&store, &run)? })))
 }
 
-/// Newest-first cap for the cross-project instances list. Generous: the store
-/// is a local single-user SQLite db, so this only bounds pathological history.
 const INSTANCES_LIMIT: usize = 500;
 
-/// Every run across all projects (running first on the client), each tagged
-/// with its owning project's name — the "instances" view of compute the agents
-/// have spun up (Modal / HF / SSH / K8s), regardless of which project launched
-/// it. Includes finished runs as history; the client surfaces live ones first.
 async fn list_instances() -> ApiResult {
     let store = Store::open()?;
     let names: HashMap<String, String> = store
@@ -4087,8 +3879,6 @@ async fn list_instances() -> ApiResult {
         .collect();
     let mut instances: Vec<Value> = Vec::new();
     for run in store.list_runs(INSTANCES_LIMIT)? {
-        // ApiRun is a plain serializable struct, so this can't realistically
-        // fail; propagate rather than emit a malformed row if it ever does.
         let mut value = serde_json::to_value(ApiRun::new(&store, &run)?)
             .map_err(|e| anyhow!("serialize run {}: {e}", run.id))?;
         if let (Some(obj), Some(name)) = (value.as_object_mut(), names.get(&run.project_id)) {
@@ -4099,7 +3889,6 @@ async fn list_instances() -> ApiResult {
     Ok(Json(json!({ "instances": instances })))
 }
 
-/// Sent by `orx exp cancel`; the dashboard and older CLIs post no body.
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CancelRunReq {
@@ -4115,7 +3904,6 @@ async fn cancel_run(
     reject_if_moving(&state)?;
     let store = Store::open()?;
     let run = local::local_run(&store, &id)?.ok_or_else(|| not_found("run"))?;
-    // A terminal run must not gain a stale cancel_requested flag.
     if is_terminal(&run.status) {
         return Ok(Json(json!({ "ok": true, "alreadyTerminal": true })));
     }
@@ -4160,13 +3948,6 @@ async fn run_logs(Path(id): Path<String>, Query(q): Query<LogsQuery>) -> ApiResu
     })))
 }
 
-// --- diffs ------------------------------------------------------------------
-//
-// Same payload shape as the OpenResearch api diff endpoints:
-// `{diff, truncated, bytesRead, byteLimit}` with the raw unified-diff text.
-// All of these shell out to git against the project's local clone, so they
-// run on the blocking pool.
-
 fn diff_json(d: local::git::DiffPayload) -> Value {
     json!({
         "diff": d.diff,
@@ -4176,7 +3957,6 @@ fn diff_json(d: local::git::DiffPayload) -> Value {
     })
 }
 
-/// Runs a synchronous handler on the blocking pool.
 async fn blocking_api<F>(f: F) -> ApiResult
 where
     F: FnOnce() -> std::result::Result<Json<Value>, ApiError> + Send + 'static,
@@ -4186,8 +3966,6 @@ where
         .map_err(|e| ApiError::from(anyhow!("Request worker failed: {e}")))?
 }
 
-/// Cumulative diff of a run's commit vs its experiment's parent branch. A root
-/// experiment on a distinct branch compares against the project's baseline.
 async fn run_diff(Path(id): Path<String>) -> ApiResult {
     blocking_api(move || {
         let store = Store::open()?;
@@ -4218,7 +3996,6 @@ async fn run_diff(Path(id): Path<String>) -> ApiResult {
     .await
 }
 
-/// Cumulative committed diff of an experiment branch vs its parent branch.
 async fn experiment_diff(Path(id): Path<String>) -> ApiResult {
     blocking_api(move || {
         let store = Store::open()?;
@@ -4247,8 +4024,6 @@ async fn experiment_diff(Path(id): Path<String>) -> ApiResult {
     .await
 }
 
-/// Commits on the experiment branch: child experiments list `parent..branch`,
-/// the baseline lists the branch's recent history.
 async fn experiment_commits(Path(id): Path<String>) -> ApiResult {
     blocking_api(move || {
         let store = Store::open()?;
@@ -4307,14 +4082,11 @@ async fn experiment_commit_diff(Path((id, sha)): Path<(String, String)>) -> ApiR
 struct PrewarmStarterPromptsReq {
     name: String,
     paper_id: Option<String>,
-    /// An existing folder the project will be created from.
     path: Option<String>,
     locale: Option<String>,
     starter_agent: Option<local::starter::Agent>,
 }
 
-/// Start generating starter prompts for a project the user is still naming in
-/// the new-project form, so they are cached before the project exists.
 async fn prewarm_starter_prompts(Json(req): Json<PrewarmStarterPromptsReq>) -> ApiResult {
     let name = req.name.trim().to_string();
     if name.is_empty() {
@@ -4342,20 +4114,11 @@ async fn prewarm_starter_prompts(Json(req): Json<PrewarmStarterPromptsReq>) -> A
 #[derive(Deserialize)]
 struct StarterPromptsQuery {
     profile: Option<String>,
-    /// Chat harness whose one-shot child writes the prompts; the composer's
-    /// current pick. Unknown or missing = no prompts.
     harness: Option<String>,
-    /// The composer's model, so the child runs on what the chat will use.
     model: Option<String>,
-    /// UI locale the prompts are written in.
     locale: Option<String>,
 }
 
-/// Four starter prompts for the empty chat, written by a model that has read
-/// the project (paper, README, code). Slow on a cache miss — one headless
-/// model call — so the UI shows a placeholder while it waits. A blank project
-/// with no profile to tailor to, or whose tailored prompts fail, is flagged so
-/// the UI shows its pre-written prompts.
 async fn project_starter_prompts(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -4376,8 +4139,6 @@ async fn project_starter_prompts(
         .as_deref()
         .map(str::trim)
         .filter(|h| local::harness::is_chat_harness(h));
-    // Past "getting started" or no chat harness named: nothing to offer
-    // (empty), as opposed to a harness that could not answer (null).
     let Some(harness) = harness.filter(|_| experiment_count == 0) else {
         return Ok(Json(json!({ "prompts": [], "blank": false })));
     };
@@ -4397,8 +4158,6 @@ async fn project_starter_prompts(
     Ok(Json(json!({ "prompts": prompts, "blank": blank })))
 }
 
-/// Live uncommitted changes in the project's clone (the agent's working
-/// tree), mapped back to the experiment whose branch is checked out.
 async fn project_working_tree(Path(id): Path<String>) -> ApiResult {
     blocking_api(move || {
         let store = Store::open()?;
@@ -4425,17 +4184,6 @@ async fn project_working_tree(Path(id): Path<String>) -> ApiResult {
     .await
 }
 
-/// Live view of one chat session's private worktree — what the agent has
-/// changed, before any run exists. Unlike `project_working_tree` (clone-scoped,
-/// diffed against HEAD), the session worktree starts detached on the baseline
-/// tip and the agent commits to experiment branches, so "what it changed" is
-/// the working tree diffed against the merge-base of the baseline and HEAD; a
-/// bare HEAD diff would hide every committed edit. Read-only throughout: no
-/// index-touching (`git add -N`) that would mutate the agent's checkout.
-///
-/// A never-started session (worktree is lazy) or a pruned worktree degrades to
-/// `resolve_checkout_root`'s clone fallback; we report `{ exists: false }`
-/// rather than pass off the clone's contents as the session's work.
 async fn session_worktree(Path(id): Path<String>) -> ApiResult {
     blocking_api(move || {
         let store = Store::open()?;
@@ -4450,10 +4198,6 @@ async fn session_worktree(Path(id): Path<String>) -> ApiResult {
             return Ok(Json(json!({ "exists": false })));
         }
         let branch = local::git::current_branch(&root);
-        // Diff against the merge-base of the baseline tip and HEAD — the fork
-        // point of the agent's work. Every step that can't resolve (unrelated
-        // histories, unborn HEAD) falls back to HEAD, so
-        // the diff degrades to "uncommitted only" rather than erroring.
         let baseline = &project.baseline_branch;
         let base =
             local::git::merge_base(&root, baseline, "HEAD")?.unwrap_or_else(|| "HEAD".to_string());
@@ -4471,18 +4215,8 @@ async fn session_worktree(Path(id): Path<String>) -> ApiResult {
     .await
 }
 
-/// Cap on file bytes served to the viewer (mirrors openresearch.sh).
 const FILE_READ_LIMIT: u64 = 512 * 1024;
 
-/// Resolve which on-disk checkout answers a file/code request for a project.
-///
-/// The chat session's worktree is where the agent actually works, so it can
-/// hold files the hub clone's checkout never sees. When `session_id` is given
-/// it must be this project's session (the authorization boundary, which also
-/// pins the worktree dir to a store-issued id); a missing worktree (pruned, or
-/// never created) degrades to the clone rather than erroring, but any other
-/// worktree failure is reported, not papered over. Returns the canonicalized
-/// root and whether it is the `"worktree"` or the `"clone"`.
 fn resolve_checkout_root(
     store: &Store,
     project: &local::model::LocalProject,
@@ -4517,22 +4251,12 @@ fn resolve_checkout_root(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CodeTreeQuery {
-    /// Branch to list the committed tree of; absent lists a live checkout.
     r#ref: Option<String>,
-    /// Chat session whose worktree to list (the live view the Worktree tab's
-    /// Files pane wants). Absent falls back to the hub clone's checkout.
-    /// Mutually exclusive with `ref` — a committed tree has no live worktree.
     session_id: Option<String>,
 }
 
-/// Cap on entries returned by the code-tree listing.
 const CODE_TREE_LIMIT: usize = 20_000;
 
-/// Flat file listing for the UI code browser. With `ref`: the committed tree
-/// of that branch (local ref first, then origin's), independent of any
-/// checkout. Without: the hub clone's checkout via `git ls-files`, so
-/// gitignored trees are excluded and untracked-but-new files are included.
-/// Paths are repo-relative; the client builds the nested tree.
 async fn project_code_tree(Path(id): Path<String>, Query(q): Query<CodeTreeQuery>) -> ApiResult {
     blocking_api(move || {
         let store = Store::open()?;
@@ -4548,9 +4272,6 @@ async fn project_code_tree(Path(id): Path<String>, Query(q): Query<CodeTreeQuery
         if ref_name.is_some() && session_id.is_some() {
             return Err(bad_request("ref and sessionId are mutually exclusive"));
         }
-        // Branch refs live in the shared object DB — any checkout resolves them;
-        // for a live listing the session's worktree is the live view when given
-        // (its untracked files the clone never sees), else the hub clone.
         let (root, root_kind) = resolve_checkout_root(&store, &project, session_id)?;
         let path = ref_name
             .is_none()
@@ -4589,10 +4310,7 @@ async fn project_code_tree(Path(id): Path<String>, Query(q): Query<CodeTreeQuery
 #[serde(rename_all = "camelCase")]
 struct ProjectFileQuery {
     path: String,
-    /// Chat session whose worktree holds the file. Absent (or the worktree
-    /// already pruned) falls back to the hub clone. Ignored when `ref` is given.
     session_id: Option<String>,
-    /// Branch to read the committed file from, instead of a live checkout.
     r#ref: Option<String>,
 }
 
@@ -4713,12 +4431,6 @@ fn decode_project_file_text(bytes: Vec<u8>, truncated: bool) -> (String, bool) {
     }
 }
 
-/// One file for the UI file viewer. With `ref`: the committed content on that
-/// branch (a streamed, capped `git cat-file` read), independent of any
-/// checkout. Without: the project's checkout — the chat session's worktree
-/// when `sessionId` is given, else the hub clone. Path is repo-relative;
-/// traversal outside the checkout is rejected. The response's `root` says
-/// which source actually answered, so the UI can flag fallback.
 async fn project_file(
     Path(id): Path<String>,
     Query(q): Query<ProjectFileQuery>,
@@ -4755,9 +4467,6 @@ async fn project_file(
                     )))
                 };
             }
-            // Streamed + capped: a committed multi-GB blob must not become a
-            // multi-GB allocation. Missing path is an exit-code check inside
-            // the helper (`cat-file -e`) — no error-message parsing.
             return match local::git::file_bytes_at_capped(&root, &sha, &rel, FILE_READ_LIMIT)? {
                 Some((bytes, truncated)) => {
                     let (content, binary) = decode_project_file_text(bytes, truncated);
@@ -4784,7 +4493,6 @@ async fn project_file(
             };
         }
         let (root, root_kind) = resolve_checkout_root(&store, &project, q.session_id.as_deref())?;
-        // Canonicalize so symlinks can't escape the checkout.
         let full = match crate::paths::canonicalize(root.join(&rel_path)) {
             Ok(p) => p,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -4850,8 +4558,6 @@ async fn project_file(
     .map_err(|e| ApiError::from(anyhow!("file task failed: {e}")))?
 }
 
-/// Upper bound on a single save — generous room to grow past the read cap while
-/// still bounding one write.
 const FILE_WRITE_LIMIT: u64 = 8 * 1024 * 1024;
 
 /// True when a repo-relative path steps into the `.git` metadata dir — writing
@@ -4868,9 +4574,7 @@ fn touches_git_dir(rel_path: &std::path::Path) -> bool {
 struct WriteProjectFileReq {
     path: String,
     content: String,
-    /// Chat session whose worktree owns the file; absent writes the hub clone.
     session_id: Option<String>,
-    /// Exact version returned by the read endpoint. Older clients may omit it.
     expected_version: Option<String>,
 }
 
@@ -4923,7 +4627,6 @@ fn duplicate_file_name(name: &str, number: usize) -> String {
     }
 }
 
-/// API paths are `/`-separated; a Windows `PathBuf` would send backslashes back.
 #[cfg(windows)]
 fn api_rel_path(path: &std::path::Path) -> String {
     path.to_string_lossy().replace('\\', "/")
@@ -5058,10 +4761,6 @@ async fn manage_project_file(
     .await
 }
 
-/// Overwrite an existing text file in the project's live checkout with edited
-/// content. Only the worktree/clone is writable — committed branch trees have no
-/// `ref` path here and stay read-only. Traversal and symlink escapes are
-/// rejected by canonicalizing the target and confirming it stays under the root.
 async fn write_project_file(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -5087,15 +4786,11 @@ async fn write_project_file(
             .get_local_project(&id)?
             .ok_or_else(|| not_found("project"))?;
         let (root, root_kind) = resolve_checkout_root(&store, &project, req.session_id.as_deref())?;
-        // A session write that fell back to the clone means the worktree was
-        // pruned mid-edit — refuse rather than silently write another checkout.
         if req.session_id.is_some() && root_kind == "clone" {
             return Err(bad_request(
                 "this session's worktree is no longer available — reload the file",
             ));
         }
-        // Canonicalize the existing target so a symlinked path can't escape the
-        // checkout; a missing file means the editor's copy is stale.
         let full = match crate::paths::canonicalize(root.join(&rel_path)) {
             Ok(p) => p,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -5115,7 +4810,6 @@ async fn write_project_file(
         if full.is_dir() {
             return Err(bad_request("path is a directory"));
         }
-        // ponytail: external writers do not share a lock; add platform file coordination if this race becomes observable.
         if let Some(expected) = req.expected_version.as_deref() {
             let current = file_version_on_disk(&full)?;
             if current != expected {
@@ -5127,8 +4821,6 @@ async fn write_project_file(
         }
         std::fs::write(&full, req.content.as_bytes())
             .map_err(|e| ApiError::from(anyhow!("save failed: {e}")))?;
-        // The live channel polls on a tick; a save through the dashboard is
-        // told at once so a collaborator sees it without the wait.
         local::overleaf_live::nudge(&full);
         Ok(WriteProjectFileOutcome::Saved(json!({
             "ok": true,
@@ -5165,7 +4857,6 @@ struct OpenProjectFileReq {
     session_id: Option<String>,
 }
 
-/// Canonical path of a checkout-relative file, confined to the checkout root.
 fn confined_checkout_file(
     id: &str,
     req: &OpenProjectFileReq,
@@ -5191,9 +4882,6 @@ fn confined_checkout_file(
     Ok(full)
 }
 
-/// Open a checkout file in the machine's default app for its type (the user's
-/// editor for source files). Resolves the same worktree/clone the reader uses
-/// and confirms the file is inside it before handing the path to the OS opener.
 async fn open_project_file(
     Path(id): Path<String>,
     Json(req): Json<OpenProjectFileReq>,
@@ -5210,7 +4898,6 @@ async fn open_project_file(
     .await
 }
 
-/// Reveal a checkout file in the OS file manager; unlike open, directories are allowed.
 async fn reveal_project_file(
     Path(id): Path<String>,
     Json(req): Json<OpenProjectFileReq>,
@@ -5232,8 +4919,6 @@ async fn reveal_project_file(
     .await
 }
 
-/// Whether this machine can compile at all, so the dashboard can render a real
-/// document by default and fall back to its approximate preview when it cannot.
 async fn latex_engine() -> ApiResult {
     blocking_api(move || {
         let engine = local::latex::find_engine();
@@ -5245,8 +4930,6 @@ async fn latex_engine() -> ApiResult {
     })
     .await
 }
-
-// --- overleaf ------------------------------------------------------------------
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -5260,14 +4943,10 @@ struct OverleafFileQ {
 struct OverleafFileReq {
     path: String,
     session_id: Option<String>,
-    /// Only on link: the project URL the user pasted.
     #[serde(default)]
     project: Option<String>,
-    /// Only on sync: how the user settled files both sides changed, keyed by
-    /// the checkout-relative path the panel showed them.
     #[serde(default)]
     resolve: std::collections::BTreeMap<String, String>,
-    /// Only on live: open the channel again after Overleaf refused it.
     #[serde(default)]
     retry: bool,
 }
@@ -5307,9 +4986,6 @@ struct SetOverleafTokenReq {
     token: String,
 }
 
-/// Stored as given: the bridge is the only thing that can say whether a token
-/// works, and it needs a project to say it about. `link_overleaf` is where a
-/// bad token surfaces.
 async fn set_overleaf_token(Json(req): Json<SetOverleafTokenReq>) -> ApiResult {
     blocking_api(move || {
         let token = req.token.trim().to_string();
@@ -5343,15 +5019,10 @@ async fn delete_overleaf_token() -> ApiResult {
 #[derive(Deserialize)]
 struct SetOverleafSessionReq {
     session: String,
-    /// The Overleaf site the cookie is for: the paper's linked host when the
-    /// panel asks, www.overleaf.com from Settings.
     #[serde(default)]
     host: Option<String>,
 }
 
-/// The browser session cookie the live channel signs in with. Like the token,
-/// only a connection can say whether it works; `start_overleaf_live` is where
-/// a stale one surfaces.
 async fn set_overleaf_session(Json(req): Json<SetOverleafSessionReq>) -> ApiResult {
     blocking_api(move || {
         let host = req.host.as_deref().unwrap_or(local::overleaf::CLOUD_HOST);
@@ -5371,15 +5042,10 @@ async fn delete_overleaf_session() -> ApiResult {
 
 #[derive(Deserialize)]
 struct ImportOverleafSessionReq {
-    /// The site to find a cookie for; the paper's linked host, or the cloud.
     #[serde(default)]
     host: Option<String>,
 }
 
-/// Read the session cookie from a signed-in browser on this machine, so the
-/// user need not paste it. Reading a Chromium store asks the Keychain for its
-/// key, which is the one prompt the user sees; a store with no Overleaf cookie
-/// is a 400 that tells them to sign in there or paste instead.
 async fn import_overleaf_session(Json(req): Json<ImportOverleafSessionReq>) -> ApiResult {
     blocking_api(move || {
         let host = req
@@ -5412,12 +5078,8 @@ fn overleaf_live_json(key: &str, status: Option<local::overleaf_live::Status>) -
     })
 }
 
-/// The live session a paper tab would use. Building it is also the
-/// permission check: a paper that is not linked, or a path that is not a
-/// paper, gets the same 400 the sync would.
 struct LiveTarget {
     project: local::overleaf::Project,
-    /// The paper's folder, canonical, as `resolve_project_tex` hands it out.
     dir: std::path::PathBuf,
     scope: local::overleaf_live::Scope,
 }
@@ -5428,7 +5090,6 @@ impl LiveTarget {
     }
 }
 
-/// The paper's folder — the Overleaf project's root, on disk.
 fn paper_dir(full: &std::path::Path) -> std::result::Result<&std::path::Path, ApiError> {
     full.parent()
         .ok_or_else(|| ApiError::from(anyhow!("{} has no parent directory", full.display())))
@@ -5455,8 +5116,6 @@ fn overleaf_live_target(
     })
 }
 
-/// Open the live channel for this paper, or keep it open: the tab calls this
-/// again while it stays on the file, and a session nobody asks after closes.
 async fn start_overleaf_live(
     Path(id): Path<String>,
     Json(req): Json<OverleafFileReq>,
@@ -5465,7 +5124,6 @@ async fn start_overleaf_live(
         let target = overleaf_live_target(&id, &req.path, req.session_id.as_deref())?;
         let (host, cookie) = local::overleaf_live::session()
             .ok_or_else(|| bad_request("Add an Overleaf session cookie in Settings first."))?;
-        // The cookie signs in to one site; it goes nowhere else.
         if host != target.project.live_host() {
             return Err(bad_request(format!(
                 "The saved session cookie is for {host}, but this paper is linked to a project on {}. Add one for that site.",
@@ -5503,9 +5161,6 @@ async fn overleaf_link(Path(id): Path<String>, Query(q): Query<OverleafFileQ>) -
     .await
 }
 
-/// Link this `.tex` to an Overleaf project, proving the account can reach it
-/// before the link is stored — so a plan without Git integration is reported
-/// here, once, rather than on every later push.
 async fn link_overleaf(Path(id): Path<String>, Json(req): Json<OverleafFileReq>) -> ApiResult {
     blocking_api(move || {
         let (rel, _, full) = resolve_project_tex(&id, &req.path, req.session_id.as_deref())?;
@@ -5523,22 +5178,15 @@ async fn link_overleaf(Path(id): Path<String>, Json(req): Json<OverleafFileReq>)
             root: String::new(),
         };
         store.set_overleaf_link(&id, &rel, &link)?;
-        // Relinked: nothing may keep writing the folder on the old project's
-        // behalf, and what was agreed with it says nothing about the new one.
         local::overleaf_live::stop_dir(paper_dir(&full)?);
         Ok(Json(overleaf_state_json(Some(&link))))
     })
     .await
 }
 
-/// Validates the path but does not resolve it: unlinking a paper that has since
-/// been deleted or renamed must still work, or the link would outlive any way
-/// to remove it.
 async fn unlink_overleaf(Path(id): Path<String>, Query(q): Query<OverleafFileQ>) -> ApiResult {
     blocking_api(move || {
         let (rel, _) = validated_project_file_path(&q.path)?;
-        // An unlinked folder must stop following; the target only resolves
-        // while the paper still exists, which is the only time it could be.
         if let Ok(target) = overleaf_live_target(&id, &rel, q.session_id.as_deref()) {
             local::overleaf_live::stop_dir(&target.dir);
         }
@@ -5549,17 +5197,11 @@ async fn unlink_overleaf(Path(id): Path<String>, Query(q): Query<OverleafFileQ>)
     .await
 }
 
-/// Bring the paper and the linked Overleaf project into step, both ways. Like a
-/// failed compile, a refusal is the answer the user came for, so it comes back
-/// as a 400 carrying Overleaf's own words.
 async fn sync_overleaf(Path(id): Path<String>, Json(req): Json<OverleafFileReq>) -> ApiResult {
     blocking_api(move || {
         let (rel, root, full) = resolve_project_tex(&id, &req.path, req.session_id.as_deref())?;
         let (token, link) = linked(&id, &rel)?;
         let root = root.to_string_lossy().to_string();
-        // An agreement reached against another checkout says nothing about this
-        // one: starting from none makes every difference a conflict, which is
-        // the safe direction when we cannot tell who moved.
         let baseline = if link.root == root {
             link.baseline.clone()
         } else {
@@ -5578,10 +5220,6 @@ async fn sync_overleaf(Path(id): Path<String>, Json(req): Json<OverleafFileReq>)
                 resolutions.insert(path, how);
             }
         }
-        // The live channel writes the same files; it waits while the sync
-        // does, then starts again from what the sync agreed on.
-        // Held so the channel is let go even if the sync unwinds; a folder
-        // left paused would look live while syncing nothing.
         let paused = local::overleaf_live::pause(paper_dir(&full)?);
         let outcome = local::overleaf::collect(&full).and_then(|payload| {
             local::overleaf::sync(&payload, &project, &token, &baseline, &resolutions)
@@ -5613,9 +5251,6 @@ async fn sync_overleaf(Path(id): Path<String>, Json(req): Json<OverleafFileReq>)
     .await
 }
 
-/// Whether Overleaf has moved since the last sync — one `ls-remote`, no clone,
-/// so a linked paper can be watched while its tab is open without a transfer
-/// every time.
 async fn overleaf_status(Path(id): Path<String>, Query(q): Query<OverleafFileQ>) -> ApiResult {
     blocking_api(move || {
         let (rel, ..) = resolve_project_tex(&id, &q.path, q.session_id.as_deref())?;
@@ -5627,7 +5262,6 @@ async fn overleaf_status(Path(id): Path<String>, Query(q): Query<OverleafFileQ>)
     .await
 }
 
-/// The token and link a sync needs, or the 400 that says which is missing.
 fn linked(
     id: &str,
     path: &str,
@@ -5640,10 +5274,6 @@ fn linked(
     Ok((token, link))
 }
 
-/// The no-plan path: a page that posts the paper straight into a new Overleaf
-/// project. Served rather than built in the browser because the files it
-/// carries are read from the checkout, and returned as HTML because Overleaf
-/// takes them as a form POST.
 async fn overleaf_upload(Path(id): Path<String>, Query(q): Query<OverleafFileQ>) -> Response {
     let built = tokio::task::spawn_blocking(move || {
         let (_, _, full) = resolve_project_tex(&id, &q.path, q.session_id.as_deref())
@@ -5670,11 +5300,6 @@ async fn overleaf_upload(Path(id): Path<String>, Query(q): Query<OverleafFileQ>)
     }
 }
 
-/// Resolve a checkout `.tex` to (normalized repo-relative path, checkout root,
-/// canonical file). Confines the path exactly like `open_project_file`, and
-/// refuses a session whose worktree is gone for the same reason
-/// `write_project_file` does: both compiling and syncing act on the file the
-/// user is actually editing.
 fn resolve_project_tex(
     id: &str,
     path: &str,
@@ -5718,19 +5343,12 @@ struct CompileLatexReq {
     session_id: Option<String>,
 }
 
-/// Compile a checkout `.tex` file to a PDF beside it with the machine's own
-/// LaTeX engine, so the dashboard's approximate preview has an exact
-/// counterpart. Resolves and confines the path exactly like `open_project_file`;
-/// a compile failure is a 200 carrying the log, not an error — the log is the
-/// answer the user came for.
 async fn compile_project_latex(
     Path(id): Path<String>,
     Json(req): Json<CompileLatexReq>,
 ) -> ApiResult {
     blocking_api(move || {
         let (_, root, full) = resolve_project_tex(&id, &req.path, req.session_id.as_deref())?;
-        // Asked here rather than inside `compile` so a machine that cannot build
-        // *this* document gets a 400 with the install hint instead of a 500.
         if let Some(hint) = local::latex::missing_toolchain(&full) {
             return Err(bad_request(hint));
         }
@@ -5764,9 +5382,6 @@ enum RawProjectFileSource {
     },
 }
 
-/// Byte-exact checkout file for browser-native media previews. It resolves the
-/// same worktree/clone/branch source as `project_file`, but streams instead of
-/// decoding or buffering the file in the API process.
 async fn project_raw_file(
     Path(id): Path<String>,
     Query(q): Query<ProjectFileQuery>,
@@ -5786,8 +5401,6 @@ async fn project_raw_file(
                 .ok_or_else(|| not_found("branch"))?;
             let size =
                 local::git::file_size_at(&root, &sha, &rel)?.ok_or_else(|| not_found("file"))?;
-            // `rel` is right here: git never follows a symlink in a tree, it
-            // serves the blob at that path.
             return Ok((
                 rel.clone(),
                 RawProjectFileSource::Git {
@@ -5858,13 +5471,6 @@ struct AbsoluteFileQuery {
     path: String,
 }
 
-/// Validate an absolute-path request and resolve a leading `~`/`~/` to the home
-/// dir (the shell never expands it for us, and agents inline `~/…` paths). The
-/// display string stays as typed — it's what the tab shows and what the agent
-/// wrote; only the returned `PathBuf` is home-expanded. `~otheruser` is left
-/// alone and simply fails the absolute check. The bind is loopback-only and the
-/// server runs as the user, so any file the user could read is fair game — this
-/// only rejects malformed input, not location.
 fn validated_absolute_file_path(
     path: &str,
 ) -> std::result::Result<(String, std::path::PathBuf), ApiError> {
@@ -5884,12 +5490,6 @@ fn validated_absolute_file_path(
     Ok((trimmed.to_string(), resolved))
 }
 
-/// One file by absolute path, for the UI file viewer — the escape hatch for a
-/// file an agent references that lives outside the project's checkout and
-/// artifacts (e.g. `/Users/me/.ssh/config`). Same decoded/capped body shape as
-/// `project_file`; `root: "abs"`. Loopback-only and no auth, so it reads
-/// whatever the user running `orx up` can read — matching how the raw variant
-/// and the OS-open endpoint already expose the local disk.
 async fn absolute_file(
     Query(q): Query<AbsoluteFileQuery>,
 ) -> std::result::Result<Json<ProjectFileResponse>, ApiError> {
@@ -5958,9 +5558,6 @@ async fn absolute_file(
     .map_err(|e| ApiError::from(anyhow!("file task failed: {e}")))?
 }
 
-/// Byte-exact absolute-path file for browser-native media previews and
-/// downloads — the streamed counterpart to `absolute_file`, mirroring
-/// `project_raw_file` for arbitrary on-disk paths.
 async fn absolute_raw_file(
     Query(q): Query<AbsoluteFileQuery>,
     method: Method,
@@ -5981,8 +5578,6 @@ async fn absolute_raw_file(
             }
             let file = std::fs::File::open(&full)
                 .map_err(|e| ApiError::from(anyhow!("read failed: {e}")))?;
-            // The resolved path: a symlink must not let the requested name
-            // dictate the type of another file's contents.
             Ok((full.to_string_lossy().into_owned(), file))
         },
     )
@@ -6001,10 +5596,6 @@ async fn absolute_raw_file(
     .map_err(ApiError::from)
 }
 
-// --- project artifacts ----------------------------------------------------
-
-/// Listing of the project's artifacts dir — the filesystem is the source of
-/// truth; this scans it fresh on every call (and creates it if missing).
 async fn list_artifacts(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
     blocking_api(move || {
         let _admission = state
@@ -6053,8 +5644,6 @@ struct ArtifactRevealReq {
     path: String,
 }
 
-/// Reveal an artifact file or folder in the OS file manager. Unlike checkout
-/// reveals, this resolves inside the project's artifacts directory.
 async fn reveal_artifact_file(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -6079,7 +5668,6 @@ async fn reveal_artifact_file(
     .await
 }
 
-/// Delete a file or folder in the artifacts dir, by relative path.
 async fn delete_artifact(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -6101,8 +5689,6 @@ async fn delete_artifact(
     .await
 }
 
-/// Raw artifact bytes, by directory-relative path. `no-cache`: the same path can
-/// be rewritten in place on disk.
 async fn serve_artifact(
     Path(id): Path<String>,
     Query(q): Query<ArtifactPathQuery>,
@@ -6122,7 +5708,6 @@ async fn serve_artifact(
         if !metadata.is_file() {
             return Err(not_found("file"));
         }
-        // `file_path` canonicalized: type the response by what it resolved to.
         Ok((path.to_string_lossy().into_owned(), file))
     })
     .await
@@ -6140,13 +5725,11 @@ async fn serve_artifact(
     .map_err(ApiError::from)
 }
 
-/// Keep update checks and telemetry delivery running for long-lived dashboards.
 fn spawn_background_tasks(check_updates: bool) {
     if check_updates {
         tokio::spawn(async {
             loop {
                 updates::periodic_update_pass().await;
-                // Re-read each minute, so flipping the channel or the Linear switch takes effect now.
                 let checked = tokio::time::Instant::now();
                 while checked.elapsed() < updates::periodic_check_interval() {
                     tokio::time::sleep(Duration::from_secs(60)).await;
@@ -6162,9 +5745,7 @@ fn spawn_background_tasks(check_updates: bool) {
     });
 }
 
-/// Requests, terminals and background operations in flight, which an automatic restart would cut off.
 static ACTIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-/// An automatic restart is checking for idleness; new requests wait it out.
 static DRAINING: AtomicBool = AtomicBool::new(false);
 static IDLE_EXIT: AtomicBool = AtomicBool::new(false);
 
@@ -6199,7 +5780,6 @@ pub(crate) async fn track_active(request: axum::extract::Request, next: Next) ->
     if IDLE_EXIT.load(Ordering::SeqCst) {
         return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
-    // A held approval is posted again by its tool call and finds its card, so a restart carries it over.
     if matches!(
         request.uri().path(),
         "/api/events" | "/api/v2/events" | "/api/v2/hello" | "/api/internal/permissions"
@@ -6215,7 +5795,6 @@ pub(crate) async fn track_active(request: axum::extract::Request, next: Next) ->
             )
             .into_response();
         };
-        // `orx mcp` sends a cut `wait` to the next server, so its long poll holds off no restart.
         let waits = serde_json::from_slice::<Value>(&bytes)
             .is_ok_and(|call| call["method"] == "tools/call" && call["params"]["name"] == "wait");
         let request = axum::extract::Request::from_parts(parts, axum::body::Body::from(bytes));
@@ -6246,8 +5825,6 @@ pub(crate) async fn track_active(request: axum::extract::Request, next: Next) ->
     })
 }
 
-/// A response body that stays `Active` until hyper has sent or dropped it, so a
-/// file still streaming after its handler returned isn't cut off by a restart.
 struct ActiveBody {
     body: axum::body::Body,
     _active: Active,
@@ -6277,14 +5854,11 @@ impl axum::body::HttpBody for ActiveBody {
 const ORPHANED_RUN_SCAN_INTERVAL: Duration = Duration::from_secs(60);
 const REMOTE_CLEANUP_INTERVAL: Duration = Duration::from_secs(60);
 
-/// Background task so a large first reclaim never delays startup; it releases the gate between passes.
 async fn reclaim_orphaned_run_artifacts(
     moving: Arc<AtomicBool>,
     gate: Arc<tokio::sync::Mutex<()>>,
 ) {
-    // Demo prewarm skips itself when the gate is contended at startup.
     tokio::time::sleep(Duration::from_secs(5)).await;
-    // Orphans and sweep failures already logged, so a stuck one logs once.
     let mut reported = HashSet::new();
     loop {
         let mut more = false;
@@ -6343,7 +5917,6 @@ async fn reclaim_orphaned_run_artifacts(
     }
 }
 
-/// Runs `f` on a fresh store under the data-dir gate; `None` while the data dir is moving.
 pub(crate) async fn with_gated_store<T: Send + 'static>(
     moving: &AtomicBool,
     gate: &tokio::sync::Mutex<()>,
@@ -6363,9 +5936,7 @@ pub(crate) async fn with_gated_store<T: Send + 'static>(
     )
 }
 
-/// Removes queued remote run dirs; the gate is held only around store access, never over SSH.
 async fn reclaim_remote_run_dirs(moving: Arc<AtomicBool>, gate: Arc<tokio::sync::Mutex<()>>) {
-    // Startup's own SSH traffic (supervisor adoption, settings checks) goes first.
     tokio::time::sleep(Duration::from_secs(30)).await;
     let mut reported = HashSet::new();
     let mut plan_error = None;
@@ -6392,7 +5963,6 @@ async fn reclaim_remote_run_dirs(moving: Arc<AtomicBool>, gate: Arc<tokio::sync:
                         Some(Err(error)) => {
                             eprintln!("orx up: could not record remote cleanup: {error}")
                         }
-                        // Unrecorded entries stay due and removal is idempotent.
                         None => {}
                     }
                 }
@@ -6410,14 +5980,11 @@ async fn reclaim_remote_run_dirs(moving: Arc<AtomicBool>, gate: Arc<tokio::sync:
     }
 }
 
-/// Relaunch into an update installed underneath this server once that interrupts nothing,
-/// so a long-lived `orx up` stops launching runs and building sandboxes with old code.
 fn spawn_restart_when_idle(state: AppState) {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(UPDATE_SAMPLE_INTERVAL).await;
             let status = updates::status();
-            // The cache can claim an install the exec target doesn't have; never restart in a loop.
             if !(status.auto_update
                 && status.restart_required
                 && (updates::deferred_update_due() || updates::updated_exe_on_disk().await))
@@ -6432,13 +5999,8 @@ fn spawn_restart_when_idle(state: AppState) {
     });
 }
 
-/// Serializes restart attempts; true once one committed, after which nothing reopens admission.
 static RESTART_COMMITTED: tokio::sync::Mutex<bool> = tokio::sync::Mutex::const_new(false);
 
-/// Stop admitting work and commit to a restart if nothing it would cut off is in flight
-/// beyond `own_requests` (the caller's), save for chat turns when `stop_agents`. Turns the next
-/// server resumes, terminals and remote sessions carry over. Otherwise admits again and says
-/// what holds the restart back.
 async fn begin_restart(
     state: &AppState,
     own_requests: usize,
@@ -6476,12 +6038,8 @@ async fn begin_restart(
     Ok(())
 }
 
-/// Once a day, keep each agent orx can install current: through the user's own
-/// updater, else with orx's copy (`harness_setup::keep_current`). OpenCode is
-/// installed when missing, for its free models.
 fn spawn_agent_updates(state: AppState) {
     tokio::spawn(async move {
-        // Startup detection's probes go first.
         tokio::time::sleep(Duration::from_secs(60)).await;
         loop {
             update_agents(&state, |harness| {
@@ -6493,11 +6051,6 @@ fn spawn_agent_updates(state: AppState) {
     });
 }
 
-/// One pass of [`spawn_agent_updates`]. An agent signed out on every account
-/// is left alone, so its vendor's release feed hears only from agents in use;
-/// one whose sign-in is unknown is still kept current. OpenCode is never left
-/// alone, since its free models need no sign-in. A runtime follows the agent
-/// that installs it.
 async fn update_agents<F>(state: &AppState, keep_current: impl Fn(&'static str) -> F)
 where
     F: std::future::Future<Output = crate::error::Result<bool>>,
@@ -6548,9 +6101,6 @@ where
     }
 }
 
-/// Startup summary of detected coding agents. Never blocks. It goes through
-/// the same locked cache path as `/api/harnesses`, so the dashboard's first
-/// call serves the preflight result instead of launching a second sweep.
 fn spawn_agent_preflight(state: AppState) {
     tokio::spawn(async move {
         let payload = harnesses_payload(&state, &HarnessQuery::default()).await;
@@ -6580,9 +6130,6 @@ fn spawn_agent_preflight(state: AppState) {
             })
             .collect();
         eprintln!("orx up: agents: {}", line.join(" · "));
-        // The provisional pass can't vouch for readiness — this detached task
-        // waits out the catalog fill before deciding there's really nothing
-        // usable, so the warning reflects the settled answer.
         let mut settled = payload;
         for _ in 0..45 {
             if !payload_is_provisional(&settled) {
@@ -6594,8 +6141,6 @@ fn spawn_agent_preflight(state: AppState) {
         let any_ready = settled["harnesses"]
             .as_array()
             .is_some_and(|all| all.iter().any(|h| h["agentReady"].as_bool() == Some(true)));
-        // Still provisional after 45s means the fill never converged — stay
-        // silent rather than guess "nothing ready" from clamped entries.
         if !payload_is_provisional(&settled) && !any_ready {
             eprintln!(
                 "orx up: warning: no coding agent ready — install Claude Code, Codex, OpenCode, Cursor or Antigravity, then connect a local model or sign in."
@@ -6604,12 +6149,6 @@ fn spawn_agent_preflight(state: AppState) {
     });
 }
 
-/// A signed-out harness is the only state that needs polling. Normal turns and
-/// healthy idle sessions do no auth work; this loop merely notices a login the
-/// user completed separately and wakes the UI immediately. The cache is left
-/// alone: served payloads get the live auth snapshot overlaid on the way out,
-/// the ready-claude gate re-detects a promoted login, and a wholesale clear
-/// here used to discard in-flight catalog fills on every flap.
 fn spawn_claude_auth_monitor(
     chat: Arc<ChatHost>,
     claude: Arc<local::claude::ClaudeHost>,
@@ -6664,17 +6203,12 @@ fn spawn_claude_auth_monitor(
     });
 }
 
-// --- env var settings -------------------------------------------------------
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct EnvQuery {
     project_id: Option<String>,
 }
 
-/// `~/.openresearch/env`, values masked, and with a project its own variables.
-/// `inProcessEnv` flags keys also set in orx up's own environment, which wins
-/// for agents.
 fn env_settings_json(project_id: Option<&str>) -> Result<Value> {
     let store = Store::open()?;
     let descriptions = store.env_descriptions()?;
@@ -6713,11 +6247,8 @@ async fn env_settings(Query(scope): Query<EnvQuery>) -> ApiResult {
 #[serde(rename_all = "camelCase")]
 struct SetEnvVarReq {
     key: String,
-    /// Absent keeps the saved value, to change only the description.
     value: Option<String>,
-    /// Absent keeps the saved description; empty clears it.
     description: Option<String>,
-    /// Saves the variable for this project instead of every project.
     project_id: Option<String>,
 }
 
@@ -6727,7 +6258,6 @@ fn valid_env_key(key: &str) -> bool {
         && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// Why `key` cannot be saved, in words for the user.
 pub(super) fn env_key_error(key: &str) -> Option<String> {
     if !valid_env_key(key) {
         return Some(format!(
@@ -6781,7 +6311,6 @@ async fn set_env_var(State(state): State<AppState>, Json(req): Json<SetEnvVarReq
     })
     .await
     .map_err(|e| ApiError::from(anyhow!("env task failed: {e}")))??;
-    // OpenCode turns providers on from keys in its environment.
     if rechecks {
         recheck_opencode(&state).await;
     }
@@ -6818,11 +6347,6 @@ async fn delete_env_var(
     Ok(response)
 }
 
-// --- data directory ---------------------------------------------------------
-
-/// Current data-dir state for the Storage settings card: where it resolves,
-/// whether that's the default, the path we'd fall back to, and *why* it resolves
-/// where it does (so the UI can lock the field when `$ORX_DATA_DIR` forces it).
 fn data_dir_json() -> Value {
     use crate::store::DataDirSource;
     let current = crate::store::data_dir();
@@ -6831,10 +6355,7 @@ fn data_dir_json() -> Value {
     json!({
         "current": current.to_string_lossy(),
         "defaultPath": default.to_string_lossy(),
-        // "On the fallback chain" = no explicit choice (env pin or saved config).
-        // Env can happen to equal the default path but is still a forced override.
         "isDefault": matches!(source, DataDirSource::Xdg | DataDirSource::Default),
-        // env | config | xdg | default — env means a forced override (read-only).
         "source": source,
     })
 }
@@ -6850,8 +6371,6 @@ struct DataDirReq {
     path: String,
 }
 
-/// Reject a mutation when `$ORX_DATA_DIR` is forcing the path — the config value
-/// would be shadowed, so honoring the request would silently do nothing.
 fn ensure_not_env_forced() -> std::result::Result<(), ApiError> {
     if crate::store::data_dir_source() == crate::store::DataDirSource::Env {
         return Err(ApiError(
@@ -6864,8 +6383,6 @@ fn ensure_not_env_forced() -> std::result::Result<(), ApiError> {
     Ok(())
 }
 
-/// Pre-flight a candidate path for a **move** without committing: absolute? empty
-/// target? room? Returns `{ ok, error?, treeBytes, freeBytes?, sameFilesystem }`.
 async fn validate_data_dir(Json(req): Json<DataDirReq>) -> ApiResult {
     use crate::local::datadir::TargetIntent;
     let path = req.path.trim().to_string();
@@ -6890,11 +6407,6 @@ async fn validate_data_dir(Json(req): Json<DataDirReq>) -> ApiResult {
     .map_err(|e| ApiError::from(anyhow!("validate task failed: {e}")))?
 }
 
-/// Set the data dir *without moving* — for onboarding on an empty install, or
-/// reconnecting to an already-populated location (a second machine, after config
-/// loss). The UI routes here only when the current dir has nothing to migrate;
-/// otherwise it calls `/move`. Uses `TargetIntent::Set`, which (unlike `Move`)
-/// permits a populated existing dir since nothing is copied.
 async fn set_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq>) -> ApiResult {
     use crate::local::datadir::TargetIntent;
     reject_if_moving(&state)?;
@@ -6903,7 +6415,6 @@ async fn set_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq>
     if path.is_empty() {
         return Err(bad_request("path is required"));
     }
-    // Validate before persisting so we never store a bad path.
     let validate_path = path.clone();
     tokio::task::spawn_blocking(move || {
         crate::local::datadir::validate_target(
@@ -6932,20 +6443,6 @@ async fn set_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq>
     Ok(Json(data_dir_json()))
 }
 
-/// Relocate the data dir to `path`, streaming `datadir.move.*` progress events
-/// over `/api/events`. Returns 202 immediately; the UI watches the SSE stream.
-///
-/// Concurrency: sets `data_dir_move_in_progress` *first*, then refuses
-/// (409) if a run or chat turn is already active. The substantive store-mutating
-/// handlers (`send`/`launch`, project/experiment/chat CRUD, file delete,
-/// `set_data_dir`) check the flag on entry and back off, so once the move is
-/// underway nothing new writes the store. Even the residual races don't lose
-/// data: a request that passed its own flag check in the tiny window before this
-/// one set the flag — or an unguarded incidental write (an `open_project`
-/// timestamp touch, an `ssh_preflight` test row) — lands in the *old* dir, but
-/// the cross-filesystem path never deletes it (it's returned as `oldPathLeft`),
-/// so the write is preserved there; only the atomic same-filesystem rename
-/// consumes the old dir, and that path has no copy window.
 async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq>) -> Response {
     use crate::local::datadir::TargetIntent;
     use std::sync::atomic::Ordering;
@@ -6958,8 +6455,6 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
         return bad_request("path is required").into_response();
     }
 
-    // Claim the move slot first (compare-exchange): only one move at a time, and
-    // once claimed, new turns/launches see the flag and back off.
     if state
         .data_dir_move_in_progress
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -6972,7 +6467,6 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
         .into_response();
     }
 
-    // Helper to release the slot on any early return.
     let release = |state: &AppState| {
         state
             .data_dir_move_in_progress
@@ -7019,8 +6513,6 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
         }
     };
 
-    // In-flight guard: block if a chat turn or a run is active right now. (The
-    // flag we just set prevents *new* ones from starting past this point.)
     let busy = state.chat.busy_sessions().await;
     let active_runs = tokio::task::spawn_blocking(active_run_count)
         .await
@@ -7041,7 +6533,6 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
         .into_response();
     }
 
-    // A terminal's keeper lives in the data directory; moving it would cut the shell off.
     let entries = match crate::keep::entries() {
         Ok(entries) => entries,
         Err(error) => {
@@ -7074,7 +6565,6 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
         .into_response();
     }
 
-    // Validate before kicking off the background move.
     let vpath = path.clone();
     let validated = tokio::task::spawn_blocking(move || {
         crate::local::datadir::validate_target(std::path::Path::new(&vpath), TargetIntent::Move)
@@ -7112,8 +6602,6 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
     };
 
     let chat = state.chat.clone();
-    // Provider-native SQLite/session stores now live inside this directory.
-    // Close every idle harness child before the filesystem begins moving it.
     chat.shutdown_harnesses().await;
     local::chat::stop_kept(
         |owner| !matches!(owner, Some(crate::keep::Owner::Terminal { .. })),
@@ -7121,8 +6609,6 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
     )
     .await;
 
-    // Spawn the move on a blocking task (it does synchronous FS work); forward
-    // throttled progress onto the SSE broadcast, clear the flag when done.
     let flag = state.data_dir_move_in_progress.clone();
     let dashboard_locks = state.dashboard_locks.clone();
     let (restart, reopen) = (state.restart.clone(), state.reopen.clone());
@@ -7132,9 +6618,6 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
         let _move_lock = move_lock;
         use crate::local::datadir::MoveProgress;
         let chat_for_progress = chat.clone();
-        // Throttle: forward at most one progress event per ~120ms of copy, but
-        // always emit phase edges (copied==0 or ==total) so the first/last tick
-        // of every phase gets through.
         let last = std::sync::Mutex::new(0i64);
         let on_progress = move |p: MoveProgress| {
             let now = crate::store::now_ms();
@@ -7154,7 +6637,6 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
         match result {
             Ok(Ok(outcome)) => {
                 dashboard_locks.lock().unwrap().push(next_lock);
-                // Close any child spawned while a cross-filesystem copy ran.
                 chat.shutdown_harnesses().await;
                 chat.emit_event("datadir.move.done", json!(outcome));
                 reopen.store(true, Ordering::SeqCst);
@@ -7165,8 +6647,6 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
                 json!({ "error": format!("move task panicked: {e}") }),
             ),
         }
-        // A cross-filesystem copy retains the source DB, while a rename removes
-        // it. Avoid reopening a removed source path and recreating it.
         if source_data_dir.exists() {
             if let Ok(store) = Store::open_at(source_data_dir) {
                 let _ = store.release_data_dir_move(&move_token);
@@ -7184,17 +6664,12 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
     (StatusCode::ACCEPTED, Json(json!({ "started": true }))).into_response()
 }
 
-/// Count runs currently in an active state (`starting`/`running`), for the
-/// data-dir move's in-flight guard. SQL-side and unbounded (see
-/// `Store::count_active_runs`).
 fn active_run_count() -> usize {
     Store::open()
         .and_then(|s| s.count_active_runs())
         .unwrap_or(0)
 }
 
-/// Refuse an operation that would write the store while a data-dir move is in
-/// progress — the move relies on nothing new touching the old dir mid-flight.
 fn reject_if_moving(state: &AppState) -> std::result::Result<(), ApiError> {
     if state
         .data_dir_move_in_progress
@@ -7218,7 +6693,6 @@ fn reject_if_stopping(state: &AppState) -> std::result::Result<(), ApiError> {
     Ok(())
 }
 
-/// Older dashboards on a remote host still read and toggle this.
 async fn run_engine_settings() -> ApiResult {
     Ok(Json(json!({"enabled": true, "forcedBy": null})))
 }
@@ -7228,8 +6702,6 @@ async fn set_run_engine() -> ApiResult {
         "Every build now uses the new experiment engine; update this app to remove the switch.",
     ))
 }
-
-// --- git settings -----------------------------------------------------------
 
 fn git_out(args: &[&str]) -> Option<String> {
     let out = local::git::git_command().args(args).output().ok()?;
@@ -7327,9 +6799,6 @@ async fn set_git_settings(Json(req): Json<SetGitSettingsReq>) -> ApiResult {
     .map_err(|e| ApiError::from(anyhow!("git task failed: {e}")))?
 }
 
-// --- telemetry settings -----------------------------------------------------
-
-/// Effective eligibility plus the saved preference controlled by the switch.
 fn telemetry_settings_json() -> Value {
     let preference_enabled = crate::telemetry::preference_enabled();
     match crate::telemetry::effective_disabled_reason() {
@@ -7350,9 +6819,6 @@ async fn telemetry_settings() -> ApiResult {
         .map_err(|e| ApiError::from(anyhow!("telemetry task failed: {e}")))?
 }
 
-/// A product event raised by the UI rather than by a command. Every field is
-/// matched against a fixed allowlist in `telemetry`, so this local endpoint
-/// cannot emit arbitrary telemetry.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct UiEventReq {
@@ -7508,8 +6974,6 @@ async fn set_dashboard_locale(Json(SetLocaleReq { locale }): Json<SetLocaleReq>)
     .map_err(|e| ApiError::from(anyhow!("locale task failed: {e}")))?
 }
 
-// --- updates -----------------------------------------------------------------
-
 async fn update_status() -> ApiResult {
     tokio::task::spawn_blocking(|| Ok(Json(json!(updates::status()))))
         .await
@@ -7584,21 +7048,15 @@ async fn set_update_channel(Json(req): Json<SetUpdateChannelReq>) -> ApiResult {
     Ok(Json(json!(updates::status())))
 }
 
-/// Apply an update now, for the user who doesn't want to wait for the next
-/// periodic pass. Runs the same detached updater, so it can't race one already
-/// in flight — the updater's file lock settles that.
 async fn apply_update() -> ApiResult {
     updates::apply_now().await?;
     Ok(Json(json!(updates::status())))
 }
 
-/// Whether quitting would interrupt work or close a page someone has open.
 async fn app_window_state() -> ApiResult {
     Ok(Json(json!({ "busy": api_v2::busy().await? })))
 }
 
-/// The window's quit, once nothing pending holds it or the user chose to quit anyway: asks the
-/// runs that need OpenResearch open to stop, then stops everything else and exits. Answers first.
 async fn quit_app_window() -> StatusCode {
     tokio::spawn(async {
         api_v2::force_stop_runs().await;
@@ -7607,10 +7065,6 @@ async fn quit_app_window() -> StatusCode {
     StatusCode::NO_CONTENT
 }
 
-/// Relaunch into the copy the updater already installed. Answers first, then
-/// restarts, so the dashboard learns the request landed before the connection
-/// drops; it reloads once the new server is up.
-/// Sent by the dashboard once the user agreed to stop the agents that are working; older pages post no body.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RestartReq {
@@ -7631,7 +7085,6 @@ async fn restart_after_update(
             "no newer orx is installed to restart into".into(),
         ));
     };
-    // A dashboard poll landing alongside the click is not work worth refusing over.
     let mut began = Err("");
     for _ in 0..10 {
         began = begin_restart(&state, 1, stop_agents).await;
@@ -7656,13 +7109,10 @@ async fn restart_after_update(
 
 #[derive(Deserialize)]
 struct InstallCliReq {
-    /// Replace an `orx` that is already on PATH. The card only sends this after
-    /// showing the user what it would displace.
     #[serde(default)]
     force: bool,
 }
 
-/// Link the app's `orx` onto the user's PATH (Settings → Updates).
 async fn install_cli(Json(req): Json<InstallCliReq>) -> ApiResult {
     let installed =
         tokio::task::spawn_blocking(move || crate::commands::install_cli::install(req.force))
@@ -7789,7 +7239,6 @@ struct SetUiStateReq {
     workspace: Option<GlobalWorkspaceState>,
     nested_delegation: Option<bool>,
     opencode_free_models: Option<bool>,
-    /// `provider/model`, or empty for the chat's own.
     opencode_review_model: Option<String>,
     favorite_models: Option<Vec<String>>,
     hidden_models: Option<Vec<String>>,
@@ -7816,7 +7265,6 @@ struct StoredAgentSelectionReq {
     reasoning_level: Option<String>,
 }
 
-/// An agent choice checked against the agents orx knows; its model is already resolved.
 fn stored_agent_selection(selection: StoredAgentSelectionReq) -> Result<StoredAgentSelection> {
     if !local::harness::is_chat_harness(&selection.harness) {
         return Err(anyhow!("unknown agent: {}", selection.harness));
@@ -8009,14 +7457,12 @@ async fn set_ui_state(
     .await
     .map_err(|error| ApiError::from(anyhow!("UI state task failed: {error}")))?
     .map_err(bad_request)?;
-    // Each `/api/harnesses` entry says whether it is turned off.
     if switched {
         state.chat.emit_event("harness.catalog", json!({}));
     }
     Ok(saved)
 }
 
-/// The lit-source toggles as booleans (enabled = not in the disabled set).
 fn lit_sources_json() -> Value {
     let disabled = crate::config::disabled_lit_sources();
     let enabled = |name: &str| !disabled.iter().any(|d| d == name);
@@ -8062,8 +7508,6 @@ async fn set_lit_sources_settings(Json(req): Json<SetLitSourcesReq>) -> ApiResul
     .await
     .map_err(|e| ApiError::from(anyhow!("lit-sources task failed: {e}")))?
 }
-
-// --- ssh hosts ----------------------------------------------------------------
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -8186,10 +7630,6 @@ pub(crate) async fn ssh_connect_to_target(
     })
 }
 
-/// Open a terminal that SSHes to `target` and runs a fixed `command`. Used by
-/// the remote gateway's repair flow: the command is server-derived, so unlike
-/// [`ssh_connect_to_target`] the client never supplies it, and no preflight
-/// runs afterwards.
 pub(crate) async fn ssh_run_to_target(
     headers: HeaderMap,
     ws: WebSocketUpgrade,
@@ -8231,8 +7671,6 @@ fn start_pty_with_env(
     let pair = native_pty_system().openpty(size)?;
     let mut command = CommandBuilder::new(program);
     command.args(args);
-    // App mode never puts the imported shell env into the process env, so a
-    // child sees launchd's PATH and config dirs unless they are exported here.
     if let Some(path) = local::shell_env::search_path() {
         command.env("PATH", path);
     }
@@ -8261,8 +7699,6 @@ fn start_pty_with_env(
     let (kill_tx, kill_rx) = std::sync::mpsc::channel();
     let (event_tx, event_rx) = mpsc::channel(64);
 
-    // ConPTY asks where the cursor is and holds the child's output, and its own
-    // exit, until a terminal answers; a client that leaves first is answered here.
     let cursor_query_pending = Arc::new(AtomicBool::new(false));
     let query_seen = cursor_query_pending.clone();
     let output_tx = event_tx.clone();
@@ -8335,7 +7771,6 @@ fn start_pty_with_env(
     })
 }
 
-/// What a terminal's child sees beyond orx's own environment.
 fn terminal_env() -> Vec<(&'static str, Option<std::ffi::OsString>)> {
     let mut env = local::shell_env::host_gui_env();
     env.extend([
@@ -8346,8 +7781,6 @@ fn terminal_env() -> Vec<(&'static str, Option<std::ffi::OsString>)> {
     env
 }
 
-/// The dashboard's Connect: the engine logs in through its own connection, and each
-/// password, passphrase or MFA question is asked in this terminal.
 async fn ssh_connect_socket(
     mut socket: WebSocket,
     host: String,
@@ -8521,7 +7954,6 @@ async fn ssh_run_socket(
     }
 }
 
-/// Record a client resize message in `size`; false when it is not one.
 fn apply_resize(size: &mut PtySize, text: &str) -> bool {
     match serde_json::from_str(text) {
         Ok(SshTerminalInput::Resize { cols, rows }) if cols > 0 && rows > 0 => {
@@ -8533,8 +7965,6 @@ fn apply_resize(size: &mut PtySize, text: &str) -> bool {
     }
 }
 
-/// Relay one PTY session; `size` follows the client's resizes so a session
-/// started afterwards can open at the terminal's real dimensions.
 async fn relay_pty(
     socket: &mut WebSocket,
     session: PtySession,
@@ -8597,7 +8027,7 @@ async fn relay_pty(
                         }
                     }
                 }
-                Some(PtyEvent::Eof) => {} // EOF alone is not the child's exit status.
+                Some(PtyEvent::Eof) => {}
                 Some(PtyEvent::Exit(status)) => {
                     child.running = false;
                     break status;
@@ -8635,8 +8065,6 @@ async fn relay_pty(
             }
         }
     };
-    // The waiter and PTY reader run on separate threads. Drain the final bytes
-    // briefly so the last diagnostic reaches the terminal before completion.
     while let Ok(Some(event)) =
         tokio::time::timeout(Duration::from_millis(100), events.recv()).await
     {
@@ -8660,8 +8088,6 @@ async fn relay_pty(
 #[serde(rename_all = "camelCase")]
 struct ProjectTerminalReq {
     session_id: Option<String>,
-    /// The page's id for a terminal that outlives its socket; without one (an older page), the
-    /// shell ends with the socket.
     terminal_id: Option<String>,
 }
 
@@ -8734,7 +8160,6 @@ async fn close_project_terminal(
     Ok(Json(json!({ "ok": true })))
 }
 
-/// The session worktree or, without a session, the project clone.
 fn project_terminal_root(project_id: &str, session_id: Option<&str>) -> Result<std::path::PathBuf> {
     let store = Store::open()?;
     let project = store
@@ -8754,8 +8179,6 @@ fn project_terminal_root(project_id: &str, session_id: Option<&str>) -> Result<s
     root.map_err(|ApiError(_, message)| anyhow!(message))
 }
 
-/// The worktree the harness will create on its first turn, so a command run
-/// before any message acts on the same checkout the agent sees.
 fn session_checkout_root(
     store: &Store,
     project: &local::model::LocalProject,
@@ -8781,8 +8204,6 @@ pub(crate) async fn openresearch_login(headers: HeaderMap, ws: WebSocketUpgrade)
     command_terminal(&headers, ws, program, args, Vec::new(), false).await
 }
 
-/// alphaXiv can send only this machine's own browser back to it, so a page
-/// served elsewhere, or a server inside SSH, signs in with a code.
 fn signs_in_with_code(headers: &HeaderMap) -> bool {
     let host = headers
         .get(header::HOST)
@@ -8792,8 +8213,6 @@ fn signs_in_with_code(headers: &HeaderMap) -> bool {
         || crate::remote::detect_ssh_session().is_some()
 }
 
-/// Connects alphaXiv over the websocket: `authUrl` with the page that approves
-/// it, then `complete` or `error`. Closing the socket abandons the sign-in.
 pub(crate) async fn alphaxiv_login(headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
     if let Some(rejected) = reject_cross_origin(&headers) {
         return rejected;
@@ -8886,9 +8305,6 @@ pub(crate) async fn alphaxiv_papers(Query(query): Query<AlphaXivPapersQuery>) ->
     .map_err(alphaxiv_error)
 }
 
-/// Commands the settings page may run, keyed by the exact note text. The
-/// loopback and origin guards are the security boundary (the session ends in
-/// the user's shell anyway); this list only keeps the button honest.
 const SETTINGS_COMMANDS: &[(&str, &[&str])] = &[
     ("gh auth login", &["gh", "auth", "login"]),
     ("hf auth login", &["hf", "auth", "login"]),
@@ -8923,7 +8339,6 @@ async fn run_settings_command(
     ws: WebSocketUpgrade,
     Query(req): Query<RunSettingsCommandReq>,
 ) -> Response {
-    // Before the allowlist reply, so a cross-origin page learns nothing.
     if let Some(rejected) = reject_cross_origin(&headers) {
         return rejected;
     }
@@ -8990,7 +8405,6 @@ fn zcode_provider_env(
     let Some(provider) = provider else {
         return Vec::new();
     };
-    // ZCode uses the bundled table verbatim only when both paths are explicit.
     vec![
         (
             "ZCODE_BUILTIN_PROVIDER_CONFIG_FILE",
@@ -9003,8 +8417,6 @@ fn zcode_provider_env(
     ]
 }
 
-/// The user's interactive login shell, so follow-up commands see the PATH a
-/// fresh terminal would (an installer that just added `~/.local/bin`, say).
 fn interactive_shell() -> (String, Vec<String>) {
     if cfg!(windows) {
         let shell = std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".to_string());
@@ -9020,9 +8432,6 @@ fn reject_cross_origin(headers: &HeaderMap) -> Option<Response> {
         .then(|| ApiError(StatusCode::FORBIDDEN, "Terminal origin rejected".into()).into_response())
 }
 
-/// Run `program` in a PTY relayed over the websocket. With `shell_after`, a
-/// command that ran is followed by the user's interactive shell in the same
-/// terminal, at the size the client last reported.
 async fn command_terminal(
     headers: &HeaderMap,
     ws: WebSocketUpgrade,
@@ -9092,9 +8501,6 @@ async fn close_socket(socket: &mut WebSocket) {
     .await;
 }
 
-/// Hand the terminal to the user's interactive shell, with any env the command
-/// before it needed (OpenCode's isolated store), so follow-ups land in the
-/// same place.
 async fn continue_in_shell(
     socket: &mut WebSocket,
     size: &mut PtySize,
@@ -9217,7 +8623,6 @@ async fn local_runtime() -> Json<Value> {
 }
 
 enum OpenCodeError {
-    /// Why a model server listed no models, by a code the dashboard tells apart.
     Unlisted(&'static str, String),
     Api(ApiError),
 }
@@ -9313,8 +8718,6 @@ async fn remove_local_model(
     Ok(Json(json!({"ok":true})))
 }
 
-/// Re-detects OpenCode alone after a change only its catalog shows: its entry reads as checking
-/// meanwhile, and the other agents keep their answers.
 async fn recheck_opencode(state: &AppState) {
     if let Some(opencode) = state
         .harnesses
@@ -9370,7 +8773,6 @@ async fn replace_opencode_key(
     Ok(Json(json!({"ok":true})))
 }
 
-/// Deletes a provider from the user's own OpenCode, which no record of OpenResearch's stands for.
 async fn remove_found_provider(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
     reject_if_moving(&state)?;
     if !local::harness::opencode::is_found_provider_id(&id) {
@@ -9512,19 +8914,14 @@ async fn cancel_opencode_signin(
     Ok(Json(json!({"ok":true})))
 }
 
-// --- harnesses ---------------------------------------------------------------
-
 const HARNESS_CACHE_TTL: Duration = Duration::from_secs(60);
 
-/// Minimum age before a still-pending or promotion-blocked entry may re-arm a
-/// catalog fill — bounds how often a non-converging state can buy a sweep.
 const FILL_RETRY_FLOOR: Duration = Duration::from_secs(5);
 
 #[derive(Deserialize, Default)]
 struct HarnessQuery {
     refresh: Option<u8>,
     retry: Option<u8>,
-    /// With `refresh=1`, re-detect only this harness instead of every one.
     harness: Option<String>,
 }
 
@@ -9538,15 +8935,11 @@ fn overlay_claude_auth(payload: &mut Value, snapshot: &local::claude::AuthSnapsh
     }) else {
         return;
     };
-    // Cached auth cannot make a missing or broken binary runnable.
     if claude.get("installed").and_then(Value::as_bool) == Some(false)
         || entry_install_broken(claude)
     {
         return;
     }
-    // A provisional entry is never overlaid: the shared state would stamp an
-    // auth verdict (or a "sign in" note) the fill is about to settle, under a
-    // card that reads "checking" anyway.
     if claude.get("catalogPending").and_then(Value::as_bool) == Some(true) {
         return;
     }
@@ -9753,9 +9146,6 @@ fn entry_install_broken(entry: &Value) -> bool {
     entry.get("installBroken").and_then(Value::as_bool) == Some(true)
 }
 
-/// A claude the cached entry must never be restored over: one that can't run,
-/// or isn't there at all. Both would resurrect `agentReady` for a binary no
-/// turn can spawn.
 fn claude_unspawnable(payload: &Value) -> bool {
     claude_entry(payload).is_none_or(|claude| {
         entry_install_broken(claude)
@@ -9984,19 +9374,6 @@ async fn test_acp_harness(Json(input): Json<AcpHarnessInput>) -> ApiResult {
     Ok(Json(result))
 }
 
-/// The shared detection path behind `GET /api/harnesses` and the startup
-/// preflight: the snapshot pass runs under the cache lock, so whoever arrives
-/// first does the probing and everyone else in the TTL window reads the same
-/// entry — no duplicate sweep at boot. `refresh=1` and the background fill
-/// detect before taking the lock, so a slow probe never stalls a reader.
-///
-/// A plain request answers with the snapshot pass — install/auth/readiness,
-/// without the model-catalog children that made cold calls take seconds — and
-/// a background fill replaces the entry with the full catalog, then tells the
-/// dashboard to re-read it. `refresh=1` still runs the full probe inline: an
-/// explicit re-check wants the real answer, and the UI shows its own spinner.
-/// With `harness=<id>` it probes only that harness (unless a fill is running)
-/// and serves the cache with it patched in.
 async fn harnesses_payload(state: &AppState, q: &HarnessQuery) -> Value {
     let mut payload = detected_harnesses(state, q).await;
     model_feed::annotate_models(&mut payload);
@@ -10004,12 +9381,8 @@ async fn harnesses_payload(state: &AppState, q: &HarnessQuery) -> Value {
 }
 
 async fn detected_harnesses(state: &AppState, q: &HarnessQuery) -> Value {
-    // `retry` only escalates to a full detect when it actually cleared a
-    // runtime rejection — a bare retry is an ordinary cached read.
     let retried = q.retry == Some(1) && state.claude.clear_runtime_rejection();
     if let (Some(1), Some(id)) = (q.refresh, q.harness.as_deref()) {
-        // Publishing re-stamps the cache, voiding an in-flight fill's other harnesses;
-        // the fill commits this one itself and the auth monitor re-checks after it.
         if !state
             .harness_fill_in_flight
             .load(std::sync::atomic::Ordering::Acquire)
@@ -10019,9 +9392,6 @@ async fn detected_harnesses(state: &AppState, q: &HarnessQuery) -> Value {
             }
         }
     } else if q.refresh == Some(1) || retried {
-        // An explicit re-check detects outside the cache lock: a full sweep
-        // takes seconds and must not stall every ordinary read queued behind
-        // it. Last writer wins — concurrent refreshes may duplicate a sweep.
         state.claude.reserve_auth_check();
         let harnesses = local::harness::detect_harnesses().await;
         let catalog = claude_catalog_request(&harnesses);
@@ -10038,19 +9408,8 @@ async fn detected_harnesses(state: &AppState, q: &HarnessQuery) -> Value {
     let mut cache = state.harnesses.lock().await;
     if let Some((at, payload)) = cache.as_ref() {
         let auth = state.claude.auth_snapshot();
-        // Stale-while-revalidate serves the last answer while a fill
-        // refreshes it — re-snapshotting on every TTL tick would flap
-        // every card back to "checking". A provisional entry also asks
-        // for a fill: the single-flight flag makes that idempotent, and
-        // it re-arms a fill that lost the `snapshot_at` race so a
-        // provisional payload can't sit unanswered for a whole TTL. The
-        // same covers a live-verified login promotion (shared auth says
-        // Ready but the payload's claude isn't).
         let promotable = auth.state == local::harness::HarnessAuthState::Ready
             && !payload_has_ready_claude(payload);
-        // Provisional/promotable re-arms carry a floor: a state that cannot
-        // converge (e.g. Ready auth over a broken install) must not buy a
-        // full sweep on every read.
         let wants_fill = payload_is_provisional(payload) || promotable;
         if at.elapsed() >= HARNESS_CACHE_TTL || (wants_fill && at.elapsed() >= FILL_RETRY_FLOOR) {
             spawn_catalog_fill(state.clone(), *at, uuid::Uuid::new_v4());
@@ -10066,8 +9425,6 @@ async fn detected_harnesses(state: &AppState, q: &HarnessQuery) -> Value {
     seed_harnesses_locked(state, &mut cache).await
 }
 
-/// Commit one harness's full detection after setup or a sign-in changed it, so
-/// the dashboard need not wait on every sibling's probes to see the result.
 async fn publish_harness(state: &AppState, info: &local::harness::HarnessInfo) {
     let mut info = info.clone();
     apply_model_override(state, &mut info);
@@ -10078,8 +9435,6 @@ async fn publish_harness(state: &AppState, info: &local::harness::HarnessInfo) {
     }
     let catalog = claude_catalog_request(std::slice::from_ref(&info));
     let mut cache = state.harnesses.lock().await;
-    // Bumping `at` voids a fill that probed before setup ran (and any cursor
-    // lookup keyed to it); a fresh seed's fill probes after, so it keeps its `at`.
     let claim = cache.is_some();
     if !claim {
         seed_harnesses_locked(state, &mut cache).await;
@@ -10134,12 +9489,6 @@ async fn publish_harness(state: &AppState, info: &local::harness::HarnessInfo) {
     state.chat.emit_event("harness.catalog", json!({}));
 }
 
-/// The spawn-free snapshot → provisional cache → background fill sequence,
-/// shared by the first `/api/harnesses` request and the startup seed. The
-/// boot call starts the fill's heavyweight probes during the user's first
-/// page load instead of inside it — each spawn costs seconds on Windows, so
-/// where the clock starts is most of the difference. Caller holds the
-/// `harnesses` lock.
 async fn seed_harnesses_locked(
     state: &AppState,
     cache: &mut Option<(std::time::Instant, Value)>,
@@ -10147,17 +9496,12 @@ async fn seed_harnesses_locked(
     let started = std::time::Instant::now();
     let harnesses = local::harness::detect_harnesses_snapshot().await;
     let installed = harnesses.iter().filter(|h| h.installed).count();
-    // The snapshot row and the fill it seeds share one fillId so a boot's two
-    // passes join on it.
     let fill_id = uuid::Uuid::new_v4();
     let snapshot_ms = started.elapsed().as_millis() as u64;
     let (mut payload, _) = finish_harnesses_payload(state, harnesses, true).await;
     let cached_at = std::time::Instant::now();
     spawn_cursor_account_details(state, &mut payload, cached_at);
     *cache = Some((cached_at, payload.clone()));
-    // Off the lock-held request path and off a runtime worker: settings
-    // load + outbox persist are sync IO on the same filesystems this pass
-    // exists to stop blocking on.
     tokio::task::spawn_blocking(move || {
         crate::telemetry::harness::capture_detect(
             fill_id,
@@ -10181,15 +9525,6 @@ fn apply_model_override(state: &AppState, info: &mut local::harness::HarnessInfo
     }
 }
 
-/// The post-detection half of the harness answer: reconcile the result with
-/// the ClaudeHost's tracked auth state, then overlay and report. Shared by
-/// the snapshot and full passes, and by the background catalog fill.
-///
-/// `provisional` marks a discovery-only snapshot. Only full passes publish
-/// live Claude auth observations and first-install telemetry.
-/// The returned `Option` is a claimed auth announcement: the caller emits it
-/// only after committing the payload, so a discarded pass never sends the
-/// dashboard to re-probe Claude for results nobody will see.
 async fn finish_harnesses_payload(
     state: &AppState,
     harnesses: Vec<local::harness::HarnessInfo>,
@@ -10210,20 +9545,10 @@ async fn finish_harnesses_payload(
     }
     let mut payload = json!({ "harnesses": harnesses });
     let mut snapshot = state.claude.auth_snapshot();
-    // A claude that broke mid-session leaves the snapshot `Ready` — `detect`
-    // skips the probe, and `observe_auth_state` won't downgrade on `Unknown` —
-    // so drop it here instead, or the resurrection below would restore
-    // `agentReady` for a binary that cannot start.
     if snapshot.state == local::harness::HarnessAuthState::Ready && claude_unspawnable(&payload) {
         state.claude.defer_auth_verification(snapshot.generation);
         snapshot = state.claude.auth_snapshot();
     }
-    // A provisional pass must not announce: `harness.auth` makes the dashboard
-    // re-probe Claude inline — the stall this whole design exists to remove —
-    // fired by the snapshot's own adoption.
-    // A real pass hands its auth snapshot back unclaimed; the caller claims at
-    // emit time, after the payload commits, so a pass that loses the cache
-    // race never burns a generation it can't announce.
     let announce = (!provisional).then_some(snapshot.clone());
     overlay_claude_auth(&mut payload, &snapshot);
     if let Some(base) = payload["harnesses"].as_array() {
@@ -10237,7 +9562,6 @@ async fn finish_harnesses_payload(
             }
         }
     }
-    // After the profiles join, so it adds none of its own beside them.
     if let Err(error) = local::agent_profiles::reconcile(&mut payload) {
         eprintln!("orx up: agent profiles: {error}");
     }
@@ -10247,9 +9571,6 @@ async fn finish_harnesses_payload(
     (payload, announce)
 }
 
-/// Emit `harness.auth` for a generation this pass is entitled to announce.
-/// The claim happens here — not in `finish_harnesses_payload` — so the
-/// generation is only consumed when the event actually goes out.
 fn emit_auth_announcement(state: &AppState, announce: Option<local::claude::AuthSnapshot>) {
     if let Some(snap) = announce {
         if state.claude.claim_auth_announcement(snap.generation) {
@@ -10261,7 +9582,6 @@ fn emit_auth_announcement(state: &AppState, announce: Option<local::claude::Auth
     }
 }
 
-/// True while any entry still waits on the background catalog fill.
 fn payload_is_provisional(payload: &Value) -> bool {
     payload["harnesses"].as_array().is_some_and(|all| {
         all.iter()
@@ -10269,17 +9589,11 @@ fn payload_is_provisional(payload: &Value) -> bool {
     })
 }
 
-/// Cursor's account lookup is a second child process deferred off the
-/// detection answer; it patches the cache entry it was scheduled against.
 fn spawn_cursor_account_details(
     state: &AppState,
     payload: &mut Value,
     cached_at: std::time::Instant,
 ) {
-    // A provisional cursor entry keeps its lookup for the fill: spawning
-    // `<binPath> about` here would put a child process on the path that exists
-    // to avoid them — and the snapshot's binPath is only a first-candidate
-    // guess.
     let cursor = payload["harnesses"].as_array_mut().and_then(|items| {
         items.iter_mut().find(|h| {
             h["id"] == "cursor"
@@ -10297,7 +9611,6 @@ fn spawn_cursor_account_details(
                 let Some((at, payload)) = cache.as_mut() else {
                     return;
                 };
-                // A newer detection owns its own account lookup.
                 if *at != cached_at {
                     return;
                 }
@@ -10323,12 +9636,6 @@ fn spawn_cursor_account_details(
     }
 }
 
-/// Complete the catalog a snapshot answer deferred: the full sweep runs off
-/// the request path, replaces the cache entry it was scheduled against, and
-/// the `harness.catalog` event tells the dashboard to re-read it. `snapshot_at`
-/// guards the swap — a refresh or retry that landed in between owns the cache.
-/// One fill at a time: expired reads each ask for one, but a second sweep
-/// would only lose the `snapshot_at` race and throw its probes away.
 fn spawn_catalog_fill(state: AppState, snapshot_at: std::time::Instant, fill_id: uuid::Uuid) {
     if state
         .harness_fill_in_flight
@@ -10343,22 +9650,11 @@ fn spawn_catalog_fill(state: AppState, snapshot_at: std::time::Instant, fill_id:
         async move {
             let _fill = FillGuard(state.harness_fill_in_flight.clone());
             let started = std::time::Instant::now();
-            // Commit each harness as its probes land: the onboarding gate is
-            // per-entry (`agentReady && !catalogPending`), so a ready agent must
-            // not wait for the slowest sibling's catalog child. The batch swap at
-            // the end still applies the cross-entry reconciliation
-            // (`finish_harnesses_payload`) to the complete set.
             let mut stream = std::pin::pin!(local::harness::detect_harnesses_each());
             let mut ordered = Vec::new();
-            // `first_ready_ms` answers the churn question directly: how far into
-            // the fill did a usable agent actually publish.
             let mut first_ready_ms = None;
             while let Some((index, mut info)) = futures::StreamExt::next(&mut stream).await {
                 apply_model_override(&state, &mut info);
-                // A progressive claude entry settles shared auth *now*: reads
-                // overlay that state onto every non-pending entry, so a Ready
-                // probe left unobserved until fill end would be stamped back to
-                // Unknown on each answer — the stall this loop exists to remove.
                 if info.id == "claude-code" {
                     if let Some(probe) = info.auth_observation.as_ref() {
                         state.claude.observe_auth_probe(probe);
@@ -10367,8 +9663,6 @@ fn spawn_catalog_fill(state: AppState, snapshot_at: std::time::Instant, fill_id:
                 let mut published = false;
                 {
                     let mut cache = state.harnesses.lock().await;
-                    // Same guard as the final swap: a refresh or retry that
-                    // landed in between owns the cache.
                     if let Some((at, payload)) = cache.as_mut() {
                         if *at == snapshot_at {
                             if let Some(slot) =
@@ -10385,16 +9679,11 @@ fn spawn_catalog_fill(state: AppState, snapshot_at: std::time::Instant, fill_id:
                         }
                     }
                 }
-                // A superseded fill publishes nothing and must not announce: the
-                // pass that owns the cache emits its own catalog events.
                 if !published {
                     ordered.push((index, info));
                     continue;
                 }
                 state.chat.emit_event("harness.catalog", json!({}));
-                // For claude, "ready" means the overlay won't stamp it back down
-                // — its committed `agentReady` only stands once shared auth is
-                // Ready (the observation above).
                 if first_ready_ms.is_none()
                     && info.agent_ready
                     && (info.id != "claude-code"
@@ -10409,12 +9698,7 @@ fn spawn_catalog_fill(state: AppState, snapshot_at: std::time::Instant, fill_id:
             let harnesses: Vec<local::harness::HarnessInfo> =
                 ordered.into_iter().map(|(_, info)| info).collect();
             let catalog = claude_catalog_request(&harnesses);
-            // Finish before touching the cache: the Claude re-probe inside can
-            // cost a child process, and holding the lock across it stalls every
-            // reader the snapshot was meant to unblock.
             let (mut payload, announce) = finish_harnesses_payload(&state, harnesses, false).await;
-            // The reconciled payload is authoritative — overlay applied — so
-            // readiness is counted from it, not the raw probes.
             let installed = payload["harnesses"]
                 .as_array()
                 .map(|all| all.iter().filter(|h| h["installed"] == true).count())
@@ -10430,17 +9714,9 @@ fn spawn_catalog_fill(state: AppState, snapshot_at: std::time::Instant, fill_id:
             let mut catalog_at = None;
             let committed = {
                 let mut cache = state.harnesses.lock().await;
-                // A refresh or retry that landed in between owns the cache. No
-                // event: clients holding a provisional payload already poll it at
-                // 1 Hz, and the discarded pass must not announce auth it never
-                // committed.
                 if !matches!(cache.as_ref(), Some((at, _)) if *at == snapshot_at) {
                     false
                 } else {
-                    // Readiness can be *established* by the finish (a Ready
-                    // shared-auth retry that ran no stream probe) — count it, but
-                    // only once publication is confirmed: a superseded fill
-                    // reports its probe timings with no invented readiness mark.
                     if first_ready_ms.is_none() && ready > 0 {
                         first_ready_ms = Some(started.elapsed().as_millis() as u64);
                     }
@@ -10451,9 +9727,6 @@ fn spawn_catalog_fill(state: AppState, snapshot_at: std::time::Instant, fill_id:
                     true
                 }
             };
-            // Emit regardless of the race outcome: a fill that lost it still ran
-            // real probes, and its timings are real data. Settings load +
-            // outbox persist are sync IO — keep them off the runtime workers.
             let timings = std::mem::take(
                 &mut *probe_timings
                     .lock()
@@ -10483,10 +9756,6 @@ fn spawn_catalog_fill(state: AppState, snapshot_at: std::time::Instant, fill_id:
     ));
 }
 
-/// Clears the single-flight flag however the fill task exits once polled —
-/// including the superseded-swap early return and a dropped future. (A task
-/// dropped before its first poll leaks the flag, but that only happens at
-/// runtime shutdown, where no fill will ever be wanted again.)
 struct FillGuard(Arc<std::sync::atomic::AtomicBool>);
 
 impl Drop for FillGuard {
@@ -10495,14 +9764,10 @@ impl Drop for FillGuard {
     }
 }
 
-// --- chat --------------------------------------------------------------------
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SessionsQuery {
     project_id: Option<String>,
-    /// `all` is the composer's `/resume` picker, which spans every project.
-    /// Spelled out so a dropped `projectId` cannot silently widen the scope.
     scope: Option<String>,
     archived: Option<bool>,
     before_updated_at: Option<i64>,
@@ -10529,7 +9794,6 @@ fn sidebar_session_json(
     Ok(value)
 }
 
-/// A chat's sidebar card: the session, what it is doing, and its newest run.
 fn sidebar_row_json(
     store: &Store,
     session: &StoredChatSession,
@@ -10549,14 +9813,12 @@ fn sidebar_totals(store: &Store) -> Result<Value> {
     }))
 }
 
-/// The chat whose sidebar card a chat event may change.
 fn sidebar_change(name: &str, data: &Value) -> Option<String> {
     let id = match name {
         "chat.session" => &data["session"]["id"],
         "chat.session.deleted" | "chat.busy" | "chat.background" | "chat.branch" => {
             &data["sessionId"]
         }
-        // A prompt card opening or being answered can change whether the chat waits on the user.
         "chat.message"
             if data["message"]["parts"]
                 .as_array()
@@ -10569,7 +9831,6 @@ fn sidebar_change(name: &str, data: &Value) -> Option<String> {
     id.as_str().map(str::to_owned)
 }
 
-/// What a burst of events changed: chats by id, and runs whose chat is looked up with the rest.
 #[derive(Default)]
 struct SidebarChanges {
     chats: HashSet<String>,
@@ -10608,8 +9869,6 @@ impl SidebarChanges {
     }
 }
 
-/// Sends the sidebar cards of the chats a burst of events changed, with the sidebar's counts, so a
-/// dashboard updates those rows instead of re-reading its lists. A missed or unreadable change asks dashboards to resync.
 async fn publish_sidebar_rows(
     state: AppState,
     mut events: broadcast::Receiver<(&'static str, Value)>,
@@ -10623,7 +9882,6 @@ async fn publish_sidebar_rows(
                 event = runs.recv() => changes.run_event(event),
             }
         }
-        // Coalesces a burst, such as a turn's busy, session and message events, into one read.
         let window = tokio::time::sleep(crate::config::paced(Duration::from_millis(50)));
         tokio::pin!(window);
         loop {
@@ -10633,7 +9891,6 @@ async fn publish_sidebar_rows(
                 event = runs.recv() => changes.run_event(event),
             }
         }
-        // A data-directory move holds the gate until it ends, so cards and resyncs wait for it.
         let _data_dir_guard = state.data_dir_gate.lock().await;
         if changes.lagged {
             state.chat.emit_event("resync.required", json!({}));
@@ -10663,7 +9920,6 @@ async fn publish_sidebar_rows(
             for run_id in &changes.runs {
                 chats.extend(store.run_subscribers(run_id)?);
             }
-            // A delegate's work shows on the cards of the chats above it.
             let mut climbing: Vec<String> = chats.iter().cloned().collect();
             while let Some(id) = climbing.pop() {
                 if let Some(parent) = store.delegation(&id)?.parent {
@@ -10673,7 +9929,6 @@ async fn publish_sidebar_rows(
                 }
             }
             let totals = sidebar_totals(&store)?;
-            // The chats a page lists first however old they are, so a card can say where it goes.
             let live: Vec<&str> = busy
                 .iter()
                 .chain(background.keys())
@@ -10706,7 +9961,6 @@ async fn publish_sidebar_rows(
                     }))
                 })
                 .collect::<Result<Vec<_>>>()?;
-            // One event per read, so the counts arrive with every card they include.
             Ok(json!({ "cards": cards, "totals": totals }))
         })
         .await
@@ -10722,7 +9976,6 @@ async fn publish_sidebar_rows(
     }
 }
 
-/// The newest run a chat launched, for its sidebar card; a run that cannot be shown costs the card a line, not the page.
 fn last_run_json(store: &Store, session_id: &str) -> Result<Value> {
     let Some(run) = store.latest_chat_run(session_id)? else {
         return Ok(Value::Null);
@@ -10754,7 +10007,6 @@ fn chat_active_runs_json(store: &Store) -> Result<Value> {
     Ok(json!(rows))
 }
 
-/// Active runs only, as older pages read it; `chat_shown_runs` is the projection that keeps ended ones.
 async fn chat_active_runs() -> ApiResult {
     Ok(Json(chat_active_runs_json(&Store::open()?)?))
 }
@@ -10786,7 +10038,6 @@ fn chat_shown_runs_json(store: &Store) -> Result<Value> {
             }))
         })
         .collect::<Vec<_>>();
-    // The chat's newest look rides on each of its rows: one watcher writes the summary for them all.
     let mut watched = std::collections::HashMap::new();
     let mut rows = rows;
     for row in &mut rows {
@@ -10871,7 +10122,6 @@ async fn list_chat_sessions(
             .map(|session| json!({ "updatedAt": session.updated_at, "id": session.id }));
         let busy = state.chat.busy_sessions().await;
         let background = state.chat.waiting_on().await?;
-        // Working shows every chat at work, however far down the list it has fallen.
         if before.is_none() {
             let live: Vec<&str> = busy
                 .iter()
@@ -10896,7 +10146,6 @@ async fn list_chat_sessions(
                 )
             })
             .collect::<Result<_>>()?;
-        // A folded section still says how many chats it holds, however many pages they run to.
         return Ok(Json(json!({
             "sessions": sessions,
             "next": next,
@@ -10938,7 +10187,6 @@ struct CreateChatSessionReq {
     #[serde(default)]
     plan_mode: bool,
     reasoning_level: Option<String>,
-    /// Sources a draft turned off before its first message.
     #[serde(default)]
     disabled_lit_sources: Option<Vec<String>>,
 }
@@ -11076,8 +10324,6 @@ async fn chat_report(Path(id): Path<String>) -> ApiResult {
     .await
 }
 
-/// Retry: the error goes at once, and the report is due as at a milestone, updating once the gap
-/// since its last update has passed.
 async fn refresh_chat_report(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
     blocking_api(move || {
         let store = Store::open()?;
@@ -11096,7 +10342,6 @@ struct ReportReadReq {
     version: i64,
 }
 
-/// The user marks the version of the status they read.
 async fn mark_chat_report_read(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -11119,7 +10364,6 @@ struct ReportEnabledReq {
     enabled: bool,
 }
 
-/// The user turns this chat's status report on or off.
 async fn set_chat_report_enabled(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -11137,7 +10381,6 @@ async fn set_chat_report_enabled(
     .await
 }
 
-/// The models this chat's report and run watching can be picked to run on, the most suitable first.
 async fn chat_report_models(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
     let catalog = harnesses_payload(&state, &HarnessQuery::default()).await;
     blocking_api(move || {
@@ -11154,7 +10397,6 @@ async fn chat_report_models(State(state): State<AppState>, Path(id): Path<String
     .await
 }
 
-/// The models a chat's report and run watching can run on, as `catalog` offers them.
 fn report_routes(
     store: &Store,
     catalog: &Value,
@@ -11176,8 +10418,6 @@ struct ReportModelReq {
     model: Option<String>,
 }
 
-/// The user picks the model this chat's report and run watching run on: its own, or one of
-/// [`chat_report_models`].
 async fn set_chat_report_model(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -11258,8 +10498,6 @@ async fn create_chat_session(
     let project = store
         .get_local_project(&req.project_id)?
         .ok_or_else(|| not_found("project"))?;
-    // A chat without a project gets one of its own, even when two drafts were
-    // opened on the same unused scratch project.
     let _scratch_guard = if project.is_unnamed_scratch() {
         let guard = state.project_creation_lock.clone().lock_owned().await;
         if !store.list_chat_sessions_by_project(&project.id)?.is_empty() {
@@ -11373,8 +10611,6 @@ async fn create_chat_session(
     ))
 }
 
-/// Chats the user had in an agent's own CLI, for the composer's `/resume`
-/// picker. Reading them walks the agent's store, so it stays off the executor.
 async fn list_native_chats() -> ApiResult {
     let chats = tokio::task::spawn_blocking(|| {
         let owned = Store::open()?.native_ids_outside(&[])?;
@@ -11409,9 +10645,6 @@ struct ImportNativeChatReq {
     title: Option<String>,
 }
 
-/// Adopt one of those chats: a session bound to the agent's own id, with the
-/// transcript backfilled so it does not open blank. Turns continue in the
-/// agent's real home, since that is where the id resolves.
 async fn import_native_chat(
     State(state): State<AppState>,
     Json(req): Json<ImportNativeChatReq>,
@@ -11426,7 +10659,6 @@ async fn import_native_chat(
     let model =
         local::harness::selected_model(&catalog, &req.harness, None, native_model.as_deref())
             .map_err(bad_request)?;
-    // As create does: a project whose delete is in flight takes no new sessions.
     let _admission = state
         .project_lifecycle
         .admit(&req.project_id)
@@ -11455,7 +10687,6 @@ async fn import_native_chat(
 
 #[derive(Deserialize)]
 struct OpenSideChatReq {
-    /// Absent, the side chat starts on the parent's agent.
     agent: Option<crate::store::StoredAgentSelection>,
 }
 
@@ -11497,7 +10728,6 @@ async fn open_side_chat(
 
 async fn delete_chat_session(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
     reject_if_moving(&state)?;
-    // Detached so a canceled request cannot stop between the native purge and the row delete.
     let chat = state.chat.clone();
     let store = Store::open()?;
     let scratch = store
@@ -11509,11 +10739,9 @@ async fn delete_chat_session(State(state): State<AppState>, Path(id): Path<Strin
     drop(store);
     tokio::spawn(async move {
         chat.delete_session(&id).await?;
-        // A chat without a project owns its repository, which goes with its last chat.
         let Some(project) = scratch else {
             return Ok(());
         };
-        // The chat is gone either way; a scratch project left behind is reused by the next one.
         let query = DeleteProjectQuery {
             delete_artifacts: true,
             only_unused_scratch: true,
@@ -11555,12 +10783,9 @@ struct UpdateChatSessionReq {
     title: Option<String>,
     plan_mode: Option<bool>,
     permission_mode: Option<String>,
-    /// Present-and-null clears the goal, which is why it is doubly wrapped.
     #[serde(default, deserialize_with = "present_nullable_string")]
     goal: Option<Option<String>>,
-    /// Sent alone by older dashboards; accepted and ignored.
     autonomy: Option<serde::de::IgnoredAny>,
-    /// `false` keeps a delegate for the user: see `release_delegate`.
     notify_parent: Option<bool>,
 }
 
@@ -11654,7 +10879,6 @@ async fn set_chat_configuration(
     ))
 }
 
-/// Rejects an agent selection whose account, permission mode or speed doesn't belong to its agent.
 fn check_agent(agent: &crate::store::StoredAgentSelection) -> Result<(), ApiError> {
     if !local::harness::is_chat_harness(&agent.harness) {
         return Err(bad_request("Choose an available agent"));
@@ -11811,7 +11035,6 @@ async fn update_chat_session(
         let session = local::chat::delegation::release_delegate(&store, &id)?
             .ok_or_else(|| not_found("chat session"))?;
         state.chat.emit_session(Some(session.clone())).await;
-        // The chat it worked for no longer waits on it.
         if let Some(parent) = parent {
             state
                 .chat
@@ -11847,8 +11070,6 @@ async fn chat_subagent(Path(id): Path<String>, Query(query): Query<SubagentQuery
     )?)))
 }
 
-/// The message an agent cited by ref: where it lives, the agent that wrote it
-/// if one did, and its first words, for the dashboard's link to it.
 async fn cited_chat_message(Path(cited): Path<String>) -> ApiResult {
     let store = Store::open()?;
     let message = local::chat::delegation::cited_message(&store, &cited)?
@@ -11857,7 +11078,6 @@ async fn cited_chat_message(Path(cited): Path<String>) -> ApiResult {
         .parts
         .into_iter()
         .find_map(|part| part.orx);
-    // An agent wrote it: this chat's own, or another chat's for the user.
     let agent_chat = match &source {
         Some(source) => source.from.clone().filter(|from| from.starts_with("chat_")),
         None => (message.role == "assistant").then(|| message.session_id.clone()),
@@ -11893,8 +11113,6 @@ async fn chat_messages(State(state): State<AppState>, Path(id): Path<String>) ->
     let session = Store::open()?
         .get_chat_session(&id)?
         .ok_or_else(|| not_found("chat session"))?;
-    // The host restores its durable queue at startup; return the live snapshot
-    // so dispatch progress and cancellation are reflected immediately.
     let queued = state.chat.queued_items(&id);
     Ok(Json(json!({
         "messages": messages,
@@ -11928,8 +11146,6 @@ struct SendChatReq {
     images: Vec<local::chat::ImageAttachment>,
     #[serde(default)]
     annotations: Vec<local::chat::TextAnnotation>,
-    /// `"steer"` hands the message to a turn already running; omitted (an
-    /// older client) keeps the parked-queue path.
     mode: Option<SendMode>,
 }
 
@@ -11951,10 +11167,6 @@ struct ShellCommandReq {
     command: String,
 }
 
-/// Runs a composer `!` command where the agent works and records it as a
-/// user-side message. Refused while a turn runs: a message landing mid-stream
-/// would sit between the turn's own messages and never reach the agent. (A
-/// turn started during the command itself is not caught; the card still shows.)
 async fn run_shell_command(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -12020,8 +11232,6 @@ async fn send_chat_message(
     submit_chat_message(state, id, req, None).await
 }
 
-/// Another agent takes the chat over: the running turn stops and this message
-/// runs next on that agent, whatever `mode` says.
 async fn take_over_chat(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -12077,7 +11287,6 @@ async fn submit_chat_message(
             ApiError::from(error)
         }
     };
-    // The turn runs in the background; progress streams over /api/events.
     let (response, capture_message) = if let Some(mut agent) = takeover {
         check_agent(&agent)?;
         local::chat::refuse_acp_switch(&store, &id, &agent.harness).map_err(bad_request)?;
@@ -12117,7 +11326,6 @@ async fn submit_chat_message(
                 None,
             )
             .await
-            // A failure can occur after the message was admitted.
             .map_err(conflict_or)?;
         match result {
             Some(turn) => {
@@ -12214,10 +11422,7 @@ async fn recover_chat_turn(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ForkChatReq {
-    /// The message being re-sampled: an assistant reply to retry, or a user
-    /// message to re-ask with `text`.
     message_id: String,
-    /// Edited prompt. Absent re-sends the original message unchanged.
     text: Option<String>,
 }
 
@@ -12249,8 +11454,6 @@ async fn fork_chat_turn(
     let kind = edit_text
         .map(local::chat::ForkKind::Edit)
         .unwrap_or(local::chat::ForkKind::Retry);
-    // A fork re-samples under the session's current settings, so it takes no
-    // overrides — the turn runs in the background and streams over /api/events.
     let started = state
         .chat
         .fork_turn(&id, &req.message_id, kind)
@@ -12270,7 +11473,6 @@ async fn fork_chat_turn(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SelectBranchReq {
-    /// The fork to show. Its whole branch comes with it.
     leaf_id: String,
 }
 
@@ -12288,7 +11490,6 @@ async fn select_chat_branch(
     Ok(Json(json!({ "ok": true })))
 }
 
-/// Raw bytes of a chat attachment, by its server-minted file name.
 async fn chat_attachment(
     Path(name): Path<String>,
     method: Method,
@@ -12331,7 +11532,6 @@ struct LimitTimerReq {
     stopped: bool,
 }
 
-/// Stops the chat's wait for its account's usage reset, or starts it again.
 async fn set_chat_limit_timer(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -12348,7 +11548,6 @@ async fn set_chat_limit_timer(
 async fn stop_and_archive_chat(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
     reject_if_moving(&state)?;
     let chat = state.chat;
-    // A disconnected client must not leave the chat between stopping and archiving.
     tokio::spawn(async move {
         let store = Store::open()?;
         store
@@ -12413,7 +11612,6 @@ async fn stop_background_task(
     Ok(Json(json!({ "ok": true })))
 }
 
-/// Cancel one message parked behind a running turn (the ✕ on a queued chip).
 async fn cancel_queued_chat(
     State(state): State<AppState>,
     Path((id, item_id)): Path<(String, String)>,
@@ -12422,7 +11620,6 @@ async fn cancel_queued_chat(
     Ok(Json(json!({ "ok": true, "removed": removed })))
 }
 
-/// Retry one queued message after its safe delivery budget was exhausted.
 async fn retry_queued_chat(
     State(state): State<AppState>,
     Path((id, item_id)): Path<(String, String)>,
@@ -12439,7 +11636,6 @@ async fn retry_queued_chat(
     Ok(Json(json!({ "ok": true, "retried": retried })))
 }
 
-/// Promote one parked queued message into the running turn as a live steer.
 async fn steer_queued_chat(
     State(state): State<AppState>,
     Path((id, item_id)): Path<(String, String)>,
@@ -12478,7 +11674,6 @@ fn default_true() -> bool {
     true
 }
 
-/// Answer an interactive prompt (plan / permission / question / env) on a session.
 async fn respond_chat(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -12507,11 +11702,6 @@ async fn respond_chat(
     Ok(Json(json!({ "ok": true })))
 }
 
-/// The `orx mcp` bridge relaying one blocked tool call from a plan-mode
-/// claude turn. The response body is the permission decision verbatim
-/// (`{"behavior":"allow",…}` / `{"behavior":"deny",…}`) — the bridge
-/// stringifies it into the MCP tool result unchanged. Deliberately long-held:
-/// it returns when the user answers the card (or policy/timeout decides).
 async fn bridge_permission(
     State(state): State<AppState>,
     Json(req): Json<BridgePermissionReq>,
@@ -12542,21 +11732,15 @@ struct BridgePermissionReq {
     tool_use_id: Option<String>,
 }
 
-// --- agent ----------------------------------------------------------------
-
 async fn agent_status(State(state): State<AppState>) -> Json<Value> {
     let agents = state.agent.status().await;
     Json(json!({ "running": !agents.is_empty(), "agents": agents }))
 }
 
-// --- /api/events SSE ------------------------------------------------------
-
 async fn events(State(state): State<AppState>) -> Response {
     let Ok(client) = api_v2::event_client() else {
         return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
-    // Small buffer on purpose: run.log events can carry ~MB payloads, and a
-    // stalled client must backpressure the loop, not queue hundreds of MB.
     let (tx, rx) = mpsc::channel::<Event>(16);
     // Subscribed before the snapshot, so no run change between them is lost.
     let runs = api_v2::run_events().ok();
@@ -12565,7 +11749,6 @@ async fn events(State(state): State<AppState>) -> Response {
         event_loop(tx, runs).await;
         drop(client);
     });
-    // Chat events ride the same stream: chat.session / chat.message / chat.busy.
     tokio::spawn(forward_chat_events(state.chat.subscribe(), chat));
     let stream = futures::stream::unfold(rx, |mut rx| async move {
         rx.recv().await.map(|ev| (Ok::<_, Infallible>(ev), rx))
@@ -12590,7 +11773,6 @@ async fn forward_chat_events(
                     return;
                 }
             }
-            // The client must repair snapshots after missed edge-only events.
             Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                 if tx
                     .send(json_event("resync.required", &json!({})))
@@ -12606,34 +11788,23 @@ async fn forward_chat_events(
     }
 }
 
-/// Diff state for one SSE subscriber.
 #[derive(Default)]
 struct EventCursor {
     projects: HashMap<String, i64>,
     experiments: HashMap<String, i64>,
     files: HashMap<String, u64>,
     runs: HashMap<String, String>,
-    /// Runs whose local log file may still grow: in flight, or finished with a final
-    /// collection not yet streamed.
     tailed: HashSet<String>,
-    /// Live engine runs, whose hosts report log growth while this stream is open.
     followed: HashMap<String, Box<dyn Send>>,
     log_offsets: HashMap<String, u64>,
     log_generations: HashMap<String, String>,
     chat_shown_runs: Option<Value>,
-    /// Last update status sent. Unlike the rest of the cursor this isn't store
-    /// state — the updater is a separate process, so its progress reaches the UI
-    /// through the same diff the store changes do.
     update: Option<updates::UpdateStatus>,
     update_sampled_at: Option<std::time::Instant>,
 }
 
-/// How often the event loop re-reads update status. The 500ms store cadence is
-/// there for run logs; nothing about an update needs that resolution.
 const UPDATE_SAMPLE_INTERVAL: Duration = Duration::from_secs(10);
 
-/// Run changes arrive from the engine's Bus; projects, experiments, files, updates and local
-/// log files are diffed every 500ms. Ends when the subscriber disconnects.
 async fn event_loop(
     tx: mpsc::Sender<Event>,
     mut runs: Option<tokio::sync::broadcast::Receiver<crate::engine::bus::RunEvent>>,
@@ -12666,7 +11837,6 @@ async fn event_loop(
         };
         match &event {
             Some(Ok(RunEvent::Monitor { event, .. })) => {
-                // The published monitor must reach the browser even if SQLite cannot supply its summary.
                 if tx.send(json_event("run.monitor", event)).await.is_err() {
                     return;
                 }
@@ -12700,7 +11870,6 @@ async fn event_loop(
                     return (cursor, None, Vec::new());
                 }
             };
-            // A failed read is recovered by the next snapshot. A lagged receiver snapshots every run.
             let mut batch = if opening || event.is_none() {
                 collect_events(&connection, &mut cursor).unwrap_or_default()
             } else {
@@ -12735,16 +11904,9 @@ fn json_event(name: &str, data: &Value) -> Event {
     Event::default().event(name).data(data.to_string())
 }
 
-/// One non-run diff pass. On the first pass everything is "changed", so a fresh
-/// subscriber gets a full snapshot and needs no separate baseline fetches.
 fn collect_events(store: &Store, cursor: &mut EventCursor) -> Result<Vec<Event>> {
     let mut out = Vec::new();
 
-    // Sampled far below the 2Hz loop — the updater works on the scale of
-    // minutes, and this reads files. `cursor.update` is committed only once the
-    // batch is certain: every `?` below discards it (`event_loop` swallows the
-    // error), and a cursor that had already moved would never re-emit, leaving
-    // the restart banner permanently unshown for that subscriber.
     let sampled_update = cursor
         .update_sampled_at
         .is_none_or(|at| at.elapsed() >= UPDATE_SAMPLE_INTERVAL)
@@ -12768,8 +11930,6 @@ fn collect_events(store: &Store, cursor: &mut EventCursor) -> Result<Vec<Event>>
             ));
         }
         push_experiment_events(store, &project.id, cursor, &mut out)?;
-        // Artifacts appear live — anything written into the directory (by the
-        // agent or the user) pings the UI to refetch the listing.
         let fp = local::files::fingerprint(&project);
         if cursor.files.get(&project.id) != Some(&fp) {
             cursor.files.insert(project.id.clone(), fp);
@@ -12780,8 +11940,6 @@ fn collect_events(store: &Store, cursor: &mut EventCursor) -> Result<Vec<Event>>
         }
     }
 
-    // Cap log bytes per tick so one pass never materializes a huge batch —
-    // remainders (whole-log replays included) stream out on later ticks.
     let mut log_budget: u64 = 2_000_000;
     let tailed: Vec<String> = cursor.tailed.iter().cloned().collect();
     for run_id in tailed {
@@ -12795,7 +11953,6 @@ fn collect_events(store: &Store, cursor: &mut EventCursor) -> Result<Vec<Event>>
         }
     }
     push_chat_run_events(store, cursor, &mut out)?;
-    // Committed only now that the batch is certain to be returned.
     if let Some(update) = sampled_update {
         cursor.update = Some(update);
     }
@@ -12815,8 +11972,6 @@ fn push_chat_run_events(
     Ok(())
 }
 
-/// Run events for one Bus event, or for every recent run when `event` is `None` (the first
-/// pass, or after the subscriber lagged).
 fn run_events(
     store: &Store,
     cursor: &mut EventCursor,
@@ -12859,8 +12014,6 @@ fn run_events(
     }
     for run in runs {
         if !cursor.runs.contains_key(&run.id) {
-            // Live runs replay their whole log through the stream (chunked per
-            // tick); runs already finished start at EOF — backfill is /api/runs/{id}/log.
             let start = if first && is_terminal(&run.status) {
                 log_size(&run.id)
             } else {
@@ -12906,7 +12059,6 @@ fn push_experiment_events(
     Ok(())
 }
 
-/// True when this pass sent or reset anything.
 fn push_log_delta(
     run_id: &str,
     cursor: &mut EventCursor,
@@ -12943,9 +12095,6 @@ fn log_size(run_id: &str) -> u64 {
     crate::jobs::ssh::service::logs::read(run_id, 0, 0, None).map_or(0, |snapshot| snapshot.size)
 }
 
-// --- embedded SPA ----------------------------------------------------------
-
-/// ui/dist, embedded at release build time (debug builds read from disk).
 #[derive(rust_embed::RustEmbed)]
 #[folder = "ui/dist"]
 #[cfg_attr(debug_assertions, allow_missing = true)]
@@ -12996,8 +12145,6 @@ fn asset_response(path: &str, file: rust_embed::EmbeddedFile) -> Response {
         .into_response()
 }
 
-/// Every non-/api path: exact asset if it exists, index.html
-/// otherwise (SPA client routing), friendly page when the UI isn't built.
 pub(crate) async fn spa(uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
     if path.starts_with("api/") || path == "api" {

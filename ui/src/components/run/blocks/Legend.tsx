@@ -2,7 +2,6 @@ import { m } from "../../../paraglide/messages.js";
 import { cn } from "../../ui/cn";
 import type { Series } from "./series";
 
-/** Which line is which, when a chart has more than one: stacked beside a strip's chart, in a row over a page's. */
 export function Legend({ series, row = false }: { series: Series[]; row?: boolean }) {
   const parent = series.find((line) => line.ghost);
   const named = series.filter((line) => !line.ghost || line === parent);

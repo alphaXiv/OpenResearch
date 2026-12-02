@@ -1,10 +1,3 @@
-//! Local project creation — clone the repo and insert the project row. Used by
-//! the `orx up` HTTP API (`POST /api/projects`).
-//!
-//! The project starts with an empty experiment tree. The first experiment
-//! created without a parent via `orx create-experiment` becomes the baseline
-//! root — the control every variant is measured against.
-
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -59,7 +52,6 @@ pub(crate) fn expand_path(path: &str) -> Result<PathBuf> {
     }
 }
 
-/// The rest of a path written from the home folder, as `~` or `~/…`.
 fn under_home(path: &str) -> Option<&str> {
     if path == "~" {
         return Some("");
@@ -129,11 +121,6 @@ fn prepare_path(
         ));
     }
 
-    // A blank or paper project owns the folder it was given — it was empty or
-    // freshly created — so it gets a repository of its own even when it sits
-    // inside an unrelated checkout, such as a dotfiles repository at `$HOME`.
-    // Adopting an existing folder keeps looking outwards, where the enclosing
-    // repository is the project the user means.
     let owns_folder = require_new_folder || paper_pdf.is_some();
     let repository_state = if owns_folder {
         git::own_repository_state(&path)
@@ -156,7 +143,6 @@ fn prepare_path(
                 path.display()
             ));
         }
-        // Written before initialization so the paper lands in the initial commit.
         if let Some(pdf) = paper_pdf {
             let pdf_path = path.join(PAPER_PDF_NAME);
             std::fs::write(&pdf_path, pdf).map_err(|e| {
@@ -174,9 +160,6 @@ fn prepare_path(
     Ok(root)
 }
 
-/// Register a local folder as a project. No experiments are created —
-/// the tree starts empty and the baseline is created lazily (first no-parent
-/// `create_experiment`).
 pub fn create_project(
     store: &Store,
     name: &str,
@@ -242,11 +225,8 @@ pub fn scratch_root() -> PathBuf {
     crate::store::data_dir().join("scratch")
 }
 
-/// What a scratch project is called until the user names it; older versions show it as a project of this name.
 pub const UNNAMED_SCRATCH: &str = "No project";
 
-/// The project a new chat without a project starts in. An unnamed scratch
-/// project no chat uses yet is reused, so opening the draft again leaves no new folder.
 pub fn scratch_project(store: &Store) -> Result<LocalProject> {
     for project in store.list_local_projects()? {
         if project.is_unnamed_scratch()
@@ -280,14 +260,9 @@ pub fn scratch_project(store: &Store) -> Result<LocalProject> {
     Ok(project)
 }
 
-/// A move of a project's files, recorded before it starts so a start after a
-/// crash can finish or undo it ([`recover_project_moves`]). `request` is the
-/// waiting move it carries out, given back to `requester` if it is undone.
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 enum MoveInFlight {
-    /// A scratch project's repository moving from `source` to `target`;
-    /// `tip` is its baseline before the chat's commits came onto it.
     #[serde(rename_all = "camelCase")]
     Promote {
         requester: String,
@@ -296,8 +271,6 @@ enum MoveInFlight {
         target: PathBuf,
         tip: String,
     },
-    /// A chat's worktree moving to `moved` in a new repository at `target`,
-    /// recorded under the new project's id; `old_link` is its `.git` file before.
     #[serde(rename_all = "camelCase")]
     Split {
         requester: String,
@@ -310,10 +283,8 @@ enum MoveInFlight {
     },
 }
 
-/// What a move that lost its request to a cancel says.
 pub const MOVE_CANCELLED: &str = "The move was cancelled.";
 
-/// Records the move and takes its request in one write, so a crash leaves one or the other.
 fn begin_move(store: &Store, project_id: &str, state: &MoveInFlight) -> Result<()> {
     let (MoveInFlight::Promote {
         requester, request, ..
@@ -328,15 +299,12 @@ fn begin_move(store: &Store, project_id: &str, state: &MoveInFlight) -> Result<(
     Ok(())
 }
 
-/// A finished move needs no recovery; a record left behind only costs a check at the next start.
 fn end_move(store: &Store, project_id: &str) {
     if let Err(error) = store.end_project_move(project_id) {
         eprintln!("orx: could not clear the record of moving project {project_id}: {error}");
     }
 }
 
-/// Where a repository waits beside `target` until it is whole: a copy across
-/// volumes, or a split's new repository.
 fn staged_copy(target: &Path, project_id: &str) -> PathBuf {
     target
         .parent()
@@ -344,8 +312,6 @@ fn staged_copy(target: &Path, project_id: &str) -> PathBuf {
         .join(format!(".orx-copy-{project_id}"))
 }
 
-/// Marks a repository as moved by `project_id`'s move, so undoing it never
-/// removes a folder another move or the user put at the destination.
 fn ownership_mark(repo: &Path, project_id: &str) -> PathBuf {
     repo.join(".git").join(format!("orx-move-{project_id}"))
 }
@@ -354,15 +320,10 @@ fn owned(repo: &Path, project_id: &str) -> bool {
     ownership_mark(repo, project_id).exists()
 }
 
-/// A mark left behind is an empty file in `.git` that nothing reads.
 fn unmark(repo: &Path, project_id: &str) {
     let _ = std::fs::remove_file(ownership_mark(repo, project_id));
 }
 
-/// Turn a scratch project into a real one as `request` asks: bring the chat's
-/// commits onto the baseline, move the repository to its folder, and name it.
-/// What the chat left uncommitted stays in its worktree. The caller keeps every
-/// chat of the project idle meanwhile; `requester` is the chat that asked.
 pub fn promote_scratch_project(
     store: &Store,
     project: &LocalProject,
@@ -430,7 +391,6 @@ pub fn promote_scratch_project(
                     target.display()
                 ))
             }
-            // Still recorded, so the next start tries to put it back again.
             Err(restore) => Err(crate::error::anyhow!(
                 "Could not move the project to {}: {error}. Moving it back also failed: {restore}",
                 target.display()
@@ -439,9 +399,6 @@ pub fn promote_scratch_project(
     }
 }
 
-/// Names the project and points it at `target`, created as of now. The slug,
-/// and the artifacts folder named by it, stay: the chat's earlier messages link
-/// to files there.
 fn record_promotion(
     store: &Store,
     project: &LocalProject,
@@ -464,7 +421,6 @@ fn record_promotion(
     Ok(promoted)
 }
 
-/// A repository copied across volumes leaves its source until the store names the copy.
 fn remove_copied_source(source: &Path) {
     if source.exists() {
         if let Err(error) = std::fs::remove_dir_all(source) {
@@ -476,9 +432,6 @@ fn remove_copied_source(source: &Path) {
     }
 }
 
-/// Puts a scratch repository back at `source` with its baseline at `tip`,
-/// whichever step the move reached: a copy is dropped while the source is
-/// whole, a renamed repository goes back. Safe to repeat.
 fn undo_promotion(source: &Path, target: &Path, project_id: &str, tip: &str) -> Result<()> {
     let staged = staged_copy(target, project_id);
     if staged.exists() {
@@ -507,14 +460,11 @@ fn undo_promotion(source: &Path, target: &Path, project_id: &str, tip: &str) -> 
     Ok(())
 }
 
-/// The trimmed name and the folder for a project made from a chat, which must
-/// be new or empty and outside the data directory.
 pub fn new_project_place(name: &str, path: &str) -> Result<(String, PathBuf)> {
     let name = name.trim();
     if name.is_empty() {
         return Err(crate::error::anyhow!("Give the project a name."));
     }
-    // A relative path would land wherever the dashboard happens to run, not where the agent or user meant.
     if under_home(path.trim()).is_none() && !Path::new(path.trim()).is_absolute() {
         return Err(crate::error::anyhow!(
             "{} is not a full path; give the folder as one, such as ~/OpenResearch/{}.",
@@ -538,11 +488,6 @@ pub fn new_project_place(name: &str, path: &str) -> Result<(String, PathBuf)> {
     Ok((name.to_string(), target))
 }
 
-/// Move a chat out of `project` into a new project as `request` asks, seeded
-/// with the project's history up to the chat's latest commit. The chat's
-/// worktree moves whole, uncommitted and ignored files included. `sessions` are
-/// the chat and the side chats sharing `owner`'s worktree; the caller keeps them
-/// idle meanwhile. `requester` is the chat that asked.
 pub fn split_chat_project(
     store: &Store,
     project: &LocalProject,
@@ -554,7 +499,6 @@ pub fn split_chat_project(
     let (name, target) = new_project_place(&request.name, &request.path)?;
     let worktree = git::existing_session_worktree_path(store, project, owner)?;
     let has_worktree = worktree.join(".git").exists();
-    // The new repository can't hold staged changes the chat never committed.
     if has_worktree && !git::git(Some(&worktree), &["diff", "--cached", "--name-only"])?.is_empty()
     {
         return Err(crate::error::anyhow!(
@@ -588,15 +532,12 @@ pub fn split_chat_project(
         },
     )?;
     let created = (|| -> Result<LocalProject> {
-        // Seeded beside the folder and renamed onto it, which fails rather than
-        // mixing with anything that arrived there since it was checked.
         let staged = staged_copy(&target, &id);
         let seeded = (|| -> Result<()> {
             crate::paths::create_dir_all(staged.parent().unwrap_or(&staged))?;
             std::fs::create_dir(&staged)?;
             git::init_repository_on_branch(&staged, "main")?;
             std::fs::write(ownership_mark(&staged, &id), "")?;
-            // Lets the push below check out what it brings into the empty folder.
             git::git(
                 Some(&staged),
                 &["config", "receive.denyCurrentBranch", "updateInstead"],
@@ -659,8 +600,6 @@ pub fn split_chat_project(
                 })
         });
         if let Err(error) = done {
-            // Files that couldn't go back still link to the new repository, so it
-            // stays, and so does the record the next start puts them back from.
             let linked_back = old_link.as_ref().is_none_or(|link| {
                 std::fs::read_to_string(worktree.join(".git")).ok().as_ref() == Some(link)
             });
@@ -684,7 +623,6 @@ pub fn split_chat_project(
         unmark(&target, &id);
         if has_worktree {
             relocate_opencode_sessions(&worktree, &moved);
-            // The old registration only points at a folder that has moved.
             if let Err(error) = git::git(
                 Some(Path::new(&project.repo_path)),
                 &["worktree", "remove", "--force", &worktree.to_string_lossy()],
@@ -697,16 +635,12 @@ pub fn split_chat_project(
         }
         Ok(created)
     })();
-    // A chat whose files stayed in the new repository keeps its record for the next start.
     if created.is_ok() || !target.join(".git").exists() || !owned(&target, &id) {
         end_move(store, &id);
     }
     created
 }
 
-/// Finishes or undoes each move a crash interrupted; run before any chat can
-/// start. A move whose files all reached the new folder is recorded there; any
-/// other goes back and its request waits to be carried out again.
 pub fn recover_project_moves(store: &Store) {
     let moves = match store.project_moves_in_flight() {
         Ok(moves) => moves,
@@ -721,7 +655,6 @@ pub fn recover_project_moves(store: &Store) {
             .and_then(|state| recover_move(store, &project_id, state));
         match recovered {
             Ok(()) => end_move(store, &project_id),
-            // Kept, so the next start tries again and says so again.
             Err(error) => eprintln!(
                 "orx up: could not finish or undo the interrupted move of project {project_id}: {error}"
             ),
@@ -729,7 +662,6 @@ pub fn recover_project_moves(store: &Store) {
     }
 }
 
-/// Each step checks what is on disk first, so a start cut short here can run it again.
 fn recover_move(store: &Store, project_id: &str, state: MoveInFlight) -> Result<()> {
     let (requester, request) = match state {
         MoveInFlight::Promote {
@@ -781,7 +713,6 @@ fn recover_move(store: &Store, project_id: &str, state: MoveInFlight) -> Result<
                 if !worktree.exists() {
                     std::fs::rename(&moved, &worktree)?;
                 } else if only_git_link(&moved)? {
-                    // The registration made before the chat's files moved into it.
                     std::fs::remove_dir_all(&moved)?;
                 } else {
                     return Err(crate::error::anyhow!(
@@ -810,7 +741,6 @@ fn recover_move(store: &Store, project_id: &str, state: MoveInFlight) -> Result<
             (requester, request)
         }
     };
-    // A request the chat made since takes precedence over the one cut short.
     if store.chat_project_move(&requester)?.is_some() {
         return Ok(());
     }
@@ -824,7 +754,6 @@ fn recover_move(store: &Store, project_id: &str, state: MoveInFlight) -> Result<
     Ok(())
 }
 
-/// Whether `dir` holds nothing but a `.git` link.
 fn only_git_link(dir: &Path) -> Result<bool> {
     for entry in std::fs::read_dir(dir)? {
         if entry?.file_name() != ".git" {
@@ -834,8 +763,6 @@ fn only_git_link(dir: &Path) -> Result<bool> {
     Ok(true)
 }
 
-/// Moves a chat's worktree, files untouched, to `moved` at the same commit in
-/// `repo`, which registers it. Returns how to put it back.
 fn relink_worktree(worktree: &Path, moved: &Path, repo: &Path) -> Result<Option<impl FnOnce()>> {
     let head = git::git(Some(worktree), &["rev-parse", "HEAD"])?;
     crate::paths::create_dir_all(moved.parent().unwrap_or(moved))?;
@@ -869,8 +796,6 @@ fn relink_worktree(worktree: &Path, moved: &Path, repo: &Path) -> Result<Option<
             }
         }
     };
-    // The new registration starts with an empty index; this matches it to HEAD
-    // and leaves every file as the chat had it.
     let linked = std::fs::write(moved.join(".git"), new_link)
         .map_err(crate::error::Error::from)
         .and_then(|()| git::git(Some(moved), &["reset", "--quiet"]).map(drop));
@@ -883,9 +808,6 @@ fn relink_worktree(worktree: &Path, moved: &Path, repo: &Path) -> Result<Option<
     }
 }
 
-/// OpenCode remembers each session's folder, in orx's database or, for older
-/// chats, the user's own; point both at the moved worktree. A chat whose
-/// session can't be found again starts a new one from orx's transcript.
 fn relocate_opencode_sessions(from: &Path, to: &Path) {
     use super::native_store::{opencode_db, opencode_relocation, NativeStore};
     for database in [
@@ -908,8 +830,6 @@ fn relocate_opencode_sessions(from: &Path, to: &Path) {
     }
 }
 
-/// Renames `from` to `to`, or across volumes copies it there through `staged`
-/// and leaves `from` for the caller to remove once nothing can fail.
 fn move_repository(from: &Path, to: &Path, staged: &Path) -> Result<()> {
     if let Some(parent) = to.parent() {
         crate::paths::create_dir_all(parent)?;

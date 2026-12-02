@@ -5,12 +5,8 @@ import { appHotkeys } from "../hotkeys";
 import { m } from "../paraglide/messages.js";
 import { X } from "lucide-react";
 
-// Italic glyphs lean past the label's clip box, so pad the visible span and the
-// invisible width reserve alike — `italic` itself inherits into the ::after.
 const PREVIEW_CLASS_NAME = "italic [&_.tab-label_>_span]:pe-1 [&_.tab-label::after]:pe-1";
 
-/** A closable tab in the right panel's tab strip (open experiments / files).
- *  The close "x" is a span, not a button — it can't nest inside the tab button. */
 export function ClosableTab({
   active,
   label,
@@ -24,15 +20,11 @@ export function ClosableTab({
 }: {
   active: boolean;
   label: string;
-  /** Optional leading adornment, e.g. a busy dot or branch icon. */
   icon?: React.ReactNode;
-  /** Shimmer the label while the tab's content is still being produced. */
   shimmer?: boolean;
-  /** Temporarily opened content: italic, and the next preview replaces it. */
   preview?: boolean;
   onSelect: () => void;
   shortcut?: Hotkey | null;
-  /** Keep the preview open so the next preview opens beside it. */
   onPromote?: () => void;
   onClose: () => void;
 }) {
@@ -70,7 +62,6 @@ export function ClosableTab({
         role="button"
         className="tab-close"
         title={`${m.closable_tab_close_tab()} (${formatForDisplay(appHotkeys["tab.close"].hotkey ?? [])})`}
-        // Keep the editor focused until the close handler can confirm dirty drafts.
         onPointerDown={(event) => event.preventDefault()}
         onClick={(e) => {
           e.stopPropagation();

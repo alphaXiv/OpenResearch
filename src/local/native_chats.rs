@@ -1,10 +1,3 @@
-//! Chats the user had in a coding agent's own CLI, outside orx.
-//!
-//! orx can already resume one: `native_store` resolves a session id in the
-//! user's real agent home and the turn then runs against it. What is missing is
-//! finding them, which each agent stores differently — Claude Code as one JSONL
-//! transcript per session, Codex as a SQLite index beside its rollout files.
-
 use std::collections::HashSet;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -14,21 +7,14 @@ use serde_json::Value;
 use crate::error::{anyhow, Context, Result};
 use crate::local::native_store::{self, NativeStore};
 
-/// How much of a transcript is read to name it: the head carries the working
-/// directory and usually the title, the tail a title the user changed later.
 const PROBE_BYTES: u64 = 16 * 1024;
 
-/// Chats offered by the picker, newest first.
 pub const LISTING_LIMIT: usize = 200;
 
-/// The newest messages kept when adopting a chat. The copy is for reading —
-/// the agent itself resumes from its own session, which is not truncated.
 const BACKFILL_MESSAGES: usize = 500;
 
-/// Enough of a first prompt to recognize an unnamed chat by.
 const PROMPT_TITLE_CHARS: usize = 80;
 
-/// A chat in an agent's own store that orx does not have a session for.
 pub struct NativeChat {
     pub harness: &'static str,
     pub native_id: String,
@@ -37,14 +23,12 @@ pub struct NativeChat {
     pub updated_at: i64,
 }
 
-/// One message of an adopted chat, as far as orx can read it back.
 pub struct NativeMessage {
     pub role: &'static str,
     pub text: String,
     pub created_at: i64,
 }
 
-/// Whether this harness keeps chats orx can read back at all.
 pub fn is_importable(harness: &str) -> bool {
     matches!(harness, "claude-code" | "codex")
 }
@@ -55,11 +39,7 @@ pub fn list(owned: &HashSet<String>, limit: usize) -> Vec<NativeChat> {
         .chain(codex_sources())
         .filter(|(_, source)| !owned.contains(source.native_id()))
         .collect();
-    // Sorted and cut before anything is read: probing every transcript to build
-    // a list that keeps 200 of them reads the user's whole Claude history.
     found.sort_by_key(|(updated_at, _)| std::cmp::Reverse(*updated_at));
-    // Over-fetch: describing drops orx's own throwaway children, and cutting to
-    // the limit first would let a run of them shrink the list.
     found.truncate(limit * 2);
     let mut chats: Vec<NativeChat> = found
         .into_iter()
@@ -69,8 +49,6 @@ pub fn list(owned: &HashSet<String>, limit: usize) -> Vec<NativeChat> {
     chats
 }
 
-/// The model a chat stored without one last ran, to pin before its next turn. Claude's comes from
-/// its configuration: its transcript's API names drop context variants such as `[1m]`.
 pub(crate) fn selection_model(
     catalog: &Value,
     harness: &str,
@@ -126,9 +104,6 @@ pub(crate) fn selection_model(
     })
 }
 
-/// The transcript of one adopted chat: the text of each side's messages. Tool
-/// calls and their output stay in the agent's own session, which is what the
-/// resumed turn actually continues from.
 pub fn transcript(harness: &str, native_id: &str) -> Result<Vec<NativeMessage>> {
     let path = match harness {
         "claude-code" => native_store::claude_session(native_id)?.map(|s| s.path),
@@ -136,8 +111,6 @@ pub fn transcript(harness: &str, native_id: &str) -> Result<Vec<NativeMessage>> 
         _ => None,
     };
     let path = path.ok_or_else(|| anyhow!("that chat is no longer on disk"))?;
-    // Streamed and bounded: a long-running chat's transcript reaches tens of
-    // megabytes, and the newest turns are the ones worth showing.
     let file = std::io::BufReader::new(std::fs::File::open(&path)?);
     let mut spoken = std::collections::VecDeque::new();
     for line in std::io::BufRead::lines(file) {
@@ -159,7 +132,6 @@ pub fn transcript(harness: &str, native_id: &str) -> Result<Vec<NativeMessage>> 
     Ok(spoken.into())
 }
 
-/// A chat found on disk, before it is worth reading anything else about it.
 enum ChatSource {
     Claude { native_id: String, path: PathBuf },
     Codex(NativeChat),
@@ -179,8 +151,6 @@ impl ChatSource {
             ChatSource::Claude { native_id, path } => (native_id, path),
         };
         let head = read_window(&path, false)?;
-        // Optional: a first record longer than the probe window leaves the cwd
-        // unread, which is a row without a folder label, not a chat to hide.
         let cwd = pick_lines(&head, false, |record| {
             record
                 .get("cwd")
@@ -193,9 +163,6 @@ impl ChatSource {
         Some(NativeChat {
             harness: "claude-code",
             native_id,
-            // Claude titles a chat early and rewrites the record on a rename,
-            // so a later title wins; an unnamed chat opens with what it was
-            // asked to do.
             title: probe_tail(&path, claude_title)
                 .or_else(|| pick_lines(&head, true, claude_title))
                 .or_else(|| pick_lines(&head, false, first_prompt)),
@@ -225,20 +192,16 @@ fn claude_title(record: &Value) -> Option<String> {
     .map(str::to_string)
 }
 
-/// A chat with no title of its own is named by what it was asked to do.
 fn first_prompt(record: &Value) -> Option<String> {
     let message = claude_message(record).filter(|message| message.role == "user")?;
     let line = message
         .text
         .lines()
         .map(str::trim)
-        // The CLIs prepend context the user did not type.
         .find(|line| !line.is_empty() && !line.starts_with('<'))?;
     Some(line.chars().take(PROMPT_TITLE_CHARS).collect())
 }
 
-/// Wrappers the CLIs inject around what the user actually typed. They are
-/// context for the agent, not part of the conversation being read back.
 const INJECTED_BLOCKS: [&str; 4] = [
     "system-reminder",
     "local-command-caveat",
@@ -251,8 +214,6 @@ fn without_injected_blocks(text: String) -> String {
     for tag in INJECTED_BLOCKS {
         let (open, close) = (format!("<{tag}>"), format!("</{tag}>"));
         while let Some(start) = text.find(&open) {
-            // An unterminated block runs to the end — dropping the tail beats
-            // importing a wrapper as something the user said.
             let end = match text[start..].find(&close) {
                 Some(end) => start + end + close.len(),
                 None => text.len(),
@@ -263,8 +224,6 @@ fn without_injected_blocks(text: String) -> String {
     text.trim().to_string()
 }
 
-/// Claude writes one record per event; `user`/`assistant` carry the message.
-/// Sidechains are a sub-agent's own conversation, not this one's.
 fn claude_message(record: &Value) -> Option<NativeMessage> {
     if record.get("isSidechain").and_then(Value::as_bool) == Some(true) {
         return None;
@@ -282,8 +241,6 @@ fn claude_message(record: &Value) -> Option<NativeMessage> {
     })
 }
 
-/// Codex rollouts interleave protocol events; `response_item` messages are the
-/// conversation. `developer` items are orx's own preamble, not the user's.
 fn codex_message(record: &Value) -> Option<NativeMessage> {
     if record.get("type").and_then(Value::as_str)? != "response_item" {
         return None;
@@ -305,9 +262,6 @@ fn codex_message(record: &Value) -> Option<NativeMessage> {
     })
 }
 
-/// Both agents stamp records as `YYYY-MM-DDTHH:MM:SS[.mmm]Z`, and the copy is
-/// worth dating honestly — a year-old chat should not read as if it happened
-/// just now. Anything unparseable falls back to the time it was read.
 fn iso_ms(timestamp: Option<&Value>) -> i64 {
     timestamp
         .and_then(Value::as_str)
@@ -323,8 +277,6 @@ pub(crate) fn parse_iso_ms(stamp: &str) -> Option<i64> {
         date.next()?.parse::<i64>().ok()?,
         date.next()?.parse::<i64>().ok()?,
     );
-    // `Z` only: a numeric offset would date the message wrong rather than not
-    // at all, which is worse than falling back to the time it was read.
     let time = rest.strip_suffix('Z').unwrap_or(rest);
     let (time, millis) = match time.split_once('.') {
         Some((time, fraction)) => {
@@ -349,7 +301,6 @@ pub(crate) fn parse_iso_ms(stamp: &str) -> Option<i64> {
     Some(((days * 24 + hour) * 60 + minute) * 60_000 + second * 1000 + millis)
 }
 
-/// Days since 1970-01-01, by Howard Hinnant's civil-date algorithm.
 fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let year = year - i64::from(month <= 2);
     let era = year.div_euclid(400);
@@ -359,7 +310,6 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + day_of_era - 719_468
 }
 
-/// Both agents write content as a string or as typed parts.
 fn content_text(content: &Value) -> String {
     if let Some(text) = content.as_str() {
         return text.to_string();
@@ -412,7 +362,6 @@ fn codex_sources() -> Vec<(i64, ChatSource)> {
     codex_threads(&db)
         .unwrap_or_default()
         .into_iter()
-        // Both agents run orx's throwaway children in a temp directory.
         .filter(|chat| !chat.cwd.as_deref().is_some_and(is_temporary))
         .map(|chat| (chat.updated_at, ChatSource::Codex(chat)))
         .collect()
@@ -445,7 +394,6 @@ fn codex_threads(db: &Path) -> Result<Vec<NativeChat>> {
             native_id: row.get(0)?,
             title: row.get(1)?,
             cwd: row.get(2)?,
-            // Codex stores whole seconds here; orx timestamps are milliseconds.
             updated_at: row.get::<_, i64>(3)? * 1000,
         })
     })?;
@@ -460,7 +408,6 @@ fn modified_ms(meta: &std::fs::Metadata) -> i64 {
         .unwrap_or_default()
 }
 
-/// The newest match in the tail — a title is rewritten as the chat goes on.
 fn probe_tail(path: &Path, pick: impl Fn(&Value) -> Option<String>) -> Option<String> {
     read_window(path, true).and_then(|text| pick_lines(&text, true, pick))
 }
@@ -483,8 +430,6 @@ fn pick_lines(
     }
 }
 
-/// A bounded read of one end of a transcript: these files reach hundreds of
-/// megabytes, and the picker only needs to name them.
 fn read_window(path: &Path, tail: bool) -> Option<String> {
     let mut file = std::fs::File::open(path).ok()?;
     let len = file.metadata().ok()?.len();

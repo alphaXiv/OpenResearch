@@ -26,7 +26,6 @@ const COMMAND_ICONS: Record<ComposerCommandName, LucideIcon> = {
   side: MessagesSquare,
 };
 
-/** Skills never share a command's name (see `commandsForHarness`), so the name alone picks the icon. */
 export function CommandIcon({ name, className }: { name: string; className?: string }) {
   const Icon = isComposerCommand(name) ? COMMAND_ICONS[name] : WandSparkles;
   return <Icon size={16} strokeWidth={1.5} className={className} aria-hidden="true" />;
@@ -43,7 +42,6 @@ function SkillLabel({ name }: { name: string }) {
 
 const CITED_CONTEXT = new RegExp(`${PAPER_LINK.source}|${CITED_ID.source}`, "g");
 
-/** Papers, message refs and chat ids in a user's message, as links to them. */
 function withCitedContext(text: string): ReactNode[] {
   const nodes: ReactNode[] = [];
   let last = 0;
@@ -77,7 +75,6 @@ function chipSegments(text: string, isCommand: (name: string) => boolean): React
   });
 }
 
-/** A skill's instructions, previewed beside the composer chip `anchor`. */
 export function SkillPreviewCard({
   id,
   anchor,
@@ -150,7 +147,6 @@ export function SkillPreviewCard({
   );
 }
 
-/** A sent message's text with every known `/command` rendered as a chip. */
 export function MessageWithChips({
   text,
   isCommand,

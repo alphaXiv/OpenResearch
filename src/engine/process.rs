@@ -1,6 +1,3 @@
-//! Identity of a local submitter subprocess (§2 fence): pid plus the OS start stamp, so a
-//! reused pid never passes for the process that was recorded.
-
 use std::io;
 use std::time::Duration;
 
@@ -13,7 +10,6 @@ pub fn identity(pid: u32) -> Option<SubmitterIdentity> {
         .map(|starttime| SubmitterIdentity { pid, starttime })
 }
 
-/// Kills the submitter if it is still the recorded process; true once it is provably gone.
 pub async fn ensure_gone(submitter: &SubmitterIdentity) -> bool {
     for _ in 0..50 {
         match start_stamp(submitter.pid) {
@@ -41,7 +37,6 @@ fn start_stamp(pid: u32) -> io::Result<Option<u64>> {
         .rsplit_once(')')
         .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
     let fields: Vec<&str> = fields.split_whitespace().collect();
-    // Field 3 is the state and field 22 the start time; a zombie has already exited.
     if fields.first() == Some(&"Z") {
         return Ok(None);
     }
@@ -93,7 +88,6 @@ fn kill(submitter: &SubmitterIdentity) {
         return;
     };
     if identity(submitter.pid).as_ref() == Some(submitter) {
-        // The stat→kill race is accepted on Unix, where no portable handle pins the PID.
         // SAFETY: kill only sends a signal; `pid` is the submitter's positive pid, never a group.
         unsafe { libc::kill(pid, libc::SIGKILL) };
     }
@@ -161,7 +155,6 @@ fn kill(submitter: &SubmitterIdentity) {
         TerminateProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
     };
 
-    // The handle pins the process, so the identity check and the kill name the same one.
     let _ = with_process(
         submitter.pid,
         PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,

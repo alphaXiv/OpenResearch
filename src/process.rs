@@ -9,10 +9,6 @@ use std::path::{Path, PathBuf};
 
 use crate::local::shell_env;
 
-/// `program` as the user's terminal would start it: a bare name found where
-/// detection looks ([`shell_env::find`]), and the child given the shell's PATH
-/// and the directory overrides app mode imported. Under test every home the
-/// child could resolve is inside the temp root unless the caller sets it.
 #[allow(clippy::disallowed_methods)]
 pub fn command(program: impl AsRef<OsStr>) -> std::process::Command {
     let mut command = std::process::Command::new(resolve(program.as_ref()));
@@ -22,7 +18,6 @@ pub fn command(program: impl AsRef<OsStr>) -> std::process::Command {
     shell_env::export_to(|key, value| {
         command.env(key, value);
     });
-    // AppRun's loader path belongs to its webview, not host executables.
     if let Some((var, value)) = shell_env::host_gui_env()
         .into_iter()
         .find(|(var, _)| *var == "LD_LIBRARY_PATH")
@@ -35,12 +30,10 @@ pub fn command(program: impl AsRef<OsStr>) -> std::process::Command {
     command
 }
 
-/// [`command`], for tokio.
 pub fn tokio_command(program: impl AsRef<OsStr>) -> tokio::process::Command {
     command(program).into()
 }
 
-/// A child opens the executable so parallel forks of orx cannot inherit its writer.
 #[cfg(unix)]
 pub(crate) fn write_executable(
     path: &Path,
@@ -80,7 +73,6 @@ pub(crate) fn write_executable(
     fs::set_permissions(path, Permissions::from_mode(mode))
 }
 
-/// How long an agent CLI gets, at each step of ending it, to exit on its own.
 pub(crate) const AGENT_EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Waits for an agent CLI whose input the caller closed to exit on its own, then
@@ -94,8 +86,6 @@ pub(crate) async fn let_agent_exit(child: &mut tokio::process::Child, group: Opt
     }
 }
 
-/// Sends SIGTERM to an agent CLI's process group (or the child alone, without one) and
-/// waits a moment for it to exit. Windows has no such request, so there it does nothing.
 pub(crate) async fn ask_agent_to_stop(child: &mut tokio::process::Child, group: Option<u32>) {
     #[cfg(unix)]
     {
@@ -115,9 +105,6 @@ pub(crate) async fn ask_agent_to_stop(child: &mut tokio::process::Child, group: 
     let _ = (child, group);
 }
 
-/// [`let_agent_exit`] for a throwaway agent CLI the caller has its answer from and whose
-/// input it closed, reading what it still prints so a closed pipe never cuts its exit
-/// short. Dropping `child` kills whatever is left.
 pub(crate) async fn let_probe_exit(
     mut child: tokio::process::Child,
     mut output: impl tokio::io::AsyncRead + Unpin + Send + 'static,
@@ -129,10 +116,6 @@ pub(crate) async fn let_probe_exit(
     drain.abort();
 }
 
-/// What an agent CLI printed and how it exited, if it finished by `deadline`; `None` when
-/// it did not, after [`ask_agent_to_stop`]ping it, since a CLI this slow may be saving a
-/// refreshed sign-in. Its output must be piped. Detached, so a caller that gives up never
-/// drops, and so kills, the child.
 pub(crate) async fn agent_output_by(
     child: tokio::process::Child,
     deadline: tokio::time::Instant,
@@ -182,7 +165,6 @@ async fn exits_within_grace(child: &mut tokio::process::Child) -> bool {
         .is_ok_and(|status| status.is_ok())
 }
 
-/// Waits for a child, killing and reaping it when the deadline expires.
 #[cfg(not(unix))]
 pub(crate) fn wait_with_timeout(
     child: &mut std::process::Child,

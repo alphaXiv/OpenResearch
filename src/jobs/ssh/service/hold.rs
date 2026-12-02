@@ -1,11 +1,3 @@
-//! Windows OpenSSH has no ControlMaster, so the engine's authenticated `ssh` to an orx-host
-//! root runs here instead of in `orx up`. A restarted server attaches to it again; it ends when
-//! the user signs out, Connect replaces it, or no server has attached for `IDLE`.
-//!
-//! `hold_start` spawns it and splices the unframed bootstrap until the engine hangs up after
-//! `ORX1 ready`; each `hold_attach` then carries whole orx-host frames, so a server that dies
-//! mid-frame never leaves a partial frame on the session.
-
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -28,14 +20,11 @@ pub(super) type Registry = Mutex<HashMap<String, Arc<Held>>>;
 pub(super) struct Held {
     child: Mutex<Child>,
     stdin: Mutex<ChildStdin>,
-    /// Read raw by the bootstrap, then by the frame pump the first attach starts once the
-    /// bootstrap lets go of it.
     stdout: Mutex<Option<ChildStdout>>,
     sink: std::sync::Mutex<Option<mpsc::Sender<Vec<u8>>>>,
     attachment: watch::Sender<u64>,
     detached: std::sync::Mutex<Option<Instant>>,
     stderr: Arc<std::sync::Mutex<Vec<u8>>>,
-    /// Whether the target, not a jump host, accepted the login.
     authenticated: Arc<AtomicBool>,
     stderr_reader: std::sync::Mutex<Option<JoinHandle<()>>>,
 }
@@ -77,7 +66,6 @@ pub(super) async fn serve(registry: &Registry, operation: &Value, mut stream: Tc
     }
 }
 
-/// Ends logins whose `ssh` exited, or that no server has attached to for `IDLE`.
 pub(super) async fn sweep(registry: &Registry) {
     loop {
         tokio::time::sleep(crate::config::paced(Duration::from_secs(60))).await;
@@ -204,7 +192,6 @@ async fn bootstrap(held: &Held, mut stream: TcpStream) {
     };
     let mut stdin = held.stdin.lock().await;
     let (mut from_server, mut to_server) = stream.split();
-    // The engine hangs up once `ORX1 ready` arrives, before orx-host has more to say.
     tokio::select! {
         _ = tokio::io::copy(&mut from_server, &mut *stdin) => {}
         _ = tokio::io::copy(stdout, &mut to_server) => {}
@@ -249,8 +236,6 @@ async fn relay(held: &Arc<Held>, stream: TcpStream) {
     }
 }
 
-/// Forwards whole frames to the attached server; while none is attached, replies to a server
-/// that went away are dropped.
 async fn pump(held: Arc<Held>, mut stdout: ChildStdout) {
     while let Ok(frame) = read_frame(&mut stdout).await {
         let sink = held.sink.lock().unwrap().clone();
@@ -258,11 +243,9 @@ async fn pump(held: Arc<Held>, mut stdout: ChildStdout) {
             let _ = sink.send(frame).await;
         }
     }
-    // Ends the attached server's stream, so it sees the login end at once.
     held.sink.lock().unwrap().take();
 }
 
-/// One length-prefixed orx-host frame, prefix included.
 async fn read_frame(reader: &mut (impl AsyncRead + Unpin)) -> Result<Vec<u8>> {
     let mut frame = vec![0; 4];
     reader.read_exact(&mut frame).await?;

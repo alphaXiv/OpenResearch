@@ -1,10 +1,6 @@
-//! The run view an agent writes: markup orx parses, checks and serves as a tree. The markup is
-//! stored as written and the tree is derived from it on every read, never stored beside it.
-
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
-/// The elements this orx draws; grows as the slices that feed new blocks land.
 pub(crate) const ELEMENTS: &[&str] = &[
     "signal", "view", "chart", "series", "stats", "table", "text", "cells", "bars", "media",
 ];
@@ -25,8 +21,6 @@ const BLOCK: [&str; 2] = ["phase", "title"];
 const CHART: [&str; 9] = [
     "y", "x", "from", "by", "x-scale", "y-scale", "x-range", "mark", "ghost",
 ];
-/// How a stats block or a signal compares with the parent's run: at the same stage and step, or
-/// with the value the parent ended with.
 const VS: [&str; 2] = ["step", "final"];
 
 pub(super) fn outcome(value: &Value) -> &str {
@@ -62,7 +56,6 @@ fn text_signals(text: &str) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
-/// Where in the markup something is wrong, and what.
 #[derive(Debug)]
 pub(crate) struct Problem {
     pub line: u32,
@@ -71,7 +64,6 @@ pub(crate) struct Problem {
 }
 
 impl Problem {
-    /// The whole error an agent reads: where, what, and the command that fixes it.
     pub(crate) fn text(&self, source: &str, fix: &str) -> String {
         format!(
             "View {source}:{}:{}: {}. {fix}",
@@ -88,7 +80,6 @@ enum Kind {
     Outcome(String),
 }
 
-/// A name the view draws, to be checked against what runs report.
 #[derive(Debug)]
 struct Reference {
     path: String,
@@ -98,7 +89,6 @@ struct Reference {
     name: String,
 }
 
-/// A view as parsed: its tree and every name it refers to.
 #[derive(Debug)]
 pub(crate) struct Compiled {
     pub tree: Value,
@@ -106,7 +96,6 @@ pub(crate) struct Compiled {
     declared: Vec<String>,
 }
 
-/// What a run, or the runs of an experiment, reported: measures, and tables with their columns.
 #[derive(Debug, Default)]
 pub(crate) struct Seen {
     pub signals: Vec<String>,
@@ -167,9 +156,6 @@ fn listed<'a>(names: impl IntoIterator<Item = &'a String>) -> String {
 }
 
 impl Compiled {
-    /// Every name the view draws that the runs did not report. A name is pending while nothing of
-    /// its kind was reported (or, for a declared signal, until it is): it may arrive in a later
-    /// stage. Returns the pending names, or the first name that cannot be right.
     pub(crate) fn check(&self, seen: &Seen) -> Result<Vec<String>, Problem> {
         self.check_with_patterns(seen, &Seen::default())
     }
@@ -234,7 +220,6 @@ struct Parser<'a> {
     references: Vec<Reference>,
 }
 
-/// The markup is wrapped in this element, on the first line, to parse it as one document.
 const WRAPPER: &str = "<orx>";
 
 impl Parser<'_> {
@@ -277,7 +262,6 @@ impl Parser<'_> {
         });
     }
 
-    /// The element's attributes, each one this element accepts.
     fn attributes<'n>(
         &self,
         node: roxmltree::Node<'n, 'n>,
@@ -844,8 +828,6 @@ impl Parser<'_> {
     }
 }
 
-/// Parses and checks the markup's own rules; [`Compiled::check`] then checks its names against
-/// what runs reported.
 pub(crate) fn compile(markup: &str) -> Result<Compiled, Problem> {
     let first = |message: String| Problem {
         line: 1,
@@ -1031,7 +1013,6 @@ fn escape(text: &str) -> String {
         .replace('<', "&lt;")
 }
 
-/// The markup that draws `tree`, for a view orx derived rather than one an agent wrote.
 pub(crate) fn markup(tree: &Value) -> String {
     let names = |value: &Value| {
         value
@@ -1139,14 +1120,12 @@ pub(crate) fn markup(tree: &Value) -> String {
     lines.join("\n") + "\n"
 }
 
-/// The experiment's monitor settings' version, for `If-Match`: changes with every write.
 pub(crate) fn etag(raw: Option<&str>) -> String {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(raw.unwrap_or_default().as_bytes());
     format!("\"{}\"", &format!("{digest:x}")[..16])
 }
 
-/// The view's markup in the experiment's stored monitor settings.
 pub(crate) fn stored(experiment: &str, raw: Option<&str>) -> crate::error::Result<Option<String>> {
     let Some(raw) = raw else {
         return Ok(None);
@@ -1157,7 +1136,6 @@ pub(crate) fn stored(experiment: &str, raw: Option<&str>) -> crate::error::Resul
     Ok(settings["view"].as_str().map(str::to_owned))
 }
 
-/// The patterns in the experiment's stored monitor settings.
 pub(crate) fn stored_patterns(
     experiment: &str,
     raw: Option<&str>,
@@ -1178,7 +1156,6 @@ pub(crate) fn stored_patterns(
     })
 }
 
-/// The stage plan in the experiment's stored monitor settings; empty when none is declared.
 pub(crate) fn stored_plan(
     experiment: &str,
     raw: Option<&str>,
@@ -1197,10 +1174,8 @@ pub(crate) fn stored_plan(
     }
 }
 
-/// The keys `--config` takes; this orx reads no other.
 const CONFIG_KEYS: [&str; 4] = ["plan", "rules", "brief", "watch"];
 
-/// What the watcher's brief may say, by label: each label's text at most a few sentences.
 pub(crate) const BRIEF_LABELS: [&str; 6] = [
     "question",
     "healthy",
@@ -1209,24 +1184,17 @@ pub(crate) const BRIEF_LABELS: [&str; 6] = [
     "from_parent",
     "decided",
 ];
-/// A brief's whole text, in UTF-8 bytes: about 800 tokens.
 const MAX_BRIEF: usize = 3200;
-/// The bounds of the watcher's gaps, in seconds: `minGapS` between looks a change brings,
-/// `maxGapS` the longest silence while a run keeps printing.
 const GAPS: [(&str, u64, u64); 2] = [("minGapS", 30, 3600), ("maxGapS", 60, 86_400)];
 
-/// What a configuration an agent gave sets, by key; a key left out is `None`.
 #[derive(Debug, Default)]
 pub(crate) struct Config {
     pub plan: Option<Vec<orx_signals::Stage>>,
     pub rules: Option<Vec<super::rules::Rule>>,
-    /// An empty brief clears it.
     pub brief: Option<Map<String, Value>>,
-    /// An empty object clears it.
     pub watch: Option<Map<String, Value>>,
 }
 
-/// A configuration as an agent gave it, or why it cannot be used.
 pub(crate) fn config_of(given: &Value, source: &Source, fix: &str) -> Result<Config, Refusal> {
     let file = source.config.unwrap_or("<config>");
     let refuse = |why: String| Refusal::Invalid(format!("Config {file}: {why}. {fix}"));
@@ -1316,7 +1284,6 @@ pub(crate) fn config_of(given: &Value, source: &Source, fix: &str) -> Result<Con
     })
 }
 
-/// Patterns as an agent gave them, compiled, or why they cannot be used.
 pub(crate) fn patterns(
     given: &Value,
     source: &Source,
@@ -1353,7 +1320,6 @@ pub(crate) fn patterns(
     Ok((config, compiled))
 }
 
-/// Why a view request was refused, each with the status the API answers it with.
 #[derive(Debug)]
 pub(crate) enum Refusal {
     Missing(String),
@@ -1370,7 +1336,6 @@ pub(crate) enum ChartEdit {
     Smooth { signal: String, weight: Option<f64> },
 }
 
-/// Patch just the selected attribute so an agent's formatting and comments survive.
 pub(crate) fn edit_chart(markup: &str, block: usize, edit: ChartEdit) -> Result<String, Refusal> {
     let unreadable = || {
         Refusal::Invalid("This chart's view couldn't be read. Reopen the run and try again.".into())
@@ -1452,13 +1417,9 @@ impl From<crate::error::Error> for Refusal {
     }
 }
 
-/// How an error names the markup and the command that fixes it: the file it came from, else
-/// standard input.
 pub(crate) struct Source<'a> {
     pub file: Option<&'a str>,
-    /// The file the patterns came from.
     pub patterns: Option<&'a str>,
-    /// The file the configuration came from.
     pub config: Option<&'a str>,
 }
 
@@ -1477,7 +1438,6 @@ impl Source<'_> {
 
 const NEWEST_RUNS: usize = 16;
 
-/// What the experiment's newest runs reported, with the newest run that reported anything.
 fn seen_on(
     store: &crate::store::Store,
     experiment: &str,
@@ -1506,13 +1466,11 @@ fn experiment_of(
         .ok_or_else(|| Refusal::Missing(format!("Experiment {id} not found.")))
 }
 
-/// The raw settings' version, even when this orx cannot describe the saved view.
 pub(crate) fn raw_etag(store: &crate::store::Store, id: &str) -> Result<String, Refusal> {
     experiment_of(store, id)?;
     Ok(etag(store.run_monitor_json(id)?.as_deref()))
 }
 
-/// The saved markup and its tree, or the default drawn from the newest run's first signal.
 pub(crate) fn described(store: &crate::store::Store, id: &str) -> Result<Value, Refusal> {
     experiment_of(store, id)?;
     let raw = store.run_monitor_json(id)?;
@@ -1563,8 +1521,6 @@ fn view_of(store: &crate::store::Store, id: &str, raw: Option<&str>) -> Result<V
     )
 }
 
-/// Saves the view's `markup` if it parses and names only signals the experiment's runs
-/// reported or may still report, and `patterns` if each compiles. Omitted settings are kept.
 pub(crate) fn set(
     store: &crate::store::Store,
     id: &str,
@@ -1714,8 +1670,6 @@ pub(crate) fn set(
     Ok(answer)
 }
 
-/// `POST /api/v2/runs/:id/view/check`: checks `markup`, or the view its experiment saved, against
-/// what the run reported, and says what it reported.
 pub(crate) fn check(
     store: &crate::store::Store,
     run: &str,
@@ -2531,7 +2485,6 @@ pub(crate) fn instrumentation(
             .is_some_and(|start| now.saturating_sub(start) >= 120_000)
     };
     if let Some(replay) = replay {
-        // A live writer can advance beyond the fold whose view is being checked.
         let complete = replay.coverage.complete
             || (snapshot.is_some_and(|known| replay.cursor.offset >= known.cursor.offset)
                 && replay
@@ -2727,7 +2680,6 @@ pub(crate) fn instrumentation(
     problems
 }
 
-/// The run's log as it reads now, folded afresh with `patterns`, counting what each matched.
 pub(crate) async fn fold_for_check<F, Fut>(
     id: &str,
     patterns: std::sync::Arc<orx_signals::Patterns>,

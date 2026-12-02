@@ -64,13 +64,11 @@ export interface QuestionReplies {
   prompts: ReadonlySet<string>;
 }
 
-// Codex stores async replies with a question preamble intended for the agent.
 export function questionReplies(messages: ChatMessage[]): QuestionReplies {
   const textById = new Map<string, string>();
   const questionById = new Map<string, string>();
   const prompts = new Set<string>();
   const pending = new Map<string, { id: string; answer: string; question: string }>();
-  // A held card an agent answered is followed by that chat's steered answer.
   const answeredBy = new Map<string, string>();
   const originalQuestions = new Map<string, string>();
   for (const part of messages.flatMap((message) => message.parts)) {
@@ -120,7 +118,6 @@ export function questionReplies(messages: ChatMessage[]): QuestionReplies {
 
 const questionsInTurn = new WeakMap<ChatMessage, { cards: ChatMessage[]; message: ChatMessage }>();
 
-/** Claude's held question cards ride their own messages; each takes the place of the tool call that asked it. */
 export function questionsInPlace(messages: ChatMessage[]): ChatMessage[] {
   const toolOwners = new Map<string, ChatMessage>();
   const cardsByTool = new Map<string, ChatMessage[]>();
@@ -133,7 +130,6 @@ export function questionsInPlace(messages: ChatMessage[]): ChatMessage[] {
   for (const message of messages) {
     const only = message.parts.length === 1 ? message.parts[0] : undefined;
     const isCard = only?.prompt?.kind === "question" && only.id.startsWith("perm_");
-    // One question of a batch is `perm_{toolId}_{index}`.
     const cardId = isCard ? only.id.slice("perm_".length) : "";
     const toolId = toolOwners.has(cardId) ? cardId : cardId.replace(/_\d+$/, "");
     const turn = isCard ? toolOwners.get(toolId) : undefined;
@@ -161,20 +157,16 @@ export function questionsInPlace(messages: ChatMessage[]): ChatMessage[] {
   });
 }
 
-/** Whether a part paints anything in the transcript. */
 export function partIsVisible(part: ChatPart, activePermissionId?: string | null): boolean {
-  // The persisted marker still delimits stopped turns for history consumers.
   if (part.type === "tool" && part.tool?.toLowerCase() === "interrupted") return false;
   if (part.type === "prompt") {
     if (!part.prompt) return false;
     if (part.prompt.kind === "permission") {
       if (part.prompt.resolved) return false;
-      // Without a selected prompt, keep unresolved permissions visible as tail boundaries.
       if (activePermissionId !== undefined) return part.id === activePermissionId;
     }
     return true;
   }
-  // Hidden reasoning must not displace a visible tool tail during brief thinking bursts.
   if (part.type === "reasoning") return false;
   if (part.type === "text") return Boolean(part.text) || Boolean(part.orx);
   return true;
@@ -203,7 +195,6 @@ export function splitResponseTurn(message: ChatMessage) {
   };
 }
 
-/** The last visible part, when it is a non-errored tool. */
 export function partsTailToolId(parts: ChatPart[]): string | null {
   for (let index = parts.length - 1; index >= 0; index--) {
     const part = parts[index];
@@ -227,7 +218,6 @@ export function streamTailIsText(messages: ChatMessage[]): boolean {
   for (let index = message.parts.length - 1; index >= 0; index--) {
     const part = message.parts[index];
     if (part.type === "steer" || isTurnStatusPart(part)) continue;
-    // Hidden reasoning ends a text tail so Thinking can show while generation pauses.
     return part.type === "text" && Boolean(part.text);
   }
   return false;
@@ -236,7 +226,6 @@ export function streamTailIsText(messages: ChatMessage[]): boolean {
 function finalAnswerIndex(parts: ChatPart[], streaming: boolean): number {
   let finalIndex = parts.findIndex((part) => part.type === "text" && part.phase === "final_answer" && (streaming || partIsVisible(part)));
   if (finalIndex < 0 && !streaming && !parts.some((part) => part.phase)) {
-    // Older transcripts have no phase: only the trailing text can be the answer.
     for (let index = parts.length - 1; index >= 0; index--) {
       const part = parts[index];
       if (part.type === "reasoning") continue;
@@ -248,7 +237,6 @@ function finalAnswerIndex(parts: ChatPart[], streaming: boolean): number {
 }
 
 export function splitTurnParts(parts: ChatPart[], streaming: boolean): { work: ChatPart[]; answer: ChatPart[] } {
-  // Keep unanswered prompts in the visible conversation.
   if (parts.some((part) => part.type === "prompt" && !part.prompt?.resolved)) {
     return { work: [], answer: parts };
   }
@@ -281,7 +269,6 @@ export function groupResponseMessages(messages: ChatMessage[], previousGroups: C
 
 export function splitResponseParts(messages: ChatMessage[], streaming: boolean, replies?: QuestionReplies) {
   const questions = messages.flatMap((message) => message.parts.filter((part) => part.prompt?.kind === "question"));
-  // A standalone approval would otherwise displace the answer and collapse the activity above it.
   const approvals: ChatPart[] = [];
   const responseMessages = messages.flatMap((original) => {
     const isApproval = (part: ChatPart) => part.type === "prompt" && part.prompt?.kind === "permission";
@@ -307,8 +294,6 @@ export function splitResponseParts(messages: ChatMessage[], streaming: boolean, 
   const turns = responseMessages.map((message, index) => {
     const active = streaming && index === responseMessages.length - 1;
     const split = splitTurnParts(message.parts, active);
-    // A continuation's commentary belongs to activity until it has an answer.
-    // A message the user wrote into it stays visible with what follows.
     if (responseMessages.length > 1 && active && !message.parts.some((part) =>
       (part.type === "text" && part.phase === "final_answer" && Boolean(part.text))
       || (part.type === "prompt" && !part.prompt?.resolved))) {
@@ -324,12 +309,10 @@ export function splitResponseParts(messages: ChatMessage[], streaming: boolean, 
     id: turn.message.id,
     parts: turn === current ? turn.work : [...turn.work, ...turn.answer],
   }));
-  // Once the turn ends, a question stays in the activity between where it was asked and the agent's reply to it.
   const answeredQuestion = (part: ChatPart) => streaming && ((part.type === "steer" && replies?.textById.has(part.id)) || (part.type === "prompt"
     && part.prompt?.kind === "question" && part.prompt.resolved
     && ((part.prompt.answers?.length ?? 0) > 0 || Boolean(part.prompt.note) || part.prompt.approved === false)));
   return {
-    // In the order asked: a question answered after `current` follows it.
     answer: [
       ...turns.flatMap((turn, index) => [
         ...work[index].parts.filter(answeredQuestion),
@@ -354,7 +337,6 @@ function textPartsText(parts: ChatPart[]): string {
     .join("\n\n");
 }
 
-/** The answer an assistant turn gave, without its commentary or tool work. */
 export function responseText(message: ChatMessage): string {
   return textPartsText(splitTurnParts(message.parts, false).answer);
 }
@@ -368,7 +350,6 @@ export function lastResponseText(messages: ChatMessage[]): string {
   return "";
 }
 
-/** `null` when the chat has no text to export yet. */
 export function transcriptMarkdown(
   title: string,
   messages: ChatMessage[],
@@ -395,7 +376,6 @@ export function transcriptFileName(title: string): string {
 const isModelAccessLimit = (error: string) =>
   /^(?:(?:ActionRequiredError:\s*)?Named models unavailable\b|ZCode turn failed:\s*1113\b)/i.test(error.trim());
 
-// Older Claude transcripts stored the synthetic quota notice as text and errors.
 const isClaudeQuotaNotice = (text: string) =>
   (/^(?:claude: )?you(?:'ve| have) reached your .+ limit\./i.test(text.trim()) && text.includes("claude.ai/settings/usage"))
   || /^(?:claude: )?you(?:'ve| have) hit your session limit · resets /i.test(text.trim());
@@ -404,7 +384,6 @@ export function isModelAccessLimitPart(part: ChatPart): boolean {
   return part.type === "tool" && part.tool === "error" && isModelAccessLimit(part.state?.error ?? "");
 }
 
-/** Whether a turn's failure means the account ran out of usage or model access. */
 export function isUsageLimitError(errorKind: unknown, error: string): boolean {
   return errorKind === "claude_usage_limit" || isModelAccessLimit(error) || isClaudeQuotaNotice(error)
     || /usageLimitExceeded|rateLimitExceeded|insufficient_quota|(?:usage|rate|session) limit|(?:exceeded|exhausted) (?:your |the |current )*quota|insufficient (?:credits|balance)|(?:credit|quota)[ _-](?:exhausted|exceeded)/i.test(error);

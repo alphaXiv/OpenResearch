@@ -10,7 +10,6 @@ export function sidebarFitsWithPanel(width: number, railWidth: number): boolean 
   return width >= railWidth + CHAT_MIN_SPACE + PANEL_MIN_WIDTH;
 }
 
-/** The widest the sidebar can grow before an open panel would hide it. */
 export const railWidthBesidePanel = (width: number) => width - CHAT_MIN_SPACE - PANEL_MIN_WIDTH;
 
 export function panelMaxWidth(width: number, sidebarWidth: number): number {

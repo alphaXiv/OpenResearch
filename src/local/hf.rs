@@ -1,5 +1,3 @@
-//! Hugging Face Jobs launch intents. The engine adds the job's tokens as secrets at launch.
-
 use std::collections::HashMap;
 
 use crate::commands::exp::default_hf_image;
@@ -8,7 +6,6 @@ use crate::error::{anyhow, Result};
 use crate::jobs::huggingface as hf;
 use crate::store::LaunchSpec;
 
-/// Requires `--flavor`; the namespace is the chosen one (`ORX_HF_NAMESPACE`), else the token's account.
 pub async fn launch_spec(
     args: &crate::ExpRunArgs,
     _source: &SourceSnapshot,
@@ -22,7 +19,6 @@ pub async fn launch_spec(
              Priced per minute on your Hugging Face account."
         )
     })?;
-    // HF's own 30m default is a footgun.
     let timeout_seconds = match &args.timeout {
         Some(t) => hf::parse_timeout(t)?,
         None => 4 * 3600,

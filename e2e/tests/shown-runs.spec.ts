@@ -1,6 +1,5 @@
 import { expect as baseExpect, send, test } from '../src/test.ts'
 
-// Run submission and agent replies share the busy-machine budget used by the run monitor specs.
 const expect = baseExpect.configure({ timeout: 30_000 })
 
 test('an ended run stays in both windows until dismissed, and survives a failed result reply until Continue', async ({ page, browser, project, agent, runs, orx }) => {

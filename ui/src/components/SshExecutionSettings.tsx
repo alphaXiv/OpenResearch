@@ -9,7 +9,6 @@ import { showRemoteHostDialog } from "./RemoteHostDialog";
 import { Button, Input, Spinner } from "./ui";
 import { errorText } from "../errorText";
 
-/** Saves a compute host from a hostname or the ssh command the user already runs. */
 export function AddSshHost() {
   const workspace = useWorkspace();
   const add = useMutate(mutAddComputeHost);

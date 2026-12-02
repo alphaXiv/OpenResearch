@@ -24,7 +24,6 @@ type OpenRun = (runId: string, intent: TabOpenIntent, seek?: LogSeek) => void;
 
 export type StripMonitor = { status: "loading" } | { status: "error"; retry: () => void; data: RunMonitor | null } | { status: "ready"; data: RunMonitor } | null;
 
-/** The chart a live run is drawn by: the view's first in the current stage with a line of its own to draw. */
 export function liveChart(live: boolean, data: RunMonitor | null): ChartBlock | undefined {
   if (!live || !data) return undefined;
   const phase = data.progress ? data.phases[data.progress.phase]?.name : undefined;
@@ -51,7 +50,6 @@ function Hero({ model, monitor, block }: { model: RunModel; monitor: RunMonitor 
   );
 }
 
-/** A contact notice's first action as a compact button, the rest in its menu. */
 function ContactActions({ actions }: { actions: ContactAction[] }) {
   const { portalContainer } = useContext(WorkspaceDomContext);
   const main = actions.at(0);
@@ -101,7 +99,6 @@ export function RunStrip({ model, monitor, agent, label, open, onToggle, onOpenR
   const flag = model.flag?.record;
   const contact = useRunContact(model.run);
   const shownContact = model.notice ? contact : null;
-  // The header's sentence and buttons already say a host is down or needs signing in to.
   const cause = model.notice?.kind !== "unreachable" && model.notice?.kind !== "needs_auth";
   const notice = shownContact && Boolean(shownContact.rentalBilling || cause && shownContact.detail || shownContact.next);
   const hero = !flag && (chart || model.headline?.known);

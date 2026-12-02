@@ -1,5 +1,3 @@
-//! GitHub CLI calls for optional project publication.
-
 use std::time::Duration;
 
 use serde_json::Value;

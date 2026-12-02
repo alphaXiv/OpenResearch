@@ -9,7 +9,6 @@ export const Route = createFileRoute("/projects/$projectId")({
   beforeLoad: ({ location }) => { if (!parseDestination(location.pathname)) throw notFound(); },
   loader: ({ context: { workspace, queryClient, isInitialLoad }, params: { projectId }, preload }) => {
     if (!preload && isInitialLoad()) return;
-    // Start project queries without blocking the layout route so switching projects on a new chat never blanks App with RoutePending.
     void queryClient.prefetchQuery(workspace.queries.listProjectsQuery());
     void queryClient.prefetchQuery(workspace.queries.getUiStateQuery());
     void queryClient.prefetchQuery(workspace.queries.getProjectUiStateQuery(projectId));
