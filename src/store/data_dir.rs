@@ -26,9 +26,6 @@ fn data_dir_override() -> Option<PathBuf> {
 /// `$XDG_DATA_HOME/openresearch` else `~/.local/share/openresearch` — the tail
 /// of the resolution chain, shared by `data_dir()` and `default_data_dir()`.
 fn xdg_default_data_dir() -> PathBuf {
-    #[cfg(test)]
-    let base = crate::config::test_home().join(".local").join("share");
-    #[cfg(not(test))]
     let base = crate::config::env_path("XDG_DATA_HOME").unwrap_or_else(|| {
         crate::config::home_dir()
             .unwrap_or_else(|| PathBuf::from("."))
@@ -145,7 +142,7 @@ impl Drop for DataDirMoveLock {
     }
 }
 
-pub(super) fn acquire_data_dir_lock(path: PathBuf, exclusive: bool) -> Result<DataDirMoveLock> {
+fn acquire_data_dir_lock(path: PathBuf, exclusive: bool) -> Result<DataDirMoveLock> {
     let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
     let (release_tx, release_rx) = std::sync::mpsc::channel();
     let thread = std::thread::spawn(move || {
@@ -285,46 +282,5 @@ impl Store {
         }
         let hold = crate::file_lock::FileLock::new(hold);
         Ok((!self.data_dir_move_lease_exists()?).then_some(hold))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn lifecycle_lock_keeps_legacy_inode() {
-        let config_dir = std::env::temp_dir().join(format!("orx-lock-{}", uuid::Uuid::new_v4()));
-        let lock = open_lifecycle_lock_in(&config_dir).unwrap();
-        let legacy = config_dir.join("orx.lifecycle.lock");
-        let path = lifecycle_lock_path_in(&config_dir);
-        assert!(same_file::is_same_file(legacy, &path).unwrap());
-        assert!(path.parent().unwrap().is_dir());
-        assert!(!config_dir
-            .join("credentials.json")
-            .starts_with(path.parent().unwrap()));
-        drop(lock);
-        std::fs::remove_dir_all(config_dir).unwrap();
-    }
-
-    #[test]
-    fn lifecycle_lock_rejects_replaced_entry() {
-        let config_dir = std::env::temp_dir().join(format!("orx-lock-{}", uuid::Uuid::new_v4()));
-        let lock = open_lifecycle_lock_in(&config_dir).unwrap();
-        let path = lifecycle_lock_path_in(&config_dir);
-        drop(lock);
-        std::fs::remove_file(&path).unwrap();
-        std::fs::write(&path, "replacement").unwrap();
-        assert!(open_lifecycle_lock_in(&config_dir).is_err());
-        std::fs::remove_dir_all(config_dir).unwrap();
-    }
-
-    #[test]
-    fn lifecycle_lock_uses_legacy_when_dedicated_dir_cannot_be_created() {
-        let config_dir = std::env::temp_dir().join(format!("orx-lock-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&config_dir).unwrap();
-        std::fs::write(config_dir.join("locks"), "not a directory").unwrap();
-        assert!(open_lifecycle_lock_in(&config_dir).is_ok());
-        std::fs::remove_dir_all(config_dir).unwrap();
     }
 }

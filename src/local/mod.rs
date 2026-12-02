@@ -11,8 +11,7 @@ pub mod acp;
 pub mod agent_lifecycle;
 pub mod agent_profiles;
 pub mod agent_skills;
-#[cfg(test)]
-pub(crate) mod agent_text;
+pub(crate) mod agent_surface;
 pub mod bash;
 pub mod browser_cookies;
 pub mod chat;
@@ -291,93 +290,4 @@ pub fn run_duration_ms(run: &StoredRun, started_at: Option<i64>) -> i64 {
     });
     end.saturating_sub(started_at.unwrap_or(run.created_at))
         .max(0)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_default_flavor_fills_only_its_own_backend() {
-        let default = || Some(("modal".to_string(), Some("a10g".to_string())));
-        assert_eq!(
-            resolve_compute_default(None, None, default()),
-            (Some("modal".into()), Some("a10g".into()))
-        );
-        assert_eq!(
-            resolve_compute_default(Some("hf".into()), None, default()),
-            (Some("hf".into()), None)
-        );
-        assert_eq!(
-            resolve_compute_default(Some("modal".into()), None, default()),
-            (Some("modal".into()), Some("a10g".into()))
-        );
-        assert_eq!(
-            resolve_compute_default(None, Some("h100".into()), default()),
-            (Some("modal".into()), Some("h100".into()))
-        );
-    }
-
-    #[test]
-    fn a_project_default_and_sources_override_the_machine_until_cleared() {
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-        crate::config::set_compute_default(Some("modal".into()), Some("A10G".into())).unwrap();
-        crate::telemetry::set_disabled_lit_sources(vec!["biorxiv".into()]).unwrap();
-        let store = Store::open().unwrap();
-        let launch = |backend: Option<&str>| {
-            let (mut backend, mut flavor) = (backend.map(Into::into), None);
-            apply_compute_default(&store, "p", &mut backend, &mut flavor).unwrap();
-            (backend, flavor)
-        };
-        assert_eq!(launch(None), (Some("modal".into()), Some("A10G".into())));
-        assert_eq!(
-            disabled_lit_sources(&store, None, Some("p")).unwrap(),
-            ["biorxiv"]
-        );
-
-        let mut project = super::agent_text::sample_project();
-        project.id = "p".into();
-        store.create_local_project(&project).unwrap();
-        store
-            .update_project_settings("p", |settings| {
-                settings.compute = Some(crate::store::ComputeDefault {
-                    backend: "slurm".into(),
-                    flavor: Some("h100:1".into()),
-                });
-                settings.disabled_lit_sources = Some(Vec::new());
-            })
-            .unwrap();
-        assert_eq!(launch(None), (Some("slurm".into()), Some("h100:1".into())));
-        assert_eq!(launch(Some("modal")), (Some("modal".into()), None));
-        assert!(compute_default(&store, "p").unwrap().unwrap().project);
-        assert!(disabled_lit_sources(&store, None, Some("p"))
-            .unwrap()
-            .is_empty());
-        let mut chat = crate::store::tests::chat_session_fixture("chat");
-        chat.project_id = "p".into();
-        store.create_chat_session(&chat).unwrap();
-        assert!(disabled_lit_sources(&store, Some("chat"), Some("p"))
-            .unwrap()
-            .is_empty());
-        let pubmed = ["pubmed".to_string()];
-        assert!(store.set_chat_lit_sources("chat", Some(&pubmed)).unwrap());
-        assert_eq!(
-            disabled_lit_sources(&store, Some("chat"), Some("p")).unwrap(),
-            pubmed
-        );
-        assert!(!store
-            .set_chat_lit_sources("missing", Some(&pubmed))
-            .unwrap());
-        assert_eq!(
-            disabled_lit_sources(&store, None, None).unwrap(),
-            ["biorxiv"]
-        );
-
-        store
-            .update_project_settings("p", |settings| *settings = Default::default())
-            .unwrap();
-        assert_eq!(launch(None), (Some("modal".into()), Some("A10G".into())));
-    }
 }

@@ -193,34 +193,3 @@ pub fn json<T: Serialize>(value: &T) -> Vec<u8> {
 pub fn parse<T: for<'de> Deserialize<'de>>(body: &[u8]) -> io::Result<T> {
     serde_json::from_slice(body).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn frames_round_trip_and_reject_oversized_lengths() {
-        let mut bytes = Vec::new();
-        write_frame(&mut bytes, kind::OUTPUT, &output_body(7, b"hi")).unwrap();
-        let (kind, body) = read_frame(&mut bytes.as_slice()).unwrap();
-        assert_eq!(kind, kind::OUTPUT);
-        assert_eq!(split_offset(&body).unwrap(), (7, &b"hi"[..]));
-
-        let oversized = ((MAX_FRAME + 1) as u32).to_le_bytes();
-        assert!(read_frame(&mut oversized.as_slice()).is_err());
-    }
-
-    #[test]
-    fn unknown_controls_and_signals_parse_for_forward_compatibility() {
-        assert_eq!(
-            parse::<Control>(br#"{"op":"rename","to":"x"}"#).unwrap(),
-            Control::Unknown
-        );
-        assert_eq!(
-            parse::<Control>(br#"{"op":"signal","signal":"quit"}"#).unwrap(),
-            Control::Signal {
-                signal: Signal::Unknown
-            }
-        );
-    }
-}

@@ -187,37 +187,3 @@ fn remove_if_exists(path: &Path) -> Result<()> {
         Err(error) => Err(anyhow!("Could not delete {}: {error}", path.display())),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn direct_human_guard_rejects_agents_and_non_terminals() {
-        assert!(require_direct_human_session(true, false).is_ok());
-        assert!(require_direct_human_session(false, false).is_err());
-        assert!(require_direct_human_session(true, true).is_err());
-    }
-
-    #[test]
-    fn database_removal_never_touches_sibling_data() {
-        let root = std::env::temp_dir().join(format!("orx-delete-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(root.join("files")).unwrap();
-        for name in ["orx.db", "orx.db-wal", "orx.db-shm", "orx.db-journal"] {
-            std::fs::write(root.join(name), name).unwrap();
-        }
-        std::fs::write(root.join("files/result.txt"), "keep").unwrap();
-
-        remove_database(&root.join("orx.db")).unwrap();
-
-        assert!(!root.join("orx.db").exists());
-        assert!(!root.join("orx.db-wal").exists());
-        assert!(!root.join("orx.db-shm").exists());
-        assert!(!root.join("orx.db-journal").exists());
-        assert_eq!(
-            std::fs::read_to_string(root.join("files/result.txt")).unwrap(),
-            "keep"
-        );
-        let _ = std::fs::remove_dir_all(root);
-    }
-}

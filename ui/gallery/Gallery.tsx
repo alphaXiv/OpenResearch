@@ -5,7 +5,7 @@ import { Button } from "../src/components/ui";
 import { overwriteGetLocale } from "../src/paraglide/runtime.js";
 import { WorkspaceContext } from "../src/workspace";
 import { WorkspaceDomContext } from "../src/WorkspaceDom";
-import { sessionId } from "../tests/fixtures/runMonitor/gallery";
+import { sessionId } from "./fixtures/gallery";
 import { galleryWorkspace, groups } from "./backend";
 
 type Entry = (typeof groups)[number]["specimens"][number];
