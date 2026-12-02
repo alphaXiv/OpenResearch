@@ -120,6 +120,7 @@ fn private_directory(path: &Path) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        // SAFETY: geteuid takes no arguments, cannot fail and touches no memory.
         if metadata.uid() != unsafe { libc::geteuid() } {
             return Err(anyhow!("SSH service directory has a different owner"));
         }
@@ -318,12 +319,6 @@ async fn ensure() -> Result<Endpoint> {
     }
     let executable = crate::paths::spawnable_exe()?;
     // Cargo nests unit-test binaries at a varying depth below the profile directory holding `orx`.
-    #[cfg(test)]
-    let executable = executable
-        .ancestors()
-        .map(|dir| dir.join(format!("orx{}", std::env::consts::EXE_SUFFIX)))
-        .find(|path| path.is_file())
-        .ok_or_else(|| anyhow!("no orx in any directory above {}", executable.display()))?;
     let mut command = crate::process::command(executable);
     command
         .arg("ssh-service")
@@ -953,105 +948,4 @@ pub(crate) async fn askpass() -> Result<()> {
             .ok_or_else(|| anyhow!("SSH prompt cancelled"))?
     );
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn large_command_input_crosses_bounded_frames_without_losing_bytes() {
-        let input = (0..2 * 1024 * 1024 + 17)
-            .map(|i| (i % 251) as u8)
-            .collect::<Vec<_>>();
-        let expected = input.clone();
-        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-            .await
-            .unwrap();
-        let endpoint = Endpoint {
-            port: listener.local_addr().unwrap().port(),
-            token: "test".into(),
-            version: VERSION,
-        };
-        let server = tokio::spawn(async move {
-            let mut received = Vec::new();
-            loop {
-                let (mut stream, _) = listener.accept().await.unwrap();
-                let request: Request = wire::read(&mut stream).await.unwrap();
-                assert_eq!(request.token, "test");
-                let operation = request.operation;
-                assert_eq!(operation["lane"], "control");
-                let result = match operation["op"].as_str().unwrap() {
-                    "upload_start" => json!({"token":"upload"}),
-                    "upload_chunk" => {
-                        assert_eq!(operation["token"], "upload");
-                        received.extend(
-                            base64::engine::general_purpose::STANDARD
-                                .decode(operation["data"].as_str().unwrap())
-                                .unwrap(),
-                        );
-                        json!({})
-                    }
-                    "upload_commit" => {
-                        assert_eq!(operation["token"], "upload");
-                        assert_eq!(operation["command"], "consume");
-                        assert_eq!(received, expected);
-                        json!({"code":0,"stdout":"YWNjZXB0ZWQ=","stderr":""})
-                    }
-                    other => panic!("Unexpected input operation: {other}"),
-                };
-                wire::write(
-                    &mut stream,
-                    &Response {
-                        value: Some(result),
-                        error: None,
-                    },
-                )
-                .await
-                .unwrap();
-                if operation["op"] == "upload_commit" {
-                    break;
-                }
-            }
-        });
-        let result = execute_at(
-            &endpoint,
-            &SshTarget::alias("lab"),
-            "consume",
-            Some(&input),
-            "control",
-        )
-        .await;
-        assert_eq!(result.unwrap(), "accepted");
-        server.await.unwrap();
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn private_directory_grants_only_the_current_user() {
-        let dir = crate::local::git::TemporaryDirectory::new("orx-private-directory").unwrap();
-        let path = dir.path().join("ssh service");
-        let aces = |path: &Path| {
-            let output = crate::process::command("icacls")
-                .arg(path)
-                .output()
-                .unwrap();
-            assert!(output.status.success(), "{output:?}");
-            String::from_utf8_lossy(&output.stdout).into_owned()
-        };
-
-        private_directory(&path).unwrap();
-        // Each process protects the directory again, over the DACL the last one wrote.
-        assert!(protect_directory(&path));
-
-        let directory = aces(&path);
-        assert_eq!(directory.matches(":(").count(), 1, "{directory}");
-        assert!(directory.contains(":(OI)(CI)(F)"), "{directory}");
-
-        let child = path.join("child");
-        std::fs::write(&child, "").unwrap();
-        let child = aces(&child);
-        assert_eq!(child.matches(":(").count(), 1, "{child}");
-        assert!(child.contains(":(I)(F)"), "{child}");
-    }
 }

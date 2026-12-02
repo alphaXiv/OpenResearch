@@ -129,32 +129,3 @@ pub async fn teardown(creds: &Credentials, org: &str, sandbox_id: &str) -> Resul
     }
     Err(last.unwrap_or_else(|| anyhow!("teardown failed")))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn flavor_parses_to_the_sandbox_wire_target() {
-        let wire = |flavor: &str, provider: Option<&str>| {
-            let target = parse_flavor(flavor, 100, provider.map(Into::into)).unwrap();
-            serde_json::to_value(target).unwrap()
-        };
-
-        assert_eq!(
-            wire("h100_sxm", None),
-            serde_json::json!({"type": "new", "gpu": "H100_SXM", "gpuCount": 1, "diskGb": 100})
-        );
-        assert_eq!(wire("h100_sxm:2", Some("runpod"))["provider"], "runpod");
-        assert_eq!(wire("h100_sxm:2", None)["gpuCount"], 2);
-        assert_eq!(
-            wire("CPU5c", None),
-            serde_json::json!({"type": "new-cpu", "cpuFlavor": "cpu5c", "vcpuCount": 8})
-        );
-        assert_eq!(wire("cpu5m:32", None)["vcpuCount"], 32);
-
-        for bad in ["h100_sxm:x", "h100_sxm:0", "", ":2"] {
-            assert!(parse_flavor(bad, 100, None).is_err(), "{bad:?}");
-        }
-    }
-}

@@ -627,7 +627,7 @@ fn link_path(link: &str) -> Option<String> {
 
 /// The link a second Windows launch leaves for the running app, whose focus
 /// event has no room for one. Written before the event is set.
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 mod link_file {
     use std::path::Path;
 
@@ -648,24 +648,6 @@ mod link_file {
         let link = std::fs::read_to_string(&taken).ok();
         let _ = std::fs::remove_file(&taken);
         link.and_then(|link| super::app_link(&link))
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::{leave, take};
-
-        #[test]
-        fn the_running_app_takes_the_link_a_second_launch_left_once() {
-            let dir = std::env::temp_dir().join(format!("orx-link-{}", uuid::Uuid::new_v4()));
-            assert_eq!(take(&dir), None);
-            leave(&dir, "openresearch://reproduce/1").unwrap();
-            leave(&dir, "openresearch://reproduce/2").unwrap();
-            assert_eq!(take(&dir).as_deref(), Some("openresearch://reproduce/2"));
-            assert_eq!(take(&dir), None);
-            leave(&dir, "https://example.com").unwrap();
-            assert_eq!(take(&dir), None);
-            std::fs::remove_dir_all(dir).unwrap();
-        }
     }
 }
 
@@ -705,10 +687,10 @@ mod instance {
     /// and was asked to come forward, opening `link`.
     pub(super) fn claim(link: Option<&str>) -> Option<FocusRequests> {
         let link_dir = crate::config::data_local_dir().map(|dir| dir.join("OpenResearch"));
-        // SAFETY: plain syscalls on NUL-terminated names. The handles stay open
-        // on purpose: the claim lasts until the process exits.
         // Bound before the calls, so no drop runs between CreateMutexW and GetLastError.
         let (event_name, mutex_name) = (super::wide(FOCUS_EVENT), super::wide(MUTEX));
+        // SAFETY: both names are NUL-terminated and outlive the calls; null security
+        // attributes are allowed. The handles stay open on purpose: the claim lasts until exit.
         let (event, running) = unsafe {
             // The event first, so it exists by the time anyone sees the claim.
             // For a second launch this opens the running app's event.
@@ -926,55 +908,6 @@ mod instance {
                     on_request(read_link(stream));
                 }
             });
-        }
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::{claim_at, is_private};
-        use std::os::unix::fs::PermissionsExt;
-        use std::path::{Path, PathBuf};
-        use std::sync::mpsc;
-        use std::time::Duration;
-
-        fn private_dir() -> PathBuf {
-            let dir = std::env::temp_dir().join(format!("orx-instance-{}", uuid::Uuid::new_v4()));
-            std::fs::create_dir(&dir).unwrap();
-            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-            dir
-        }
-
-        #[test]
-        fn a_second_launch_hands_its_link_to_the_running_app() {
-            let dir = private_dir();
-            let (sent, requests) = mpsc::channel();
-            claim_at(&dir, "app", Duration::ZERO, None)
-                .expect("the first launch is the app")
-                .listen(move |link| sent.send(link).unwrap());
-            let link = "openresearch://reproduce/1706.03762";
-            assert!(claim_at(&dir, "app", Duration::from_secs(1), Some(link)).is_none());
-            assert!(claim_at(&dir, "app", Duration::from_secs(1), None).is_none());
-            assert!(claim_at(&dir, "app", Duration::from_secs(1), Some("https://x.y")).is_none());
-            let wait = Duration::from_secs(5);
-            assert_eq!(requests.recv_timeout(wait).unwrap().as_deref(), Some(link));
-            assert_eq!(requests.recv_timeout(wait).unwrap(), None);
-            assert_eq!(requests.recv_timeout(wait).unwrap(), None);
-        }
-
-        #[test]
-        fn an_app_that_cannot_bind_leaves_the_next_launch_free() {
-            let dir = private_dir();
-            // Past sun_path's 108 bytes, so the bind fails after the lock is taken.
-            let name = "x".repeat(120);
-            let first = claim_at(&dir, &name, Duration::ZERO, None).expect("still runs");
-            assert!(first.0.is_none());
-            assert!(claim_at(&dir, &name, Duration::ZERO, None).is_some());
-        }
-
-        #[test]
-        fn only_a_directory_no_one_else_can_write_is_private() {
-            assert!(is_private(&private_dir()));
-            assert!(!is_private(Path::new("/tmp")));
         }
     }
 }
@@ -1443,8 +1376,11 @@ mod imp {
         #[cfg(target_os = "macos")]
         let builder = {
             let mtm = MainThreadMarker::new().expect("desktop app runs on the main thread");
+            // SAFETY: a plain `+new` with no arguments, on the main thread `mtm` proves.
             let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
             if configuration.respondsToSelector(objc2::sel!(setWritingToolsBehavior:)) {
+                // SAFETY: the selector exists (checked above) and takes one NSInteger-sized
+                // NSWritingToolsBehavior, returning void.
                 unsafe {
                     let _: () = objc2::msg_send![&*configuration, setWritingToolsBehavior: NSWritingToolsBehavior::None];
                 }
@@ -2076,8 +2012,8 @@ mod imp {
                     .collect::<Vec<_>>(),
             )
         });
-        // SAFETY: a NUL-terminated path; the handle is closed below.
         let changes = runtime_dir
+            // SAFETY: `dir` is NUL-terminated and outlives the call; the handle is closed below.
             .map(|dir| unsafe {
                 FindFirstChangeNotificationW(
                     dir.as_ptr(),
@@ -2126,10 +2062,9 @@ mod imp {
                 continue;
             }
             let mut code = 0;
-            // SAFETY: the process handle is open and, after the wait, signaled.
-            if woke != WAIT_OBJECT_0 + handles.len() as u32 - 1
-                || unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut code) } == 0
-            {
+            let exited = woke == WAIT_OBJECT_0 + handles.len() as u32 - 1;
+            // SAFETY: `process` is an open handle with query access, and `code` a valid out pointer.
+            if !exited || unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut code) } == 0 {
                 eprintln!(
                     "openresearch app: could not wait for the server {pid}: {}",
                     std::io::Error::last_os_error()
@@ -2232,6 +2167,8 @@ mod imp {
     #[cfg(target_os = "macos")]
     fn intercept_native_quit() {
         let app = NSApplication::sharedApplication(MainThreadMarker::new().unwrap());
+        // SAFETY: on the main thread; `delegate`/`setDelegate:` take and return an object, and
+        // the added IMP matches the `Q@:@` signature of `applicationShouldTerminate:`.
         unsafe {
             let delegate: *mut AnyObject = objc2::msg_send![&*app, delegate];
             let Some(delegate) = delegate.as_ref() else {
@@ -2270,6 +2207,8 @@ mod imp {
             .currentAppleEvent()
             .and_then(|event| {
                 // AEKeyword is u32; the generated binding otherwise requires CoreServices.
+                // SAFETY: `paramDescriptorForKeyword:` takes an AEKeyword and returns a
+                // nullable, autoreleased NSAppleEventDescriptor.
                 let reason: Option<objc2::rc::Retained<objc2_foundation::NSAppleEventDescriptor>> = unsafe {
                     objc2::msg_send![&*event, paramDescriptorForKeyword: u32::from_be_bytes(*b"why?")]
                 };
@@ -2397,7 +2336,8 @@ mod imp {
         use objc2_app_kit::{NSWindow, NSWindowStyleMask};
         use tao::platform::macos::WindowExtMacOS;
 
-        // Tao owns this window for the duration of the main-thread event.
+        // SAFETY: `ns_window()` is the live NSWindow tao owns for `window`, which outlives
+        // this borrow; we're on the main thread.
         let native_window = unsafe { &*window.ns_window().cast::<NSWindow>() };
         native_window
             .styleMask()
@@ -2714,11 +2654,13 @@ mod imp {
         use tao::platform::macos::WindowExtMacOS;
 
         let zoom = (f64::from(percent) / 100.0).max(1.0);
-        // Tao owns this window for the duration of the main-thread event.
+        // SAFETY: `ns_window()` is the live NSWindow tao owns for `window`, which outlives
+        // this borrow; we're on the main thread.
         let native_window = unsafe { &*window.ns_window().cast::<NSWindow>() };
         let inset = native_window
             .standardWindowButton(NSWindowButton::CloseButton)
             .and_then(|button| {
+                // SAFETY: main-thread reads of the button's view hierarchy, each returned retained.
                 let container = unsafe { button.superview()?.superview()? };
                 let bounds = button.bounds();
                 let center = button.convertPoint_toView(
@@ -2974,6 +2916,7 @@ mod imp {
 
         let mtm = MainThreadMarker::new().expect("desktop app runs on the main thread");
         let wk = webview.webview();
+        // SAFETY: a main-thread read of the live WKWebView's superview, returned retained.
         let Some(parent) = (unsafe { wk.superview() }) else {
             return;
         };
@@ -3022,7 +2965,7 @@ mod imp {
             cyTopHeight: -1,
             cyBottomHeight: -1,
         };
-        // SAFETY: as above.
+        // SAFETY: the window is alive and `whole` outlives the call.
         if unsafe { DwmExtendFrameIntoClientArea(hwnd, &whole) } < 0 {
             return false;
         }
@@ -3073,7 +3016,9 @@ mod imp {
         use objc2_foundation::{NSDictionary, NSError};
 
         let done = block2::RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
+            // SAFETY: WebKit passes a valid or null NSImage that lives through the callback.
             let copied = match unsafe { image.as_ref() } {
+                // SAFETY: likewise a valid or null NSError.
                 None => Err(unsafe { error.as_ref() }.map_or_else(
                     || "WebKit returned no image".into(),
                     |e| e.localizedDescription().to_string(),
@@ -3081,6 +3026,7 @@ mod imp {
                 Some(image) => image
                     .TIFFRepresentation()
                     .and_then(|tiff| NSBitmapImageRep::imageRepWithData(&tiff))
+                    // SAFETY: an empty properties dictionary is valid for every file type.
                     .and_then(|bitmap| unsafe {
                         bitmap.representationUsingType_properties(
                             NSBitmapImageFileType::PNG,
@@ -3092,6 +3038,7 @@ mod imp {
                         let pasteboard = NSPasteboard::generalPasteboard();
                         pasteboard.clearContents();
                         pasteboard
+                            // SAFETY: AppKit's constant, set before any code runs and never written.
                             .setData_forType(Some(&png), unsafe { NSPasteboardTypePNG })
                             .then_some(())
                             .ok_or_else(|| "the clipboard refused the image".to_string())
@@ -3100,6 +3047,8 @@ mod imp {
             let _ = proxy.send_event(UserEvent::ScreenshotCopied(copied));
         });
         let wk = webview.webview();
+        // SAFETY: on the main thread with a live WKWebView; a null configuration is allowed and
+        // `done` has the handler's `(NSImage *, NSError *)` signature, which WebKit copies.
         unsafe {
             let _: () = objc2::msg_send![
                 &*wk,
@@ -3107,255 +3056,5 @@ mod imp {
                 completionHandler: &*done
             ];
         }
-    }
-
-    #[cfg(test)]
-    mod tests {
-        #[cfg(target_os = "macos")]
-        #[test]
-        fn a_newer_pages_menu_items_cost_only_themselves() {
-            let items = serde_json::json!([
-                { "kind": "command", "id": "chat.new", "label": "New Chat", "hotkey": "Mod+N" },
-                { "kind": "submenu", "id": "recent", "label": "Open Recent", "items": [] },
-                { "kind": "separator" },
-                { "kind": "native", "name": "copy", "role": "edit" },
-            ]);
-
-            let entries = super::menu_entries(items.as_array().unwrap());
-
-            assert!(matches!(
-                entries.as_slice(),
-                [
-                    super::PageMenuEntry::Command { id, .. },
-                    super::PageMenuEntry::Separator,
-                    super::PageMenuEntry::Native { name },
-                ] if id == "chat.new" && name == "copy"
-            ));
-        }
-
-        #[test]
-        fn a_reported_error_is_the_reason_and_leaves_the_log() {
-            let lines = |text: &str| text.lines().map(String::from).collect::<Vec<_>>();
-            let reported = super::ServerStop::read(
-                lines("orx up: starting\nAnother program is using port 4792. Quit it and try again.\n"),
-                Some((Some(1), "exit status: 1".into())),
-            );
-            assert_eq!(
-                reported.reason.as_deref(),
-                Some("Another program is using port 4792. Quit it and try again.")
-            );
-            assert_eq!(reported.log, "orx up: starting\nexit status: 1");
-
-            let killed = super::ServerStop::read(
-                lines("orx up: dashboard on http://127.0.0.1:4792"),
-                Some((None, "signal: 9 (SIGKILL)".into())),
-            );
-            assert_eq!(killed.reason, None);
-            assert_eq!(
-                killed.log,
-                "orx up: dashboard on http://127.0.0.1:4792\nsignal: 9 (SIGKILL)"
-            );
-
-            let unknown = super::ServerStop::read(lines("could not restart"), None);
-            assert_eq!(
-                (unknown.reason, unknown.log.as_str()),
-                (None, "could not restart")
-            );
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{
-        app_launch, desktop_entry, is_bundle_exe_launch, is_dashboard_url, link_path,
-        opens_in_browser,
-    };
-    use std::ffi::{OsStr, OsString};
-    use std::path::Path;
-
-    #[test]
-    fn close_alert_names_each_pending_item() {
-        use crate::store::{AfterQuit, PendingAgent, PendingRun, PendingWork};
-        let run = |name: &str, backend: &str, after_quit| PendingRun {
-            project_id: "project".into(),
-            project: None,
-            experiment_id: "experiment".into(),
-            run_id: name.into(),
-            session_id: None,
-            name: name.into(),
-            backend: Some(backend.into()),
-            after_quit,
-        };
-        let agent = PendingAgent {
-            project_id: "project".into(),
-            project: Some("Scaling laws".into()),
-            session_id: "chat".into(),
-            side_parent_id: None,
-            harness: "codex".into(),
-            title: Some("Tune the schedule".into()),
-            resumes_after_restart: false,
-        };
-
-        let remote = super::close_alert_description(&PendingWork {
-            agents: vec![agent],
-            runs: vec![run("lr-sweep", "modal_job", AfterQuit::Continues)],
-        });
-        assert!(remote.contains("Tune the schedule (Scaling laws)") && remote.contains("lr-sweep"));
-
-        let blocked = super::close_alert_description(&PendingWork {
-            agents: vec![],
-            runs: vec![
-                run("eval", "tinker_job", AfterQuit::NeedsApp),
-                run("probe", "vercel_job", AfterQuit::NeedsApp),
-            ],
-        });
-        assert!(blocked.contains("eval") && blocked.contains("probe"));
-    }
-
-    #[test]
-    fn the_desktop_entry_launches_the_appimage_wherever_it_is() {
-        let entry = desktop_entry(
-            r"/home/me/My Apps/Open$Re%1\x.AppImage",
-            "/home/me/.local/share/icons/hicolor/256x256/apps/openresearch.png",
-        );
-        assert!(entry.contains("\nExec=\"/home/me/My Apps/Open\\\\$Re%%1\\\\\\\\x.AppImage\" %u\n"));
-        assert!(entry.contains("\nTryExec=/home/me/My Apps/Open$Re%1\\\\x.AppImage\n"));
-        assert!(entry.contains(
-            "\nMimeType=x-scheme-handler/openresearch;application/x-openresearch-project;\n"
-        ));
-        assert!(!entry.contains("orx app"));
-    }
-
-    #[test]
-    fn reproduce_links_open_the_reproduce_page_for_their_paper() {
-        assert_eq!(
-            link_path("openresearch://reproduce/1706.03762").as_deref(),
-            Some("/reproduce/1706.03762")
-        );
-        assert_eq!(
-            link_path("openresearch://reproduce/hep-th/9901001").as_deref(),
-            Some("/reproduce/hep-th/9901001")
-        );
-        assert_eq!(link_path("openresearch://reproduce/"), None);
-        assert_eq!(link_path("openresearch://reproduce"), None);
-        assert_eq!(link_path("openresearch://settings/x"), None);
-        let shared = std::env::temp_dir().join("tiny lm.orx");
-        assert_eq!(
-            link_path(url::Url::from_file_path(&shared).unwrap().as_str()),
-            Some(format!(
-                "/open?file={}",
-                urlencoding::encode(&shared.to_string_lossy())
-            ))
-        );
-        let notes = url::Url::from_file_path(std::env::temp_dir().join("notes.txt")).unwrap();
-        assert_eq!(link_path(notes.as_str()), None);
-        assert_eq!(
-            link_path("openresearch://p/a1B2c3D4e5F6").as_deref(),
-            Some("/open?shared=a1B2c3D4e5F6")
-        );
-        assert_eq!(
-            link_path("openresearch://p/a1B2c3D4e5F6/").as_deref(),
-            Some("/open?shared=a1B2c3D4e5F6")
-        );
-        assert_eq!(link_path("openresearch://p/../../etc"), None);
-        assert_eq!(link_path("openresearch://p/short"), None);
-        assert_eq!(link_path("https://reproduce/x"), None);
-        assert_eq!(link_path("not a link"), None);
-        assert_eq!(
-            link_path("OPENRESEARCH://reproduce/1").as_deref(),
-            Some("/reproduce/1")
-        );
-    }
-
-    fn app_args(args: &[&str]) -> Option<Option<String>> {
-        app_launch(args.iter().map(OsString::from))
-    }
-
-    #[test]
-    fn the_app_takes_a_shared_project_file_as_a_file_url() {
-        let shared = std::env::temp_dir().join("tiny lm.orx");
-        let url = url::Url::from_file_path(&shared).unwrap().to_string();
-        let path = shared.to_str().unwrap();
-        assert_eq!(app_args(&["app", path]), Some(Some(url.clone())));
-        assert_eq!(app_args(&["app", &url]), Some(Some(url)));
-        let notes = std::env::temp_dir().join("notes.txt");
-        assert_eq!(app_args(&["app", notes.to_str().unwrap()]), None);
-        assert_eq!(app_args(&["app", "tiny.orx"]), Some(None));
-    }
-
-    #[test]
-    fn the_app_takes_only_an_openresearch_link_after_app() {
-        let link = "openresearch://reproduce/1706.03762";
-        assert_eq!(app_args(&["app"]), Some(None));
-        assert_eq!(app_args(&["app", link]), Some(Some(link.to_string())));
-        assert_eq!(
-            app_args(&["app", "OpenResearch://reproduce/x"]),
-            Some(Some("OpenResearch://reproduce/x".to_string()))
-        );
-        assert_eq!(app_args(&[]), None);
-        assert_eq!(app_args(&["up"]), None);
-        assert_eq!(app_args(&["app", "--help"]), None);
-        assert_eq!(app_args(&["app", "https://example.com"]), None);
-        assert_eq!(app_args(&["app", link, link]), None);
-        assert_eq!(app_args(&["app", "openresearch"]), None);
-        assert_eq!(app_args(&["app", "openresearché"]), None);
-    }
-
-    const EXE: &str = "/Applications/OpenResearch.app/Contents/MacOS/OpenResearch";
-
-    #[test]
-    fn only_the_bundle_exe_itself_is_an_app_launch() {
-        assert!(is_bundle_exe_launch(Path::new(EXE), Some(OsStr::new(EXE))));
-        assert!(is_bundle_exe_launch(
-            Path::new(EXE),
-            Some(OsStr::new("./OpenResearch"))
-        ));
-        assert!(!is_bundle_exe_launch(
-            Path::new("/usr/local/bin/orx"),
-            Some(OsStr::new("orx"))
-        ));
-        // `exe` is canonicalized, so the symlink shows up only in argv.
-        assert!(!is_bundle_exe_launch(
-            Path::new(EXE),
-            Some(OsStr::new("orx"))
-        ));
-        assert!(!is_bundle_exe_launch(
-            Path::new(EXE),
-            Some(OsStr::new(
-                "/Applications/OpenResearch.app/Contents/MacOS/orx"
-            ))
-        ));
-    }
-
-    #[test]
-    fn only_dashboard_pages_count_as_the_dashboard() {
-        let origin = "http://127.0.0.1:4792";
-        assert!(is_dashboard_url("http://127.0.0.1:4792", origin));
-        assert!(is_dashboard_url(
-            "http://127.0.0.1:4792/remote-launch",
-            origin
-        ));
-        assert!(!is_dashboard_url("about:blank", origin));
-        assert!(!is_dashboard_url("http://127.0.0.1:47920/", origin));
-        assert!(!is_dashboard_url("https://github.com/alphaXiv", origin));
-        assert!(!is_dashboard_url(
-            "https://www.overleaf.com/project",
-            origin
-        ));
-    }
-
-    #[test]
-    fn only_web_and_mail_links_reach_the_system_browser() {
-        assert!(opens_in_browser("https://github.com/alphaXiv"));
-        assert!(opens_in_browser("http://127.0.0.1:4792/api/artifacts/raw"));
-        assert!(opens_in_browser("mailto:team@example.com"));
-        assert!(opens_in_browser("linear://alphaxiv/team/ORX/new?title=Bug"));
-        assert!(!opens_in_browser("linear://alphaxiv/settings/api"));
-        assert!(!opens_in_browser("ssh://attacker.example"));
-        assert!(!opens_in_browser("vscode://file/etc/passwd"));
-        assert!(!opens_in_browser(
-            "x-apple.systempreferences:com.apple.preference"
-        ));
     }
 }

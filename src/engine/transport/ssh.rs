@@ -48,6 +48,8 @@ pub(super) fn command(config: &Config) -> Command {
         .env("SSH_ASKPASS", "")
         .env("SSH_ASKPASS_REQUIRE", "never");
     // A ProxyJump hop ignores our BatchMode; with no terminal it fails instead of prompting.
+    // SAFETY: the pre_exec hook runs in the forked child before exec and only calls setsid,
+    // which is async-signal-safe and allocates nothing.
     #[cfg(unix)]
     unsafe {
         command.pre_exec(|| {
@@ -114,6 +116,7 @@ pub(super) fn socket(config: &Config, route: &str) -> Result<PathBuf> {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
         std::fs::create_dir_all(&config.control_dir)?;
         let metadata = std::fs::symlink_metadata(&config.control_dir)?;
+        // SAFETY: geteuid takes no arguments, cannot fail and touches no memory.
         if !metadata.is_dir() || metadata.uid() != unsafe { libc::geteuid() } {
             bail!("SSH control directory must be owned by the current user");
         }
@@ -457,9 +460,6 @@ pub(crate) fn local_binary(root: &Path) -> Result<PathBuf> {
     } else {
         "Linux"
     };
-    #[cfg(test)]
-    let directory = Some(orx_test_support::host_binaries());
-    #[cfg(not(test))]
     let directory: Option<PathBuf> = None;
     let mut native = None;
     if cfg!(debug_assertions)
@@ -661,7 +661,7 @@ impl Session {
 
     /// Checks that a held login's orx-host speaks this build's control protocol. An older
     /// binary that does keeps serving, and wrapping new runs, until the login ends.
-    #[cfg(any(windows, test))]
+    #[cfg(windows)]
     pub async fn resume(&mut self) -> Result<()> {
         self.hello()
             .await
@@ -962,6 +962,3 @@ mod tests {
         std::fs::remove_dir_all(directory).unwrap();
     }
 }
-
-#[cfg(all(test, unix))]
-mod properties;

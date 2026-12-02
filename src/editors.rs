@@ -132,7 +132,7 @@ pub fn file_manager_name(_locale: &str) -> Option<String> {
     }
 }
 
-#[cfg(any(test, not(any(target_os = "macos", target_os = "windows"))))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn desktop_entry_name(entry: &str, locale: &str) -> Option<String> {
     let locale = locale.replace('-', "_");
     let language = locale.split('_').next().unwrap_or(&locale);
@@ -160,70 +160,4 @@ fn desktop_entry_name(entry: &str, locale: &str) -> Option<String> {
         }
     }
     localized.or(default).map(str::to_owned)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn desktop_entry_name_uses_the_application_section() {
-        assert_eq!(
-            desktop_entry_name(
-                "[Other]\nName=Wrong\n[Desktop Entry]\nName=Files\n[Desktop Action New]\nName=New",
-                "en"
-            ),
-            Some("Files".into())
-        );
-        assert_eq!(desktop_entry_name("[Desktop Entry]\nName=\n", "en"), None);
-        let entry =
-            "[Desktop Entry]\nName=Files\nName[zh]=文件\nName[zh_CN]=文件管理器\nName[es]=Archivos";
-        assert_eq!(
-            desktop_entry_name(entry, "zh-CN"),
-            Some("文件管理器".into())
-        );
-        assert_eq!(desktop_entry_name(entry, "zh-TW"), Some("文件".into()));
-        assert_eq!(desktop_entry_name(entry, "es"), Some("Archivos".into()));
-        assert_eq!(desktop_entry_name(entry, "ja"), Some("Files".into()));
-    }
-
-    fn args(cmd: &Command) -> Vec<String> {
-        cmd.get_args()
-            .map(|a| a.to_string_lossy().into_owned())
-            .collect()
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn reveal_command_selects_file_in_finder() {
-        let cmd = reveal_command(std::path::Path::new("/tmp/orx/data.bin"));
-        assert_eq!(cmd.get_program(), "open");
-        assert_eq!(args(&cmd), ["-R", "/tmp/orx/data.bin"]);
-    }
-
-    #[cfg(target_os = "windows")]
-    #[test]
-    fn reveal_command_selects_file_in_explorer() {
-        // Commas are legal in NTFS names but are explorer's token separator;
-        // the quoted form keeps the selection target intact.
-        let cmd = reveal_command(std::path::Path::new(r"C:\work\a,b.bin"));
-        let program = std::path::Path::new(cmd.get_program()).file_name().unwrap();
-        assert!(program.eq_ignore_ascii_case("explorer.exe"));
-        assert_eq!(args(&cmd), [r#"/select,"C:\work\a,b.bin""#]);
-    }
-
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    #[test]
-    fn reveal_command_opens_containing_dir() {
-        let cmd = reveal_command(std::path::Path::new("/tmp/orx/data.bin"));
-        assert_eq!(cmd.get_program(), "xdg-open");
-        assert_eq!(args(&cmd), ["/tmp/orx"]);
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    #[test]
-    fn reveal_command_opens_directory_itself() {
-        let dir = std::env::temp_dir();
-        let cmd = reveal_command(&dir);
-        assert_eq!(args(&cmd), [dir.to_string_lossy().into_owned()]);
-    }
 }

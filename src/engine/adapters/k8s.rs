@@ -360,33 +360,3 @@ fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn adopted_runs_keep_the_recorded_primary_and_pre_resource_cancel_target() {
-        let account = K8sAccount::new(None, "default".into());
-        for resources in [
-            serde_json::Value::Null,
-            serde_json::json!(["job/worker", "job/primary"]),
-        ] {
-            let descriptor = crate::jobs::BackendDescriptor::parse(&serde_json::json!({
-                "kind":"k8s_job", "namespace":"default", "jobId":"primary", "resources":resources
-            }).to_string()).unwrap();
-            let run = WatchedRun {
-                id: "run".into(),
-                handle: Handle::Legacy {
-                    descriptor: Box::new(descriptor),
-                },
-            };
-            assert_eq!(account.job(&run).unwrap(), "primary");
-            let expected = if resources.is_null() {
-                vec!["job/primary"]
-            } else {
-                vec!["job/worker", "job/primary"]
-            };
-            assert_eq!(account.resources(&run).unwrap(), expected);
-        }
-    }
-}

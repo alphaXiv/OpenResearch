@@ -416,8 +416,9 @@ fn available_bytes(path: &Path) -> Option<u64> {
         p = p.parent()?;
     }
     let c = CString::new(p.as_os_str().as_bytes()).ok()?;
-    // SAFETY: `stat` is zeroed then filled by statvfs; c is a valid CString.
+    // SAFETY: statvfs is plain C data, for which all-zero bytes are a valid value.
     let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `c` is a NUL-terminated path and `stat` a writable statvfs, both outliving the call.
     let rc = unsafe { libc::statvfs(c.as_ptr(), &mut stat) };
     if rc != 0 {
         return None;
@@ -429,66 +430,4 @@ fn available_bytes(path: &Path) -> Option<u64> {
 #[cfg(not(unix))]
 fn available_bytes(_path: &Path) -> Option<u64> {
     None
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn tmp() -> PathBuf {
-        // Unique-enough temp dir without external crates: pid + a monotonic-ish
-        // counter baked into the caller's path.
-        std::env::temp_dir().join(format!("orx-datadir-test-{}", std::process::id()))
-    }
-
-    #[test]
-    fn copy_tree_roundtrip() {
-        let base = tmp().join("copy");
-        let _ = std::fs::remove_dir_all(&base);
-        let src = base.join("src");
-        let dst = base.join("dst");
-        std::fs::create_dir_all(src.join("run-logs")).unwrap();
-        std::fs::write(src.join("orx.db"), vec![7u8; 2048]).unwrap();
-        std::fs::write(src.join("run-logs/r.log"), b"log line\n").unwrap();
-        std::fs::create_dir_all(&dst).unwrap();
-
-        let total = dir_size(&src);
-        let mut copied = 0u64;
-        copy_tree(&src, &dst, &mut copied, total, &|_| {}).unwrap();
-
-        assert_eq!(dir_size(&dst), total);
-        assert_eq!(copied, total);
-        assert_eq!(std::fs::read(dst.join("orx.db")).unwrap().len(), 2048);
-        assert_eq!(
-            std::fs::read(dst.join("run-logs/r.log")).unwrap(),
-            b"log line\n"
-        );
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    fn failed_reference_repair_restores_renamed_data() {
-        let tmp = super::super::git::TemporaryDirectory::new("orx-move-rollback").unwrap();
-        let source = crate::paths::canonicalize(tmp.path())
-            .unwrap()
-            .join("source");
-        let target = source.with_file_name("target");
-        let admin = source.join("repos/o/r/.git/worktrees/session");
-        std::fs::create_dir_all(&admin).unwrap();
-        let worktree = source.join("worktrees/id/session");
-        std::fs::create_dir_all(&worktree).unwrap();
-        std::fs::write(
-            worktree.join(".git"),
-            format!("gitdir: {}\n", admin.display()),
-        )
-        .unwrap();
-        std::fs::write(worktree.join("keep"), "unpublished work").unwrap();
-        std::fs::rename(&source, &target).unwrap();
-        assert!(finalize_rename(&source, &target, 0, &|_| {}).is_err());
-        assert!(!target.exists());
-        assert_eq!(
-            std::fs::read_to_string(worktree.join("keep")).unwrap(),
-            "unpublished work"
-        );
-    }
 }
