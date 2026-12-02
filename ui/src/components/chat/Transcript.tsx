@@ -43,12 +43,6 @@ import { messageHasVisibleContent, Message, startsTurn } from "./Message";
 
 export type DelegateRow = { session: ChatSession; status: DelegateStatus };
 
-/** Memoized transcript: composer keystrokes re-render ChatPanel (draft state
- * lives there), and this boundary keeps them from re-allocating N Message
- * elements and running N memo comparisons. Every prop passed here must stay
- * referentially stable across keystrokes (memoized/useCallback, never inline)
- * or the boundary silently breaks — with that held, typing costs one shallow
- * compare instead of O(messages) work. */
 interface AnnouncedToolState {
   status: string;
   part: ChatPart;
@@ -184,7 +178,6 @@ const TRANSCRIPT_ROW_SIZES_LIMIT = 5_000;
 
 export type FocusedMessage = { sessionId: string; messageId: string; nonce: number; query?: string; partId?: string; spawnPartId?: string };
 
-// Transcripts remount per chat and side chats per tab switch; a request is handled once, not once per mount.
 let handledFocusNonce: number | undefined;
 
 export const Transcript = memo(({
@@ -224,15 +217,12 @@ export const Transcript = memo(({
   assistantLabel,
   onLeaveFeed,
 }: {
-  /** The branch on screen, oldest first. */
   messages: ChatMessage[];
   scrollRef: React.RefObject<HTMLDivElement | null>;
   scrollToEndRef: React.RefObject<(() => void) | null>;
   stickToBottom: React.RefObject<boolean>;
   onPinToBottom: () => void;
-  /** Every branch, for counting the forks of each turn. */
   allMessages: ChatMessage[];
-  /** False greys out the edit control (busy turn, harness not ready). */
   canFork: boolean;
   onFork: (messageId: string, text: string) => void;
   onSelectFork: (leafId: string) => void;
@@ -250,28 +240,22 @@ export const Transcript = memo(({
   onRecover?: (turnId: string, action: "retry" | "continue") => void;
   failure?: FailureActions;
   skills?: SkillInfo[];
-  /** Chats this one delegated to, oldest first. */
   delegates: DelegateRow[];
   onOpenDelegate?: (sessionId: string) => void;
-  /** The chat and its project, for the projects its agent proposes to create. */
   project?: Project;
   session?: ChatSession;
   focusedMessageId?: string | null;
   focusedPartId?: string;
   focusNonce?: number;
   searchQuery?: string;
-  /** Where the virtualizer last scrolled, so the bottom pin follows only other scrolls. */
   programmaticScroll: React.RefObject<number | null>;
   highlightName: string;
-  /** Names each assistant article, as the Markdown export does. */
   assistantLabel: string;
-  /** Ctrl+End and Ctrl+Home leave the feed, forward or back. */
   onLeaveFeed: (forward: boolean) => void;
 }) => {
   const { transcriptRowSizes, transcriptDisclosures: disclosures } = useWorkspace();
   useLocale();
   const messages = useMemo(() => questionsInPlace(branch), [branch]);
-  // A search hit on a question card lands on the turn it folded into.
   const focusedRowId = useMemo(() => {
     if (messages.some((message) => message.id === focusedMessageId)) return focusedMessageId;
     const card = branch.find((message) => message.id === focusedMessageId);
@@ -288,7 +272,6 @@ export const Transcript = memo(({
     },
     [messages, activePermissionId],
   );
-  // Each delegate sits under the turn that started it: the last row begun before it was.
   const delegatesByRow = useMemo(() => {
     const rows = new Map<number, DelegateRow[]>();
     for (const delegate of delegates) {
@@ -308,7 +291,6 @@ export const Transcript = memo(({
     }));
     return proposals.length ? [[row, proposals] as const] : [];
   })), [visibleMessages]);
-  // forkPositions indexes only non-local ids, so a local bearer would page as 0/1.
   const positions = useMemo(() => {
     const bearers = visibleMessages.filter(
       (group) => group[0].role === "user" && !group[0].id.startsWith(LOCAL_PREFIX),
@@ -338,7 +320,6 @@ export const Transcript = memo(({
     if (jumping && targetIndex !== undefined) indexes.add(targetIndex);
     return [...indexes].sort((a, b) => a - b);
   }, [rowIndexes, focusedRow, selectedRows, jumping, targetIndex, scrollRef]);
-  // The virtualizer re-estimates every unmeasured row whenever a message streams; groups keep their identity until they change.
   const estimates = useRef(new WeakMap<ChatMessage[], number>());
   const estimateSize = useCallback((index: number) => {
     const group = visibleMessages[index];
@@ -356,14 +337,12 @@ export const Transcript = memo(({
     estimates.current.set(group, size);
     return size;
   }, [visibleMessages, scrollRef]);
-  // Seed via the measurement cache, not estimateSize, so remembered rows count as measured for anchoring.
   const [initialMeasurementsCache] = useState(() => visibleMessages.flatMap((group, index) => {
     const remembered = transcriptRowSizes.get(group[0].id);
     if (!remembered || remembered.width !== scrollRef.current?.offsetWidth) return [];
     const { size } = remembered;
     return [{ key: group[0].id, index, start: 0, end: size, size, lane: 0 }];
   }));
-  // Offscreen rows keep their old height through a resize, so each height carries its measuring width.
   const measuredWidths = useRef(new Map<string, number>());
   const transcriptColumn = scrollRef.current?.querySelector(".chat-thread-inner");
   const virtualizer = useVirtualizer({
@@ -378,7 +357,6 @@ export const Transcript = memo(({
     initialMeasurementsCache,
     measureElement: (element, entry, instance) => {
       const id = element.getAttribute("data-message-id");
-      // Entry-less calls may return the cached size unmeasured; width is read live since scrollRect lags row observers.
       if (id && (entry || !instance.itemSizeCache.has(id))) measuredWidths.current.set(id, instance.scrollElement?.offsetWidth ?? 0);
       return measureVirtualElement(element, entry, instance);
     },
@@ -397,7 +375,6 @@ export const Transcript = memo(({
       // virtual-core passes size corrections with the last scroll event's offset; apply them to the live scrollTop so a scroll since isn't undone.
       const element = instance.scrollElement;
       const target = options.adjustments === undefined ? offset : (element?.scrollTop ?? offset) + options.adjustments;
-      // A write that leaves scrollTop in place fires no scroll event, and a stale record would claim the user's next one.
       const landing = element ? Math.max(0, Math.min(target, element.scrollHeight - element.clientHeight)) : target;
       programmaticScroll.current = element && Math.abs(landing - element.scrollTop) < 0.5 ? null : landing;
       elementScroll(target, { behavior: options.behavior }, instance);
@@ -513,7 +490,6 @@ export const Transcript = memo(({
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
     const row = focusedRow ? scroll?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(focusedRow)}"]`) : null;
-    // Focus in a row's portaled menu or viewer still marks the row, which keeps it mounted, but stays where it is.
     if (!scroll || !row || row.contains(document.activeElement) || !scroll.contains(document.activeElement)) return;
     row.focus({ preventScroll: true });
     const viewport = scroll.getBoundingClientRect();
@@ -526,7 +502,6 @@ export const Transcript = memo(({
   const pendingTailTool = busy ? streamTailTool(messages) : null;
   const userLabel = m.chat_export_you();
   const headingPrefix = useId();
-  // A later agent turn takes a failed turn's place; shell exchanges and local send errors start none.
   let latestTurnRow = visibleMessages.length - 1;
   while (latestTurnRow > 0 && !visibleMessages[latestTurnRow].some(startsTurn)) latestTurnRow--;
   return (
@@ -570,8 +545,6 @@ export const Transcript = memo(({
         const revealWork = isTarget && (jumping || handledFocusNonce !== focusNonce) && ((focusedPartId && splitResponseParts(group, false).work.some((turn) => findPartById(turn.parts, focusedPartId)))
           || searchQuery && !searchQuery.toLowerCase().split(/\s+/u).every((term) => answerText.includes(term)));
 
-        // A session owns one turn slot, so one recovery disables every status
-        // card until its durable admission resolves.
         const recoveryDisabled = busy || recoveringTurnId !== null;
         const latest = item.index === latestTurnRow;
         return (
@@ -593,7 +566,6 @@ export const Transcript = memo(({
               virtualizer.setOptions({ ...virtualizer.options, anchorTo: "start" });
             }}
             onInputCapture={() => draftRows.current.add(rowId)}
-            // Screen readers can move focus through every row as they read, so focus holds a row only while it lasts.
             onFocusCapture={() => setFocusedRow(rowId)}
             onBlur={(event) => {
               if (!event.currentTarget.contains(event.relatedTarget)) setFocusedRow((current) => current === rowId ? null : current);

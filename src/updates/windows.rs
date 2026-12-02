@@ -41,14 +41,9 @@ pub(crate) async fn fetch_manifest(
         }))
 }
 
-/// Environment a relaunched `orx up` or app reads to wait for the process it replaces.
 const RELAUNCH_WAIT_PID_ENV: &str = "ORX_RELAUNCH_WAIT_PID";
 
-/// Spawn the copy on disk with `args`, telling it which process to wait for, then
-/// exit. The successor inherits this process's stdin, which for a desktop window's
-/// server is the window's lease. Returns only when the spawn failed.
 pub(super) fn relaunch(args: Vec<std::ffi::OsString>) -> std::io::Error {
-    // The load-time path, which the update swapped a new file under.
     let Ok(exe) = std::env::current_exe() else {
         return std::io::Error::other("could not resolve the running executable");
     };
@@ -59,7 +54,6 @@ pub(super) fn relaunch(args: Vec<std::ffi::OsString>) -> std::io::Error {
         .spawn();
     match spawned {
         Ok(child) => {
-            // A desktop window follows its server to the successor by this pid.
             let named = crate::commands::remote_host::canonical_data_dir().and_then(|data_dir| {
                 crate::commands::remote_host::ServerDescriptor::announce_relaunch(
                     &data_dir,
@@ -69,7 +63,6 @@ pub(super) fn relaunch(args: Vec<std::ffi::OsString>) -> std::io::Error {
             if let Err(error) = named {
                 eprintln!("orx up: could not name the restarted server: {error:#}");
             }
-            // The shell gets its prompt back; say where the server went.
             eprintln!(
                 "orx up: continuing as process {} in this console",
                 child.id()
@@ -81,10 +74,6 @@ pub(super) fn relaunch(args: Vec<std::ffi::OsString>) -> std::io::Error {
     }
 }
 
-/// Block until the process named by [`RELAUNCH_WAIT_PID_ENV`] has exited, so its
-/// port is free to bind. Bounded: a parent that hangs must not take the new
-/// server down with it, and the bind reports the conflict if it is still there.
-/// Returns whether there was a parent to wait for.
 pub(super) fn await_replaced_parent() -> bool {
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Threading::{
@@ -97,7 +86,6 @@ pub(super) fn await_replaced_parent() -> bool {
     else {
         return false;
     };
-    // Consumed here so the servers and agents this process spawns don't inherit it.
     std::env::remove_var(RELAUNCH_WAIT_PID_ENV);
     // SAFETY: plain syscalls; the handle is closed on every path out.
     unsafe {
@@ -113,8 +101,6 @@ pub(super) fn await_replaced_parent() -> bool {
 
 const STAGE_PREFIX: &str = ".orx-update-";
 
-/// Remove staging directories an interrupted update left beside the binary.
-/// Called under the updater's lock, so none of them is in use.
 fn sweep_stale_stages(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -130,15 +116,10 @@ fn sweep_stale_stages(dir: &Path) {
     }
 }
 
-/// Where a launch-checked release waits beside the installed `orx.exe` for the
-/// restart that swaps it in. Deliberately not [`STAGE_PREFIX`]: the sweep would
-/// delete it, and it outlives the run that made it.
 const STAGED_DIR: &str = ".orx-staged";
 
-/// Defender and SmartScreen scan an executable on its first run, which can take a while.
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Install the `orx.exe` in a verified release `archive` at `installed`.
 pub(crate) fn install(installed: &Path, archive: &[u8]) -> Result<()> {
     with_scratch(installed, |scratch| {
         unpack(scratch, archive)?;
@@ -146,12 +127,10 @@ pub(crate) fn install(installed: &Path, archive: &[u8]) -> Result<()> {
     })
 }
 
-/// The stage directory for the install at `installed`, whether or not one is there.
 pub(crate) fn staged_dir(installed: &Path) -> PathBuf {
     installed.with_file_name(STAGED_DIR)
 }
 
-/// Unpack `release` from its verified `archive` and stage it for `installed`.
 pub(crate) fn stage_archive(
     installed: &Path,
     release: &LatestRelease,
@@ -160,8 +139,6 @@ pub(crate) fn stage_archive(
     stage(installed, release, |scratch| unpack(scratch, archive))
 }
 
-/// Stage a desktop `orx.exe` for `release` after checking it is signed by the
-/// expected publisher.
 pub(crate) fn stage_binary(installed: &Path, release: &LatestRelease, bytes: &[u8]) -> Result<()> {
     if crate::telemetry::build_channel() != "production" {
         return Err(anyhow!("This OpenResearch app is not an official build."));
@@ -178,9 +155,6 @@ pub(crate) fn stage_binary(installed: &Path, release: &LatestRelease, bytes: &[u
     })
 }
 
-/// Build the release in a scratch directory with `produce`, run it once, and only
-/// then publish it as the staged directory, so that directory only ever holds an
-/// `orx.exe` that started and a failed attempt leaves the previous one.
 fn stage(
     installed: &Path,
     release: &LatestRelease,
@@ -213,9 +187,6 @@ fn with_scratch(installed: &Path, run: impl FnOnce(&Path) -> Result<()>) -> Resu
     result
 }
 
-/// Run the staged binary's CLI once. A first run is the slow one, so doing it here,
-/// where a failure just rejects the update, leaves the restart a fast second run of
-/// a binary known to start.
 fn launch_check(exe: &Path) -> Result<()> {
     let mut child = crate::process::command(exe)
         .args(["--no-telemetry", "version", "--build-id"])
@@ -246,8 +217,6 @@ fn launch_check(exe: &Path) -> Result<()> {
     }
 }
 
-/// Swap the staged `orx.exe` in for `installed`. The old binary is restored if the
-/// swap fails.
 pub(crate) fn install_staged(installed: &Path) -> Result<()> {
     let staged = staged_dir(installed);
     swap_staged(installed, &staged.join("orx.exe"))?;
@@ -294,8 +263,6 @@ fn swap_staged(installed: &Path, staged: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The subject of `file`'s Authenticode signature when Windows trusts it and it
-/// is timestamped, so it stays valid after the certificate expires.
 fn signer(file: &Path) -> Option<String> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;

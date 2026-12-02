@@ -1,4 +1,3 @@
-/** The chats of one machine whose turn ended while the user was not looking at them. */
 export function createUnreadChats() {
   let unread: ReadonlySet<string> = new Set();
   let viewing: string | null = null;
@@ -21,15 +20,12 @@ export function createUnreadChats() {
       return () => { listeners.delete(listener); };
     },
     get: () => unread,
-    /** A turn of the chat ended. */
     finished(id: string) {
       if (id !== viewing) update(new Set(unread).add(id));
     },
-    /** Marks chats unread that the user has not opened yet, such as the demo's. */
     mark(ids: string[]) {
       if (ids.some((id) => !unread.has(id))) update(new Set([...unread, ...ids]));
     },
-    /** The chat on screen, or null once none is; it reads as seen. */
     view(id: string | null) {
       viewing = id;
       if (id) without(id);

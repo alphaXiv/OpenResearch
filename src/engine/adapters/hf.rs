@@ -44,7 +44,6 @@ impl Api for HfAccount {
         let token = hf::resolve_token().map_err(api::rejected)?;
         spec.labels.insert("or_run".into(), intent.run.id.clone());
         let mut saved = crate::config::saved_run_env(&intent.run).map_err(api::rejected)?;
-        // The HF launcher only forwards saved Trackio settings.
         spec.secrets.insert("HF_TOKEN".into(), token.clone());
         for key in [trackio::SERVER_URL, trackio::WRITE_TOKEN] {
             if let Some(value) = saved.remove(key) {

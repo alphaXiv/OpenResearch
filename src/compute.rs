@@ -1,10 +1,3 @@
-//! Backend-agnostic compute lifecycle and immutable source snapshots.
-//!
-//! Local Git remains the experiment-history database. A launch never asks a
-//! remote backend to clone that history: it archives the exact recorded commit
-//! once, addresses the archive by SHA-256, and hands that immutable payload to
-//! the selected provider adapter.
-
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -155,8 +148,8 @@ fn prepare_snapshot_dir(path: &Path) -> Result<()> {
     {
         use std::os::unix::fs::MetadataExt;
 
-        // Follow symlinks: a user-owned link to a user-owned directory is fine.
         let metadata = std::fs::metadata(path)?;
+        // SAFETY: geteuid takes no arguments, cannot fail and touches no memory.
         if !metadata.file_type().is_dir() || metadata.uid() != unsafe { libc::geteuid() } {
             return Err(anyhow!(
                 "Source snapshot directory {} is not owned by the current user.",
@@ -235,7 +228,6 @@ pub fn snapshot_script(archive_path: &str, command: &str) -> String {
 
 pub const TENSORBOARD_LOGDIR: &str = "TENSORBOARD_LOGDIR";
 
-/// Run before `cd repo`, so `$PWD` is the run's own directory (inside the container for container runs).
 pub const TENSORBOARD_LOGDIR_EXPORT: &str = "export TENSORBOARD_LOGDIR=\"$PWD/tensorboard\";";
 
 pub fn staged_script(command: &str) -> String {
@@ -288,8 +280,6 @@ pub trait ComputeBackend: Send + Sync {
         project: &LocalProject,
         experiment: &LocalExperiment,
     ) -> Result<StagedSource>;
-    /// The launch intent the run engine stores before any side effect. Secrets are added by
-    /// the engine at launch.
     async fn prepare(
         &self,
         args: &crate::ExpRunArgs,
@@ -299,7 +289,6 @@ pub trait ComputeBackend: Send + Sync {
     ) -> Result<LaunchSpec>;
 }
 
-/// A finished Hugging Face run no longer needs the archive staged for its job volume.
 pub fn remove_hf_staging(run: &StoredRun) -> Result<()> {
     let descriptor = BackendDescriptor::parse(&run.backend_json)?;
     if !matches!(descriptor.kind.as_str(), "hf_job" | "engine") {
@@ -595,7 +584,6 @@ backend_adapter!(
         let Some(creds) = crate::config::load_credentials().await? else {
             return Ok(not_ready("OpenResearch requires `orx login`."));
         };
-        // An unknown GPU id would only 400 after the run is recorded as failed.
         if let crate::client::SandboxTarget::New { gpu, .. } =
             crate::jobs::openresearch::parse_flavor(flavor, 0, None)?
         {
@@ -767,7 +755,6 @@ pub fn validate_run_args(args: &crate::ExpRunArgs) -> Result<()> {
     Ok(())
 }
 
-/// A run ready for the engine: its source snapshot and the launch intent stored with it.
 pub struct Submission {
     pub run_id: String,
     pub experiment: LocalExperiment,
@@ -777,8 +764,6 @@ pub struct Submission {
     pub monitor_config: Option<String>,
 }
 
-/// Snapshots the source and prepares the launch intent, then hands it to `insert` while the
-/// snapshot is protected from cleanup and no other run of the experiment can start.
 pub async fn submit<F, Fut>(args: &crate::ExpRunArgs, insert: F) -> Result<String>
 where
     F: FnOnce(Submission) -> Fut,
@@ -908,8 +893,6 @@ where
     Ok(run_id)
 }
 
-/// The run report's invoker: the forwarded native identity, else an explicit exception. A context
-/// inherited from another agent around the app never stands in for the launching chat's own.
 fn run_attribution(
     identity: Option<&crate::store::InvocationIdentity>,
     chat_harness: Option<String>,
@@ -959,8 +942,6 @@ fn run_attribution(
     })
 }
 
-/// Connect also logs in 0.2.x supervisors' SSH for the host's supervised runs the engine has
-/// not adopted (`held`).
 pub(crate) fn supervised_ssh_needed(
     runs: &[StoredRun],
     host: &str,

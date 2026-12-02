@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { navigateKeyboardRow } from "../keyboardNavigation";
 
-/** Horizontally scrolling tab row with an overlay scroll thumb on the tab bar's bottom border. */
 export function TabStrip({ activeKey, children }: { activeKey: string; children: React.ReactNode }) {
   const stripRef = useRef<HTMLDivElement>(null);
   const thumbRef = useRef<HTMLDivElement>(null);
@@ -48,7 +47,6 @@ export function TabStrip({ activeKey, children }: { activeKey: string; children:
     const content = strip?.firstElementChild;
     if (!strip || !content) return;
     const stripObserver = new ResizeObserver(measure);
-    // Tabs load and relabel after mount; keep the active one in view until the user scrolls away.
     const contentObserver = new ResizeObserver(() => {
       if (followActive.current) revealActiveTab();
       measure();
@@ -61,7 +59,6 @@ export function TabStrip({ activeKey, children }: { activeKey: string; children:
     };
   }, [measure, revealActiveTab]);
 
-  // Size the thumb once it mounts; the first measure ran before it existed.
   useEffect(() => {
     if (overflowing) {
       measure();

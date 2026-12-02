@@ -1,5 +1,3 @@
-//! Lists organizations available for OpenResearch compute.
-
 use crate::client::list_orgs;
 use crate::error::{require_credentials, Result};
 use crate::output::print_table;

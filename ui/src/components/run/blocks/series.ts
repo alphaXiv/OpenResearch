@@ -5,7 +5,6 @@ import type { ChartBlock, Point, RunMonitor, Signals, SignalValue } from "../../
 
 const COLORS = ["var(--mark-blue)", "var(--accent-orange)", "var(--accent-purple)", "var(--accent-teal)", "var(--accent-pink)", "var(--accent-amber)", "var(--accent-indigo)", "var(--accent-green)"];
 
-/** The most lines a chart draws; `by` can name more, and the rest are counted. */
 const MOST = 8;
 
 export interface Series {
@@ -14,18 +13,14 @@ export interface Series {
   color: string;
   points: Point[];
   ghost: boolean;
-  /** The signals or columns this line plots, for their units and digits. */
   x: string;
   y: string;
 }
 
 export interface ChartData {
   series: Series[];
-  /** A bars chart's x values in order, worded; each point's x is its index here. */
   categories: string[] | null;
-  /** What a reader can't see in the picture and why, worded. */
   notes: string[];
-  /** How many rows the table a chart draws from has; null when it draws signals over steps. */
   rows: number | null;
   log: { x: LogLimit | "categorical"; y: LogLimit };
 }
@@ -33,11 +28,9 @@ export interface ChartData {
 type LogLimit = "non-positive" | "no-points" | null;
 
 type Row = Record<string, SignalValue>;
-/** A line before its cells are read; `by` is the value of the `by` column its rows share. */
 type Shape = { name: string; label: string; x: string; y: string; by?: SignalValue; ghost?: boolean };
 type Line = Omit<Series, "points"> & { pairs: [SignalValue, SignalValue][] };
 
-/** A cell as a number: a numeric string counts, a word or NaN does not. */
 function numberOf(value: SignalValue | undefined): number | null {
   const number = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;
   return Number.isFinite(number) ? number : null;
@@ -46,7 +39,6 @@ function numberOf(value: SignalValue | undefined): number | null {
 const plural = (count: number, one: (inputs: { count: string }) => string, other: (inputs: { count: string }) => string) =>
   (new Intl.PluralRules(getLocale()).select(count) === "one" ? one : other)({ count: new Intl.NumberFormat(getLocale()).format(count) });
 
-/** Each line a table chart draws: explicit series, one per value of `by` and y, or one per y. */
 function shapesOf(monitor: RunMonitor, block: ChartBlock, rows: Row[], notes: string[]): Shape[] {
   const { signals }: { signals: Partial<Signals> } = monitor.view;
   const label = (name: string) => signals[name]?.label ?? name;
@@ -69,11 +61,9 @@ function shapesOf(monitor: RunMonitor, block: ChartBlock, rows: Row[], notes: st
   return shapes.slice(0, MOST);
 }
 
-/** The cells each line reads from a table's rows; a `by` line reads only its own rows. */
 const pairsOf = (shape: Shape, rows: Row[], by: string | undefined): [SignalValue, SignalValue][] =>
   rows.filter((row) => by === undefined || !("by" in shape) || (row[by] ?? null) === shape.by).map((row) => [row[shape.x] ?? null, row[shape.y] ?? null]);
 
-/** Each category of a bars chart once, numbers in order and words as they first came, with their words. */
 function categoriesOf(lines: Line[], monitor: RunMonitor) {
   const values = lines.flatMap((line) => line.pairs.map(([x]) => x)).filter((x) => x !== null);
   const unique = [...new Map(values.map((x) => [String(x), x])).values()];
@@ -82,11 +72,9 @@ function categoriesOf(lines: Line[], monitor: RunMonitor) {
   return { keys: unique.map(String), words: unique.map((value) => fmtSignal(spec, value)) };
 }
 
-/** The samples a chart can show, and what was left out of them. */
 export function chartOf(monitor: RunMonitor, block: ChartBlock): ChartData {
   const { signals }: { signals: Partial<Signals> } = monitor.view;
   const notes: string[] = [];
-  /** Columns no row gives as a number, already said; their cells aren't counted again. */
   const broken = new Set<string>();
   const bars = block.mark === "bars";
   let lines: Line[];
@@ -165,5 +153,4 @@ export function chartOf(monitor: RunMonitor, block: ChartBlock): ChartData {
   return { series, categories: categories?.words ?? null, notes, rows: count, log: { x: bars ? "categorical" : limit(positiveX), y: limit(positiveY) } };
 }
 
-/** A chart block's lines, including each comparison its view asks for. */
 export const seriesOf = (monitor: RunMonitor, block: ChartBlock) => chartOf(monitor, block).series;

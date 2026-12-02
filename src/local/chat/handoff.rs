@@ -7,7 +7,6 @@ use crate::store::{Store, StoredChatMessage, StoredChatSession};
 pub(super) const SWITCH_TOOL: &str = "provider_switch";
 const MAX_TOKENS: usize = 24_000;
 
-/// UTF-8 bytes upper-bound text tokens without assuming another provider's tokenizer.
 pub(crate) fn budget(context_window: Option<u64>) -> usize {
     context_window
         .map(|window| (window / 10) as usize)
@@ -42,7 +41,6 @@ fn tool_counts(parts: &[WirePart]) -> usize {
         .sum()
 }
 
-/// Budget user words before answers; tool output stays behind message refs.
 pub(crate) fn snapshot<'a>(
     messages: impl IntoIterator<Item = &'a StoredChatMessage>,
     bytes: usize,

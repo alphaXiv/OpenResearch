@@ -90,7 +90,6 @@ async fn ssh_version(program: &str) -> Option<String> {
         .ok()
         .and_then(Result::ok)
         .and_then(|output| {
-            // OpenSSH prints its version to stderr; a wrapper may use stdout instead.
             [output.stderr, output.stdout]
                 .into_iter()
                 .find_map(|stream| {

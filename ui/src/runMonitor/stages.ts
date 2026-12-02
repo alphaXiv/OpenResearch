@@ -11,7 +11,6 @@ export function stagePosition(order: StageOrder | null | undefined, settingUp: b
   };
 }
 
-/** Preparation shares one Setup stage when there is any to fold. */
 export function foldedStages(monitor: RunMonitor, model: RunModel) {
   if (monitor.phases.length === 0) return null;
 

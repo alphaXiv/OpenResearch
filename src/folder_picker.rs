@@ -1,5 +1,3 @@
-//! Native folder selection for the loopback dashboard.
-
 use std::path::PathBuf;
 
 use crate::error::{anyhow, Result};
@@ -64,6 +62,8 @@ pub fn pick_folder() -> Result<Option<PathBuf>> {
     }
 
     // A visible topmost owner keeps the modal dialog in front of the dashboard.
+    // SAFETY: the class and window names are static NUL-terminated literals; every other
+    // pointer is null, which CreateWindowExW accepts for no parent, menu, instance or param.
     let hwnd = unsafe {
         CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
@@ -86,6 +86,7 @@ pub fn pick_folder() -> Result<Option<PathBuf>> {
             std::io::Error::last_os_error()
         )
     })?);
+    // SAFETY: `hwnd` is the live window `owner` created on this thread and destroys on drop.
     unsafe {
         SetForegroundWindow(hwnd);
     }

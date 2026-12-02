@@ -17,3 +17,6 @@ libc = "0.2"
 [target.'cfg(windows)'.dependencies]
 portable-pty = "0.9"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
+[lints]
+workspace = true

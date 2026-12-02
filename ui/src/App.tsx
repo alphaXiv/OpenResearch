@@ -146,19 +146,10 @@ const EMPTY_STATE_CLASS_NAME = [
   "[&_p.empty-state-hint]:text-lg [&_p.empty-state-hint]:text-subtext",
 ].join(" ");
 
-/** Escape a string for literal use inside a RegExp. */
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-// Map a path an agent reported to a right-pane file tab. An artifact path under
-// the compatibility <data dir>/files/<slug>/ layout is stripped to a relative
-// path and tagged source:"artifacts". Otherwise it's a repo/worktree path stripped to
-// repo-relative, keeping the session id when it points into a per-session
-// worktree. Relative paths name files in the click context's checkout and
-// inherit `contextSessionId`; the regex fallbacks encode the
-// managed storage layouts from src/local/git.rs:
-// worktrees/<project-id>/<session>/… and the legacy repos/<owner>/<repo>/….
 function parseFilePath(
   rawPath: string,
   repoPath?: string,
@@ -174,8 +165,6 @@ function parseFilePath(
     path = path.slice("artifacts/".length);
     return path ? { path, source: "artifacts" } : null;
   }
-  // A home-anchored path (`~` or `~/…`) is disk, never a repo file — the backend
-  // expands the `~`, so hand it over verbatim.
   if (path === "~" || path.startsWith("~/") || isWindowsDrivePath(path)) return { path, source: "abs" };
   // `path` relative to `base` (`""` when equal), else null. macOS symlinks
   // `/tmp`→`/private/tmp` and `/var`→`/private/var`, so an agent-inlined path
@@ -186,23 +175,15 @@ function parseFilePath(
     if (p === b) return "";
     return p.startsWith(`${b}/`) ? p.slice(b.length).replace(/^\/+/, "") : null;
   };
-  // A relative path names a file in the click context's checkout; the absolute
-  // branches below are keyed off the (non-canonical) stored dirs.
   const artifactRel = path.startsWith("/") && artifacts ? relUnder(artifacts) : null;
   const cloneRel = path.startsWith("/") && clone ? relUnder(clone) : null;
   if (!path.startsWith("/")) {
     sessionId = contextSessionId;
   } else if (artifactRel !== null) {
-    // Artifact — prefix match against the non-canonical dir the backend
-    // surfaced, which mirrors what the agent inlines.
     return artifactRel ? { path: artifactRel, source: "artifacts" } : null;
   } else if (cloneRel !== null) {
     path = cloneRel;
   } else {
-    // Artifact fallback for a symlink-divergent path (e.g. /tmp vs
-    // /private/tmp) where the exact prefix missed: match the …/files/<slug>/<rel>
-    // layout, requiring the slug segment when we know it. (Legacy artifacts/ is
-    // migrated to files/ in place, so it never appears in a live path.)
     const slugPat = slug ? escapeRegExp(slug) : "[^/]+";
     const fd = path.match(new RegExp(`/files/${slugPat}/(.+)$`));
     const wt = fd ? null : path.match(/\/openresearch\/worktrees\/[^/]+\/([^/]+)\/(.+)$/);
@@ -217,18 +198,10 @@ function parseFilePath(
     }
   }
   if (!path) return null;
-  // An absolute path none of the checkout/artifacts branches recognized (e.g.
-  // /Users/me/.ssh/config) reads straight off disk — the repo /file endpoint
-  // only takes repo-relative paths and would reject it.
   if (path.startsWith("/")) return { path, source: "abs" };
   return { path, sessionId };
 }
 
-/** The git branch a code file tab is showing, for the header pill — a cited
- * experiment's branch (or any ref view) names that branch, and a worktree/clone
- * file falls back to the baseline branch, so a code tab always says which
- * branch its contents came from. Artifacts and absolute-path files have no
- * branch. */
 function fileBranchLabel(tab: FileViewDef, baselineBranch?: string): string | undefined {
   if (tab.source === "artifacts" || tab.source === "abs") return undefined;
   return tab.ref ?? tab.branchLabel ?? baselineBranch;
@@ -237,10 +210,7 @@ function fileBranchLabel(tab: FileViewDef, baselineBranch?: string): string | un
 type ExperimentsView = "tree" | "table";
 
 const WORKSPACE_CARD_MIN_WIDTH = 1420;
-// Once a drag pushes the panel past its usable max by this much, it snaps to
-// fullscreen — a bit of resistance you have to overcome deliberately.
 const FULLSCREEN_SNAP_SLOP = 80;
-// Inward drag needed before snapping back to the last non-fullscreen width.
 const FULLSCREEN_RESTORE_DRAG = 48;
 
 function useStableStringMap(next: Map<string, string>): Map<string, string> {
@@ -291,8 +261,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const { onChatEvent } = useWorkspace().events;
 
   const router = useRouter();
-  // Hold the previous route during fast loads so defaultPendingMs suppresses skeleton flashes,
-  // then switch once the loader resolves or the router presents the pending lane.
   const location = useRouterState({
     select: (state) => (state.matches.some((match) => match.status === "pending")
       ? state.location
@@ -312,14 +280,11 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const selectedRunId = pane?.kind === "experiment" ? pane.runId ?? null : null;
   const [consumedLine, setConsumedLine] = useState<number | null>(null);
   const [lineJump, setLineJump] = useState(0);
-  // The href and the jump bump can both land before the pane carrying the new
-  // line, so keying on them alone spends the request on the previous line.
   const paneKey = JSON.stringify(pane ?? null);
   const visitKey = `${location.href}\n${paneKey}\n${lineJump}`;
   const lineVisit = useRef({ key: "", value: 0 });
   if (lineVisit.current.key !== visitKey) lineVisit.current = { key: visitKey, value: lineVisit.current.value + 1 };
   const lineVisitValue = lineVisit.current.value;
-  // Counts changes of pane alone: the href can land a render before the pane it carries.
   const paneVisit = useRef({ key: paneKey, value: 0 });
   if (paneVisit.current.key !== paneKey) paneVisit.current = { key: paneKey, value: paneVisit.current.value + 1 };
   const rightTab = useMemo<RightTab>(() => {
@@ -374,9 +339,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const runsQuery = useQuery(listRunsQuery(projectId));
   const runs = useMemo(() => runsQuery.data ?? [], [runsQuery.data]);
   const runDataReady = !runsQuery.isPending;
-  // Latest runs/experiments, read by the stable openRunLogs/openFileTab so
-  // evidence chips resolve ids without re-creating the callbacks on every poll
-  // (they feed the memoized transcript, which needs stable props).
   const runsRef = useRef(runs);
   runsRef.current = runs;
   const experimentsRef = useRef(experiments);
@@ -388,8 +350,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const [showTableLineage, setShowTableLineage] = useState(false);
   const [tableOrder, setTableOrder] = useState<HistoryOrder>("lineage");
   const [showArchivedExperiments, setShowArchivedExperiments] = useState(false);
-  // Experiments pane scope: "agent" narrows to the open chat session's work.
-  // Falls back to "project" whenever there is no usable experiment attribution.
   const [scope, setScope] = useState<"agent" | "project">("project");
   const scopeTriggerRef = useRef<HTMLButtonElement>(null);
   const { open: scopeMenuOpen, setOpen: setScopeMenuOpen, ref: scopeMenuRef } =
@@ -418,17 +378,13 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const restoreArchivedRegion = useCallback((id: string) => {
     archiveExperiment(id, effectiveScope === "agent" ? "taskRegion" : "region", false);
   }, [archiveExperiment, effectiveScope]);
-  // Runs are scoped by their experiment's owner, not by which session launched them.
   const scopedRuns = useMemo(() => {
     if (effectiveScope !== "agent") return runs;
     const mine = new Set(scopedExperiments.map((experiment) => experiment.id));
     return runs.filter((r) => mine.has(r.experimentId));
   }, [runs, scopedExperiments, effectiveScope]);
 
-  // Right-panel tab strip: closable home and working tabs. The same experiment
-  // can keep both its overview and terminal open.
   const [tabHistory, setTabHistory] = useState<RightTab[]>([]);
-  // Taken by the opened run's log viewer, and only on the pane its open lands on: any other navigation or open drops it.
   const [logSeek, setLogSeek] = useState<(LogSeek & { runId: string; visit: number }) | null>(null);
   const openLogSeek = logSeek?.visit === paneVisit.current.value ? logSeek : null;
   const takeLogSeek = useCallback((taken: LogSeek) => setLogSeek((current) => current === taken ? null : current), []);
@@ -437,9 +393,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const [artifactsTabOpen, setArtifactsTabOpen] = useState(false);
   const [terminalTabOpen, setTerminalTabOpen] = useState(false);
   const [terminalId, setTerminalId] = useState<string | null>(null);
-  // Which checkout has a live shell; a restored-but-unselected tab spawns nothing until selected.
   const [terminalStartedFor, setTerminalStartedFor] = useState<string | null>(null);
-  // A setup command (e.g. an agent login) from a composer note; shown over the project shell until closed.
   const [setupRun, setSetupRun] = useState<{ command: string; path: string; attempt: number } | null>(null);
   const [expTabs, setExpTabs] = useState<ExpViewDef[]>([]);
   const [fileTabs, setFileTabs] = useState<FileViewDef[]>([]);
@@ -552,8 +506,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     setPreviewTabState(tab);
   }, []);
 
-  // Retire content replaced out of the reusable preview slot. The caller owns
-  // the slot order because the replacement must land at this exact position.
   const retireRightTab = useCallback((tab: ContentTab) => {
     const key = rightTabKey(tab);
     if (typeof tab === "object" && "spawnPartId" in tab) subagentExpansions.current.delete(`${tab.sessionId}:${tab.spawnPartId}`);
@@ -755,7 +707,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     previousTreeScope.current = { projectId, taskId: activeSessionId, scope: effectiveScope };
   }, [workspaceReady, experimentDataReady, destination?.kind, projectId, activeSessionId, effectiveScope]);
   const onActiveSessionChange = useCallback((sessionId: string | null, options?: { replace?: boolean; projectId?: string; launching?: boolean }) => {
-    // `/resume` reaches chats in other projects; everything below is per-project.
     const target = options?.projectId ?? projectId;
     if (!target) return;
     const sameProject = target === projectId;
@@ -800,7 +751,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     if (firstClose) captureUiEvent({ name: "demo_welcome_choice", choice });
     if (choice === "explore_demo") setComposerFocusNonce((n) => n + 1);
   }, [workspace, captureUiEvent]);
-  /** `importDraft` marks the form opened from a new project's composer, whose unsent text carries over. */
   const openNewProject = (importDraft?: string) => showCustomDialog({
     component: NewProjectDialog,
     props: {
@@ -819,8 +769,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   openNewProjectRef.current = openNewProject;
   const demoWelcomeShown = useRef(false);
 
-  // Show the welcome once the bundled demo is first visible. User projects
-  // never open it automatically.
   useEffect(() => {
     if (!projectId || !isDemoProjectId(projectId) || !onboarded) return;
     if (!projects?.some((project) => project.id === projectId)) return;
@@ -845,7 +793,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
 
   const activeProject = projects?.find((p) => p.id === projectId) ?? null;
 
-  // The home, error, and loading screens leave projects populated but show no project.
   useEffect(() => {
     const name = startupError || uiState === null || !activeProject ? null : projectLabel(activeProject);
     const machine = runtime.kind === "ssh" ? `${autoDir(runtime.session.host)} — ` : "";
@@ -855,8 +802,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const projectIdRef = useRef(projectId);
   projectIdRef.current = projectId;
 
-  // The CLI keeps only the earliest report per surface, so these are safe to
-  // fire on every open.
   const reportFirstAction = useCallback(
     (action: FirstAction) => {
       if (!projectId) return;
@@ -921,8 +866,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     return () => window.removeEventListener("resize", onResize);
   }, [railOpen, railTemporarilyHidden, railWidth]);
 
-  // Open an experiment view as a right-panel tab (creating it if needed) and
-  // focus it.
   const openExperimentTab = useCallback((
     id: string,
     view: ExperimentView = "overview",
@@ -964,17 +907,12 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     else setTerminalStartedFor((current) => (current === terminalKey ? current : null));
   }, [panelOpen, rightTab, terminalKey]);
 
-  // Stable identity: in TreeView's layout-memo deps, so an inline arrow would
-  // recompute the graph on every render.
   const showProjectScope = useCallback(() => setScope("project"), []);
 
   const openRunPage = useCallback((run: Run, intent: TabOpenIntent) => {
     openExperimentTab(run.experimentId, "overview", intent, run.id);
   }, [openExperimentTab]);
 
-  // A `<run>` evidence chip in chat opens that run's logs — the only evidence
-  // channel for a metric. Run ids are globally unique, so resolve the run to its
-  // experiment and open the terminal view focused on it.
   const openRunLogs = useCallback(
     (runId: string, intent: TabOpenIntent = "preview", seek?: LogSeek) => {
       const matches = runsRef.current.filter((run) => run.id === runId || run.id.startsWith(runId));
@@ -1011,7 +949,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     return matches.length === 1 ? matches[0][1] : "";
   }, [runExperimentNames]);
 
-  // Rebuilt only when a title or harness changes, so transcripts do not re-render on every session update.
   const modelName = useModelName();
   const chatSessionsRef = useRef(sessionsQuery.data);
   chatSessionsRef.current = sessionsQuery.data;
@@ -1076,9 +1013,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     [openRightTab],
   );
 
-  // Resolve a reported path to a file tab. `contextSessionId` is the chat
-  // session (or viewed file's session) the click came from — see
-  // parseFilePath for how it resolves against the reported path.
   const resolveFileTab = useCallback(
     (
       rawPath: string,
@@ -1097,25 +1031,15 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
         project?.slug,
       );
       if (!tab) return null;
-      // A cited experiment pins the file to that node's committed branch, so the
-      // tab shows (and labels) the version behind the claim. Agents cite the
-      // short id (`orx` prints an 8-char prefix), so match the full id or prefix.
       const experiment = exp
         ? experimentsRef.current.find(
           (e) => e.id === exp || (exp.length >= 6 && e.id.startsWith(exp)),
         )
         : undefined;
       const effectiveRef = ref ?? experiment?.branchName;
-      // A branch ref only applies to repo files; artifacts and absolute-path
-      // files have no branch.
       const isRepoFile = tab.source == null || tab.source === "repo";
       if (effectiveRef && isRepoFile) tab.ref = effectiveRef;
-      // Label an editable (ref-less) checkout with its branch, so a worktree on
-      // a non-baseline branch still names it in the header.
       if (displayBranch && !tab.ref && isRepoFile) tab.branchLabel = displayBranch;
-      // Line is not part of tab identity: reopening a file at a new line reuses
-      // the tab but makes the new (line-carrying) def the active one so the
-      // viewer re-scrolls.
       if (line != null) {
         tab.line = line;
       }
@@ -1145,8 +1069,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     [openResolvedFileTab],
   );
 
-  // Chat file chips may carry a target line, cited experiment, or an exact Git
-  // ref from a `git show ref:path` tool call.
   const openChatFile = useCallback(
     (
       path: string,
@@ -1162,8 +1084,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     [openResolvedFileTab, resolveFileTab],
   );
 
-  // Following a chip or link out of a preview keeps the source open before the
-  // destination uses its own preview/keep-open intent.
   const openFromRightTab = useCallback(
     (host: RightTab, open: () => void) => {
       promoteRightTab(host);
@@ -1202,9 +1122,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     setConsumedLine(tab.lineScrollRequest);
   }, []);
 
-  // Open a proposed plan as a right-panel tab (the chat plan strip's "View
-  // plan"). One tab per plan card; re-opening the same card refreshes its
-  // text (a revised plan re-uses the strip but is a new promptId → new tab).
   const openPlanTab = useCallback((
     plan: string,
     sessionId: string,
@@ -1232,9 +1149,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     [forgetRightTab, planTabs, rightTab],
   );
 
-  // Open a sub-agent's transcript as a right-panel tab (a chat spawn row's
-  // "view"). One tab per spawn part; its parts stream live off the chat message,
-  // so the tab body just reads the current part and needs no fetch.
   const openSubagentTab = useCallback((
     sessionId: string,
     spawnPartId: string,
@@ -1271,7 +1185,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     openSideTab(sessionId);
   }, [openSideTab]);
 
-  // A delegate with its own worktree is a chat of its own, not a side chat.
   const openDelegate = useCallback((sessionId: string) => {
     const session = sessionsQuery.data?.find((row) => row.id === sessionId);
     const sideParentId = session?.sideParentSessionId;
@@ -1388,7 +1301,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     [forgetRightTab, rightTab, sideTabs],
   );
 
-  // Drop saved tabs only when their persisted session has been deleted.
   useEffect(() => {
     const live = sessionsQuery.data;
     if (!live) return;
@@ -1414,7 +1326,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     if (navigationRef.current.activeSessionId === parentSessionId) focusSideTab(session.id);
     if (!question) return;
     try {
-      // Seed the transcript first so the live stream has a cache to land the question in.
       await queryClient.fetchQuery(getChatMessagesQuery(session.id));
       await sendChatMessage(session.id, question);
     } catch (error) {
@@ -1424,12 +1335,8 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
 
   const closeSideTab = forgetSideTab;
 
-  // Live title + running state for open sub-agent tabs, straight off the spawn
-  // parts' message stream — so a tab is named for its task and shimmers while
-  // the agent still works (the open-time `label` is only the seed/fallback).
   const [spawnMeta, setSpawnMeta] = useState<Partial<Record<string, { label: string; running: boolean }>>>({});
   useEffect(() => {
-    // Closed tabs drop their metadata — the map only ever holds open tabs.
     setSpawnMeta((prev) => {
       const open = new Set(subagentTabs.map((t) => t.spawnPartId));
       if (Object.keys(prev).every((id) => open.has(id))) return prev;
@@ -1462,8 +1369,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
         return next;
       });
     };
-    // Generation token: a reconnect starts fresh seeds, and a stale in-flight
-    // response from an earlier generation must not land after them.
     let seedGen = 0;
     const seed = (afterGap = false) => {
       const gen = ++seedGen;
@@ -1479,8 +1384,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     seed();
     const off = onChatEvent((ev) => {
       if (ev.type === "reconnected") {
-        // Frames lost during the outage may include the terminal update —
-        // refetch, letting the fresh seed overwrite everything.
         liveUpdated.clear();
         seed(true);
         return;
@@ -1495,8 +1398,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     };
   }, [subagentTabs, refreshChatMessages, queryClient, getChatMessagesQuery, onChatEvent]);
 
-  // One Git-backed code tab per branch. Reopening the same branch focuses it
-  // at the requested subview; another branch gets its own tab.
   const openCodeTabForExperiment = useCallback(
     (
       experimentId: string,
@@ -1648,11 +1549,8 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     window.ipc?.postMessage(`menu:state:${JSON.stringify({ "sidebar.toggle": { checked: railVisible } })}`);
   }, [railVisible]);
 
-  // Drag the panel's left edge to resize; width persists across reloads.
   const resizePanel = (e: React.PointerEvent) => {
     e.preventDefault();
-    // Capture the pointer so the terminal/diff views under the cursor don't
-    // steal the drag, and suppress text selection for its duration.
     const handle = e.currentTarget;
     handle.setPointerCapture(e.pointerId);
     const prevUserSelect = document.body.style.userSelect;
@@ -1677,8 +1575,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       }
       const w = Math.round(window.innerWidth - ev.clientX);
       const max = panelMaxWidth(window.innerWidth, railVisible ? railWidth : 0);
-      // Drag past the usable max by the slop threshold → snap to fullscreen.
-      // Dragging back below it drops out of fullscreen to the clamped width.
       if (w > max + FULLSCREEN_SNAP_SLOP) {
         setPanelMax(true);
         return;
@@ -1743,10 +1639,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
           }),
       )
       : undefined;
-  // The demo overview leads the home tabs; every other content tab follows the
-  // stable order in which it was opened (or reused as the preview slot).
   const leadingFileTabs = onboardingOverviewTab ? [onboardingOverviewTab] : [];
-  // PlanViewDef and SubagentViewDef both carry `kind`; discriminate on its value.
   const planTab =
     typeof rightTab === "object" && "kind" in rightTab && rightTab.kind === "plan"
       ? rightTab
@@ -2379,7 +2272,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                     projectId={projectId}
                     path={fileTab.path}
                     source={fileTab.source}
-                    // Artifacts tabs fall back to the checkout, which needs this session.
                     sessionId={
                       fileTab.source === "artifacts"
                         ? (activeSessionId ?? undefined)
@@ -2500,7 +2392,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                           openSideTab(sessionId);
                           return;
                         }
-                        // Null after a delete drops the tab; anything else (`/resume`) is the main chat's.
                         const deleted = !queryClient.getQueryData(listChatSessionsQuery(projectId).queryKey)
                           ?.some((session) => session.id === sideTab.sessionId);
                         if (sessionId === null && deleted) forgetSideTab(sideTab);
@@ -2519,7 +2410,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
             ) : subagentTab ? (
               <SubagentTab
                 projectId={projectId}
-                // Remount per spawn part so the seed + subscription reset cleanly.
                 key={subagentTab.spawnPartId}
                 sessionId={subagentTab.sessionId}
                 spawnPartId={subagentTab.spawnPartId}

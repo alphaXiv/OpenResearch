@@ -70,7 +70,6 @@ import {
 import { LitSourceLogo } from "../components/LitSourceLogo";
 import type { ToolActivity, ToolActivityKind } from "./activity";
 
-/** Every glyph a work-log row can show, by what the step did. */
 const GLYPHS = {
   activity: Activity,
   bell: Bell,
@@ -155,7 +154,6 @@ const KIND_GLYPH: Record<ToolActivityKind, Glyph> = {
   command: "terminal",
 };
 
-/** A row's icon: the literature source's mark for a paper or search, else the glyph of what the step did. */
 export function ToolActivityIcon({ activity, className = "" }: { activity: ToolActivity; className?: string }) {
   const Icon = GLYPHS[activity.icon ?? KIND_GLYPH[activity.kind]];
   return (

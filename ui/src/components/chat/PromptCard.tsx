@@ -43,7 +43,6 @@ const PLAN_RESOLVED_CLASS_NAME = [
 
 export const PROMPT_ACTIONS_CLASS_NAME = "prompt-actions flex flex-wrap gap-2";
 
-/** The body of an alphaXiv write's approval card: what it writes, with each paper linked by title. */
 function AlphaXivApproval({ tool, input }: { tool: string; input: Record<string, unknown> }) {
   const { useAlphaXivFolders } = useMachines().owner.queries;
   const { resolvePaperQuery } = useWorkspace().queries;
@@ -79,11 +78,6 @@ function AlphaXivApproval({ tool, input }: { tool: string; input: Record<string,
   );
 }
 
-/** Interactive card for a plan / permission prompt, and the record of an
- * answered question. Approving resumes the session. Once resolved, cards
- * mirror Claude Code: a permission leaves no trace, a plan collapses to an expandable
- * "Proposed plan" row, a question collapses to a compact record of the
- * chosen answer — all inline at the card's chronological position. */
 export function PromptCard({
   part,
   questionText = part.prompt?.question,
@@ -104,7 +98,6 @@ export function PromptCard({
   const [submitting, setSubmitting] = useState(false);
   const allowRef = useRef<HTMLButtonElement>(null);
   if (!p) return null;
-  // Read-only host (no onRespond): actions disabled or hidden, card visible.
   const done = !onRespond || submitting;
 
   const respond = async (answer: Omit<PromptAnswer, "promptId">) => {
@@ -120,8 +113,6 @@ export function PromptCard({
   if (p.kind === "env") return <EnvRequestCard part={part} done={done} respond={respond} />;
   if (p.kind === "instructions") return <InstructionsProposalCard part={part} done={done} respond={respond} />;
 
-  // Resolved rendering, keyed off `resolved` alone (`done` also covers
-  // read-only hosts, where an *unresolved* card must stay visible).
   if (p.resolved) {
     if (p.kind === "permission") return null;
     if (p.kind === "plan") {
@@ -184,11 +175,6 @@ export function PromptCard({
   }
 
   if (p.kind === "plan") {
-    // With a plan-strip host (onOpenPlan), the docked strip owns the approval
-    // actions and the full plan lives in the right pane — the inline card is a
-    // compact, clamped in-transcript record. Without one, it keeps its own
-    // buttons (approving leaves plan mode; resumeMode values are
-    // harness-agnostic permission-mode wire ids).
     const docked = !!onOpenPlan;
     return (
       <div className={`prompt-card my-2 mx-0 py-3 px-3.5 border border-accent-blue-border rounded-lg bg-accent-blue-subtle flex flex-col gap-2 [&.readonly]:opacity-60 plan ${done ? "readonly" : ""}`}>
@@ -232,8 +218,6 @@ export function PromptCard({
     const summary =
       inputString(toolInput, "command", "cmd", "filePath", "file_path", "path") ||
       "";
-    // Codex approval cards ship a human-readable reason (and fileChange cards
-    // carry nothing else) — show it so the user knows what they're granting.
     const reason =
       (typeof p.toolInput?.reason === "string" && p.toolInput.reason) || "";
     const description = inputString(toolInput, "description") || "";
@@ -287,7 +271,6 @@ export function PromptCard({
                 ref={allowRef}
                 size="small"
                 variant="primary"
-                // A declined confirmation remounts this button after its dialog let focus go.
                 onClick={() => void respond({ approve: true }).then((delivered) => {
                   if (!delivered) requestAnimationFrame(() => {
                     if (document.activeElement === document.body) allowRef.current?.focus();
@@ -303,6 +286,5 @@ export function PromptCard({
     );
   }
 
-  // An open question is answered from the composer (`QuestionDock`).
   return null;
 }

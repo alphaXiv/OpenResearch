@@ -1,15 +1,3 @@
-//! `orx up --remote <host>` — run `orx up` on a remote box and forward it here.
-//!
-//! This is the laptop-side half of remote access. Unlike a bare `orx up` on a
-//! box you SSH'd into (which can only *print* an `ssh -L` command — see
-//! `crate::remote`), here orx owns the SSH client, so it can set up the local
-//! forward itself: it starts `orx up` on the remote, tunnels the port to this
-//! machine, waits for the server to come up, and opens the browser.
-//!
-//! Transport is the `ssh` binary with the same multiplexing/BatchMode options
-//! the SSH job backend uses (`crate::jobs::ssh`); auth is the user's own
-//! `~/.ssh/config` + agent/keys — orx never reads a key.
-
 use std::collections::HashMap;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -38,14 +26,10 @@ use crate::error::{anyhow, Result};
 use crate::jobs::ssh::{HostKeyPolicy, SshTarget};
 use crate::{browser, UpArgs};
 
-/// How long to wait for the remote server to answer through the forward.
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(60);
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const PREPARE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
-/// The level of the remote API this build serves, which only grows from
-/// [`MIN_DASHBOARD_PROTOCOL`] on. Bump it when the UI must know a route exists before calling it.
 pub(crate) const DASHBOARD_PROTOCOL: u32 = 9;
-/// The oldest remote API this laptop drives; every server from it on keeps each route and field it shipped.
 const MIN_DASHBOARD_PROTOCOL: u32 = 8;
 
 fn drivable(protocol: Option<u32>) -> bool {
@@ -60,7 +44,6 @@ pub(crate) enum RemoteSessionStatus {
     NeedsUpdate,
     Applying,
     Connected,
-    /// Connected and usable while this computer's build installs beside the running host.
     Updating,
     Reconnecting,
     Restarting,
@@ -100,18 +83,14 @@ pub(crate) struct RemoteSessionInfo {
     pub user: Option<String>,
     pub status: RemoteSessionStatus,
     pub version: Option<String>,
-    /// The remote's `orx version --build-id`: its version, or its canary tag.
     pub build_id: Option<String>,
     pub dashboard_protocol: Option<u32>,
     pub gateway_url: String,
     pub error: Option<String>,
-    /// The repair command the dashboard can offer to run on the host when the
-    /// current error is a permission rejection `chmod` can address.
     pub repair_command: Option<String>,
     pub install_paths: Option<RemoteInstallPathsInfo>,
     pub ui_preferences: RemoteUiPreferences,
     pub can_start_new_host: bool,
-    /// The host runs a build older than this computer's, which can install its own there.
     pub update_available: bool,
 }
 
@@ -404,7 +383,6 @@ impl RemoteSessionManager {
                 Ok::<_, crate::error::Error>(())
             }
             .await;
-            // One unreadable session must not keep the others, or the server, from starting.
             if let Err(error) = result {
                 eprintln!(
                     "orx up: could not restore remote session {}: {error:#}",
@@ -441,7 +419,6 @@ impl RemoteSessionManager {
         Ok(info)
     }
 
-    /// Closes the host's session, if any, and drops it from the list.
     pub(crate) async fn forget(&self, host: &str) -> Result<()> {
         let session = {
             let mut registry = self.registry.lock().await;
@@ -797,8 +774,6 @@ async fn prepare_remote_session_inner(session: Arc<RemoteSession>, generation: u
     .await;
 }
 
-/// Installs this computer's build on the host, then connects to it. `requested` names the paths
-/// for a first install; an update keeps the host's binary path and storage.
 async fn install_and_connect(
     session: Arc<RemoteSession>,
     requested: Option<RemoteInstallPathsInfo>,
@@ -855,7 +830,6 @@ async fn install_and_connect(
     };
     {
         let mut info = session.info.write().await;
-        // The connection may have dropped while the binary was found.
         if session.generation.load(Ordering::SeqCst) != generation
             || live && info.status != previous
         {
@@ -891,7 +865,6 @@ async fn install_and_connect(
         Err(error) => {
             let repair_command = repair_command_for(&error);
             update_session_if_current(&session, generation, |info| {
-                // A failed update leaves the running host, and this connection to it, as they were.
                 if live {
                     if info.status == RemoteSessionStatus::Updating {
                         info.status = RemoteSessionStatus::Connected;
@@ -921,7 +894,6 @@ async fn install_and_connect(
         );
         info.install_paths = None;
     }
-    // From here the host restarts, so the old connection must stop reporting on it.
     let generation = if live {
         let generation = advance_generation(&session, false);
         if let Some(control) = session.connection.lock().await.take() {
@@ -1241,7 +1213,6 @@ async fn connect_once(
             protocol,
         ));
     }
-    // Another computer may have updated the host since this one last attached.
     update_session_if_current(session, generation, |info| {
         info.set_build(
             &descriptor.version,
@@ -1421,7 +1392,6 @@ async fn forward_alphaxiv(
     token: &str,
 ) -> std::convert::Infallible {
     let url = format!("http://127.0.0.1:{port}/_orx/alphaxiv");
-    // What the host last answered for; unknown until the first answer.
     let mut forwarded = None;
     loop {
         match crate::alphaxiv::forwardable().await {
@@ -1451,7 +1421,6 @@ async fn forward_alphaxiv(
                             let error = response.text().await.unwrap_or_default();
                             eprintln!("orx: {host} refused this laptop's alphaXiv sign-in ({status}): {error}");
                         }
-                        // A host that failed on its side is asked again.
                         if !status.is_server_error() {
                             forwarded = Some(access);
                         }
@@ -1469,7 +1438,6 @@ async fn forward_alphaxiv(
 }
 
 fn retryable_ssh_transport_error(error: &str) -> bool {
-    // A busy host that misses the control timeout is still running; give it another chance.
     if error.contains(HOST_NOT_RESPONDING) {
         return true;
     }
@@ -1628,11 +1596,9 @@ async fn gateway_ssh_repair(
             "No repair is pending for this session.".into(),
         );
     };
-    // The command stays server-derived: the client only asks for it to run.
     super::up::ssh_run_to_target(headers, ws, host, session.target.clone(), command).await
 }
 
-/// Who may reach `orx up`: its own machine, or with `--host 0.0.0.0` its private network too.
 #[derive(Clone, Copy)]
 pub(crate) enum Reach {
     Loopback,
@@ -1764,7 +1730,6 @@ pub(crate) fn host_allowed(value: &str, reach: Reach) -> bool {
             })
 }
 
-/// Loopback, RFC 1918, link-local and CGNAT (Tailscale) IPv4; a LAN bind is `0.0.0.0` only.
 fn private_address(address: std::net::IpAddr) -> bool {
     let std::net::IpAddr::V4(v4) = address else {
         return false;
@@ -1974,7 +1939,6 @@ async fn proxy_request(
         .unwrap_or("/");
     let url = format!("{origin}{path}");
     let method = request.method().clone();
-    // A shared project upload streams past the JSON request cap; the dashboard bounds it.
     let (parts, body) = if path.split('?').next() == Some("/api/projects/import") {
         request.into_parts()
     } else {
@@ -2240,7 +2204,6 @@ pub async fn run(host: &str, args: UpArgs) -> Result<()> {
 pub(crate) struct RemoteOrx {
     pub path: String,
     pub version: String,
-    /// `None` for a binary too old to report one.
     pub build_id: Option<String>,
 }
 
@@ -2318,30 +2281,20 @@ fn parse_remote_orx(output: &str) -> Option<RemoteOrx> {
     })
 }
 
-/// What the remote trust probe found at one candidate path.
 enum RemoteOrxProbe {
-    /// Nothing executable there, or the candidate vanished mid-check.
     Missing,
-    /// A binary that passed the ownership and permission checks.
     Trusted(RemoteOrx),
-    /// A binary that exists but may not be executed; the reason it was refused.
     Rejected(RemoteOrxRejection),
 }
 
-/// A remote `orx` candidate the probe refused to run, with the remote-reported
-/// reasons so the diagnostic can name the offending paths.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RemoteOrxRejection {
     path: String,
-    /// Not owned by the remote user or root.
     not_owned: bool,
-    /// Group- or world-writable paths (the binary and/or its directory).
     writable: Vec<String>,
 }
 
 impl RemoteOrxRejection {
-    /// The `chmod` that clears every writable entry, when the rejection is one
-    /// chmod can address. Ownership problems still need a manual repair.
     fn repair_command(&self) -> Option<String> {
         (!self.writable.is_empty()).then(|| {
             format!(
@@ -2356,8 +2309,6 @@ impl RemoteOrxRejection {
     }
 }
 
-/// The rejection packaged as an error so the repair command travels with the
-/// diagnostic to the session state that reports it.
 #[derive(Debug)]
 struct RemoteOrxRejected {
     host: String,
@@ -2380,7 +2331,6 @@ fn repair_command_for(error: &crate::error::Error) -> Option<String> {
 
 fn parse_remote_orx_rejection(output: &str) -> Option<RemoteOrxRejection> {
     let path = marker_value(output, REMOTE_REJECTED_MARKER)?;
-    // Multiple path records mean a newline split the path; no fragment is safe to repair.
     let repairable = output
         .lines()
         .filter(|line| line.starts_with(REMOTE_REJECTED_MARKER))
@@ -2406,9 +2356,6 @@ fn parse_remote_orx_rejection(output: &str) -> Option<RemoteOrxRejection> {
     })
 }
 
-/// Explain a refused `orx` candidate: what is wrong, how to inspect it, and
-/// that fixing ownership or permissions is an explicit manual step — a shared
-/// install directory is never modified automatically.
 fn remote_orx_rejection_error(host: &str, rejection: &RemoteOrxRejection) -> crate::error::Error {
     crate::error::Error::new(RemoteOrxRejected {
         host: host.to_string(),
@@ -2495,10 +2442,7 @@ fn posix_path_parent(path: &str) -> Option<String> {
         .map(|(parent, _)| posix_parent(parent))
 }
 
-/// The parent directory of a path on the *remote* machine, checked as a string: the remote
-/// is POSIX, and Windows `Path` rules would reject it or rejoin it with backslashes.
 fn storage_root(path: &str, filename: &str, label: &str) -> Result<String> {
-    // Only `..` is refused; an interior `.` (which a probe can report) was always allowed.
     if !is_posix_absolute(path) {
         return Err(anyhow!("{label} must be an absolute path without . or .."));
     }
@@ -2511,7 +2455,6 @@ fn storage_root(path: &str, filename: &str, label: &str) -> Result<String> {
     Ok(posix_parent(parent))
 }
 
-/// An empty remainder from `rsplit_once` is the root itself.
 fn posix_parent(parent: &str) -> String {
     if parent.is_empty() {
         "/".to_string()
@@ -2645,8 +2588,6 @@ fn apply_remote_settings(
     paths
 }
 
-/// Resolve the authenticated remote user's existing binary once, then launch
-/// that exact path so a different non-interactive PATH cannot select another.
 pub(crate) async fn find_remote_orx(target: &SshTarget, host: &str) -> Result<Option<RemoteOrx>> {
     let probe = remote_login_orx_cmd(&remote_orx_probe(
         "p=$(command -v orx 2>/dev/null || true); \
@@ -2671,18 +2612,6 @@ pub(crate) async fn find_remote_orx(target: &SshTarget, host: &str) -> Result<Op
     }
 }
 
-/// The remote trust probe shared by discovery and explicit-path checks.
-/// `resolve_candidate` assigns the candidate path to `p`. For a candidate that
-/// may be executed it prints the PATH/VERSION markers; for one that exists but
-/// fails the ownership/permission checks it prints REJECTED markers instead —
-/// the binary is never run, but the rejection reaches the user instead of
-/// looking like "no binary installed".
-///
-/// Every value is emitted line-by-line through `orx_probe_emit`, which puts the
-/// marker in front of *each* output line. A candidate path containing a newline
-/// (a file an attacker could plant in a shared directory) therefore produces
-/// extra marker-prefixed lines rather than raw lines that could forge a
-/// trusted PATH/VERSION result.
 fn remote_orx_probe(resolve_candidate: &str) -> String {
     format!(
         "orx_probe_emit() {{ while IFS= read -r orx_line; do printf '%s%s\\n' \"$1\" \"$orx_line\"; done; }}; \
@@ -2750,8 +2679,6 @@ pub(crate) async fn install_remote_orx(
     paths: &RemoteInstallPaths,
 ) -> Result<RemoteOrx> {
     let (cargo, _, _) = validated_roots(paths)?;
-    // A canary keeps the stable version number but may speak a newer protocol,
-    // so it installs its own build rather than the release with that number.
     if let Some(tag) = option_env!("ORX_DESKTOP_CANARY_TAG") {
         install_canary_orx(target, host, &paths.binary, tag).await?;
     } else {
@@ -2779,11 +2706,8 @@ pub(crate) fn remote_installer(version: &str) -> String {
     )
 }
 
-/// The canary CLI target every canary publishes, so its absence means the
-/// whole build is gone.
 const CANARY_REFERENCE_TARGET: &str = "x86_64-unknown-linux-musl";
 
-/// The canary CLI archive for a remote's `uname -sm`.
 fn canary_cli_target(uname: &str) -> Option<&'static str> {
     match uname.split_whitespace().collect::<Vec<_>>()[..] {
         ["Linux", "x86_64"] => Some("x86_64-unknown-linux-musl"),
@@ -2794,7 +2718,6 @@ fn canary_cli_target(uname: &str) -> Option<&'static str> {
     }
 }
 
-/// Install canary `tag`'s own headless `orx` at `binary`, unless it is already there.
 async fn install_canary_orx(target: &SshTarget, host: &str, binary: &str, tag: &str) -> Result<()> {
     if let RemoteOrxProbe::Trusted(orx) = probe_remote_orx_path(target, host, binary).await? {
         if orx.build_id.as_deref() == Some(tag) {
@@ -2923,27 +2846,6 @@ fn canary_install_result(
     }
 }
 
-/// Turn the `--remote` value into an [`SshTarget`], supporting a trailing
-/// `:PORT` so boxes on a non-standard SSH port (RunPod / openresearch dev nodes,
-/// reached as `root@1.2.3.4:38455`) work with no `~/.ssh/config` entry.
-///
-/// - `alias` / `user@host` (no port) → a bare alias: `~/.ssh/config` alone
-///   decides everything, exactly as before.
-/// - `user@<hostname>:PORT` → `-p PORT` only; the user's own config/known_hosts
-///   still govern host-key checking, since a name they typed may be one they've
-///   pinned. We must not silently weaken verification for it.
-/// - `user@<ip>:PORT` → `-p PORT` plus `StrictHostKeyChecking=accept-new`
-///   (trust-on-first-use against the real `known_hosts`). A raw IP is the
-///   freshly-provisioned-box case (RunPod/openresearch): nothing is pinned yet,
-///   so first-use auto-accept lets `orx up --remote` connect without a prompt,
-///   while a later key change is still caught. Caveat: if a provider recycles
-///   that IP:port onto a *different* box, the pin now mismatches and ssh refuses
-///   until the user runs `ssh-keygen -R`; that loud failure is the safe choice
-///   over silently trusting whatever answers.
-///
-/// A trailing `:PORT` is only recognized when it's `1..=65535` and the address
-/// isn't a raw (unbracketed) IPv6 literal — so IPv6 hosts and aliases containing
-/// colons are left untouched rather than mis-split into host + bogus port.
 fn parse_remote_target(host: &str) -> SshTarget {
     match split_host_port(host) {
         Some((dest, port)) => {
@@ -2958,25 +2860,12 @@ fn parse_remote_target(host: &str) -> SshTarget {
     }
 }
 
-/// `(host, PORT)` when `host` ends in `:<port>` with `port` in `1..=65535` and
-/// `host` is not a raw (unbracketed) IPv6 literal. Returns `None` for aliases,
-/// bare `user@host`, `host:0`, out-of-range ports, and `2001:db8::1`-style
-/// addresses, so those keep their exact prior behavior instead of being
-/// mis-parsed into a host + spurious port.
 fn split_host_port(host: &str) -> Option<(String, u16)> {
     let (head, tail) = host.rsplit_once(':')?;
-    // Reject if the port isn't purely numeric and in range (0 and >65535 are
-    // not usable ports, so treat them as "no port here", not a silent -p 0).
     if tail.is_empty() || !tail.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     let port = tail.parse::<u16>().ok().filter(|&p| p != 0)?;
-    // Disambiguate IPv6: a `:` remaining in the host means the split colon was
-    // *inside* an address (raw `2001:db8::1`, or an unclosed `[…`), not a port
-    // separator. Only a bracketed literal (`[2001:db8::1]`) is a valid host half
-    // here — mirroring how ssh requires brackets for an IPv6 host with a port.
-    // Check the part *after* any `user@`, so `user@[::1]:2222` isn't mistaken for
-    // an unbracketed literal (its `head` starts with `user@`, not `[`).
     let host_only = strip_user(head);
     let bracketed_v6 = host_only.starts_with('[') && host_only.ends_with(']');
     if host_only.contains(':') && !bracketed_v6 {
@@ -2985,20 +2874,13 @@ fn split_host_port(host: &str) -> Option<(String, u16)> {
     Some((head.to_string(), port))
 }
 
-/// The host portion of a destination, dropping an optional leading `user@`.
 fn strip_user(dest: &str) -> &str {
     dest.rsplit_once('@').map_or(dest, |(_, h)| h)
 }
 
-/// Whether `dest` (an alias or `user@host`) resolves to a bare IP literal — the
-/// signal that this is a freshly-provisioned box (nothing pinned) rather than a
-/// hostname the user may already trust. Strips an optional `user@` and matched
-/// IPv6 brackets before parsing.
 fn host_is_ip_literal(dest: &str) -> bool {
     use std::net::IpAddr;
     let host = strip_user(dest);
-    // Strip brackets only as a matched pair, so a malformed one-sided `[…`
-    // doesn't parse as an IP.
     let host = match (host.strip_prefix('['), host.strip_suffix(']')) {
         (Some(_), Some(_)) => &host[1..host.len() - 1],
         _ => host,
@@ -3006,16 +2888,6 @@ fn host_is_ip_literal(dest: &str) -> bool {
     host.parse::<IpAddr>().is_ok()
 }
 
-/// Dirs prepended to the remote `PATH` so `orx` is found on a non-interactive
-/// shell. These are *POSIX shell words* expanded on the remote (`$CARGO_HOME`,
-/// `$HOME`), not locally — so they adapt to the remote user and a relocated
-/// `CARGO_HOME`, whether that's `root` or `runpod`.
-///
-/// `${CARGO_HOME:-$HOME/.cargo}/bin` is where our installer lands `orx`
-/// (dist-workspace.toml sets `install-path = "CARGO_HOME"`, i.e. `~/.cargo/bin`
-/// unless the box overrides `$CARGO_HOME`); `$HOME/.local/bin` covers pip/uv-style
-/// drops. The "not installed" error above names these as `~/.cargo/bin` and
-/// `~/.local/bin` — keep the two in step.
 const REMOTE_ORX_PATH: &str = "${CARGO_HOME:-$HOME/.cargo}/bin:$HOME/.local/bin";
 
 fn remote_host_cmd(path: &str, paths: &RemoteInstallPaths, operation: &str) -> Result<String> {
@@ -3094,7 +2966,6 @@ async fn ensure_remote_host(
         .ok_or_else(|| anyhow!("The remote OpenResearch host returned an invalid descriptor."))
 }
 
-/// A host that misses one control timeout is busy, not gone: ask again before reporting it.
 async fn retry_busy_host<T, F, Fut>(mut run: F) -> Result<T>
 where
     F: FnMut() -> Fut,
@@ -3139,24 +3010,6 @@ async fn remote_dashboard_protocol(
     }))
 }
 
-/// Wrap a remote command so `orx` is found even though ssh runs it in a shell
-/// that skips the box's `~/.bashrc`/`~/.profile`, and so it runs under POSIX
-/// `sh` regardless of the remote user's login shell.
-///
-/// Two problems this solves, both hit on real boxes:
-/// 1. **PATH.** ssh runs the command non-interactively, so `~/.bashrc`/`~/.profile`
-///    aren't sourced; on a minimal image (RunPod's Ubuntu, etc.) `orx`'s install
-///    dir isn't on the default `PATH`, so a bare `command -v orx` / `orx up` fails
-///    even when `which orx` works when you're logged in. We prepend
-///    [`REMOTE_ORX_PATH`].
-/// 2. **Login shell.** ssh runs the command under the remote user's *login* shell,
-///    which may be csh/tcsh/fish — none of which understand `export VAR=val`. We
-///    hand the whole POSIX body to `sh -c` so it's interpreted by `/bin/sh`
-///    whatever the login shell is. (This mirrors how the job backends run their
-///    payload through an explicit `bash`/`sh`, never the bare login shell.)
-///
-/// The PATH dirs are left as literal `$…`/`${…}` shell words for the *inner* `sh`
-/// to expand on the remote, so they adapt to that box's user and `CARGO_HOME`.
 fn remote_orx_cmd(cmd: &str) -> String {
     let body = format!(r#"export PATH="{REMOTE_ORX_PATH}:$PATH"; {cmd}"#);
     // `sh -c '<body>'`: the login shell sees three plain words and execs /bin/sh,
@@ -3165,8 +3018,6 @@ fn remote_orx_cmd(cmd: &str) -> String {
     format!("sh -c {}", crate::jobs::ssh::sh_quote(&body))
 }
 
-/// Discover through the account's login environment, then hand the probe back
-/// to POSIX sh so custom bash/zsh/fish startup syntax cannot change its meaning.
 pub(crate) fn remote_login_orx_cmd(cmd: &str) -> String {
     let body = format!(r#"export PATH="{REMOTE_ORX_PATH}:$PATH"; {cmd}"#);
     let login_command = format!("exec /bin/sh -c {}", crate::jobs::ssh::sh_quote(&body));
@@ -3177,14 +3028,10 @@ pub(crate) fn remote_login_orx_cmd(cmd: &str) -> String {
     format!("sh -c {}", crate::jobs::ssh::sh_quote(&outer))
 }
 
-/// The `-L` forward value. Local bind pinned to `127.0.0.1` (see the call site).
 pub(crate) fn forward_spec(local_port: u16, remote_port: u16) -> String {
     format!("127.0.0.1:{local_port}:127.0.0.1:{remote_port}")
 }
 
-/// Build `ssh <opts> -L <forward> -- <dest> <remote_cmd>` over the settings
-/// ControlMaster, where the platform has one. The session launcher replaces
-/// stdin with its credential pipe.
 pub(crate) fn ssh_forward_command(
     target: &SshTarget,
     forward: &str,

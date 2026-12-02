@@ -1,6 +1,5 @@
 import { Component, type ReactNode } from "react";
 
-/** Shows `fallback` where `children` threw while drawing, so the rest of the page keeps drawing; a new `rev` tries them again. */
 export class Boundary extends Component<{ name: string; rev: unknown; fallback: ReactNode; children: ReactNode }, { failed: boolean; rev: unknown }> {
   state = { failed: false, rev: this.props.rev };
 

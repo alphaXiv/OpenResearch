@@ -1,7 +1,3 @@
-//! Launch intents for runs on this machine: `local`, and `tinker` (a local controller using
-//! remote Tinker model compute). Each run extracts the recorded revision into its own run
-//! dir, never the agent's worktree.
-
 use crate::error::{anyhow, Result};
 use crate::store::LaunchSpec;
 

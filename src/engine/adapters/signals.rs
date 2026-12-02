@@ -38,12 +38,6 @@ fn checkpoint_lock(path: &Path) -> std::io::Result<fd_lock::RwLock<std::fs::File
     ))
 }
 
-/// The laptop's one place to publish a run's checkpoint, and whether `snapshot` is now the
-/// published one. A checkpoint is never replaced by one that knows less: another generation
-/// that covers fewer bytes is a rebuild, kept as a staging checkpoint beside the published one
-/// until it covers them. Meanwhile the published one stands, marked rebuilding; if the rebuild
-/// ends first, it stands marked as not read to the end and the staging one goes. Identity is
-/// not compared: a spool refetched with other bytes keeps it.
 pub(crate) fn publish(path: &Path, snapshot: &Snapshot) -> std::io::Result<bool> {
     let mut lock = checkpoint_lock(path)?;
     let _guard = lock.try_write()?;
@@ -55,7 +49,6 @@ pub(crate) fn publish(path: &Path, snapshot: &Snapshot) -> std::io::Result<bool>
     let Some(mut held) = held.filter(|held| knows_less(snapshot, held)) else {
         publish_snapshot(path, snapshot)?;
         crate::engine::monitor::hand_over(path, snapshot);
-        // Also what a crash after an earlier promotion left behind.
         if rebuilt || !rebuilding(snapshot) {
             remove_staging(&staging)?;
         }
@@ -86,8 +79,6 @@ fn remove_staging(staging: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Marks a checkpoint whose log was not read to the end; `last` when nothing will read further.
-/// Whether that changed it.
 fn set_aside(held: &mut Snapshot, last: bool) -> bool {
     let before = held.clone();
     held.coverage.add_reason("log_replaced");
@@ -118,7 +109,6 @@ fn knows_less(new: &Snapshot, held: &Snapshot) -> bool {
         && !held.coverage.ranges.iter().all(covered)
 }
 
-/// Older serve and adopted supervisors expose only the frozen byte-page log API.
 pub(crate) async fn collect(
     data: &Path,
     backend: &dyn Backend,
@@ -130,7 +120,6 @@ pub(crate) async fn collect(
     collect_from(data, Some(backend), run, terminal, now, None, desired).await
 }
 
-/// One pass over the kept log: it reads until `deadline`, at least one page, and publishes once.
 pub(crate) async fn collect_kept(
     data: &Path,
     run: &WatchedRun,
@@ -168,7 +157,6 @@ async fn page(
     let Some(last) = kept.last() else {
         return Ok(LogPage::Reset { info: None });
     };
-    // The host's identity, so a checkpoint the host folded resumes over the bytes kept from it.
     let actual = last.ident.clone();
     let len = last.offset + last.len;
     if range.start > len || ident.is_some_and(|e| *e != actual) {
@@ -176,7 +164,6 @@ async fn page(
             info: Some(orx_host_proto::LogInfo { ident: actual, len }),
         });
     }
-    // A fold reads on from the next kept byte; the page's start says what it skipped.
     let start = kept
         .iter()
         .find(|r| range.start < r.offset + r.len)
@@ -201,7 +188,6 @@ async fn page(
     })
 }
 
-/// Whether `old` is a fold of the log at `ident` that reading on from its cursor continues.
 async fn continues(
     data: &Path,
     backend: Option<&dyn Backend>,
@@ -228,7 +214,6 @@ async fn continues(
         || crate::commands::up::api_v2::kept_log(data, &run.id)?
             .iter()
             .any(|r| r.offset <= start && old.cursor.offset <= r.offset + r.len);
-    // A cursor inside a gap the laptop did not keep resumes on identity alone.
     if !kept_anchor {
         return Ok(true);
     }
@@ -259,7 +244,6 @@ async fn collect_from(
         Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
             let mut lock = checkpoint_lock(&path)?;
             let _guard = lock.try_write()?;
-            // A scanner whose caller timed out can still have published in the meantime.
             match load(&path) {
                 Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
                     let reason = format!(
@@ -288,7 +272,6 @@ async fn collect_from(
         .cloned();
     let config = desired()?;
     let hash = config.hash();
-    // A host folds with the patterns it was given; one folded under others is given these.
     let reconfigured = previous
         .as_ref()
         .map_or(!config.patterns.is_empty(), |p| p.config_hash != hash);
@@ -297,13 +280,11 @@ async fn collect_from(
         if matches!(key, Ok(Key::Local | Key::Api { .. }))
             && (!config.patterns.is_empty() || path.with_extension("config.json").try_exists()?)
         {
-            // The shared scanner reads the applied config beside its checkpoint.
             configure(&path, &config)?;
         }
         if reconfigured {
             backend.configure_signals(run, &config).await?;
         }
-        // The local scanner publishes directly. Stage its replay until it covers the old fold.
         if matches!(key, Ok(Key::Local)) && reconfigured && previous.is_some() {
             None
         } else {
@@ -393,7 +374,6 @@ async fn collect_from(
     if let Some(mut held) = held.clone().filter(|held| {
         !resume && !refolding && kept.is_some() && held.has_signals() && !rebuilding(held)
     }) {
-        // The kept bytes are not the log the held checkpoint read: it stands, read no further.
         if desired()? != config {
             return Ok(false);
         }
@@ -403,7 +383,6 @@ async fn collect_from(
         return Ok(true);
     }
     if !resume && held.as_ref().is_some_and(Snapshot::has_signals) {
-        // Another log, folded from its start: a rebuild resumes its own staging checkpoint.
         old = match load(&path.with_extension("replay")) {
             Ok(staged) => staged,
             Err(error) if error.kind() == std::io::ErrorKind::InvalidData => None,
@@ -416,10 +395,8 @@ async fn collect_from(
             _ => false,
         };
     }
-    // A fold the laptop continues keeps the clock the checkpoint was written on.
     let offset = clock(data, &run.id)?.map_or(0, |(host, laptop)| host - laptop);
     let folded_at = now + offset;
-    // A kept log ended with the run; a page read carries no time the log last changed.
     let end = kept.as_ref().map_or(folded_at, |kept| kept.as_of + offset);
     let mut snapshot = if resume {
         old.unwrap()
@@ -508,8 +485,6 @@ async fn collect_from(
         }
         .map_err(|e| anyhow!(e))?;
 
-        // A kept fold is local work: it yields at its deadline instead of holding up other runs,
-        // and publishes once per pass. A fetched page is published as it lands.
         let stop = eof
             || match &kept {
                 Some(kept) => tokio::time::Instant::now() >= kept.deadline,
@@ -612,9 +587,6 @@ pub(crate) fn availability(
     Ok(())
 }
 
-/// Records a successful fetch, and with it the `(host, laptop)` clocks of the answer that
-/// brought it: the pair a checkpoint's host times are read through. A fetch that found nothing
-/// new rewrites at most once a minute, so the time never trails the data it brought.
 fn collected(
     data: &Path,
     snapshot: &Snapshot,
@@ -670,7 +642,6 @@ fn collected(
     Ok(())
 }
 
-/// The `(host, laptop)` clocks stored by the last successful collection from a host.
 pub(crate) fn clock(data: &Path, run: &str) -> Result<Option<(i64, i64)>> {
     let status = read_availability(data, run)?;
     Ok(status.and_then(|status| serde_json::from_value(status["clock"].clone()).ok()))
@@ -713,14 +684,10 @@ fn apply_incomplete(data: &Path, run: &str, snapshot: &mut Snapshot) -> Result<(
     Ok(())
 }
 
-/// Records why collection is behind without settling it; a later fold may still finish. The
-/// first cause stands. A run that has reported nothing has nothing to be behind on.
 pub(crate) fn delayed(data: &Path, run: &str, cause: &str) -> Result<()> {
     behind(data, run, "collectionError", cause, false)
 }
 
-/// The host no longer has the run, in the words of how it went: a cause more specific than any
-/// failure to reach it.
 #[derive(Debug)]
 pub(crate) struct HostGone(pub String);
 
@@ -732,8 +699,6 @@ impl std::fmt::Display for HostGone {
 
 impl std::error::Error for HostGone {}
 
-/// Records that the host no longer has the run, in the words of how it went: the most specific
-/// cause, which a later settlement names over any earlier one.
 pub(crate) fn host_gone(data: &Path, run: &str, cause: &str) -> Result<()> {
     behind(data, run, "hostGone", cause, true)
 }
@@ -759,7 +724,6 @@ fn behind(data: &Path, run: &str, key: &str, cause: &str, replace: bool) -> Resu
     })
 }
 
-/// Settles collection as incomplete: nothing will read further, so nothing says it is reading.
 pub(crate) fn settle_incomplete(data: &Path, run: &str, cause: &str) -> Result<()> {
     availability(data, run, "incomplete", Some(cause))?;
     with_checkpoint(data, run, |snapshot| {
@@ -772,7 +736,6 @@ pub(crate) fn settle_incomplete(data: &Path, run: &str, cause: &str) -> Result<(
     })
 }
 
-/// Rewrites the published checkpoint unless a collection holds it; that collection republishes.
 fn with_checkpoint(
     data: &Path,
     run: &str,
@@ -783,7 +746,6 @@ fn with_checkpoint(
     let path = std::fs::canonicalize(directory)?.join(format!("{run}.json"));
     let lock = collection_lock(&path)?;
     if let Ok(_guard) = lock.try_lock() {
-        // An unreadable checkpoint has nothing to rewrite; its status says why.
         if let Ok(Some(mut snapshot)) = load(&path) {
             if change(&mut snapshot) {
                 publish(&path, &snapshot)?;
@@ -793,7 +755,6 @@ fn with_checkpoint(
     Ok(())
 }
 
-/// Whether the host that ran a finished run can still be asked for its signals.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Host {
     Has,
@@ -801,25 +762,15 @@ pub(crate) enum Host {
     Gone(String),
 }
 
-/// The next step for a finished run's signals.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Next {
-    /// Ask the host to fold its log to the end and fetch that checkpoint.
     AskHost,
-    /// Release the machine; nothing more is asked of it first.
     Release,
-    /// Continue the fold over the log the laptop kept.
     FoldKept,
-    /// Keep the debt open and try again with the log debt's backoff.
     Retry(String),
-    /// Settle the debt: complete, or incomplete for this cause.
     Settle(Option<String>),
 }
 
-/// The end of a run as one decision over persisted state, so a restart decides the same.
-/// The host's own checkpoint is the answer while the host has the run; once it cannot be
-/// asked, the laptop continues over what it kept, only where that continues the checkpoint.
-/// `held` is the checkpoint, or why it cannot be read: unknown, never absent.
 pub(crate) fn decide(
     released: bool,
     host: &Host,
@@ -835,7 +786,6 @@ pub(crate) fn decide(
             Next::Release
         };
     }
-    // Nothing the payload reported is nothing to lose: such a run settles quietly.
     let reported = held.map_or(true, |held| held.is_some_and(Snapshot::has_signals));
     if let Some(snapshot) = finished {
         let short = reported && !snapshot.source_complete();
@@ -850,8 +800,6 @@ pub(crate) fn decide(
         Ok(held) => held,
         Err(error) => return Next::Settle(Some(error.to_owned())),
     };
-    // A rebuild under way goes on over the kept copy of the log it reads, which must reach as
-    // far for the rebuild to replace the held checkpoint.
     let continues = held.is_none_or(|held| {
         !held.has_signals()
             || kept.last().is_some_and(|last| {
@@ -867,8 +815,6 @@ pub(crate) fn decide(
     Next::FoldKept
 }
 
-/// Why a finished fold is not whole: how its host went, else the first gap in its coverage,
-/// else the first failure it recorded.
 fn shortfall(snapshot: &Snapshot) -> String {
     let recorded = |key: &str| snapshot.extra.get(key).and_then(serde_json::Value::as_str);
     if let Some(cause) = recorded("hostGone") {
@@ -891,7 +837,6 @@ fn shortfall(snapshot: &Snapshot) -> String {
     }
 }
 
-/// A run's collection status beside whether a checkpoint was `present`, or the error reading it.
 pub(crate) fn cached_status(
     data: &Path,
     run: &str,

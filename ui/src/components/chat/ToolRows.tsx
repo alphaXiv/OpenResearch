@@ -57,23 +57,13 @@ function emptyToolInput(input: unknown): boolean {
 
 const TOOL_LABEL_DWELL_MS = 250;
 
-/** Hold each in-progress tool label on screen for a minimum dwell before
- * swapping to the next, so a burst of sub-second calls reads as a steady
- * sequence instead of a flicker. Activation and deactivation are immediate —
- * only label→label swaps are paced — and the swap always lands on the latest
- * activity, skipping intermediates that expired within one dwell. */
 function useDwelledActivity(activity: ToolActivity | null, provisional: boolean): ToolActivity | null {
   const [shown, setShown] = useState<ToolActivity | null>(activity);
   const shownAt = useRef(Date.now());
   const latest = useRef(activity);
   useEffect(() => {
-    // Updated in the effect (not during render) so discarded concurrent
-    // renders can't leak into the pending swap's timer.
     latest.current = activity;
     if (activity?.label === shown?.label) return;
-    // A provisional activity (its call not yet classifiable) never replaces a
-    // real label — hold the previous one until the call resolves. It still
-    // paints when there is nothing better to show.
     if (provisional && activity != null && shown != null) return;
     if (activity == null || shown == null) {
       shownAt.current = Date.now();
@@ -92,9 +82,6 @@ function useDwelledActivity(activity: ToolActivity | null, provisional: boolean)
     }, remaining);
     return () => window.clearTimeout(timeout);
   }, [activity, shown, provisional]);
-  // Same-label activities pass through fresh: the dwell paces label swaps
-  // only, so metadata that resolves later (run ids, file refs) isn't held
-  // back with a stale copy.
   return activity != null && activity.label === shown?.label ? activity : shown;
 }
 
@@ -158,7 +145,6 @@ function squashToolParts(parts: ChatPart[]): SquashedToolPart[] {
 
 export type FailureInput = NonNullable<ChatToolState["input"]>;
 
-/** How a chat answers a failed turn: the agent or account it ran on, and what fixes a cause here, if anything does. */
 export interface FailureActions {
   agent: (input: FailureInput) => Harness | undefined;
   fix: (cause: FailureCause, input: FailureInput) => (() => void) | undefined;
@@ -239,7 +225,6 @@ export function TurnStatusRow({
   const quiet = cause === "network" || cause === "overloaded";
   const fixLabel = cause && FIX_LABEL[cause];
   const fix = fixLabel && input && failure?.fix(cause, input);
-  // While the agent is signed out, only signing in, here or in the composer, sends the turn again.
   const waitsForSignIn = cause === "sign_in" && agent?.authState === "needsLogin";
   const recover = onRecover && turnId && (action === "retry" || action === "continue") && !waitsForSignIn
     ? action
@@ -286,7 +271,6 @@ export function TurnStatusRow({
   );
 }
 
-/** A tool run that failed to draw, one row per call as it reads without the work log's recognizers. */
 export function PlainToolRun({ parts }: { parts: ChatPart[] }) {
   return parts.map((part) => {
     const activity = plainActivity(part);
@@ -300,8 +284,6 @@ export function PlainToolRun({ parts }: { parts: ChatPart[] }) {
   });
 }
 
-/** Routine successful calls are static activity rows. Only failures disclose
- * raw command/output, because that detail is useful for diagnosis. */
 function ToolRow({
   part,
   expansionState,
@@ -323,7 +305,6 @@ function ToolRow({
   revealPartId?: string;
   activity: ToolActivity;
   repeatCount?: number;
-  /** Supporting work, such as reading code, drawn a step dimmer than research. */
   quiet?: boolean;
   onOpenFile?: OpenTranscriptFile;
   onOpenRun?: OpenTranscriptTarget;
@@ -419,7 +400,6 @@ function ToolRow({
   );
 }
 
-/** Toggles the row on click, unless a nested link or button without `data-row-toggle` was hit. */
 function toggleUnlessControl(toggle: () => void) {
   return (event: React.MouseEvent<HTMLElement>) => {
     const control = (event.target as Element).closest("a, button, [role='button']");
@@ -428,8 +408,6 @@ function toggleUnlessControl(toggle: () => void) {
   };
 }
 
-/** Consecutive calls render as one Codex-style activity group: a readable
- * aggregate description and a collapsible list of semantic rows. */
 function ToolGroup({
   parts,
   expansionState,
@@ -454,9 +432,7 @@ function ToolGroup({
   revealPartId?: string;
   pendingTail?: boolean;
   streaming?: boolean;
-  /** What the closed group says it did; "Used tools" when absent. */
   summary?: string;
-  /** The other steps a summary that names one step leaves out. */
   summaryMore?: string[];
   quiet?: boolean;
   onOpenSubagent?: OpenSubagent;
@@ -492,8 +468,6 @@ function ToolGroup({
   const rawPending = tailPart?.state?.status !== "error"
     ? (tailActivity && activityInProgress(tailActivity)) ?? null
     : null;
-  // Hold the prior label while a call lacks input, unless its name provides a
-  // specific progress label already.
   const tailUnclassified = !!tailPart && tailPart.state?.status === "running" &&
     !rawPending?.progressLabel &&
     (emptyToolInput(tailPart.state.input) || (rawPending?.kind === "command" && !inputString(tailPart.state.input ?? {}, "command", "cmd")));
@@ -661,13 +635,11 @@ function toolFacet(part: ChatPart, activity: ToolActivity): ToolFacet {
   }
 }
 
-/** The Markdown files the agent wrote to the artifacts directory. */
 export function reportPaths(activity: ToolActivity): string[] {
   if (activity.kind !== "edit") return [];
   return (activity.files ?? []).flatMap((file) => /(?:^|[\\/])artifacts[\\/].+\.md$/i.test(file.path) ? [file.path] : []);
 }
 
-/** The papers a call finished reading, which the shelf shows in place of its row. */
 export function shelvedPapers(part: ChatPart, activity: ToolActivity): ShelfPaper[] {
   const lit = activity.litCall;
   if (lit?.kind !== "paper" || part.state?.status !== "completed") return [];
@@ -683,7 +655,6 @@ export function literatureSearches(activity: ToolActivity): number {
   return activity.litCall && activity.kind === "search" ? Math.max(1, activity.queries?.length ?? 0) : 0;
 }
 
-/** The runs a call names that this workspace knows. */
 export function knownRunIds(activity: ToolActivity, runExperimentName?: (runId: string) => string): string[] {
   if (activity.kind !== "run" && activity.kind !== "log") return [];
   return (activity.runIds ?? []).filter((runId) => !runExperimentName || Boolean(runExperimentName(runId)));
@@ -702,11 +673,7 @@ function reportTitle(parts: ChatPart[], path: string): { title: string; lines: n
 
 type ToolGroupProps = React.ComponentProps<typeof ToolGroup>;
 
-/** A run of tool calls sorted by what the research did: papers read, runs
- * launched, reports written, then the code and other work that supported it.
- * The calls still pending sort last, where the current step shows. */
 export function ResearchToolRun({ parts, pendingTail, discovered, ...props }: ToolGroupProps & {
-  /** Papers `orx discover` found earlier in the message, for naming the papers read. */
   discovered: () => Map<string, PaperMeta>;
 }) {
   const pendingId = pendingTail ? parts.at(-1)?.id : undefined;
@@ -758,7 +725,6 @@ export function ResearchToolRun({ parts, pendingTail, discovered, ...props }: To
         const cards = new Map<string, ChatPart[]>();
         const rows: ChatPart[] = [];
         for (const part of facetParts) {
-          // A card names one decision, so a call that made others stays a row that lists them.
           const runIds = part.state?.status === "error" || toolActivity(part).more ? [] : knownRunIds(toolActivity(part), props.runExperimentName);
           for (const runId of runIds) cards.set(runId, [...(cards.get(runId) ?? []), part]);
           if (runIds.length === 0) rows.push(part);
@@ -805,7 +771,6 @@ export function ResearchToolRun({ parts, pendingTail, discovered, ...props }: To
           const paths = reportPaths(activity);
           const completed = part.state?.status === "completed";
           if (completed) for (const path of paths) reports.add(path);
-          // Cards stand in for the row only when they cover everything it did.
           if (!completed || paths.length < (activity.files?.length ?? 0) || activity.more) rows.push(part);
         }
         return (
@@ -831,8 +796,6 @@ export function ResearchToolRun({ parts, pendingTail, discovered, ...props }: To
   });
 }
 
-/** Whether a tool name is a sub-agent spawn: codex tags rows `subagent`,
- * Claude spawns via `Task`/`Agent`, OpenCode via `task`. */
 function isSpawnTool(tool: string | undefined): boolean {
   const name = (tool ?? "").toLowerCase();
   return name === "subagent" || name === "task" || name === "agent";
@@ -842,8 +805,6 @@ function isSubagentPart(part: ChatPart): boolean {
   return part.type === "tool" && (isParentUpdate(part) || isSpawnTool(part.tool) || part.state?.title === "subagent" || (part.children?.length ?? 0) > 0);
 }
 
-/** Find a part by id anywhere in a parts tree (depth-first). Used by the
- * end-pane sub-agent tab to locate a spawn part across a session's messages. */
 export function findPartById(parts: ChatPart[], id: string): ChatPart | null {
   for (const part of parts) {
     if (part.id === id) return part;
@@ -867,7 +828,6 @@ export function AgentUpdateRow({ part }: { part: ChatPart }) {
   );
 }
 
-/** Agent events open their transcript even before its first content arrives. */
 function SubagentBlock({
   part,
   pendingTail,

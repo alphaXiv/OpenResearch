@@ -46,29 +46,14 @@ import {
 import { PROMPT_ACTIONS_CLASS_NAME } from "./PromptCard";
 import { USER_MESSAGE_BUBBLE_CLASS_NAME, AssistantTurn } from "./AssistantTurn";
 
-/** Whether a message renders anything once resolved-permission cards vanish —
- * a bridge permission card rides its own message, so resolving it leaves the
- * message empty and it must drop out of the transcript entirely. */
 export function messageHasVisibleContent(m: ChatMessage, activePermissionId?: string | null): boolean {
   if (m.role === "user") return true;
   return m.parts.some((part) => partIsVisible(part, activePermissionId));
 }
 
-/** Memoized: streaming re-broadcasts the whole updated message up to ~13x/sec, and
- * `upsertMessage` preserves object identity for every untouched message — so
- * only the message actually being streamed re-renders (and re-parses its
- * markdown/KaTeX), not the entire transcript. Callback props must stay
- * referentially stable for this to hold (see the useCallback/useMemo wiring
- * in ChatPanel). `Transcript` adds a second boundary for the other hot
- * path — composer keystrokes re-render ChatPanel itself, and the transcript
- * memo stops those from touching the rows at all. */
-/** Resolve an `image` (attachment) part into what the transcript renders: a
- * source URL, whether it's an image (inline image vs file chip), and a name. */
 function attachmentPartView(p: ChatPart, chatAttachmentUrl: (name: string) => string): { src: string; isImage: boolean; name: string } {
   const raw = p.text ?? "";
   const src = raw.startsWith("data:") ? raw : chatAttachmentUrl(raw);
-  // Server file names are `<id>/<name>`, or `att-<uuid>__<name>` from earlier
-  // versions; optimistic parts carry the real name on the part instead (no server file yet).
   const leaf = raw.slice(raw.lastIndexOf("/") + 1);
   const derived = raw.startsWith("data:")
     ? ""
@@ -82,7 +67,6 @@ function attachmentPartView(p: ChatPart, chatAttachmentUrl: (name: string) => st
   return { src, isImage, name };
 }
 
-/** Where a chat moved to another agent, its model named as the picker names it. */
 function SwitchNotice({ part }: { part: ChatPart }) {
   const modelName = useModelName();
   const input = part.state?.input ?? {};
@@ -98,8 +82,6 @@ function SwitchNotice({ part }: { part: ChatPart }) {
   );
 }
 
-/** The pager stays visible once a prompt has more than one version — hiding it
- * would leave no sign that the other versions exist. */
 function ForkControls({
   text,
   createdAt,
@@ -123,7 +105,6 @@ function ForkControls({
   pagerDisabled: boolean;
   onEdit: () => void;
   editDisabled: boolean;
-  /** The ref Copy link puts on the clipboard, once the message is saved. */
   citeRef?: string;
 }) {
   const many = count > 1;
@@ -233,37 +214,28 @@ export const Message = memo(({
   onOpenExperiment?: OpenTranscriptTarget;
   experimentName?: (experimentId: string) => string;
   onRespond?: (answer: PromptAnswer) => Promise<boolean>;
-  /** Open a plan's full markdown in the right pane (plan cards/strip). */
   onOpenPlan?: (plan: string, promptId: string, intent: TabOpenIntent) => void;
-  /** Open a sub-agent's transcript in the right pane (spawn-row "view"). */
   onOpenSubagent?: OpenSubagent;
   busy?: boolean;
   recoveringTurnId?: string | null;
   onRecover?: (turnId: string, action: "retry" | "continue") => void;
   failure?: FailureActions;
-  /** Known slash-skills, for rendering a `/name` token as a command chip. */
   skills?: SkillInfo[];
   predictTextTail?: boolean;
-  /** Set only on a user message, the one bearer of the fork controls. */
   forkCount?: number;
   forkIndex?: number;
   forkPrevId?: string;
   forkNextId?: string;
   forkDisabled: boolean;
-  /** Paging between forks is a read-only pointer move, so it stays available
-   * when editing does not (an unavailable harness still has branches to read). */
   branchDisabled: boolean;
   onFork: (messageId: string, text: string) => void;
   onSelectFork: (leafId: string) => void;
   expansionState?: Map<string, boolean>;
   revealNonce?: number;
-  /** Only the tool group and error detail holding this part open on reveal. */
   revealPartId?: string;
 }) => {
   const { chatAttachmentUrl } = useWorkspace().api;
   useLocale();
-  // Editing re-asks as a new fork rather than rewriting history, so the original
-  // stays reachable through the pager.
   const [editDraft, setEditDraft] = useState<string | null>(null);
   const shell = shellExchangePart(message);
   if (shell) return <ShellExchangeCard part={shell} />;
@@ -290,14 +262,10 @@ export const Message = memo(({
       .filter((p) => p.type === "text")
       .map((p) => p.text ?? "")
       .join("\n");
-    // Known `/command` tokens render as the chips the composer showed, where
-    // they were typed. Unknown commands (or skills removed since) stay plain text.
     const isCommand = (name: string) => !!skills?.some((s) => s.name === canonicalSkillName(name));
-    // Optimistic parts carry a data URL; server parts carry a file name.
     const attachments = message.parts
       .filter((p) => p.type === "image" && p.text)
       .map((part) => attachmentPartView(part, chatAttachmentUrl));
-    // The agent reads where each attachment sits; the bubble shows the attachments themselves instead.
     const shownText = attachments.length > 0 ? withoutAttachmentTokens(text) : text;
     const images = attachments.filter((a) => a.isImage);
     const files = attachments.filter((a) => !a.isImage);
@@ -310,8 +278,6 @@ export const Message = memo(({
     if (editDraft !== null) {
       const submit = () => {
         const next = editDraft.trim();
-        // Closing the editor on a send that cannot run would drop the edit with
-        // nothing to show for it.
         if (!next || forkDisabled) return;
         setEditDraft(null);
         onFork(message.id, next);
@@ -389,7 +355,6 @@ export const Message = memo(({
           )}
         </div>
         {forkCount === undefined ? message.id.startsWith(LOCAL_PREFIX) && (
-          // Holds the controls' row so the server's copy of a just-sent message moves nothing below it.
           <div aria-hidden="true" className="h-7" />
         ) : (
           <ForkControls
@@ -487,8 +452,6 @@ export const Message = memo(({
 
 const TURN_MARKER_TOOLS = new Set(["provider_switch", "compacted"]);
 
-/** Whether `message` belongs to a turn that takes an earlier failed turn's place: shell
- * exchanges, local send errors, agent switches, compactions and standalone approvals start none. */
 export function startsTurn(message: ChatMessage) {
   if (message.id.startsWith(LOCAL_PREFIX)) return false;
   if (message.role === "user") return !shellExchangePart(message);
@@ -501,8 +464,6 @@ export function shellExchangePart(message: ChatMessage): ChatPart | null {
   return message.role === "user" && part?.type === "tool" && part.tool === SHELL_TOOL ? part : null;
 }
 
-/** A composer `!` command and what it printed: the user's own shell run, shown
- * where it happened on the branch. */
 function ShellExchangeCard({ part }: { part: ChatPart }) {
   const { state } = part;
   const command = inputString(state?.input ?? {}, "command") ?? "";

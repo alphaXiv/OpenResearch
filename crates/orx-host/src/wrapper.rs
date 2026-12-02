@@ -11,7 +11,6 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// `keep_awake` holds a sleep prevention from before the payload starts until its receipt.
 pub fn wrap(dir: &Path, keep_awake: bool) -> io::Result<()> {
     let Some(_ownership) = lock(&dir.join("wrapper.lock"))? else {
         return Ok(());
@@ -19,8 +18,6 @@ pub fn wrap(dir: &Path, keep_awake: bool) -> io::Result<()> {
     if dir.join("exit.json").try_exists()? || dir.join("started").try_exists()? {
         return Ok(());
     }
-    // Holding wrapper.lock, no other writer can publish a receipt for an unstarted run, and
-    // without one a failure here would read as Starting and be retried forever.
     let spawn_failed = |error: io::Error| -> io::Result<()> {
         publish(
             &dir.join("exit.json"),
@@ -44,13 +41,16 @@ pub fn wrap(dir: &Path, keep_awake: bool) -> io::Result<()> {
         Ok(requested)
     };
     let prepared = (|| -> io::Result<Option<_>> {
-        // A detached wrapper must survive ssh hangup; only its payload receives the run tag.
+        // SAFETY: SIG_IGN and `wake`, an `extern "C"` handler with an empty body, are valid
+        // dispositions, and an empty handler is trivially async-signal-safe.
         unsafe {
             libc::signal(libc::SIGHUP, libc::SIG_IGN);
             libc::signal(libc::SIGCHLD, wake as *const () as libc::sighandler_t);
             libc::signal(libc::SIGUSR1, wake as *const () as libc::sighandler_t);
         }
+        // SAFETY: `getsid(0)` takes no pointers and only queries this process.
         if unsafe { libc::getsid(0) } != std::process::id() as i32
+            // SAFETY: `setsid` takes no arguments; failure is reported through `errno`.
             && unsafe { libc::setsid() } == -1
         {
             let error = io::Error::last_os_error();
@@ -62,7 +62,6 @@ pub fn wrap(dir: &Path, keep_awake: bool) -> io::Result<()> {
         publish(&dir.join("wrapper.json"), &identity).map_err(step("publish wrapper.json"))?;
         let intent: LaunchIntent =
             read_json(&dir.join("launch.json")).map_err(step("read launch.json"))?;
-        // Before rental activation, so a cancelled rental never starts billing.
         if cancelled()? {
             return Ok(None);
         }
@@ -92,8 +91,6 @@ pub fn wrap(dir: &Path, keep_awake: bool) -> io::Result<()> {
         Ok(None) => return Ok(()),
         Err(error) => return spawn_failed(error),
     };
-    // An unreachable lease API may recover; a rental it never answers is released by the
-    // service, and activation is then refused.
     let _rental = loop {
         match crate::rental::Duty::start(dir) {
             Ok(rental) => break rental,
@@ -224,6 +221,8 @@ pub fn wrap(dir: &Path, keep_awake: bool) -> io::Result<()> {
             if scan.processes.is_empty() && no_children {
                 return Ok(());
             }
+            // SAFETY: with zero descriptors `poll` never dereferences the null array; it only
+            // sleeps until the timeout or a signal such as SIGCHLD.
             unsafe {
                 libc::poll(
                     std::ptr::null_mut(),
@@ -294,6 +293,8 @@ pub fn wrap(dir: &Path, keep_awake: bool) -> io::Result<()> {
             }
             lingering = Some((processes, scan.complete));
         }
+        // SAFETY: with zero descriptors `poll` never dereferences the null array; it only sleeps
+        // until the timeout or a signal such as SIGCHLD.
         unsafe {
             libc::poll(std::ptr::null_mut(), 0, 1000);
         }
@@ -307,7 +308,6 @@ fn tags_hidden() -> bool {
     cfg!(target_os = "macos")
 }
 
-/// Names the step in the receipt's detail and in wrapper.log.
 fn step(what: &'static str) -> impl Fn(io::Error) -> io::Error {
     move |error| io::Error::new(error.kind(), format!("{what}: {error}"))
 }
@@ -322,8 +322,6 @@ fn unpack(dir: &Path) -> io::Result<()> {
             .file_name()
             .is_some_and(|name| name.to_string_lossy().starts_with("repo.part"))
         {
-            // Best effort: an earlier tar may still be writing there, and the run's directory
-            // goes with the run.
             let _ = fs::remove_dir_all(path);
         }
     }
@@ -535,6 +533,7 @@ extern "C" fn wake(_: libc::c_int) {}
 fn reap(direct: u32, status: &mut Option<i32>) -> io::Result<bool> {
     loop {
         let mut value = 0;
+        // SAFETY: `value` is a live `c_int` owned by this frame; `waitpid` only writes into it.
         let pid = unsafe { libc::waitpid(-1, &mut value, libc::WNOHANG) };
         if pid > 0 {
             if pid as u32 == direct {
@@ -756,8 +755,6 @@ pub fn state(dir: &Path) -> io::Result<RunState> {
                     let tag = fs::read_to_string(dir.join("started"))?;
                     if !tag.trim().is_empty() {
                         let mut scan = platform::scan_brief(Some(&identity), tag.trim(), false)?;
-                        // A dead wrapper cannot escalate; cancel() sent TERM, so after the
-                        // grace the kill falls to whoever observes the run.
                         let grace_over = match fs::metadata(dir.join("cancel.req")) {
                             Ok(request) => {
                                 request.modified()?.elapsed().unwrap_or_default()
@@ -847,8 +844,6 @@ pub fn cancel(dir: &Path) -> io::Result<CancelAck> {
     Ok(CancelAck::WrapperGone)
 }
 
-/// No settle wait: an unreadable process already counts as live, and callers check every run
-/// folder in turn.
 pub fn has_live_processes(dir: &Path) -> io::Result<bool> {
     let identity = match read_json::<ProcessIdentity>(&dir.join("wrapper.json")) {
         Ok(identity) => identity,

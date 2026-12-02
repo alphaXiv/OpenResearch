@@ -99,7 +99,6 @@ impl Delegated {
         }
     }
 
-    /// Whether a command the agent runs in one of orx's terminals has not exited.
     pub fn running_a_terminal(&self) -> bool {
         self.terminals
             .lock()
@@ -188,7 +187,6 @@ impl Delegated {
     }
 
     async fn create(&self, request: CreateTerminalRequest) -> Result<Value> {
-        // A request replayed after a restart finds the command its predecessor started.
         let id = request
             .meta
             .as_ref()
@@ -203,7 +201,6 @@ impl Delegated {
         if request.command.is_empty() {
             bail!("Terminal command must not be empty");
         }
-        // Devin and Grok send shell programs in command rather than executable/args.
         let mut command = if self.shell_commands.load(Ordering::Relaxed) && request.args.is_empty()
         {
             #[cfg(unix)]
@@ -216,7 +213,6 @@ impl Delegated {
             command.args(["/D", "/S", "/C", &request.command]);
             command
         } else {
-            // A PATH the agent sends picks its program, relative entries from the cwd.
             let bare = !request.command.contains(['/', '\\']);
             let is_path =
                 |name: &str| name == "PATH" || cfg!(windows) && name.eq_ignore_ascii_case("PATH");
@@ -303,7 +299,6 @@ impl Delegated {
                 position = offset + bytes.len() as u64;
             }
             let status = keeper.wait().await;
-            // Something the command started still held its output when it exited.
             output.lock().unwrap().truncated |= status.unfinished_output;
             let status = TerminalExitStatus::new()
                 .exit_code(status.code.map(|code| code as u32))

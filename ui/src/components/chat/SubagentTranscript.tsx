@@ -7,23 +7,15 @@ import { Md } from "../Md";
 import { TOOL_OUTPUT_CLASS_NAME, cleanToolError, AgentUpdateRow, type OpenSubagent } from "./ToolRows";
 import { renderParts } from "./AssistantTurn";
 
-/** A sub-agent spawn row's display title — what its tab is named. */
 export function spawnRowTitle(part: ChatPart): string {
   return toolActivity(part).label;
 }
 
-/** The spawn tool result that stands in for a prose-less sub-agent transcript
- * (a sync Claude agent's final report is delivered as the tool output). The
- * async-launch acknowledgement is internal metadata, not a report — newly
- * stored parts omit it, and the prefix guard covers older transcripts. */
 function spawnFinalReport(part: ChatPart): string {
   const output = part.state?.status === "completed" ? (part.state.output ?? "") : "";
   return output.startsWith("Async agent launched") || output.startsWith("The subagent is working in the background") ? "" : output;
 }
 
-/** The sub-agent's transcript, rendered standalone in the end-pane tab (the
- * only place the transcript is shown — the inline row just opens this). Reuses
- * `renderParts`, so nested sub-agents are themselves click-to-open rows. */
 export function SubagentTranscript({
   spawn,
   expansionState,
@@ -56,8 +48,6 @@ export function SubagentTranscript({
   const errorMessage = errored
     ? cleanToolError(spawn.state?.error || spawn.state?.output || "")
     : "";
-  // Gate the empty state on what actually renders, not the raw part count — a
-  // stored transcript of nothing but invisible parts must still read as empty.
   const rendered = renderParts(parts, {
     expansionState,
     revealNonce: searchQuery ? searchNonce : undefined,
@@ -69,8 +59,6 @@ export function SubagentTranscript({
     experimentName,
     onOpenSubagent,
     predictTextTail: running,
-    // Same contract as the main transcript's streamTailTool: while the
-    // sub-agent runs, its tail tool (completed or not) keeps the group lit.
     pendingTailToolId: running ? partsTailToolId(parts) : null,
   });
   // Claude Code forwards a sub-agent's tool activity but never its text/thinking

@@ -1,8 +1,5 @@
-/** Structural on purpose, so this stays dependency-free and directly testable;
- * the `ChatMessage` wire type satisfies it. */
 export interface TreeNode {
   id: string;
-  /** Absent or null on a branch root. */
   parentId?: string | null;
   role: string;
 }
@@ -14,9 +11,6 @@ export interface ForkPosition {
   nextId?: string;
 }
 
-/** The branch ending at `leafId`, oldest first. Without a usable leaf the list
- * is returned unchanged — right for a transcript that was never forked, and it
- * keeps the array identity memoized consumers depend on. */
 export function activePath<T extends TreeNode>(
   messages: T[],
   leafId: string | null | undefined,
@@ -24,8 +18,6 @@ export function activePath<T extends TreeNode>(
   if (!leafId) return messages;
   const byId = new Map(messages.map((m) => [m.id, m]));
   let current = byId.get(leafId);
-  // A leaf naming a message we don't have (a delete, a stale pointer) must not
-  // blank the transcript.
   if (!current) return messages;
   const path: T[] = [];
   while (current) {
@@ -35,7 +27,6 @@ export function activePath<T extends TreeNode>(
   return path.reverse();
 }
 
-/** Same role throughout, so a pager never steps onto the other side of a turn. */
 function turnForks<T extends TreeNode>(
   message: T,
   byId: Map<string, T>,
@@ -50,9 +41,6 @@ function turnForks<T extends TreeNode>(
   return siblings?.length ? siblings : [message];
 }
 
-/** Fork positions for each of `bearers`, keyed by message id. `isLocal` ids are
- * excluded — an optimistic bubble beside a real one would read as a second fork
- * of that turn. */
 export function forkPositions<T extends TreeNode>(
   messages: T[],
   path: T[],

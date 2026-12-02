@@ -70,17 +70,14 @@ export const SIDEBAR_GROUPINGS = ["projects", "inbox"] as const;
 export type SidebarGrouping = (typeof SIDEBAR_GROUPINGS)[number];
 
 export const WORKING_PLACES = ["above", "below", "bottom"] as const;
-/** Where the one-list rail puts Working: before the inbox, right after it, or held at the rail's foot with Done. */
 export type WorkingPlace = (typeof WORKING_PLACES)[number];
 
-/** Menu label + rail section heading per filter — "Recents" for the default view. */
 const SESSION_FILTERS: { id: SessionFilter; label: () => string; railLabel: () => string }[] = [
   { id: "archived", label: m.chat_panel_archived, railLabel: m.chat_panel_archived },
   { id: "active", label: m.chat_panel_active, railLabel: m.chat_recents },
   { id: "all", label: m.chat_panel_all, railLabel: m.chat_all_sessions },
 ];
 
-/** The rail's view options: grouping, then the project filter or where Working sits. */
 export function SidebarViewMenu({
   value,
   onChange,
@@ -155,35 +152,26 @@ export function SidebarViewMenu({
   );
 }
 
-/** How long a session card holds for a pointer that has stopped on its way across the rows beside its own. */
 const CARD_AIM_MS = 150;
 
 type Point = { x: number; y: number };
 
-/** Shared by the sidebar's rows: until when a card opens at once, and the pointer on its way to an open one. */
 export interface CardHover {
   warmUntil: number;
   aim: { owner: string; until: number; stop: () => void } | null;
 }
 
-/** Whether `p` lies in the triangle `a`, `b`, `c`. */
 function inTriangle(p: Point, a: Point, b: Point, c: Point): boolean {
   const side = (u: Point, v: Point) => (v.x - u.x) * (p.y - u.y) - (v.y - u.y) * (p.x - u.x);
   const signs = [side(a, b), side(b, c), side(c, a)];
   return !(signs.some((sign) => sign < 0) && signs.some((sign) => sign > 0));
 }
 
-/** A session title that fades in behind a left-to-right mask when a
- * harness-generated one replaces the first-line placeholder. `animate` is false
- * everywhere else (initial load, renames, re-renders), and then this renders the
- * bare string — the animated form is deliberately the exception. The text stays
- * one run so kerning and antialiasing match the static title it settles into. */
 export function TitleReveal({ title, animate }: { title: string; animate: boolean }) {
   if (!animate) return <>{title}</>;
   return <span className="title-reveal">{title}</span>;
 }
 
-/** The right of an inbox row's second line: an icon and what the chat is doing, timed from when it began. */
 function InboxStatus({ status, unread }: { status: ChatStatus; unread: boolean }) {
   const timed = status.kind === "running" || status.kind === "queued" || status.kind === "background" || (status.kind === "working" && status.since !== null);
   const [now, setNow] = useState(Date.now);
@@ -231,9 +219,6 @@ function InboxStatus({ status, unread }: { status: ChatStatus; unread: boolean }
   return tip ? <Tooltip content={tip} className="shrink-0">{body}</Tooltip> : body;
 }
 
-/** One Recents row. Hover swaps the timestamp for a three-dot menu with
- * Rename, Archive/Unarchive, and Delete (Claude-desktop style). Rename turns
- * the title into an inline input. */
 function SessionRow({
   session,
   active,
@@ -264,31 +249,21 @@ function SessionRow({
   active: boolean;
   unread: boolean;
   busy: boolean;
-  /** An actionable question or held approval needs the user's attention. */
   waiting: boolean;
-  /** The chat's runs above its composer: live, flagged, or ended and not yet answered. */
   runs: readonly ShownRun[];
-  /** The run an inbox card gives its middle line to. */
   leadRun?: ShownRun | null;
-  /** `inbox`: title and agent, then project and what the chat is doing. `done`: one line, restored from its hover button. */
   variant: "list" | "inbox" | "done";
-  /** Nonce set while this row's freshly auto-generated title should play its
-   * reveal; it doubles as the remount key so a second retitle replays it.
-   * Undefined the rest of the time (static title). */
   revealTitle: number | undefined;
   onOpen: () => void;
   onRename: (title: string) => void;
   onSetArchived: (archived: boolean) => void;
-  /** Marks done the inbox chats listed below this one; only an inbox row in the inbox offers it. */
   onMarkBelowDone?: () => void;
-  /** Makes the chat a project of its own; labelled for a chat without one. */
   onMoveToProject?: { label: string; run: () => void };
   onDelete: () => void;
   onProjectSettings: () => void;
   onOpenExperiment: (projectId: string, experimentId: string) => void;
   modelName: string | null;
   projectName?: string;
-  /** The host a remote chat is on, when the sidebar lists chats of several machines. */
   machineName?: string;
   harnessLogo?: string;
   cardHover: React.RefObject<CardHover>;
@@ -309,13 +284,11 @@ function SessionRow({
   const ref = useRef<HTMLDivElement>(null);
   const inbox = variant === "inbox";
   const plain = variant === "list";
-  /** Where the row's menu opens: the cursor for a right-click, the kebab for a click. */
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   const open = menuAt !== null;
   const report = useQuery({ ...workspace.queries.getChatReportQuery(session.id), enabled: open, subscribed: open });
   const uiState = useMachineUiState(workspace);
   const runWatching = uiState?.runWatching;
-  // The server keeps no status for a delegate or side chat.
   const statusOff = (report.data === null || report.data && !report.data.enabled)
     && runWatching !== false && !session.delegate && !session.sideParentSessionId;
   const runMark = sessionRunMark(runs, session.id);
@@ -325,14 +298,12 @@ function SessionRow({
   const attention = runMark === "waiting" ? m.chat_run_needs_attention() : runMark === "flagged" ? m.chat_run_flagged() : waiting ? m.chat_panel_waiting_for_your_input() : null;
   const sessionDescription = `${title} · ${harnessLabel(session.harness, session.harnessName)}${modelName ? ` · ${modelName}` : ""}${machineName ? ` · ${machineName}` : ""}${attention ? ` · ${attention}` : ""}`;
   const [editing, setEditing] = useState(false);
-  // Seeded by startEditing() before the input mounts; "" is just a placeholder.
   const [draft, setDraft] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const titleRef = useRef<HTMLSpanElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const cardId = useId();
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
-  /** How the card moves: fading in, appearing at once as the pointer slides over from a neighbour's, or fading out. */
   const [cardMotion, setCardMotion] = useState<"enter" | "warm" | "leave">("enter");
   const cardShown = anchor !== null && cardMotion !== "leave";
   const openTimer = useRef<number | undefined>(undefined);
@@ -369,12 +340,10 @@ function SessionRow({
     setCardMotion("leave");
     closeTimer.current = window.setTimeout(() => setAnchor(null), CARD_FADE_MS);
   }
-  /** Whether keyboard focus is on the row or in its card, which holds the card open whatever the pointer does. */
   function keyboardHeld() {
     const focused = document.activeElement;
     return Boolean(focused?.matches(":focus-visible") && (focused === ref.current || cardRef.current?.contains(focused)));
   }
-  /** Fades the card once the pointer has had time to cross onto it, unless the keyboard holds it open. */
   function scheduleClose(grace = 150) {
     window.clearTimeout(openTimer.current);
     window.clearTimeout(closeTimer.current);
@@ -382,10 +351,6 @@ function SessionRow({
       if (!pointerInside.current && !keyboardHeld()) fadeCard();
     }, grace);
   }
-  /**
-   * Holds the card while the pointer stays in the triangle between where it left the row and the card's near edge,
-   * so a diagonal path over the rows beside this one reaches the card instead of opening theirs.
-   */
   function aimAt(from: Point, card: DOMRect) {
     const edge: [Point, Point] = from.x <= card.left ? [{ x: card.left, y: card.top }, { x: card.left, y: card.bottom }]
       : from.x >= card.right ? [{ x: card.right, y: card.top }, { x: card.right, y: card.bottom }]
@@ -451,11 +416,9 @@ function SessionRow({
   function commit() {
     const next = draft.trim();
     setEditing(false);
-    // Only persist a real change; an empty title would be rejected server-side.
     if (next && next !== (session.title?.trim() || "")) onRename(next);
   }
 
-  // Focus + select the input once the row enters edit mode.
   useEffect(() => {
     if (editing) {
       inputRef.current?.focus();
@@ -494,7 +457,6 @@ function SessionRow({
     />
   );
 
-  // Not a <button>: the kebab is a real button and can't nest inside one.
   return (
     <div
       ref={ref}
@@ -503,7 +465,6 @@ function SessionRow({
       data-sidebar-keyboard-row
       aria-label={sessionDescription}
       aria-describedby={cardShown ? cardId : undefined}
-      // The card is a portal inside this row, so React reports the pointer entering and leaving the two as one.
       onMouseEnter={() => {
         stopAim();
         pointerInside.current = true;
@@ -511,13 +472,10 @@ function SessionRow({
         window.clearTimeout(closeTimer.current);
         if (!editing && !open) {
           preloadSession();
-          // Read what the card shows while the pointer settles, so it opens whole instead of growing as it loads.
           const { queryClient, queries } = workspace;
           void queryClient.prefetchQuery(queries.getSessionExperimentsQuery(session.id));
           for (const { run } of runs) if (run.monitor) void queryClient.prefetchQuery(queries.getRunMonitorQuery(run.id));
-          // Read before the menu opens, so its status item can't appear under a click aimed at Delete.
           void queryClient.prefetchQuery(queries.getChatReportQuery(session.id));
-          // While the pointer crosses this row on its way to another's card, this one waits for it to settle.
           const settle = () => {
             const wait = (cardHover.current.aim?.until ?? 0) - Date.now();
             if (wait > 0) openTimer.current = window.setTimeout(settle, wait);
@@ -539,7 +497,6 @@ function SessionRow({
       onFocus={(event) => {
         preloadSession();
         void workspace.queryClient.prefetchQuery(workspace.queries.getChatReportQuery(session.id));
-        // A click focuses the row too; only the keyboard's focus opens the card.
         if (event.target === event.currentTarget && event.currentTarget.matches(":focus-visible")) showCard();
       }}
       onBlur={(event) => {
@@ -556,17 +513,11 @@ function SessionRow({
         setMenuAt({ x: e.clientX, y: e.clientY });
       }}
       onClick={() => {
-        // While editing, a body click is a no-op; blur/Enter/Esc drive it.
         if (editing) return;
-        // With the menu open, a body click just dismisses it — switching
-        // sessions underneath an open menu would leave it orphaned.
         if (open) setMenuAt(null);
         else { closeCard(); onOpen(); }
       }}
       onKeyDown={(e) => {
-        // Only keys aimed at the row itself: the kebab, menu items, and the
-        // rename input are descendants, and preventDefault here would cancel
-        // their activation.
         if (e.target !== e.currentTarget) return;
         if (e.key === "Tab" && !e.shiftKey && cardShown && cardRef.current) {
           e.preventDefault();
@@ -574,8 +525,6 @@ function SessionRow({
         } else if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           closeCard();
-          // Mirror the click branch: dismiss an open menu instead of
-          // navigating underneath it.
           if (open) setMenuAt(null);
           else onOpen();
         }
@@ -736,7 +685,6 @@ function SessionRow({
   );
 }
 
-/** A chat's actions, opened at a point: the cursor, or below the row's kebab. */
 function SessionMenu({ at, label, archiveLabel, onClose, onRename, onSetArchived, onMarkBelowDone, onMoveToProject, onProjectSettings, onTurnOnStatus, onDelete }: {
   at: { x: number; y: number };
   label: string;
@@ -746,9 +694,7 @@ function SessionMenu({ at, label, archiveLabel, onClose, onRename, onSetArchived
   onSetArchived: () => void;
   onMarkBelowDone?: () => void;
   onMoveToProject?: { label: string; run: () => void };
-  /** Absent for a chat without a project, which has no settings of its own. */
   onProjectSettings?: () => void;
-  /** Present while the chat's status is off, or not yet started, and the chat could keep one. */
   onTurnOnStatus?: () => void;
   onDelete: () => void;
 }) {
@@ -794,7 +740,6 @@ export interface SidebarActions {
   projectRemoved: (project: Project) => void;
   newProjectChat: (project: Project) => void;
   openProjectSettings: (project: Project) => void;
-  /** `machine`, in this and the session actions after it, names the machine the chat is on; null for this one. */
   openSession: (session: ChatSession, project: Project, machine: string | null) => void;
   openExperiment: (session: ChatSession, projectId: string, experimentId: string, machine: string | null) => void;
   openChatProjectSettings: (project: Project, machine: string | null) => void;
@@ -806,8 +751,6 @@ export interface SidebarActions {
   remove: (session: ChatSession, machine: string | null) => void;
 }
 
-// Sidebar rows skip the panel's per-keystroke renders: `actions` is a stable ref
-// the panel refreshes every render, so handlers still reach its current state.
 export const SidebarProjectCard = memo(({
   actions,
   project,
@@ -829,7 +772,6 @@ export const SidebarProjectCard = memo(({
   );
 });
 
-/** A machine whose chats the inbox can't list now, with the way to reach them. */
 export function MachineStatusRow({ index, machine, onOpen }: { index: number; machine: SidebarMachine; onOpen: () => void }) {
   const reconnect = useMutate(mutReconnectRemote);
   const status = machine.status ? remoteConnection(machine.status) : null;
@@ -859,9 +801,7 @@ export const SidebarSessionRow = memo(({
 }: Omit<React.ComponentProps<typeof SessionRow>, "onOpen" | "onOpenExperiment" | "onRename" | "onSetArchived" | "onMarkBelowDone" | "onMoveToProject" | "onDelete" | "onProjectSettings" | "unread" | "modelName" | "harnessLogo"> & {
   actions: React.RefObject<SidebarActions>;
   project: Project;
-  /** Whether the row sits in the inbox section, whose menu can mark the chats below it done. */
   markBelowDone: boolean;
-  /** The machine the chat is on, when it is not the sidebar's own. */
   machine: string | null;
 }) => {
   useLocale();

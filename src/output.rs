@@ -1,7 +1,3 @@
-//! Display helpers for tabular output, and what a command does when its stdout reader goes.
-
-/// Ends the process once stdout's reader has gone: a short command dies as Unix's default
-/// SIGPIPE would kill it, and exits cleanly on Windows, which has no such signal.
 pub fn stdout_closed() -> ! {
     #[cfg(unix)]
     // SAFETY: restores one signal's default action, then raises it on this thread.
@@ -12,8 +8,6 @@ pub fn stdout_closed() -> ! {
     std::process::exit(0)
 }
 
-/// Routes `println!`'s panic on a closed stdout to [`stdout_closed`]. SIGPIPE stays
-/// ignored, so a write to a child's closed stdin still fails with an error its caller reports.
 pub fn end_when_stdout_closes() {
     let inner = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -28,7 +22,6 @@ pub fn end_when_stdout_closes() {
     }));
 }
 
-/// Whether an `io::Error`'s display, `… (os error N)`, names a broken pipe.
 fn is_broken_pipe(error: &str) -> bool {
     error
         .rsplit_once("(os error ")
@@ -38,8 +31,6 @@ fn is_broken_pipe(error: &str) -> bool {
         })
 }
 
-/// Formats a duration in seconds as a compact human string: `1h42m`, `3m12s`,
-/// `45s`. Negative inputs render as an em dash.
 pub fn format_duration(secs: i64) -> String {
     if secs < 0 {
         return "—".to_string();
@@ -54,11 +45,6 @@ pub fn format_duration(secs: i64) -> String {
     }
 }
 
-/// Renders rows as a left-aligned, space-padded table with a header row and a
-/// box-drawing separator line,.
-///
-/// Column widths are the max of the header and every cell. Cells are joined
-/// with two spaces, and trailing whitespace is trimmed per line.
 pub fn print_table(headers: &[&str], rows: &[Vec<String>]) {
     let cols = headers.len();
     let mut widths = vec![0usize; cols];
@@ -96,7 +82,6 @@ pub fn print_table(headers: &[&str], rows: &[Vec<String>]) {
     }
 }
 
-/// Pads `s` on the right with spaces to `width` (measured in chars).
 fn pad_end(s: &str, width: usize) -> String {
     let len = s.chars().count();
     if len >= width {

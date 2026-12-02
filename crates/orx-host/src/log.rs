@@ -5,7 +5,6 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-/// A run's log is written once at its run-unique path, so its inode names one generation.
 fn open(path: &Path) -> io::Result<Option<(File, LogInfo)>> {
     let file = match File::open(path) {
         Ok(file) => file,
@@ -35,6 +34,7 @@ fn open(path: &Path) -> io::Result<Option<(File, LogInfo)>> {
         use windows_sys::Win32::Storage::FileSystem::{
             GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
         };
+        // SAFETY: `BY_HANDLE_FILE_INFORMATION` is a plain C struct; all-zero bytes are valid.
         let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
         // SAFETY: the file owns a live handle and info has the required layout.
         if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
@@ -52,7 +52,6 @@ fn open(path: &Path) -> io::Result<Option<(File, LogInfo)>> {
     Ok(Some((file, info)))
 }
 
-/// `anchor`, when given, must be the 64 bytes just before `range.start`.
 pub fn read(
     path: &Path,
     ident: Option<&FileIdent>,

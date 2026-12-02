@@ -3,8 +3,6 @@ import path from 'node:path'
 import { openTerminal } from '../src/terminal.ts'
 import { expect, send, test } from '../src/test.ts'
 
-// SIGUSR2 is how `node dev.ts restart` asks for a hand-off; Windows has no such signal, and dev.ts ends the
-// process outright there, which the crash tests in restart.spec.ts cover.
 test.skip(process.platform === 'win32', 'the hand-off signal is Unix-only')
 
 const allow = (page: import('@playwright/test').Page) => page.getByRole('button', { name: 'Allow this action', exact: true })
@@ -19,7 +17,6 @@ test('an approval and a terminal in flight carry over to another executable with
   await send(page, 'Inspect the data.')
   await expect(allow(page)).toBeVisible()
 
-  // The loop runs in the shell's background so the shell still takes input after the restart.
   const before = await openTerminal(orx, project.id, 'one')
   before.write('echo SHELL=$$; (i=0; while :; do i=$((i+1)); echo "N:$i"; sleep 0.05; done) &\n')
   await expect.poll(() => numbers(before.output()).length, { message: 'the loop is printing' }).toBeGreaterThan(5)
@@ -38,7 +35,6 @@ test('an approval and a terminal in flight carry over to another executable with
   await expect.poll(() => /AGAIN=(\d+)\r?$/m.exec(after.output())?.[1], { message: 'the shell answers' }).toBe(String(shell))
   expect(() => process.kill(shell, 0), 'the shell never exited').not.toThrow()
 
-  // A terminal the new server starts needs its own keeper, which the replaced files cannot provide.
   const fresh = await openTerminal(orx, project.id, 'two')
   fresh.write('echo FRESH=$((6*7))\n')
   await expect.poll(() => /FRESH=42\r?$/m.test(fresh.output())).toBe(true)
@@ -71,15 +67,12 @@ test('a page restarting into an update keeps its overlay through the reload', as
   const orx = await launchOrx({ appWindow: true })
   await orx.onboard()
   const project = await orx.createProject('overlay')
-  // An update on disk, as the updater records one; this build stands in for it, so the restart comes back
-  // unchanged. Written before the page loads, since the server samples it only every ten seconds after.
   writeFileSync(path.join(orx.config, 'update-check-unknown.json'), JSON.stringify({ checked_at: 0, latest: '999.0.0', installed_version: '999.0.0', installed_tag: 'v999.0.0' }))
   await project.open(page)
   const restart = page.getByRole('button', { name: 'Apply', exact: true })
   await expect(restart).toBeVisible()
   const server = orx.pid()
 
-  // The next page's app never loads, so what shows after the reload is index.html's alone.
   await page.route('**/assets/*.js', (route) => route.abort())
   const reloaded = page.waitForEvent('framenavigated', (frame) => frame === page.mainFrame())
   await restart.click()

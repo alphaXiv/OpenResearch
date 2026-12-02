@@ -290,8 +290,6 @@ impl Drop for ActiveTurn {
     }
 }
 
-/// orx's MCP server for this chat. Stdio is the one transport every ACP agent
-/// must accept.
 pub(crate) fn orx_mcp_servers(
     session_id: &str,
     up_port: Option<u16>,
@@ -376,12 +374,10 @@ async fn run_turn(ctx: &mut TurnCtx, definition: &Definition) -> Result<()> {
     Ok(())
 }
 
-/// The chat's agent with its native session open, and the prompt to send it.
 pub(crate) struct OpenSession {
     pub client: Arc<Client>,
     pub native_id: String,
     pub prompt: String,
-    /// Whether the native session existed before this turn.
     pub restored: bool,
 }
 
@@ -399,9 +395,6 @@ pub(crate) async fn resumed_session(ctx: &TurnCtx) -> Result<OpenSession> {
     })
 }
 
-/// Starts or reuses the chat's agent in `cwd` and restores or creates its native
-/// session. `persist_configuration` keeps the agent's advertised options with the
-/// chat, which user-defined ACP harnesses expose in the composer.
 pub(crate) async fn open_session(
     ctx: &mut TurnCtx,
     definition: &Definition,
@@ -513,9 +506,6 @@ pub(crate) async fn open_session(
     })
 }
 
-/// Sends the session's prompt (and any mid-turn steers on harnesses that support
-/// steering via concurrent `session/prompt` requests, such as Antigravity) and
-/// folds the agent's updates into the turn until the last prompt answers.
 pub(crate) async fn prompt_session(ctx: &mut TurnCtx, session: &OpenSession) -> Result<Vec<Value>> {
     enum Waited {
         Prompt(u64, Result<Value>),
@@ -572,8 +562,6 @@ pub(crate) async fn prompt_session(ctx: &mut TurnCtx, session: &OpenSession) -> 
             match ctx.host.hold_steers(&ctx.session_id, saved) {
                 Ok(held) => {
                     let held_ids: HashSet<&str> = held.iter().map(|s| s.id.as_str()).collect();
-                    // Merge only keeper steer requests for held steers that do not yet have a
-                    // settled outcome, so stale completed prompts are never resurrected.
                     for (req_id, steer_id) in existing.steer_requests {
                         if held_ids.contains(steer_id.as_str())
                             && !state.steer_outcomes.contains_key(&steer_id)
@@ -655,8 +643,6 @@ pub(crate) async fn prompt_session(ctx: &mut TurnCtx, session: &OpenSession) -> 
                     if !ctx.host.steer_pending(&ctx.session_id, &steer.id) {
                         continue;
                     }
-                    // Apply any already-buffered pre-steer agent updates before capturing the
-                    // steer's insertion point so pre-steer chunks never land after the bubble.
                     while let Ok(event) = events.try_recv() {
                         if matches!(&event, Event::Permission { id, .. } if approved_permissions.remove(id))
                         {
@@ -675,7 +661,6 @@ pub(crate) async fn prompt_session(ctx: &mut TurnCtx, session: &OpenSession) -> 
                     let insert_at = ctx.assistant.parts.len();
                     steers.push((seq, steer.clone(), insert_at));
                     in_flight.insert(seq);
-                    // Checkpointed before sending so a restart mid-steer still holds the steer.
                     checkpoint(ctx, session, &tools, &steers)?;
                     let client = client.clone();
                     let native_id = session.native_id.clone();
@@ -704,8 +689,6 @@ pub(crate) async fn prompt_session(ctx: &mut TurnCtx, session: &OpenSession) -> 
                     let result = match result {
                         Ok(result) => result,
                         Err(error) => {
-                            // Only an explicit RPC rejection from a live agent proves the steer was
-                            // not taken; transport loss leaves delivery uncertain and must fail loudly.
                             if is_explicit_rpc_rejection(client, &error) {
                                 if let Some(pos) = steers.iter().position(|(s, _, _)| *s == seq) {
                                     if !in_flight.is_empty() || !results.is_empty() {
@@ -725,8 +708,6 @@ pub(crate) async fn prompt_session(ctx: &mut TurnCtx, session: &OpenSession) -> 
                         }
                     };
                     ctx.persist_delivery(DeliveryState::Accepted)?;
-                    // Confirm only the steer(s) belonging to this prompt's own response.
-                    // Pre-restart steers (seq == 0) settle from their own recorded RPC outcome.
                     let mut idx = 0;
                     while idx < steers.len() {
                         if steers[idx].0 != seq {
@@ -776,7 +757,6 @@ pub(crate) async fn prompt_session(ctx: &mut TurnCtx, session: &OpenSession) -> 
                 }
                 Waited::Watchdog => {
                     approved_permissions.extend(approve_permissions(ctx, client)?);
-                    // A command the agent runs reports nothing until it exits, however long it takes.
                     if client.awaiting_permission()
                         || client.running_a_command()
                         || tools.command_running()
@@ -850,10 +830,6 @@ pub(crate) async fn prompt_session(ctx: &mut TurnCtx, session: &OpenSession) -> 
     Ok(results)
 }
 
-/// Settles steers when the ACP prompt loop aborts on an error or disconnect:
-/// fences outgoing steer writes, classifies each popped steer under one lock,
-/// returns only proven-unsent or explicitly rejected steers to the queue, and
-/// records (or durably blocks if flush fails) steers the agent may have applied.
 async fn settle_steers_on_error(
     ctx: &mut TurnCtx,
     client: &crate::local::acp::host::Client,
@@ -910,8 +886,6 @@ async fn settle_steers_on_error(
                 ctx.session_id
             );
         }
-        // Any steer that flush could not forget must be durably blocked (or kept held)
-        // so bulk release never requeues work the agent may already have applied.
         for (id, reason) in uncertain_or_done {
             if ctx.host.steer_pending(&ctx.session_id, &id)
                 && !ctx.host.block_stop_steer(&ctx.session_id, &id, &reason)
@@ -920,7 +894,6 @@ async fn settle_steers_on_error(
             }
         }
     }
-    // Release any remaining steers that were never popped by prompt_session (proven unsent).
     ctx.host.release_steers_except(&ctx.session_id, &keep_held);
 }
 
@@ -1012,7 +985,6 @@ fn approve_permissions(ctx: &mut TurnCtx, client: &Client) -> Result<Vec<String>
     Ok(approved.into_iter().map(|(id, _)| id).collect())
 }
 
-/// Native counters with input made inclusive of cache; `None` unless they add up to `totalTokens`.
 fn native_counters(usage: &Value, cache_read: &str, reasoning: Option<u64>) -> Option<TokenUsage> {
     let cache_read = usage[cache_read].as_u64();
     let cache_write = usage["cachedWriteTokens"].as_u64();
@@ -1032,14 +1004,11 @@ fn native_counters(usage: &Value, cache_read: &str, reasoning: Option<u64>) -> O
         .then_some(tokens)
 }
 
-/// A prompt response's samples: the native model label, its counters, and whether they cover
-/// every request the turn made.
 fn prompt_token_usage(
     agent: &Value,
     result: &Value,
     restored: bool,
 ) -> Option<Vec<(Option<String>, TokenUsage, bool)>> {
-    // ACP agents disagree about whether prompt counters describe a turn or the session.
     let claude = match (agent["name"].as_str()?, agent["version"].as_str()?) {
         ("@agentclientprotocol/codex-acp", "2.6.0") => false,
         ("@agentclientprotocol/claude-agent-acp", "0.101.0") => true,
@@ -1050,8 +1019,6 @@ fn prompt_token_usage(
     if !claude {
         return Some(vec![(None, main, true)]);
     }
-    // Claude counts its main loop in `usage`; its per-model rows also count sub-agents and
-    // compaction, so they replace it. Their reasoning counter is a constant zero, not a measure.
     let native = result["_meta"]["quota"]["model_usage"]
         .as_array()
         .map(Vec::as_slice)
@@ -1076,7 +1043,6 @@ fn prompt_token_usage(
     if !cover_main {
         return Some(vec![(None, main, false)]);
     }
-    // A restored session's first rows are its main loop alone.
     let complete = !restored && rows.len() == native.len();
     Some(
         rows.into_iter()
@@ -1089,15 +1055,12 @@ fn prompt_token_usage(
 struct ToolUpdates {
     calls: HashMap<String, Value>,
     terminals: HashMap<String, String>,
-    /// Tool activity since the last text, which the next text follows as a new part.
     text_break: bool,
-    /// The session's running cost from the agent's latest `usage_update`.
     session_cost: Option<crate::store::Cost>,
 }
 
 impl ToolUpdates {
     fn command_running(&self) -> bool {
-        // A call left `pending` never started; an approval it waits on holds the watchdog itself.
         self.calls
             .values()
             .any(|tool| tool["kind"] == "execute" && tool["status"] == "in_progress")
@@ -1227,7 +1190,6 @@ fn apply_event(ctx: &mut TurnCtx, event: Event, tools: &mut ToolUpdates) -> Resu
     Ok(())
 }
 
-/// ACP's `{amount, currency}`, the session's cumulative cost.
 fn usage_cost(cost: &Value) -> Option<crate::store::Cost> {
     crate::store::Cost::of(cost["amount"].as_f64()?, cost["currency"].as_str()?)
 }
@@ -1256,7 +1218,6 @@ fn render_tool(ctx: &mut TurnCtx, id: &str, tool: &Value, terminals: &HashMap<St
     let (name, input) = match (tool["title"].as_str(), native) {
         (Some("subagent" | "task" | "Agent" | "Task"), _) => ("task".into(), raw_input.cloned()),
         (Some("SubagentHandback"), _) => ("SubagentHandback".into(), raw_input.cloned()),
-        // agy sends its own tool name and argument names, as in its transcripts.
         (_, Some(native)) => super::antigravity::normalize_tool(native, raw_input),
         _ => (
             match tool["kind"].as_str() {
@@ -1270,7 +1231,6 @@ fn render_tool(ctx: &mut TurnCtx, id: &str, tool: &Value, terminals: &HashMap<St
     };
     let mut part = WirePart::tool(format!("acp-tool-{id}"), name, status, None);
     if let Some(state) = part.state.as_mut() {
-        // agy titles an MCP call with no more than its tool's name.
         state.title = tool["title"]
             .as_str()
             .filter(|title| native.is_none_or(|native| !title.contains(native)))

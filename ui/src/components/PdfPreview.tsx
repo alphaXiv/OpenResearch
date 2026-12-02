@@ -1,5 +1,3 @@
-// The legacy build polyfills the newest JS the modern one requires, so 2024-era
-// Safari, WebKitGTK, and Chromium work; older engines fall back to the download link.
 import "pdfjs-dist/legacy/web/pdf_viewer.css";
 import { getDocument, PDFWorker, version } from "pdfjs-dist/legacy/build/pdf.mjs";
 import {
@@ -39,8 +37,6 @@ if (!(Symbol.asyncIterator in ReadableStream.prototype)) {
   });
 }
 
-// Passed to every load, so destroying one document's task leaves the worker to
-// the next; a task that made its own would tear it down with it.
 const worker = PDFWorker.create({ port: new Worker(new URL("pdfjs-dist/legacy/build/pdf.worker.min.mjs", import.meta.url), { type: "module" }) });
 
 // Versioned because the server caches these unhashed files as immutable; see
@@ -49,7 +45,6 @@ const ASSETS = `/pdfjs/${version}/`;
 
 type FindMatches = { current: number; total: number };
 
-/** Every webview gets PDF.js: WebKitGTK has no PDF viewer of its own. */
 export default function PdfPreview({
   url,
   name,
@@ -85,15 +80,12 @@ export default function PdfPreview({
       externalLinkTarget: LinkTarget.BLANK,
       externalLinkRel: "noopener noreferrer",
     });
-    // One count once the scan finishes, not one per page for the live region.
     const findController = new PDFFindController({
       eventBus,
       linkService,
       updateMatchesCountOnProgress: false,
     });
     const listeners = new AbortController();
-    // A variable, not a literal: the typings omit `abortSignal`, which tears down
-    // the viewer's own scroll listener and ResizeObserver.
     const options = {
       container,
       eventBus,
@@ -113,8 +105,6 @@ export default function PdfPreview({
     viewerRef.current = viewer;
     eventBusRef.current = eventBus;
 
-    // Page-width is a fit, not a size: keep fitting as the pane resizes. The
-    // pane, not the scroller, whose width changes as its scrollbar comes and goes.
     const resize = new ResizeObserver(() => {
       if (viewer.currentScaleValue === "page-width") viewer.currentScaleValue = "page-width";
     });
@@ -132,7 +122,6 @@ export default function PdfPreview({
     task.promise.then(
       (pdf) => {
         if (cancelled) return;
-        // The viewer hands the document to the find controller itself.
         viewer.setDocument(pdf);
         linkService.setDocument(pdf);
         setPageCount(pdf.numPages);
@@ -144,8 +133,6 @@ export default function PdfPreview({
     return () => {
       cancelled = true;
       resize.disconnect();
-      // Cancels rendering and releases the text layers, which PDF.js otherwise
-      // keeps in a module-level map. The typings don't admit null.
       Reflect.apply(viewer.setDocument.bind(viewer), undefined, [null]);
       listeners.abort();
       void task.destroy();
@@ -167,8 +154,6 @@ export default function PdfPreview({
     });
   }
 
-  // The page text is split across positioned spans, which the webview's own
-  // find doesn't search as one document.
   useHotkey(
     "Mod+F",
     () => {
@@ -226,7 +211,6 @@ export default function PdfPreview({
             value={query}
             onChange={(event) => {
               setQuery(event.target.value);
-              // The new count arrives only once the whole document is scanned.
               setMatches(null);
               find(event.target.value, false);
             }}

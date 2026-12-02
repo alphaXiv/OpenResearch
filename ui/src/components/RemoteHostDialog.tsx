@@ -25,7 +25,6 @@ export function showRemoteHostDialog(dialogs: ReturnType<typeof createDialogs>) 
   });
 }
 
-/** Drops the host from the machine list and closes its session; OpenResearch on the host keeps running. */
 export function forgetMachine(dialogs: ReturnType<typeof createDialogs>, owner: Workspace, host: string) {
   dialogs.showConfirmDialog({
     title: m.remote_forget_title({ host: autoDir(host) }),
@@ -39,7 +38,6 @@ export function forgetMachine(dialogs: ReturnType<typeof createDialogs>, owner: 
   });
 }
 
-/** `user@hostname:port` when it says more than the alias does. */
 export function sshAddress(host: SshHost): string | null {
   const address = `${host.user ? `${host.user}@` : ""}${host.hostname ?? host.host}${host.port ? `:${host.port}` : ""}`;
   return address === host.host ? null : address;
@@ -152,7 +150,6 @@ function RemoteHostDialog({
               return (
                 <li key={host.host} className="group flex items-center gap-1 ps-1">
                   {session && machine && usable(session.status) ? (
-                    // An update remounts it, so it reads again whether the host keeps an icon.
                     <MachineIconButton key={`${session.version} ${session.buildId}`} workspace={machine.workspace} owner={owner} session={session} size="md" fallback={serverTile} />
                   ) : (
                     <Tooltip content={m.remote_icon_connect_first()} className="shrink-0">{serverTile}</Tooltip>

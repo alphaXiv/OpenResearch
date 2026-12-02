@@ -1,7 +1,6 @@
 import { expect, send, test } from '../src/test.ts'
 
 test('an agent runs its baseline on this machine, the run shows in Experiments, and its end wakes the chat', async ({ page, project, agent }) => {
-  // What an agent following the orx-create and orx-git skills does in its worktree.
   agent.script('Run a baseline.', [
     {
       run: [
@@ -21,7 +20,6 @@ test('an agent runs its baseline on this machine, the run shows in Experiments, 
   await send(page, 'Run a baseline.')
 
   await test.step('the run ends and wakes the chat with its result', async () => {
-    // The supervisor polls the job.
     await expect(page.getByText('The baseline finished at loss 0.125.')).toBeVisible({ timeout: 30_000 })
     await expect(page.getByRole('button', { name: /^Worked for/ })).toHaveAttribute('aria-expanded', 'false')
     await expect(page.getByText('Launched the baseline.', { exact: true })).toBeVisible()
@@ -51,7 +49,6 @@ test('Done offers to stop a chat’s experiment and its cancellation leaves the 
   await project.open(page)
   await send(page, 'Run the long baseline.')
   const running = page.getByRole('button', { name: 'Stop the run' })
-  // The local backend starts the job through orx-host.
   await expect(running).toBeVisible({ timeout: 30_000 })
   await expect(page.getByText('The long baseline is running.', { exact: true })).toBeVisible()
 

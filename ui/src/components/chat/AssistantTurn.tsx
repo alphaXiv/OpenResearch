@@ -41,8 +41,6 @@ interface ReceiptItem {
   label: string;
 }
 
-/** What a finished turn produced, for its fold line: papers it read (or the
- * searches, when it read none), runs, reports and figures. */
 function turnReceipt(parts: ChatPart[], figures: number, runExperimentName?: (runId: string) => string): ReceiptItem[] {
   const papers = new Map<string, ShelfPaper>();
   const runs = new Set<string>();
@@ -73,7 +71,6 @@ function turnReceipt(parts: ChatPart[], figures: number, runExperimentName?: (ru
   return items;
 }
 
-/** The papers an answer links, each marked with whether the turn fetched it. */
 function answerSources(answer: ChatPart[], turnParts: ChatPart[]): CitedPaper[] {
   const read = new Map<string, ShelfPaper>();
   for (const part of turnParts) {
@@ -89,8 +86,6 @@ function answerSources(answer: ChatPart[], turnParts: ChatPart[]): CitedPaper[] 
 
 const TURN_FIGURE_PATH = /\bartifacts\/[^\s"'`)<>]+\.(?:svg|png|jpe?g|gif|webp)\b/i;
 
-/** Images in the artifacts directory a finished turn wrote and named: written
- * while it ran, and mentioned in its calls or its answer. */
 function useTurnFigures(messages: ChatMessage[], finished: boolean): string[] {
   const projectId = useContext(FileScopeContext)?.projectId ?? "";
   const text = useMemo(() => finished
@@ -215,10 +210,6 @@ export function AssistantTurn({ messages, response, options }: {
   );
 }
 
-/** Shared assistant-parts renderer, reused for a message body and (recursively)
- * for a sub-agent's nested transcript. Coalesces consecutive tool parts into one
- * collapsed group, including clickable sub-agent rows. Text and prompts break
- * a run and render inline; reasoning parts are never rendered. */
 export function renderParts(
   parts: ChatPart[],
   opts: {
@@ -258,8 +249,6 @@ export function renderParts(
     onOpenSubagent,
     predictTextTail = false,
   } = opts;
-  // A steer never becomes the tail — the streaming caret belongs on the
-  // assistant text it interrupted.
   const visibleTail = parts
     .filter((part) => part.type !== "steer" && partIsVisible(part, activePermissionId))
     .at(-1);
@@ -294,11 +283,6 @@ export function renderParts(
     toolRun = [];
   };
   for (const part of parts) {
-    // A part that renders nothing must not break a tool run either — e.g. the
-    // empty reasoning parts encrypted-thinking models produced (stored
-    // transcripts predating the ingest-side skip still carry them), or a
-    // resolved permission card. Without this, each invisible part splits
-    // consecutive tools into single-row groups.
     if (!partIsVisible(part, activePermissionId)) continue;
     if (part.type === "tool" && part.tool === "api_error") {
       flushTools();
@@ -310,8 +294,6 @@ export function renderParts(
       continue;
     }
     flushTools();
-    // The visibility skip above guarantees text parts here are non-empty and
-    // that reasoning parts never reach this point.
     if (part.type === "text")
       rendered.push(
         <Md
@@ -335,8 +317,6 @@ export function renderParts(
           />
         </div>
       ) : (
-        // A message the user sent into this turn while it ran — the same bubble a
-        // user message gets, sitting where the agent received it.
         <div
           key={part.id}
           dir="auto"

@@ -35,7 +35,6 @@ function BackgroundTaskStop({ sessionId, taskId, nameId }: { sessionId: string; 
 
 const taskName = (task: BackgroundTask) => task.name || (task.chat ? m.chat_untitled() : "");
 
-/** Tasks the agent left running when its turn ended, each with a Stop; it picks the chat back up when they finish. */
 export function BackgroundTaskBanner({ sessionId, background }: { sessionId: string; background: ChatSession["background"] }) {
   const [now, setNow] = useState(Date.now);
   const nameId = useId();

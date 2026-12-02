@@ -1,29 +1,13 @@
-//! OpenResearch backend — an ephemeral platform box per run.
-//!
-//! Unlike the other backends, the compute itself comes from the OpenResearch
-//! API: submit provisions an org-billed GPU/CPU sandbox (`POST /sandboxes`),
-//! the supervisor polls `GET /sandboxes/{id}` until the box is online, runs
-//! the clone-and-run payload on it over ssh (the ssh backend's transport and
-//! run-dir layout, via `BackendDescriptor::openresearch_ssh_target`), and
-//! deletes the box (`DELETE /sandboxes/{id}`) once the run is terminal.
-//! Auth is the `orx login` credentials, not a backend-specific token.
-
 use std::time::Duration;
 
 use crate::client::{current_user, delete_sandbox, list_orgs, SandboxTarget};
 use crate::config::Credentials;
 use crate::error::{anyhow, Result};
 
-/// The remote run dir for a run, relative to `$HOME` (shared convention with
-/// the ssh backend; derived, not stored in the descriptor).
 pub fn run_dir(run_id: &str) -> String {
     format!(".orx/runs/{run_id}")
 }
 
-/// Parse `--flavor` into a `POST /sandboxes` target: `<gpu_id>[:count]`
-/// (e.g. `h100_sxm:2`) or a CPU flavor `cpu…[:vcpus]` (e.g. `cpu5c:8`).
-/// Case-insensitive: the API's GPU ids are uppercase and its CPU flavors lowercase.
-/// See `orx compute` for the provider catalog.
 pub fn parse_flavor(flavor: &str, disk_gb: i64, provider: Option<String>) -> Result<SandboxTarget> {
     let flavor = flavor.trim();
     let (base, count) = match flavor.split_once(':') {
@@ -59,9 +43,6 @@ pub fn parse_flavor(flavor: &str, disk_gb: i64, provider: Option<String>) -> Res
     }
 }
 
-/// Wrap the clone-and-run payload in a wall-clock guard so a hung run can't
-/// bill the box forever. TERM first (checkpoint-friendly), KILL 30s later.
-/// GNU coreutils `timeout` is on the box image.
 pub fn wrap_with_timeout(script: &str, timeout_secs: u64) -> String {
     format!(
         "timeout --signal=TERM --kill-after=30s {timeout_secs} bash -c {q}\n\
@@ -89,8 +70,6 @@ impl std::fmt::Display for OtherAccount {
 
 impl std::error::Error for OtherAccount {}
 
-/// After a 404 for box `sandbox_id` of organization `org`: Ok when the signed-in account
-/// belongs to `org`, so the box is gone; `OtherAccount` when it doesn't.
 pub(crate) async fn confirm_gone(creds: &Credentials, org: &str, sandbox_id: &str) -> Result<()> {
     if list_orgs(creds)
         .await?
@@ -109,10 +88,6 @@ pub(crate) async fn confirm_gone(creds: &Credentials, org: &str, sandbox_id: &st
     .into())
 }
 
-/// Delete the box, retrying transient failures. A 404 is success — the box is
-/// already gone (dashboard delete, billing sweeper) — which makes teardown
-/// idempotent across supervisor restarts, once the signed-in account can see
-/// `org`'s boxes.
 pub async fn teardown(creds: &Credentials, org: &str, sandbox_id: &str) -> Result<()> {
     let mut last = None;
     for backoff_secs in [0u64, 2, 5, 10] {

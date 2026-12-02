@@ -1,5 +1,3 @@
-//! Removing finished runs' remote dirs and unused cached source tars on SSH and Slurm hosts.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
@@ -11,35 +9,25 @@ use crate::engine::handle::Handle;
 use crate::error::{anyhow, Result};
 use crate::jobs::BackendDescriptor;
 
-/// Cached tars untouched this long are no longer being staged by any orx install.
 pub(crate) const SOURCE_IDLE_MINUTES: i64 = 60;
 const HOST_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// A storage root whose source cache a pass sweeps, and whether it is an engine root.
 pub(crate) type SourceCache = (Option<String>, bool);
 
-/// A run's remote dir, checked against the layout orx writes before anything removes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteRun {
     pub(crate) run_id: String,
     pub(crate) host: String,
     pub(crate) slurm: bool,
     root: Option<String>,
-    /// Engine runs live under `<root>/runs` beside `orx-host`'s `<root>/sources`.
     engine: bool,
-    /// An engine Slurm run's job, whose end vouches for a wrapper on another node.
     slurm_job: Option<String>,
     dir: String,
-    /// Docker id and in-container run dir for container runs.
     container: Option<(String, String)>,
-    /// Queued by a project or experiment delete; otherwise `orx tensorboard` still reads the
-    /// finished run's remote `tensorboard/`, so it stays.
     deleted: bool,
 }
 
 impl RemoteRun {
-    /// `Ok(None)` when orx owns no remote dir for the run; `deleted` also removes TensorBoard logs.
-    /// An engine run's container comes from its launch intent as `sshContainer`.
     pub fn from_backend(run_id: &str, backend_json: &str, deleted: bool) -> Result<Option<Self>> {
         let descriptor = BackendDescriptor::parse(backend_json)?;
         if uuid::Uuid::parse_str(run_id).is_err() {
@@ -75,7 +63,6 @@ impl RemoteRun {
             let dir = format!("{root}/runs/{run_id}");
             (host, slurm, Some(root), dir, true)
         } else {
-            // A submission that failed before choosing a host left nothing remote.
             let Some(host) = descriptor.namespace.clone().filter(|host| !host.is_empty()) else {
                 return Ok(None);
             };
@@ -87,7 +74,6 @@ impl RemoteRun {
                 validate_remote_root(root)?;
             }
             let dir = remote_run_dir(root.as_deref(), run_id);
-            // SSH records its dir; a different one was not created by this layout.
             if descriptor.kind == "ssh_job"
                 && descriptor.job_id.as_deref().is_some_and(|d| d != dir)
             {
@@ -130,14 +116,10 @@ impl RemoteRun {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
     Removed,
-    /// The run's process group is still alive on the host.
     Busy,
     Failed(String),
 }
 
-/// One script per host: remove each run dir whose process group (an engine run's wrapper) is
-/// gone, then cached sources under `roots` that no active run references and nothing has
-/// touched recently. Engine sources are `orx-host` blobs no run dir still links.
 fn host_script(
     runs: &[RemoteRun],
     roots: &BTreeSet<SourceCache>,
@@ -145,8 +127,6 @@ fn host_script(
 ) -> String {
     let mut script = format!("{HOST_PROCESS_HELPERS}\n");
     for run in runs {
-        // A container that exists but can't run the removal (stopped), or a Docker daemon that
-        // can't say, keeps the run queued; only a container Docker reports gone counts as cleaned.
         let container_failed = run.container.as_ref().map_or_else(
             || "false".to_string(),
             |(id, dir)| {
@@ -170,7 +150,6 @@ fn host_script(
         } else {
             remove.into()
         };
-        // `v` is `busy`, or why the run cannot be shown to have ended.
         let liveness = if run.engine {
             match &run.slurm_job {
                 Some(job) => format!(
@@ -232,7 +211,6 @@ fn host_script(
     script
 }
 
-/// One outcome per run, in `runs` order.
 fn parse_outcomes(runs: &[RemoteRun], output: &str) -> Vec<Outcome> {
     let mut reported = BTreeMap::new();
     for line in output.lines() {
@@ -257,14 +235,12 @@ fn parse_outcomes(runs: &[RemoteRun], output: &str) -> Vec<Outcome> {
         .collect()
 }
 
-/// Removes `runs` (all on `target`) and that host's unreferenced cached sources under `roots`.
 pub async fn clean_host(
     target: &SshTarget,
     runs: &[RemoteRun],
     roots: &BTreeSet<SourceCache>,
     keep_digests: &BTreeSet<String>,
 ) -> Result<Vec<Outcome>> {
-    // Over stdin: a large batch would overrun Windows' command-line limit.
     let script = host_script(runs, roots, keep_digests);
     let host = &target.dest;
     let output = tokio::time::timeout(HOST_TIMEOUT, ssh_run(target, "bash -s", Some(&script)))

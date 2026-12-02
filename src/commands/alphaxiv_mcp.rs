@@ -20,14 +20,11 @@ pub const RESEARCH_TOOLS: &[&str] = &[
 ];
 pub const LIBRARY_READ_TOOLS: &[&str] =
     &["list_library", "list_annotated_papers", "get_paper_notes"];
-/// Change the user's library, so agents ask first where they take a per-tool rule. Antigravity and
-/// ACP agents take none and `codex exec` cannot prompt, so there the agent's own policy decides.
 pub const WRITE_TOOLS: &[&str] = &["save_papers_to_folder", "create_folder"];
 const SIGNED_OUT: &str = "alphaXiv is signed out on the computer running this chat, so library tools are unavailable. Research tools still work.";
 const FORWARDED_LAPSED: &str = "The alphaXiv sign-in the user's laptop shared with the computer running this chat has expired, so library tools are unavailable until the user reconnects to this computer from OpenResearch on their laptop. Research tools still work.";
 pub(crate) const INSTRUCTIONS: &str = "alphaXiv tools research papers and researchers. Library tools read the user's saved folders, notes and highlights and need alphaXiv sign-in on the computer running this chat, or on the laptop connected to it. Save papers or create folders only when requested. Want to read, Reading and Completed are folders, not exclusive states. Link papers as https://www.alphaxiv.org/abs/<arXiv id>.";
 
-/// Under the agents' 300 s tool-call timeouts, so this error reaches the agent first.
 const CALL_TIMEOUT: Duration = Duration::from_secs(240);
 /// Under Codex's 10 s default MCP startup timeout.
 const LIST_TIMEOUT: Duration = Duration::from_secs(8);
@@ -59,8 +56,6 @@ pub async fn run() -> Result<()> {
             if !list_stale {
                 return;
             }
-            // Agents keep their first tool list; ask them to list again once alphaXiv
-            // answers, or a lapsed sign-in is renewed.
             let sender = sender.downgrade();
             loop {
                 tokio::time::sleep(Duration::from_secs(30)).await;
@@ -80,8 +75,6 @@ pub async fn run() -> Result<()> {
     Ok(())
 }
 
-/// A listing that matches this computer's sign-in: errors and the research-only
-/// fallback for a lapsed grant are not.
 fn listing_is_complete(reply: &Value) -> bool {
     let Some(tools) = reply.pointer("/result/tools").and_then(Value::as_array) else {
         return false;
@@ -120,7 +113,6 @@ async fn handle(message: Value) -> Value {
                 return tool_error(id, error);
             }
             let anonymous_ok = listing || RESEARCH_TOOLS.contains(&name);
-            // An expired grant signs this computer out; research still works anonymously.
             let attempt = async {
                 match forward(&message, signed_in).await {
                     Err(error)
@@ -171,7 +163,6 @@ async fn handle(message: Value) -> Value {
     json!({"jsonrpc":"2.0", "id":id, "result":result})
 }
 
-/// `orx alphaxiv tools [name]`: the tools the MCP server would list, for agents without it.
 pub async fn print_tools(name: Option<String>) -> Result<()> {
     let reply = handle(json!({"jsonrpc":"2.0", "id":1, "method":"tools/list"})).await;
     if let Some(error) = reply.pointer("/error/message").and_then(Value::as_str) {
@@ -225,7 +216,6 @@ pub async fn print_tools(name: Option<String>) -> Result<()> {
     Ok(())
 }
 
-/// `orx alphaxiv call <name> [json]`, through the same allowlist and sign-in as the MCP server.
 pub async fn call(name: &str, arguments: Option<String>) -> Result<()> {
     if !allowed(name, true) {
         return Err(unknown_tool(name));

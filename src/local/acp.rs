@@ -28,7 +28,6 @@ pub struct Definition {
     pub executable: String,
     #[serde(default)]
     pub arguments: Vec<String>,
-    /// Fields from a newer orx, kept across this version's saves.
     #[serde(flatten)]
     pub unknown: serde_json::Map<String, serde_json::Value>,
 }
@@ -42,8 +41,6 @@ impl Definition {
         self.validate_launch()
     }
 
-    /// The launch alone, which built-in harnesses running over ACP share with
-    /// user definitions while keeping their own harness IDs.
     pub fn validate_launch(&self) -> Result<()> {
         if self.name.trim().is_empty() || self.name.contains('\0') {
             bail!("Enter a name for the ACP agent");
@@ -82,7 +79,6 @@ pub struct Preset {
 }
 
 struct Builtin {
-    /// Stored with every session that uses the agent, so it never changes.
     id: &'static str,
     /// The label telemetry sends in place of `id`; analytics rows group by it, so it never changes.
     telemetry: &'static str,
@@ -92,7 +88,6 @@ struct Builtin {
     setup_url: &'static str,
 }
 
-/// Each entry needs its logo in `ACP_PRESET_LOGOS` in `ui/src/components/HarnessLogo.tsx`.
 const BUILTINS: &[Builtin] = &[
     Builtin {
         id: "acp:dee4a440-fd64-4217-a4a7-1d4c148c0dd1",
@@ -178,7 +173,6 @@ pub(crate) fn telemetry_id(id: &str) -> Option<&'static str> {
 pub fn presets() -> Vec<Preset> {
     BUILTINS
         .iter()
-        // fx ships for macOS and Linux only, so Windows has no installer to offer.
         .filter(|builtin| !(cfg!(windows) && builtin.executable == "fx"))
         .map(|builtin| Preset {
             needs_connection_adapter: matches!(builtin.executable, "pi-acp" | "zcode-acp-server"),
@@ -198,14 +192,12 @@ pub fn presets() -> Vec<Preset> {
         .collect()
 }
 
-/// Registration stays independent of executable discovery so chat dispatch never walks PATH.
 pub fn registered_definitions() -> Vec<Definition> {
     let mut saved = definitions();
     saved.extend(presets().into_iter().map(|preset| preset.launch));
     saved
 }
 
-/// The registered launches minus presets a saved agent already launches.
 pub(super) fn catalog_definitions() -> Vec<Definition> {
     let mut saved = definitions();
     let presets: Vec<Definition> = presets()
@@ -314,7 +306,6 @@ pub async fn test_connection(definition: &Definition) -> Result<serde_json::Valu
     Ok(result)
 }
 
-/// A private temporary working directory, removed on drop.
 struct Directory(std::path::PathBuf);
 
 impl Directory {
@@ -379,7 +370,6 @@ pub async fn discover_models(definition: &Definition) -> Result<serde_json::Valu
             ),
         )
         .await;
-        // Discovery never sets session ownership, so delegated tools and approvals are rejected.
         client.shutdown().await;
         response.map_err(|_| crate::error::anyhow!("Loading the agent's models timed out"))?
     }
@@ -388,7 +378,6 @@ pub async fn discover_models(definition: &Definition) -> Result<serde_json::Valu
     models
 }
 
-/// A one-shot's client, and a receiver that closes when its task has cleaned up.
 type RunningOneShot = (
     std::sync::Weak<host::Client>,
     tokio::sync::oneshot::Receiver<()>,
@@ -396,30 +385,21 @@ type RunningOneShot = (
 
 static RUNNING_ONE_SHOTS: std::sync::Mutex<Vec<RunningOneShot>> = std::sync::Mutex::new(Vec::new());
 
-// Parallel tests each run their own runtime on their own thread and call `Host::shutdown`;
-// a registry per thread keeps one test from stopping another test's one-shots.
-
 fn running_one_shots<R>(update: impl FnOnce(&mut Vec<RunningOneShot>) -> R) -> R {
     {
         update(&mut RUNNING_ONE_SHOTS.lock().unwrap())
     }
 }
 
-/// Stops the one-shots still answering or cleaning up, and waits for their cleanup, so
-/// that their children and directories do not outlive `orx up`.
 pub(crate) async fn stop_one_shots() {
     for (client, finished) in running_one_shots(std::mem::take) {
         if let Some(client) = client.upgrade() {
             client.shutdown().await;
         }
-        // Once the child is gone the cleanup only removes the directory; `Directory`'s
-        // drop makes the last attempt if this bound passes.
         let _ = tokio::time::timeout(std::time::Duration::from_secs(5), finished).await;
     }
 }
 
-/// [`crate::local::harness::Harness::one_shot`] on a throwaway child in a private
-/// directory, with no MCP servers, delegated tools or approvals.
 pub async fn one_shot(
     definition: &Definition,
     request: crate::local::harness::OneShot<'_>,
@@ -433,8 +413,6 @@ pub async fn one_shot(
     })
 }
 
-/// Runs [`one_shot`] in a task that answers as soon as it can, then cleans up: deletes
-/// the session, stops the child and removes its directory. The task ends after cleanup.
 fn spawn_one_shot(
     definition: &Definition,
     request: crate::local::harness::OneShot<'_>,
@@ -444,13 +422,11 @@ fn spawn_one_shot(
 ) {
     use crate::error::anyhow;
     let definition = definition.clone();
-    // ACP has no system prompt field, so the system text leads the message.
     let text = format!("{}\n\n{}", request.system, request.prompt);
     let model = request.model.map(str::to_owned);
     let timeout = request.timeout;
     let (sender, receiver) = tokio::sync::oneshot::channel();
     let cleanup = tokio::spawn(async move {
-        // Dropped when the task ends, which tells `stop_one_shots` the cleanup is over.
         let (_cleaning, finished) = tokio::sync::oneshot::channel::<()>();
         let name = &definition.name;
         let timed_out = || anyhow!("{name} did not answer within {}s", timeout.as_secs());
@@ -473,7 +449,6 @@ fn spawn_one_shot(
                     if let Some(sender) = reply.take() {
                         let _ = sender.send(Err(timed_out()));
                     }
-                    // A failed spawn returns after its child has exited.
                     spawn.await
                 }
             }
@@ -496,11 +471,9 @@ fn spawn_one_shot(
                             deadline,
                             prompt_once(&client, &directory.0, name, text, model.as_deref()),
                         ) => answer.ok(),
-                        // The caller gave up, so nobody reads the answer.
                         _ = sender.closed() => None,
                     };
                     if answer.is_none() {
-                        // The agent may still be working on the abandoned prompt.
                         client.cancel();
                     }
                     let _ = sender.send(answer.unwrap_or_else(|| Err(timed_out())));
@@ -509,8 +482,6 @@ fn spawn_one_shot(
                     client.initialized["agentCapabilities"]["sessionCapabilities"]["delete"]
                         .is_object()
                 }) {
-                    // Best effort, bounded by `Client::request`: a failure only leaves the
-                    // session in the agent's own history.
                     if let Err(error) = client
                         .request(
                             "session/delete",
@@ -567,8 +538,6 @@ async fn prompt_once(
             .ok_or_else(|| anyhow!("{name} advertised model selection without a usable model"))?;
         select_model(client, &session, native_id, name, &model).await?;
     }
-    // pi-acp announces its startup banner in this `_meta` and also sends it as a message
-    // chunk right after `session/new`, which can arrive once the turn has begun.
     let mut startup = session["_meta"]["piAcp"]["startupInfo"].as_str();
     let mut events = client.begin_turn();
     let response = client.request(
@@ -664,7 +633,6 @@ async fn select_model(
     Ok(())
 }
 
-/// Adds a message chunk to `answer`, except a first chunk that equals the announced `startup` text.
 fn one_shot_event(
     client: &host::Client,
     event: host::Event,

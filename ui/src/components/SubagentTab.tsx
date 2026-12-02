@@ -13,12 +13,9 @@ import { TabBody } from "./layout/TabBody";
 
 const PANE_CONTENT_CLASS_NAME = [
   "pane-content flex-1 min-h-0 relative subagent-tab-content overflow-y-auto [overflow-anchor:none]",
-  // Same breathing room top and bottom (matches the main chat thread's pb) so
-  // the transcript isn't cramped under the tab strip or flush at the end.
   "bg-background py-8 px-4",
 ].join(" ");
 
-/** Resolves agent events to one transcript and follows the live message cache. */
 export function SubagentTab({
   projectId,
   sessionId,
@@ -73,8 +70,6 @@ export function SubagentTab({
     refetchOnMount: "always",
   });
   const loading = messages === null || nativeTranscript.isPending;
-  // Same stick-to-bottom contract as the main transcript: pinned on mount,
-  // unpinned when the user scrolls up, re-pinned within 60px of the bottom.
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const innerRef = useRef<HTMLDivElement | null>(null);
   const stickToBottom = useRef(true);
@@ -92,8 +87,6 @@ export function SubagentTab({
     if (el && stickToBottom.current) el.scrollTop = el.scrollHeight;
   }, [messages, nativeTranscript.data]);
 
-  // Re-pin on growth without a message change — tool rows expanding, images
-  // loading, the pane resizing.
   useEffect(() => {
     const el = scrollRef.current;
     const inner = innerRef.current;

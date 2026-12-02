@@ -1,6 +1,5 @@
 use std::time::{Duration, Instant};
 
-/// A wall step larger than this against the monotonic clock is a sleep, suspend or clock change.
 pub const CLOCK_JUMP: Duration = Duration::from_secs(30);
 
 const BACKOFF: [Duration; 5] = [
@@ -12,7 +11,6 @@ const BACKOFF: [Duration; 5] = [
 ];
 
 pub trait Clock: Send + Sync {
-    /// Time since an arbitrary origin; never goes backwards and pauses while the machine sleeps.
     fn monotonic(&self) -> Duration;
     fn wall_ms(&self) -> i64;
 }
@@ -39,13 +37,11 @@ impl Clock for SystemClock {
     }
 }
 
-/// Delay before retry number `failures` (1-based), capped at 15 minutes.
 pub fn backoff(failures: u32) -> Duration {
     let step = usize::try_from(failures.saturating_sub(1)).unwrap_or(usize::MAX);
     BACKOFF[step.min(BACKOFF.len() - 1)]
 }
 
-/// Detects the wall clock moving apart from the monotonic one between two checks.
 pub struct JumpDetector {
     monotonic: Duration,
     wall_ms: i64,

@@ -117,7 +117,6 @@ pub(crate) struct Saved {
 
 #[derive(Default)]
 struct SavedState {
-    /// Read from the keychain at the first secret prompt.
     loaded: Option<crate::local::keychain::Answers>,
     used: std::collections::BTreeMap<String, usize>,
     rejected: std::collections::BTreeSet<String>,
@@ -138,8 +137,6 @@ impl Saved {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// A keychain that can't be read answers nothing, so the user is asked. The
-    /// keychain may wait on an unlock dialog, so it is read off the async workers.
     async fn loaded(&self) -> crate::local::keychain::Answers {
         if let Some(answers) = &self.state().loaded {
             return answers.clone();
@@ -161,8 +158,6 @@ impl Saved {
         !self.loaded().await.is_empty()
     }
 
-    /// Answers secret prompts it has saved, then defers to `user`; without one,
-    /// any other prompt is declined.
     pub(crate) fn wrap(self: &Arc<Self>, user: Option<Prompt>) -> Prompt {
         let saved = self.clone();
         Arc::new(move |question| {
@@ -194,8 +189,6 @@ impl Saved {
         })
     }
 
-    /// After the attempt: a login keeps what the user typed. A failed one drops
-    /// the saved answers it used, since ssh may give up without asking again.
     pub(crate) async fn finish(&self, authenticated: bool) {
         let (rejected, typed) = {
             let state = self.state();
@@ -226,9 +219,6 @@ impl Saved {
     }
 }
 
-/// The prompts worth saving: passwords keyed by their text, key passphrases by
-/// key path so ssh's retry prompt counts as the same one. Never one-time codes,
-/// host keys or a password change.
 fn secret_key(question: &str) -> Option<String> {
     let question = question.trim();
     let lower = question.to_ascii_lowercase();

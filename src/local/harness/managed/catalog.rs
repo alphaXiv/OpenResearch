@@ -141,7 +141,6 @@ async fn text(client: &reqwest::Client, url: &str) -> Result<String> {
 }
 
 fn version(text: &str) -> Result<semver::Version> {
-    // Cursor uses calendar versions with zero-padded month and day.
     let (numbers, suffix) = text
         .trim_start_matches('v')
         .split_once('-')
