@@ -10199,7 +10199,7 @@ fn side_chat_context<'a>(
 ) -> Option<String> {
     let snapshot = handoff::snapshot(messages, handoff::budget(None));
     (!snapshot.is_empty()).then(|| format!(
-        "<orx-side-chat-context>\nThis is a side chat branched from chat `{parent}`, which may still be running in this same worktree. Use this snapshot of that chat, taken when the side chat opened, to answer questions about its work. Do not modify files unless the user asks.\n{snapshot}\n</orx-side-chat-context>"
+        "<orx-side-chat-context>\nThis is a side chat branched from chat `{parent}`, which may still be running in this same worktree and may have moved on since. Below is that chat as of when this side chat opened; before answering about where that chat is now, call `read {{\"chatId\":\"{parent}\"}}`. Do not modify files unless the user asks.\n{snapshot}\n</orx-side-chat-context>"
     ))
 }
 
