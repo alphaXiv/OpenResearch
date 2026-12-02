@@ -165,7 +165,7 @@ impl Key {
     fn budget(&self) -> Duration {
         match self {
             Self::Ssh { .. } | Self::Slurm { .. } => Duration::from_secs(25),
-            Self::Local => Duration::from_secs(1),
+            Self::Local => crate::config::paced(Duration::from_secs(1)),
             _ => Duration::from_secs(10),
         }
     }
@@ -653,7 +653,7 @@ impl Runtime {
             self.engine
                 .apply_observations(backend.as_ref(), &watched, observations)
                 .await;
-            let budget = crate::config::paced(EARLY_COLLECTION_BUDGET);
+            let budget = EARLY_COLLECTION_BUDGET;
             let overran = self
                 .collect_signals(backend.as_ref(), &watched, budget, &mut first_signal)
                 .await;
@@ -667,7 +667,7 @@ impl Runtime {
                 self.changed.notify_one();
             }
             // Adapters that are not yet due answer at once; never spin on them.
-            tokio::time::sleep_until(started + Duration::from_secs(1)).await;
+            tokio::time::sleep_until(started + crate::config::paced(Duration::from_secs(1))).await;
         }
     }
 

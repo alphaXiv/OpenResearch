@@ -1278,6 +1278,8 @@ impl Store {
             delay = (delay * 2).min(Duration::from_millis(50));
         }
         conn.busy_timeout(busy_timeout.saturating_sub(opened_at.elapsed()))?;
+        // WAL mode is crash-safe with NORMAL: commits skip per-write fsync and rely on checkpoints.
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
         // Schemas only grow, so a store this build already set up needs no write lock to open,
         // unless an older build recreated a retired table that setup folds in and drops.
         let has_metadata: bool = conn.query_row(
@@ -2229,8 +2231,9 @@ impl Store {
 
     /// Short write transaction over this connection; rolls back when dropped
     /// without `commit()`. Finish it before I/O on any other connection.
+    /// Immediate so read-then-write callers wait on `busy_timeout` instead of failing on upgrade.
     pub fn begin(&self) -> Result<rusqlite::Transaction<'_>> {
-        Ok(self.conn.unchecked_transaction()?)
+        self.begin_immediate()
     }
 
     /// `begin` that takes the write lock up front, so a check made inside it
@@ -4706,7 +4709,9 @@ impl Store {
         ids: &[String],
         archived: bool,
     ) -> Result<Vec<String>> {
-        let tx = self.conn.transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let mut changed = Vec::new();
         for id in ids {
             let rows = tx.execute(
@@ -4726,7 +4731,7 @@ impl Store {
     pub fn create_chat_session(&self, s: &StoredChatSession) -> Result<()> {
         let acp_state = self.acp_launch_for_session(s)?;
         let transaction = if acp_state.is_some() && self.conn.is_autocommit() {
-            Some(self.conn.unchecked_transaction()?)
+            Some(self.begin_immediate()?)
         } else {
             None
         };
@@ -6052,7 +6057,7 @@ impl Store {
     /// submission id and request hash as a delivered steer receipt so a retry
     /// of the original send cannot execute it a second time.
     pub fn consume_queued_steer_message(&self, id: &str) -> Result<()> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.begin_immediate()?;
         tx.execute(
             "INSERT OR IGNORE INTO chat_steer_receipts (session_id, client_turn_id, request_hash, delivered)
              SELECT session_id, client_turn_id, request_hash, 1
@@ -6226,7 +6231,7 @@ impl Store {
         recovered_by: &str,
         message: &StoredChatMessage,
     ) -> Result<bool> {
-        let transaction = self.conn.unchecked_transaction()?;
+        let transaction = self.begin_immediate()?;
         let changed = transaction.execute(
             "UPDATE chat_turns SET recovered_by_turn_id = ?2, recovery_action = NULL,
                  updated_at = ?3
@@ -6241,7 +6246,7 @@ impl Store {
     }
 
     pub fn reset_chat_turn_for_retry(&self, id: &str, started_at: i64) -> Result<bool> {
-        let transaction = self.conn.unchecked_transaction()?;
+        let transaction = self.begin_immediate()?;
         let changed = transaction.execute(
             "UPDATE chat_turns SET state = 'preparing', delivery_state = 'not_sent',
                  attempt_count = 0, next_retry_at = NULL, error_kind = NULL,
@@ -6278,7 +6283,7 @@ impl Store {
         plan_state: Option<(bool, bool)>,
         reasoning_level: Option<&str>,
     ) -> Result<()> {
-        let transaction = self.conn.unchecked_transaction()?;
+        let transaction = self.begin_immediate()?;
         let (plan_mode, plan_reset_pending) = plan_state
             .map(|(mode, reset)| (Some(mode), Some(reset)))
             .unwrap_or((None, None));
@@ -6360,7 +6365,7 @@ impl Store {
         held: &[String],
     ) -> Result<Vec<StoredChatTurn>> {
         let now = now_ms();
-        let transaction = self.conn.unchecked_transaction()?;
+        let transaction = self.begin_immediate()?;
         expire_turn_leases(&transaction, held)?;
         let newly_reconciled = {
             let mut statement = transaction.prepare(
@@ -8853,6 +8858,66 @@ pub(crate) mod tests {
         let reader = Store::open_read_only(dir.path().to_path_buf()).unwrap();
         assert_eq!(reader.count_active_runs().unwrap(), 0);
         assert!(started.elapsed() < BUSY_TIMEOUT);
+    }
+
+    #[test]
+    fn begin_waits_for_concurrent_writer_instead_of_failing_on_upgrade() {
+        let dir = crate::local::git::TemporaryDirectory::new("orx-begin-immediate").unwrap();
+        let store = Store::open_at(dir.path().to_path_buf()).unwrap();
+        store.put_chat_session("chat", "claude-code");
+        let exec = "exec-1";
+        store.begin_usage_execution(exec, "chat", "turn-1").unwrap();
+
+        let holder = Store::open_at(dir.path().to_path_buf()).unwrap();
+        let tx = holder.begin().unwrap();
+        tx.execute(
+            "UPDATE chat_sessions SET updated_at = updated_at + 1 WHERE id = 'chat'",
+            [],
+        )
+        .unwrap();
+
+        static GATE: std::sync::Mutex<
+            Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>,
+        > = std::sync::Mutex::new(None);
+        let (busy_tx, busy_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        *GATE.lock().unwrap() = Some((busy_tx, release_rx));
+        fn on_busy(_: i32) -> bool {
+            let Some((busy_tx, release_rx)) = GATE.lock().unwrap().take() else {
+                return false;
+            };
+            let _ = busy_tx.send(());
+            release_rx.recv_timeout(BUSY_TIMEOUT).is_ok()
+        }
+
+        let dir_path = dir.path().to_path_buf();
+        let waiter = std::thread::spawn(move || {
+            let s = Store::open_at(dir_path).unwrap();
+            s.conn.busy_handler(Some(on_busy)).unwrap();
+            s.replace_native_usage_aggregate(
+                exec,
+                "native:",
+                "claude-code",
+                "scope",
+                &[(
+                    "opus".into(),
+                    None,
+                    TokenUsage {
+                        input_tokens: Some(100),
+                        output_tokens: Some(50),
+                        ..Default::default()
+                    },
+                    None,
+                )],
+            )
+        });
+
+        busy_rx.recv_timeout(BUSY_TIMEOUT).expect(
+            "BEGIN IMMEDIATE must hit SQLite's busy handler while holder owns the write lock",
+        );
+        tx.commit().unwrap();
+        let _ = release_tx.send(());
+        waiter.join().unwrap().unwrap();
     }
 
     #[test]

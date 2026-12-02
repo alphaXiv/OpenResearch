@@ -35,21 +35,24 @@ export function resolveMarkdownTarget(
   }
   if (!pathname || pathname.includes("\0")) return null;
 
+  // On Windows the document's drive is the root a leading slash means.
+  const drive = preserveLeadingSlash ? /^[a-z]:(?=\/|$)/i.exec(folder)?.[0] : undefined;
+  const root = drive ? [drive] : [];
   const leadingSlash = pathname.startsWith("/");
-  const parts = leadingSlash ? [] : folder.split("/").filter(Boolean);
+  const parts = leadingSlash ? [...root] : folder.split("/").filter(Boolean);
   for (const part of pathname.split("/")) {
     if (!part || part === ".") continue;
     if (part === "..") {
-      if (parts.length === 0) return null;
+      if (parts.length === root.length) return null;
       parts.pop();
       continue;
     }
     parts.push(part);
   }
 
-  if (parts.length === 0) return null;
+  if (parts.length === root.length) return null;
   return {
-    path: `${preserveLeadingSlash && (leadingSlash || folder.startsWith("/")) ? "/" : ""}${parts.join("/")}`,
+    path: `${preserveLeadingSlash && !drive && (leadingSlash || folder.startsWith("/")) ? "/" : ""}${parts.join("/")}`,
     query,
     hash,
   };
@@ -65,10 +68,12 @@ export function documentAssetTarget(documentPath: string, src: string, preserveL
   return resolveMarkdownTarget(documentPath.split("/").slice(0, -1).join("/"), src, preserveLeadingSlash);
 }
 
-/** One place an image may load from; `resolveAsset` serves an HTML document's assets from that same place. */
+/** One place an image may load from; `resolveAsset` serves an HTML document's assets from that same place,
+ * and `resolveLink` names the file a relative link in it opens. */
 export interface ImageCandidate {
   url: string;
   resolveAsset: (src: string) => string | null;
+  resolveLink: (href: string) => string | null;
 }
 
 /** A cited file link's path; `resolveFilePath` takes the still-encoded target. */

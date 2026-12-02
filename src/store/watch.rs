@@ -251,7 +251,7 @@ impl Store {
     /// Looks a stopped `orx up` left behind. Each sent one is recorded as interrupted, since its
     /// model may have answered and is never asked again; the prepared ones are returned, to take.
     pub(crate) fn recover_watch_looks(&self, now: i64) -> Result<Vec<WatchLook>> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.begin_immediate()?;
         tx.execute(
             "UPDATE watch_look_runs SET result = 'interrupted'
              WHERE result IS NULL AND look_id IN (SELECT id FROM watch_looks WHERE state = 'sent')",
