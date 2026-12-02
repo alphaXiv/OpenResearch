@@ -10443,6 +10443,9 @@ pub struct TurnCtx {
     read_steers: Vec<String>,
     last_flushed_tool_states: Vec<(String, String)>,
     last_attempted_tool_states: Vec<(String, String)>,
+    /// Last message snapshot persisted to the store, so streaming flushes without prompts
+    /// skip reading the full row back from SQLite and scale their cadence with payload size.
+    last_saved: Option<SavedMessageSnapshot>,
     target_event_path: Option<PathBuf>,
     target_event_offset: u64,
     pending_target_events: Vec<(String, String, String, String, String)>,
@@ -10454,6 +10457,15 @@ pub struct TurnCtx {
     pub resume: Option<Resume>,
     /// Whether the store holds a checkpoint that this turn's transcript still matches.
     checkpointed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SavedMessageSnapshot {
+    parts_json: String,
+    completed_at: Option<i64>,
+    result_native_session_id: Option<String>,
+    result_native_message_id: Option<String>,
+    native_harness: String,
 }
 
 /// Where a harness goes on from in a resumed turn: its kept agent, the output offset its last
@@ -10573,6 +10585,7 @@ fn turn_ctx_from_stored(
         read_steers: Vec::new(),
         last_flushed_tool_states: Vec::new(),
         last_attempted_tool_states: Vec::new(),
+        last_saved: None,
         target_event_path: None,
         target_event_offset: 0,
         pending_target_events: Vec::new(),
@@ -11013,6 +11026,7 @@ impl TurnCtx {
             read_steers: Vec::new(),
             last_flushed_tool_states: Vec::new(),
             last_attempted_tool_states: Vec::new(),
+            last_saved: None,
             target_event_path: None,
             target_event_offset: 0,
             pending_target_events: Vec::new(),
@@ -11334,12 +11348,30 @@ impl TurnCtx {
             .push(WirePart::tool(id, "error", "error", Some(message)));
     }
 
+    /// Mid-turn persistence cadence: 75 ms for typical messages, scaling smoothly up to 500 ms
+    /// once `parts_json` grows past 64 KiB so long multi-agent turns do not saturate SQLite's WAL.
+    fn flush_interval(&self) -> Duration {
+        const SMALL_BYTES: usize = 64 * 1024;
+        const LARGE_BYTES: usize = 512 * 1024;
+        const EXTRA_MAX_MS: usize = 425;
+        let bytes = self
+            .last_saved
+            .as_ref()
+            .map_or(0, |saved| saved.parts_json.len());
+        if bytes <= SMALL_BYTES {
+            return FLUSH_INTERVAL;
+        }
+        let extra =
+            ((bytes - SMALL_BYTES) * EXTRA_MAX_MS / (LARGE_BYTES - SMALL_BYTES)).min(EXTRA_MAX_MS);
+        FLUSH_INTERVAL + Duration::from_millis(extra as u64)
+    }
+
     /// Persist + broadcast the assistant message, rate-limited mid-turn.
     pub fn maybe_flush(&mut self) {
         let tool_states = tool_state_signature(&self.assistant.parts);
         let unattempted_state = tool_states != self.last_flushed_tool_states
             && tool_states != self.last_attempted_tool_states;
-        if unattempted_state || self.last_flush.elapsed() >= FLUSH_INTERVAL {
+        if unattempted_state || self.last_flush.elapsed() >= self.flush_interval() {
             self.last_attempted_tool_states = tool_states;
             let _ = self.flush();
         } else {
@@ -11349,9 +11381,8 @@ impl TurnCtx {
 
     /// Wakes a quiet turn when its reply or delivery confirmation needs saving.
     pub fn flush_due(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
-        let reply = self
-            .deferred_flush
-            .then(|| self.last_flush + FLUSH_INTERVAL);
+        let interval = self.flush_interval();
+        let reply = self.deferred_flush.then(|| self.last_flush + interval);
         let due = reply.into_iter().chain(self.retry_delivery_at).min();
         async move {
             match due {
@@ -11373,7 +11404,7 @@ impl TurnCtx {
         let tool_states = tool_state_signature(&self.assistant.parts);
         let unattempted_state = tool_states != self.last_flushed_tool_states
             && tool_states != self.last_attempted_tool_states;
-        if unattempted_state || self.last_flush.elapsed() >= FLUSH_INTERVAL {
+        if unattempted_state || self.last_flush.elapsed() >= self.flush_interval() {
             self.last_attempted_tool_states = tool_states;
             if let Err(error) = self.flush_at(keeper, offset, state) {
                 eprintln!("orx up: could not save turn {}: {error:#}", self.turn_id);
@@ -11531,18 +11562,34 @@ impl TurnCtx {
             // reconcile below needs `&mut self`.
             let host = self.host.clone();
             let _guard = has_prompt.then(|| host.msg_write.lock().unwrap());
-            let stored = store.get_chat_message(&self.assistant.id)?;
+            let stored = if has_prompt || self.last_saved.is_none() {
+                store.get_chat_message(&self.assistant.id)?
+            } else {
+                None
+            };
             if has_prompt {
                 self.adopt_resolved_prompts(stored.as_ref());
             }
             let parts_json = serde_json::to_string(&self.assistant.parts)?;
-            let unchanged = stored.as_ref().is_some_and(|stored| {
-                stored.parts_json == parts_json
-                    && stored.completed_at == self.assistant.completed_at
-                    && stored.result_native_session_id == self.native_session_id
-                    && stored.result_native_message_id == self.native_message_id
-                    && stored.native_harness.as_deref() == Some(self.harness.as_str())
-            });
+            let snapshot = SavedMessageSnapshot {
+                parts_json: parts_json.clone(),
+                completed_at: self.assistant.completed_at,
+                result_native_session_id: self.native_session_id.clone(),
+                result_native_message_id: self.native_message_id.clone(),
+                native_harness: self.harness.clone(),
+            };
+            let unchanged = if has_prompt || self.last_saved.is_none() {
+                stored.as_ref().is_some_and(|stored| {
+                    stored.parts_json == snapshot.parts_json
+                        && stored.completed_at == snapshot.completed_at
+                        && stored.result_native_session_id == snapshot.result_native_session_id
+                        && stored.result_native_message_id == snapshot.result_native_message_id
+                        && stored.native_harness.as_deref()
+                            == Some(snapshot.native_harness.as_str())
+                })
+            } else {
+                self.last_saved.as_ref() == Some(&snapshot)
+            };
             if unchanged {
                 store.write_chat_turn_checkpoint(checkpoint)?;
             } else {
@@ -11570,6 +11617,7 @@ impl TurnCtx {
                     message_json(&wire_assistant, &self.session_id),
                 );
             }
+            self.last_saved = Some(snapshot);
         }
         // A delegate's card shows what it waits on, so a card appearing or
         // resolved mid-turn re-sends its session.
