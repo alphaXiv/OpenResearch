@@ -48,14 +48,12 @@ import {
 } from "./FileTreeActions";
 import { IconButton, IconButtonLink, LoadingRow, showAlert, Spinner, Tooltip } from "./ui";
 
-/** Drop a leading YAML frontmatter block so it doesn't render as markdown. */
 function stripFrontmatter(md: string): string {
   if (!md.startsWith("---")) return md;
   const end = md.indexOf("\n---", 3);
   return end === -1 ? md : md.slice(end + 4).replace(/^\r?\n/, "");
 }
 
-/** Tree pane width: draggable divider, persisted across reloads. */
 const TREE_WIDTH_KEY = "orx:files-tree-width";
 const COLLAPSED_DIRS_KEY_PREFIX = "orx:artifacts-collapsed:";
 const TREE_MIN_WIDTH = 180;
@@ -69,7 +67,6 @@ function initialTreeWidth(): number {
     const w = Number(localStorage.getItem(TREE_WIDTH_KEY));
     if (Number.isFinite(w) && w >= TREE_MIN_WIDTH && w <= TREE_MAX_WIDTH) return w;
   } catch {
-    // storage unavailable — fall through to the default
   }
   return TREE_DEFAULT_WIDTH;
 }
@@ -87,7 +84,6 @@ function initialCollapsed(projectId: string): Set<string> {
   }
 }
 
-/** Depth-first lookup of a tree entry by its directory-relative path. */
 export function findArtifactEntry(entries: ArtifactEntry[], path: string): ArtifactEntry | null {
   for (const e of entries) {
     if (e.path === path) return e;
@@ -99,8 +95,6 @@ export function findArtifactEntry(entries: ArtifactEntry[], path: string): Artif
   return null;
 }
 
-/** Artifact markdown with relative image/link paths rewritten to the raw
- * artifact endpoint, scoped to the markdown file's parent directory. */
 export function ArtifactMarkdown({
   projectId,
   folder,
@@ -113,7 +107,6 @@ export function ArtifactMarkdown({
   entries: ArtifactEntry[];
 }) {
   const { artifactUrl } = useWorkspace().api;
-  // Artifact writes refresh `src` through this ref; a new `img` type would remount images.
   const entriesRef = useRef(entries);
   entriesRef.current = entries;
   const components = useMemo((): Components => {
@@ -129,8 +122,6 @@ export function ArtifactMarkdown({
       return `${artifactUrl(projectId, target.path)}${querySuffix ? `&${querySuffix}` : ""}${version}${target.hash}`;
     };
     return {
-      // In-page anchors (headings, GFM footnotes) keep their hash href
-      // and stay in the page; everything else resolves + opens a tab.
       a: ({ href, children, ...rest }) => {
         const isHash = !href || href.startsWith("#");
         const resolved = isHash ? href : resolve(href);
@@ -182,7 +173,6 @@ function previewKind(entry: ArtifactEntry): PreviewKind {
     (entry.presentation === "text" || entry.presentation === "unknown" ? "text" : "download");
 }
 
-/** Fetched body for kinds that need text: markdown or raw text. */
 function useTextBody(projectId: string, entry: ArtifactEntry, kind: PreviewKind, version: string | null) {
   const { getArtifactFileTextQuery } = useWorkspace().queries;
   const { queryClient } = useWorkspace();
@@ -211,8 +201,6 @@ function useTextBody(projectId: string, entry: ArtifactEntry, kind: PreviewKind,
   };
 }
 
-/** Right pane: the selected artifact rendered inline — markdown as a document,
- * images/PDFs directly, and everything else as code. */
 function PreviewPane({
   projectId,
   entry,
@@ -275,7 +263,6 @@ function PreviewPane({
   }
 
   return (
-    // `file-view` scopes the shared syntax-token colors onto the code view.
     <div className="fpreview flex-1 min-w-0 bg-background file-view flex flex-col h-full min-h-0 [@container((max-width:_720px))]:hidden">
       <div className="fpreview-head @container flex w-full min-w-0 min-h-9 items-center gap-1 px-4 py-1 bg-background text-subtext shrink-0">
         <FileTypeIcon name={entry.name} />
@@ -439,7 +426,6 @@ function TreeRows({
           );
         }
 
-        // Artifacts keeps preview in this split view; explicit opens use file tabs.
         if (renamingPath === e.path) {
           return (
             <div
@@ -509,9 +495,6 @@ function TreeRows({
   );
 }
 
-/** Middle-pane Artifacts tab — a split explorer over the project's durable outputs
- * on disk. Tree on the left; the selected entry renders inline on the right
- * (markdown as documents, images and PDFs directly, code as highlighted source). */
 export function ArtifactsTab({
   project,
   artifacts,
@@ -523,7 +506,6 @@ export function ArtifactsTab({
   artifacts: ProjectArtifacts | null;
   onOpenFile: (path: string) => void;
   canRenameFile: (path: string) => boolean;
-  /** The dashboard is connected to a remote instance; OS actions would run there. */
   remote?: boolean;
 }) {
   const { showConfirmDialog } = useWorkspace().dialogs;
@@ -534,15 +516,12 @@ export function ArtifactsTab({
   const runtime = useRuntime();
   const storageProjectId = runtime.kind === "ssh" ? `${encodeURIComponent(runtime.session.host)}:${project.id}` : project.id;
   const [selected, setSelected] = useState<string | null>(null);
-  // Folders are open by default — including ones that appear later — so this
-  // tracks what the user closed instead.
   const [collapsed, setCollapsed] = useState<Set<string>>(() => initialCollapsed(storageProjectId));
   const [treeWidth, setTreeWidth] = useState(initialTreeWidth);
   const [contextMenu, setContextMenu] = useState<FileContextMenuTarget | null>(null);
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const [order, setOrder] = useState<ArtifactOrder>("name");
   const [filter, setFilter] = useState("");
-  // Folders closed while a filter is active; the saved set stays untouched.
   const [filterCollapsed, setFilterCollapsed] = useState(NO_COLLAPSED_DIRS);
   const [filterOpen, setFilterOpen] = useState(false);
   const filterInputRef = useRef<HTMLInputElement>(null);
@@ -554,13 +533,9 @@ export function ArtifactsTab({
         JSON.stringify([...collapsed]),
       );
     } catch {
-      // best-effort persistence
     }
   }, [storageProjectId, collapsed]);
 
-  // Drag the divider to resize the tree pane; width persists across reloads.
-  // Mirrors App's end-panel resizer: capture the pointer so views under the
-  // cursor don't steal the drag, and suppress text selection while dragging.
   const resizeTree = (e: React.PointerEvent) => {
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -574,7 +549,6 @@ export function ArtifactsTab({
       try {
         localStorage.setItem(TREE_WIDTH_KEY, String(clamped));
       } catch {
-        // best-effort persistence
       }
     };
     const stop = () => {
@@ -588,7 +562,6 @@ export function ArtifactsTab({
     window.addEventListener("pointercancel", stop);
   };
 
-  // Clear a selection that vanished or became a directory on disk.
   useEffect(() => {
     if (!selected || !artifacts) return;
     const entry = findArtifactEntry(artifacts.entries, selected);
@@ -604,8 +577,6 @@ export function ArtifactsTab({
     [sortedEntries, filter],
   );
   const filterActive = filter.trim() !== "";
-  // Each new filter shows every match expanded — the user's saved collapsed
-  // set would hide what they just searched for.
   const treeCollapsed = filterActive ? filterCollapsed : collapsed;
   const changeFilter = (next: string) => {
     setFilter(next);
@@ -765,8 +736,6 @@ export function ArtifactsTab({
         </div>
       </div>
       {selectedEntry ? (
-        // Keyed by path so per-file view state (source toggle, fetched body)
-        // starts fresh on every selection instead of leaking across artifacts.
         <PreviewPane
           key={selectedEntry.path}
           projectId={project.id}

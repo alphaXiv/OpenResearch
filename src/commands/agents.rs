@@ -1,6 +1,3 @@
-//! `orx agents`: the rows of Settings → Agents, read and labelled through the dashboard that
-//! started this chat, which owns them.
-
 use clap::Subcommand;
 use serde_json::{json, Value};
 
@@ -178,7 +175,6 @@ impl Dashboard {
     }
 }
 
-/// Every row of Settings → Agents, keyed as `hiddenAgents`, labels and `PATCH /api/agents/:key` are.
 pub(crate) async fn rows(dashboard: &Dashboard) -> Result<Vec<Value>> {
     let get = reqwest::Method::GET;
     let (harnesses, providers, endpoints, ui) = tokio::try_join!(

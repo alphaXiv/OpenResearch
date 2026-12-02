@@ -1,19 +1,3 @@
-//! Cursor harness.
-//!
-//! Chat: one `agent --print --output-format stream-json` child per turn. Multi-turn
-//! continues via `--resume <session_id>` from the init/result `session_id`. Isolated
-//! ORX worktrees are the child's `--workspace` — Cursor's own `--worktree` flag is
-//! not used, so the dashboard sees the same checkout the agent edits.
-//!
-//! The playbook is pointed at on the first turn (the file is already in the
-//! worktree via [`ensure_playbook`]); session skills land in `.cursor/skills`.
-//! Print mode cannot prompt, so Ask is `--mode ask` (read-only), Auto
-//! `--force`s commands, and Full access also disables the sandbox (a denial
-//! has nothing to escalate to).
-//!
-//! Detection: `cursor-agent` / `agent` on PATH; `agent status --format json` plus
-//! `CURSOR_API_KEY` for login; `agent models` for the catalog.
-
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -51,11 +35,6 @@ const MODELS_TIMEOUT: Duration = Duration::from_secs(15);
 pub struct Cursor;
 
 impl Cursor {
-    /// `snapshot` skips `cursor_model_list` and leaves models empty until the
-    /// background full pass; the account-details lookup stays deferred.
-    /// It also skips the `--version` and `agent status` spawns — install is
-    /// discovery alone, and auth reads `CURSOR_API_KEY` instead of asking the
-    /// CLI (`authInfo` feeds `account` only; it survives `agent logout`).
     async fn detect_at(&self, snapshot: bool) -> Option<HarnessInfo> {
         let mut info = HarnessInfo::new(self.id(), self.name());
         let mut spec = None;
@@ -69,12 +48,6 @@ impl Cursor {
             )
             .await;
         } else {
-            // A shim that resolves to a bundled node entry is already proven
-            // installed — the versions-dir name is the version, so selection
-            // needs no `--version` spawn at all. Only an unresolvable shim
-            // (or a plain binary) falls back to the probe sweep. The PATH/dir
-            // scan itself costs seconds under load, so the pick the snapshot
-            // pass remembered is tried before `cursor_candidates()` runs.
             let mut candidates: Option<Vec<PathBuf>> = None;
             let shim_pick = if super::managed::installed("cursor").is_some() {
                 None
@@ -127,9 +100,6 @@ impl Cursor {
             }
         }
 
-        // A recorded `authInfo` email is deliberately not promoted to
-        // `authenticated` — `agent logout` leaves it behind; it feeds
-        // `account` only.
         info.agent_ready = info.ready();
         if info.agent_ready {
             if models.is_none() && !snapshot {
@@ -235,7 +205,6 @@ impl Harness for Cursor {
         prompt: &WirePrompt,
         answer: &PromptAnswer,
     ) -> Result<ResumeAction> {
-        // End-turn plan cards only — print mode has no live protocol to reply on.
         if prompt.kind != "plan" {
             return Ok(ResumeAction::Nothing);
         }
@@ -276,9 +245,6 @@ impl Harness for Cursor {
     }
 }
 
-/// Every `cursor-agent` install, then every `agent` that is actually Cursor, in
-/// preference order. `agent` is a generic name, so a hit is only accepted when
-/// the path (or the symlink it resolves to) names Cursor.
 pub(crate) fn cursor_candidates() -> Vec<PathBuf> {
     let own = || {
         cfg!(windows)
@@ -288,8 +254,6 @@ pub(crate) fn cursor_candidates() -> Vec<PathBuf> {
     };
     let cursor_agents = installs("cursor-agent", own());
     let agents = installs("agent", own());
-    // `agent` is the installer's alias binary in the same directory — where a
-    // `cursor-agent` sibling exists, probing both doubles the sweep.
     let canon = |dir: &Path| crate::paths::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
     let homes: std::collections::HashSet<PathBuf> = cursor_agents
         .iter()
@@ -309,15 +273,10 @@ pub(crate) fn cursor_candidates() -> Vec<PathBuf> {
         .collect()
 }
 
-/// The executable detection selected, else the first candidate — sync callers
-/// cannot probe, and must not spawn a launcher detection already skipped.
 pub(crate) fn find_cursor() -> Option<PathBuf> {
     super::detect::selected_bin("cursor", cursor_candidates())
 }
 
-/// The first candidate that actually runs. The official installer leaves an
-/// earlier launcher on PATH whose versions directory it removed; that stale
-/// copy must not hide the install that just succeeded.
 pub(super) async fn find_cursor_working() -> Option<(PathBuf, super::detect::BinProbe)> {
     super::detect::select_working("cursor", cursor_candidates(), None).await
 }
@@ -328,22 +287,12 @@ fn looks_like_cursor(path: &Path) -> bool {
         || crate::paths::canonicalize(path).is_ok_and(|real| mentions_cursor(&real))
 }
 
-/// The real entry point a Windows `cursor-agent.cmd` delegates to. The shim
-/// spawns cmd → powershell → node just to resolve a `versions/` dir — two
-/// extra processes on every probe — so detection resolves that chain itself
-/// and spawns `node.exe index.js` directly. `version` is the versions-dir
-/// name, which is the same string `--version` prints, so a resolved shim
-/// needs no version probe either.
 struct BundledLaunch {
     node: PathBuf,
     index: PathBuf,
     version: Option<String>,
 }
 
-/// Resolve a cursor-agent `.cmd` shim to its bundled node entry, mirroring
-/// `cursor-agent.ps1`: a `node.exe`/`index.js` next to the script wins; else
-/// the newest `versions/<date>-<hash>` dir. Returns `None` for non-shim
-/// binaries and stale launchers whose versions dir is gone.
 fn bundled_launch(bin: &Path) -> Option<BundledLaunch> {
     if bin
         .extension()
@@ -380,9 +329,6 @@ fn bundled_launch(bin: &Path) -> Option<BundledLaunch> {
     })
 }
 
-/// `YYYY.MM.DD(-HH-MM-SS)?-<hex>` → a sortable key, matching the version-dir
-/// naming `cursor-agent.ps1` parses (its sort key is the padded date; the
-/// optional timestamp only breaks same-day ties here).
 fn version_dir_key(name: &str) -> Option<(u64, u64)> {
     let (head, hash) = name.rsplit_once('-')?;
     if hash.is_empty()
@@ -408,10 +354,6 @@ fn version_dir_key(name: &str) -> Option<(u64, u64)> {
     Some((y * 10000 + m * 100 + d, time))
 }
 
-/// The command to spawn for a candidate — the bundled node entry when the
-/// shim resolves, else the candidate itself. Mirrors the shim's own env:
-/// `NODE_COMPILE_CACHE` (its reason for existing — node startup is the
-/// dominant probe cost) and `CURSOR_INVOKED_AS`.
 fn cursor_command(bin: &Path) -> Command {
     if let Some(launch) = bundled_launch(bin) {
         let mut cmd = crate::process::tokio_command(launch.node);
@@ -427,7 +369,6 @@ fn cursor_command(bin: &Path) -> Command {
     crate::process::tokio_command(bin)
 }
 
-/// Read only the login verdict, in either shape the CLI reports.
 async fn cursor_status(bin: &Path) -> Result<bool, CursorStatusError> {
     let value = cursor_command_json(bin, &["status", "--format", "json"]).await?;
     value
@@ -511,7 +452,6 @@ async fn cursor_command_json(bin: &Path, args: &[&str]) -> Result<Value, CursorS
         .await
         .ok_or(CursorStatusError::Timeout)?
         .map_err(|_| CursorStatusError::Process)?;
-    // A signed-out CLI may return a valid verdict and a nonzero status.
     serde_json::from_slice(&out.stdout).map_err(|_| {
         if out.status.success() {
             CursorStatusError::InvalidJson
@@ -521,11 +461,6 @@ async fn cursor_command_json(bin: &Path, args: &[&str]) -> Result<Value, CursorS
     })
 }
 
-/// The Full pass's probes on one binary. An API key already proves auth, so
-/// `status` and the multi-second `models` catalog child run concurrently.
-/// Without one, `status` is the auth oracle and `models` only runs on a
-/// logged-in verdict — racing it would spend a spawn the other harnesses'
-/// probes need the CPU for.
 async fn cursor_spec_probes(
     bin: PathBuf,
 ) -> (
@@ -588,8 +523,6 @@ async fn cursor_model_list(bin: PathBuf) -> Option<(Vec<ModelInfo>, Option<Strin
     (!parsed.is_empty()).then_some((parsed, default))
 }
 
-// `agent models` lists `id - display name`, followed by a usage tip.
-// It does not report effort capabilities; leave those to Cursor's model variants.
 fn parse_cursor_model_list(text: &str) -> Vec<ModelInfo> {
     text.lines()
         .filter_map(|line| {
@@ -707,7 +640,6 @@ async fn send_prompt(child: &mut tokio::process::Child, prompt: &str) -> Result<
         .await
         .map_err(|_| anyhow!("Cursor timed out reading its prompt"))?;
     match result {
-        // The normal exit path preserves Cursor's diagnostic when it rejects the request early.
         Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
         result => result.map_err(Into::into),
     }
@@ -913,7 +845,6 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
     Ok(())
 }
 
-/// A success ran the init model even without output or usage; an error without usage did not.
 fn result_usage(result: &Value, is_error: bool) -> Option<crate::store::TokenUsage> {
     result
         .get("usage")
@@ -937,9 +868,7 @@ fn cursor_native_usage(usage: &Value) -> crate::store::TokenUsage {
 #[derive(Default, Serialize, Deserialize)]
 struct TurnState {
     log_path: PathBuf,
-    /// Cursor's `system/init` model label (`Auto` included), announced before the request.
     init_model: Option<String>,
-    /// The request produced output, so `init_model` names an execution.
     executed: bool,
     native_session_id: Option<String>,
     text_part_id: Option<String>,
@@ -956,7 +885,6 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
         state.native_session_id = Some(sid.to_string());
     }
     let kind = event.get("type").and_then(Value::as_str);
-    // Output proves the init model ran even if no result (with usage) follows.
     if !state.executed && matches!(kind, Some("assistant" | "thinking" | "tool_call")) {
         state.executed = true;
         ctx.record_native_usage(
@@ -1005,7 +933,6 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
             false
         }
         Some("retry") => {
-            // Cursor flushes its buffered text as a delta immediately before retry.
             if let (Some(id), Some(len)) = (&state.text_part_id, state.text_len_before_delta) {
                 if let Some(text) = ctx
                     .assistant
@@ -1046,7 +973,6 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
                     .to_string();
                 ctx.push_error(detail);
             } else {
-                // Cursor's result concatenates progress and answers across model calls.
                 ctx.mark_final_text_tail();
             }
             true

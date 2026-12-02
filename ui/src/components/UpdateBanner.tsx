@@ -18,12 +18,9 @@ import { Button, IconButton, Spinner } from "./ui";
 
 export interface UpdateState {
   status: UpdateStatus | null;
-  /** The initial fetch failed — distinct from "still loading". */
   error: string | null;
 }
 
-/** Live update status: the initial fetch plus every `update.status` SSE frame.
- *  Exported because the Updates settings card renders the same state. */
 export function useUpdateStatus(enabled = true): UpdateState {
   const { getUpdateStatusQuery } = useWorkspace().queries;
 
@@ -45,7 +42,6 @@ export interface RestartState {
   restart: () => void;
 }
 
-/** "3 new features, 2 bug fixes, and 5 other changes", leaving out empty groups; null when nothing changed. */
 export function describeChanges(changes: Changes | null): string | null {
   if (!changes) return null;
   const locale = getLocale();
@@ -62,9 +58,6 @@ export function describeChanges(changes: Changes | null): string | null {
 export const releaseNotesUrl = (tag: string) =>
   `https://github.com/alphaXiv/OpenResearch/releases/tag/${tag.startsWith("canary-") ? "canary" : tag.split("/").map(encodeURIComponent).join("/")}`;
 
-/** Ask the server to relaunch, then reload once a different server process
- *  answers — the page itself is the old build until it reloads. The old server answers the POST and then drops every connection,
- *  so the polling errors in between are expected and swallowed. */
 export function useRestartApp(status: UpdateStatus | null): RestartState {
   const workspace = useWorkspace();
   const { getUpdateStatusQuery, getPendingWorkQuery } = workspace.queries;
@@ -89,7 +82,6 @@ export function useRestartApp(status: UpdateStatus | null): RestartState {
     const retired = () => unmounted.current || !isCurrentScope(options.queryKey);
     asking.current = true;
     void (async () => {
-      // The next server resumes what a restart stops; only a list that failed to load lets the server refuse.
       const work = await queryClient.fetchQuery({ ...getPendingWorkQuery(), staleTime: 0 }).catch(() => null);
       const agents = stoppedByRestart(work?.agents ?? []);
       const open = (href: string) => void router.navigate({ href });
@@ -108,7 +100,6 @@ export function useRestartApp(status: UpdateStatus | null): RestartState {
           body: m.update_overlay_applying_body(),
         });
       }
-      // The window's notice that the server stopped takes the overlay over, and ends the wait.
       let stopped = false;
       const onStopped = () => {
         stopped = true;
@@ -147,8 +138,6 @@ export function useRestartApp(status: UpdateStatus | null): RestartState {
 
 const versionLabel = (version: string) => ltr(/^\d/.test(version) ? `v${version}` : version);
 
-/** Reloads the page once the server runs another build, and finishes the overlay a page
- *  restarting into an update left: gone when the update took, a notice when it didn't. */
 export function UpdateHandoff({ workspace }: { workspace: Workspace }) {
   const { data: status } = useQuery(workspace.queries.getUpdateStatusQuery());
   const build = useRef<string | null>(null);
@@ -176,7 +165,6 @@ export function UpdateHandoff({ workspace }: { workspace: Workspace }) {
     }
   }, [status]);
 
-  // The window's notice that the server stopped takes the overlay over.
   useEffect(() => {
     const stopped = () => setUnchanged(null);
     window.addEventListener("orx:server-stopped", stopped);
@@ -198,16 +186,11 @@ export function UpdateHandoff({ workspace }: { workspace: Workspace }) {
 
 const STARTING_POLL_MS = 500;
 
-/** Why the window's server stopped, as the window read it from the server (FROZEN.md). */
 interface ServerStop {
-  /** The server's own message for the user, when it reported its error. */
   reason: string | null;
-  /** The end of its stderr, then how it exited. */
   log: string;
 }
 
-/** The desktop window's notice that its server stopped with nothing to take over: the page
- *  can't work without one, so it says why and offers to start it again or to quit. */
 export function ServerStopped({ workspace }: { workspace: Workspace }) {
   const [stopped, setStopped] = useState<{ log: string; actions: HTMLElement; details: HTMLElement } | null>(null);
   const attempt = useRef(0);
@@ -216,7 +199,6 @@ export function ServerStopped({ workspace }: { workspace: Workspace }) {
     const onStopped = (event: Event) => {
       const overlay = window.orxUpdateOverlay;
       if (!overlay) return;
-      // A window from before the reason came with the event sends none.
       const stop = (event as CustomEvent<ServerStop | null>).detail;
       attempt.current += 1;
       overlay.show({ title: m.server_stopped_title(), body: stop?.reason || m.server_stopped_body(), busy: false });
@@ -238,7 +220,6 @@ export function ServerStopped({ workspace }: { workspace: Workspace }) {
     window.ipc?.postMessage("server:start");
     void (async () => {
       const options = { ...workspace.queries.getUpdateStatusQuery(), staleTime: 0, retry: false };
-      // A server that stops again says so, which starts another attempt.
       while (attempt.current === current) {
         await new Promise((resolve) => setTimeout(resolve, STARTING_POLL_MS));
         if (await workspace.queryClient.fetchQuery(options).catch(() => null)) {
@@ -253,7 +234,6 @@ export function ServerStopped({ workspace }: { workspace: Workspace }) {
       {stopped.log && createPortal(
         <details
           className="min-w-0 text-sm text-text"
-          // The end of the log is where the server stopped.
           onToggle={(event) => {
             const log = event.currentTarget.querySelector("pre");
             if (log) log.scrollTop = log.scrollHeight;
@@ -275,16 +255,9 @@ export function ServerStopped({ workspace }: { workspace: Workspace }) {
   );
 }
 
-/** Shown once a newer version is installed, or held back until this server
- *  restarts: the app the user is looking at is the old one until it restarts.
- *
- *  Deliberately not shown for a merely *available* update — that is the
- *  updater's job, and a banner for something already in hand is noise. */
 let bannerHeld = false;
 const bannerHeldListeners = new Set<() => void>();
 
-/** Keeps a newly ready update's banner back while the version popup is open: it shows the same
- *  update, and the banner landing above the sidebar would shove the popup down. */
 export function holdUpdateBanner(held: boolean) {
   bannerHeld = held;
   bannerHeldListeners.forEach((listener) => listener());
@@ -305,7 +278,6 @@ export function UpdateBanner({ status, hasSidebar = false }: { status: UpdateSta
   // the restart, and the banner must name what is actually on disk.
   const version = status?.restartRequired ? status.installedVersion : null;
   const { restarting, error, restart } = useRestartApp(status);
-  // A banner already on screen takes a newer version in place; only a new banner waits.
   const onScreen = shown !== null && dismissed !== shown;
   if (version !== shown && (!version || !held || onScreen)) setShown(version);
   if (!version || shown !== version || dismissed === version) return null;
@@ -354,7 +326,6 @@ export function UpdateBanner({ status, hasSidebar = false }: { status: UpdateSta
 
 const COMMIT_TITLE = /^(\w+)(?:\(([^)]*)\))?!?:\s*(.*)$/;
 
-/** The commits a canary build adds over stable, grouped the way the banner counts them. */
 export function BuildNotes() {
   const { getBuildNotesQuery } = useWorkspace().queries;
   const { data, error, isPending } = useQuery(getBuildNotesQuery());

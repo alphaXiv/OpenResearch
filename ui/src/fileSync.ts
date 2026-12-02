@@ -7,7 +7,6 @@ export interface FileConflict {
   exists: boolean;
 }
 
-// Dialog focus must not trigger an editor save while discard is pending.
 export let confirmingFileDiscard = false;
 
 export function confirmFileDiscard(message: string, showConfirmDialog: ReturnType<typeof createDialogs>["showConfirmDialog"]): Promise<boolean> {
@@ -67,7 +66,6 @@ export function conflictAfterRefresh(
   return { currentVersion, exists };
 }
 
-// A tab owns its buffer and pending save even while its viewer is unmounted.
 export class FileBufferSession {
   private buffer: FileBufferState | null = null;
   private listeners = new Set<() => void>();

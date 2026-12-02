@@ -1,20 +1,3 @@
-//! The skills the agent gets in every session — the dashboard's Customize tab.
-//!
-//! Unlike the built-in `orx-*` modules in [`super::agent_skills`] (embedded in
-//! the binary), these come from the user, from two sources that share one flat
-//! list:
-//!
-//! * **Uploaded** — `data_dir()/user-skills/global/<name>/`, added from the
-//!   Customize tab.
-//! * **Mirrored** — the skills dirs of the coding agents installed on this
-//!   machine (`~/.claude/skills`, `~/.agents/skills`, …) plus the skills their
-//!   installed plugins ship, read live so a skill the user edits in Claude Code
-//!   or Codex is the one the next session runs. An upload of the same name
-//!   shadows the mirror.
-//!
-//! Both sources appear in the composer menu. Only explicit uploads are written
-//! into sessions; discovered skills remain owned by their native harness.
-
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -25,52 +8,31 @@ use crate::error::{anyhow, Result};
 use crate::local::agent_skills::SkillSet;
 use crate::local::harness::registry;
 
-/// Reject pathological archives: a skill is a handful of small text files, not
-/// a tarball. Caps guard the extract path against zip bombs (the composer also
-/// caps the upload size client-side).
 const MAX_FILES: usize = 500;
 const MAX_TOTAL_BYTES: u64 = 20 * 1024 * 1024;
 const MAX_NAME_LEN: usize = 64;
 const MAX_DESCRIPTION_LEN: usize = 2048;
 
-/// One skill available to every session, as served to the UI.
 #[derive(Clone, Debug)]
 pub struct UserSkill {
     pub name: String,
     pub description: String,
-    /// The coding agent or plugin this skill is mirrored from — `None` when
-    /// uploaded here. A mirrored skill is read-only: it is managed where it
-    /// lives.
     pub origin: Option<String>,
     pub plugin: Option<String>,
-    /// Total size of the skill folder on disk.
     pub bytes: u64,
-    /// `SKILL.md` mtime in epoch millis (0 if unavailable).
     pub updated_at: i64,
 }
 
-// --- storage layout -----------------------------------------------------------
-
-/// Every entry path resolves the store through here, which is also where the
-/// retired per-project layout gets folded in: after the first run that costs one
-/// `is_dir`, and no other choke point covers the CLI and the dashboard alike.
 fn root() -> PathBuf {
     let root = crate::store::data_dir().join("user-skills");
     migrate_project_scoped(&root);
     root
 }
 
-/// Uploaded skills all live in one directory — the store had a per-project scope
-/// before, kept here as the on-disk name so existing installs need no move.
 pub(crate) fn store_dir(root: &Path) -> PathBuf {
     root.join("global")
 }
 
-/// Lift what the retired per-project scope held into the single store. Anything
-/// that can't move — a name the global store already uses, or a rename that
-/// failed — stays exactly where it is, because it is the user's only copy; the
-/// old tree is removed only once emptied, so a later run retries. Shared with
-/// [`super::latex_templates`], whose store has the same shape.
 pub(crate) fn migrate_project_scoped(root: &Path) {
     let projects = root.join("projects");
     if !projects.is_dir() {
@@ -87,8 +49,6 @@ pub(crate) fn migrate_project_scoped(root: &Path) {
                 continue;
             };
             for item in items.flatten() {
-                // Junk keeps a dir non-empty, which would keep the retired tree
-                // — and this walk — alive on every call forever.
                 if item.file_name() == ".DS_Store" {
                     let _ = fs::remove_file(item.path());
                     continue;
@@ -101,25 +61,17 @@ pub(crate) fn migrate_project_scoped(root: &Path) {
                     let _ = fs::rename(item.path(), &dest);
                 }
             }
-            // Non-recursive: succeeds only when everything moved out.
             let _ = fs::remove_dir(project.path());
         }
     }
     let _ = fs::remove_dir(&projects);
 }
 
-// --- frontmatter --------------------------------------------------------------
-
 pub(crate) struct Frontmatter {
     pub(crate) name: String,
     pub(crate) description: String,
 }
 
-/// Parse the `name:`/`description:` from a `SKILL.md` YAML frontmatter block.
-/// Covers the shapes skills are actually written in: a plain or quoted scalar,
-/// a folded/literal block (`>-`, `|`), and a value continued on the following
-/// indented lines. A skill whose frontmatter we can't read is a skill the user
-/// never sees, so this errs towards reading it.
 pub(crate) fn parse_frontmatter(content: &str) -> Result<Frontmatter> {
     parse_frontmatter_with_name(content, None)
 }
@@ -148,9 +100,6 @@ fn parse_frontmatter_with_name(content: &str, fallback_name: Option<&str>) -> Re
         if key != "name" && key != "description" {
             continue;
         }
-        // Everything indented under the key (blank lines included) belongs to
-        // its value; a line back at column 0 starts the next key, and a comment
-        // there ends the value rather than joining it.
         let mut continuation: Vec<&str> = Vec::new();
         while i < lines.len() && top_level_key(lines[i]).is_none() && !is_comment(lines[i]) {
             continuation.push(lines[i].trim());
@@ -171,22 +120,16 @@ fn parse_frontmatter_with_name(content: &str, fallback_name: Option<&str>) -> Re
     let mut description = description
         .filter(|s| !s.is_empty())
         .ok_or_else(|| anyhow!("SKILL.md frontmatter is missing a `description:` field"))?;
-    // Truncated rather than rejected: the cap bounds what we hold and show, and
-    // a long description in a skill the user already installed elsewhere is no
-    // reason to make that skill disappear.
     if description.chars().count() > MAX_DESCRIPTION_LEN {
         description = description.chars().take(MAX_DESCRIPTION_LEN).collect();
     }
     Ok(Frontmatter { name, description })
 }
 
-/// A comment at column 0. An indented `#` is content inside a block scalar.
 fn is_comment(line: &str) -> bool {
     line.starts_with('#')
 }
 
-/// `("name", "the rest")` for a mapping key at column 0. Indented lines (a
-/// value's continuation, or a nested mapping's own keys) return `None`.
 fn top_level_key(line: &str) -> Option<(&str, &str)> {
     if line.starts_with(char::is_whitespace) || is_comment(line) {
         return None;
@@ -196,9 +139,6 @@ fn top_level_key(line: &str) -> Option<(&str, &str)> {
     (!key.is_empty() && !key.contains(char::is_whitespace)).then_some((key, rest))
 }
 
-/// One value from its first line plus the indented lines under it. A `|` block
-/// keeps its line breaks; everything else folds onto one line, which is how a
-/// wrapped description was meant to read.
 fn join_value(first: &str, continuation: &[&str]) -> String {
     if is_block_indicator(first, '|') {
         return continuation.join("\n").trim().to_string();
@@ -215,9 +155,6 @@ fn join_value(first: &str, continuation: &[&str]) -> String {
         .join(" ")
 }
 
-/// A `|`/`>` block header, with only YAML's chomping and indent modifiers after
-/// it — so a value that merely starts with the character (`>50 tests run.`) is
-/// still read as text.
 fn is_block_indicator(value: &str, indicator: char) -> bool {
     value.starts_with(indicator)
         && value[indicator.len_utf8()..]
@@ -225,14 +162,11 @@ fn is_block_indicator(value: &str, indicator: char) -> bool {
             .all(|c| c == '-' || c == '+' || c.is_ascii_digit())
 }
 
-/// Decode a YAML scalar: JSON/double-quoted, single-quoted, or bare.
 fn parse_scalar(v: &str) -> String {
     if v.starts_with('"') {
         if let Ok(s) = serde_json::from_str::<String>(v) {
             return s;
         }
-        // A YAML double-quoted scalar JSON rejects (a stray escape, say) still
-        // reads fine once unwrapped — better that than dropping the skill.
         if v.len() >= 2 && v.ends_with('"') {
             return v[1..v.len() - 1].replace("\\\"", "\"");
         }
@@ -243,10 +177,6 @@ fn parse_scalar(v: &str) -> String {
     v.to_string()
 }
 
-// --- name validation ----------------------------------------------------------
-
-/// Slug rule shared with the built-in skills: `^[a-z0-9]+(-[a-z0-9]+)*$`. This
-/// is also what the harnesses require of a skill `name`.
 pub(crate) fn is_valid_slug(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= MAX_NAME_LEN
@@ -281,9 +211,6 @@ pub(crate) fn parse_selection(token: &str) -> Option<(&str, SkillSelection)> {
     is_valid_slug(name).then_some((name, source))
 }
 
-/// Names owned by the built-ins: the `orx-` namespace, any bundled agent skill
-/// (bare or prefixed), and the composer's slash-skill catalog. Rejected so an
-/// upload can never shadow or be shadowed by a built-in.
 fn is_reserved(name: &str) -> bool {
     name == "plan"
         || name.starts_with("orx-")
@@ -304,8 +231,6 @@ fn validate_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-// --- save ---------------------------------------------------------------------
-
 pub fn save_upload(filename: &str, bytes: &[u8]) -> Result<UserSkill> {
     let extension = Path::new(filename)
         .extension()
@@ -319,7 +244,6 @@ pub fn save_upload(filename: &str, bytes: &[u8]) -> Result<UserSkill> {
     }
 }
 
-/// Save a single-file `SKILL.md` upload. The name comes from its frontmatter.
 pub fn save_skill_md(content: &[u8]) -> Result<UserSkill> {
     save_skill_md_in(&root(), content)
 }
@@ -335,10 +259,6 @@ fn save_skill_md_in(root: &Path, content: &[u8]) -> Result<UserSkill> {
     )
 }
 
-/// Save a `.zip` of a skill folder. Locates the `SKILL.md` (root or a single
-/// wrapping dir), rebases every sibling file beneath it, and writes the folder
-/// verbatim. Rejects unsafe paths, oversized archives, and a missing/ambiguous
-/// `SKILL.md`.
 pub fn save_zip(bytes: &[u8]) -> Result<UserSkill> {
     save_zip_in(&root(), bytes)
 }
@@ -359,7 +279,6 @@ fn save_zip_in(root: &Path, bytes: &[u8]) -> Result<UserSkill> {
         if entry.is_dir() {
             continue;
         }
-        // `enclosed_name` returns None for absolute paths and `..` escapes.
         let name = entry
             .enclosed_name()
             .ok_or_else(|| anyhow!("zip contains an unsafe path"))?
@@ -383,14 +302,12 @@ fn save_zip_in(root: &Path, bytes: &[u8]) -> Result<UserSkill> {
         if total > MAX_TOTAL_BYTES {
             return Err(anyhow!("zip is too large once extracted"));
         }
-        if basename(&name) == "SKILL.md" {
-            // Prefer the shallowest SKILL.md if several appear.
-            if skill_md
+        if basename(&name) == "SKILL.md"
+            && skill_md
                 .as_deref()
                 .is_none_or(|existing| depth(&name) < depth(existing))
-            {
-                skill_md = Some(name.clone());
-            }
+        {
+            skill_md = Some(name.clone());
         }
         files.push((name, buf));
     }
@@ -413,7 +330,7 @@ fn save_zip_in(root: &Path, bytes: &[u8]) -> Result<UserSkill> {
     let mut rebased: Vec<(String, Vec<u8>)> = Vec::new();
     for (name, buf) in files {
         let Some(rel) = name.strip_prefix(&prefix) else {
-            continue; // a stray file outside the skill folder — ignore
+            continue;
         };
         if rel.is_empty()
             || rel
@@ -433,7 +350,6 @@ fn write_skill(root: &Path, name: &str, files: Vec<(String, Vec<u8>)>) -> Result
         return Err(anyhow!("skill folder must contain a SKILL.md at its root"));
     }
     let dir = store_dir(root).join(name);
-    // A re-upload fully replaces the prior version — no stale sibling files.
     if dir.exists() {
         fs::remove_dir_all(&dir).map_err(|e| anyhow!("could not replace skill: {e}"))?;
     }
@@ -448,14 +364,8 @@ fn write_skill(root: &Path, name: &str, files: Vec<(String, Vec<u8>)>) -> Result
     read_uploaded_at(&dir)
 }
 
-// --- mirrored coding-agent skills ---------------------------------------------
-
-/// A skill folder belonging to an installed coding agent — its own, or one from
-/// a plugin it has installed — discovered for the picker without copying it.
 struct Mirrored {
-    /// Display name of the agent or plugin it came from, for the UI badge.
     origin: String,
-    /// The harness that can resolve this native skill.
     harness: String,
     plugin: bool,
     report: usize,
@@ -480,7 +390,6 @@ pub struct SkillDiscovery {
     status: SkillRootStatus,
     accepted: usize,
     skipped: Vec<SkippedSkill>,
-    /// A skill in the root couldn't be read, so what was found is not the whole catalog.
     #[serde(skip)]
     partial: bool,
 }
@@ -508,9 +417,6 @@ impl SkillDiscovery {
     }
 }
 
-/// Every mirrorable skill across the harnesses on this machine: each one's own
-/// global skills dir, plus the skills that come with its installed plugins.
-/// Sorted by name (then origin) so the first of a duplicated name always wins.
 fn discover_mirrored() -> (Vec<Mirrored>, Vec<SkillDiscovery>) {
     let mut out = Vec::new();
     let mut reports = Vec::new();
@@ -564,7 +470,6 @@ fn collect_mirrored(
         skipped: Vec::new(),
         partial: false,
     };
-    // A plugin can name one skill folder instead of a folder of skills.
     let only = (plugin && dir.join("SKILL.md").is_file()).then_some(dir);
     let entries = match fs::read_dir(only.and_then(Path::parent).unwrap_or(dir)) {
         Ok(entries) => entries,
@@ -646,18 +551,11 @@ fn collect_mirrored(
     report
 }
 
-/// Uploads and native skills, one per name (uploads win), with discovery reports.
 pub fn list() -> (Vec<UserSkill>, Vec<SkillDiscovery>) {
     let (skills, reports) = discover_mirrored();
     catalog_in(&root(), &skills, reports)
 }
 
-// --- list / find / delete -----------------------------------------------------
-
-/// Read an uploaded skill folder. Its **directory name** is the id, not the
-/// frontmatter `name` that created it: everything else — `/name` invocation,
-/// delete, the copy into a session — resolves through the directory, and a
-/// hand-edited `name:` must not detach the two.
 fn read_uploaded_at(dir: &Path) -> Result<UserSkill> {
     let name = dir
         .file_name()
@@ -680,8 +578,6 @@ fn read_uploaded_at(dir: &Path) -> Result<UserSkill> {
     })
 }
 
-/// Uploaded skills, name-sorted. Unreadable/malformed folders are skipped rather
-/// than failing the whole listing.
 fn list_uploaded_in(root: &Path) -> Vec<UserSkill> {
     let Ok(entries) = fs::read_dir(store_dir(root)) else {
         return Vec::new();
@@ -699,8 +595,6 @@ pub fn list_for_harness(harness: Option<&str>) -> Vec<UserSkill> {
     list_in(&root(), &native_skills(harness))
 }
 
-/// The catalog a harness loads at startup: uploads plus its own native skills dirs, by
-/// name and description. `None` when any of it can't be read, which is not a change.
 pub fn fingerprint(harness: &str) -> Option<u64> {
     let roots = super::harness::chat_harness(harness)
         .map(|agent| agent.native_skill_roots())
@@ -733,7 +627,6 @@ fn fingerprint_in(root: &Path, harness: &str, native_roots: &[PathBuf]) -> Optio
     Some(hasher.finish())
 }
 
-/// Whether an agent started with skill catalog `started` should respawn for `current`.
 pub fn changed(started: Option<u64>, current: Option<u64>) -> bool {
     current.is_some() && current != started
 }
@@ -836,8 +729,6 @@ fn catalog_in(
     (out, reports)
 }
 
-/// The folder each `/name` resolves to, uploads shadowing mirrored skills — the
-/// same one-per-name resolution [`list_in`] shows.
 fn source_dirs(root: &Path, mirrored: &[Mirrored]) -> Vec<(String, PathBuf)> {
     let mut out: Vec<_> = list_uploaded_in(root)
         .into_iter()
@@ -855,7 +746,6 @@ fn source_dirs(root: &Path, mirrored: &[Mirrored]) -> Vec<(String, PathBuf)> {
     out
 }
 
-/// The Markdown body of a skill's `SKILL.md`, for the composer hover preview.
 pub fn content(name: &str, harness: Option<&str>, project_repo: Option<&Path>) -> Option<String> {
     let (name, selection) = parse_selection(name)?;
     let project_file = harness
@@ -950,12 +840,10 @@ fn update_markdown_in(root: &Path, name: &str, content: &str) -> Result<UserSkil
             "the `name:` in SKILL.md must stay `{name}`; duplicate the skill to rename it"
         ));
     }
-    // Replace the file atomically so a failed write leaves the saved version intact.
     super::git::atomic_write(&md_path, content.as_bytes())?;
     read_uploaded_at(&dir)
 }
 
-/// Remove uploads, or exclude discovered skills without touching their source.
 pub fn delete(name: &str) -> Result<()> {
     let root = root();
     if !is_valid_slug(name) {
@@ -987,21 +875,8 @@ fn delete_in(root: &Path, name: &str) -> Result<()> {
     fs::remove_dir_all(&dir).map_err(|e| anyhow!("could not delete skill: {e}"))
 }
 
-// --- session wiring -----------------------------------------------------------
-
-/// A manifest of the skill dirs [`write_into_session`] wrote last turn. It is
-/// the record of what we own: only a dir named here may be replaced or pruned,
-/// which keeps us off the built-in `orx-*` skills and off any `.claude/skills`
-/// the project itself commits. It lives inside the (git-excluded) session skills
-/// dir as a dotfile, so the harness never treats it as a skill — and the agent
-/// can write to it, so every name read back out is re-validated.
 const MANAGED_MANIFEST: &str = ".orx-user-skills";
 
-/// Copy explicitly uploaded skill folders into the session worktree's native skills
-/// dir, beside the built-in `orx-*` skills. Called fresh each turn from
-/// `ensure_playbook`: a folder whose source changed is replaced, one that no
-/// longer applies is pruned, and one we don't own is left alone — so a session's
-/// skills track their sources with no drift and no collateral damage.
 pub fn write_into_session(worktree: &Path, skills_dir_rel: &str) -> Result<()> {
     write_into_session_in(&root(), worktree, skills_dir_rel)
 }
@@ -1015,15 +890,12 @@ fn write_into_session_in(root: &Path, worktree: &Path, skills_dir_rel: &str) -> 
         let dest = base.join(&name);
         let current = dest_matches_source(&src, src_tally, &dest);
         if dest.exists() && !previous.contains(&name) {
-            continue; // the project ships a skill by this name — it wins, untouched
+            continue;
         }
         if !current {
             if dest.exists() {
                 let _ = fs::remove_dir_all(&dest);
             }
-            // Replace, don't merge: a re-upload with fewer files, or an upload
-            // shadowing a mirrored skill, must not keep stale siblings. A copy
-            // that fails skips this turn rather than failing the session.
             if copy_dir_all(&src, &dest).is_err() {
                 let _ = fs::remove_dir_all(&dest);
                 continue;
@@ -1031,7 +903,6 @@ fn write_into_session_in(root: &Path, worktree: &Path, skills_dir_rel: &str) -> 
         }
         managed.push(name);
     }
-    // Prune what we wrote before and no longer applies — never a path we didn't.
     for name in &previous {
         if !managed.contains(name) {
             let _ = fs::remove_dir_all(base.join(name));
@@ -1096,14 +967,10 @@ fn dest_matches_source(src: &Path, src_tally: Tally, dest: &Path) -> bool {
         })
 }
 
-/// The tally of a folder we're about to mirror, or `None` when it blows the same
-/// budget an upload has to fit — not something to copy into every session, every
-/// turn.
 fn within_budget(dir: &Path) -> Option<Tally> {
     tally(dir, MAX_FILES as u64, MAX_TOTAL_BYTES)
 }
 
-/// Reference the selected skill without injecting its body.
 pub fn instructions(
     name: &str,
     harness: Option<&str>,
@@ -1237,8 +1104,6 @@ fn instructions_selected_in(
         })
 }
 
-// --- fs helpers ---------------------------------------------------------------
-
 /// Copy a skill folder. Symlinks are skipped rather than followed: a mirrored
 /// folder is often a symlinked checkout, and a link pointing back up its own
 /// tree would never terminate.
@@ -1263,10 +1128,6 @@ pub(crate) fn copy_dir_all(src: &Path, dest: &Path) -> Result<()> {
     Ok(())
 }
 
-/// What a folder holds, cheaply enough to compute every turn: how many files,
-/// how many bytes, and a digest folded over every (relative path, size) pair so
-/// that a rename or a move inside the folder shows up even when the totals
-/// don't. Summed, not sequenced, because `read_dir` order isn't stable.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Tally {
     files: u64,
@@ -1274,9 +1135,6 @@ pub(crate) struct Tally {
     digest: u64,
 }
 
-/// Walk `dir`, giving up (`None`) as soon as either cap is passed. Iterative and
-/// symlink-skipping for the same reason as [`copy_dir_all`] — this walks
-/// directories orx doesn't own.
 pub(crate) fn tally(dir: &Path, max_files: u64, max_bytes: u64) -> Option<Tally> {
     use std::hash::{Hash, Hasher};
 
@@ -1313,7 +1171,6 @@ pub(crate) fn tally(dir: &Path, max_files: u64, max_bytes: u64) -> Option<Tally>
     Some(out)
 }
 
-/// [`tally`] with no budget to blow, so it always answers.
 pub(crate) fn tally_all(dir: &Path) -> Tally {
     tally(dir, u64::MAX, u64::MAX).unwrap_or_default()
 }
@@ -1327,7 +1184,6 @@ pub(crate) fn mtime_ms(path: &Path) -> i64 {
         .and_then(|m| m.modified())
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        // Packaged skills use epoch + 1 second as a reproducible timestamp.
         .filter(|d| d.as_secs() > 1)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)

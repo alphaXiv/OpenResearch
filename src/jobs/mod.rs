@@ -1,8 +1,3 @@
-//! Job backends — provider clients the run engine's adapters drive.
-//!
-//! A run launched by orx 0.2 keeps its handle in `backend_json` as a [`BackendDescriptor`], which
-//! the engine reads to watch or adopt it.
-
 pub mod huggingface;
 pub mod kubernetes;
 pub mod localbox;
@@ -22,19 +17,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{anyhow, Result};
 
-/// CPython env var that forces stdout/stderr unbuffered. Every backend streams a
-/// job's output by tailing a pipe or a redirected `log` file, so a block-buffered
-/// job would make its logs appear frozen until the buffer fills. We default it on
-/// so prints stream live; it's inert for non-Python jobs and inherited by child
-/// processes (unlike the `-u` flag).
 pub const PYTHONUNBUFFERED: &str = "PYTHONUNBUFFERED";
 
-/// Redirected CPython output uses Windows' ANSI codepage (often cp1252), so other
-/// characters crash a run.
 pub const PYTHONIOENCODING: &str = "PYTHONIOENCODING";
 
-/// Default CPython's streaming and encoding unless the caller set them; kubernetes
-/// open-codes it because its env is a JSON array.
 pub fn default_python_env(env: &HashMap<String, String>) -> HashMap<String, String> {
     let mut env = env.clone();
     env.entry(PYTHONUNBUFFERED.to_string())
@@ -44,7 +30,6 @@ pub fn default_python_env(env: &HashMap<String, String>) -> HashMap<String, Stri
     env
 }
 
-/// This process's interpreter overrides, for `orx up` to check against its own.
 pub fn caller_python_overrides() -> BTreeMap<String, String> {
     [modal::MODAL_ENV, vercel::VERCEL_ENV]
         .iter()
@@ -54,18 +39,14 @@ pub fn caller_python_overrides() -> BTreeMap<String, String> {
         .collect()
 }
 
-/// A provider's answer to a launch that nothing started: its HTTP status, which the engine
-/// judges, or `None` when nothing is left running for certain.
 #[derive(Debug, Deserialize)]
 pub struct Refused {
     pub status: Option<u16>,
     pub message: String,
 }
 
-/// Launchers exit with this code after printing a [`Refused`] as JSON on stderr.
 const LAUNCHER_REFUSED: i32 = 6;
 
-/// A Python launcher's refusal, if its exit says it printed one.
 fn launcher_refusal(code: Option<i32>, stderr: &str) -> Option<Refused> {
     if code != Some(LAUNCHER_REFUSED) {
         return None;
@@ -81,7 +62,6 @@ impl std::fmt::Display for Refused {
 
 impl std::error::Error for Refused {}
 
-/// Backend descriptor stored on the local run; `kind` discriminates.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackendDescriptor {
@@ -104,42 +84,30 @@ pub struct BackendDescriptor {
     pub image: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
-    /// kubeconfig context (k8s_job only); `None` = kubectl current-context.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context: Option<String>,
-    /// Repo-relative manifest path the run was launched from (k8s_job only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manifest: Option<String>,
-    /// Everything the manifest created, as `kind/name` handles in creation
-    /// order (k8s_job only) — cancel deletes exactly this list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resources: Option<Vec<String>>,
-    /// The box's SSH endpoint (openresearch_job only), recorded by the
-    /// supervisor once provisioning finishes — `None` while the box boots.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssh_host: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssh_port: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssh_user: Option<String>,
-    /// Requested execution limit for OpenResearch, Hugging Face, and Slurm jobs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_secs: Option<u64>,
-    /// Requested `#SBATCH --cpus-per-task` (slurm_job only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cpus_per_task: Option<u32>,
-    /// Requested `#SBATCH --mem` (slurm_job only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mem: Option<String>,
-    /// Immutable local source archive used for this run. These fields make a
-    /// delayed or restarted supervisor independent of the working tree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_digest: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_size: Option<u64>,
-    /// The host's storage root at submit; Slurm derives its run dir from it, SSH keeps it for source-cache cleanup.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_root: Option<String>,
     /// Fields a newer orx wrote, kept so an older supervisor's rewrite doesn't drop them.
@@ -152,7 +120,6 @@ impl BackendDescriptor {
         serde_json::from_str(json).map_err(|e| anyhow!("Unreadable backend descriptor: {e}"))
     }
 
-    /// The k8s (namespace, job name) handle; context rides on `self.context`.
     pub fn k8s_ref(&self) -> Result<(&str, &str)> {
         if self.kind != "k8s_job" {
             return Err(anyhow!("Unsupported backend kind: {}", self.kind));
@@ -165,8 +132,6 @@ impl BackendDescriptor {
         }
     }
 
-    /// The Vercel (sandbox name, process id) handle; the name rides on
-    /// `namespace`.
     pub fn vercel_ref(&self) -> Result<(&str, &str)> {
         if self.kind != "vercel_job" {
             return Err(anyhow!("Unsupported backend kind: {}", self.kind));
@@ -179,8 +144,6 @@ impl BackendDescriptor {
         }
     }
 
-    /// The Slurm (host, job id) handle; the login-node host rides on
-    /// `namespace`, and the run dir derives from the run id and `remote_root`.
     pub fn slurm_ref(&self) -> Result<(&str, &str)> {
         if self.kind != "slurm_job" {
             return Err(anyhow!("Unsupported backend kind: {}", self.kind));
@@ -193,7 +156,6 @@ impl BackendDescriptor {
         }
     }
 
-    /// The SSH (host, remote run dir) handle; host rides on `namespace`.
     pub fn ssh_ref(&self) -> Result<(&str, &str)> {
         if self.kind != "ssh_job" {
             return Err(anyhow!("Unsupported backend kind: {}", self.kind));
@@ -206,8 +168,6 @@ impl BackendDescriptor {
         }
     }
 
-    /// The OpenResearch (org id, sandbox id) handle; the org rides on
-    /// `namespace`, and the run dir derives from the run id.
     pub fn openresearch_ref(&self) -> Result<(&str, &str)> {
         if self.kind != "openresearch_job" {
             return Err(anyhow!("Unsupported backend kind: {}", self.kind));
@@ -220,18 +180,12 @@ impl BackendDescriptor {
         }
     }
 
-    /// The box's SSH endpoint as a ready-to-use target, once the supervisor
-    /// has recorded it (openresearch_job only). Uses
-    /// [`ssh::HostKeyPolicy::Ephemeral`] — see its docs for why these
-    /// machine-provisioned, host:port-recycled boxes accept any key.
     pub fn openresearch_ssh_target(&self) -> Option<ssh::SshTarget> {
         if self.kind != "openresearch_job" {
             return None;
         }
         let host = self.ssh_host.as_deref()?;
         let user = self.ssh_user.as_deref()?;
-        // Stored as i64 (SQLite); a real SSH port fits u16. Bail rather than
-        // panic if the row somehow holds an out-of-range value.
         let port = u16::try_from(self.ssh_port?).ok()?;
         let mut target = ssh::SshTarget::host_port(
             format!("{user}@{host}"),

@@ -1,23 +1,3 @@
-//! Keep a paper and an Overleaf project in step *as people type*.
-//!
-//! `crate::local::overleaf` works through the git bridge, which snapshots a
-//! project only when asked and rate-limits anyone who asks often. The channel
-//! Overleaf's own editor uses has neither limit: a socket.io (0.9) connection
-//! that streams each document's operational-transform ops as they happen. This
-//! module speaks that channel in both directions — an edit on Overleaf lands in
-//! the checkout within a fraction of a second, and a save here is diffed into
-//! an op and sent back the same way.
-//!
-//! The channel authenticates with the user's browser session cookie, not the
-//! git token, and it is not a documented API: the protocol here follows the
-//! open-source Overleaf sources (`services/real-time`, the `sharejs` text
-//! type) and is expected to need attention when they change.
-//!
-//! Only text documents travel this way (`.tex`, `.bib`, and the class/style
-//! files); figures still arrive through the git sync. The handshake relies on
-//! the project being joined from its id in the query, as overleaf.com does;
-//! an older Server Pro that waits for an explicit join stays "connecting".
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -36,39 +16,23 @@ use crate::local::overleaf::{
     confined_path, hash, text_doc, to_checkout, write_pulled, Baseline, Project, CLOUD_HOST,
 };
 
-/// The cookie www.overleaf.com sets; a Server Pro site may use another name,
-/// which is why a pasted `name=value` is kept as written.
 const DEFAULT_COOKIE_NAME: &str = "overleaf_session2";
 
-/// How often the checkout is looked at for a local edit, and dirty documents
-/// are flushed to disk. Stat-only unless something moved.
 const TICK: Duration = Duration::from_millis(250);
 
-/// An op the server has not echoed back in this long is presumed lost; the
-/// document is rejoined rather than resent, so nothing lands twice.
 const INFLIGHT_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// A dashboard tab keeps its session alive by asking for it again; one that has
-/// not asked in this long has closed, and its socket goes with it.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(150);
 
-/// Overleaf answers a burst of project joins with a rate-limit rejection and
-/// its own client waits this long before trying again.
 const RATE_LIMIT_PAUSE: Duration = Duration::from_secs(15);
 
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
 const RETRY_AFTER_NETWORK_ERROR: Duration = Duration::from_secs(5);
 
-// --- session cookie ----------------------------------------------------------
-
-/// The stored cookie and the host it is for.
 pub fn session() -> Option<(String, String)> {
     crate::config::overleaf_session()
 }
 
-/// Accepts what the user is likely to have on the clipboard: the bare value,
-/// `name=value`, or a whole `Cookie:` header. Stored as `name=value` pairs,
-/// tied to one host the way the git token is tied to one bridge.
 pub fn set_session(host: &str, raw: &str) -> Result<()> {
     let normalized = normalize_session(raw)?;
     let host = host.trim().to_ascii_lowercase();
@@ -120,10 +84,6 @@ fn normalize_session(raw: &str) -> Result<String> {
     Ok(pairs.join("; "))
 }
 
-// --- socket.io 0.9 framing ----------------------------------------------------
-
-/// `<type>:<id>[+]:<endpoint>[:<data>]`. Only the packets this client acts on
-/// are named; everything else is `Other`.
 #[derive(Debug, PartialEq)]
 enum Packet {
     Disconnect,
@@ -156,7 +116,6 @@ fn parse_packet(frame: &str) -> Option<Packet> {
             Packet::Event { name, args }
         }
         "6" => {
-            // `6:::<id>` or `6:::<id>+[args]`
             let (id, rest) = data.split_once('+').unwrap_or((data, ""));
             let id = id.trim().parse().ok()?;
             let args = if rest.is_empty() {
@@ -183,8 +142,6 @@ fn event_frame(id: u64, name: &str, args: &[Value]) -> String {
 
 const HEARTBEAT_FRAME: &str = "2::";
 
-// --- text OT ------------------------------------------------------------------
-
 /// Overleaf positions index the JavaScript string, so documents are held as
 /// UTF-16 code units and only become text at the edge.
 type Text = Vec<u16>;
@@ -203,8 +160,6 @@ fn from_text(t: &[u16]) -> String {
     String::from_utf16_lossy(t)
 }
 
-/// Comment components (`c`) are skipped: they carry no text change. Anything
-/// else unrecognised is an error, since applying half an op corrupts the doc.
 fn parse_op(value: &Value) -> Result<Vec<Component>> {
     let items = value
         .as_array()
@@ -288,8 +243,6 @@ fn transform_position(pos: usize, other: &Component, insert_after: bool) -> usiz
     }
 }
 
-/// sharejs's `text.transformComponent`: `c` rewritten to apply after `other`.
-/// `right_side` breaks the tie between two inserts at one position.
 fn transform_component(
     dest: &mut Vec<Component>,
     c: &Component,
@@ -355,8 +308,6 @@ fn transform_component(
     }
 }
 
-/// sharejs's `transformX`: both ops rewritten so each applies after the other.
-/// `left` is ours and wins position ties, as the reference client's does.
 fn transform_x(left: &[Component], right: &[Component]) -> (Vec<Component>, Vec<Component>) {
     let mut left: Vec<Component> = left.to_vec();
     let mut new_right = Vec::new();
@@ -402,10 +353,6 @@ fn is_low_surrogate(unit: u16) -> bool {
     (0xDC00..0xE000).contains(&unit)
 }
 
-/// One delete and one insert covering the changed span. Enough for a save: an
-/// editor buffer is replaced wholesale, and Overleaf merges what it receives.
-/// The span is widened rather than split through a surrogate pair, since an op
-/// carries JSON strings and half a pair is not one.
 fn diff(old: &[u16], new: &[u16]) -> Vec<Component> {
     let mut prefix = old.iter().zip(new).take_while(|(a, b)| a == b).count();
     if prefix > 0 && is_high_surrogate(old[prefix - 1]) {
@@ -440,7 +387,6 @@ fn diff(old: &[u16], new: &[u16]) -> Vec<Component> {
     op
 }
 
-/// The span of the base text an op touches, for telling two coarse diffs apart.
 fn span(op: &[Component]) -> (usize, usize) {
     let mut start = usize::MAX;
     let mut end = 0;
@@ -455,15 +401,11 @@ fn span(op: &[Component]) -> (usize, usize) {
     (start, end)
 }
 
-/// Touching counts as overlapping: two inserts at one point cannot be told
-/// from one edit seen twice.
 fn disjoint(a: &[Component], b: &[Component]) -> bool {
     let (a0, a1) = span(a);
     let (b0, b1) = span(b);
     a1 < b0 || b1 < a0
 }
-
-// --- documents on the wire ----------------------------------------------------
 
 /// Overleaf sends each line with its UTF-8 bytes packed one per character, so
 /// the JSON string is Latin-1 of the real text.
@@ -495,8 +437,6 @@ struct Entity {
     kind: Kind,
 }
 
-/// The project's file tree by id, so a doc's path survives renames and moves
-/// of any folder above it.
 #[derive(Default)]
 struct Tree {
     entities: HashMap<String, Entity>,
@@ -566,8 +506,6 @@ impl Tree {
         );
     }
 
-    /// Project-relative path; `None` for the root folder and anything detached
-    /// from it. Bounded by the tree's size: the parents come from the server.
     fn path_of(&self, id: &str) -> Option<String> {
         let mut parts = Vec::new();
         let mut current = id;
@@ -611,8 +549,6 @@ impl Tree {
     }
 }
 
-// --- status -------------------------------------------------------------------
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
     Connecting,
@@ -623,13 +559,8 @@ pub enum State {
 #[derive(Clone, Debug)]
 pub struct Status {
     pub state: State,
-    /// Why the channel stopped and will not open again by itself.
     pub error: Option<String>,
-    /// The cookie is what it stopped over, so a fresh one is the way back in
-    /// rather than another attempt with the same.
     pub needs_session: bool,
-    /// Something the user should know that is not a failure: read-only access,
-    /// documents this client had to leave to the git sync.
     pub note: Option<String>,
 }
 
@@ -659,37 +590,25 @@ impl Status {
 
 const BAD_COOKIE: &str = "Overleaf did not accept the session cookie.";
 
-// --- one live session ---------------------------------------------------------
-
-/// Where events about this session go: the dashboard tab that asked for it
-/// identifies its paper by these.
 #[derive(Clone, Debug)]
 pub struct Scope {
     pub project_id: String,
     pub session_id: Option<String>,
-    /// The paper's folder relative to the checkout, for the paths in events.
     pub folder: Option<String>,
 }
 
 pub struct Config {
     pub project: Project,
-    /// The paper's folder — the Overleaf project's root, on disk. Canonical,
-    /// as `resolve_project_tex` hands it out; the write guard compares paths.
     pub dir: PathBuf,
     pub cookie: String,
     pub scope: Scope,
 }
 
-/// Why a document is being left alone until the git sync settles it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Hold {
-    /// Changed here and on Overleaf in the same place while no channel was open.
     Conflict,
-    /// Changed here, but this account cannot write to the project.
     ReadOnly,
-    /// The file on disk is not UTF-8 text, which an op cannot carry.
     Encoding,
-    /// The write was refused (a symlink in the way, say); reported once.
     Unwritable,
 }
 
@@ -697,29 +616,16 @@ type Stamp = (SystemTime, u64);
 
 struct Doc {
     path: String,
-    /// The document as Overleaf has it, plus our own edits not yet echoed.
     text: Text,
-    /// The document as Overleaf has it at `version`, without our unechoed
-    /// edits: the ancestor a later three-way comparison is made against.
     confirmed: Text,
     version: u64,
-    /// Sent, not yet echoed by the server.
     inflight: Option<(Vec<Component>, Instant)>,
-    /// Local edits made while one op was in flight, sent as the next.
     pending: Vec<Component>,
-    /// Server ops applied to `text` since the file was last read or written:
-    /// what a local save must be transformed through before it is sent.
     since_disk: Vec<Component>,
-    /// What the file on disk looked like when last read, so a tick is a stat
-    /// rather than a read. `None` forces a read.
     disk: Option<Stamp>,
-    /// The file's content when last read or written.
     disk_text: Option<Text>,
-    /// The file on disk uses CRLF, so a write restores it.
     crlf: bool,
-    /// `text` changed since the file was last written.
     dirty: bool,
-    /// A join is in flight; ops arriving meanwhile are kept for after it.
     joining: bool,
     buffered: Vec<Value>,
     held: Option<Hold>,
@@ -739,27 +645,21 @@ struct Connection<'a> {
     next_id: u64,
     awaiting: HashMap<u64, Awaiting>,
     out: Vec<String>,
-    /// Files written since the dashboard was last told.
     pulled: Vec<String>,
 }
 
 enum Flushed {
     Written,
     Skipped,
-    /// The file was deleted here since it was last read.
     Gone,
 }
 
-/// What ended a connection, and how soon to open the next one.
 #[derive(Debug)]
 enum Ended {
     Reconnect(Duration),
-    /// Overleaf said something that will not change by trying again.
     Refused(String),
 }
 
-/// How many times an op for one document may be rejected before the document
-/// is left to the git sync.
 const MAX_REJECTIONS: u32 = 3;
 
 impl<'a> Connection<'a> {
@@ -821,9 +721,6 @@ impl<'a> Connection<'a> {
             Packet::Heartbeat => self.out.push(HEARTBEAT_FRAME.to_string()),
             Packet::Connect | Packet::Other => {}
             Packet::Disconnect => return Err(Ended::Reconnect(Duration::from_secs(1))),
-            // `7:::<reason>[+<advice>]`; reason 2 is "unauthorized", the rest
-            // ("not handshaken", "transport not supported") clear on a new
-            // handshake.
             Packet::Error { reason } => {
                 return Err(if reason.starts_with('2') {
                     Ended::Refused("Overleaf refused the connection as unauthorized.".to_string())
@@ -887,9 +784,6 @@ impl<'a> Connection<'a> {
                 ));
             }
             "otUpdateApplied" => self.handle_update(&arg(0)),
-            // The server disconnects after this; reconnecting rejoins every doc
-            // from its current text, which is the recovery we want — unless the
-            // same op keeps being refused.
             "otUpdateError" => {
                 if let Some(doc_id) = arg(1).get("doc_id").and_then(Value::as_str) {
                     self.rejected(
@@ -929,8 +823,6 @@ impl<'a> Connection<'a> {
                 }
             }
             "removeEntity" => {
-                // Deletions are not propagated, as in the git sync: the file
-                // stays on disk, it just stops following Overleaf.
                 if let Some(id) = arg(0).as_str() {
                     self.tree.remove(id);
                     self.repath();
@@ -942,9 +834,6 @@ impl<'a> Connection<'a> {
         Ok(())
     }
 
-    /// Join, or rejoin from Overleaf's current text. What the file on disk
-    /// holds is compared against it on arrival, so anything the server sent
-    /// meanwhile reaches disk first rather than being read back as a local edit.
     fn join_doc(&mut self, id: &str, path: &str) {
         if !text_doc(path)
             || confined_path(&self.config.dir, path).is_none()
@@ -953,8 +842,6 @@ impl<'a> Connection<'a> {
             return;
         }
         if let Some(doc) = self.docs.get_mut(id) {
-            // A file never read cannot be told from one edited meanwhile; the
-            // join's three-way comparison sorts that out instead.
             let flushable = doc.dirty
                 && doc.held.is_none()
                 && doc.disk_text.is_some()
@@ -1019,9 +906,6 @@ impl<'a> Connection<'a> {
         }
     }
 
-    /// After a rename or move the doc ids are unchanged but their paths are
-    /// not. A doc that moved out of reach (or into a name the sync would not
-    /// write) is dropped; one that moved into reach is joined.
     fn repath(&mut self) {
         let paths: HashMap<String, String> = self.tree.docs().into_iter().collect();
         let mut dropped = Vec::new();
@@ -1037,7 +921,6 @@ impl<'a> Connection<'a> {
                         doc.disk = None;
                         doc.disk_text = None;
                         doc.dirty = true;
-                        // A file already there is somebody's; it is not replaced.
                         if let Some(Ok((existing, ..))) = read_disk(&self.config.dir, path) {
                             if existing != doc.text {
                                 doc.held = Some(Hold::Conflict);
@@ -1066,8 +949,6 @@ impl<'a> Connection<'a> {
         });
         match awaiting {
             Awaiting::Join(doc_id) => {
-                // A doc this client cannot follow — Overleaf's newer history
-                // format, or any other refusal — is one doc, not the project.
                 let history_ot = args.get(5).and_then(Value::as_str) == Some("history-ot");
                 let text = match (error, args.get(1).and_then(decode_lines)) {
                     (None, Some(text)) if !history_ot => text,
@@ -1089,8 +970,6 @@ impl<'a> Connection<'a> {
                 };
                 let version = args.get(2).and_then(Value::as_u64).unwrap_or(0);
                 self.joined(&doc_id, to_text(&text), version);
-                // Ops that arrived while the join was out: those the snapshot
-                // already holds are skipped by their version, the rest applied.
                 let buffered = self
                     .docs
                     .get_mut(&doc_id)
@@ -1100,8 +979,6 @@ impl<'a> Connection<'a> {
                     self.handle_update(update);
                 }
             }
-            // A clean ack only says the op was queued; the echo confirms it.
-            // The server disconnects after a rejection.
             Awaiting::Update(doc_id) => {
                 if let Some(error) = error {
                     self.rejected(&doc_id, &error);
@@ -1124,12 +1001,6 @@ impl<'a> Connection<'a> {
         }
     }
 
-    /// The document as Overleaf has it, against the last state both sides
-    /// agreed on. Three copies decide the direction: the file moved alone
-    /// (send it), Overleaf moved alone (write it), both in different places
-    /// (merge), both in the same place (hold, for the git sync's conflict
-    /// prompt). With no agreed state to compare against, a difference is a
-    /// hold too: guessing a direction is how somebody's text gets deleted.
     fn joined(&mut self, doc_id: &str, server: Text, version: u64) {
         let read_only = self.read_only;
         let (config, shared) = (self.config, self.shared);
@@ -1145,7 +1016,6 @@ impl<'a> Connection<'a> {
         doc.since_disk.clear();
         doc.dirty = false;
         doc.held = None;
-        // The git sync owns the files for now; `resume` joins again.
         if shared.paused.load(Ordering::SeqCst) {
             doc.disk = None;
             doc.disk_text = None;
@@ -1153,8 +1023,6 @@ impl<'a> Connection<'a> {
         }
         let base = shared.base(&doc.path);
         match read_disk(&config.dir, &doc.path) {
-            // Gone from disk. Deleted here, if it was ever here — that is
-            // not propagated, as in the git sync, and not undone either.
             None => {
                 if shared.known(&doc.path) {
                     self.docs.remove(doc_id);
@@ -1174,9 +1042,6 @@ impl<'a> Connection<'a> {
                     doc.held = Some(Hold::ReadOnly);
                 } else if let Some(base) = base {
                     let local = diff(&base, &on_disk);
-                    // What the server has beyond the file. When that stays
-                    // clear of the local edit, the server already holds the
-                    // edit (an echo lost on the way) and only the rest is new.
                     let beyond = diff(&on_disk, &doc.text);
                     if local.is_empty() || disjoint(&local, &beyond) {
                         doc.since_disk = beyond;
@@ -1209,8 +1074,6 @@ impl<'a> Connection<'a> {
         self.publish_status(State::Live);
     }
 
-    /// Record the agreed state once the file holds everything confirmed: the
-    /// base a later join compares against, on this or any later connection.
     fn remember(shared: &Shared, doc: &Doc) {
         if !doc.dirty {
             shared.set_base(&doc.path, &doc.confirmed);
@@ -1235,8 +1098,6 @@ impl<'a> Connection<'a> {
         let doc_id = doc_id.to_string();
         let path = doc.path.clone();
         match update.get("op") {
-            // Our own op, acknowledged as applied — or the echo of one a
-            // rejoin already gave up on, which the snapshot has settled.
             None => {
                 let Some((inflight, _)) = doc.inflight.take() else {
                     return;
@@ -1250,7 +1111,6 @@ impl<'a> Connection<'a> {
                 self.send_pending(&doc_id);
             }
             Some(op) => {
-                // An op already inside the snapshot can trail the join ack.
                 if version < doc.version {
                     return;
                 }
@@ -1308,9 +1168,6 @@ impl<'a> Connection<'a> {
         );
     }
 
-    /// The checkout side: a file that changed since it was last read or
-    /// written becomes an op, transformed through whatever the server sent
-    /// since, so a save landing between two server ops merges with them.
     fn poll_local(&mut self, force: bool) {
         let config = self.config;
         let read_only = self.read_only;
@@ -1333,7 +1190,6 @@ impl<'a> Connection<'a> {
             let on_disk = match read_disk(&config.dir, &doc.path) {
                 Some(Ok((on_disk, stamp, crlf))) => {
                     doc.crlf = crlf;
-                    // Still being written: the next tick will see the whole file.
                     if std::fs::metadata(&full).ok().map(|m| stamp_of(&m)) != Some(stamp) {
                         continue;
                     }
@@ -1377,10 +1233,6 @@ impl<'a> Connection<'a> {
         }
     }
 
-    /// Server-side changes reach disk here. Only bytes that differ are
-    /// written, so an echo of our own edit never trips the editor's
-    /// changed-on-disk warning; a save not yet read is left for the poll to
-    /// merge first.
     fn flush_doc(config: &Config, shared: &Shared, doc: &mut Doc) -> Flushed {
         let Some(full) = confined_path(&config.dir, &doc.path) else {
             return Flushed::Skipped;
@@ -1402,7 +1254,6 @@ impl<'a> Connection<'a> {
                     return Flushed::Skipped;
                 }
             }
-            // Deleted here since it was read: not undone, as in `joined`.
             None if doc.disk_text.is_some() => return Flushed::Gone,
             None => {}
             Some(Err(())) => {
@@ -1425,7 +1276,6 @@ impl<'a> Connection<'a> {
         }
         doc.disk_text = Some(doc.text.clone());
         doc.since_disk.clear();
-        // Read rather than stamped: a save racing this write must be seen.
         doc.disk = None;
         Self::remember(shared, doc);
         Flushed::Written
@@ -1497,8 +1347,6 @@ fn stamp_of(metadata: &std::fs::Metadata) -> Stamp {
 /// `\r`; sending one would leave this copy a code unit ahead of the server's.
 fn read_disk(dir: &Path, rel: &str) -> Option<std::result::Result<(Text, Stamp, bool), ()>> {
     let full = confined_path(dir, rel)?;
-    // `write_pulled` refuses a symlink; reading one would push whatever it
-    // points at, outside the paper, into the Overleaf document.
     if std::fs::symlink_metadata(&full).is_ok_and(|m| m.file_type().is_symlink()) {
         return Some(Err(()));
     }
@@ -1507,8 +1355,6 @@ fn read_disk(dir: &Path, rel: &str) -> Option<std::result::Result<(Text, Stamp, 
     Some(decode(bytes).map(|(text, crlf)| (text, stamp_of(&metadata), crlf)))
 }
 
-/// Overleaf's model has no `\r`, so the file is compared as LF; whether it
-/// came as CRLF is remembered so a write can put it back.
 fn decode(bytes: Vec<u8>) -> std::result::Result<(Text, bool), ()> {
     let text = String::from_utf8(bytes).map_err(|_| ())?;
     let crlf = text.contains("\r\n");
@@ -1518,7 +1364,6 @@ fn decode(bytes: Vec<u8>) -> std::result::Result<(Text, bool), ()> {
     ))
 }
 
-/// A little jitter without a crate for it: the clock's low bits.
 fn rand_below(n: u64) -> u64 {
     SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
@@ -1526,7 +1371,6 @@ fn rand_below(n: u64) -> u64 {
         .unwrap_or(0)
 }
 
-/// One handshake, one socket, until something ends it.
 async fn run_connection(config: &Config, shared: &Shared) -> Ended {
     let host = config.project.live_host();
     let origin = format!("https://{host}");
@@ -1674,8 +1518,6 @@ async fn run_connection(config: &Config, shared: &Shared) -> Ended {
             }
         }
     };
-    // Whatever the server sent reaches disk before the gap: the next join
-    // reads the file back as the base, not as an edit.
     let _writing = lock(&shared.writing);
     if !shared.paused.load(Ordering::SeqCst) {
         connection.flush();
@@ -1683,8 +1525,6 @@ async fn run_connection(config: &Config, shared: &Shared) -> Ended {
     ended
 }
 
-/// Reconnects until stopped, doubling the wait after each failure; a
-/// connection that lasted a while resets the doubling.
 async fn run(config: Config, shared: Arc<Shared>) {
     let mut backoff = Duration::from_secs(2);
     loop {
@@ -1713,21 +1553,13 @@ async fn run(config: Config, shared: Arc<Shared>) {
     }
 }
 
-// --- the sessions this process holds -----------------------------------------
-
-/// What outlives one socket: the status the dashboard reads, and the flags
-/// and locks the git sync uses to hold the channel still.
 struct Shared {
     key: String,
     dir: PathBuf,
     status: Mutex<Status>,
     nudge: Notify,
-    /// A git sync is writing the folder; leave the files alone until it is done.
     paused: AtomicBool,
-    /// Set after a git sync so every doc is compared afresh.
     rejoin: AtomicBool,
-    /// Held while the connection reads or writes files, so `pause` returns
-    /// only once a step in progress is done.
     writing: Mutex<()>,
     rejections: Mutex<HashMap<String, u32>>,
     unsupported: Mutex<Vec<(String, String)>>,
@@ -1739,13 +1571,8 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Path to agreed text; `None` is a file both sides know to be gone from here.
 type Agreed = HashMap<String, Option<Text>>;
 
-/// Per paper folder, what both sides last agreed each file held. Kept apart
-/// from the sessions: a session closed by the reaper, a cookie change, or a
-/// retry must not forget what a reconnect needs to tell a local edit from a
-/// remote one. Only a finished git sync replaces it.
 static BASES: LazyLock<Mutex<HashMap<PathBuf, Agreed>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -1780,7 +1607,6 @@ impl Shared {
         lock(&BASES).get(&self.dir)?.get(path).cloned().flatten()
     }
 
-    /// Whether anything was ever agreed about this path, its removal included.
     fn known(&self, path: &str) -> bool {
         lock(&BASES)
             .get(&self.dir)
@@ -1818,7 +1644,6 @@ impl Shared {
         lock(&self.unsupported).clone()
     }
 
-    /// A retry is a fresh start for every document too.
     fn forgive(&self) {
         lock(&self.rejections).clear();
         lock(&self.unsupported).clear();
@@ -1832,8 +1657,6 @@ struct Entry {
 }
 
 impl Entry {
-    /// A refusal stays on the status — it is the one line the user needs —
-    /// unless what it refused has been replaced.
     fn stop(&self, keep_error: bool) {
         self.task.abort();
         if !keep_error || self.shared.status().error.is_none() {
@@ -1849,8 +1672,6 @@ static REAPER: Once = Once::new();
 type EventSink = Box<dyn Fn(&'static str, Value) + Send + Sync>;
 static EVENT_SINK: OnceLock<EventSink> = OnceLock::new();
 
-/// Where `overleaf.live` and `overleaf.pulled` events go — the dashboard's
-/// event stream, once `orx up` has one.
 pub fn set_event_sink(sink: EventSink) {
     let _ = EVENT_SINK.set(sink);
 }
@@ -1865,10 +1686,6 @@ fn sessions() -> std::sync::MutexGuard<'static, HashMap<String, Entry>> {
     lock(&SESSIONS)
 }
 
-/// One session per paper folder and Overleaf project, whichever tab asked:
-/// two sockets writing the same files would fight over them. Two dashboard
-/// windows on one paper therefore share it, and whichever closes first stops
-/// it for the other until its next heartbeat.
 pub fn key_for(project: &Project, dir: &Path, scope: &Scope) -> String {
     format!(
         "{}:{}:{}:{}",
@@ -1879,10 +1696,6 @@ pub fn key_for(project: &Project, dir: &Path, scope: &Scope) -> String {
     )
 }
 
-/// Open the channel, or keep it open: calling again for a running session is
-/// the heartbeat that stops the reaper from closing it. One that Overleaf
-/// refused stays refused until `retry` — every heartbeat is not a new
-/// handshake with a bad cookie.
 pub fn start(config: Config, retry: bool) -> (String, Status) {
     let key = key_for(&config.project, &config.dir, &config.scope);
     let mut live = sessions();
@@ -1935,15 +1748,12 @@ pub fn stop(key: &str) {
     }
 }
 
-/// The cookie changed: every tab is free to ask again with the new one.
 pub fn stop_all() {
     for (_, entry) in sessions().drain() {
         entry.stop(false);
     }
 }
 
-/// The paper was unlinked or relinked: nothing may keep writing its folder,
-/// and what was agreed with the old project says nothing about the next.
 pub fn stop_dir(dir: &Path) {
     sessions().retain(|_, entry| {
         if entry.shared.dir == dir {
@@ -1954,10 +1764,6 @@ pub fn stop_dir(dir: &Path) {
     lock(&BASES).remove(dir);
 }
 
-/// A git sync is about to read and write this folder. Until the guard is
-/// dropped, the live sessions covering it neither write files nor read them as
-/// edits; afterwards every doc is compared afresh, which is how a resolved
-/// conflict is released.
 pub fn pause(dir: &Path) -> Paused {
     let sessions = sessions();
     let shared: Vec<Arc<Shared>> = sessions
@@ -1968,7 +1774,6 @@ pub fn pause(dir: &Path) -> Paused {
     drop(sessions);
     for shared in &shared {
         shared.paused.store(true, Ordering::SeqCst);
-        // Waits out a step already reading or writing the folder.
         drop(lock(&shared.writing));
     }
     Paused {
@@ -1977,14 +1782,12 @@ pub fn pause(dir: &Path) -> Paused {
     }
 }
 
-/// Lets the folder go again, whether the sync finished or unwound.
 pub struct Paused {
     dir: PathBuf,
     shared: Vec<Arc<Shared>>,
 }
 
 impl Paused {
-    /// The agreement the sync reached, which the next join compares against.
     pub fn synced(&self, baseline: &Baseline) {
         synced(&self.dir, baseline);
     }
@@ -2000,11 +1803,6 @@ impl Drop for Paused {
     }
 }
 
-/// A git sync just finished, and its agreement — path to the hash of what
-/// both sides hold — is where the live channel starts from. A file whose
-/// bytes no longer hash to that (edited since, or never reconciled) gets no
-/// base, so a join holds it rather than guessing; one the agreement names
-/// but the folder lacks was deleted here, and stays so.
 pub fn synced(dir: &Path, baseline: &Baseline) {
     let mut agreed = Agreed::new();
     for (path, expected) in baseline {
@@ -2030,8 +1828,6 @@ pub fn synced(dir: &Path, baseline: &Baseline) {
     lock(&BASES).insert(dir.to_path_buf(), agreed);
 }
 
-/// A file was just written through the dashboard; sessions covering it can
-/// look now rather than at the next tick.
 pub fn nudge(path: &Path) {
     for entry in sessions().values() {
         if path.starts_with(&entry.shared.dir) {

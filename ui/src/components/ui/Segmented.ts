@@ -1,4 +1,3 @@
-/** A segmented toggle: put it on the group; mark the selected `<button>` with `.active`. */
 export const SEGMENTED_CLASS_NAME = [
   "seg inline-flex items-center gap-0.5 p-0.5 rounded-md bg-hover-subtle",
   "[&_button]:inline-flex [&_button]:items-center [&_button]:gap-1.5 [&_button]:h-6 [&_button]:px-2.5 [&_button]:rounded-sm",

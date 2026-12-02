@@ -53,7 +53,6 @@ fn state(id: &str, h: &Value) -> Value {
     })
 }
 
-// Keep the original payload and IDs so a crash between enqueue and claim retries the same snapshot.
 pub(crate) fn capture_initial(harnesses: &Value) {
     if !is_enabled(flag()) {
         return;
@@ -165,11 +164,6 @@ fn initial_snapshot(install: &str, states: impl Iterator<Item = Value>) -> Initi
     }
 }
 
-/// One detection pass — the boot snapshot or a catalog fill — sent as a
-/// single payload: a `harness_detect` row for the pass's own wall clock, then
-/// each probe the pass recorded as a `harness_detect_probe` event on the same
-/// `fillId`. `first_ready_ms` marks when the first `agentReady` entry
-/// committed — the span the onboarding gate actually waits on.
 pub(crate) fn capture_detect(
     fill_id: uuid::Uuid,
     pass: &'static str,
@@ -227,7 +221,6 @@ fn detect_payload(
     );
     let template = payload["events"][0].clone();
     if let Some(events) = payload["events"].as_array_mut() {
-        // Keep per-agent totals ahead of detailed timings under the 25-event cap.
         if probes.len() > 24 {
             probes.sort_by_key(|probe| probe.probe != "total");
         }
@@ -304,8 +297,6 @@ impl SetupAttempt {
         exit_code: Option<u32>,
         output: Option<&str>,
     ) {
-        // Ingestion rejects the whole event on a value outside the companion
-        // schema, so a new call site fails here in any debug run that hits it.
         debug_assert!(contract::OUTCOMES.contains(&outcome), "{outcome}");
         debug_assert!(contract::STAGES.contains(&stage), "{stage}");
         debug_assert!(
@@ -336,7 +327,6 @@ impl SetupAttempt {
         exit_code: Option<u32>,
         output: Option<&str>,
     ) -> Option<String> {
-        // A failed command may be credited after verification if it installed a runnable copy.
         let failed_command = (outcome == "failed" && stage == "command")
             || (outcome == "succeeded" && exit_code.is_some_and(|code| code != 0));
         let step = if failed_command {
@@ -348,7 +338,6 @@ impl SetupAttempt {
     }
 }
 
-/// A dropped future is an observed interruption, not evidence the agent command failed.
 async fn observe_command<T>(
     work: impl std::future::Future<Output = T>,
     report: impl Fn(&'static str, Option<&'static str>),
@@ -374,9 +363,6 @@ async fn observe_command<T>(
     result
 }
 
-/// `zHarnessSetup` in openresearch.sh's `cli-analytics-contract.ts`. Ingestion
-/// rejects the whole event on anything outside these, so every `record` call
-/// has to stay inside them until the companion schema widens.
 pub(crate) mod contract {
     pub(crate) const OUTCOMES: &[&str] = &[
         "started",
@@ -387,7 +373,6 @@ pub(crate) mod contract {
         "interrupted",
     ];
     pub(crate) const STAGES: &[&str] = &["detect", "command", "verify"];
-    /// `z.enum` in `zHarnessDetect` — the pass a `harness_detect` row covers.
     pub(crate) const DETECT_PASSES: &[&str] = &["snapshot", "full"];
     pub(crate) const REASONS: &[&str] = &[
         "not_eligible",
@@ -426,7 +411,6 @@ const PHRASES: &[&str] = &[
     "running scripts is disabled on this system",
     "Unsupported platform",
     "Unsupported architecture",
-    // orx's own installs of the agents it manages.
     "Could not download",
     "Could not reach",
     "does not match its published SHA-256",
@@ -444,7 +428,6 @@ const PHRASES: &[&str] = &[
     "Couldn't create",
     "Couldn't open",
     "Couldn't lock",
-    // What reqwest, hyper and rustls say under those, which is the actual cause.
     "dns error",
     "failed to lookup address information",
     "No such host is known",
@@ -463,7 +446,6 @@ const PHRASES: &[&str] = &[
     "HTTP status client error (407",
     "HTTP status client error (429",
     "HTTP status server error",
-    // .NET's network faults, which PowerShell installers print.
     "The remote name could not be resolved",
     "The operation has timed out",
     "The underlying connection was closed",
@@ -471,8 +453,6 @@ const PHRASES: &[&str] = &[
     "Could not establish trust relationship",
     "Proxy Authentication Required",
     "The revocation function was unable to check revocation",
-    // Real failures the previous list discarded, leaving a NULL excerpt on
-    // an exit that had a perfectly specific cause.
     "stdin is not a terminal",
     "Recv failure",
     "Send failure",
@@ -508,8 +488,6 @@ const PHRASES: &[&str] = &[
     "EACCES",
     "ENOSPC",
     "ECONNRESET",
-    // Fixed classifications `verify_reason` passes in; the ingested
-    // `reason` allowlist has no vocabulary for which predicate failed.
     "agent detection returned no result",
     "agent account could not be prepared",
     "agent executable path is unavailable",

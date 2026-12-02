@@ -1,4 +1,3 @@
-/** The test's side of a scripted local experiment run: emits signals and holds at named points. @module */
 import { createServer, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import path from 'node:path'
@@ -62,7 +61,6 @@ export async function startRunScripts() {
       }
       const id = decodeURIComponent(rest.slice(0, slash))
       const name = decodeURIComponent(rest.slice(slash + 1))
-      // Reject holds from runs whose test already finished so late processes exit cleanly.
       if (!scripts.has(id)) {
         response.statusCode = 410
         response.end()
@@ -93,17 +91,14 @@ export async function startRunScripts() {
 
   return {
     url,
-    /** Registers a scripted run and returns the shell command to pass to `orx create-experiment --run-command`. */
     script(steps: RunStep[]) {
       const id = String(++nextId)
       scripts.set(id, { steps, used: false })
       return `"${process.execPath}" "${FAKE_RUN}" ${url} ${id}`
     },
-    /** Resolves once a run stops at `{ hold: name }`. */
     reached(name: string) {
       return hold(name).reached.promise
     },
-    /** Lets one run proceed past `{ hold: name }`; safe to call before or after the run arrives. */
     release(name: string) {
       const entry = hold(name)
       const waiting = entry.responses.shift()
@@ -114,7 +109,6 @@ export async function startRunScripts() {
         entry.pendingReleases += 1
       }
     },
-    /** Ends any still-held runs with 410 and reports unused scripts or unreached releases. */
     finish() {
       const problems: string[] = []
       for (const [id, entry] of scripts) {

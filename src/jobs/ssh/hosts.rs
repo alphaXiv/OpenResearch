@@ -1,11 +1,7 @@
-//! Hosts the user saves in OpenResearch, and the `ssh -F` file that puts them
-//! ahead of the user's own SSH configuration without editing it.
-
 use std::path::{Path, PathBuf};
 
 use crate::error::{anyhow, Result};
 
-/// Where a saved host appears: Connect to remote, or the compute host list.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum List {
     Remotes,
@@ -32,9 +28,6 @@ fn directory() -> PathBuf {
     crate::config::config_dir().join("ssh")
 }
 
-/// The generated `ssh -F` file: saved hosts first, then everything plain `ssh`
-/// reads. `system` adds the system configuration, which a UID-mapped user
-/// namespace shows as nobody-owned and OpenSSH then refuses.
 pub(crate) fn config_file(system: bool) -> Result<PathBuf> {
     let path = directory().join(if system {
         "config"
@@ -50,7 +43,6 @@ pub(crate) fn config_file(system: bool) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// The variant without the system configuration, when `config` is the one with it.
 #[cfg_attr(windows, allow(dead_code))]
 pub(crate) fn without_system(config: &Path) -> Option<Result<PathBuf>> {
     (config == directory().join("config")).then(|| config_file(false))
@@ -102,7 +94,6 @@ pub(crate) fn config_quote(value: &str) -> String {
     format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// OpenSSH's argument quoting, escapes and word-start comments.
 pub(crate) fn config_args(value: &str) -> Vec<String> {
     let mut args = Vec::new();
     let mut arg = String::new();
@@ -145,8 +136,6 @@ pub(crate) fn config_args(value: &str) -> Vec<String> {
     args
 }
 
-/// One `Host` block: the alias and its options in the order written, each
-/// value as config text (quoted where needed), since ssh reads `-o` that way too.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Block {
     pub host: String,
@@ -173,8 +162,6 @@ impl Block {
     }
 }
 
-/// Turns what a user pastes (`ssh …`, `ssh://…`, `user@host[:port]` or an
-/// alias) into the `Host` block that makes `ssh <alias>` connect the same way.
 pub(crate) fn parse(input: &str) -> Result<Block> {
     let input = input.trim();
     if input.is_empty() {
@@ -197,9 +184,7 @@ pub(crate) fn parse(input: &str) -> Result<Block> {
 
     let mut options: Vec<(String, String)> = Vec::new();
     let mut destination = None;
-    // The first user and port win in ssh, so the destination's go where it was written.
     let mut destination_at = 0;
-    // Like ssh, options may follow the destination; the next plain word starts the command.
     while let Some(word) = words.next() {
         if word == "--" {
             if destination.is_none() {
@@ -242,7 +227,6 @@ pub(crate) fn parse(input: &str) -> Result<Block> {
                 'p' => options.push(("Port".into(), port(&value)?.to_string())),
                 'l' => options.push(("User".into(), config_value(&value))),
                 'i' => {
-                    // ssh read it from the shell's directory; orx runs elsewhere.
                     if !value.starts_with('~') && !Path::new(&value).is_absolute() {
                         return Err(anyhow!(
                             "Use the full path to {value} for -i, starting with / or ~."
@@ -260,7 +244,6 @@ pub(crate) fn parse(input: &str) -> Result<Block> {
                         options.push(option);
                     }
                 }
-                // Forwards and logging belong to one session, not to the host.
                 'E' | 'L' | 'R' | 'D' => {}
                 _ => {
                     return Err(anyhow!(
@@ -290,8 +273,6 @@ pub(crate) fn parse(input: &str) -> Result<Block> {
     Ok(Block { host, options })
 }
 
-/// A Windows shell keeps backslashes (`C:\keys\a`, `CORP\clo`) and only `\"`
-/// escapes, so each other backslash is doubled for the POSIX split.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn literal_backslashes(input: &str) -> String {
     let mut kept = String::new();
@@ -334,7 +315,6 @@ fn flag_option(flag: char) -> Option<(&'static str, &'static str)> {
     })
 }
 
-/// An `-o` option as a config line; options that only shape one session are dropped.
 fn config_option(option: &str) -> Result<Option<(String, String)>> {
     let option = option.trim();
     let split = option
@@ -391,8 +371,6 @@ fn port(value: &str) -> Result<u16> {
         .ok_or_else(|| anyhow!("{value} is not a valid port."))
 }
 
-/// `[user@]host`, `ssh://[user@]host[:port]`, and without a leading `ssh`,
-/// `[user@]host:port` as `orx up --remote` accepts it.
 fn split_destination(
     destination: &str,
     command: bool,
@@ -441,7 +419,6 @@ fn split_destination(
     Ok((user, host.to_owned(), port))
 }
 
-/// The `Host` blocks of a saved list, in file order. A missing file is an empty list.
 pub(crate) fn read(list: List) -> Result<Vec<Block>> {
     let path = list.path();
     let text = match std::fs::read_to_string(&path) {
@@ -487,14 +464,11 @@ fn blocks(text: &str) -> Vec<Block> {
     blocks
 }
 
-/// Saves `block` to `list`. The same host saved again is a no-op; an alias
-/// that already means something else is refused with the user's message.
 pub(crate) fn add(list: List, block: &Block) -> Result<std::result::Result<(), String>> {
     let _lock = lock()?;
     let mut block = block.clone();
     for (saved_in, existing) in [(list, read(list)?), (list.other(), read(list.other())?)] {
         if let Some(existing) = existing.iter().find(|saved| saved.host == block.host) {
-            // A bare alias names the saved block, which is copied so each list stands alone.
             if existing.same_as(&block) || block.options.is_empty() {
                 if saved_in == list {
                     return Ok(Ok(()));
@@ -515,7 +489,6 @@ pub(crate) fn add(list: List, block: &Block) -> Result<std::result::Result<(), S
             )));
         }
     }
-    // Every orx ssh call reads these files, so one bad keyword would break them all.
     let check = directory().join(".check");
     write(&check, &block.render())?;
     let output = crate::process::command("ssh")
@@ -549,8 +522,6 @@ pub(crate) fn add(list: List, block: &Block) -> Result<std::result::Result<(), S
     Ok(Ok(()))
 }
 
-/// Removes `host` from `list`, false when it wasn't saved there. Other blocks,
-/// comments and spacing stay as written.
 pub(crate) fn remove(list: List, host: &str) -> Result<bool> {
     let _lock = lock()?;
     let path = list.path();

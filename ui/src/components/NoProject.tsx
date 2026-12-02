@@ -14,10 +14,8 @@ import { Button, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 
 export type ProjectProposal = { name: string; path: string };
 
-/** What the app calls a project: one nobody has named yet is a new project. */
 export const projectLabel = (project: Pick<Project, "name" | "unnamed">) => project.unnamed ? m.projects_home_new_project() : project.name;
 
-/** The project `orx project create --name … [--path …]` proposes, from its argv after `orx`. */
 export function projectProposal(argv: readonly string[] | null): ProjectProposal | null {
   if (argv?.[0] !== "project" || argv[1] !== "create") return null;
   const flag = (name: string) => {
@@ -30,7 +28,6 @@ export function projectProposal(argv: readonly string[] | null): ProjectProposal
   return { name, path: flag("--path")?.trim() || defaultProjectPath(name) };
 }
 
-/** Name a chat without a project and choose the folder its code moves to. */
 function CreateProjectDialog({ confirm, cancel, cancelable, isDisabled, isPending, errorMessage, initial, title, description }: DialogContentProps<ProjectProposal> & {
   initial?: Partial<ProjectProposal>;
   title: string;
@@ -90,9 +87,6 @@ function CreateProjectDialog({ confirm, cancel, cancelable, isDisabled, isPendin
   );
 }
 
-/** Opens the dialog that makes `session` a project of its own: a chat without a
- * project becomes one, and a chat in `project` moves into a new one, starting
- * from the agent's `proposal` when the user reviews one. */
 export function showCreateProject(workspace: Workspace, project: Project, session: Pick<ChatSession, "id">, proposal?: ProjectProposal & { id: string }) {
   workspace.dialogs.showCustomDialog({
     component: CreateProjectDialog,
@@ -108,7 +102,6 @@ export function showCreateProject(workspace: Workspace, project: Project, sessio
   });
 }
 
-/** The move waiting for the chat's turn to end, with a way to call it off. */
 export function PendingProjectMove({ session }: { session: ChatSession }) {
   const { cancelChatProjectMove } = useWorkspace().api;
   if (!session.pendingProject) return null;
@@ -125,19 +118,15 @@ export function PendingProjectMove({ session }: { session: ChatSession }) {
   );
 }
 
-/** An agent's `orx project create`: the project it proposes, until the user creates it or another. */
 export function ProjectProposalCard({ id, proposal, proposedAt, project, session }: {
-  /** The tool call that proposed it. */
   id: string;
   proposal: ProjectProposal;
-  /** When the agent proposed it; a project made since then is this one or replaced it. */
   proposedAt: number;
   project: Project | undefined;
   session: ChatSession | undefined;
 }) {
   const workspace = useWorkspace();
   const madeSince = project && !project.scratch && project.createdAt >= proposedAt;
-  // Without a recorded proposal, as from an older orx, the project made since is taken to be this one.
   const created = madeSince && (project.proposal == null || project.proposal === id);
   const pending = session?.pendingProject;
   const waiting = pending && (pending.proposal == null || pending.proposal === id);

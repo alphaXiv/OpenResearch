@@ -40,7 +40,6 @@ pub fn harness_of(id: &str) -> Option<&'static str> {
 
 pub fn validate_icon(icon: &Value) -> Result<()> {
     let object = icon.as_object().ok_or_else(|| anyhow!("Choose an icon"))?;
-    // Without a color, the mark sits in a plain outline.
     let color = object.get("color");
     let known = color.is_none_or(|color| {
         color.as_str().is_some_and(|color| {
@@ -85,7 +84,6 @@ pub fn validate_icon(icon: &Value) -> Result<()> {
     Ok(())
 }
 
-/// An agent's name, trimmed; every row's name keeps to the 80 characters its input takes.
 pub fn validate_name(name: &str) -> Result<&str> {
     let name = name.trim();
     if name.is_empty() {
@@ -103,8 +101,6 @@ pub fn validate_identity(name: &str, icon: Option<&Value>) -> Result<()> {
     Ok(())
 }
 
-/// A change to a row's name, icon or pinned logo; `null` clears a found agent's name back to its
-/// own, and any row's icon or logo.
 #[derive(Deserialize)]
 pub struct Edit {
     #[serde(default, deserialize_with = "present")]
@@ -122,7 +118,6 @@ pub(crate) fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
 }
 
 impl Edit {
-    /// Applies this edit to a record that always has a name; true when it renames the record.
     pub fn apply(&self, name: &mut String, icon: &mut Option<Value>) -> Result<bool> {
         if let Some(new) = &self.name {
             let new = new.as_deref().ok_or_else(|| {
@@ -138,7 +133,6 @@ impl Edit {
     }
 }
 
-/// A logo the dashboard draws from its own set, by slug.
 fn validate_logo(logo: &str) -> Result<()> {
     let valid = logo.len() <= 40
         && logo.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
@@ -151,11 +145,6 @@ fn validate_logo(logo: &str) -> Result<()> {
     Ok(())
 }
 
-/// Writes the name, icon and logo of the Settings row `key`: a found agent's id, an account's id,
-/// or `opencode:` and a provider's, endpoint's or found provider's id. Logos live in
-/// `agent-labels.json` for every row, as do the names and icons of rows with no record of their
-/// own, so the records stay as an older orx reads them. True when OpenCode's model names carry the
-/// change.
 pub fn edit(key: &str, edit: &Edit) -> Result<bool> {
     if let Some(Some(logo)) = &edit.logo {
         validate_logo(logo)?;
@@ -232,7 +221,6 @@ fn save(profiles: &BTreeMap<String, Profile>) -> Result<()> {
     )
 }
 
-/// Every row's label by row key: a name, icon and logo, each optional.
 pub fn labels() -> Result<BTreeMap<String, Value>> {
     let path = crate::store::data_dir().join("agent-labels.json");
     match std::fs::read(&path) {
@@ -245,7 +233,6 @@ pub fn labels() -> Result<BTreeMap<String, Value>> {
     }
 }
 
-/// The logo pinned on the row `key`, if any.
 pub fn logo(labels: &BTreeMap<String, Value>, key: &str) -> Option<Value> {
     labels.get(key)?.get("logo").cloned()
 }
@@ -299,7 +286,6 @@ fn save_labels(labels: &BTreeMap<String, Value>) -> Result<()> {
     )
 }
 
-/// Drops what Settings kept about a removed row: its label and its switch.
 pub fn forget(key: &str) -> Result<()> {
     {
         let _guard = WRITE_LOCK
@@ -571,7 +557,6 @@ pub fn remove(id: &str) -> Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e.into()),
     }
-    // Holds a copy of the account's settings file.
     let one_shot = crate::store::data_dir().join("agents/one-shot").join(id);
     match std::fs::remove_dir_all(&one_shot) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
@@ -600,7 +585,6 @@ pub async fn entries(base: &[Value]) -> Result<Vec<Value>> {
                 Ok(home) if !waiting => {
                     crate::local::harness::codex::profile_auth(bin, &home, version).await
                 }
-                // A provisional entry spawns nothing; its profiles wait for the fill with it.
                 Ok(_) => unprobed(waiting),
                 Err(error) => json!({
                     "authenticated": false,
@@ -617,9 +601,6 @@ pub async fn entries(base: &[Value]) -> Result<Vec<Value>> {
     Ok(futures::future::join_all(pending).await)
 }
 
-/// Brings a cached harness list in line with the records: a removed profile's entry goes, a
-/// renamed one takes its name and icon, and one added since stands signed out until its
-/// sign-in publishes.
 pub fn reconcile(payload: &mut Value) -> Result<()> {
     let profiles = read()?;
     let labels = labels()?;
@@ -670,7 +651,6 @@ pub fn reconcile(payload: &mut Value) -> Result<()> {
     Ok(())
 }
 
-/// The auth of a profile no probe has read: still checking beside a pending entry, else signed out.
 fn unprobed(pending: bool) -> Value {
     json!({
         "authenticated": false,
@@ -680,7 +660,6 @@ fn unprobed(pending: bool) -> Value {
     })
 }
 
-/// Its harness's `own` entry as one profile, with that profile's `auth` in place of the local account's.
 fn profile_entry(own: &Value, id: &str, profile: &Profile, auth: Value) -> Value {
     let mut entry = own.clone();
     let fields = entry.as_object_mut().unwrap();

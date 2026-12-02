@@ -1,6 +1,3 @@
-//! `request_env`: an agent asks the user to set environment variables on a
-//! card in its chat, and the values go straight to the saved environment.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,45 +11,35 @@ use super::{
 use crate::error::{anyhow, bail, Context, Result};
 use crate::store::{Store, StoredChatSession};
 
-/// Where a variable is saved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum EnvScope {
-    /// `~/.openresearch/env`, for every project.
     Global,
-    /// The chat's project only, over the global value.
     Project,
 }
 
-/// A variable an agent asks the user to set, as its card shows it.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EnvRequestVar {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// A secret is typed masked and omitted from the tool result.
     #[serde(default = "default_true")]
     pub secret: bool,
-    /// A regex the value should match. A mismatch warns; it never blocks saving.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pattern: Option<String>,
-    /// A placeholder showing the value's form.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub example: Option<String>,
-    /// Answer echo: where the user saved it. Absent when they left it unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saved_to: Option<EnvScope>,
 }
 
-/// One value the user saved from an env card.
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EnvAnswer {
     pub name: String,
     pub value: String,
     pub scope: EnvScope,
-    /// The value does not match the requested pattern; the card warned.
     #[serde(default)]
     pub mismatched: bool,
 }
@@ -69,8 +56,6 @@ impl std::fmt::Debug for EnvAnswer {
 pub const MAX_VARIABLES: usize = 10;
 
 impl ChatHost {
-    /// Shows an env card in `session_id`'s running turn and waits up to
-    /// `timeout` for the user. Returns what the agent is told.
     pub async fn request_env(
         self: &Arc<Self>,
         session_id: &str,
@@ -103,7 +88,6 @@ impl ChatHost {
         }
     }
 
-    /// Saves what the user answered on an env card and tells the waiting agent.
     pub(super) async fn answer_env_request(
         self: &Arc<Self>,
         session: StoredChatSession,
@@ -151,7 +135,6 @@ impl ChatHost {
                 Ok(None) => {}
                 Err(error) => eprintln!("orx up: env request {} could not be marked resolved: {error:#}", req.prompt_id),
             }
-            // The agent can disconnect after the user commits the save.
             let _ = tx.send(decision);
             result.map(|_| ())
         })
@@ -160,8 +143,6 @@ impl ChatHost {
     }
 }
 
-/// Writes each answered value where the user chose and returns what the
-/// agent is told. A secret's value is never part of it.
 fn save(session: &StoredChatSession, prompt: &WirePrompt, req: &PromptAnswer) -> Result<String> {
     if !req.approve {
         return Ok(format!(
@@ -240,7 +221,6 @@ fn names(variables: &[EnvRequestVar]) -> String {
         .join(", ")
 }
 
-/// Reads `request_env`'s `variables`, rejecting what could never be saved.
 pub fn parse_variables(args: &Value) -> Result<Vec<EnvRequestVar>> {
     let variables: Vec<EnvRequestVar> = serde_json::from_value(
         args.get("variables").cloned().unwrap_or(Value::Null),

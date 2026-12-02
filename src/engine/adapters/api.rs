@@ -80,9 +80,6 @@ pub trait Api: Send + Sync {
     async fn quote(&self, _run: &WatchedRun, _launch: &LaunchSpec) -> Result<Option<Quote>> {
         Ok(None)
     }
-    /// Hands `sink` the bytes past `cursor` as they arrive, and says whether the stream closed
-    /// before `window` ran out. An error means nothing reached `sink`. A cursor given with the
-    /// bytes is where a later engine continues after them, saved beside the spool.
     async fn logs(
         &self,
         run: &WatchedRun,
@@ -90,8 +87,6 @@ pub trait Api: Send + Sync {
         window: Duration,
         sink: &mut (dyn for<'b, 'c> FnMut(&'b [u8], Option<&'c Self::Cursor>) + Send),
     ) -> Result<bool>;
-    /// Where to continue a spool of `len` bytes that an earlier engine of this format left
-    /// without a saved cursor; `None` starts it over.
     fn resume(_len: u64) -> Option<Self::Cursor> {
         None
     }
@@ -99,21 +94,16 @@ pub trait Api: Send + Sync {
 
 const PAGE_STREAM_WAIT: Duration = Duration::from_millis(20);
 const DRAIN_WINDOW: Duration = Duration::from_secs(60);
-/// How long one draining stream may stay open across callers' windows.
 const DRAIN_STREAM_LIMIT: Duration = Duration::from_secs(24 * 60 * 60);
 /// How long a provider stream may go without log data before it is reopened from its resume
 /// point, since a stalled stream can keep sending keep-alives.
 pub const STREAM_IDLE: Duration = Duration::from_secs(120);
 
-/// Where a provider run's log is spooled as it arrives; pages and final collection read it.
 pub fn spool_path(directory: &Path, run: &str) -> Result<PathBuf> {
     super::local::signals::validate_run(run)?;
     Ok(directory.join(format!("{run}.spool.log")))
 }
 
-/// The spool's first `len` bytes and the cursor that continues past them, written after those
-/// bytes so it may lag the spool but never lead it. Saved as `null` when a spool starts, so a
-/// spool with no file beside it is one an older orx wrote in lines, not the provider's bytes.
 #[derive(Serialize, Deserialize)]
 struct Checkpoint<C> {
     len: u64,
@@ -132,23 +122,18 @@ fn save_checkpoint<C: Serialize>(spool: &Path, saved: Option<Checkpoint<C>>) -> 
     Ok(())
 }
 
-/// A provider log on disk, from the stream position `cursor` reached. A new engine continues
-/// it when the provider can say where, and otherwise starts it over.
 struct Spool<C> {
     path: PathBuf,
-    /// `None` once the run is forgotten, so an aborted stream writes nothing more.
     file: Option<File>,
     len: u64,
     cursor: C,
     error: Option<String>,
     complete: bool,
-    /// Final collection needs a pass started after the terminal observation.
     generation: u64,
     drain: Option<tokio::task::AbortHandle>,
 }
 
 impl<C> Spool<C> {
-    /// A failed append leaves none of its bytes behind.
     fn append(&mut self, bytes: &[u8]) -> std::io::Result<()> {
         let Some(file) = &mut self.file else {
             return Ok(());
@@ -162,7 +147,6 @@ impl<C> Spool<C> {
         Ok(())
     }
 
-    /// Drops what was appended past `len`.
     fn truncate(&mut self, len: u64) -> std::io::Result<()> {
         if let Some(file) = &self.file {
             file.set_len(len)?;
@@ -171,7 +155,6 @@ impl<C> Spool<C> {
         Ok(())
     }
 
-    /// Stops the drain; it writes nothing more, as it may be mid-write when aborted.
     fn forget(&mut self) {
         self.file = None;
         if let Some(drain) = self.drain.take() {
@@ -183,8 +166,6 @@ impl<C> Spool<C> {
 type Shared<C> = Arc<std::sync::Mutex<Spool<C>>>;
 type Drain = tokio::task::JoinHandle<Result<bool>>;
 
-/// One run's spool, and the stream draining it through the end. The stream outlives a
-/// caller's window, since reopening would replay the history and meet the same pauses again.
 struct Log<C> {
     spool: Shared<C>,
     drain: tokio::sync::Mutex<Option<Drain>>,
@@ -268,7 +249,6 @@ impl<A: Api + 'static> Adapter<A> {
         Ok(log)
     }
 
-    /// The spool an earlier engine left, cut back to the length its cursor continues from.
     fn reopen(path: &Path) -> Result<Option<(File, u64, A::Cursor)>> {
         let file = match std::fs::OpenOptions::new().write(true).open(path) {
             Ok(file) => file,
@@ -346,9 +326,6 @@ impl<A: Api + 'static> Backend for Adapter<A> {
                     observations
                         .push((run.id.clone(), Observation::Lingering { pids: Vec::new() }));
                 }
-                // Every reachable run's log streams whether or not anyone reads it, since a
-                // provider's replay at the end may keep only its newest part, and a run first
-                // seen ended still has its last signals folded.
                 if let Some(Ok(log)) = reachable.then(|| self.log(run)) {
                     {
                         let mut spool = lock(&log.spool);
@@ -373,7 +350,6 @@ impl<A: Api + 'static> Backend for Adapter<A> {
         self.account.finish(run).await
     }
 
-    /// A finished run's spool goes with it; a later read starts a new one.
     async fn unwatch(&self, run: &WatchedRun) {
         self.forget_logs(&|id| id == run.id);
         if let Ok(path) = spool_path(&self.spools, &run.id) {
@@ -382,8 +358,6 @@ impl<A: Api + 'static> Backend for Adapter<A> {
         }
     }
 
-    /// Their drains stop and write nothing more; spool files stay for whoever keeps or deletes
-    /// them.
     fn forget_logs(&self, forgotten: &dyn Fn(&str) -> bool) {
         lock(&self.logs).retain(|id, log| {
             if !forgotten(id) {
@@ -415,7 +389,6 @@ impl<A: Api + 'static> Backend for Adapter<A> {
                         let mut saved: Option<(u64, A::Cursor)> = None;
                         let mut sink = |chunk: &[u8], next: Option<&A::Cursor>| {
                             let mut spool = lock(&spool);
-                            // A forgotten spool takes no bytes, so no cursor past them either.
                             if failed.is_some() || spool.file.is_none() {
                                 return;
                             }
@@ -448,7 +421,6 @@ impl<A: Api + 'static> Backend for Adapter<A> {
                                 spool.error = None;
                                 Ok(closed)
                             }
-                            // What it appended past the last saved position goes.
                             (closed, failed) => {
                                 if let Some((len, cursor)) = saved {
                                     spool.truncate(len)?;
@@ -500,7 +472,6 @@ impl<A: Api + 'static> Backend for Adapter<A> {
         terminal: bool,
         previous: Option<&orx_signals::Snapshot>,
     ) -> Result<Option<(orx_signals::Snapshot, Option<(i64, i64)>)>> {
-        // Opening one here would reopen a spool forgotten for collection or deletion.
         let Some(log) = lock(&self.logs).get(&run.id).cloned() else {
             return Err(anyhow!("Run {}'s provider log is not being read", run.id));
         };
@@ -510,7 +481,6 @@ impl<A: Api + 'static> Backend for Adapter<A> {
         let held = previous.cloned();
         let scanned = tokio::task::spawn_blocking(move || -> Result<orx_signals::Snapshot> {
             use super::local::signals::{configured, load, note_replaced, resumes, scan};
-            // Appends and cuts wait, so the scan reads one state of the spool.
             let spool = lock(&log.spool);
             if let Some(error) = &spool.error {
                 return Err(anyhow!("Run {run_id} provider log: {error}"));
@@ -534,15 +504,12 @@ impl<A: Api + 'static> Backend for Adapter<A> {
             if let (Some((ident, len)), Some(held)) = (&info, &held) {
                 rebuild =
                     held.has_signals() && !resumes(held, &run_id, &spool.path, ident, *len, &hash)?;
-                // The checkpoint the scan continues: a rebuild under way resumes its own.
                 let staged = match rebuild.then(|| load(&path.with_extension("replay"))) {
                     Some(Err(e)) if e.kind() == std::io::ErrorKind::InvalidData => None,
                     staged => staged.transpose()?.flatten(),
                 };
                 let continued = staged.as_ref().unwrap_or(held);
                 let identity = String::from(ident.clone());
-                // A spool cut back to the provider's saved position is being fetched again,
-                // and the bytes past it may come back the same: nothing is known until then.
                 let cut = continued.cursor.ident == identity && *len < continued.cursor.offset;
                 if cut && !(terminal && spool.complete) {
                     return Err(anyhow!(
@@ -623,7 +590,6 @@ impl<A: Api + 'static> Backend for Adapter<A> {
     }
 }
 
-/// Hands `sink` each line of a stream, counting them into `received`.
 pub fn lines<'a, C>(
     sink: &'a mut (dyn for<'b, 'c> FnMut(&'b [u8], Option<&'c C>) + Send),
     received: &'a mut u64,
@@ -634,7 +600,6 @@ pub fn lines<'a, C>(
     }
 }
 
-/// An error means none of the stream's `received` lines arrived.
 pub fn closed<T>(
     outcome: Result<Result<T>, tokio::time::error::Elapsed>,
     received: u64,
@@ -729,13 +694,10 @@ pub fn interrupted(error: impl std::fmt::Display) -> LaunchError {
     }
 }
 
-/// Whether an HTTP status refuses a launch for certain, so a retry would be refused too: a 4xx
-/// other than a timeout, a conflict (the job may already exist) or a rate limit.
 pub fn refuses(status: u16) -> bool {
     (400..500).contains(&status) && !matches!(status, 408 | 409 | 429)
 }
 
-/// A provider client's launch error: rejected when the provider refused it for certain.
 pub fn launch_error(error: crate::error::Error) -> LaunchError {
     let refused = error
         .downcast_ref::<crate::jobs::Refused>()

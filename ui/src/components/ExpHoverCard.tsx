@@ -10,13 +10,6 @@ import { WorkspaceDomContext } from "../WorkspaceDom";
 
 import { m } from "../paraglide/messages.js";
 import { getLocale } from "../paraglide/runtime.js";
-// Floating detail card shown while hovering an experiment node in the tree.
-// Rendered through a portal at a fixed viewport position (never inside the
-// ReactFlow node: the canvas transform would scale it with zoom, and growing
-// the node itself would invalidate the tree layout's fixed NODE_W/NODE_H).
-// Pointer-only by design — everything it shows is also reachable through the
-// node's own views, so keyboard/touch users lose a shortcut, not a capability.
-// Client-only (portals straight into document.body).
 
 import { createPortal } from "react-dom";
 import { FolderTree, GitBranch, Terminal } from "lucide-react";
@@ -37,9 +30,6 @@ import { tabOpenGestureHandlers, type TabOpenIntent } from "../tabPreview";
 const CARD_W = 380;
 const GAP = 12; // node ↔ card
 
-// Hover-intent timings: long enough that sweeping the cursor across the tree
-// opens nothing, short enough to feel deliberate. The close grace lets the
-// cursor cross the gap onto the card itself.
 const HOVER_OPEN_MS = 350;
 const HOVER_CLOSE_MS = 150;
 
@@ -52,10 +42,6 @@ export function dismissTreeHoverCards() {
   treeViewportMoves.dispatchEvent(new Event("move"));
 }
 
-/** Hover-intent state for a node's detail card. `rect` is non-null while the
- * card should be open; it re-measures whenever `refreshKey` changes so SSE
- * updates that re-lay-out the tree can't leave the card pointing at a stale
- * position, and closes on any canvas pan/zoom (dismissTreeHoverCards). */
 export function useHoverIntent(ref: RefObject<HTMLElement | null>, refreshKey: unknown) {
   const [rect, setRect] = useState<DOMRect | null>(null);
   const openTimer = useRef<number | undefined>(undefined);
@@ -77,8 +63,6 @@ export function useHoverIntent(ref: RefObject<HTMLElement | null>, refreshKey: u
     setRect((prev) => {
       if (!prev) return prev;
       const next = ref.current?.getBoundingClientRect() ?? null;
-      // Keep the old rect when nothing moved, so SSE ticks that change data
-      // without re-laying-out the tree don't churn renders.
       if (
         next &&
         prev.x === next.x &&
@@ -130,7 +114,6 @@ export function ExpHoverCard({
   runs: Run[];
   latestRun: Run | null;
   parentSlug: string | null;
-  /** Viewport rect of the hovered node (kept fresh by useHoverIntent). */
   anchor: DOMRect;
   onOpenLogs?: (intent: TabOpenIntent) => void;
   onOpenCode: (intent: TabOpenIntent) => void;
@@ -141,9 +124,6 @@ export function ExpHoverCard({
 
 
   const measure = useMeasure();
-  // Prefer beside the node; on windows too narrow for either side, go
-  // above/below — usePopoverPosition only clamps, and a clamped side
-  // placement would sit the card on top of the node it describes.
   const fitsRight = anchor.right + GAP + CARD_W <= window.innerWidth;
   const fitsLeft = anchor.x - GAP - CARD_W >= 0;
   const side = fitsRight
@@ -166,24 +146,17 @@ export function ExpHoverCard({
     else if (r.status === "cancelled") counts.cancelled += 1;
     else if (runActive(r.status)) counts.live += 1;
   }
-  // Local runs leave resultMarkdown empty on success (the agent freezes its
-  // findings into the experiment description instead); on failure it holds a
-  // short error worth surfacing — but never in both slots at once.
   const result = latestRun ? runResult(latestRun) : null;
   const failureNote = latestRun?.status === "failed" ? result : null;
   const body = exp.description || (failureNote ? null : result) || null;
   const attentionRun = noticeRun(runs);
   const notice = attentionRun && runNotice(attentionRun);
-  // Legacy runs explain lost monitoring here; engine states read from the badge.
   const monitoringError = notice?.kind === "monitoring" ? notice.error : null;
 
-  // Clamped by default; "Show more" appears when the clamp actually hides
-  // content and stays while expanded so "Show less" remains reachable.
   const bodyRef = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [clamped, setClamped] = useState(false);
   useEffect(() => {
-    // Re-collapse when SSE swaps the text out from under an expanded card.
     setExpanded(false);
   }, [body]);
   useEffect(() => {
@@ -199,7 +172,6 @@ export function ExpHoverCard({
         width: CARD_W,
         left: x,
         top: y,
-        // Hide the pre-measure frame (the position hooks need a real height).
         visibility: measure.offsetHeight === 0 ? "hidden" : undefined,
       }}
       onMouseEnter={onMouseEnter}

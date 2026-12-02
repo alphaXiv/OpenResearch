@@ -3,7 +3,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::time::{Duration, Instant};
 
-/// How long a process may stay unreadable while it forks, execs or exits on a busy machine.
 const UNREADABLE_SETTLE: Duration = Duration::from_millis(1000);
 const BRIEF_SETTLE: Duration = Duration::from_millis(15);
 
@@ -95,7 +94,6 @@ pub struct Scan {
 }
 
 impl Scan {
-    /// A previously seen process remains owned even after it scrubs its run tag.
     pub(crate) fn include(&mut self, known: &[Survivor]) -> io::Result<()> {
         for survivor in known {
             match process(survivor.pid) {
@@ -138,8 +136,6 @@ pub(crate) struct ProcessTable {
 }
 
 impl ProcessTable {
-    /// Unreadable processes started before `born_after` are left out: they cannot carry a tag
-    /// minted after them.
     pub(crate) fn read(born_after: Option<u64>, settle: Duration) -> io::Result<Self> {
         Ok(Self::from_pids(
             pids()?,
@@ -200,7 +196,6 @@ impl ProcessTable {
         table
     }
 
-    /// Records `pid` unless it is gone; false when it could not be read.
     fn inspect(
         &mut self,
         pid: u32,
@@ -234,7 +229,6 @@ impl ProcessTable {
                         }
                     }
                 }
-                // Kept as an ancestor, so a child it leaves behind stays a descendant.
                 Err(error) if vanished(&error) => process.state = "X".into(),
                 Err(_) if openssh_session(pid) => {}
                 Err(_) => readable = false,
@@ -294,7 +288,6 @@ pub(crate) fn scan_brief(
     scan_within(wrapper, tag, subreaper, BRIEF_SETTLE)
 }
 
-/// `settle` bounds the wait for processes unreadable mid-fork, exec or exit.
 pub(crate) fn scan_within(
     wrapper: Option<&ProcessIdentity>,
     tag: &str,
@@ -596,7 +589,6 @@ fn environment(pid: u32) -> io::Result<Vec<u8>> {
         return Err(io::Error::last_os_error());
     }
     bytes.truncate(size);
-    // KERN_PROCARGS2 starts with argc, then the executable path, argv and env strings.
     let argc = i32::from_ne_bytes(
         bytes
             .get(..4)

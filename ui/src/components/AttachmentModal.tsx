@@ -10,7 +10,6 @@ import { MediaPreview } from "./MediaPreview";
 import { MediaDownloadButton } from "./mediaToolbar";
 import { Dialog, DialogContent, DialogTitle, IconButton, Tooltip } from "./ui";
 
-/** A composer attachment shown large: a picture in the image viewer, anything else as the agent will read it. */
 export function AttachmentModal({ attachment, onClose }: { attachment: ComposerAttachment; onClose: () => void }) {
   const dialog = useRef<HTMLDivElement>(null);
   const name = attachment.name ?? m.chat_pasted_image();

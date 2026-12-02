@@ -58,8 +58,6 @@ fn print_compact_summary(path: &std::path::Path, total_bytes: u64, preview: &str
     println!("Avoid reading the entire log file at once into the context window; search it and read only the relevant portions.");
 }
 
-/// Prints a run's local log path, size, and bounded preview; follows it through the server
-/// with `-f`.
 pub async fn run(args: crate::LogsArgs) -> Result<()> {
     crate::local::chat::record_chat_target("runs", &args.run_id);
     if args.follow {
@@ -139,7 +137,6 @@ pub async fn run(args: crate::LogsArgs) -> Result<()> {
     acknowledge()
 }
 
-/// A live engine run's log stays on its host until the run finishes.
 async fn host_preview(run_id: &str) -> Result<()> {
     let client = crate::plane::local_plane::ApiClient::discover().await?;
     let page = |start: u64, end: u64| {

@@ -54,7 +54,6 @@ function Resume({ projectId }: { projectId?: string }) {
       .then((href) => { if (current) void navigate({ href, replace: true }); })
       .catch((cause: unknown) => {
         if (!current) return;
-        // A shared read can be cancelled by invalidation or the last observer leaving.
         if (isCancelledError(cause)) setAttempt((value) => value + 1);
         else setError(cause instanceof Error ? cause : new Error(String(cause)));
       });

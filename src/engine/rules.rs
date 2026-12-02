@@ -1,6 +1,3 @@
-//! Stop rules: conditions an agent declares on an experiment, frozen on each run at launch and
-//! checked by `orx up` on each report the run makes, with no model involved.
-
 use orx_signals::{MetricReport, MAX_RULE_REPORTS};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -34,49 +31,46 @@ pub(crate) enum Op {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum When {
-    /// The signal reported a non-finite value on `reports` reports in a row.
-    NonFinite { signal: String, reports: u64 },
-    /// The signal's value met `op value` on `reports` reports in a row.
+    NonFinite {
+        signal: String,
+        reports: u64,
+    },
     Compare {
         signal: String,
         op: Op,
         value: f64,
         reports: u64,
     },
-    /// The best of the last `reports` reports beat the best before them by less than `min`.
     NoImprovement {
         signal: String,
         min: f64,
         reports: u64,
         better: Better,
     },
-    /// The signal was worse than the parent's run at the same step by more than `by`, on
-    /// `reports` reports in a row.
     WorseThanParent {
         signal: String,
         by: f64,
         better: Better,
         reports: u64,
     },
-    /// No progress was reported for `seconds`.
-    NoProgress { seconds: u64 },
-    /// What the run has cost reached `usd`, or what it would cost by its end passed it.
-    CostAbove { usd: f64 },
-    /// The run would finish after its time limit.
+    NoProgress {
+        seconds: u64,
+    },
+    CostAbove {
+        usd: f64,
+    },
     FinishPastLimit,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Rule {
     pub name: String,
-    /// The agent's words for the rule.
     pub text: String,
     pub does: Does,
     pub when: When,
 }
 
 impl Rule {
-    /// The rule as it is stored and read back.
     pub(crate) fn json(&self) -> Value {
         let mut when = match &self.when {
             When::NonFinite { signal, reports } => json!({
@@ -134,7 +128,6 @@ impl Rule {
         })
     }
 
-    /// What the page and status show of the rule: its name, words and action.
     pub(crate) fn shown(&self) -> Value {
         let mut shown = self.json();
         shown.as_object_mut().map(|rule| rule.remove("when"));
@@ -158,7 +151,6 @@ fn better_name(better: Better) -> &'static str {
     }
 }
 
-/// Rules as an agent declared them, each checked, or the first mistake in its own words.
 pub(crate) fn parse(value: &Value) -> Result<Vec<Rule>, String> {
     let rules = value
         .as_array()
@@ -355,7 +347,6 @@ fn count(value: &Value, name: &str) -> Result<u64, String> {
         ))
 }
 
-/// The experiment's declared rules as stored; none when none are declared.
 pub(crate) fn stored(experiment: &str, raw: Option<&str>) -> crate::error::Result<Vec<Rule>> {
     let Some(raw) = raw else {
         return Ok(Vec::new());
@@ -373,7 +364,6 @@ pub(crate) fn stored(experiment: &str, raw: Option<&str>) -> crate::error::Resul
     }
 }
 
-/// What a run launched now freezes: the experiment's rules, or `None` when it has none.
 pub(crate) fn freeze(
     experiment: &str,
     settings: Option<&str>,
@@ -393,7 +383,6 @@ pub(crate) fn freeze(
         .then(|| json!({"rules": rules.iter().map(Rule::json).collect::<Vec<_>>()}).to_string()))
 }
 
-/// The rules a run was launched with; none for a run launched without any, or before rules.
 pub(crate) fn frozen(run: &str, config: Option<&str>) -> crate::error::Result<Vec<Rule>> {
     let Some(config) = config else {
         return Ok(Vec::new());
@@ -404,66 +393,49 @@ pub(crate) fn frozen(run: &str, config: Option<&str>) -> crate::error::Result<Ve
         .map_err(|why| crate::error::anyhow!("Run {run}'s rules: {why}. Update orx to check them."))
 }
 
-/// What a rule has counted on one run, kept in the run's monitor state so a restart neither
-/// counts a report twice nor acts twice.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Count {
-    /// How many reports of this signal have been read in the epoch.
     #[serde(default)]
     after: u64,
-    /// The checkpoint revision a rule on the estimate last counted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rev: Option<u64>,
-    /// Reports, or revisions, in a row that met the condition, from `since`.
     #[serde(default)]
     held: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     since: Option<f64>,
-    /// No improvement: the reports in its window, and the best before them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     window: Vec<(Option<f64>, Option<f64>)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     best: Option<f64>,
-    /// The rule acted; it never acts again on this run.
     #[serde(default)]
     tripped: bool,
     #[serde(flatten)]
     extra: Map<String, Value>,
 }
 
-/// What a live run's rules read: its checkpoint and its parent's, and the monitor projected
-/// from them.
 pub(crate) struct Facts<'a> {
     pub snapshot: &'a orx_signals::Snapshot,
     pub parent: Option<&'a orx_signals::Snapshot>,
-    /// The monitor's body: its axis, progress, estimate and cost.
     pub body: &'a Value,
-    /// Slices of progress the estimate has timed.
     pub slices: usize,
     pub started_at: i64,
     pub now: i64,
 }
 
-/// A rule that met its condition, with what orx saw.
 pub(crate) struct Trip {
     pub rule: Rule,
     pub evidence: String,
 }
 
-/// What checking a run's rules changed: every rule's count, and the rules that tripped now.
 pub(crate) struct Checked {
     pub counts: Value,
     pub trips: Vec<Trip>,
 }
 
-/// An estimate rule acts only on a pace measured over this many slices, seen on two revisions.
 const SLICES_BEFORE_PROJECTING: usize = 4;
 const REVISIONS_BEFORE_PROJECTING: u64 = 2;
 
-/// Counts the reports the run made since the rules last looked, and trips each rule whose
-/// condition holds once they are counted, so a value that has already recovered stops nothing.
-/// `counts` is what the run's monitor state kept. `None` when nothing changed.
 pub(crate) fn check(rules: &[Rule], state: Option<&Value>, facts: &Facts) -> Option<Checked> {
     let mut state = match state {
         Some(state) => state.as_object()?.clone(),
@@ -518,7 +490,6 @@ pub(crate) fn check(rules: &[Rule], state: Option<&Value>, facts: &Facts) -> Opt
     })
 }
 
-/// Counts what is new for `rule`; what orx saw when its condition holds now.
 fn step(rule: &Rule, count: &mut Count, facts: &Facts) -> Option<String> {
     let body = facts.body;
     let at = |x: f64| match body["x"]["name"].as_str() {
@@ -600,7 +571,6 @@ fn step(rule: &Rule, count: &mut Count, facts: &Facts) -> Option<String> {
             let (last, fresh) = fresh(facts, signal, count)?;
             let mut seen = None;
             for report in fresh {
-                // Where the parent has no value at this step, the report counts neither way.
                 let paired = report
                     .x
                     .zip(theirs)
@@ -718,7 +688,6 @@ fn step(rule: &Rule, count: &mut Count, facts: &Facts) -> Option<String> {
     }
 }
 
-/// Counts one report toward a run of reports in a row, or ends the run when it does not hold.
 fn held(count: &mut Count, x: Option<f64>, holds: bool) {
     if !holds {
         count.held = 0;
@@ -743,7 +712,6 @@ fn fresh<'a>(
     let first = reports.seen.checked_sub(reports.tail.len() as u64)?;
     let skip = count.after.saturating_sub(first) as usize;
     if count.after < first {
-        // The missing reports could have broken the streak or changed the plateau baseline.
         count.held = 0;
         count.since = None;
         count.window.clear();
@@ -753,8 +721,6 @@ fn fresh<'a>(
     Some((reports.tail.back()?, reports.tail.iter().skip(skip)))
 }
 
-/// Whether an estimate rule acts: `holds` on this revision and the one before it, over a pace
-/// measured on enough slices that one slow first step cannot stop a run.
 fn projecting(count: &mut Count, facts: &Facts, holds: bool) -> bool {
     let rev = facts.snapshot.rev;
     if count.rev.is_some_and(|seen| seen >= rev) {
@@ -766,7 +732,6 @@ fn projecting(count: &mut Count, facts: &Facts, holds: bool) -> bool {
     count.held >= REVISIONS_BEFORE_PROJECTING
 }
 
-/// The flag a rule that asks raises: its sentence names the rule and what orx saw.
 pub(crate) fn flag(trip: &Trip, whole: Value, now: i64) -> Value {
     let plain = |text: &str| text.replace(['{', '}', '*'], "");
     let name = plain(&trip.rule.name);
@@ -784,7 +749,6 @@ pub(crate) fn flag(trip: &Trip, whole: Value, now: i64) -> Value {
     })
 }
 
-/// The reason a rule that stops a run gives.
 pub(crate) fn stopped(trip: &Trip) -> String {
     format!(
         "Stopped by rule {}: {}. No model was involved.",

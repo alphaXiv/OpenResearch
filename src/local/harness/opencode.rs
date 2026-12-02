@@ -1,27 +1,3 @@
-//! OpenCode harness.
-//!
-//! Chat: talks to a lazily spawned `opencode serve` child (the `AgentHost` the
-//! up server shares), OpenCode 2 only. HTTP on loopback is just this adapter's
-//! transport, never exposed to the browser; `opencode_v2.rs` owns the turn and
-//! its event stream.
-//!
-//! Interactive prompts: unlike Claude (which ends its turn and resumes with a
-//! new message), opencode approves *inline*. The server holds a permission or
-//! question request while the prompt is still open — the turn is paused, not
-//! finished. We surface those as `permission` / `question` cards and reply over
-//! the live session (`resume_from_prompt` → [`ResumeAction::Handled`]). Full
-//! access resolves native `ask` requests without a card; Manual surfaces them;
-//! Auto has orx's reviewer resolve them or surfaces them. Questions always need
-//! a human, so they always surface.
-//!
-//! Restarts: the server is kept, so a turn outlives `orx up`. A resumed turn resubscribes to the
-//! event stream and goes on from the server's export and pending requests, without prompting
-//! again.
-//!
-//! Detection: opencode's `auth.json` is `{provider: {type}}`; the signed-in
-//! providers are its account line, and the served API supplies the model list
-//! and each model's reasoning `variants`.
-
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -52,18 +28,11 @@ mod v2;
 pub struct OpenCode;
 
 impl OpenCode {
-    /// `snapshot` skips every catalog probe and the server bring-up and answers
-    /// install/auth only; readiness is deferred entirely and the entry is marked
-    /// `catalog_pending` until a full pass replaces it. A full pass resolves
-    /// OpenCode 2 and hands over to [`v2::detect`]; what is left here is an
-    /// OpenCode that is missing or does not run.
     async fn detect_at(&self, snapshot: bool) -> Option<HarnessInfo> {
         let mut info = HarnessInfo::new(self.id(), self.name());
         let mut config = Value::Null;
         if let Ok(discovered) = find_opencode() {
             if snapshot {
-                // Discovery already proves the file is there, and the served
-                // API alone answers a real sign-in.
                 info.record_bin(&discovered, BinProbe::Unknown);
                 config = snapshot_config().0;
             } else {
@@ -81,8 +50,6 @@ impl OpenCode {
                         );
                         return Some(v2::detect(binary, info).await);
                     }
-                    // Report what discovery first named, so the UI shows a
-                    // broken install rather than "not detected".
                     Err(error) => info.record_bin(&discovered, BinProbe::Broken(error.to_string())),
                 }
             }
@@ -96,10 +63,6 @@ impl OpenCode {
             info.auth_method = Some("oauth");
             info.account = Some(providers.join(", "));
         }
-        // opencode also takes provider keys straight from the environment,
-        // writing no auth.json — same fallback claude.rs has. Checked against
-        // orx's synced env too, since that's a source the harness child gets
-        // but this process may not.
         const PROVIDER_KEYS: &[(&str, &str)] = &[
             ("anthropic", "ANTHROPIC_API_KEY"),
             ("openai", "OPENAI_API_KEY"),
@@ -187,8 +150,6 @@ impl Harness for OpenCode {
         Ok(self.one_shot_without_tools(request).await?.text)
     }
 
-    /// OpenCode's generate route sends the model one request that declares no tools, and runs no
-    /// agent loop that could call one; a model that answers with a tool call anyway answers no text.
     fn runs_without_tools(&self) -> bool {
         true
     }
@@ -237,16 +198,6 @@ impl Harness for OpenCode {
     }
 
     fn options(&self) -> HarnessOptions {
-        // OpenCode's agent (plan/build) is independent of permission handling.
-        // Manual makes every change ask, Auto makes shell commands and anything
-        // outside the worktree ask and has orx's reviewer answer, and Full
-        // access, the default since it is what OpenCode ran as before, answers
-        // every native `ask`; none overrides an explicit deny.
-        // Reasoning IS a model property in opencode, so there is no meaningful
-        // harness-wide list: the real choices are each model's `variants`,
-        // attached per-model in `detect`. Leaving this axis empty means a model
-        // with no variants shows no picker at all, rather than falling back to
-        // a bogus union.
         HarnessOptions::none().with_permission_choices(
             vec![
                 OptionChoice::described("manual", "Manual", "Always ask before making changes"),
@@ -266,10 +217,6 @@ impl Harness for OpenCode {
         )
     }
 
-    /// opencode is paused mid-turn on a `permission.asked` / `question.asked`;
-    /// the answer is replied over the live serve session, which unblocks the
-    /// still-open `session.prompt` POST. So this delivers the reply inline and
-    /// returns [`ResumeAction::Handled`] — never the new-message path.
     async fn resume_from_prompt(
         &self,
         ctx: &ResumeCtx,
@@ -278,9 +225,6 @@ impl Harness for OpenCode {
     ) -> Result<ResumeAction> {
         let plan_mode = plan_exit_transition(prompt, answer);
         if let Some(plan_mode) = plan_mode {
-            // Persist the native answer's Plan transition before OpenCode
-            // consumes it. If delivery fails, restore the active Plan state so
-            // the still-actionable card and ORX continue to agree.
             ctx.host.set_plan_mode(&ctx.session_id, plan_mode).await?;
             if let Err(err) = reply_inline(ctx, prompt, answer).await {
                 let _ = ctx.host.set_plan_mode(&ctx.session_id, true).await;
@@ -293,7 +237,6 @@ impl Harness for OpenCode {
     }
 
     fn config_home(&self) -> Option<PathBuf> {
-        // OpenCode discovers skills under XDG config, staying XDG even on macOS.
         Some(super::xdg_config_home().join("opencode"))
     }
 
@@ -304,7 +247,6 @@ impl Harness for OpenCode {
     }
 
     fn skill_shim(&self) -> Option<&'static str> {
-        // OpenCode reads the same SKILL.md format as Claude Code.
         Some(super::CLAUDE_SKILL)
     }
 
@@ -322,7 +264,6 @@ fn opencode_auth_path() -> Option<PathBuf> {
     ))
 }
 
-/// A provider set up in the user's own OpenCode rather than by OpenResearch.
 #[derive(Clone, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FoundProvider {
@@ -333,29 +274,20 @@ pub struct FoundProvider {
     pub base_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub npm: Option<String>,
-    /// The variables that hold its key, from its config and OpenCode, one that is set first.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub env: Vec<String>,
     pub sources: Vec<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub config_path: Option<PathBuf>,
-    /// Deleting it from the user's OpenCode would succeed.
     pub removable: bool,
 }
 
-/// One layer of the user's own OpenCode configuration.
 struct UserConfig {
-    /// `None` for `OPENCODE_CONFIG_CONTENT`.
     path: Option<PathBuf>,
     value: Value,
-    /// Strict JSON, which a rewrite keeps whole.
     rewritable: bool,
 }
 
-/// The user's OpenCode configuration as they wrote it, without the inline content orx gives its
-/// own children: the stock directory, `OPENCODE_CONFIG`, `OPENCODE_CONFIG_DIR` and
-/// `OPENCODE_CONFIG_CONTENT`, later layers overriding earlier ones. Layers orx can't read or
-/// parse come back as errors beside the rest.
 fn user_configs() -> (Vec<UserConfig>, Vec<String>) {
     let stock = super::xdg_config_home().join("opencode");
     let custom = crate::config::env_path("OPENCODE_CONFIG").map(crate::config::test_contained);
@@ -410,7 +342,6 @@ fn user_configs() -> (Vec<UserConfig>, Vec<String>) {
     (layers, unread)
 }
 
-/// JSON with the comments and trailing commas OpenCode's config parser accepts.
 fn parse_jsonc(text: &str) -> Option<Value> {
     let uncommented = outside_strings(text, |c, rest, out| match c {
         '/' if rest.peek() == Some(&'/') => {
@@ -439,7 +370,6 @@ fn parse_jsonc(text: &str) -> Option<Value> {
     serde_json::from_str(&strict).ok().filter(Value::is_object)
 }
 
-/// Copies `text`, passing each character outside a JSON string to `step`.
 fn outside_strings(
     text: &str,
     mut step: impl FnMut(char, &mut std::iter::Peekable<std::str::Chars>, &mut String),
@@ -464,9 +394,6 @@ fn outside_strings(
     out
 }
 
-/// Providers set up in the user's own OpenCode that no record or endpoint of OpenResearch's
-/// stands for: its sign-ins, its config's provider blocks, the keys in the environment its served
-/// `integrations` name, and any other provider `catalog` lists models from.
 fn found_providers<'a>(
     catalog: impl IntoIterator<Item = &'a str>,
     integrations: &Value,
@@ -550,21 +477,17 @@ fn found_providers<'a>(
             add_source(&mut found, id, "catalog").removable = false;
         }
     }
-    // Without OpenCode's integrations, a key in the environment may also provide any of these.
     if integrations.is_null() {
         found.values_mut().for_each(|entry| entry.removable = false);
     }
     found.into_values().collect()
 }
 
-/// The config groups that set up a provider, with where each keeps its address and package:
-/// OpenCode 1's `provider` and OpenCode 2's `providers`.
 const CONFIG_GROUPS: [(&str, &str, &str); 2] = [
     ("provider", "/options/baseURL", "/npm"),
     ("providers", "/settings/baseURL", "/package"),
 ];
 
-/// A provider id as OpenCode accepts one: any key of its config or auth.json that is not a path.
 pub(crate) fn is_found_provider_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
@@ -594,10 +517,6 @@ fn add_source<'a>(
     entry
 }
 
-/// Deletes `found` from the user's own OpenCode: its sign-in in auth.json and its provider block
-/// in each config file. Changes nothing unless every file can go, so a provider that stays set up
-/// by a file orx cannot edit keeps its sign-in too. Keys in the environment are the caller's to
-/// check: only a served OpenCode names them.
 pub(crate) fn delete_found_provider(id: &str) -> Result<()> {
     static REWRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _lock = REWRITE
@@ -665,7 +584,6 @@ pub(crate) fn delete_found_provider(id: &str) -> Result<()> {
     Ok(())
 }
 
-/// No source orx can edit sets up this provider any more.
 #[derive(Debug)]
 pub struct FoundProviderGone(String);
 
@@ -681,7 +599,6 @@ impl std::fmt::Display for FoundProviderGone {
 
 impl std::error::Error for FoundProviderGone {}
 
-/// Rewrites a JSON file of the user's in place, through a link to the file it names.
 fn rewrite_json(path: &Path, mode: Option<u32>, change: impl FnOnce(&mut Value)) -> Result<()> {
     let path = std::fs::canonicalize(path)
         .map_err(|error| anyhow!("Could not read {}: {error}", path.display()))?;
@@ -700,38 +617,15 @@ fn rewrite_json(path: &Path, mode: Option<u32>, change: impl FnOnce(&mut Value))
         .map_err(|error| anyhow!("Could not write {}: {error}", path.display()))
 }
 
-/// The cheap config read for the snapshot pass: `OPENCODE_CONFIG_CONTENT`,
-/// the file `OPENCODE_CONFIG` points at, else `opencode.json` under
-/// `OPENCODE_CONFIG_DIR` or the stock `~/.config/opencode`. `debug config
-/// --pure` additionally merges project and plugin layers, but it costs a
-/// child process — the snapshot settles for the file and the full pass
-/// re-reads it properly.
-///
-/// One merge the file read must not skip: orx's own connected local models,
-/// which `local_models::prepare_env` folds into `OPENCODE_CONFIG_CONTENT` for
-/// every spawned CLI — and inline content shadows the file entirely, so a
-/// connections-only user sees exactly those providers and nothing else.
-///
-/// Returns the config plus whether a source exists the strict parse could
-/// not honor (`.jsonc`, comments) — a cue for the full pass to ask the CLI.
 fn snapshot_config() -> (Value, bool) {
     let connections = crate::local::local_models::read().unwrap_or_default();
-    // `true` when a config source exists that the strict file read cannot
-    // honor — opencode accepts `.jsonc` and comments, which parse as `Null`
-    // here and would silently drop configured providers. The full pass
-    // resolves those with `debug config --pure`.
     let mut unresolved = false;
     let mut config = if let Some(content) = crate::local::shell_env::var("OPENCODE_CONFIG_CONTENT")
     {
-        // The env var overrides the file entirely — present-but-unparseable
-        // means "no usable config", not "fall through to the file" — but its
-        // comments still outrun the strict parse.
         let parsed = serde_json::from_str::<Value>(&content.to_string_lossy());
         unresolved = parsed.is_err();
         parsed.unwrap_or(Value::Null)
     } else if !connections.is_empty() {
-        // The spawned CLI would get inline content built from the connections
-        // alone; the file never enters the picture.
         json!({})
     } else if let Some(custom) = crate::local::shell_env::var("OPENCODE_CONFIG") {
         let path = crate::config::test_contained(PathBuf::from(custom));
@@ -748,8 +642,6 @@ fn snapshot_config() -> (Value, bool) {
         let parsed = std::fs::read_to_string(&json)
             .ok()
             .and_then(|text| serde_json::from_str::<Value>(&text).ok());
-        // opencode honors a sibling `.jsonc` alongside — and comments inside
-        // — `.json`; either outruns what the file read can claim to cover.
         unresolved = dir.join("opencode.jsonc").exists() || (json.exists() && parsed.is_none());
         parsed.unwrap_or(Value::Null)
     };
@@ -759,14 +651,12 @@ fn snapshot_config() -> (Value, bool) {
     (config, unresolved)
 }
 
-/// Whether the user keeps OpenCode's free models on; they are unless switched off.
 pub(crate) fn free_models_offered() -> bool {
     crate::store::Store::open()
         .and_then(|store| store.ui_state())
         .map_or(true, |state| state.opencode_free_models)
 }
 
-/// Providers the user's own OpenCode is signed into: OpenCode 1's auth.json and OpenCode 2's database.
 fn opencode_providers() -> Vec<String> {
     let mut ids = auth_json_providers();
     let db = native_store::opencode_db(NativeStore::Legacy);
@@ -782,7 +672,6 @@ fn opencode_providers() -> Vec<String> {
     ids
 }
 
-/// Providers signed in through auth.json, which is `{provider: {type}}`.
 fn auth_json_providers() -> Vec<String> {
     let Some(auth) = opencode_auth_path().and_then(read_json) else {
         return Vec::new();
@@ -832,16 +721,10 @@ fn selected_generation_model(model: Option<&str>) -> Result<&str> {
         .ok_or_else(|| anyhow!("Select an OpenCode model before generating text."))
 }
 
-/// Session reasoning id → opencode's top-level `variant` value.
-///
-/// Only the `default` sentinel (and an absent level) send nothing; every other
-/// value is forwarded as-is, since the ids come from opencode's own catalog and
-/// opencode itself is the validator of last resort.
 fn opencode_variant(level: Option<&str>) -> Option<&str> {
     level.filter(|l| *l != REASONING_DEFAULT_ID)
 }
 
-/// opencode part → wire part (the shapes are already close).
 pub(crate) fn to_wire_part(part: &Value) -> Option<WirePart> {
     let id = part.get("id")?.as_str()?.to_string();
     let kind = part.get("type")?.as_str()?;
@@ -894,8 +777,6 @@ pub(crate) fn to_wire_part(part: &Value) -> Option<WirePart> {
     }
 }
 
-/// The chosen labels, then a typed answer, which OpenCode takes as a label of
-/// the user's own.
 fn submitted_answers(answers: &[String], note: Option<&String>) -> Vec<String> {
     answers
         .iter()
@@ -904,10 +785,6 @@ fn submitted_answers(answers: &[String], note: Option<&String>) -> Vec<String> {
         .collect()
 }
 
-/// Deliver an answered card's reply to the live serve session, unblocking the
-/// paused `session.prompt` POST. Permission → `{response: once|always|reject}`;
-/// question → `{answers: [[label,...]]}` (or reject). The reply target is the
-/// card's `native_id` (the opencode permission/question request id).
 async fn reply_inline(ctx: &ResumeCtx, prompt: &WirePrompt, answer: &PromptAnswer) -> Result<()> {
     // The reply only lands if the turn is still paused waiting for it. If the
     // turn already ended (errored / interrupted), serve may still accept the
@@ -920,9 +797,6 @@ async fn reply_inline(ctx: &ResumeCtx, prompt: &WirePrompt, answer: &PromptAnswe
             "this turn is no longer running — its prompt can't be answered"
         ));
     }
-    // Reach this session's live serve child through the shared host, exactly
-    // as `ChatHost::interrupt` does — the reply goes to the same loopback
-    // serve whose `session.prompt` POST is paused on this prompt.
     let endpoint = ctx
         .host
         .opencode
@@ -932,10 +806,6 @@ async fn reply_inline(ctx: &ResumeCtx, prompt: &WirePrompt, answer: &PromptAnswe
     v2::reply(ctx, &endpoint, prompt, answer).await
 }
 
-/// Session mode → opencode built-in agent name. `Plan` runs the read-only
-/// `plan` agent (denies edits, allows inspection); everything else runs the
-/// default `build` agent. The permission-reply behavior (surface vs auto-reply)
-/// is a separate axis handled in `handle_prompt_event`.
 fn opencode_agent(plan_mode: bool) -> &'static str {
     if plan_mode {
         "plan"
@@ -1016,8 +886,6 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
     if let Some(model) = ctx.model.as_deref() {
         crate::commands::up::model_feed::ensure_offered(model)?;
     }
-    // Native permission and question requests die with their turn. Clear any
-    // crash/restart leftovers before a new live request can be surfaced.
     ctx.host.resolve_stale_prompts(&ctx.session_id, true)?;
 
     let native_session = match ctx.native_session_id.clone() {
@@ -1045,10 +913,6 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
     v2::run_turn(ctx, store, binary, database).await
 }
 
-/// OpenCode assistant `tokens` occupying the context window:
-/// `input + output + reasoning + cache.read + cache.write`. Returns `None` when
-/// the object is absent, and `None` (not `Some(0)`) when every field is zero —
-/// the early `message.updated` events carry an all-zero placeholder.
 fn opencode_native_usage(tokens: &Value) -> crate::store::TokenUsage {
     let field = |name| tokens.get(name).and_then(Value::as_u64);
     let cache_read_tokens = tokens.pointer("/cache/read").and_then(Value::as_u64);
@@ -1067,7 +931,6 @@ fn opencode_native_usage(tokens: &Value) -> crate::store::TokenUsage {
     }
 }
 
-/// The dollars OpenCode reports a step or message cost.
 fn opencode_cost(value: &Value) -> Option<crate::store::Cost> {
     value
         .get("cost")
@@ -1087,12 +950,7 @@ fn opencode_used_tokens(tokens: Option<&Value>) -> Option<u64> {
     (total > 0).then_some(total)
 }
 
-/// Surface a prompt card; the caller commits it so it renders before the turn
-/// resumes. The card's `native_id` (the reply target) is also its `WirePart`
-/// id, so the user's answer round-trips back to the right request.
 fn surface_card(ctx: &mut TurnCtx, card: WirePrompt) {
-    // `native_id` is always set by permission_card/question_card (opencode
-    // requires the request id); the fallback id only guards a malformed payload.
     let part_id = card
         .native_id
         .clone()

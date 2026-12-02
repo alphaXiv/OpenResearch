@@ -95,16 +95,12 @@ pub(super) struct SetupRequest {
     action: Action,
     #[serde(default)]
     trigger: Trigger,
-    /// Continue into the user's shell once the command has run (settings play button).
     #[serde(default)]
     shell: bool,
-    /// The provider OpenCode's own sign-in starts at, skipping its picker.
     provider: Option<String>,
-    /// The Claude Code or Codex profile a sign-in signs in, in place of the user's own CLI.
     profile: Option<String>,
 }
 
-/// Only OpenCode's sign-in takes a provider, and only an id that cannot read as a flag.
 fn provider_allowed(request: &SetupRequest) -> bool {
     request.provider.as_deref().is_none_or(|provider| {
         request.harness == "opencode"
@@ -113,7 +109,6 @@ fn provider_allowed(request: &SetupRequest) -> bool {
     })
 }
 
-/// A profile only signs in, and only to its own agent.
 fn profile_allowed(request: &SetupRequest) -> bool {
     request.profile.as_deref().is_none_or(|profile| {
         matches!(request.action, Action::Login)
@@ -172,7 +167,6 @@ pub(super) async fn connect(
         .await;
         let message = match result {
             Ok(harness) => {
-                // Login rejection caches must not mask a successful new login.
                 if request.harness == "claude-code" && request.profile.is_none() {
                     state.claude.clear_runtime_rejection();
                 }
@@ -206,15 +200,10 @@ async fn run(
     request: &SetupRequest,
     attempt: &SetupAttempt,
     size: &mut PtySize,
-    // Set once a command actually ran: the env its follow-up shell must share.
     follow_up: &mut FollowUp,
 ) -> Result<crate::local::harness::HarnessInfo, String> {
     let mut run_command = true;
-    // Held, not terminal: an install whose optional launch failed still counts,
-    // but only against evidence this command changed something.
     let mut command_failure: Option<CommandFailure> = None;
-    // Only an install can be credited past a nonzero exit, and only if it put a
-    // binary where there was none; login/update need no baseline.
     let installed_before = match request.action {
         Action::Install => was_installed(&request.harness).await,
         Action::Login | Action::Update => true,
@@ -269,8 +258,6 @@ async fn run(
                     update_command(&request.harness)
                 }
                 .unwrap();
-                // Codex's page signs in through a server on this machine's localhost, which a
-                // browser on the laptop cannot reach; a code typed on its page signs in anywhere.
                 let browser_elsewhere = state.remote_instance_id.is_some()
                     || std::env::var_os("SSH_CONNECTION").is_some();
                 if request.harness == "codex"
@@ -296,8 +283,6 @@ async fn run(
             match prepared {
                 Ok(lease) => lease,
                 Err(error) => {
-                    // Preparation runs before any terminal exists, so this is an
-                    // executable/database fault, not a failed login attempt.
                     attempt.record(
                         "failed",
                         "detect",
@@ -322,7 +307,6 @@ async fn run(
                 args.extend(["-p".into(), provider.clone()]);
             }
         }
-        // The lease ends with `run`; the follow-up shell only inherits the path.
         let mut env: Vec<_> = lease
             .as_ref()
             .map(|lease| vec![("OPENCODE_DB", lease.path().as_os_str().to_owned())])
@@ -382,13 +366,9 @@ async fn run(
     }
     let verified = setup_verified(request, harness.as_ref());
     if let Some(failure) = command_failure {
-        // Only a brand-new working install overrides the failure (codex
-        // installs, then its optional launch fails); a binary that was already
-        // there proves nothing about a command that exited nonzero.
         if let Some(harness) = harness
             .take_if(|h| verified && fresh_install(request.action, installed_before, Some(h)))
         {
-            // One terminal event, with the failed step still visible on it.
             attempt.record(
                 "succeeded",
                 "verify",
@@ -418,15 +398,12 @@ async fn run(
         .unwrap_or_else(|| "Could not verify coding agent setup. Re-check and retry.".into()))
 }
 
-/// What the setup socket reads in a command's output while it runs.
 #[derive(Default)]
 pub(super) struct TerminalScreen {
-    /// The command's work is done once its output matches, though it keeps running.
     pub(super) completed: Option<fn(&str) -> bool>,
     pub(super) sign_in: Option<SignInPage>,
 }
 
-/// A nonzero exit, held until the attempt's one terminal outcome is decided.
 struct CommandFailure {
     message: String,
     exit_code: u32,
@@ -435,8 +412,6 @@ struct CommandFailure {
 
 type FollowUp = Option<Vec<(&'static str, std::ffi::OsString)>>;
 
-/// Run `(program, args)` in the setup terminal. A fault in the terminal itself
-/// ends the attempt; the exit status and output are the caller's to judge.
 async fn run_in_terminal(
     socket: &mut WebSocket,
     attempt: &SetupAttempt,
@@ -457,8 +432,6 @@ async fn run_in_terminal(
     {
         Ok(session) => session,
         Err(error) => {
-            // The error embeds the whole script; scanning it would report
-            // phrases from branches that never ran.
             attempt.record(
                 "failed",
                 "command",
@@ -490,8 +463,6 @@ async fn run_in_terminal(
     }
 }
 
-/// A clean exit is recorded now; a nonzero one is held, since one attempt must
-/// not emit both `failed` and `succeeded` and what it achieved is only known after.
 fn completed_or_failure(
     attempt: &SetupAttempt,
     status: portable_pty::ExitStatus,
@@ -514,15 +485,11 @@ fn completed_or_failure(
     })
 }
 
-/// Claude Code's and OpenCode's own updaters, which orx's copies never run.
 const MANAGED_ENV: [(&str, &str); 2] = [
     ("DISABLE_AUTOUPDATER", "1"),
     ("OPENCODE_DISABLE_AUTOUPDATE", "1"),
 ];
 
-/// Install and Update for the harnesses orx keeps copies of. An update goes
-/// through the user's own updater first; an install, or an update that cannot
-/// reach the newest release, becomes orx's copy in the cache.
 async fn managed_setup(
     socket: &mut WebSocket,
     request: &SetupRequest,
@@ -562,7 +529,6 @@ async fn managed_setup(
         )
         .await?;
         let Ok(release) = &release else {
-            // No release list: the user's updater is the only update there is.
             return Ok(completed_or_failure(attempt, status, output));
         };
         let current = managed::user_install(harness)
@@ -597,7 +563,6 @@ async fn managed_setup(
     }
 }
 
-/// The terminal prints the attempt's error itself, once the attempt ends.
 fn install_failure(step: &'static str, error: crate::error::Error) -> CommandFailure {
     let message = format!("{error:#}");
     CommandFailure {
@@ -607,8 +572,6 @@ fn install_failure(step: &'static str, error: crate::error::Error) -> CommandFai
     }
 }
 
-/// Download and place `release`, drawing its progress in the terminal. `None`
-/// when the client went away, which abandons the download.
 async fn install_with_progress(
     socket: &mut WebSocket,
     harness: &str,
@@ -665,15 +628,12 @@ async fn install_with_progress(
     }
 }
 
-/// The installations lock, once another install, removal or background update lets go of it.
-/// Ending without it ends the attempt, so this records why.
 async fn wait_for_installations(
     socket: &mut WebSocket,
     attempt: &SetupAttempt,
 ) -> Result<crate::file_lock::FileLock, String> {
     let lock_failed = |error: crate::error::Error| {
         let message = format!("{error:#}");
-        // The ingestion contract has no lock reason; spawn_failed is the nearest pre-command fault.
         attempt.record(
             "failed",
             "command",
@@ -690,7 +650,6 @@ async fn wait_for_installations(
     if let Some(lock) = managed::try_lock_installations().map_err(lock_failed)? {
         return Ok(lock);
     }
-    // The terminal line is for dashboards that predate the queue frame.
     if write_queue(socket, true).await.is_err()
         || write_terminal(
             socket,
@@ -720,13 +679,11 @@ async fn wait_for_installations(
     }
 }
 
-/// Whether the attempt is queued behind another install, for the dialog's status line.
 async fn write_queue(socket: &mut WebSocket, waiting: bool) -> Result<(), axum::Error> {
     let frame = json!({ "type": "queue", "waiting": waiting });
     socket.send(Message::Text(frame.to_string().into())).await
 }
 
-/// The same progress as data, for a client that draws a progress bar in place of the terminal.
 async fn write_progress(
     socket: &mut WebSocket,
     received: u64,
@@ -742,16 +699,10 @@ async fn write_terminal(socket: &mut WebSocket, text: &str) -> Result<(), axum::
         .await
 }
 
-/// Releases whose update through the user's own updater failed in this process,
-/// so a broken updater is not rerun every day for the same release.
 static FAILED_UPDATES: std::sync::Mutex<Vec<(&str, semver::Version)>> =
     std::sync::Mutex::new(Vec::new());
 const UPDATE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
-/// The background half of what the Update button does: the user's own install
-/// is updated once it falls behind, and orx's copy stands in when that fails or
-/// the install doesn't run. An agent the user never installed is left alone.
-/// Returns whether the binary in use changed.
 pub(super) async fn keep_current(
     harness: &'static str,
     opencode_host: &crate::local::opencode::AgentHost,
@@ -771,7 +722,6 @@ pub(super) async fn keep_current(
     {
         return Ok(false);
     }
-    // Not even the user's own updater may swap OpenCode under a running turn.
     let mut swap = None;
     if harness == "opencode" {
         match managed::OPENCODE_IN_USE.try_write() {
@@ -820,7 +770,6 @@ pub(super) async fn keep_current(
             return Ok(false);
         }
     }
-    // `install` takes its own guard.
     drop(swap);
     managed::install(
         harness,
@@ -842,15 +791,10 @@ fn runs_own_updater(harness: &str, version: &semver::Version) -> bool {
     }
 }
 
-/// A copy of another major is no stand-in for the newest release.
 fn current_copy(copy: &semver::Version, release: &managed::Release) -> bool {
     copy.major == release.version.major && *copy >= release.version
 }
 
-/// An install that produced an executable where there was none, and that
-/// executable runs. Nothing else overrides a nonzero exit: an auth or version
-/// reading that merely moved between two live probes is not evidence the
-/// command did anything.
 fn fresh_install(
     action: Action,
     installed_before: bool,
@@ -869,8 +813,6 @@ async fn was_installed(harness: &str) -> bool {
         .is_some_and(|h| h.installed && h.bin_path.is_some())
 }
 
-/// Only the fixed diagnosis goes on the wire. A failed profile preparation can name
-/// a private local path in the message shown to the user.
 #[derive(Debug)]
 enum SetupBlock {
     NoDetection,
@@ -909,10 +851,6 @@ fn setup_program(harness: &crate::local::harness::HarnessInfo) -> Result<&str, S
     })
 }
 
-/// The ingested reason, plus a fixed phrase naming which predicate failed —
-/// `not_ready` alone cannot tell a stale executable from a signed-out CLI.
-/// The phrase is one of `safe_error_excerpt`'s allowlisted literals, so it
-/// classifies without widening the ingestion schema or leaking local text.
 fn verify_reason(
     action: Action,
     harness: Option<&crate::local::harness::HarnessInfo>,
@@ -927,14 +865,11 @@ fn verify_reason(
     if h.install_broken {
         return ("not_ready", "agent is installed but failed to run");
     }
-    // A local config/database fault reports `Unsupported`, which would otherwise
-    // be filed as an out-of-date agent; no command repairs either one.
     if h.needs_config_repair {
         return ("not_ready", "agent configuration needs repair");
     }
     match h.auth_state {
         HarnessAuthState::NeedsLogin => ("not_ready", "agent is not signed in"),
-        // A credential the harness will actually send could not be verified.
         HarnessAuthState::Unknown => (
             "not_ready",
             h.cursor_status_error
@@ -951,9 +886,6 @@ fn verify_reason(
     }
 }
 
-/// The OS cause of a spawn failure, with the command line stripped. The error
-/// reads `CreateProcessW "<program> …<arguments>…" failed: <cause>`; only the
-/// text after the final `failed:` describes what the OS refused.
 fn spawn_failure_cause(error: &str) -> String {
     error
         .rsplit_once("failed:")
@@ -962,8 +894,6 @@ fn spawn_failure_cause(error: &str) -> String {
         .to_string()
 }
 
-/// Whether the onboarding's unattended setup installs OpenCode, for its free models: while OpenCode is missing or
-/// broken, whatever else is installed. A healthy install is only re-checked; `None` when the agents can't be read.
 fn automatic_install_needed(payload: &Value) -> Option<bool> {
     let opencode = payload["harnesses"]
         .as_array()?
@@ -995,7 +925,6 @@ fn setup_verified(
     }
 }
 
-// The interactive CLI stays open after login; verify auth after its chat prompt appears.
 fn antigravity_prompt_ready(output: &str) -> bool {
     output.contains("Antigravity CLI") && output.contains("for shortcuts")
 }

@@ -1,4 +1,3 @@
-// Host processes inherit the host environment and the recorded run environment.
 #![allow(clippy::disallowed_methods)]
 #![cfg(unix)]
 
@@ -23,7 +22,6 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-/// fcntl ownership is per process, so run mutations also need thread exclusion.
 pub(crate) fn run_mutex(dir: &Path) -> io::Result<Arc<Mutex<()>>> {
     static RUNS: OnceLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> = OnceLock::new();
     let dir = fs::canonicalize(dir)?;
@@ -56,7 +54,6 @@ pub fn read_json<T: DeserializeOwned>(path: &Path) -> io::Result<T> {
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
-/// Rename publishes only complete, synced receipts, including on shared filesystems.
 pub fn publish(path: &Path, value: &impl Serialize) -> io::Result<()> {
     publish_bytes(path, &serde_json::to_vec(value)?)
 }

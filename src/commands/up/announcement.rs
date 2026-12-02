@@ -1,7 +1,3 @@
-//! The banner openresearch.sh's admins publish to every orx: one message, an optional link and a last
-//! day. `orx up` keeps the feed current and the dashboard reads it from `/api/announcement`, which
-//! leaves out a banner the user dismissed on this machine.
-
 use std::time::Duration;
 
 use axum::Json;
@@ -22,8 +18,6 @@ pub(super) static FEED: PublicFeed = PublicFeed {
     absent: Some(r#"{"announcement":null}"#),
 };
 
-/// What orx reads of the feed. Its fields only grow: unknown ones are ignored, and an announcement
-/// this orx can't read is dropped rather than failing the feed.
 #[derive(Debug, Default, Deserialize)]
 struct Feed {
     #[serde(default, deserialize_with = "known_item")]
@@ -37,7 +31,6 @@ struct Announcement {
     message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     link: Option<Link>,
-    /// The last day to show it; the dashboard compares it with the user's own day.
     #[serde(skip_serializing_if = "Option::is_none")]
     until: Option<Day>,
 }
@@ -107,7 +100,6 @@ pub(super) fn spawn_refresh() {
     FEED.spawn_refresh::<Feed, _, _>(|| async {});
 }
 
-/// The live announcement unless the user dismissed it here.
 pub(super) async fn announcement() -> ApiResult {
     let shown = match FEED.read::<Feed>()?.announcement {
         Some(live) if !Store::open()?.announcement_dismissed(&live.id)? => Some(live),
@@ -121,7 +113,6 @@ pub(super) struct DismissReq {
     id: String,
 }
 
-/// Hides announcement `id` on this machine for good.
 pub(super) async fn dismiss_announcement(Json(req): Json<DismissReq>) -> ApiResult {
     let id = bounded_label(&req.id).ok_or_else(|| {
         bad_request(format!(

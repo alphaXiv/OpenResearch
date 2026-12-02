@@ -1,24 +1,3 @@
-//! Claude Code harness.
-//!
-//! Chat: one *resident* `claude --print --input-format stream-json` child per
-//! chat session (`local::claude::ClaudeHost`), reused across turns — each turn
-//! sends one user message and folds the child's stream-json output, from the
-//! `--replay-user-messages` echo of that message (the turn's start boundary —
-//! see `belongs_to_current_turn`) until a `result` event. The child persists
-//! (stable `session_id`, stdin held open), collapsing the old spawn-per-turn
-//! overhead; a config change (permission mode
-//! / effort / bridge), interrupt, or crash respawns it with `--resume`. The
-//! playbook rides `--append-system-prompt-file`; the permission mode is
-//! `--permission-mode` from the session's setting (`auto`/`bypassPermissions` — see
-//! `options`). AskUserQuestion / ExitPlanMode surface as interactive cards: the
-//! turn ends on them and the user's answer resumes the session — except in plan
-//! mode, where the `orx mcp` bridge holds both open mid-turn and the answer
-//! continues the same turn.
-//!
-//! Detection: `claude auth status --json` is the readiness source of truth.
-//! `~/.claude.json` contributes display metadata only after that live check;
-//! `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` remain credential fallbacks.
-
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
@@ -53,18 +32,10 @@ use crate::local::usage::{
     remaining_percent, PlanExtraUsage, PlanWindow, Read, Snapshot, Unanswered,
 };
 
-/// Harness-wide effort choices when no model-specific catalog is available.
 const CLAUDE_EFFORT_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
-/// `ultracode` — the session mode that selects `xhigh` effort plus standing
-/// dynamic-workflow orchestration. NOT the same as `ultrathink` (a prompt
-/// keyword) or Codex's `ultra`. The CLI models it as a *mode*, not an effort
-/// level: `list_models` never includes it in `supportedEffortLevels`, even on
-/// versions whose `--effort` accepts it — which is why support is detected by
-/// [`probe_auth_and_ultracode`] rather than read from the catalog.
 const CLAUDE_ULTRACODE: &str = "ultracode";
 
-/// Includes Anthropic's multi-process refresh-token and sleep/wake fixes.
 const MIN_CLAUDE_VERSION: (u64, u64, u64) = (2, 1, 211);
 
 const AUTH_STATUS_TIMEOUT: Duration = Duration::from_secs(10);
@@ -78,11 +49,7 @@ pub(crate) struct AuthProbe {
     pub sequence: u64,
     pub failed_check: bool,
     reported_method_present: bool,
-    /// Signed in with a token from the environment, which may bill a plan or the API.
     token: bool,
-    /// The CLI answered with a saved login that an environment credential
-    /// overrides — proven, not inferred from an `Unknown` a timeout also
-    /// produces. No login or update command can repair it.
     pub credential_conflict: bool,
 }
 
@@ -193,13 +160,10 @@ async fn probe_auth_at(bin: &Path, sequence: u64, home: Option<&Path>) -> AuthPr
     profile_env(&mut cmd, home);
     match super::detect::detect_spawn_output_timed(cmd, AUTH_STATUS_TIMEOUT).await {
         Some(Ok(out)) => parse_auth_status(out.status.code(), &out.stdout, sequence),
-        // A timeout or a spawn failure: no evidence of anything, least of all a
-        // credential conflict.
         _ => AuthProbe::unknown(sequence),
     }
 }
 
-/// The profile's sign-in and model catalog.
 pub(crate) async fn profile_auth(bin: Option<&Path>, home: &Path, version: Option<&str>) -> Value {
     let (probe, ultracode) = match bin {
         Some(bin) => {
@@ -252,10 +216,6 @@ pub(crate) async fn profile_auth(bin: Option<&Path>, home: &Path, version: Optio
     entry
 }
 
-/// The environment-credential overlay both auth paths share. Headless Claude
-/// gives ANTHROPIC_* credentials precedence over a saved subscription login.
-/// If status still reports OAuth in that environment, it has only verified
-/// leftover OAuth metadata, not the credential the worker will actually send.
 fn apply_env_credential_override(mut probe: AuthProbe, home: Option<&Path>) -> AuthProbe {
     if probe.token {
         probe.method = token_method(home);
@@ -276,8 +236,6 @@ fn apply_env_credential_override(mut probe: AuthProbe, home: Option<&Path>) -> A
     probe
 }
 
-/// Claude reports a `claude setup-token` and an ANTHROPIC_AUTH_TOKEN alike, so the variables
-/// it reads, its user settings' `env` included, tell a plan from the API; neither found is unknown.
 fn token_method(home: Option<&Path>) -> Option<&'static str> {
     let home = home.map_or_else(
         || native_store::claude_home(NativeStore::Legacy),
@@ -329,8 +287,6 @@ fn gate_oauth_version(mut probe: AuthProbe, version: Option<&str>) -> AuthProbe 
     probe
 }
 
-/// Polled on a timer by the auth monitor, so it must not re-probe every
-/// candidate: `find_claude` already returns the executable detection selected.
 pub(crate) async fn current_auth_state() -> AuthProbe {
     let sequence = next_auth_sequence();
     match find_claude() {
@@ -361,24 +317,6 @@ pub(crate) fn external_provider(method: Option<&str>, provider: Option<&str>) ->
     method == Some("thirdParty") || provider.is_some_and(|provider| provider != "firstParty")
 }
 
-/// One child answering both detection questions: `--effort ultracode`
-/// exercises the argument parser while `auth status` answers readiness — on
-/// Windows each spawn of the ~200MB binary costs seconds, so folding them
-/// halves the probe count. A CLI too old for `ultracode` prints the warning
-/// and exits before the subcommand runs; that case is detected by the
-/// missing JSON and the auth probe is retried without the flag.
-///
-/// The parser is the only truthful surface for `ultracode` support. Every
-/// enumeration the CLI offers lies about this value: `--help` lists five
-/// tiers on versions that accept six; the warning's own "Valid values:"
-/// list omits `ultracode` on versions that accept it; and `list_models`
-/// never advertises it (see [`CLAUDE_ULTRACODE`]). Probing the parser
-/// replaces a hard-coded version gate — the boundary (2.1.202 rejects /
-/// 2.1.203 accepts, bisected across every published version in between) is
-/// now discovered per install instead of pinned.
-///
-/// Any failure reports unsupported: a missing choice is a smaller harm than a
-/// choice that silently runs at the default effort.
 async fn probe_auth_and_ultracode(
     bin: &Path,
     sequence: u64,
@@ -404,13 +342,11 @@ async fn probe_auth_and_ultracode(
     let ultracode = out.status.success() && !warned;
     let mut probe = parse_auth_status(out.status.code(), &out.stdout, sequence);
     if warned && probe.state == HarnessAuthState::Unknown {
-        // The parser rejected `--effort` and never reached `auth status`.
         probe = probe_auth_at(bin, sequence, home).await;
     }
     (apply_env_credential_override(probe, home), ultracode)
 }
 
-/// Points a probe at a profile's home and its own Keychain entry.
 fn profile_env(cmd: &mut Command, home: Option<&Path>) {
     if let Some(home) = home {
         cmd.env("CLAUDE_CONFIG_DIR", home)
@@ -418,15 +354,6 @@ fn profile_env(cmd: &mut Command, home: Option<&Path>) {
     }
 }
 
-/// The `list_models` catalog, the same data Claude's `/model` menu renders.
-/// This is the Claude analogue of codex's `model/list` and opencode's
-/// `models --verbose`; a curated table here shipped effort tiers on Haiku,
-/// which the catalog says supports none.
-///
-/// Any failure, a CLI too old for the subtype included, returns `None` and the
-/// caller reports an unavailable catalog. The raw payload comes back unparsed:
-/// the ultracode probe decides the parse, and detection runs both children
-/// concurrently.
 async fn claude_models_response(bin: PathBuf, home: Option<PathBuf>) -> Option<Value> {
     claude_control(bin, home, json!({ "subtype": "list_models" }))
         .await
@@ -434,21 +361,13 @@ async fn claude_models_response(bin: PathBuf, home: Option<PathBuf>) -> Option<V
         .ok()
 }
 
-/// One control request on a throwaway `--print` stream-json child: spawn,
-/// write the request, read until its `control_response` (skipping stream
-/// noise), then close its input and let it exit, since it may be saving a
-/// sign-in it refreshed. The inner `Err` is the response the CLI sent instead
-/// of an answer.
 async fn claude_control(
     bin: PathBuf,
     home: Option<PathBuf>,
     request: Value,
 ) -> std::result::Result<std::result::Result<Value, Value>, Unanswered> {
-    // Detached: a caller that gives up must not drop, and so kill, a child saving a sign-in.
     let (answered, answer) = tokio::sync::oneshot::channel();
     tokio::spawn(async move {
-        // Acquire the spawn lane before the deadline — queue time must not spend
-        // the child's execution budget.
         let permit = super::detect::detect_spawn_permit().await;
         if answered.is_closed() {
             return;
@@ -487,7 +406,6 @@ async fn claude_control(
         };
         let mut lines = BufReader::new(stdout).lines();
 
-        // The block owns `stdin`, so the child's input closes as soon as it answers.
         let reply = tokio::time::timeout_at(deadline, async {
             let mut stdin = stdin;
             use tokio::io::AsyncWriteExt;
@@ -527,14 +445,11 @@ async fn claude_control(
         .unwrap_or(Err(Unanswered::TimedOut));
         let _ = answered.send(reply);
         crate::process::let_probe_exit(child, lines.into_inner()).await;
-        // The lane stays taken until the child is gone.
         drop(permit);
     });
     answer.await.unwrap_or(Err(Unanswered::Closed))
 }
 
-/// The account's plan limits from `get_usage`, which Claude Code marks
-/// experimental: a shape this can't read is a failed read, never a guess.
 pub(crate) async fn read_plan(bin: PathBuf, home: Option<PathBuf>, subscription: bool) -> Read {
     let request = json!({ "subtype": "get_usage", "skip_behaviors": true });
     match claude_control(bin.clone(), home, request).await {
@@ -557,7 +472,6 @@ pub(crate) async fn read_plan(bin: PathBuf, home: Option<PathBuf>, subscription:
     }
 }
 
-/// `get_usage`'s answer, as far as the plan needs it.
 #[derive(Deserialize)]
 struct GetUsage {
     rate_limits_available: bool,
@@ -582,8 +496,6 @@ struct UsageWindow {
 }
 
 impl UsageWindow {
-    /// None without a utilization: the window is unknown, so it is left out rather than drawn
-    /// full.
     fn left(self, minutes: u64, model: Option<&str>) -> Option<PlanWindow> {
         Some(PlanWindow {
             minutes: Some(minutes),
@@ -601,7 +513,6 @@ struct ModelWindow {
     window: UsageWindow,
 }
 
-/// Amounts in minor units: cents for the dollar.
 #[derive(Deserialize)]
 struct ExtraUsage {
     is_enabled: Option<bool>,
@@ -615,7 +526,6 @@ fn parse_plan(usage: &Value, subscription: bool) -> Read {
         return Read::Failed("Claude Code reported usage in a form orx can't read yet.".into());
     };
     if !usage.rate_limits_available {
-        // A subscription whose limits can't be read, such as a `claude setup-token`'s, is still a plan.
         return if subscription {
             Read::Plan(Snapshot {
                 plan: billing_label(usage.subscription_type.as_deref(), None, None),
@@ -691,14 +601,6 @@ pub(crate) async fn external_model_catalog(
         .unwrap_or_default()
 }
 
-/// The Full pass's probes on one binary. Auth and the ultracode parser check
-/// share a single child (`probe_auth_and_ultracode`). The `list_models`
-/// catalog child is only useful to a signed-in CLI, so it launches
-/// speculatively only where file/env evidence says a login exists — a
-/// signed-out install would just abort it after burning seconds of CPU the
-/// other harnesses' probes need. When the live auth verdict surprises the
-/// evidence (e.g. a login in an OS credential store), the catalog child is
-/// launched late instead.
 async fn claude_spec_probes(bin: PathBuf, sequence: u64) -> (AuthProbe, bool, Option<Value>) {
     let login_evidence = has_oauth_credentials() || has_api_credential();
     let models = login_evidence.then(|| {
@@ -714,7 +616,6 @@ async fn claude_spec_probes(bin: PathBuf, sequence: u64) -> (AuthProbe, bool, Op
         probe_auth_and_ultracode(&bin, sequence, None),
     )
     .await;
-    // External provider enumeration is deferred so auth can settle first.
     let external = external_provider(auth.method, auth.provider.as_deref());
     let models = match models {
         Some(task) if auth.state == HarnessAuthState::Ready && !external => {
@@ -722,8 +623,6 @@ async fn claude_spec_probes(bin: PathBuf, sequence: u64) -> (AuthProbe, bool, Op
         }
         Some(task) => {
             task.abort();
-            // Await teardown so the aborted probe's timing row lands in the
-            // fill's sink before the pass can drain it.
             let _ = task.await;
             None
         }
@@ -755,17 +654,6 @@ pub(crate) fn claude_default_model(result: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// `list_models` response → per-model `ModelInfo`. Split from the transport
-/// for testability.
-///
-/// * `value` is the id the CLI's own picker submits (aliases like `sonnet`,
-///   `opus[1m]`), so it's what we store and pass back as `--model`.
-/// * Model-less and hybrid planning aliases are excluded.
-/// * A model without `supportedEffortLevels` (Haiku) gets an empty list, which
-///   hides the reasoning picker — same absent-vs-empty contract as opencode.
-/// * `ultracode` is appended where the CLI accepts it (see
-///   [`probe_auth_and_ultracode`]) and the model reaches `xhigh`, since the
-///   mode is documented as `xhigh` + dynamic workflows.
 fn parse_claude_model_list(result: &Value, ultracode: bool) -> Vec<ModelInfo> {
     let Some(models) = result.get("models").and_then(Value::as_array) else {
         return Vec::new();
@@ -785,11 +673,6 @@ fn parse_claude_model_list(result: &Value, ultracode: bool) -> Vec<ModelInfo> {
             if ultracode && efforts.contains(&"xhigh") {
                 efforts.push(CLAUDE_ULTRACODE);
             }
-            // The catalog's `displayName` is unversioned ("Opus"); the version
-            // lives in the description's first `·` segment ("Opus 4.8 with 1M
-            // context · Best for everyday, complex tasks"). Promote that
-            // segment to the display name and keep the rest as the blurb, so
-            // the picker leads with the resolved version.
             let (name, blurb) = match m.get("description").and_then(Value::as_str) {
                 Some(desc) => match desc.split_once('·') {
                     Some((head, tail)) => (Some(head.trim()), Some(tail.trim())),
@@ -805,10 +688,6 @@ fn parse_claude_model_list(result: &Value, ultracode: bool) -> Vec<ModelInfo> {
                 .and_then(Value::as_str)
                 .map(str::to_string);
             info.context_window = m.get("contextWindow").and_then(Value::as_u64);
-            // Claude reports no default *tier* because its unset default isn't
-            // one: with adaptive thinking, the CLI scales effort per request.
-            // Name the sentinel row for what actually runs — preselecting a
-            // fixed tier here would pin behavior the user never asked for.
             if m.get("supportsAdaptiveThinking") == Some(&Value::Bool(true)) {
                 if let Some(choices) = info.reasoning_levels.as_mut() {
                     if let Some(sentinel) = choices.first_mut() {
@@ -823,12 +702,8 @@ fn parse_claude_model_list(result: &Value, ultracode: bool) -> Vec<ModelInfo> {
 
 pub struct ClaudeCode;
 
-/// Override inherited launch metadata so children identify OpenResearch.
 pub(crate) const CLAUDE_ENTRYPOINT: &str = "openresearch";
 
-/// Either credential Claude Code accepts. `ANTHROPIC_AUTH_TOKEN` is the one a
-/// custom `ANTHROPIC_BASE_URL` gateway uses, so detecting only the api key
-/// reports those working setups as signed out.
 pub(super) const CLAUDE_CREDENTIAL_VARS: [&str; 2] = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
 
 fn has_api_credential() -> bool {
@@ -837,9 +712,6 @@ fn has_api_credential() -> bool {
         .any(|key| super::detect::api_key(key).is_some())
 }
 
-/// Turn Claude's private billing enum into a stable user-facing label. Unknown
-/// values are deliberately hidden: exposing a new server-side enum verbatim is
-/// both confusing and makes the dashboard depend on an undocumented contract.
 fn billing_label(
     subscription: Option<&str>,
     tier: Option<&str>,
@@ -858,21 +730,11 @@ fn billing_label(
     }
 }
 
-/// One headless request on a throwaway `claude -p` child, mirroring how
-/// Claude Code titles its own conversations with a cheap background model.
-/// Deliberately *not* the session's resident child — a request there would
-/// pollute the real conversation history. `--no-session-persistence` keeps
-/// the throwaway request unrecorded.
-///
-/// `--model haiku`/`sonnet` are CLI model aliases of the kind we already pass
-/// through from the catalog; a CLI too old to know them exits non-zero, and
-/// the error carries what it printed.
 async fn claude_one_shot(bin: &Path, request: OneShot<'_>) -> Result<String> {
     let out = claude_one_shot_output(bin, request, &[]).await?;
     Ok(String::from_utf8_lossy(&out).into_owned())
 }
 
-/// A one-shot's reply and usage from `-p --output-format json`: one result object.
 async fn claude_one_shot_reply(bin: &Path, request: OneShot<'_>) -> Result<OneShotReply> {
     let out = claude_one_shot_output(bin, request, &["--output-format", "json"]).await?;
     claude_result_reply(&out)
@@ -927,25 +789,13 @@ async fn claude_one_shot_output(
         "--max-turns",
         "1",
         "--no-session-persistence",
-        // A one-shot needs no tools and no MCP: booting the user's servers
-        // for a single request would cost far more than the request itself.
-        // With no tools to call, `--max-turns 1` can't be spent on a tool use.
-        // The empty list is the documented "disable all tools" form; an older
-        // CLI that rejects it exits non-zero, so the caller keeps its fallback.
         "--strict-mcp-config",
         "--tools",
         "",
-        // Only the home's own settings: a project's, found in any folder above the working
-        // directory (a `.claude` in the user's home among them), would bring its memory along.
         "--setting-sources",
         "user",
-        // Nor the user's hooks: a sound, a notification or a hook's output on every look.
         "--settings",
         r#"{"disableAllHooks":true}"#,
-        // Replace the agent system prompt: the default hauls ~8.5k tokens of
-        // Claude Code scaffolding into a request that ignores it (measured
-        // 8.5k → 1.9k input for titles). Latency is unchanged — the ~3s is
-        // node boot plus one API round trip — but every request gets cheaper.
         "--system-prompt",
         request.system,
     ])
@@ -954,8 +804,6 @@ async fn claude_one_shot_output(
     .stdout(Stdio::piped())
     .stderr(Stdio::piped())
     .kill_on_drop(true)
-    // Hermetic: run outside any repo so the child doesn't ingest the server
-    // cwd's CLAUDE.md / settings into a request that carries its own context.
     .current_dir(std::env::temp_dir());
     prepare_env(&mut cmd);
     cmd.env("CLAUDE_CODE_ENTRYPOINT", CLAUDE_ENTRYPOINT);
@@ -979,21 +827,16 @@ async fn claude_one_shot_output(
             "claude",
         )
     };
-    // A one-shot brings its own context: the user's memory, skills and plugins would add
-    // thousands of tokens to every request.
     cmd.env(
         "CLAUDE_CONFIG_DIR",
         native_store::prepare_claude_one_shot(&home, name)?,
     );
-    // Plain text only — an ANSI-colorizing CLI (or a synced FORCE_COLOR) would
-    // otherwise write escape codes straight into the reply.
     cmd.env("NO_COLOR", "1");
     let deadline = tokio::time::Instant::now() + request.timeout;
     let out = crate::process::agent_output_by(cmd.spawn()?, deadline)
         .await
         .ok_or_else(|| anyhow!("timed out after {}s", request.timeout.as_secs()))??;
     if !out.status.success() {
-        // A JSON result says why in its own words.
         let said = serde_json::from_slice::<Value>(&out.stdout).ok();
         if said
             .as_ref()
@@ -1015,39 +858,23 @@ async fn claude_one_shot_output(
     Ok(out.stdout)
 }
 
-/// Every `claude` install, in preference order.
 pub(super) fn claude_candidates() -> Vec<PathBuf> {
     let own = crate::config::home_dir().map(|home| home.join(".claude").join("local"));
     installs("claude", own)
 }
 
-/// The executable detection selected, else `claude` on PATH / the drop
-/// locations. Sync callers (chat, one-shot) cannot probe, so reading detection's
-/// choice is what keeps them off a stale launcher it already skipped.
 pub(crate) fn find_claude() -> Option<PathBuf> {
     super::detect::selected_bin("claude-code", claude_candidates())
 }
 
-/// The first candidate that runs and is new enough for the OAuth gate — an
-/// update writes to `~/.local/bin` while a pre-`MIN_CLAUDE_VERSION` `claude`
-/// keeps its earlier PATH slot, which would report `Unsupported` forever.
 pub(super) async fn find_claude_working() -> Option<(PathBuf, super::detect::BinProbe)> {
     super::detect::select_working("claude-code", claude_candidates(), Some(MIN_CLAUDE_VERSION))
         .await
 }
 
 impl ClaudeCode {
-    /// `snapshot` skips the catalog probes (`ultracode`, `list_models`) and
-    /// leaves models empty until the background full pass
-    /// replaces it. It also skips the `--version` spawn — install is decided
-    /// by discovery alone — and answers auth from files/env first, falling
-    /// back to `auth status` only where a login could live in a credential
-    /// store the filesystem cannot see (macOS Keychain, Windows).
     async fn detect_at(&self, snapshot: bool) -> Option<HarnessInfo> {
         let mut info = HarnessInfo::new(self.id(), self.name());
-        // The Full pass overlaps the catalog/auth children with the
-        // `--version` sweep — each spawn costs seconds, so sequencing them
-        // made the fill their sum.
         let mut spec_probes = None;
         if snapshot {
             super::detect::record_selected(
@@ -1076,8 +903,6 @@ impl ClaudeCode {
             .map(|(auth, ultracode, models)| (Some(auth), ultracode, models))
             .unwrap_or((None, false, None));
         info.claude_ultracode = ultracode;
-        // The CLI owns OAuth and Keychain refresh. Its live status decides
-        // whether this harness can run; a broken binary would only fail it too.
         if info.installed && !info.install_broken {
             let bin = info.bin_path.as_deref().map(Path::new);
             let probe = match (bin, snapshot) {
@@ -1097,7 +922,6 @@ impl ClaudeCode {
             info.needs_config_repair = probe.credential_conflict;
             if info.auth_state == HarnessAuthState::Ready {
                 info.authenticated = true;
-                // A token's account is not the saved login's, whose files may be left over.
                 if probe.method == Some("oauth") && !probe.token {
                     let credential_tier = if cfg!(target_os = "macos") {
                         None
@@ -1139,10 +963,7 @@ impl ClaudeCode {
 
         info.agent_ready = info.ready();
         if info.agent_ready {
-            // The resident child is only spawnable once the CLI is ready.
             info.supports_steering = true;
-            // The speculated `list_models` response is parsed here, where the
-            // ultracode verdict has landed.
             info.configured_model = configured_model(&crate::local::native_store::claude_home(
                 crate::local::native_store::NativeStore::Legacy,
             ))
@@ -1166,10 +987,6 @@ impl ClaudeCode {
                 "Update Claude Code to 2.1.211 or newer, then re-check this agent.".to_string(),
             );
         } else if info.installed {
-            // A saved OAuth login overridden by the environment credential is
-            // flagged where it is proven (`effective_auth_probe`): `claude auth
-            // login` succeeds and changes nothing, so the recovery is to fix the
-            // credential, not to sign in again.
             info.agent_note = Some(match info.auth_state {
                 HarnessAuthState::Unknown if info.needs_config_repair =>
                     "Claude Code could not verify the effective `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`. Fix or unset it, then re-check this agent.".to_string(),
@@ -1185,8 +1002,6 @@ impl ClaudeCode {
     }
 }
 
-/// Compaction re-reads the whole conversation, so it needs more room than a
-/// control request but far less than a turn.
 const CLAUDE_COMPACT_TIMEOUT: Duration = Duration::from_secs(180);
 
 #[async_trait]
@@ -1270,8 +1085,6 @@ impl Harness for ClaudeCode {
         Ok(CompactOutcome::Native)
     }
 
-    /// The resident child holds stdin open, so a second stream-json user
-    /// message reaches the turn already running.
     fn supports_steering(&self) -> bool {
         true
     }
@@ -1300,7 +1113,6 @@ impl Harness for ClaudeCode {
         false
     }
 
-    /// `--tools ""` leaves the child no tool to call, and `--strict-mcp-config` no server.
     fn runs_without_tools(&self) -> bool {
         true
     }
@@ -1311,9 +1123,6 @@ impl Harness for ClaudeCode {
     }
 
     fn options(&self) -> HarnessOptions {
-        // Claude owns planning as one of its five native permission modes. The
-        // permission bridge makes Manual and Accept edits actionable in
-        // headless mode instead of letting their prompts die unseen.
         HarnessOptions::none()
             .with_permission_choices(
                 vec![
@@ -1334,21 +1143,9 @@ impl Harness for ClaudeCode {
                 "auto",
                 PlanActivation::Permission,
             )
-            // Harness-wide fallback only, and deliberately the conservative
-            // five: `options()` is static and can't see the detected CLI
-            // version, so `ultracode` is added per-model in `detect` where the
-            // version IS known. The default is `Default` (no `--effort` at all),
-            // so the CLI's own configured effort survives (issue #123).
             .with_reasoning_levels(&CLAUDE_EFFORT_LEVELS)
     }
 
-    /// Two resume paths. A card the permission bridge surfaced mid-turn
-    /// (`native_id` set) settles the held bridge request — the still-running
-    /// turn unblocks in place ([`ResumeAction::Handled`]), except plan
-    /// approval, which interrupts the paused plan turn and resumes via a new
-    /// message under the approved mode. An end-turn card (no `native_id`)
-    /// resumes by sending a *new user message* under `--resume` (see
-    /// `run_turn`); a denied permission is the one case with no resume.
     async fn resume_from_prompt(
         &self,
         ctx: &ResumeCtx,
@@ -1356,11 +1153,6 @@ impl Harness for ClaudeCode {
         answer: &PromptAnswer,
     ) -> Result<ResumeAction> {
         if let Some(native_id) = &prompt.native_id {
-            // The bridge request lives inside a running turn; once that turn is
-            // gone the card is stale. Normally `PendingGuard` resolves it at
-            // turn teardown, but a process crash/restart skips that — leaving
-            // a zombie card that renders actionable and swallows every answer
-            // forever. Collapse it store-side before reporting the miss.
             if !ctx.is_busy().await {
                 ctx.host
                     .resolve_zombie_prompt(&ctx.session_id, &answer.prompt_id);
@@ -1368,9 +1160,6 @@ impl Harness for ClaudeCode {
             }
             let note = answer.note.as_deref().filter(|s| !s.trim().is_empty());
             return match (prompt.kind.as_str(), answer.approve) {
-                // Mid-turn tool approval: answer the held request; the turn
-                // keeps streaming. The CLI requires updatedInput on an allow —
-                // echo the card's recorded input.
                 ("permission", true) => {
                     ctx.host.settle_permission(
                         native_id,
@@ -1394,13 +1183,6 @@ impl Harness for ClaudeCode {
                     )?;
                     Ok(ResumeAction::Handled { plan_mode: None })
                 }
-                // Deny the held ExitPlanMode. With a note it's a revision
-                // request — the model revises the plan in the same turn. With
-                // no note it's a plain REJECTION (the strip's Reject button):
-                // tell the model to stop, not to improvise a revision (or a
-                // "what should change?" question card). The wording is
-                // `synthesize_resume`'s plan-deny arm verbatim — one source
-                // for both delivery shapes.
                 ("plan", false) => {
                     let (message, _) = synthesize_resume("plan", answer);
                     ctx.host.settle_permission(
@@ -1409,11 +1191,6 @@ impl Harness for ClaudeCode {
                     )?;
                     Ok(ResumeAction::Handled { plan_mode: None })
                 }
-                // Plan approval: don't settle the held request — the paused
-                // plan turn gets interrupted (respond()'s SendMessage arm) and
-                // replaced by a fresh implementation turn under the approved
-                // mode, reusing the proven --resume machinery. The drained
-                // bridge request is denied into the dying child, harmlessly.
                 ("plan", true) => {
                     let (text, mode) = synthesize_resume("plan", answer);
                     check_full_access(mode)?;
@@ -1437,15 +1214,9 @@ impl Harness for ClaudeCode {
             };
         }
 
-        // A denied permission closes the card without resuming; every other
-        // answer continues the session.
         if prompt.kind == "permission" && !answer.approve {
             return Ok(ResumeAction::Nothing);
         }
-        // Likewise a note-less plan REJECTION on an end-turn card: the turn is
-        // already over — resuming just to say "stop" would end in fresh text
-        // that `should_synthesize_plan` turns into ANOTHER card, so Reject
-        // could never dismiss the strip. Close the card with no resume.
         if prompt.kind == "plan"
             && !answer.approve
             && answer.note.as_deref().is_none_or(|s| s.trim().is_empty())
@@ -1463,8 +1234,6 @@ impl Harness for ClaudeCode {
             Some(mode) => Some(mode),
             None => session_mode()?,
         })?;
-        // Reject an empty resume (e.g. a question answered with no selection and
-        // no note) so `respond` leaves the card actionable.
         if text.trim().is_empty() {
             return Err(anyhow!("no answer provided"));
         }
@@ -1500,11 +1269,6 @@ impl Harness for ClaudeCode {
     }
 }
 
-/// The skill roots of every plugin installed in Claude Code, labeled with the
-/// plugin's own name. Keyed off `installed_plugins.json`, whose `installPath` is
-/// the only thing that knows whether an install resolved to the version cache or
-/// a marketplace checkout — and which of the marketplace's plugins are actually
-/// installed rather than merely on offer.
 fn installed_plugin_skills_dirs(config_home: &Path) -> Vec<(String, PathBuf)> {
     let manifest = config_home.join("plugins").join("installed_plugins.json");
     let Ok(text) = std::fs::read_to_string(&manifest) else {
@@ -1518,8 +1282,6 @@ fn installed_plugin_skills_dirs(config_home: &Path) -> Vec<(String, PathBuf)> {
     };
     let mut out: Vec<(String, PathBuf)> = Vec::new();
     for (key, installs) in plugins {
-        // Keys are `<plugin>@<marketplace>`, and a plugin name can itself be
-        // scoped (`@acme/tools@market`) — so the marketplace is the last `@`.
         let label = key.rsplit_once('@').map_or(key.as_str(), |(name, _)| name);
         let Some(installs) = installs.as_array() else {
             continue;
@@ -1529,8 +1291,6 @@ fn installed_plugin_skills_dirs(config_home: &Path) -> Vec<(String, PathBuf)> {
                 continue;
             };
             let root = PathBuf::from(path);
-            // Only absolute installs; a relative path would resolve against the
-            // server's working dir, which is not what the manifest meant.
             if !root.is_absolute() {
                 continue;
             }
@@ -1545,16 +1305,12 @@ fn installed_plugin_skills_dirs(config_home: &Path) -> Vec<(String, PathBuf)> {
     out
 }
 
-/// Where Claude Code loads one plugin's skills from: `skills/`, plus each
-/// directory the manifest's `skills` field adds (a folder of skills or a single
-/// skill folder), or the root itself when it is a lone skill.
 fn plugin_skill_roots(root: &Path) -> Vec<PathBuf> {
     let Ok(real_root) = root.canonicalize() else {
         return Vec::new();
     };
     let manifest = root.join(".claude-plugin/plugin.json");
     let declared = if manifest.exists() {
-        // Claude Code refuses the whole plugin over a manifest it can't parse.
         let paths = std::fs::read_to_string(&manifest)
             .ok()
             .and_then(|text| serde_json::from_str::<Value>(&text).ok())
@@ -1570,13 +1326,11 @@ fn plugin_skill_roots(root: &Path) -> Vec<PathBuf> {
         return vec![root.to_path_buf()];
     }
     let mut dirs = Vec::new();
-    // Claude Code confines manifest paths only; it follows a `skills/` symlink anywhere.
     let skills = root.join("skills");
     if skills.is_dir() {
         dirs.push(skills);
     }
     for dir in declared.into_iter().map(|path| root.join(path)) {
-        // A missing path, or a symlink out of the plugin, is skipped alone.
         let inside = dir
             .canonicalize()
             .is_ok_and(|real| real.starts_with(&real_root));
@@ -1587,9 +1341,6 @@ fn plugin_skill_roots(root: &Path) -> Vec<PathBuf> {
     dirs
 }
 
-/// The manifest's `skills` paths, normalized, or `None` when Claude Code would
-/// reject the plugin: an entry that isn't a string, isn't `./`-relative, or
-/// leaves the root.
 fn manifest_skill_paths(manifest: &Value) -> Option<Vec<PathBuf>> {
     let paths = match manifest.get("skills") {
         None => return Some(Vec::new()),
@@ -1615,9 +1366,6 @@ fn manifest_skill_paths(manifest: &Value) -> Option<Vec<PathBuf>> {
         .collect()
 }
 
-/// Internal policy → Claude Code `--permission-mode` value. Each provider-owned
-/// choice already uses the CLI spelling. `Auto` is the default when the session
-/// hasn't picked one.
 pub(crate) fn claude_permission_mode(mode: Option<PermissionMode>) -> &'static str {
     match mode.unwrap_or(PermissionMode::Auto) {
         PermissionMode::Ask => "manual",
@@ -1628,9 +1376,6 @@ pub(crate) fn claude_permission_mode(mode: Option<PermissionMode>) -> &'static s
     }
 }
 
-/// Whether Claude may run with full access on this machine. Claude Code refuses
-/// its skip-permissions flags as root unless `IS_SANDBOX=1` declares the machine
-/// disposable, so as root that needs the user's confirmation first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FullAccess {
     Allowed,
@@ -1648,7 +1393,6 @@ pub(crate) fn full_access() -> FullAccess {
     }
 }
 
-/// Bypass permissions was asked for as root before the user confirmed it.
 #[derive(Debug)]
 pub(crate) struct RootBypassUnconfirmed;
 
@@ -1664,7 +1408,6 @@ impl std::fmt::Display for RootBypassUnconfirmed {
 
 impl std::error::Error for RootBypassUnconfirmed {}
 
-/// Refuses `mode` when it is bypass and Claude may not bypass permissions here yet.
 pub(crate) fn check_full_access(mode: Option<PermissionMode>) -> Result<()> {
     if mode == Some(PermissionMode::Bypass) && full_access() == FullAccess::NeedsRootConsent {
         return Err(RootBypassUnconfirmed.into());
@@ -1691,14 +1434,8 @@ pub(crate) fn uses_permission_bridge(mode: Option<PermissionMode>) -> bool {
     )
 }
 
-/// Path (relative to the worktree) of the native-hook settings file we write and
-/// pass via `--settings`. Lives under the same agent dir as the playbook, which
-/// is already git-excluded.
 const PLAN_SETTINGS_REL: &str = ".openresearch/agent/claude-plan-settings.json";
 
-/// Directory (relative to the worktree) of the MCP configs wiring the
-/// `orx mcp` bridge, one per chat: chats sharing a worktree spawn at once,
-/// and each config names its own chat. Same git-excluded agent dir.
 const MCP_CONFIG_DIR_REL: &str = ".openresearch/agent";
 
 pub(crate) fn write_settings(repo: &std::path::Path, plan: bool) -> Result<PathBuf> {
@@ -1727,8 +1464,6 @@ pub(crate) fn write_settings(repo: &std::path::Path, plan: bool) -> Result<PathB
         .collect();
     let mut settings =
         serde_json::json!({"hooks":{"PreToolUse":hooks}, "permissions":{"allow":allow, "ask":ask}});
-    // Dev data lives under the checkout (dev.ts), so Claude would load its
-    // CLAUDE.md, which also suppresses a test repo's own AGENTS.md.
     if cfg!(debug_assertions) {
         if let Ok(checkout) = crate::paths::canonicalize(env!("CARGO_MANIFEST_DIR")) {
             let checkout = checkout.to_string_lossy();
@@ -1746,11 +1481,6 @@ pub(crate) fn write_settings(repo: &std::path::Path, plan: bool) -> Result<PathB
     Ok(path)
 }
 
-/// Write the chat's `--mcp-config` file and return its path: alphaXiv always,
-/// and with `gate` the `orx mcp` bridge (this same binary), whose env
-/// block carries the `orx up` port, the session id, and a fresh per-child
-/// token minted at spawn — everything the resident bridge needs to relay
-/// requests back to the running server for the child's whole life.
 pub(crate) fn write_mcp_config(
     repo: &std::path::Path,
     session_id: &str,
@@ -1767,8 +1497,6 @@ pub(crate) fn write_mcp_config(
             "type": "stdio",
             "command": orx,
             "args": ["mcp"],
-            // Orchestration tools are few and needed unprompted, so they
-            // skip tool search.
             "alwaysLoad": true,
             "env": {
                 "ORX_UP_PORT": up_port.to_string(),
@@ -1794,24 +1522,10 @@ pub(crate) fn write_mcp_config(
     Ok(path)
 }
 
-/// Session reasoning id → Claude's `--effort` value.
-///
-/// Only the `default` sentinel (and an absent level) send nothing; every other
-/// value is forwarded. The composer only offers what `list_models` reported
-/// for the selected model (plus a probe-verified `ultracode`), so an allowlist
-/// here would drop tiers a future catalog genuinely advertises — the same
-/// policy as `codex_reasoning` for catalog models and `opencode_variant`.
-/// Claude is also the gentlest harness to forward into: an unknown value warns
-/// on stderr and runs at the default effort rather than failing the turn.
 fn claude_effort(level: Option<&str>) -> Option<&str> {
     level.filter(|l| *l != REASONING_DEFAULT_ID)
 }
 
-/// The follow-up message + resume mode for an answered Claude prompt — Claude's
-/// resume strategy: a prompt ends the turn and the answer becomes a *new user
-/// message* that continues via `--resume`. `ChatHost` validates `resume_mode`
-/// against Claude's advertised choices before this helper parses it; an absent
-/// id falls through to the per-kind default.
 pub(crate) fn synthesize_resume(
     kind: &str,
     req: &PromptAnswer,
@@ -1824,12 +1538,9 @@ pub(crate) fn synthesize_resume(
             if let Some(note) = note {
                 text.push_str(&format!("\n\nAdditional guidance: {note}"));
             }
-            // Approving a plan means leaving plan mode; default to `auto`.
             (text, chosen.or(Some(PermissionMode::Auto)))
         }
         "plan" => {
-            // Stay in plan mode. With a note it's a revision request; without
-            // one it's a plain rejection — stop, don't guess at revisions.
             let text = note
                 .map(|n| format!("Keep refining the plan: {n}"))
                 .unwrap_or_else(|| {
@@ -1852,18 +1563,10 @@ pub(crate) fn synthesize_resume(
             (text, chosen.or(Some(PermissionMode::Bypass)))
         }
         "question" if !req.approve => (SKIPPED_QUESTION_MESSAGE.to_string(), None),
-        // question (or anything else): feed the selection back as the user's reply.
         _ => (req.contextualized_answer(req.plain_answer_text()), None),
     }
 }
 
-/// Whether a finished plan-mode turn needs a synthesized plan card: the model
-/// presented its plan as plain text without calling ExitPlanMode (and without
-/// asking a question), and the turn didn't error. Without a card the user is
-/// stranded — only a plan-card answer switches the resume mode, so a plain
-/// chat reply would resume still in plan mode. A trivial Q&A turn in plan mode
-/// also gets a card: in plan mode the only exit *is* a plan answer, so the
-/// card is always the recourse.
 pub(crate) fn should_synthesize_plan(
     plan_mode: bool,
     saw_prompt: bool,
@@ -1873,7 +1576,6 @@ pub(crate) fn should_synthesize_plan(
     plan_mode && !saw_prompt && !errored && !final_text.trim().is_empty()
 }
 
-/// ExitPlanMode → a `plan` prompt (its `input.plan` is the proposed markdown).
 fn plan_prompt(name: &str, input: Option<&Value>) -> Option<WirePrompt> {
     if name != "ExitPlanMode" {
         return None;
@@ -1899,7 +1601,6 @@ fn question_answer_input(prompt: &WirePrompt, answer: &PromptAnswer) -> Result<V
         .clone()
         .ok_or_else(|| anyhow!("question input is missing"))?;
     if !answer.approve {
-        // The batch continues; an entirely skipped call is denied by the host.
         input["answers"] = serde_json::json!({});
         return Ok(input);
     }
@@ -1915,11 +1616,6 @@ fn question_answer_input(prompt: &WirePrompt, answer: &PromptAnswer) -> Result<V
     Ok(input)
 }
 
-/// AskUserQuestion → a `question` prompt. Claude's schema is
-/// `{questions: [{question, header, options: [{label, description}], multiSelect}]}`;
-/// The bridge presents each question separately and collects the whole batch. Also
-/// used by the plan-mode bridge (`ChatHost::request_permission`, via the
-/// harness re-export) to build the held mid-turn question card.
 pub(crate) fn question_prompt(name: &str, input: Option<&Value>) -> Option<WirePrompt> {
     if name != "AskUserQuestion" {
         return None;
@@ -1961,7 +1657,6 @@ pub(crate) fn question_prompt(name: &str, input: Option<&Value>) -> Option<WireP
     })
 }
 
-/// Claude's tool inputs are snake_case; the UI summarizes via `filePath`.
 fn normalize_input(input: &Value) -> Value {
     let mut input = input.clone();
     if let Some(obj) = input.as_object_mut() {
@@ -1972,7 +1667,6 @@ fn normalize_input(input: &Value) -> Value {
     input
 }
 
-/// tool_result content: plain string or [{type: "text", text}] blocks.
 fn result_text(content: &Value) -> String {
     match content {
         Value::String(s) => s.clone(),
@@ -1996,7 +1690,6 @@ fn replays_user_message(event: &Value, text: &str) -> bool {
     replayed_text(event) == Some(text)
 }
 
-/// The text of a `user` event shaped like a replayed stdin message.
 fn replayed_text(event: &Value) -> Option<&str> {
     if event.get("type").and_then(Value::as_str) != Some("user") {
         return None;
@@ -2014,12 +1707,6 @@ fn replayed_text(event: &Value) -> Option<&str> {
     }
 }
 
-/// Whether an event is part of the turn we submitted, tracked through
-/// `saw_user_echo`: everything before the child echoes our user message is
-/// `--resume`/startup replay of prior-session output, if any — fatally
-/// including a stale `result` that would end the turn instantly. The echo
-/// itself is consumed (returns `false`); everything after it belongs to the
-/// turn.
 pub(crate) fn belongs_to_current_turn(event: &Value, text: &str, saw_user_echo: &mut bool) -> bool {
     if *saw_user_echo {
         return true;
@@ -2034,73 +1721,26 @@ fn observe_turn_boundary(event: &Value, text: &str, saw_user_echo: &mut bool) ->
     (belongs, !had_user_echo && *saw_user_echo)
 }
 
-/// The per-turn state `apply_event` folds each stream-json line into. Kept
-/// store-free so the caller (not the fold) owns every side effect — the native
-/// session id is committed only after an accepted attempt, and every flush happens there
-/// too, which is what lets the fold run against a bare `TurnCtx::test_stub()` in
-/// the fixture tests. A checkpoint saves it, so its fields only grow.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct TurnState {
-    /// Whether this child was spawned with the `orx mcp` bridge active. With the
-    /// bridge on, ExitPlanMode / AskUserQuestion come from the bridge (held,
-    /// mid-turn-answerable), so their `tool_use` renders nothing.
     bridge_active: bool,
-    /// At least one `result` event has landed. With background tasks a turn
-    /// spans several segments, each with its own result — this validates the
-    /// stream ended shaped like a turn, not that a given result was terminal.
     saw_result: bool,
-    /// An interactive card was surfaced this turn (suppresses the synthesized
-    /// plan card — see `should_synthesize_plan`).
     saw_prompt: bool,
-    /// The turn ended with a genuine failure (drives the error path).
     turn_errored: bool,
-    /// Claude's typed headless auth failure. Its synthetic assistant text is
-    /// suppressed and the resident child is quarantined by the caller.
     auth_failed: bool,
     usage_limited: bool,
-    /// Any real output or tool activity makes transparent resubmission unsafe.
     had_activity: bool,
-    /// An `assistant` event this turn already stamped `cache_warmed_at`.
     cache_warmed_this_turn: bool,
-    /// An `assistant` event this turn already reported `cache_ttl_secs`.
     cache_ttl_seen_this_turn: bool,
-    /// The last non-empty assistant text block — the plan, if the model wrote
-    /// one as plain text. A resumed turn reads it back from the transcript.
     #[serde(skip)]
     last_text: String,
-    /// The provisional native session id from the latest `system/init` or
-    /// `result`. An auth-failed attempt never commits it to the store.
     native_session_id: Option<String>,
-    /// The newest main-loop message in that session, where a fork ending at
-    /// this turn branches it (`--resume-session-at`).
     native_message_id: Option<String>,
-    /// The in-flight assistant message id from the stream's `message_start` —
-    /// deltas carry only a block `index`, so this is what keys them to the
-    /// same `{mid}-{index}` part ids the final complete `assistant` event
-    /// upserts.
     stream_mid: Option<String>,
-    /// Per sub-agent (keyed by `parent_tool_use_id`), the in-flight message id of
-    /// that sub-agent's stream — the child equivalent of `stream_mid`, so two
-    /// concurrent sub-agents' deltas key to distinct child part ids.
     sub_stream_mid: std::collections::HashMap<String, String>,
-    /// Content blocks already consumed from prior `assistant` events, keyed
-    /// per message id (subagent events namespaced by `parent_tool_use_id`) —
-    /// see the `assistant` arm for why this offset exists.
     assistant_blocks_seen: HashMap<String, usize>,
-    /// Background sub-agents (and, in a spawned helper, background shell
-    /// commands) started this turn that haven't reached their terminal
-    /// `task_notification` yet, keyed by task_id.
-    /// A `result` while entries remain is a segment boundary, not the end of
-    /// the turn — the CLI auto-resumes with the task's report once it
-    /// finishes, and ending the turn there would silently drop that whole
-    /// continuation. The tool_use_id keeps the spawning part `running` (the
-    /// async launch acknowledgement would otherwise complete it at launch and
-    /// kill every running indicator while the task works).
     pending_tasks: HashMap<String, PendingTask>,
-    /// Whether any background task ran this turn (stays true after completion)
-    /// — gates the post-result grace wait for the auto-resume segment, which
-    /// can trail the result even when every task already finished.
     saw_background_task: bool,
 }
 
@@ -2110,23 +1750,10 @@ struct PendingTask {
     tool_use_id: Option<String>,
 }
 
-/// The spawning `Task` tool_use id for a sub-agent event (`parent_tool_use_id`),
-/// or `None` for a main-loop event. Claude Code tags every sub-agent
-/// `stream_event`/`assistant`/`user` with this — and its value *is* the Task
-/// part's WirePart id, so it directly names the spawn part the sub-agent's
-/// transcript hangs under (no thread→part map needed, unlike Codex).
 fn subagent_parent(event: &Value) -> Option<&str> {
     event.get("parent_tool_use_id").and_then(Value::as_str)
 }
 
-/// Route a sub-agent `assistant` message's content blocks into the spawning Task
-/// part's `children` (ids namespaced by `parent` so concurrent sub-agents can't
-/// collide). Mirrors the main-loop block handling minus the interactive-prompt /
-/// bridge special-casing, which only applies to the main session. `start` is the
-/// message-cumulative index of this event's first block: the CLI emits one
-/// `assistant` event per content block (see the main-loop arm), so each event
-/// continues the message where the last left off — the offset shifts the ids,
-/// it does NOT skip elements of this event's (usually single-element) array.
 fn apply_subagent_blocks(
     ctx: &mut TurnCtx,
     parent: &str,
@@ -2145,8 +1772,6 @@ fn apply_subagent_blocks(
                 }
             }
             Some("thinking") => {
-                // An empty text/thinking block (encrypted reasoning) must not
-                // mint an invisible child part, nor blank one the deltas built.
                 let text = block.get("thinking").and_then(Value::as_str).unwrap_or("");
                 if !text.is_empty() {
                     ctx.upsert_child(parent, WirePart::reasoning(ns(&format!("{mid}-{i}")), text));
@@ -2186,12 +1811,6 @@ fn apply_subagent_blocks(
     }
 }
 
-/// Fold one stream-json output object into the turn's transcript + `TurnState`.
-/// Pure w.r.t. the store — touches only `ctx.assistant.parts` (via the TurnCtx
-/// helpers) and `state` — so it is fixture-tested against `TurnCtx::test_stub()`.
-/// Returns `true` when this event is the terminal `result` (the caller stops
-/// the recv loop). Native-session-id application and flushing are the caller's
-/// job, keeping this store-free.
 fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool {
     let kind = event.get("type").and_then(Value::as_str);
     if matches!(kind, Some("user" | "assistant")) && subagent_parent(event).is_none() {
@@ -2200,32 +1819,14 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
         }
     }
     match kind {
-        // Partial-message deltas (opt-in via --include-partial-messages): the
-        // text/thinking streams token by token instead of landing as one block
-        // when the complete `assistant` event arrives. Deltas build a part
-        // under the same `{mid}-{index}` id that the assistant event upserts,
-        // so the authoritative full text simply overwrites the accumulated
-        // one (the `assistant` arm reconstructs the block index from a
-        // running offset). That overwrite (and part ordering) leans on two stream-protocol
-        // invariants: the stream's message id equals the assistant events',
-        // and a block's `index` is its position in the message's content,
-        // with blocks streamed in ascending order.
         Some("stream_event") => {
-            // A subagent's nested stream carries `parent_tool_use_id` (the id of
-            // the spawning Task tool_use — which is the Task part's own id). Its
-            // deltas stream into that part's `children`; a main-loop delta (no
-            // parent) streams into the top-level transcript as before.
             let parent = subagent_parent(event);
             let inner = event.get("event").unwrap_or(&Value::Null);
             match inner.get("type").and_then(Value::as_str) {
                 Some("message_start") => {
-                    // An interrupt kills the child before `assistant`; the model is known here.
                     if let Some(message) = inner.get("message") {
                         record_message(ctx, message);
                     }
-                    // Sub-agent streams have their own message ids; namespace the
-                    // stream mid per parent so a concurrent sub-agent's deltas
-                    // don't collide with the main stream's.
                     if let Some(mid) = inner.pointer("/message/id").and_then(Value::as_str) {
                         match parent {
                             Some(p) => {
@@ -2265,21 +1866,12 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
                     let Some(text) = delta.get(field).and_then(Value::as_str) else {
                         return false;
                     };
-                    // An empty delta has nothing to append and must not mint a
-                    // part: an empty part renders nothing but still breaks
-                    // tool-run grouping in the UI. Encrypted-reasoning models
-                    // (e.g. Fable) stream exactly this — every `thinking_delta`
-                    // is empty, the payload rides in `signature_delta`. (The UI
-                    // also skips invisible parts, for transcripts stored before
-                    // this guard existed; both layers are required.)
                     if text.is_empty() {
                         return false;
                     }
                     state.had_activity = true;
                     match parent {
                         Some(p) => {
-                            // Namespace the child id by parent so two sub-agents'
-                            // block indices can't collide.
                             let id = format!("{p}:{mid}-{index}");
                             ctx.append_child_text(p, &id, text, || {
                                 if reasoning {
@@ -2325,8 +1917,6 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
                     }
                 }
             }
-            // The task's real end: retire it and stamp the spawn part terminal
-            // — the async-launch tool_result deliberately left it `running`.
             Some("task_notification") => {
                 if let Some(id) = event.get("task_id").and_then(Value::as_str) {
                     let task = state.pending_tasks.remove(id);
@@ -2340,9 +1930,6 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
                                 let ok = status == Some("completed");
                                 part_state.status = if ok { "completed" } else { "error" }.into();
                                 if !ok {
-                                    // Give the failure a real message — the
-                                    // spawn tool's own result was only the
-                                    // launch acknowledgement.
                                     part_state.error = Some(
                                         event
                                             .get("summary")
@@ -2408,14 +1995,6 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
-            // The CLI emits one `assistant` event per content block (a
-            // single-element `content` array), so each event continues the
-            // message where the last left off; a message's first event starts
-            // at offset 0, so a single full-content array behaves the same.
-            // The counter trusts the CLI to emit each block exactly once, in
-            // order — the events carry no wire index to cross-check. A
-            // subagent's events (parent_tool_use_id set) get their own
-            // namespace so they can never advance the main message's offset.
             let parent = subagent_parent(event).map(str::to_string);
             let offset_key = match parent.as_deref() {
                 Some(parent) => format!("{parent}:{mid}"),
@@ -2426,10 +2005,6 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
                 .get(&offset_key)
                 .copied()
                 .unwrap_or(0);
-            // A sub-agent's message: route its blocks into the spawning Task
-            // part's `children` (namespaced ids, same offset), never into the
-            // top-level transcript, and skip prompt-card / usage handling (a
-            // sub-agent drives neither the main interactive flow nor its meter).
             if let Some(parent) = parent.as_deref() {
                 apply_subagent_blocks(ctx, parent, &mid, offset, &blocks);
                 state
@@ -2445,7 +2020,6 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
                         if !text.trim().is_empty() {
                             state.last_text = text.to_string();
                         }
-                        // Empty-block guard, same as the thinking arm below.
                         if !text.is_empty() {
                             state.had_activity = true;
                             ctx.upsert_part(WirePart::text(format!("{mid}-{i}"), text));
@@ -2470,15 +2044,6 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
                             .map_or_else(|| format!("{mid}-{i}"), str::to_string);
                         let name = block.get("name").and_then(Value::as_str).unwrap_or("");
                         let input = block.get("input");
-                        // ExitPlanMode / AskUserQuestion surface as interactive
-                        // prompt cards instead of plain tool rows, and the user's
-                        // choice resumes the session. With the bridge active,
-                        // BOTH cards come from the bridge instead (held,
-                        // mid-turn-answerable). ExitPlanMode then renders NOTHING:
-                        // the denial that carries the user's answer back would
-                        // paint a spurious error row once the tool_result lands.
-                        // The AskUserQuestion row marks where in the turn the
-                        // dashboard shows its card, `perm_{id}…`.
                         if state.bridge_active && name == "ExitPlanMode" {
                             continue;
                         }
@@ -2489,10 +2054,6 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
                             state.saw_prompt = true;
                             ctx.upsert_part(WirePart::prompt(id, prompt));
                         } else {
-                            // Preserve children: a Task tool_use re-sent after its
-                            // sub-agent already streamed must not drop the nested
-                            // transcript. (Plain tools have no children, so this is
-                            // an ordinary upsert for them.)
                             ctx.upsert_part_preserving_children(WirePart {
                                 id,
                                 kind: "tool".into(),
@@ -2515,16 +2076,9 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
                     _ => {}
                 }
             }
-            // Advance by the content-array length, not a render count: a
-            // bridge-suppressed ExitPlanMode/AskUserQuestion or an unknown
-            // block type still occupies its position in the message.
             state
                 .assistant_blocks_seen
                 .insert(offset_key, offset + blocks.len());
-            // Per-message usage gives live updates during multi-step turns; the
-            // window arrives later on `result`, so report the token count only.
-            // (Sub-agent messages returned early above, so their smaller counts
-            // never reach — and never clobber — the main session's meter.)
             let usage = event.pointer("/message/usage");
             if let Some(used) = claude_used_tokens(usage) {
                 state.had_activity |= used > 0;
@@ -2543,16 +2097,12 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
             }
         }
         Some("user") => {
-            // The replay of a steer marks where the model read it.
             if let Some(text) = replayed_text(event).filter(|_| subagent_parent(event).is_none()) {
                 if let Some(steer) = ctx.pending_steer_sent_as(text) {
                     ctx.record_steer(&steer);
                 }
                 return false;
             }
-            // Synthetic tool-result turns: complete the matching tool part. A
-            // sub-agent's tool_result carries the bare `tool_use_id`; its part
-            // lives in the spawning Task part's children under the namespaced id.
             let parent = subagent_parent(event);
             let blocks = event
                 .pointer("/message/content")
@@ -2576,13 +2126,6 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
                     Some(p) => format!("{p}:{tool_id}"),
                     None => tool_id.to_string(),
                 };
-                // An async spawn's immediate acknowledgement ("Async agent
-                // launched…") is not the call's real end — the agent is still
-                // running, and completing the part here would kill every
-                // running indicator for it. It's internal metadata, not a
-                // report, so it isn't stored either; the terminal
-                // task_notification stamps the part. (Sync spawns are never
-                // pending here: their task_notification precedes this result.)
                 let launch_ack = parent.is_none()
                     && !is_error
                     && state
@@ -2623,7 +2166,6 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
                 );
             }
             state.saw_result = true;
-            // Resume mints a fresh session id per turn — track the latest.
             if let Some(sid) = event.get("session_id").and_then(Value::as_str) {
                 state.native_session_id = Some(sid.to_string());
             }
@@ -2692,8 +2234,6 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
     false
 }
 
-/// When the limit a `rate_limit_info` names resets, in epoch ms; Claude Code gives seconds. None
-/// for a limit on one model, which leaves the account's other models working.
 fn rate_limit_reset_at(info: &Value) -> Option<i64> {
     if matches!(
         info["rateLimitType"].as_str(),
@@ -2729,7 +2269,6 @@ fn mark_stream_final(ctx: &mut TurnCtx, state: &TurnState) {
     }
 }
 
-/// One native message's model and usage snapshot, recorded even when only one is reported.
 fn record_message(ctx: &TurnCtx, message: &Value) {
     let (Some(id), model, usage) = (
         message.get("id").and_then(Value::as_str),
@@ -2754,7 +2293,6 @@ fn record_message(ctx: &TurnCtx, message: &Value) {
             input_tokens: field("input_tokens")
                 .and_then(|input| input.checked_add(field("cache_read_input_tokens")?))
                 .and_then(|input| input.checked_add(field("cache_creation_input_tokens")?)),
-            // Assistant output is a partial subtotal; terminal modelUsage includes reasoning.
             output_tokens: field("output_tokens"),
             cache_read_tokens: field("cache_read_input_tokens"),
             cache_write_tokens: field("cache_creation_input_tokens"),
@@ -2764,7 +2302,6 @@ fn record_message(ctx: &TurnCtx, message: &Value) {
     );
 }
 
-/// Per model: its running totals for the process, and what Claude Code says they cost.
 fn claude_result_usage_samples(
     event: &Value,
 ) -> Vec<(
@@ -2804,9 +2341,6 @@ fn claude_result_usage_samples(
         .collect()
 }
 
-/// Sum the four token buckets of a Claude `usage` object into the context-window
-/// occupancy of that request (input + cache read + cache write + output).
-/// Returns `None` when the object is absent or carries none of the fields.
 fn claude_used_tokens(usage: Option<&Value>) -> Option<u64> {
     let usage = usage?;
     let field = |name: &str| usage.get(name).and_then(Value::as_u64);
@@ -2822,8 +2356,6 @@ fn claude_used_tokens(usage: Option<&Value>) -> Option<u64> {
     Some(keys.iter().filter_map(|k| field(k)).sum())
 }
 
-/// The lifetime of the cache this request wrote, read off the API's per-TTL
-/// write buckets; `None` for a request that only read the cache.
 fn claude_cache_ttl_secs(usage: Option<&Value>) -> Option<u64> {
     let written = |bucket: &str| {
         usage
@@ -2831,7 +2363,6 @@ fn claude_cache_ttl_secs(usage: Option<&Value>) -> Option<u64> {
             .and_then(Value::as_u64)
             .is_some_and(|tokens| tokens > 0)
     };
-    // The shorter bucket wins: that part of the prompt goes cold first.
     if written("ephemeral_5m_input_tokens") {
         Some(5 * 60)
     } else if written("ephemeral_1h_input_tokens") {
@@ -2841,7 +2372,6 @@ fn claude_cache_ttl_secs(usage: Option<&Value>) -> Option<u64> {
     }
 }
 
-/// Whether this request wrote or read the prompt cache, resetting its TTL.
 fn claude_cache_touched(usage: Option<&Value>) -> bool {
     ["cache_creation_input_tokens", "cache_read_input_tokens"]
         .into_iter()
@@ -2853,11 +2383,6 @@ fn claude_cache_touched(usage: Option<&Value>) -> bool {
         })
 }
 
-/// Fold the terminal `result` event's usage into the meter: `modelUsage` reports
-/// the context window (keyed by model id — pick the turn's model, else the
-/// largest entry, so subagent models don't win); occupancy comes from the
-/// `assistant` usage already captured this turn, else the last
-/// `usage.iterations[]` entry, else the top-level `usage` aggregate.
 fn report_result_usage(ctx: &mut TurnCtx, state: &TurnState, event: &Value) -> Option<u64> {
     let model_usage = event.get("modelUsage").and_then(Value::as_object);
     let entry = model_usage.and_then(|map| {
@@ -2878,8 +2403,6 @@ fn report_result_usage(ctx: &mut TurnCtx, state: &TurnState, event: &Value) -> O
     let context_window = entry
         .and_then(|e| e.get("contextWindow"))
         .and_then(Value::as_u64);
-    // Prefer usage already captured from an `assistant` event; else fall back to
-    // the LAST iteration (the aggregate overstates a multi-iteration context).
     let last_usage = event
         .pointer("/usage/iterations")
         .and_then(Value::as_array)
@@ -2923,8 +2446,6 @@ fn commit_attempt_session(ctx: &mut TurnCtx, state: &TurnState) {
     }
 }
 
-/// The reasoning-level → `--effort` value the spawn config carries. Split out so
-/// the harness and the host agree on exactly what the child was launched with.
 fn spawn_config(ctx: &TurnCtx, native_store: NativeStore) -> SpawnConfig {
     SpawnConfig {
         permission_mode: ctx.permission_mode,
@@ -2933,28 +2454,15 @@ fn spawn_config(ctx: &TurnCtx, native_store: NativeStore) -> SpawnConfig {
         native_store,
         profile: ctx.profile.clone(),
         alphaxiv_signed_in: crate::alphaxiv::signed_in(),
-        // A failed bridge setup must respawn next turn rather than reuse a child without input.
         bridge_active: uses_permission_bridge(ctx.permission_mode) && ctx.host.up_port().is_some(),
         bin: find_claude(),
     }
 }
 
-/// Deadline for a turn's first sign of life — any stdout line at all, echo or
-/// pre-echo. A healthy child (resident or freshly spawned, `--resume`
-/// rehydration included) emits its per-turn `system`/`init` within seconds of
-/// a message; TOTAL silence this long means a wedged child (seen live: a
-/// resident child stuck in an expired-OAuth refresh). From the first line on,
-/// waits get the shared [`super::TURN_WATCHDOG`] instead (a long-running tool
-/// or an API backoff burst emits nothing for minutes, legitimately).
 const FIRST_EVENT_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// How long after a `result` to wait for the CLI's background-task auto-resume
-/// segment before declaring the turn over. The continuation is queued locally
-/// by the CLI, so it arrives within milliseconds when it exists at all.
 const BACKGROUND_RESUME_GRACE: Duration = Duration::from_secs(3);
 
-/// How far a Claude turn has got, saved with each checkpoint for a successor to go on from.
-/// Stored with the turn, so its fields only grow.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct Progress {
@@ -2962,17 +2470,13 @@ struct Progress {
     saw_user_echo: bool,
     saw_event: bool,
     folds_before_echo: bool,
-    /// The prompt, until Claude echoes it back.
     #[serde(skip_serializing_if = "Option::is_none")]
     prompt: Option<String>,
-    /// The turn's result is applied; only a segment already under way can extend it.
     finishing: bool,
-    /// Steers written to the child that it may not have read yet.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     steers: Vec<crate::local::chat::SteerMessage>,
 }
 
-/// Commits the transcript with a checkpoint at `applied`.
 fn checkpoint(
     ctx: &mut TurnCtx,
     keeper: &crate::keep::KeptHandle,
@@ -3010,7 +2514,6 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
             let sent = std::mem::take(&mut progress.steers);
             match ctx.host.hold_steers(&ctx.session_id, sent) {
                 Ok(held) => progress.steers = held,
-                // They run as queued messages instead.
                 Err(error) => eprintln!(
                     "orx up: could not hold the steers turn {} sent before the restart: {error:#}",
                     ctx.turn_id
@@ -3031,7 +2534,6 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
             (route, rx, None)
         }
         None => loop {
-            // Outside the retry budget: the check's own timeout bounds it.
             let settling = std::time::Instant::now();
             ctx.host.claude.settle_auth(&spec).await;
             if let Some(started) = ctx.orx_retry_started.as_mut() {
@@ -3092,10 +2594,7 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
             bridge_active: client.config().bridge_active,
             ..Default::default()
         },
-        // A continuation has no prompt: everything the child writes is the turn.
         saw_user_echo: resumed_alone,
-        // On a child that has served a turn, a segment it starts on its own before
-        // the prompt's echo, held or not, is folded in; its `result` ends nothing.
         folds_before_echo: route.served() && !resumed_alone,
         prompt: (!resumed_alone).then(|| ctx.text.clone()),
         ..Default::default()
@@ -3121,32 +2620,18 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
                 log.display()
             ));
         }
-        // A successor waits for the prompt's echo instead of sending it again.
         checkpoint(ctx, keeper, applied, &progress);
     }
 
-    // Absolute, so steering can't push it back: a wedged child that the user
-    // keeps typing at must still trip the detector.
     let mut deadline = tokio::time::Instant::now()
         + if progress.saw_event {
             super::TURN_WATCHDOG
         } else {
             FIRST_EVENT_TIMEOUT
         };
-    // An event received during the post-result grace wait below, replayed at
-    // the top of the next iteration.
     let mut queued: Option<TurnEvent> = None;
     loop {
         if progress.finishing {
-            // The turn goes on only into another segment's `init`: one
-            // already waiting (a second held segment) or, after background
-            // sub-agents, the report the CLI queues as a fresh segment
-            // right after the result. A quiet window means the report was
-            // already delivered in this segment; a failed turn has nothing
-            // to resume. Task updates before that `init` are applied, and
-            // a closed child just ends the finished turn. The route ends
-            // only once nothing more is queued for it, so a segment that
-            // starts as the turn ends is held for another turn, not lost.
             let grace = progress.turn.saw_background_task && !progress.turn.turn_errored;
             if grace {
                 checkpoint(ctx, keeper, applied, &progress);
@@ -3161,7 +2646,6 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
                 let event = match tokio::time::timeout_at(until, rx.recv()).await {
                     Ok(event) => event,
                     Err(_) => {
-                        // What the turn applied is durable before the reader takes over.
                         checkpoint(ctx, keeper, applied, &progress);
                         route.end(&mut rx)
                     }
@@ -3187,9 +2671,6 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
             progress.finishing = false;
             queued = Some(init);
         }
-        // A continuation stashed by the grace wait replays without waiting.
-        // Otherwise `steering` is borrowed out of `ctx` so the borrow ends with
-        // the select — the steer arm's handler needs `&mut ctx`.
         let waited = match queued.take() {
             Some(event) => Waited::Event(Ok(Some(event))),
             None => {
@@ -3208,11 +2689,6 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
                 continue;
             }
             Waited::Steer(steer) => {
-                // Released steers already run as queued messages. The child
-                // replays one when the model reads it, which records it; a
-                // failed write means the child is gone and the turn errors out.
-                // Checkpointed before the write, so a hand-off that cuts it short
-                // leaves the successor holding the steer, released if never read.
                 if ctx.host.steer_pending(&ctx.session_id, &steer.id) {
                     let host = ctx.host.clone();
                     progress
@@ -3231,8 +2707,6 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
                 deadline = tokio::time::Instant::now() + super::TURN_WATCHDOG;
                 event
             }
-            // Card think-time is unbounded by design: re-arm, or an elapsed
-            // absolute deadline would spin this arm instead of waiting.
             Waited::Event(Err(_)) if ctx.host.has_pending_permission(&ctx.session_id) => {
                 deadline = tokio::time::Instant::now()
                     + if progress.saw_event {
@@ -3280,7 +2754,6 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
                     ctx.mark_delivery(DeliveryState::Accepted);
                 }
                 if accepted_now && progress.folds_before_echo {
-                    // A folded segment's failure was its own; the prompt's result decides this turn.
                     progress.turn.turn_errored = false;
                     progress.turn.usage_limited = false;
                     progress.turn.auth_failed = false;
@@ -3302,7 +2775,6 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
                 if progress.turn.had_activity {
                     commit_attempt_session(ctx, &progress.turn);
                 }
-                // A card answered before a restart is not posted again to set this anew.
                 progress.turn.saw_prompt |= ctx.host.bridge_prompted(&ctx.session_id);
                 ctx.maybe_flush_at(keeper, applied, &progress);
             }
@@ -3340,8 +2812,6 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
     Ok((state, auth_generation))
 }
 
-/// Where the resident child compacts on its own, asked after each turn so it
-/// follows a model switch. Best effort: the next turn asks again.
 async fn report_compact_at(ctx: &mut TurnCtx, client: &crate::local::claude::ClaudeClient) {
     let request = client.control_request(json!({ "subtype": "get_context_usage" }));
     let Ok(Ok(Ok(context))) = tokio::time::timeout(Duration::from_secs(2), request).await else {
@@ -3352,7 +2822,6 @@ async fn report_compact_at(ctx: &mut TurnCtx, client: &crate::local::claude::Cla
     }
 }
 
-/// Where auto-compact fires, `Some(None)` when it is off; None when the answer can't say.
 fn compact_at(context: &Value) -> Option<Option<u64>> {
     let enabled = context.get("isAutoCompactEnabled")?.as_bool()?;
     Some(
@@ -3362,10 +2831,6 @@ fn compact_at(context: &Value) -> Option<Option<u64>> {
     )
 }
 
-/// A child that dies before echoing the prompt never read it, so the turn can
-/// be retried; it retries from a new session the handoff fills with the
-/// branch, since the CLI may not take the branch point again (an unknown
-/// message, or `--resume-session-at` gone from a newer release).
 fn abandon_fork(ctx: &mut TurnCtx, spec: &SpawnSpec, log: &Path) -> crate::error::Error {
     eprintln!(
         "orx up: Claude could not branch session={} native={:?} at={:?}",
@@ -3392,11 +2857,6 @@ fn abandon_fork(ctx: &mut TurnCtx, spec: &SpawnSpec, log: &Path) -> crate::error
 async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
     let project = ctx.project.clone();
     let session_id = ctx.session_id.clone();
-    // The modular orx skills land in the harness's session-skills dir, fresh,
-    // for this session's agent to auto-load — source of truth is the trait. Run
-    // per turn (worktree + skills refresh); the resident child re-reads the
-    // playbook only on respawn, same tradeoff as codex (see opencode.rs's
-    // playbook-freshness comment).
     let skills_dir = ClaudeCode.session_skills_dir();
     let (skills, (repo, playbook)) = tokio::task::spawn_blocking(move || {
         let skills = crate::local::user_skills::fingerprint(ClaudeCode.id());
@@ -3406,14 +2866,7 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
     .map_err(|e| anyhow!("playbook task failed: {e}"))??;
 
     let plan_mode = ctx.permission_mode == Some(PermissionMode::Plan);
-    // Clear any bridge-card flag a previous aborted turn left behind so it can't
-    // suppress this turn's fallback.
     let _ = ctx.host.take_bridge_prompted(&ctx.session_id);
-    // Sweep zombie HELD cards (native_id) a crashed/restarted process left
-    // unresolved: they can never be answered again, and once this turn makes the
-    // session busy one could capture the composer's typed-text routing. End-turn
-    // cards are deliberately left alone — they resume via --resume. A resumed
-    // turn's held cards are still live: their requests are posted again.
     if ctx.resume.is_none() {
         let _ = ctx.host.resolve_stale_prompts(&ctx.session_id, true);
     }
@@ -3539,14 +2992,6 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
         break;
     }
 
-    // The model sometimes ends a plan-mode turn with its plan as plain text and
-    // no ExitPlanMode call. Headless leaves no way out of plan mode then — only
-    // a plan-card answer switches the resume mode, so a chat "yes" would resume
-    // still read-only. Synthesize a card from the final text so approval always
-    // has a handle. A plan/permission card the bridge surfaced mid-turn counts
-    // as "saw a prompt" (e.g. keep-planning continued this same turn); a mid-turn
-    // *question* deliberately does not — its answer is no exit recourse, and the
-    // turn may still end with a texty plan.
     let saw_prompt = state.saw_prompt || ctx.host.take_bridge_prompted(&ctx.session_id);
     if should_synthesize_plan(plan_mode, saw_prompt, state.turn_errored, &state.last_text) {
         ctx.upsert_part(WirePart::prompt(

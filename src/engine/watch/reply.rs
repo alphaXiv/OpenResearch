@@ -1,11 +1,8 @@
-//! What a look's model may answer, and the checks every sentence passes before anyone reads it.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 use unicode_segmentation::UnicodeSegmentation;
 
-/// The longest run sentence, in displayed characters, at the numbers it reads now.
 pub(super) const MAX_GRAPHEMES: usize = 48;
 pub(super) const MAX_SUMMARY_GRAPHEMES: usize = 90;
 const MAX_TOKENS: usize = 12;
@@ -17,35 +14,24 @@ const MAX_EVIDENCE_BYTES: u64 = 3 * 1024;
 const MAX_NOTES: usize = 1024;
 const LIVE: char = '\u{fffc}';
 
-/// The length a look asks for: a model counts characters loosely, so it is asked for less than
-/// it is held to.
 pub(super) const fn asked(limit: usize) -> usize {
     limit - limit / 12
 }
 
-/// What one run's tokens can bind in this look.
 pub(super) struct Bindable<'a> {
     pub key: &'a str,
-    /// The view's signals, with their specs.
     pub signals: &'a Value,
-    /// Signals compared with the parent now.
     pub versus: &'a BTreeSet<String>,
     pub shown_signals: &'a Value,
     pub live: bool,
-    /// Patterns already counted for this run.
     pub counts: &'a BTreeSet<String>,
-    /// Numbers that move: no sentence may write one of these as it reads now.
     pub moving: &'a [f64],
-    /// The step it is at, which is all a number written as a step can collide with.
     pub step: Option<f64>,
-    /// Byte ranges of the log excerpts the digest showed.
     pub excerpts: &'a [(u64, u64)],
-    /// Whether the run has a sentence a `same` can keep.
     pub sentence: Option<&'a str>,
     pub setup: bool,
 }
 
-/// One run's accepted answer.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Answer {
     Line {
@@ -57,11 +43,9 @@ pub(super) enum Answer {
     Silent,
 }
 
-/// What a reply settled, and what it got wrong, in words its model is shown on a retry.
 #[derive(Debug, Default)]
 pub(super) struct Read {
     pub runs: BTreeMap<String, Answer>,
-    /// Flags retained despite invalid replies; a retry's `same` cannot dismiss a possible problem.
     pub salvaged: BTreeSet<String>,
     pub summary: Option<Answer>,
     pub notes: Option<String>,
@@ -144,10 +128,8 @@ fn plain_flag(template: &str) -> String {
     token.replace_all(template, "—").replace("**", "")
 }
 
-/// A token inside `{…}`: whose, and what it reads.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::engine) enum Token {
-    /// `{r2}` in a summary: that run's label.
     Label(String),
     Signal(Option<String>, String),
     Versus(Option<String>, String),
@@ -162,7 +144,6 @@ impl Token {
         }
     }
 
-    /// The key a sentence's bindings carry this token's value under, as the page fills it.
     pub(super) fn binding(&self) -> String {
         match self {
             Self::Label(_) => String::new(),
@@ -173,7 +154,6 @@ impl Token {
     }
 }
 
-/// Each `{…}` of a template and where it sits, or why one cannot be read.
 pub(in crate::engine) fn tokens(
     template: &str,
     summary: bool,
@@ -223,7 +203,6 @@ fn is_key(text: &str) -> bool {
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// A count pattern this orx will keep counting, or why not.
 pub(super) fn pattern(text: &str) -> Result<regex::Regex, String> {
     if text.is_empty() || text.len() > MAX_PATTERN {
         return Err(format!(
@@ -236,8 +215,6 @@ pub(super) fn pattern(text: &str) -> Result<regex::Regex, String> {
         .map_err(|error| format!("count pattern \"{text}\" is not a regex this orx reads: {error}"))
 }
 
-/// Checks `reply` against the runs it was asked about. A run's valid answer is kept even when
-/// another's is not; each mistake is said so the model can correct it.
 pub(super) fn read(
     reply: &str,
     runs: &[Bindable],
@@ -282,7 +259,6 @@ pub(super) fn read(
     }
     for run in runs {
         let answer = given.and_then(|given| given.get(run.key));
-        // A run's own sentence may name the run as the summary does; it reads the same without.
         let mut answer = answer.cloned();
         if let Some(answer) = answer.as_mut() {
             if let Some(line) = answer.get("line").and_then(Value::as_str) {
@@ -296,7 +272,6 @@ pub(super) fn read(
         let mut supports_flag = true;
         match answer_of(answer.as_ref(), run.sentence, run.setup, &mut |template| {
             let cleaned = without_comparisons(template, false, runs, Some(run));
-            // The comparison may be why the model raised the flag.
             supports_flag = cleaned == template;
             let template = cleaned.as_str();
             let (template, length_error) = check_line(template, false, runs, Some(run), render)?;
@@ -366,7 +341,6 @@ pub(super) fn read(
         match answer_of(
             object.get("summary"),
             bounds.sentence,
-            // A summary left out with none to keep is no summary yet.
             bounds.setup || bounds.sentence.is_none(),
             &mut |template| {
                 let template = without_comparisons(template, true, runs, None);
@@ -383,14 +357,11 @@ pub(super) fn read(
     read
 }
 
-/// The summary's own state: whether it has a sentence to keep.
 pub(super) struct SummaryBounds<'a> {
     pub sentence: Option<&'a str>,
     pub setup: bool,
 }
 
-/// `template` without the `{signal.vs}` tokens no parent can fill, each with the comma or space
-/// or bold markers that join it.
 fn without_comparisons(
     template: &str,
     summary: bool,
@@ -432,7 +403,6 @@ fn without_comparisons(
     kept
 }
 
-/// The reply as JSON. A model that fences it in a code block still means the JSON inside.
 fn parse(reply: &str) -> Result<Value, String> {
     let text = reply.trim();
     let text = text
@@ -519,9 +489,6 @@ fn answer_of(
     })
 }
 
-/// The shown excerpts a citation points at: each cited range stands for the lines it overlaps,
-/// so evidence only ever names bytes the look was shown, at most 12 lines and 3 KiB of them. A
-/// range that overlaps none is wrong.
 fn check_evidence(
     evidence: &[(u64, u64)],
     excerpts: &[(u64, u64)],
@@ -542,7 +509,6 @@ fn check_evidence(
     }
     cited.sort_unstable();
     cited.dedup();
-    // Past the cap a flood of cited lines keeps its first ones: they say where it began.
     let mut bytes = 0;
     cited.retain(|(from, to)| {
         bytes += to - from;
@@ -574,7 +540,6 @@ fn check_trend(
         }
         let signal =
             |(_, token): &&(std::ops::Range<usize>, Token)| matches!(token, Token::Signal(..));
-        // A trend word speaks of the signal before it, else the one it leads.
         let Some((_, token @ Token::Signal(_, name))) = found
             .iter()
             .rev()
@@ -642,7 +607,6 @@ fn check_trend(
     Ok(())
 }
 
-/// The checks of one sentence; returns the count patterns it reads.
 fn check_line(
     template: &str,
     summary: bool,
@@ -818,7 +782,6 @@ fn check_line(
         }
     }
 
-    // A flag with valid bindings can still be shown while a shorter sentence is requested.
     Ok((
         template.to_owned(),
         Some(format!(
@@ -828,8 +791,6 @@ fn check_line(
     ))
 }
 
-/// The first number written in `text` that reads as one of `moving` does now. A number written
-/// as a step ("since step 20") is a place in the run, which moves only when it is the step now.
 fn literal_moving<'a>(text: &'a str, moving: &[f64], steps: &[f64]) -> Option<&'a str> {
     let mut start = None;
     let ends = text
@@ -859,7 +820,6 @@ fn literal_moving<'a>(text: &'a str, moving: &[f64], steps: &[f64]) -> Option<&'
     None
 }
 
-/// A decimal digit in any of the scripts the app is written in, as ASCII.
 fn ascii_digit(c: char) -> Option<char> {
     let zero = ['0', '٠', '۰', '०', '০', '０']
         .into_iter()
@@ -867,8 +827,6 @@ fn ascii_digit(c: char) -> Option<char> {
     char::from_digit(c as u32 - zero as u32, 10)
 }
 
-/// Whether `lexeme`, read with `.` or `,` as its decimal point or as grouping, is one of
-/// `moving` rounded to the places it shows.
 fn matches_moving(lexeme: &str, moving: &[f64]) -> bool {
     let digits: String = lexeme
         .chars()
@@ -887,7 +845,6 @@ fn matches_moving(lexeme: &str, moving: &[f64]) -> bool {
         let Ok(value) = reading.parse::<f64>() else {
             return false;
         };
-        // Zero is where a count or a failed check rests, and a sentence says so in words.
         if value == 0.0 {
             return false;
         }

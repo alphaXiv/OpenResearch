@@ -25,12 +25,9 @@ pub struct Host {
     root: PathBuf,
     binary: PathBuf,
     binary_sha: String,
-    /// Set when the client is gone, so long waits and commands end.
     stop: Arc<AtomicBool>,
     blobs: Mutex<()>,
     signal_pages: crate::signals_rpc::Pages,
-    /// Per run: when the wrapper may be spawned again, the delay before that and how many
-    /// wrappers this host spawned for it.
     recovery: Mutex<HashMap<RunId, (Instant, Duration, u32)>>,
 }
 
@@ -53,10 +50,9 @@ impl Host {
     }
 
     pub fn handle(&self, request: Request) -> Response {
-        self.request(request).unwrap_or_else(|error| {
-            Response::Error {
+        self.request(request)
+            .unwrap_or_else(|error| Response::Error {
                 code: match error.kind() {
-                    // A full disk refuses every retry until the user frees space.
                     io::ErrorKind::InvalidInput
                     | io::ErrorKind::StorageFull
                     | io::ErrorKind::QuotaExceeded => ErrorCode::InvalidRequest,
@@ -67,8 +63,7 @@ impl Host {
                     _ => ErrorCode::Io,
                 },
                 message: error.to_string(),
-            }
-        })
+            })
     }
 
     fn exec(
@@ -82,8 +77,6 @@ impl Host {
         })
     }
 
-    /// Runs a Slurm command; one the SSH session can't find or run is the host's setup to fix,
-    /// never an unknown outcome.
     fn scheduler(
         &self,
         program: &str,
@@ -191,7 +184,6 @@ impl Host {
                     run_dir(&self.root, name)?;
                 }
                 loop {
-                    // What each run looks like is known as of the start of this look.
                     let answered_at = wall_ms();
                     let mut changes = Vec::new();
                     for name in &names {
@@ -391,7 +383,6 @@ impl Host {
                     ));
                 }
                 let sbatch = fs::read(dir.join("job.sbatch"))?;
-                // The launch was never started: retract it whole.
                 let retract = || -> io::Result<()> {
                     fs::remove_file(dir.join("launch.json"))?;
                     fs::remove_file(dir.join("job.sbatch"))?;
@@ -545,7 +536,6 @@ impl Host {
                     cleanup: wrapper::cleanup_result(&dir)?,
                 });
             }
-            // A cancel that reached no wrapper is honoured here, never respawned past.
             let launched = if dir.join("cancel.req").try_exists()? {
                 wrapper::cancel(&dir).map(drop)
             } else {
@@ -577,7 +567,6 @@ impl Host {
         })
     }
 
-    /// True with directives means the accepted batch script still needs submission.
     fn launch(&self, intent: &LaunchIntent, directives: Option<&str>) -> io::Result<bool> {
         let dir = run_dir(&self.root, &intent.run)?;
         check_sha(&intent.digest)?;
@@ -654,7 +643,6 @@ impl Host {
         if existing_batch.is_some() && dir.join("run.sh").try_exists()? {
             return Ok(false);
         }
-        // PinSource and launch share ownership so accepted source bytes cannot change.
         if intent.source.is_some() && !dir.join("source.tar").try_exists()? {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
@@ -683,7 +671,6 @@ impl Host {
         let Some(wrapper_lock) = lock(&dir.join("wrapper.lock"))? else {
             return Ok(false);
         };
-        // Under wrapper.lock, so a wrapper that just finished can't have its receipt replaced.
         if dir.join("started").try_exists()? || dir.join("exit.json").try_exists()? {
             return Ok(false);
         }
@@ -700,7 +687,6 @@ impl Host {
             }
             let spawns = previous.map_or(0, |(_, _, spawns)| spawns);
             if spawns >= MAX_SPAWNS {
-                // Holding wrapper.lock, no wrapper can start while this receipt is published.
                 publish(
                     &dir.join("exit.json"),
                     &ExitReceipt {
@@ -982,7 +968,6 @@ impl Host {
                         Some(fact) if fact.job == job && fact.state == state => {
                             Ok(fact.since.elapsed().unwrap_or_default())
                         }
-                        // A slow fsync must not count toward the grace of a state first seen now.
                         _ => {
                             let fact = SchedulerTerminal {
                                 job: job.into(),
@@ -1230,8 +1215,6 @@ impl Host {
     }
 }
 
-/// An OS error while staging a source, naming the step and directory, with the fix for a cause
-/// the user can clear.
 fn staging(error: io::Error, step: &str, dir: &Path) -> io::Error {
     if error.raw_os_error().is_none() {
         return error;
@@ -1256,12 +1239,8 @@ fn staging(error: io::Error, step: &str, dir: &Path) -> io::Error {
     )
 }
 
-/// Wrappers one host spawns for a run that keep dying before starting the payload, before it
-/// gives up with a spawn_failed receipt.
 const MAX_SPAWNS: u32 = 5;
 
-/// Runs `then` holding the run's launch ownership, or returns None while a launch of it is
-/// being prepared, here or by another orx-host.
 fn unless_preparing<T>(dir: &Path, then: impl FnOnce() -> io::Result<T>) -> io::Result<Option<T>> {
     let mutex = crate::run_mutex(dir)?;
     let _local = match mutex.try_lock() {
@@ -1362,7 +1341,6 @@ fn slurm_summary(dir: &Path, old: Option<&SlurmLegacyRun>, fallback: RunState) -
                 cleanup: None,
             });
         }
-        // Refresh NFS visibility before reopening the receipt.
         match fs::metadata(dir.join("exit.json")) {
             Ok(_) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -1470,15 +1448,8 @@ fn write_response(writer: &mut impl Write, response: &Message<Response>) -> io::
     writer.flush()
 }
 
-/// How long one `PinSource` request may copy across filesystems before answering.
 const PIN_SLICE: Duration = Duration::from_secs(5);
 
-/// Holds blob `sha` from `sources` in run dir `dir` as `source.tar`, against source sweeps: a
-/// hard link, or across filesystems a copy built in a part named for the blob, a megabyte at
-/// a time for about `budget` per call. Only what was synced counts, recorded beside the part,
-/// so a retry cuts off whatever an interrupted writer left after it and continues. True once
-/// the whole part is published. A blob already swept fails with NotFound, so the client
-/// stages it again.
 fn pin_source(
     sources: &Path,
     sha: &str,

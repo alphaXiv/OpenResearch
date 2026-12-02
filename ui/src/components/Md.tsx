@@ -2,12 +2,6 @@ import { useWorkspace } from "../workspace";
 import { m } from "../paraglide/messages.js";
 import { ltr } from "../i18n";
 import { useLocale } from "../locale";
-// Chat markdown with evidence mentions, mirroring openresearch.sh's
-// MarkdownContent: `<file path="..." lines="20-40"/>` tags (and plain relative
-// links, with any `:42` or `#L42` line) render as chips that open the file as a
-// right-pane tab, and `<run id="..."/>` tags render as chips that open a run's
-// logs, or in a chat's status as links on the results they label — so the agent
-// can cite the code and the run behind a claim.
 
 import { Check, Copy, ScrollText } from "lucide-react";
 import { createContext, memo, useContext, useMemo, useRef, useState, type ComponentProps, type ImgHTMLAttributes, type ReactNode } from "react";
@@ -89,10 +83,8 @@ function MarkdownImage({ sources, downloadName, alt = "", ...props }: ImgHTMLAtt
   </>;
 }
 
-// Chat blocks are short; cap tokenizing well below the file viewer's limit.
 const HIGHLIGHT_MAX_BYTES = 100_000;
 
-/** A fenced code block: syntax-highlighted body + a copy button. */
 function CodeBlock({ code, lang }: { code: string; lang: string | null }) {
   const [copied, setCopied] = useState(false);
   const copy = () => {
@@ -135,7 +127,6 @@ interface MdastPosition {
   start: MdastPoint;
 }
 
-/** Read quoted attributes and the boolean figure attribute on evidence mentions. */
 function parseTagAttrs(attrs: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const attr of attrs.matchAll(/([\w-]+)(?:=(["'])(.*?)\2)?/g)) {
@@ -171,7 +162,6 @@ function positionFor(node: MdastNode, start: number, end: number): MdastPosition
   };
 }
 
-/** Split raw HTML around valid `<file>` and `<run>` tags into custom nodes. */
 function parseMentionHtml(node: MdastNode): MdastNode[] | null {
   const value = node.value ?? "";
   const regex = /<(file|run)\b([^>]*?)\/?>/gi;
@@ -218,7 +208,6 @@ function citedIdNode(cited: string, kind: "code" | "text", position?: MdastPosit
   return { type: "citedId", children: [], position, data: { hName: "cited-id", hProperties: { cited, kind } } };
 }
 
-/** Split the message refs and chat ids out of a text node, or null when it has none. */
 function splitCitedIds(node: MdastNode): MdastNode[] | null {
   const value = node.value ?? "";
   const nodes: MdastNode[] = [];
@@ -282,7 +271,6 @@ function remarkMentions() {
   return (tree: MdastNode) => replaceMentions(tree);
 }
 
-/** A run citation that opens its evidence; the agent may label it with the cited result. */
 function RunChip({
   id,
   label,
@@ -322,20 +310,17 @@ const markdownProcessor = unified().use([
 const StreamingContext = createContext(false);
 const InsideLinkContext = createContext(false);
 
-/** A message's ref or a chat's id an agent wrote: a link to it, or as written outside a transcript. */
 function CitedId({ cited, code }: { cited: string; code: boolean }) {
   const insideLink = useContext(InsideLinkContext);
   const asWritten = code ? <code>{cited}</code> : <>{cited}</>;
   return insideLink ? asWritten : <CitedRef cited={cited} fallback={asWritten} />;
 }
 
-/** Code that looks like a repo path becomes a file reference once it is verified; inside a link it stays code. */
 function InlinePathCode({ text, fallback, onOpenFile }: { text: string; fallback: ReactNode; onOpenFile: OpenFile }) {
   const insideLink = useContext(InsideLinkContext);
   return insideLink ? fallback : <FileReference path={text} optimistic={false} fallback={fallback} onOpenFile={onOpenFile} />;
 }
 
-/** Math healed to what KaTeX accepts: a streaming tail is trimmed, a finished error stays as literal text. */
 function KatexMath({ code = "", displayMode }: { code?: string; displayMode?: string }) {
   const streaming = useContext(StreamingContext);
   const display = displayMode === "true";
@@ -349,7 +334,6 @@ function KatexMath({ code = "", displayMode }: { code?: string; displayMode?: st
     : <span dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
-/** A link target that is a file path rather than a web URL. */
 function isFileHref(href: string): boolean {
   if (nativeMarkdownPath(href)) return true;
   if (/^[a-z][a-z0-9+.-]*:/i.test(href)) return false; // has a scheme
@@ -357,7 +341,6 @@ function isFileHref(href: string): boolean {
   return true;
 }
 
-/** What `String(children ?? "")` gives, spelled out per kind of node: arrays join with commas, other objects print as `[object …]`. */
 function childrenText(children: ReactNode): string {
   if (children == null) return "";
   if (typeof children === "object") {
@@ -366,10 +349,6 @@ function childrenText(children: ReactNode): string {
   return String(children);
 }
 
-/** Shared `code`/`pre` renderers: fenced blocks (language-*) become
- * highlighted CodeBlocks with a copy button; inline code stays a plain
- * <code> chip. The <pre> wrapper is handled inside CodeBlock, so
- * react-markdown's is unwrapped. Reused by the Artifacts markdown renderer. */
 export const mdCodeComponents = {
   code: ({ node: _node, className, children, ...rest }: ComponentProps<"code"> & ExtraProps) => {
     const cls = className ?? "";
@@ -401,10 +380,6 @@ const stableComponents = {
   td: ({ node: _node, ...rest }: ComponentProps<"td"> & ExtraProps) => <td dir="auto" {...rest} />,
 };
 
-/** Memoized: markdown + KaTeX parsing is the expensive part of a chat render,
- * and during streaming only the growing part's text actually changes — every
- * other Md in the transcript can skip the re-parse (memo compares `text` by
- * value; keep `onOpenFile` referentially stable at call sites). */
 export const Md = memo(({
   text,
   onOpenFile,
@@ -428,7 +403,6 @@ export const Md = memo(({
   const imageSrc = resolveImageSrc ?? chatImageSrc;
   const onOpenFileRef = useRef(onOpenFile);
   onOpenFileRef.current = onOpenFile;
-  // Callers pass fresh callbacks; a new `img` type would remount every image.
   const img = useMemo(() => function MarkdownImg({ node: _node, src, alt, className, ...rest }: ComponentProps<"img"> & ExtraProps) {
     const sources = useMemo(() => typeof src === "string" && src ? imageSrc?.(src) ?? [{ url: src, resolveAsset: () => null, resolveLink: () => null }] : [], [src]);
     const resolved = sources[0]?.url;
@@ -475,8 +449,6 @@ export const Md = memo(({
           {children}
         </button>;
       }
-      // Agents sometimes link files as plain markdown links; open those as
-      // file tabs instead of navigating the dashboard away.
       const target = typeof citedHref === "string" ? citedHref : href;
       const cited = target ? splitLineSuffix(target) : null;
       if (cited && isFileHref(cited.path)) {

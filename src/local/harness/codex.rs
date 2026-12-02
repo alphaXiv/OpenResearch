@@ -1,30 +1,3 @@
-//! Codex harness.
-//!
-//! Chat rides Codex's **app-server** protocol (codex ≥ 0.144): one long-lived
-//! `codex app-server` child per session (see `local::codex`), a thread per
-//! session (`thread/start` / `thread/resume` — the thread id persists as the
-//! session's `native_session_id`), one `turn/start` per message, events
-//! streamed as JSON-RPC notifications. The playbook rides
-//! `developerInstructions` (a real instruction channel — no more first-turn
-//! `<system-context>` text wrapping), and the sandbox policy travels per turn
-//! (`sandboxPolicy` with writable roots + network). Auto uses Codex's built-in
-//! approval reviewer for first-party providers; requests left to the client are
-//! surfaced as permission cards and answered inline over the same connection
-//! (`resume_from_prompt` → `{"decision": accept|decline}`). Verified against
-//! codex-cli 0.144.0 via
-//! `codex app-server generate-json-schema` plus a live spike; the fixture
-//! transcript in the tests pins the wire shapes.
-//!
-//! Older codex (< 0.144) falls back to the legacy exec path for one release:
-//! one `codex exec --json` process per turn, JSONL events on stdout,
-//! multi-turn via `codex exec resume <session>`, playbook injected as tagged
-//! context on the first turn. `ORX_CODEX_EXEC=1` forces the fallback.
-//!
-//! Detection follows the active provider in `$CODEX_HOME/config.toml`. A custom
-//! provider authenticates with its declared `env_key`; otherwise
-//! `auth.json` holds either an `OPENAI_API_KEY` or an OAuth `id_token` JWT we
-//! decode (unverified) for the account email and plan.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -85,8 +58,6 @@ struct TokenNotification<'a> {
     last: crate::store::TokenUsage,
 }
 
-/// Token usage under the model that (thread, turn) natively ran: `model/rerouted` wins, else the
-/// thread's own rollout `turn_context` (notifications carry only configuration).
 fn token_notification<'a>(
     store: Option<&Store>,
     models: &TurnModels,
@@ -132,8 +103,6 @@ fn reroute_key(thread: &str, turn: &str) -> String {
     format!("codex-reroute:{thread}:{turn}")
 }
 
-/// Rollouts never persist reroutes, so the live notification is captured, before any consumer
-/// sees it, as the turn's durable latest model.
 pub(crate) fn capture_reroute(store: Option<&Store>, models: &TurnModels, params: &Value) {
     let (Some(thread), Some(turn), Some(model)) = (
         params.get("threadId").and_then(Value::as_str),
@@ -180,8 +149,6 @@ fn capture_token_notification(
     }
 }
 
-/// Usage no live turn owns (a sub-agent outliving its parent's bounded drain, or reporting during
-/// a later turn) goes to that native turn's own execution, closed by its own `turn/completed`.
 pub(crate) fn record_unowned(session: &str, models: &TurnModels, method: &str, params: &Value) {
     if !matches!(method, "thread/tokenUsage/updated" | "turn/completed") {
         return;
@@ -219,7 +186,6 @@ pub(crate) fn record_unowned_in(
     let Some(usage) = token_notification(Some(store), models, method, params) else {
         return Ok(());
     };
-    // A resumed thread replays its last turn's total, already counted by that turn.
     if store.cumulative_counted("codex", usage.thread, usage.turn, &usage.total)? {
         return Ok(());
     }
@@ -236,7 +202,6 @@ pub(crate) fn record_unowned_in(
     )
 }
 
-/// The connection is gone, and with it every sub-agent it was still running.
 pub(crate) fn close_unowned(session: &str) {
     if let Err(error) = Store::open().and_then(|store| {
         store.finalize_usage_turns(&format!("codex-late:{session}:"), "cancelled")
@@ -245,8 +210,6 @@ pub(crate) fn close_unowned(session: &str) {
     }
 }
 
-/// The invoking identity of a shell in `thread` (its `CODEX_THREAD_ID`): the model of the
-/// thread's running native turn.
 pub(crate) fn running_turn_identity(thread: &str) -> Option<crate::store::InvocationIdentity> {
     let rollout = std::fs::read_to_string(native_store::codex_session(thread).ok()??.path).ok()?;
     running_turn_identity_in(&Store::open().ok()?, thread, &rollout)
@@ -265,7 +228,6 @@ fn running_turn_identity_in(
     })
 }
 
-/// The rollout's running turn and its `turn_context` model.
 fn running_turn(rollout: &str) -> Option<(String, Option<String>)> {
     let mut running: Option<(String, Option<String>)> = None;
     for line in rollout.lines() {
@@ -293,9 +255,7 @@ fn running_turn(rollout: &str) -> Option<(String, Option<String>)> {
     running
 }
 
-/// The model in `turn`'s `turn_context` record of `thread`'s rollout.
 fn rollout_turn_model(thread: &str, turn: &str) -> Option<String> {
-    // ponytail: one blocking rollout read per (thread, turn); index it if rollouts grow huge.
     let rollout = std::fs::read_to_string(native_store::codex_session(thread).ok()??.path).ok()?;
     turn_context_model(&rollout, turn)
 }
@@ -314,10 +274,6 @@ fn turn_context_model(rollout: &str, turn: &str) -> Option<String> {
     })
 }
 
-/// Codex usage occupying the context window: `input_tokens + output_tokens`
-/// (`cached_input_tokens` is a subset of `input_tokens`, not additive). Returns
-/// `None` when the object is absent, or when the sum is zero (an all-zero
-/// payload isn't real occupancy and must not render "0%").
 fn codex_used_tokens(usage: Option<&Value>) -> Option<u64> {
     let usage = usage?;
     let field = |name: &str| usage.get(name).and_then(Value::as_u64).unwrap_or(0);
@@ -325,12 +281,6 @@ fn codex_used_tokens(usage: Option<&Value>) -> Option<u64> {
     (total > 0).then_some(total)
 }
 
-/// Read a legacy-exec `token_count` `info` object into (occupancy, window).
-/// `last_token_usage` is the most recent request, whose `input_tokens` already
-/// contains the full resent context — that IS the context occupancy (what the
-/// codex TUI shows), and it matches the app-server's per-turn `turn.usage`.
-/// `total_token_usage` is a running sum across every request in the session (it
-/// only grows), so it's the fallback, not the preference.
 fn token_count_usage(info: &Value) -> (Option<u64>, Option<u64>) {
     let usage = info
         .get("last_token_usage")
@@ -342,11 +292,6 @@ fn token_count_usage(info: &Value) -> (Option<u64>, Option<u64>) {
 
 const CODEX_REASONING_LEVELS: [&str; 4] = ["low", "medium", "high", "xhigh"];
 
-/// Query the app-server's `model/list` — codex's own catalog, the same data its
-/// TUI picker renders: every model with its `supportedReasoningEfforts` and
-/// default. The installed CLI owns its catalog and per-model effort choices.
-/// Any failure returns `None`. Hidden catalog entries are skipped (the server
-/// already filters them by default; the guard is belt-and-braces).
 async fn codex_model_list(bin: &Path, home: Option<&Path>) -> Option<Value> {
     codex_rpc(bin, home, "model/list", json!({}))
         .await
@@ -355,8 +300,6 @@ async fn codex_model_list(bin: &Path, home: Option<&Path>) -> Option<Value> {
         .cloned()
 }
 
-/// The GPT Luna this Codex sign-in's own catalog offers, newest first by its id, with the name the
-/// catalog gives it; None when it offers none.
 pub(crate) async fn codex_luna(profile: Option<&str>) -> Result<Option<(String, String)>> {
     let bin = find_codex().ok_or_else(|| anyhow!("Codex is not installed"))?;
     let home = profile
@@ -383,11 +326,6 @@ pub(crate) async fn codex_luna(profile: Option<&str>) -> Result<Option<(String, 
     }))
 }
 
-/// One request on a throwaway `codex app-server`: `initialize` →
-/// `initialized` (the handshake `local::codex` uses, incl. `experimentalApi`,
-/// which the v2 surface needs), the request, then its whole response, a
-/// JSON-RPC error included. Its input then closes and it exits on its own,
-/// since it may be saving a sign-in it refreshed.
 async fn codex_rpc(
     bin: &Path,
     home: Option<&Path>,
@@ -399,11 +337,8 @@ async fn codex_rpc(
         home.map(Path::to_path_buf),
         method.to_string(),
     );
-    // Detached: a caller that gives up must not drop, and so kill, a child saving a sign-in.
     let (answered, answer) = tokio::sync::oneshot::channel();
     tokio::spawn(async move {
-        // Acquire the spawn lane before the deadline — queue time must not spend
-        // the child's execution budget.
         let permit = super::detect::detect_spawn_permit().await;
         if answered.is_closed() {
             return;
@@ -449,7 +384,6 @@ async fn codex_rpc(
                 .await
                 .map_err(|_| Unanswered::Closed)
         }
-        // Read until the response with this id (skipping notifications).
         async fn recv(
             lines: &mut tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
             id: u64,
@@ -464,7 +398,6 @@ async fn codex_rpc(
             Err(Unanswered::Closed)
         }
 
-        // The block owns `stdin`, so the child's input closes as soon as it answers.
         let reply = tokio::time::timeout_at(deadline, async {
             let mut stdin = stdin;
             send(
@@ -496,7 +429,6 @@ async fn codex_rpc(
         .unwrap_or(Err(Unanswered::TimedOut));
         let _ = answered.send(reply);
         crate::process::let_probe_exit(child, lines.into_inner()).await;
-        // The lane stays taken until the child is gone.
         drop(permit);
     });
     answer.await.unwrap_or(Err(Unanswered::Closed))
@@ -504,14 +436,10 @@ async fn codex_rpc(
 
 const RATE_LIMITS: &str = "account/rateLimits/read";
 
-/// Why an account request got no result.
 #[derive(Debug, PartialEq)]
 pub(crate) enum AccountError {
-    /// The installed Codex predates the method.
     Unsupported,
-    /// Codex answered with an error, whose message this is.
     Rejected(String),
-    /// Codex gave no answer; the message says why.
     Unanswered(String),
 }
 
@@ -564,7 +492,6 @@ fn rpc_error(code: Option<i64>, message: &str) -> AccountError {
     }
 }
 
-/// The account's plan limits and resets from `account/rateLimits/read`.
 pub(crate) async fn read_plan(
     codex: &crate::local::codex::CodexHost,
     profile: Option<&str>,
@@ -585,21 +512,15 @@ fn plan_read(answer: std::result::Result<Value, AccountError>) -> Read {
     }
 }
 
-/// What `account/rateLimitResetCredit/consume` did.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum ResetOutcome {
     Reset,
-    /// No current window is eligible; the credit is kept.
     NothingToReset,
     NoCredit,
-    /// This attempt already reset the limits.
     AlreadyRedeemed,
 }
 
-/// Spends one of the account's resets. `attempt` is the idempotency key of one
-/// confirmed click, so a retry of it never spends a second credit; without
-/// `credit`, Codex picks the next one.
 pub(crate) async fn consume_reset(
     codex: &crate::local::codex::CodexHost,
     profile: Option<&str>,
@@ -630,13 +551,11 @@ pub(crate) async fn consume_reset(
     }
 }
 
-/// `account/rateLimits/read`'s result, as far as the plan needs it.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RateLimits {
     rate_limits: RateLimitBucket,
     rate_limits_by_limit_id: Option<std::collections::BTreeMap<String, RateLimitBucket>>,
-    /// Its list may be capped below the count, and lists spent and expired credits too.
     rate_limit_reset_credits: Option<ResetCredits>,
 }
 
@@ -656,7 +575,6 @@ struct RateLimitBucket {
 struct RateLimitWindow {
     used_percent: f64,
     window_duration_mins: Option<u64>,
-    /// Unix seconds.
     resets_at: Option<i64>,
 }
 
@@ -682,12 +600,9 @@ struct ResetCreditEntry {
     status: Option<String>,
     title: Option<String>,
     description: Option<String>,
-    /// Unix seconds.
     expires_at: Option<i64>,
 }
 
-/// Codex's main bucket gives the plan-wide windows; any other bucket in
-/// `rateLimitsByLimitId` is a model's own, named by its `limitName`.
 fn parse_plan(result: &Value) -> Read {
     let Ok(limits) = RateLimits::deserialize(result) else {
         return Read::Failed("Codex reported usage in a form orx can't read yet.".into());
@@ -746,15 +661,6 @@ fn parse_plan(result: &Value) -> Read {
     })
 }
 
-/// `model/list` result → per-model `ModelInfo`, efforts attached in catalog
-/// order. Split from the transport for testability.
-///
-/// Each model gets a *concrete* preselected tier rather than a "no override"
-/// sentinel: the tier that actually runs when the user picks nothing, which
-/// codex resolves as the `config.toml` `model_reasoning_effort` override when
-/// that's set (and supported by the model), else the catalog's own
-/// `defaultReasoningEffort`. Preselecting-and-sending that tier is equivalent
-/// to sending nothing, and the picker shows a real value instead of "Default".
 fn parse_model_list(result: &Value, configured_effort: Option<&str>) -> Vec<ModelInfo> {
     let Some(data) = result.get("data").and_then(Value::as_array) else {
         return Vec::new();
@@ -762,8 +668,6 @@ fn parse_model_list(result: &Value, configured_effort: Option<&str>) -> Vec<Mode
     data.iter()
         .filter(|m| !m.get("hidden").and_then(Value::as_bool).unwrap_or(false))
         .filter_map(|m| {
-            // `model` is the slug the turn passes as `-m`/`model`; `id` equals
-            // it in practice but `model` is the documented carrier.
             let id = m
                 .get("model")
                 .or_else(|| m.get("id"))
@@ -806,8 +710,6 @@ fn parse_model_list(result: &Value, configured_effort: Option<&str>) -> Vec<Mode
             );
             Some(match default {
                 Some(default) => info.with_reasoning_default(&efforts, default),
-                // No reported default (an older catalog shape) → keep the
-                // sentinel-led list, where "no override" is the safe lead.
                 None => info.with_reasoning(&efforts),
             })
         })
@@ -816,7 +718,6 @@ fn parse_model_list(result: &Value, configured_effort: Option<&str>) -> Vec<Mode
 
 pub struct Codex;
 
-/// Only the fields detection needs off `config.toml`; codex has many more.
 #[derive(Deserialize)]
 struct CodexConfig {
     model: Option<String>,
@@ -824,15 +725,7 @@ struct CodexConfig {
     #[serde(default)]
     profiles: HashMap<String, CodexProfile>,
     model_provider: Option<String>,
-    /// The user's configured effort override. Codex resolves it above the
-    /// catalog's per-model `defaultReasoningEffort`, so the picker's
-    /// preselected tier must too.
     model_reasoning_effort: Option<String>,
-    /// An explicit provider model catalog (`model_catalog_json`). When a custom
-    /// provider declares one, the app-server's `model/list` reflects it and the
-    /// picker can offer every model the provider exposes; without one the CLI
-    /// falls back to its bundled first-party catalog, which says nothing about
-    /// a custom endpoint.
     model_catalog_json: Option<String>,
     #[serde(default)]
     model_providers: HashMap<String, CodexProvider>,
@@ -881,9 +774,6 @@ struct CustomProvider {
 }
 
 impl CustomProvider {
-    /// A provider that declares no `env_key` carries its credential elsewhere
-    /// (or needs none), so treat it as usable rather than blocking on a var we
-    /// were never told the name of.
     fn is_ready(&self) -> bool {
         match self.env_key.as_deref() {
             Some(key) => super::detect::api_key(key).is_some(),
@@ -896,8 +786,6 @@ pub(super) fn provider_env_key(config: &Path) -> Option<String> {
     parse_custom_provider(&std::fs::read_to_string(config).ok()?)?.env_key
 }
 
-/// The active provider, when it is a custom one that bypasses OpenAI auth.
-/// `None` means first-party detection (auth.json) applies.
 fn parse_custom_provider(raw: &str) -> Option<CustomProvider> {
     let cfg: CodexConfig = toml::from_str(raw).ok()?;
     let provider = cfg.model_providers.get(cfg.model_provider.as_deref()?)?;
@@ -912,8 +800,6 @@ fn parse_custom_provider(raw: &str) -> Option<CustomProvider> {
     })
 }
 
-/// Every `codex` install, in preference order, symlinks resolved — codex needs
-/// to find its `codex-code-mode-host` helper next to the real binary.
 pub(super) fn codex_candidates() -> Vec<PathBuf> {
     installs(
         "codex",
@@ -924,8 +810,6 @@ pub(super) fn codex_candidates() -> Vec<PathBuf> {
     .collect()
 }
 
-/// Codex's own installer locations. ChatGPT.app bundles the Codex CLI without
-/// putting it on PATH, sometimes as the only install.
 fn codex_install_dirs(home: Option<&Path>) -> Vec<PathBuf> {
     let chatgpt_apps = [
         Some(PathBuf::from("/Applications")),
@@ -946,21 +830,14 @@ fn codex_install_dirs(home: Option<&Path>) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The executable detection selected, else the first candidate. Sync callers
-/// (chat, one-shot) cannot probe, so reading detection's choice keeps them off a
-/// stale launcher it already skipped.
 pub fn find_codex() -> Option<PathBuf> {
     super::detect::selected_bin("codex", codex_candidates())
 }
 
-/// The first candidate that actually runs — a stale launcher first on PATH must
-/// not hide a working install.
 pub(super) async fn find_codex_working() -> Option<(PathBuf, super::detect::BinProbe)> {
     super::detect::select_working("codex", codex_candidates(), None).await
 }
 
-/// `find_codex` with the install hint baked in (the `find_opencode` precedent)
-/// — shared by both transports' spawn paths.
 pub(crate) fn find_codex_required() -> Result<PathBuf> {
     find_codex().ok_or_else(|| {
         anyhow!("codex not found on PATH — install Codex and run `codex login` first")
@@ -990,8 +867,6 @@ fn read_auth(home: &Path, info: &mut HarnessInfo) {
     }
 }
 
-/// A profile's sign-in, and with `models` its own catalog, for when the user's
-/// own Codex is signed out and has none to share.
 pub(crate) async fn profile_auth(bin: Option<&Path>, home: &Path, version: Option<&str>) -> Value {
     let mut info = HarnessInfo::new("codex", "OpenAI Codex");
     read_auth(home, &mut info);
@@ -1026,24 +901,12 @@ pub(crate) async fn profile_auth(bin: Option<&Path>, home: &Path, version: Optio
     entry
 }
 
-/// One headless request on a throwaway `codex exec` thread. Deliberately
-/// *not* the session's own thread — a request there would pollute the real
-/// conversation history.
-///
-/// Runs on `request.model` when given, else the user's default model;
-/// `Cheap` drops reasoning effort to `low`. `--ephemeral` keeps the throwaway thread out of
-/// every session store. Codex has no system-prompt flag, so `system` leads the
-/// message.
-///
-/// A failed turn's error event becomes the error; stderr is only Codex's own logging.
 async fn codex_one_shot(bin: &Path, request: OneShot<'_>) -> Result<String> {
     codex_exec_one_shot(bin, request, false)
         .await
         .map(|reply| reply.text)
 }
 
-/// Switches that take every tool away from a `codex exec` turn. Codex names a switch it does not
-/// know in an `error` item, so a CLI that would keep one of these tools is caught by name.
 const NO_TOOLS: &[&str] = &[
     "features.shell_tool=false",
     "features.unified_exec=false",
@@ -1063,11 +926,8 @@ const NO_TOOLS: &[&str] = &[
     "web_search=\"disabled\"",
 ];
 
-/// Items a `codex exec` turn writes that are words, never an action.
 const WORDS_ONLY: &[&str] = &["agent_message", "reasoning", "error"];
 
-/// `request` on a throwaway `codex exec`; with `tool_free`, every tool switched off and the
-/// stream watched so a turn that acts anyway is stopped and refused.
 async fn codex_exec_one_shot(
     bin: &Path,
     request: OneShot<'_>,
@@ -1084,13 +944,8 @@ async fn codex_exec_one_shot(
         .args(["-c", "approval_policy=\"never\""])
         .args(["-c", &format!("model_reasoning_effort=\"{effort}\"")])
         .args(request.model.iter().flat_map(|model| ["-m", model]))
-        // A one-shot needs no MCP: booting the user's servers for a
-        // single request would cost far more than the request itself.
         .args(["-c", "mcp_servers={}"])
-        // Nor skills: the plugin catalog alone injected ~6k prompt tokens
-        // (24.3k → 18k input measured) into a request that ignores it.
         .args(["-c", "features.plugins=false"])
-        // Nor the user's hooks, which would run on every request.
         .args(["-c", "features.hooks=false"]);
     if tool_free {
         cmd.args(NO_TOOLS.iter().flat_map(|switch| ["-c", switch]));
@@ -1100,8 +955,6 @@ async fn codex_exec_one_shot(
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true)
-        // Hermetic: run outside any repo so the child doesn't ingest the
-        // server cwd's AGENTS.md into a request that carries its own context.
         .current_dir(std::env::temp_dir());
     prepare_env(&mut cmd);
     let (home, name) = match request.profile {
@@ -1109,8 +962,6 @@ async fn codex_exec_one_shot(
         None => (native_store::prepare_codex(NativeStore::Isolated)?, "codex"),
     };
     let sqlite = native_store::codex_home(NativeStore::Isolated);
-    // A one-shot brings its own context: the user's AGENTS.md and skills would add
-    // thousands of tokens to every request.
     cmd.env(
         "CODEX_HOME",
         native_store::prepare_codex_one_shot(&home, name)?,
@@ -1119,18 +970,13 @@ async fn codex_exec_one_shot(
         "-c",
         &format!("sqlite_home={}", native_store::toml_string(&sqlite)),
     ]);
-    // Plain text only — an ANSI-colorizing CLI (or a synced FORCE_COLOR)
-    // would otherwise write escape codes straight into the reply.
     cmd.env("NO_COLOR", "1");
     let deadline = tokio::time::Instant::now() + request.timeout;
     let timeout = request.timeout.as_secs();
     let mut child = cmd.spawn()?;
     let stdout = child.stdout.take().ok_or_else(|| anyhow!("no stdout"))?;
-    // Detached: a caller that gives up must not drop, and so kill, a child saving a sign-in.
     let (status, last, error, usage) = tokio::spawn(async move {
         let mut lines = BufReader::new(stdout).lines();
-        // Keep the last agent message: a chatty run may narrate before it
-        // answers, and the reply is what it settled on.
         let mut last = None;
         let mut error = None;
         let mut usage = None;
@@ -1169,8 +1015,6 @@ async fn codex_exec_one_shot(
     }
 }
 
-/// Why a tool-free turn must stop at this line: it started something other than words, or the
-/// CLI ignored one of the switches that keep tools away.
 fn exec_line_tool(line: &str) -> Option<String> {
     let event = serde_json::from_str::<Value>(line).ok()?;
     let item = event.get("item")?;
@@ -1193,7 +1037,6 @@ fn exec_line_tool(line: &str) -> Option<String> {
     ))
 }
 
-/// A `codex exec --json` line's token counts, from the turn's completion.
 fn exec_line_usage(line: &str) -> Option<OneShotUsage> {
     let event = serde_json::from_str::<Value>(line).ok()?;
     if event.get("type").and_then(Value::as_str) != Some("turn.completed") {
@@ -1213,8 +1056,6 @@ fn exec_line_usage(line: &str) -> Option<OneShotUsage> {
     })
 }
 
-/// A `codex exec --json` line's turn error, with the provider's message
-/// unwrapped from the JSON body Codex embeds in it.
 fn exec_line_error(line: &str) -> Option<crate::error::Error> {
     let event = serde_json::from_str::<Value>(line).ok()?;
     let message = match event.get("type").and_then(Value::as_str)? {
@@ -1235,10 +1076,6 @@ fn exec_line_error(line: &str) -> Option<crate::error::Error> {
     Some(super::one_shot_request_error(inner.unwrap_or(message)))
 }
 
-/// One `codex exec --json` stdout line → its agent message text, if it carries
-/// one. Handles both JSONL shapes the turn parser already covers: the legacy
-/// `msg.type == "agent_message"` event and the item-style `item.completed`
-/// wrapper. Split from the transport so it can be tested without a CLI.
 fn exec_line_agent_message(line: &str) -> Option<String> {
     let event = serde_json::from_str::<Value>(line).ok()?;
     let msg = event.get("msg").unwrap_or(&event);
@@ -1268,24 +1105,14 @@ fn codex_plan_label(plan: &str) -> String {
 }
 
 impl Codex {
-    /// `snapshot` skips the `model/list` handshake and leaves the catalog empty;
-    /// a
-    /// background full pass replaces it. It also skips the `--version` and
-    /// app-server capability spawns — install is decided by discovery alone
-    /// and auth is already a file read (`auth.json` / `config.toml`).
     async fn detect_at(&self, snapshot: bool) -> Option<HarnessInfo> {
         let mut info = HarnessInfo::new(self.id(), self.name());
-        // The config/auth file reads run before selection: they cost nothing
-        // and their answer decides whether the app-server catalog child is
-        // worth spawning at all.
         let home = native_store::codex_home(NativeStore::Legacy);
         let config_raw = std::fs::read_to_string(home.join("config.toml")).ok();
         let custom_provider = config_raw.as_deref().and_then(parse_custom_provider);
         let configured_effort = config_raw.as_deref().and_then(parse_configured_effort);
 
         if let Some(provider) = custom_provider.as_ref() {
-            // A provider with `requires_openai_auth = false` never writes
-            // auth.json; its declared `env_key` is the credential.
             info.auth_method = provider.env_key.as_ref().map(|_| "apiKey");
             if provider.is_ready() {
                 info.authenticated = true;
@@ -1298,11 +1125,6 @@ impl Codex {
             read_auth(&home, &mut info);
         }
 
-        // The `model/list` handshake is only spawned where the auth evidence
-        // already says it can run — and for a custom provider, only when its
-        // config declares a catalog the bundled first-party one can't
-        // answer for. Either way it runs concurrently with the `--version`
-        // sweep instead of behind it.
         let want_catalog = !snapshot
             && info.authenticated
             && custom_provider
@@ -1365,16 +1187,6 @@ impl Codex {
                     "Could not load Codex models. Re-check this agent or update Codex.".to_string(),
                 );
             }
-            // Old CLIs still work via the legacy exec path, but miss the
-            // app-server wins (permission prompts on sandbox escalations;
-            // thread resume). `turn/steer` is an app-server method, so this
-            // follows the dispatch predicate rather than the version alone —
-            // but a completed `model/list` handshake only proves the catalog
-            // method answered, not that the turn protocol is whole, so an
-            // explicitly too-old version still vetoes. Detection already
-            // holds the evidence — the probed version, or the handshake — so
-            // seeding the capability cell costs no extra spawn. The snapshot
-            // leaves it off.
             let parsed = info.version.as_deref().and_then(parse_version);
             let too_old = parsed.is_some_and(|v| v < MIN_APP_SERVER_VERSION);
             let supported = !snapshot
@@ -1393,12 +1205,8 @@ impl Codex {
                 });
             }
         } else if info.install_broken {
-            // Outranks both notes below: neither signing in nor a provider key
-            // helps a codex that can't start.
             info.agent_note = Some(info.broken_note("Reinstall it"));
         } else if info.agent_note.is_some() {
-            // A configured custom provider already said which env var to set;
-            // `codex login` is the wrong instruction for it.
         } else if info.installed {
             info.agent_note = Some("Sign in with `codex login` to chat with it here.".to_string());
         } else {
@@ -1408,10 +1216,8 @@ impl Codex {
     }
 }
 
-/// Compaction re-reads a whole thread; a long one is not quick.
 const COMPACT_TURN_TIMEOUT: Duration = Duration::from_secs(300);
 
-/// Load the persisted thread without creating a new one or adding user input.
 async fn resume_for_compaction(
     client: &CodexClient,
     thread_id: &str,
@@ -1452,9 +1258,6 @@ impl Harness for Codex {
         true
     }
 
-    /// The app server compacts a thread in place. The legacy `codex exec` path
-    /// spawns a fresh child per turn with no session-scoped RPC and takes the
-    /// shared fallback. An idle app-server is restored without sending a turn.
     async fn compact(&self, ctx: &CompactCtx) -> Result<CompactOutcome> {
         let Some(thread_id) = ctx.native_session_id.as_deref() else {
             return Ok(CompactOutcome::Fallback);
@@ -1520,9 +1323,6 @@ impl Harness for Codex {
                 serde_json::json!({ "threadId": thread_id }),
             )
             .await?;
-        // The response carries no turn id, so it comes from this thread's own
-        // `turn/started`. Another turn's tail can still be streaming into the
-        // shared channel, and its `turn/completed` must not settle this one.
         let mut compaction_turn: Option<String> = None;
         let settle = async {
             loop {
@@ -1537,7 +1337,6 @@ impl Harness for Codex {
                     TurnEvent::At { .. } => unreachable!("nested Codex event offset"),
                     TurnEvent::StartResult(_) => continue,
                     TurnEvent::Notification { method, params } => (method, params),
-                    // Leaving an approval unanswered blocks the child.
                     TurnEvent::Request { id, .. } => {
                         let _ = client.respond_decline(&id).await;
                         continue;
@@ -1560,8 +1359,6 @@ impl Harness for Codex {
                         let turn = params.get("turn").cloned().unwrap_or(Value::Null);
                         match turn.get("status").and_then(Value::as_str).unwrap_or("") {
                             "completed" => return Ok(()),
-                            // Not final: codex would be regressing, but a
-                            // non-final status must not end the wait.
                             "inProgress" => {}
                             "failed" => {
                                 return Err(anyhow!(
@@ -1598,8 +1395,6 @@ impl Harness for Codex {
         Ok(CompactOutcome::Native)
     }
 
-    /// The app-server takes `turn/steer` against the active turn; `detect`
-    /// withholds it from installations that fall back to the exec path.
     fn supports_steering(&self) -> bool {
         true
     }
@@ -1638,9 +1433,6 @@ impl Harness for Codex {
             || (ctx.resume.is_none() && !runs_app_server().await)
         {
             let result = run_turn_exec(ctx).await;
-            // Still `Unknown` after a failure means codex died before its first
-            // event — nothing was delivered, so the card must offer Retry, not a
-            // Continue that re-runs the same doomed spawn.
             if result.is_err() && ctx.delivery_state() == DeliveryState::Unknown {
                 ctx.mark_delivery(DeliveryState::NotSent);
             }
@@ -1659,7 +1451,6 @@ impl Harness for Codex {
         codex_one_shot(&bin, request).await
     }
 
-    /// Every tool switched off, and a turn that starts one anyway is stopped.
     fn runs_without_tools(&self) -> bool {
         true
     }
@@ -1670,8 +1461,6 @@ impl Harness for Codex {
     }
 
     fn options(&self) -> HarnessOptions {
-        // Codex keeps planning on its independent collaboration-mode axis; the
-        // dropdown mirrors the desktop app's three permission choices.
         HarnessOptions::none()
             .with_permission_choices(
                 vec![
@@ -1694,24 +1483,9 @@ impl Harness for Codex {
                 "approve-for-me",
                 PlanActivation::Command,
             )
-            // Unknown models use the CLI default unless the user picks an effort.
             .with_reasoning_levels(&CODEX_REASONING_LEVELS)
     }
 
-    /// Prompt kinds resume differently:
-    ///
-    /// * `permission` (native, held mid-turn): the answer is the JSON-RPC
-    ///   `{decision}` reply, delivered inline over the live app-server child —
-    ///   the still-running turn keeps streaming once codex unblocks
-    ///   ([`ResumeAction::Handled`], never the new-message path).
-    /// * `question`: held requests receive `user_input_reply`; asynchronous
-    ///   questions receive a user message through the steering path.
-    /// * `plan` (end-turn card, no `native_id`): resumes by a NEW user message
-    ///   ([`ResumeAction::SendMessage`]) — approve sends the implementation
-    ///   prompt with Plan cleared while preserving the selected permission;
-    ///   the `default` collaborationMode mask exits native Plan. Revise stays in
-    ///   Plan (shared `synthesize_resume`); a note-less reject just closes the
-    ///   card ([`ResumeAction::Nothing`]).
     async fn resume_from_prompt(
         &self,
         ctx: &ResumeCtx,
@@ -1719,32 +1493,18 @@ impl Harness for Codex {
         answer: &PromptAnswer,
     ) -> Result<ResumeAction> {
         match prompt.kind.as_str() {
-            // End-turn plan card (no native_id): resume by message, exactly
-            // like Claude's plan card. The fresh turn's collaborationMode mask
-            // (`default` on approve/leave, `plan` on revise) is what un-sticks
-            // or keeps plan mode — no inline reply, so no busy-check here.
             "plan" => {
-                // Note-less reject on an end-turn card: the turn is already over
-                // and there's nothing to un-stick with a message — resuming just
-                // to say "stop" would end in fresh text that becomes ANOTHER
-                // plan card, so it could never dismiss the strip. Close it.
                 if !answer.approve && answer.note.as_deref().is_none_or(|s| s.trim().is_empty()) {
                     return Ok(ResumeAction::Nothing);
                 }
                 let note = answer.note.as_deref().filter(|s| !s.trim().is_empty());
                 let (text, plan_mode) = if answer.approve {
-                    // Codex's plan template primes the model for "Implement the
-                    // plan." — its own proven approval phrasing (the TUI uses
-                    // it). Approving leaves Plan without changing permissions;
-                    // the fresh turn attaches the `default` mask that un-sticks.
                     let mut text = "Implement the plan.".to_string();
                     if let Some(note) = note {
                         text.push_str(&format!("\n\nAdditional guidance: {note}"));
                     }
                     (text, false)
                 } else {
-                    // Revise (a note-carrying reject): stay in Plan. Reuse the
-                    // shared plan-deny wording so the phrasing matches Claude.
                     (synthesize_resume("plan", answer).0, true)
                 };
                 Ok(ResumeAction::SendMessage {
@@ -1753,7 +1513,6 @@ impl Harness for Codex {
                     plan_mode: Some(plan_mode),
                 })
             }
-            // Async questions are answered by steering, not a held JSON-RPC reply.
             "question" if prompt.native_id.is_none() => {
                 if !answer.approve {
                     return Ok(ResumeAction::Handled { plan_mode: None });
@@ -1772,7 +1531,6 @@ impl Harness for Codex {
                     .await?;
                 Ok(ResumeAction::Handled { plan_mode: None })
             }
-            // Held requests cannot receive answers after their turn ends.
             "permission" | "question" => {
                 if !ctx.is_busy().await {
                     ctx.host
@@ -1785,7 +1543,6 @@ impl Harness for Codex {
                     .native_id
                     .as_deref()
                     .ok_or_else(|| anyhow!("codex prompt has no reply id"))?;
-                // native_id is the JSON-RPC request id's raw text.
                 let rpc_id: Value = serde_json::from_str(native)
                     .map_err(|_| anyhow!("codex prompt reply id is invalid"))?;
                 let client = ctx
@@ -1823,10 +1580,6 @@ impl Harness for Codex {
     }
 
     fn skill_target(&self) -> Option<PathBuf> {
-        // Codex now speaks native SKILL.md skills (`~/.agents/skills/`); the
-        // legacy `~/.codex/prompts/` path is deprecated and model-invisible. The
-        // primary target is the real skill; the legacy prompt still rides along
-        // via `extra_skill_targets` for older codex versions.
         Some(
             crate::config::home_dir()?
                 .join(".agents")
@@ -1837,13 +1590,10 @@ impl Harness for Codex {
     }
 
     fn skill_shim(&self) -> Option<&'static str> {
-        // Native SKILL.md format, same body as Claude Code / OpenCode / Cursor.
         Some(super::CLAUDE_SKILL)
     }
 
     fn extra_skill_targets(&self) -> Vec<(PathBuf, &'static str)> {
-        // Keep the legacy `/orx` prompt for codex versions that don't yet read
-        // `~/.agents/skills/`.
         vec![(
             native_store::codex_home(NativeStore::Legacy)
                 .join("prompts")
@@ -1869,7 +1619,6 @@ impl Harness for Codex {
             }
         }
         let worker_home = home.clone();
-        // Bound CLI discovery independently of the caller's Tokio runtime.
         let dirs = std::thread::spawn(move || {
             let bin = find_codex()?;
             let runtime = tokio::runtime::Builder::new_current_thread()
@@ -1952,30 +1701,16 @@ fn installed_plugin_skills_dirs(home: &Path, inventory: &Value) -> Vec<(String, 
     out
 }
 
-// --- app-server path (codex ≥ 0.144) -----------------------------------------
-
-/// First protocol version the harness was validated against (schema dump +
-/// live spike). Older CLIs take the exec fallback below.
 const MIN_APP_SERVER_VERSION: (u64, u64, u64) = (0, 144, 0);
 
-/// ORX_CODEX_EXEC pins turns to the legacy exec path ("0"/empty don't count).
 fn codex_exec_forced() -> bool {
     std::env::var("ORX_CODEX_EXEC").is_ok_and(|v| !v.is_empty() && v != "0")
 }
 
-/// Whether a turn will run over the app-server: a supported codex, unless
-/// ORX_CODEX_EXEC forces the legacy exec path.
-/// Capability reporting reads the same answer, so the composer can't offer
-/// app-server-only features the exec path lacks.
 async fn runs_app_server() -> bool {
     !codex_exec_forced() && app_server_supported(None).await
 }
 
-/// Whether the installed codex speaks the validated app-server protocol.
-/// Probed once per process (a codex upgrade mid-run takes an `orx up` restart
-/// to notice — acceptable). A caller that already holds the evidence —
-/// detection's probed version, or a completed `model/list` handshake — passes
-/// it as `known` and the cell seeds without paying another `--version` child.
 async fn app_server_supported(known: Option<bool>) -> bool {
     static SUPPORTED: tokio::sync::OnceCell<bool> = tokio::sync::OnceCell::const_new();
     *SUPPORTED
@@ -1995,24 +1730,12 @@ async fn app_server_supported(known: Option<bool>) -> bool {
         .await
 }
 
-/// Session mode → thread sandbox, approval policy, and approval reviewer.
-/// Custom providers stay human-reviewed because Codex's hidden auto-review
-/// model is not generally available through third-party model endpoints.
 fn codex_policies(
     mode: Option<PermissionMode>,
     auto_review_supported: bool,
 ) -> (&'static str, &'static str, &'static str) {
     match mode.unwrap_or(PermissionMode::Auto) {
         PermissionMode::Bypass => ("danger-full-access", "never", "user"),
-        // Plan runs the SAME sandbox as Auto (workspace-write + on-request).
-        // Native plan mode restricts *at the prompt level* — codex's built-in
-        // plan.md template tells the model to propose without editing — not at
-        // the sandbox level, so this is the parity gap vs Claude's hook-gated
-        // plan mode: an off-script write inside the workspace would not prompt
-        // (user-accepted). This arm is the variation point if we ever want a
-        // harder read-only floor: change this arm's sandbox to `read-only`.
-        // AcceptEdits/Ask still collapse to the balanced
-        // default (mirrors `codex_sandbox` on the exec path).
         PermissionMode::Plan => ("workspace-write", "on-request", "user"),
         PermissionMode::Auto if auto_review_supported => {
             ("workspace-write", "on-request", "auto_review")
@@ -2069,7 +1792,6 @@ fn workspace_write_policy(config: &Value, managed_roots: Vec<String>) -> Result<
         Some(settings) => serde_json::from_value::<CodexWorkspaceWrite>(settings.clone())
             .map_err(|error| anyhow!("Invalid Codex workspace-write configuration: {error}"))?,
     };
-    // Codex resolves configuration-layer-relative paths before returning config/read.
     settings.writable_roots.extend(managed_roots);
     Ok(serde_json::json!({
         "type": "workspaceWrite",
@@ -2105,19 +1827,6 @@ async fn sandbox_policy_json(
     })
 }
 
-/// The per-turn `collaborationMode` mask (experimental API). Codex's native
-/// plan mode is a *collaboration mode*, not a sandbox setting: `plan` injects
-/// codex's built-in plan.md template and enables `request_user_input`; `default`
-/// injects the Default template. Attaching a mask is never free — even
-/// `{mode:"default"}` on a fresh (template-less) thread INJECTS the Default
-/// template (verified in the 0.144 spike) — so the caller attaches this only
-/// when it actually wants a template (see `run_turn_app_server`).
-///
-/// Envelope keys are camelCase (`collaborationMode`), `settings` keys snake_case
-/// (`reasoning_effort`, `developer_instructions`). `model` is REQUIRED. The
-/// built-in template rides `developer_instructions: null`; it's an independent
-/// channel from the thread-level `developerInstructions` playbook, so the
-/// playbook is never disturbed by leaving this null.
 fn collaboration_mode_json(mode: &str, model: &str, effort: Option<&str>) -> Value {
     let mut settings = serde_json::Map::new();
     settings.insert("model".to_string(), Value::String(model.to_string()));
@@ -2145,18 +1854,11 @@ fn collaboration_mask_mode(
     }
 }
 
-/// How a turn ended, from `turn/completed`.
 enum TurnEnd {
-    /// Completed or interrupted. `interrupted` drives whether an end-turn plan
-    /// card is synthesized — an interrupted plan turn has no finished plan.
-    Done {
-        interrupted: bool,
-    },
+    Done { interrupted: bool },
     Failed(String),
 }
 
-/// When every used-up window of a rate-limit snapshot resets, in epoch ms; Codex gives seconds.
-/// None for a model's own limit, which leaves the account's other models working.
 fn used_up_until(limits: &Value) -> Option<i64> {
     if limits["limitId"].as_str().is_some_and(|id| id != "codex") {
         return None;
@@ -2173,9 +1875,6 @@ fn used_up_until(limits: &Value) -> Option<i64> {
         .max()
 }
 
-/// One app-server notification → transcript state. Pure (fixture-tested):
-/// touches only `ctx.assistant.parts` via the TurnCtx helpers. Returns the
-/// turn's terminal state when this event ends it.
 fn apply_notification(ctx: &mut TurnCtx, method: &str, params: &Value) -> Option<TurnEnd> {
     if method != "error" {
         ctx.clear_retry_status();
@@ -2210,16 +1909,9 @@ fn apply_notification(ctx: &mut TurnCtx, method: &str, params: &Value) -> Option
         "item/agentMessage/delta" => {
             append_delta(ctx, params, |id| WirePart::text(id, ""));
         }
-        // GPT-5 reasoning streams summaries; raw content deltas are the
-        // fallback shape. Only one of the two fires per item in practice.
         "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" => {
             append_delta(ctx, params, |id| WirePart::reasoning(id, ""));
         }
-        // Plan mode streams the finished plan token-by-token before the
-        // completed `plan` item lands. Rendered as a plain markdown text part
-        // (WirePart kinds are text|reasoning|tool|prompt) under a derived id so
-        // the completed item upserts the same part. The end-turn plan card then
-        // reads this part's text as the authoritative plan.
         "item/plan/delta" => {
             let plan_delta = |id: String| WirePart::text(id, "");
             if let Some(item_id) = params.get("itemId").and_then(Value::as_str) {
@@ -2239,8 +1931,6 @@ fn apply_notification(ctx: &mut TurnCtx, method: &str, params: &Value) -> Option
             ) else {
                 return None;
             };
-            // Deltas can beat `item/started`; a placeholder part (command
-            // unknown yet) is corrected by the later item events.
             if !part_exists(ctx, item_id) {
                 ctx.upsert_part(tool_part(
                     item_id.to_string(),
@@ -2258,8 +1948,6 @@ fn apply_notification(ctx: &mut TurnCtx, method: &str, params: &Value) -> Option
             }
         }
         "error" => {
-            // Transient errors are retried by codex itself (willRetry); only
-            // terminal ones reach the transcript.
             let will_retry = params
                 .get("willRetry")
                 .and_then(Value::as_bool)
@@ -2290,8 +1978,6 @@ fn apply_notification(ctx: &mut TurnCtx, method: &str, params: &Value) -> Option
         }
         "turn/completed" => {
             let turn = params.get("turn").unwrap_or(&Value::Null);
-            // Usage may sit under `turn.usage` or top-level `params.usage`
-            // depending on the app-server version; probe both.
             let usage = turn
                 .get("usage")
                 .filter(|v| !v.is_null())
@@ -2320,9 +2006,6 @@ fn apply_notification(ctx: &mut TurnCtx, method: &str, params: &Value) -> Option
                 ctx.mark_terminal_failure("codex_terminal", message.clone());
                 return Some(TurnEnd::Failed(message));
             }
-            // Defensive: the pins say turn/completed carries a final status,
-            // but a non-final one must not truncate the turn if codex ever
-            // regresses.
             if status == "inProgress" {
                 return None;
             }
@@ -2335,8 +2018,6 @@ fn apply_notification(ctx: &mut TurnCtx, method: &str, params: &Value) -> Option
     None
 }
 
-/// Append a streamed delta to its part, creating the (empty) part on the
-/// first delta — deltas can arrive before we see `item/started`.
 fn append_delta(ctx: &mut TurnCtx, params: &Value, make: impl FnOnce(String) -> WirePart) {
     let (Some(item_id), Some(delta)) = (
         params.get("itemId").and_then(Value::as_str),
@@ -2350,12 +2031,10 @@ fn append_delta(ctx: &mut TurnCtx, params: &Value, make: impl FnOnce(String) -> 
     ctx.append_part_text(item_id, delta);
 }
 
-/// Whether the assistant message already carries a part with this id.
 fn part_exists(ctx: &TurnCtx, id: &str) -> bool {
     ctx.assistant.parts.iter().any(|p| p.id == id)
 }
 
-/// A tool-flavored WirePart (bash / edit) in one of the three statuses.
 fn tool_part(
     id: String,
     tool: &str,
@@ -2382,7 +2061,6 @@ fn tool_part(
     }
 }
 
-/// running / error / completed for a (possibly still-open) tool item.
 fn tool_status(completed: bool, failed: bool) -> &'static str {
     if !completed {
         "running"
@@ -2393,17 +2071,8 @@ fn tool_status(completed: bool, failed: bool) -> &'static str {
     }
 }
 
-/// A ThreadItem (from `item/started` / `item/completed`) → WirePart, applied to
-/// the parent transcript. Thin wrapper over the pure [`item_parts`]: it owns
-/// the streaming-merge guards that need `ctx` (never wipe a streamed part with
-/// an empty final text), then upserts. The sub-agent path calls `item_parts`
-/// directly against its own bucket (see the turn loop's routing).
 fn apply_item(ctx: &mut TurnCtx, item: &Value, completed: bool) {
     for part in item_parts(item, completed, &ctx.assistant.parts) {
-        // agentMessage / reasoning / plan stream via deltas before the completed
-        // item lands; a completed item with empty text must not wipe what the
-        // deltas built. `item_to_part` produces the part with its final id (plan
-        // uses `plan_part_id`), so the guard keys off that id.
         if completed
             && part.kind != "prompt"
             && streamed_text_kind(item)
@@ -2453,8 +2122,6 @@ pub(crate) fn reconcile_interrupted_items(
 }
 
 fn reconcile_items(parts: &mut Vec<WirePart>, items: &[Value]) {
-    // History can repeat identical text; consume-once pairing keeps the Nth
-    // repeat restorable instead of collapsing every copy onto one part.
     let mut claimed: Vec<String> = Vec::new();
     for item in items {
         let completed = item.get("status").and_then(Value::as_str) != Some("inProgress");
@@ -2512,10 +2179,6 @@ fn reconcile_items(parts: &mut Vec<WirePart>, items: &[Value]) {
     }
 }
 
-/// Item types whose ids `thread/read` re-mints (see `reconcile_items`). Plan
-/// streams text too, but its part id is derived (`plan_part_id`), so history
-/// never renames it — and the `plan-item-` prior check is the other half of
-/// that exemption.
 fn renamable_text_kind(item: &Value) -> bool {
     matches!(
         item.get("type").and_then(Value::as_str),
@@ -2534,9 +2197,6 @@ fn settle_interrupted_parts(parts: &mut [WirePart]) {
     }
 }
 
-/// The three item types whose text streams token-by-token via `item/*/delta`
-/// before the completed item arrives (agentMessage, reasoning, plan). For these,
-/// a completed item carrying empty text must not clobber the streamed part.
 fn streamed_text_kind(item: &Value) -> bool {
     matches!(
         item.get("type").and_then(Value::as_str),
@@ -2544,7 +2204,6 @@ fn streamed_text_kind(item: &Value) -> bool {
     )
 }
 
-/// Whether a built part carries no display text (its `text` is absent/empty).
 fn part_text_is_empty(part: &WirePart) -> bool {
     part.text.as_deref().unwrap_or("").is_empty()
 }
@@ -2616,15 +2275,6 @@ fn agent_text_part(id: String, item: &Value) -> WirePart {
     part
 }
 
-/// A ThreadItem → WirePart, **pure** (no `ctx`, no streaming merge). Returns
-/// `None` for items that render nothing (userMessage / hookPrompt). `prior` is
-/// the parts the result will land among — only `commandExecution` reads it, to
-/// preserve streamed `outputDelta` text a completed item without
-/// `aggregatedOutput` would otherwise drop; callers with no prior pass `&[]`.
-///
-/// The returned part carries its **final** id: plain item id for most types,
-/// the derived `plan_part_id` for `plan`. Callers namespacing sub-agent ids
-/// prefix `part.id` after the fact.
 fn item_to_part(item: &Value, completed: bool, prior: &[WirePart]) -> Option<WirePart> {
     let id = item.get("id").and_then(Value::as_str).map(str::to_string)?;
     match item.get("type").and_then(Value::as_str) {
@@ -2642,8 +2292,6 @@ fn item_to_part(item: &Value, completed: bool, prior: &[WirePart]) -> Option<Wir
                     .get("exitCode")
                     .and_then(Value::as_i64)
                     .is_some_and(|c| c != 0));
-            // Streamed output (outputDelta) survives a completed item without
-            // aggregatedOutput; when present, aggregatedOutput is authoritative.
             let output = item
                 .get("aggregatedOutput")
                 .and_then(Value::as_str)
@@ -2709,18 +2357,10 @@ fn item_to_part(item: &Value, completed: bool, prior: &[WirePart]) -> Option<Wir
             ))
         }
         Some("plan") => {
-            // Keyed on the derived plan part id so the streamed
-            // `item/plan/delta` parts and this completed item upsert the same
-            // part (and `plan_card` can find the authoritative plan text).
             let text = item.get("text").and_then(Value::as_str).unwrap_or("");
             Some(WirePart::text(plan_part_id(&id), text))
         }
         Some("webSearch") => {
-            // No status field on webSearch — it only fails if the whole turn
-            // errors. The tool name "WebSearch" matches the UI's case.
-            // `query` is empty for non-search actions (openPage, findInPage);
-            // the `action` union carries the url/pattern, so its fields are
-            // merged into the input for the UI to label the row.
             let query = item.get("query").and_then(Value::as_str).unwrap_or("");
             let mut input = item
                 .get("action")
@@ -2751,7 +2391,6 @@ fn item_to_part(item: &Value, completed: bool, prior: &[WirePart]) -> Option<Wir
             let input = serde_json::json!({
                 "arguments": item.get("arguments").cloned().unwrap_or(Value::Null),
             });
-            // Prefer the error (when failed) then the result (when completed).
             let output = if failed {
                 item.get("error").map(value_to_pretty)
             } else if completed {
@@ -2788,28 +2427,14 @@ fn item_to_part(item: &Value, completed: bool, prior: &[WirePart]) -> Option<Wir
                 output,
             ))
         }
-        // The Codex collaboration items that spawn / drive a sub-agent. Rendered
-        // as a first-class "subagent" spawn part; the turn loop hangs the
-        // sub-agent's own streamed transcript under its `children`, and the UI
-        // labels the row from `state.input` (tool/prompt/kind).
         Some("collabAgentToolCall") | Some("subAgentActivity") => {
             Some(subagent_spawn_part(&id, item, completed))
         }
-        // userMessage / hookPrompt echo *input* (the user's own message / the
-        // hook-injected prompt fragments), not model activity — rendering them
-        // would duplicate the user bubble.
         Some("userMessage") | Some("hookPrompt") => None,
-        // Generic fallback so nothing is silently swallowed: any other item
-        // type (imageView, sleep, imageGeneration, review mode,
-        // contextCompaction, or a future protocol addition) renders as a tool
-        // part named after its raw type.
         other => {
             let tool = other.unwrap_or("item");
             let status = item.get("status").and_then(Value::as_str);
-            // Positive `== failed` (not `!= completed`) so status-less types
-            // like contextCompaction render completed, not error.
             let failed = status == Some("failed");
-            // Input = the item object minus `id`/`type`; None when nothing left.
             let input = item
                 .as_object()
                 .map(|obj| {
@@ -2831,9 +2456,6 @@ fn item_to_part(item: &Value, completed: bool, prior: &[WirePart]) -> Option<Wir
     }
 }
 
-/// Thread ids of the sub-agents a `collabAgentToolCall` / `subAgentActivity`
-/// item references. Spawn/send/etc. carry the target(s) in `receiverThreadIds`;
-/// `subAgentActivity` carries the single `agentThreadId`.
 fn subagent_thread_ids(item: &Value) -> Vec<String> {
     if let Some(arr) = item.get("receiverThreadIds").and_then(Value::as_array) {
         return arr
@@ -2848,13 +2470,7 @@ fn subagent_thread_ids(item: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Build the "subagent" spawn part for a collab/sub-activity item. The UI reads
-/// `state.input` to label the row ("Spawned agent", "Sub-agent started", …); the
-/// sub-agent's streamed transcript is hung under `children` by the turn loop,
-/// and thread identity links other events to the same transcript.
 fn subagent_spawn_part(id: &str, item: &Value, completed: bool) -> WirePart {
-    // collabAgentToolCall carries a `status` (inProgress|completed|failed);
-    // subAgentActivity has no status — treat it as a completed marker row.
     let status = item.get("status").and_then(Value::as_str);
     let failed = status == Some("failed");
     let running = status == Some("inProgress")
@@ -2866,7 +2482,6 @@ fn subagent_spawn_part(id: &str, item: &Value, completed: bool) -> WirePart {
     } else {
         "completed"
     };
-    // Keep thread identity so every event can open the same agent transcript.
     let mut input = serde_json::Map::new();
     input.insert(
         "agentThreadIds".into(),
@@ -2877,9 +2492,6 @@ fn subagent_spawn_part(id: &str, item: &Value, completed: bool) -> WirePart {
             input.insert(key.into(), v.clone());
         }
     }
-    // The model-assigned agent identity — the row's best label. Collab items
-    // carry it on the first receiver agent; activity items on the agent path,
-    // whose last segment is the agent name.
     let nickname = item
         .get("receiverAgents")
         .and_then(Value::as_array)
@@ -2906,26 +2518,8 @@ fn subagent_spawn_part(id: &str, item: &Value, completed: bool) -> WirePart {
         Some(Value::Object(input)),
         None,
     )
-    // NB: `children` starts empty here. When this spawn part is re-upserted
-    // (item/started → item/completed), the upsert must carry forward any
-    // children the sub-agent transcript accrued — see `upsert_preserving_children`.
 }
 
-// --- sub-agent event routing ---------------------------------------------------
-//
-// A Codex sub-agent runs as its own thread but streams over the same app-server
-// connection, during the parent turn, with its own `turnId`. The parent turn
-// loop drops foreign-turn events (see `event_turn_mismatch`) — which is correct
-// for an aborted *predecessor parent* turn, but would also drop a live
-// sub-agent's transcript. We keep that drop for the predecessor case and, for a
-// thread we know is a sub-agent spawned this turn, route its items/deltas into
-// the spawning part's `children` instead.
-
-/// Shared tail of every successfully-completed turn: sweep still-open request
-/// cards, reconcile final item states, settle orphaned spawn rows, synthesize
-/// the plan card when applicable, and flush. Kept in one place so the three
-/// exit paths (plain completion, drain completion, drain quiet-settle) can't
-/// drift.
 async fn finish_completed_turn(
     ctx: &mut TurnCtx,
     client: &CodexClient,
@@ -2936,8 +2530,6 @@ async fn finish_completed_turn(
 ) -> Result<()> {
     sweep_open_requests(ctx, client, &mut state.open_requests).await;
     reconcile_turn_items(ctx, client, thread_id, state.turn_id.as_deref()).await;
-    // A sub-agent whose `turn/completed` never arrived before the turn ended
-    // would otherwise spin forever.
     settle_running_subagents(&mut ctx.assistant.parts);
     if plan_card_wanted {
         if let Some(part) = plan_card(&ctx.assistant.parts, &ctx.assistant.id) {
@@ -2949,14 +2541,8 @@ async fn finish_completed_turn(
     client.saved_through(offset)
 }
 
-/// How long a quiet post-parent drain waits before settling the turn. The
-/// parent's turn is already complete, so only actively-streaming agents
-/// justify waiting; settling early degrades gracefully because codex delivers
-/// a finished agent's report on the next turn either way.
 const DRAIN_QUIET_SETTLE: Duration = Duration::from_secs(180);
 
-/// How long a turn may stay quiet before the loop acts on it. Held absolute by
-/// the caller so steering can't push either bound back.
 fn turn_phase_quiet(parent_done: bool) -> Duration {
     if parent_done {
         DRAIN_QUIET_SETTLE
@@ -2965,53 +2551,32 @@ fn turn_phase_quiet(parent_done: bool) -> Duration {
     }
 }
 
-/// A sub-agent thread discovered this parent turn, keyed by its threadId.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct SubThread {
-    /// The `subagent` spawn part (anywhere in the tree) that owns this thread's
-    /// transcript. Its `children` is the bucket the thread's parts stream into.
     spawn_part_id: String,
-    /// Still running: no terminal `turn/completed` seen for this thread yet.
-    /// Spawned agents outlive the parent turn (codex delivers their reports on
-    /// the NEXT turn), so the parent's `turn/completed` doesn't end our turn
-    /// while any of these are live — see the drain in `run_turn_app_server`.
     live: bool,
 }
 
-/// Where an incoming notification/request should be routed.
 enum EventScope {
-    /// Belongs to the parent turn — the existing path.
     Parent,
-    /// Belongs to a known sub-agent thread — route into its bucket.
     SubAgent(String),
-    /// Foreign turn we don't track (an aborted predecessor's tail) — drop.
     Stale,
 }
 
-/// Classify an event by its `threadId`/`turnId`. Parent-turn events are
-/// `Parent`; events on a registered sub-agent thread are `SubAgent`; everything
-/// else is `Stale` (dropped, exactly as before this feature).
 fn classify_event_thread(
     parent_turn: Option<&str>,
     sub_threads: &HashMap<String, SubThread>,
     params: &Value,
 ) -> EventScope {
-    // Fast path: same turn as the parent → Parent (unchanged behavior, and it
-    // also covers events with no turnId, which `event_turn_mismatch` passed).
     if !event_turn_mismatch(parent_turn, params) {
         return EventScope::Parent;
     }
-    // Foreign turn: a sub-agent we spawned, or a stale predecessor?
     match params.get("threadId").and_then(Value::as_str) {
         Some(tid) if sub_threads.contains_key(tid) => EventScope::SubAgent(tid.to_string()),
         _ => EventScope::Stale,
     }
 }
 
-/// The sub-agent equivalent of `apply_notification`, routing into `bucket` (the
-/// spawning part's `children`). Returns the discovered grandchild thread ids (a
-/// sub-agent spawning its own sub-agents) and their owning spawn part id, so the
-/// caller can register them. Never ends the parent turn, never reports usage.
 fn apply_sub_notification(
     bucket: &mut Vec<WirePart>,
     tid: &str,
@@ -3028,7 +2593,6 @@ fn apply_sub_notification(
                     scoped_item["id"] = Value::String(namespaced_part_id(tid, id));
                 }
                 for part in item_parts(&scoped_item, completed, bucket) {
-                    // A grandchild spawn: register its threads under this part.
                     if part.tool.as_deref() == Some("subagent") {
                         for gtid in subagent_thread_ids(item) {
                             discovered.push(DiscoveredSubThread {
@@ -3043,7 +2607,6 @@ fn apply_sub_notification(
                         && streamed_text_kind(item)
                         && part_text_is_empty(&part);
                     if completed_streamed && bucket.iter().any(|p| p.id == part.id) {
-                        // Don't wipe streamed deltas with an empty final.
                     } else {
                         upsert_preserving_children(bucket, part);
                     }
@@ -3078,26 +2641,15 @@ fn apply_sub_notification(
                 }
             }
         }
-        // A sub-agent's own turn/completed / error / other notifications don't
-        // add transcript parts here (`route_sub_event` handles the thread's
-        // terminal turn notifications and mirrors liveness onto the spawn
-        // part), and crucially never end the parent turn.
         _ => {}
     }
     discovered
 }
 
-/// Namespace a sub-agent's part id by its threadId — codex item ids restart per
-/// thread, so a bare id could collide with a parent-thread part.
 fn namespaced_part_id(thread_id: &str, item_id: &str) -> String {
     format!("{thread_id}:{item_id}")
 }
 
-/// Register any sub-agent threads a `collabAgentToolCall`/`subAgentActivity`
-/// item references, keyed to the spawn part (the item's own id). Idempotent —
-/// re-seeing the item (started→completed) just re-points to the same part.
-/// `spawn_part_id` is namespaced when the collab item itself belongs to a
-/// sub-agent (a grandchild spawn), plain for a top-level parent spawn.
 fn register_sub_threads_from(
     parent_thread: &str,
     method: &str,
@@ -3119,11 +2671,6 @@ fn register_sub_threads_from(
     let Some(spawn_id) = item.get("id").and_then(Value::as_str) else {
         return;
     };
-    // Re-point (not just first-write): a later collab item on the same thread —
-    // `sendInput`/`resumeAgent` after the initial spawn — should own the
-    // thread's continued transcript, so its activity streams under the new row
-    // rather than the original (already-completed) spawn row. Re-firing the same
-    // spawn item (started→completed) re-points to the same id: a harmless no-op.
     for tid in subagent_thread_ids(item) {
         // NEVER the parent's own thread: a handoff/interaction item can
         // reference it, and registering it would add a "sub-agent" that can
@@ -3140,23 +2687,12 @@ fn register_sub_threads_from(
     }
 }
 
-/// A sub-agent thread referenced by a collab item, with whether that item
-/// drives it (see `item_arms_thread`).
 struct DiscoveredSubThread {
     thread_id: String,
     spawn_part_id: String,
     arms: bool,
 }
 
-/// Insert/re-point one sub-agent thread. Ownership (which spawn row the
-/// transcript streams into) always re-points to the newest item; liveness is
-/// a separate axis: a driving item (spawn / sendInput / resume / a `started`
-/// activity) ARMS it — even for a thread that already retired, so a resumed
-/// agent's continuation is drained — while a passive item (wait, close, an
-/// interaction/interruption marker) neither invents liveness for an unknown
-/// thread (a next-turn report marker must not stall the drain) nor retires a
-/// thread that is still live (a `wait` over running agents must not clear
-/// them). Only the thread's own `turn/completed` retires it.
 fn register_sub_thread(
     sub_threads: &mut HashMap<String, SubThread>,
     thread_id: String,
@@ -3173,8 +2709,6 @@ fn register_sub_thread(
     );
 }
 
-/// Whether a collab item DRIVES its referenced threads (starts or re-drives an
-/// agent), as opposed to passively referencing them.
 fn item_arms_thread(item: &Value) -> bool {
     match item.get("type").and_then(Value::as_str) {
         Some("collabAgentToolCall") => matches!(
@@ -3186,10 +2720,6 @@ fn item_arms_thread(item: &Value) -> bool {
     }
 }
 
-/// Route a sub-agent-thread event into its spawn part's `children`. Resolves the
-/// bucket, applies the event, and registers any grandchild threads discovered
-/// (a sub-agent spawning its own). On the sub thread's `turn/completed`, stamps
-/// the spawn part's status terminal so the UI spinner stops.
 fn route_sub_event(
     ctx: &mut TurnCtx,
     sub_threads: &mut HashMap<String, SubThread>,
@@ -3201,15 +2731,11 @@ fn route_sub_event(
     let Some(spawn_part_id) = sub_threads.get(tid).map(|s| s.spawn_part_id.clone()) else {
         return;
     };
-    // Track liveness for the post-parent drain: a new turn on this thread (a
-    // resumed / re-driven agent) re-arms it, its `turn/completed` retires it.
     if method == "turn/started" {
         if let Some(sub) = sub_threads.get_mut(tid) {
             sub.live = true;
         }
     }
-    // A sub-agent's turn/completed → mark the spawn part terminal (don't add a
-    // transcript part for it, and never end the parent turn).
     if method == "turn/completed" {
         if let Some(sub) = sub_threads.get_mut(tid) {
             sub.live = false;
@@ -3232,10 +2758,6 @@ fn route_sub_event(
     let Some(spawn_part) = find_part_mut(&mut ctx.assistant.parts, &spawn_part_id) else {
         return;
     };
-    // Mirror thread liveness onto the spawn part: an async spawn's collab item
-    // completes at launch, which would otherwise leave the row (and every
-    // running indicator keyed off it) unspinning while the agent still works.
-    // The thread's `turn/completed` above stamps it terminal again.
     if live {
         if let Some(state) = spawn_part.state.as_mut() {
             if state.status == "completed" {
@@ -3245,9 +2767,6 @@ fn route_sub_event(
     }
     let discovered = apply_sub_notification(&mut spawn_part.children, tid, method, params);
     for found in discovered {
-        // Same parent-thread guard as `register_sub_threads_from`: a child's
-        // handoff item can reference the parent, which must never become a
-        // waitable "sub-agent".
         if found.thread_id == parent_thread {
             continue;
         }
@@ -3260,9 +2779,6 @@ fn route_sub_event(
     }
 }
 
-/// Stamp any still-`running` `subagent` spawn parts (at any depth) to
-/// `completed` — called on parent-turn exit so a sub-agent whose completion we
-/// never saw doesn't leave a permanent spinner.
 fn settle_running_subagents(parts: &mut [WirePart]) {
     for part in parts.iter_mut() {
         if part.tool.as_deref() == Some("subagent") {
@@ -3276,8 +2792,6 @@ fn settle_running_subagents(parts: &mut [WirePart]) {
     }
 }
 
-/// Delta-append into a sub-agent bucket, creating the (empty) part on the first
-/// delta. Mirrors `append_delta` but targets `bucket` with namespaced ids.
 fn append_delta_into(
     bucket: &mut Vec<WirePart>,
     tid: &str,
@@ -3299,8 +2813,6 @@ fn append_delta_into(
     }
 }
 
-/// Pretty-print a wire value: pass strings through verbatim, JSON-pretty the
-/// rest. Used for MCP/dynamic tool results and errors.
 fn value_to_pretty(value: &Value) -> String {
     match value {
         Value::String(s) => s.clone(),
@@ -3308,14 +2820,10 @@ fn value_to_pretty(value: &Value) -> String {
     }
 }
 
-/// The WirePart id of a plan item's text — a pure function of the plan item id
-/// so the streamed `item/plan/delta` parts and the completed `plan` item upsert
-/// the same part, and `plan_card` can find the authoritative plan text.
 fn plan_part_id(item_id: &str) -> String {
     format!("plan-item-{item_id}")
 }
 
-/// Display text for a reasoning item: streamed content, else the summary.
 fn reasoning_text(item: &Value) -> String {
     let join = |key: &str| {
         item.get(key)
@@ -3337,7 +2845,6 @@ fn reasoning_text(item: &Value) -> String {
     }
 }
 
-/// Best human-readable message out of a TurnError-ish value.
 fn error_message(error: Option<&Value>) -> String {
     error
         .and_then(|e| {
@@ -3424,8 +2931,6 @@ async fn codex_playbook(
     Ok((repo, playbook_md))
 }
 
-/// Add orx's MCP server to a thread's config. Native sub-agents are off while
-/// it is on: delegation goes through orx, which can reach any model.
 fn add_orx_server(config: &mut Value, session_id: &str, up_port: Option<u16>) {
     let Some(server) =
         up_port.and_then(|port| crate::local::chat::delegation::mcp_server(session_id, port).ok())
@@ -3447,7 +2952,6 @@ fn add_orx_server(config: &mut Value, session_id: &str, up_port: Option<u16>) {
     config["features"] = serde_json::json!({"multi_agent": false, "multi_agent_v2": false});
 }
 
-/// Both a normal turn and idle compaction restore the same thread settings.
 fn codex_thread_setup(
     repo: &Path,
     playbook_md: &str,
@@ -3509,15 +3013,6 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
             }
             (client, thread_id, turn_id, rx, route, state, resume.offset)
         } else {
-            // Entry sweep: any HELD (native_id) card still unresolved from an earlier
-            // turn is a zombie — its JSON-RPC request died with its turn (or child), and
-            // worse, codex request ids restart per child, so a click on a stale card
-            // could be delivered to a live request minted later. Resolve them before
-            // this turn can surface anything. Native-only (`true`) now that end-turn
-            // cards exist (the synthesized plan card): those carry no native_id and
-            // resume by message — the next user message replaces them, exactly like
-            // Claude's precedent. Behavior-preserving for the pre-plan-mode cards (all
-            // of which were native).
             ctx.host.resolve_stale_prompts(&ctx.session_id, true)?;
             let (repo, playbook_md) = codex_playbook(&ctx.project, &ctx.session_id).await?;
 
@@ -3531,7 +3026,6 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
                 .unwrap_or(NativeStore::Isolated);
             let mut client = ensure_codex_pre_accept(ctx, preferred_store).await?;
             let config_client = client.clone();
-            // Bypass needs the configuration only to avoid MCP server name collisions.
             let mut config = match codex_turn_config(&client, &repo).await {
                 Err(_) if ctx.permission_mode == Some(PermissionMode::Bypass) => Value::Null,
                 config => config?,
@@ -3541,12 +3035,6 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
             let (_, approval_policy, approvals_reviewer) =
                 codex_policies(ctx.permission_mode, auto_review_supported);
 
-            // Thread bring-up: reuse the thread this child already carries, resume a
-            // persisted one on a fresh child (after an orx up restart or child crash),
-            // else start a new thread. The playbook rides developerInstructions on
-            // both start and resume, so a long-lived session picks up playbook
-            // improvements on the next restart rather than keeping its first version
-            // forever.
             let mut thread_setup = codex_thread_setup(
                 &repo,
                 &playbook_md,
@@ -3562,7 +3050,6 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
                 ctx.host.up_port(),
             );
             if ctx.reset_codex_model {
-                // Codex keeps the old thread model when a turn omits its model override.
                 append_native_recovery_context(ctx, &mut thread_setup)?;
                 ctx.native_session_id = None;
             }
@@ -3581,17 +3068,11 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
                     client = resume_client;
                     match resumed {
                         Ok(resumed) => {
-                            // Capture the effective model codex reports (top-level
-                            // `model`) — the required `settings.model` for a
-                            // collaborationMode mask, and the escape path when the
-                            // session carries no explicit model.
                             client.set_thread_model(resumed.get("model").and_then(Value::as_str));
                             client.set_resumed_thread(&id);
                             id
                         }
                         Err(err) => {
-                            // Transport failures never reach this arm. Recover only if
-                            // the exact rollout disappeared after the initial lookup.
                             if codex_native_session(&id, ctx.profile.is_some())
                                 .await?
                                 .is_some()
@@ -3618,15 +3099,12 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
                 config = codex_turn_config(&client, &repo).await?;
             }
 
-            // Route events to this turn before starting it — nothing is missed.
             let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
             let _route = client.register_turn(tx);
 
             let mut turn_params = serde_json::json!({
                 "threadId": thread_id,
                 "input": [{ "type": "text", "text": ctx.text }],
-                // Explicit per turn — the composer can change mode/model mid-session,
-                // and configuration can add writable roots to an already running chat.
                 "approvalPolicy": approval_policy,
                 "approvalsReviewer": approvals_reviewer,
                 "sandboxPolicy": sandbox_policy_json(ctx.permission_mode, &repo, &config).await?,
@@ -3642,20 +3120,6 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
                 turn_params["effort"] = Value::String(effort.to_string());
             }
 
-            // Conditional collaborationMode mask (see `collaboration_mode_json`).
-            // Attaching a mask always injects a template, so attach one ONLY when we
-            // want it:
-            //   * Plan turn → the `plan` mask (codex's plan.md template + question tool).
-            //   * Non-plan turn whose thread MAY be sticky-planned → the `default` mask,
-            //     once, to un-stick (a `plan` turn leaves the thread planning until a
-            //     turn carries `default`; there is no way back to "no template"). "May
-            //     be sticky-planned" fires on either signal: the durable reset marker
-            //     (survives restarts) or this child's in-memory `last_collab_mode` (a
-            //     `plan` mask we sent and haven't cleared).
-            //   * Otherwise → attach nothing (preserves today's template-free context).
-            // The mask's required `settings.model` is the session model, falling back to
-            // codex's reported thread model; keep the top-level `model`/`effort` above
-            // so the None-model escape path still works (mask omitted, plain turn).
             let plan_turn = ctx.plan_mode;
             let mask_mode = collaboration_mask_mode(
                 plan_turn,
@@ -3673,18 +3137,11 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
                         applied_mask_mode = Some(mode);
                     }
                     None if plan_turn => {
-                        // Plan mode with no known model can't build the mask (settings
-                        // .model is required) — fail clearly rather than silently run a
-                        // plain (non-planning) turn the user asked to plan.
                         return Err(anyhow!(
                             "codex did not report a model — cannot enter plan mode"
                         ));
                     }
                     None => {
-                        // Un-stick wanted but no model to build the mask: omit it and
-                        // log. Degrades to today's behavior (the thread stays planned
-                        // until a turn carries `default`); rare (a resume before any
-                        // start/resume reported a model).
                         eprintln!(
                         "orx up: codex reported no model — skipping the plan-mode un-stick mask"
                     );
@@ -3704,10 +3161,6 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
                 Store::open()?.clear_chat_session_plan_reset(&ctx.session_id)?;
                 ctx.plan_reset_pending = false;
             }
-            // Everything below is filtered to this turn: an earlier turn of the same
-            // session that was orx-side aborted (its native interrupt raced or never
-            // fired) can still be streaming into the shared channel, and its tail —
-            // fatally, its `turn/completed` — must not leak into this transcript.
             let turn_id = started
                 .get("turn")
                 .and_then(|t| t.get("id"))
@@ -3744,18 +3197,6 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
     }
     let mut deadline = tokio::time::Instant::now() + TURN_WATCHDOG;
     loop {
-        // Watchdog (see TURN_WATCHDOG for the false-positive trade-off).
-        // Suspended while a card is pending — user think-time is unbounded by
-        // design (question think-time too); codex's own ~5-minute approval
-        // deadline still applies server-side.
-        // The post-parent drain gets a much shorter deadline: the parent turn
-        // is already over, so the only legitimate wait is agents actively
-        // streaming — a long-quiet drain means a terminal event was missed (or
-        // codex never sent one). Settling then is graceful, not lossy: codex
-        // holds a finished agent's report for the next turn regardless.
-        //
-        // `steering` is borrowed out of `ctx` so the borrow ends with the
-        // select — the steer arm's handler needs `&mut ctx`.
         let waited = {
             let flush_due = ctx.flush_due();
             let steering = &mut ctx.steering;
@@ -3887,8 +3328,6 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
                             &params,
                         );
                         ctx.maybe_flush_at(client.keeper(), offset, &state);
-                        // Draining after the parent's turn/completed: the last
-                        // live thread retiring ends the turn for real.
                         if state.parent_done && !state.sub_threads.values().any(|s| s.live) {
                             finish_completed_turn(
                                 ctx, &client, &thread_id, plan_turn, &mut state, offset,
@@ -3901,10 +3340,6 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
                     EventScope::Parent => {}
                 }
                 capture_token_notification(ctx, client.turn_models(), &method, &params);
-                // Codex settled a request itself (its approval deadline hit,
-                // or our reply raced this notification): the card must not
-                // stay live. Part ids are a pure function of the request id;
-                // flushed immediately so the card goes read-only right away.
                 if method == "serverRequest/resolved" {
                     if let Some(request_id) = params.get("requestId") {
                         let part_id = request_part_id(turn_id.as_deref(), request_id);
@@ -3915,19 +3350,9 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
                         }
                     }
                 }
-                // A parent collab item spawns/drives sub-agents — register the
-                // thread ids it references so their (foreign-turn) events route
-                // into this spawn part's `children` from here on.
                 register_sub_threads_from(&thread_id, &method, &params, &mut state.sub_threads);
                 match apply_notification(ctx, &method, &params) {
                     Some(TurnEnd::Done { interrupted }) => {
-                        // Spawned sub-agents outlive the parent turn — codex
-                        // holds their reports for the NEXT turn and their
-                        // threads keep streaming on this connection. Ending now
-                        // would freeze those transcripts mid-run, so drain
-                        // until every live thread retires (its own
-                        // turn/completed); the watchdog still backstops a
-                        // thread that never does. An interrupt ends everything.
                         if !interrupted && state.sub_threads.values().any(|s| s.live) {
                             state.parent_done = true;
                             ctx.steering = None;
@@ -3938,8 +3363,6 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
                             client.saved_through(offset)?;
                             continue;
                         }
-                        // Plan card only for a non-interrupted Plan turn — an
-                        // interrupted plan turn has no finished plan.
                         finish_completed_turn(
                             ctx,
                             &client,
@@ -3954,16 +3377,12 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
                     Some(TurnEnd::Failed(message)) => {
                         sweep_open_requests(ctx, &client, &mut state.open_requests).await;
                         settle_running_subagents(&mut ctx.assistant.parts);
-                        // A terminal `error` notification may have already
-                        // pushed this exact message — don't render it twice.
                         if !has_error_part(ctx, &message) {
                             ctx.push_error(message);
                         }
                         state.finished = true;
                         ctx.flush_at(client.keeper(), offset, &state)?;
                         client.saved_through(offset)?;
-                        // The turn *finished* (with an error the transcript
-                        // already shows); an Err here would double-report.
                         return Ok(());
                     }
                     None => {}
@@ -3972,9 +3391,6 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
             TurnEvent::Request { id, method, params } => {
                 let kind = crate::local::codex::server_req_kind(&method);
                 if event_turn_mismatch(turn_id.as_deref(), &params) {
-                    // A stale turn's request (aborted predecessor still
-                    // streaming) is settled, never surfaced — with the reply
-                    // shape its method can actually parse.
                     settle_request(&client, &id, kind).await;
                 } else {
                     match kind {
@@ -3982,33 +3398,19 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
                             let card = approval_card(turn_id.as_deref(), &method, &id, &params);
                             if let Some((part_id, part)) = card {
                                 if matches!(ctx.permission_mode, Some(PermissionMode::Bypass)) {
-                                    // Bypass runs sandbox-less with approvals off;
-                                    // if codex asks anyway, the user's chosen mode
-                                    // answers for them. (Question cards are never
-                                    // auto-answered — only approvals.)
                                     let _ =
                                         client.respond(&id, client.approval_reply(&id, true)).await;
                                 } else {
-                                    // Surface the card and keep consuming events —
-                                    // codex holds the command; the reply arrives
-                                    // via `resume_from_prompt` on the user's click.
                                     state.open_requests.insert(part_id, (id, kind));
                                     ctx.upsert_part(part);
                                     ctx.flush_at(client.keeper(), offset, &state)?;
                                     client.saved_through(offset)?;
                                 }
                             } else {
-                                // Classified Approval but no card (unknown method
-                                // variant) — decline rather than block.
                                 let _ = client.respond_decline(&id).await;
                             }
                         }
                         ServerReqKind::UserInput => {
-                            // request_user_input (plan mode's clarifying question)
-                            // → a held question card, answered inline or via the
-                            // composer. All-secret questions can't be surfaced
-                            // (never store secrets) → answer empty so codex
-                            // proceeds without them.
                             match user_input_card(turn_id.as_deref(), &id, &params) {
                                 Some((part_id, part)) => {
                                     state.open_requests.insert(part_id, (id, kind));
@@ -4024,17 +3426,12 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
                             }
                         }
                         ServerReqKind::Other => {
-                            // A reply schema we don't speak — fail the call
-                            // rather than answer in a shape codex can't parse.
                             let _ = client.respond_method_unsupported(&id).await;
                         }
                     }
                 }
             }
             TurnEvent::Closed => {
-                // Child gone: nothing to settle with codex; just close cards and
-                // stamp any orphaned running sub-agent rows so they don't spin
-                // forever in the persisted transcript.
                 for part_id in std::mem::take(&mut state.open_requests).into_keys() {
                     resolve_card(ctx, &part_id);
                 }
@@ -4056,11 +3453,6 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
     }
 }
 
-/// Turn-exit sweep half of the no-card-outlives-its-turn invariant: cards the
-/// user never answered are resolved in the transcript and settled with codex in
-/// the shape their kind requires (approval → decline, userInput → empty
-/// answers). The settle is unconditional — `CodexClient::respond`'s pending-set
-/// guard is the single arbiter, so an already-answered/settled id no-ops there.
 async fn sweep_open_requests(
     ctx: &mut TurnCtx,
     client: &CodexClient,
@@ -4072,10 +3464,6 @@ async fn sweep_open_requests(
     }
 }
 
-/// Settle one server→client request in the reply shape its kind requires, so a
-/// request orx is abandoning never leaves codex blocked. Approval → `decline`;
-/// UserInput → an empty `{"answers": {}}` (codex proceeds without answers);
-/// Other → a JSON-RPC method-not-found error.
 async fn settle_request(client: &CodexClient, id: &Value, kind: ServerReqKind) {
     match kind {
         ServerReqKind::Approval | ServerReqKind::McpApproval => {
@@ -4092,8 +3480,6 @@ async fn settle_request(client: &CodexClient, id: &Value, kind: ServerReqKind) {
     }
 }
 
-/// True when the notification names a turn that is not ours. Notifications
-/// without a turn id (warnings, thread-level events) pass through.
 fn event_turn_mismatch(expected: Option<&str>, params: &Value) -> bool {
     let Some(expected) = expected else {
         return false;
@@ -4101,7 +3487,6 @@ fn event_turn_mismatch(expected: Option<&str>, params: &Value) -> bool {
     event_turn_id(params).is_some_and(|t| t != expected)
 }
 
-/// `item/*` events carry the turn id at the top level; `turn/*` nest it.
 fn event_turn_id(params: &Value) -> Option<&str> {
     params.get("turnId").and_then(Value::as_str).or_else(|| {
         params
@@ -4122,7 +3507,6 @@ fn request_part_id(turn: Option<&str>, id: &Value) -> String {
     format!("appr-{}-{id}", turn.unwrap_or("t"))
 }
 
-/// Native approvals share transcript cards while retaining their own reply schemas.
 fn approval_card(
     turn: Option<&str>,
     method: &str,
@@ -4142,7 +3526,6 @@ fn approval_card(
             return None;
         }
         let server = params["serverName"].as_str()?;
-        // Codex supplies the tool's name only in its approval message.
         let name = params["message"].as_str()?.split('"').nth(1)?;
         (
             format!("{server}:{name}"),
@@ -4176,23 +3559,12 @@ fn approval_card(
     Some((part_id.clone(), WirePart::prompt(part_id, prompt)))
 }
 
-/// An `item/tool/requestUserInput` server request → a `question` card. Codex's
-/// schema is `{questions: [{id, header, question, isOther, isSecret, options:
-/// [{label, description}]|null}]}`. We surface the FIRST non-secret question
-/// (the composer answers one at a time); `native_id` carries the JSON-RPC id so
-/// `resume_from_prompt` can reply. `tool_input` stashes every question id plus
-/// the one we surfaced, so `user_input_reply` can fill an empty answer for the
-/// rest (codex tolerates a partial `answers` map). `None` when there is no
-/// non-secret question to show (all-secret / empty) — the caller answers empty
-/// (`{"answers":{}}`) and never stores a secret prompt.
 fn user_input_card(turn: Option<&str>, id: &Value, params: &Value) -> Option<(String, WirePart)> {
     let questions = params.get("questions").and_then(Value::as_array)?;
-    // Every question id, for the multi-question reply fill.
     let all_ids: Vec<Value> = questions
         .iter()
         .filter_map(|q| q.get("id").cloned())
         .collect();
-    // The first non-secret question is the one we surface.
     let q = questions
         .iter()
         .find(|q| !q.get("isSecret").and_then(Value::as_bool).unwrap_or(false))?;
@@ -4223,8 +3595,6 @@ fn user_input_card(turn: Option<&str>, id: &Value, params: &Value) -> Option<(St
             .map(str::to_string),
         header: q.get("header").and_then(Value::as_str).map(str::to_string),
         options,
-        // codex's request_user_input takes one answer per question id — no
-        // multi-select notion, so leave it false.
         multi_select: false,
         native_id: Some(id.to_string()),
         tool_input: Some(serde_json::json!({
@@ -4236,17 +3606,12 @@ fn user_input_card(turn: Option<&str>, id: &Value, params: &Value) -> Option<(St
     Some((part_id.clone(), WirePart::prompt(part_id, prompt)))
 }
 
-/// The `item/tool/requestUserInput` reply for an answered question card: the
-/// surfaced question id gets the selected labels, freeform note, or one
-/// contextualized annotation answer; every other stashed id gets an empty
-/// `{"answers": []}`. `Err` when none were provided leaves the card actionable.
 fn user_input_reply(prompt: &WirePrompt, answer: &PromptAnswer) -> Result<Value> {
     if !answer.approve {
         return Ok(serde_json::json!({ "answers": {} }));
     }
     let note = answer.note.as_deref().filter(|s| !s.trim().is_empty());
     let mut selected: Vec<String> = if !answer.answers.is_empty() {
-        // Marked so the model does not read the note as one more choice.
         let noted = note.map(|note| format!("user_note: {note}"));
         answer.answers.iter().cloned().chain(noted).collect()
     } else if let Some(note) = note {
@@ -4269,7 +3634,6 @@ fn user_input_reply(prompt: &WirePrompt, answer: &PromptAnswer) -> Result<Value>
         json_key(&answered_id),
         serde_json::json!({ "answers": selected }),
     );
-    // Fill the remaining question ids empty so the whole call is answered.
     if let Some(ids) = tool_input
         .and_then(|t| t.get("questionIds"))
         .and_then(Value::as_array)
@@ -4284,26 +3648,13 @@ fn user_input_reply(prompt: &WirePrompt, answer: &PromptAnswer) -> Result<Value>
     Ok(serde_json::json!({ "answers": Value::Object(answers) }))
 }
 
-/// A JSON value used as a `{"answers": {...}}` map key — a JSON object key is a
-/// string, so a string id is used bare and anything else (a numeric id) by its
-/// JSON text.
 fn json_key(id: &Value) -> String {
     id.as_str()
         .map(str::to_string)
         .unwrap_or_else(|| id.to_string())
 }
 
-/// The end-turn plan card for a finished Plan-mode turn, as a ready-to-upsert
-/// `WirePart` (id `plan-synth-{assistant_id}`, exactly like Claude's). Prefers
-/// the authoritative plan item text (the `plan-item-*` part built from
-/// `item/plan/delta` + the completed `plan` item; `synthesized: false`); falls
-/// back to the last non-empty text part gated by the shared
-/// `should_synthesize_plan` predicate (`synthesized: true`) — the model
-/// presented the plan as prose without emitting a `plan` item. `None` when there
-/// is nothing to approve. No `native_id`: an end-turn card resumes by message,
-/// exactly like Claude's synthesized plan card.
 fn plan_card(parts: &[WirePart], assistant_id: &str) -> Option<WirePart> {
-    // Authoritative plan item text, if any streamed/completed this turn.
     let plan_text = parts
         .iter()
         .find(|p| p.id.starts_with("plan-item-"))
@@ -4317,11 +3668,6 @@ fn plan_card(parts: &[WirePart], assistant_id: &str) -> Option<WirePart> {
             ..Default::default()
         }
     } else {
-        // No plan item — fall back to the last non-empty text part, gated by the
-        // same predicate Claude uses (plan mode, no prompt surfaced, no error,
-        // non-empty text). `saw_prompt = false`: any surfaced question/approval
-        // card here doesn't count as an exit recourse (mirrors Claude — only a
-        // plan answer exits plan mode), so a texty plan still gets a card.
         let last_text = parts
             .iter()
             .rev()
@@ -4345,10 +3691,6 @@ fn plan_card(parts: &[WirePart], assistant_id: &str) -> Option<WirePart> {
     Some(WirePart::prompt(format!("plan-synth-{assistant_id}"), card))
 }
 
-/// Mark a surfaced card resolved in the in-memory transcript (no-op when the
-/// user already answered it). A card resolved by the user goes through
-/// `ChatHost::respond` → store; `adopt_resolved_prompts` keeps the two views
-/// consistent on flush.
 fn resolve_card(ctx: &mut TurnCtx, part_id: &str) {
     if let Some(part) = ctx.assistant.parts.iter_mut().find(|p| p.id == part_id) {
         if let Some(prompt) = part.prompt.as_mut() {
@@ -4357,7 +3699,6 @@ fn resolve_card(ctx: &mut TurnCtx, part_id: &str) {
     }
 }
 
-/// Whether the transcript already shows an error part with this message.
 fn has_error_part(ctx: &TurnCtx, message: &str) -> bool {
     ctx.assistant.parts.iter().any(|p| {
         p.state
@@ -4499,18 +3840,8 @@ async fn codex_resume_thread(
     }
 }
 
-/// Bounded well under the shared request timeout: a steer is awaited *in* the
-/// event loop, so a slow app-server would otherwise freeze the transcript and
-/// hide any card it raises.
 const STEER_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Hand one steer to the turn already running.
-///
-/// codex rejects `turn/steer` on review and compaction turns, and older
-/// app-servers lack the method — those answer definitively, so the message
-/// runs as a queued one after the turn. A transport failure or timeout answers nothing:
-/// codex may already have applied the text, so re-running it as a fresh turn
-/// could execute the instruction twice. Say so instead.
 async fn steer_turn(
     ctx: &mut TurnCtx,
     client: &CodexClient,
@@ -4538,7 +3869,6 @@ async fn steer_turn(
             STEER_TIMEOUT,
         )
         .await;
-    // codex reads an accepted steer at once, so its answer marks the spot.
     match answered {
         Ok(Ok(_)) => ctx.record_steer(&steer),
         Ok(Err(_)) => {
@@ -4557,7 +3887,6 @@ async fn steer_turn(
     Ok(())
 }
 
-/// `thread/start` and record the new thread id as the session's native id.
 async fn start_thread(ctx: &mut TurnCtx, client: &CodexClient, params: Value) -> Result<String> {
     let result = codex_pre_accept_request(ctx, client, "thread/start", params, false).await?;
     let thread_id = result
@@ -4566,16 +3895,11 @@ async fn start_thread(ctx: &mut TurnCtx, client: &CodexClient, params: Value) ->
         .and_then(Value::as_str)
         .ok_or_else(|| anyhow!("thread/start returned no thread id"))?
         .to_string();
-    // Capture the effective model (top-level `model`) — the required
-    // `settings.model` for a collaborationMode mask, and the escape path when
-    // the session carries no explicit model.
     client.set_thread_model(result.get("model").and_then(Value::as_str));
     ctx.set_native_session_id(&thread_id);
     client.set_resumed_thread(&thread_id);
     Ok(thread_id)
 }
-
-// --- shared by both transports -------------------------------------------
 
 /// The workspace's git dir (`git rev-parse --git-common-dir`), canonicalized.
 /// Codex's `workspace-write` sandbox denies every git metadata write: it marks
@@ -4607,30 +3931,16 @@ async fn shared_git_dir(workspace: &Path) -> Option<PathBuf> {
     absolute_git_dir(workspace, Path::new(&line))
 }
 
-/// `dir` as an absolute, symlink-free path; `git rev-parse` answers relative
-/// to the workspace for a regular clone (`.git`) and absolute for a worktree.
 fn absolute_git_dir(workspace: &Path, dir: &Path) -> Option<PathBuf> {
     crate::paths::canonicalize(workspace.join(dir)).ok()
 }
 
-/// The orx data dir as a sandbox writable root. The `orx` CLI the agent
-/// drives opens the SQLite store read-write (plus journal/WAL sidecars)
-/// directly at `store::data_dir()`, which sits under `~/.local/share` —
-/// outside every workspace — so `workspace-write` denies the open and every
-/// store-touching command dies with "unable to open database file". Created
-/// here (host side, unsandboxed) so canonicalize can't fail before first use;
-/// canonicalized for the same reason as `shared_git_dir`. Note the grant is
-/// the whole data dir — every project's store rows plus `run-logs/` and the
-/// `agent-*.log` files — not scoped to the session; that's inherent to the
-/// CLI opening the shared DB directly, and still strictly narrower than
-/// Bypass.
 pub(crate) fn ensure_orx_data_dir() -> Option<PathBuf> {
     let dir = crate::store::data_dir();
     std::fs::create_dir_all(&dir).ok()?;
     crate::paths::canonicalize(&dir).ok()
 }
 
-/// The lifecycle lock's own directory keeps credentials outside writable roots.
 fn ensure_orx_lifecycle_lock_dir() -> Result<PathBuf> {
     ensure_orx_lifecycle_lock_dir_in(&crate::config::config_dir())
 }
@@ -4654,7 +3964,6 @@ fn ensure_orx_lifecycle_lock_dir_in(config_dir: &Path) -> Result<PathBuf> {
     Ok(root)
 }
 
-/// Session reasoning id → Codex `model_reasoning_effort` value.
 fn codex_reasoning(level: Option<&str>) -> Option<&str> {
     level.filter(|l| *l != REASONING_DEFAULT_ID)
 }
@@ -4711,18 +4020,9 @@ fn guardian_review_failure(params: &Value) -> Option<String> {
     )
 }
 
-// --- legacy exec path (codex < 0.144, and ORX_CODEX_EXEC=1) -------------------
-
-/// Session mode → Codex `exec` sandbox policy. `codex exec` can't prompt for
-/// approval, so the sandbox *is* the permission boundary. `Bypass` is the one
-/// mode that also drops the sandbox entirely (`--dangerously-...`); the rest run
-/// sandboxed with approvals set to `never` (nothing to escalate to). Returns
-/// `None` for `Bypass` to signal "use the bypass flag instead of `-s`".
 fn codex_sandbox(mode: Option<PermissionMode>) -> Option<&'static str> {
     match mode.unwrap_or(PermissionMode::Auto) {
         PermissionMode::Plan => Some("read-only"),
-        // AcceptEdits/Ask have no distinct exec semantics — treat as the
-        // balanced default so a session that carries them still runs sanely.
         PermissionMode::Auto | PermissionMode::AcceptEdits | PermissionMode::Ask => {
             Some("workspace-write")
         }
@@ -4761,8 +4061,6 @@ async fn run_turn_exec(ctx: &mut TurnCtx) -> Result<()> {
         let bin = find_codex_required()?;
         let project = ctx.project.clone();
         let session_id = ctx.session_id.clone();
-        // The modular orx skills land in the harness's session-skills dir, fresh,
-        // for this session's agent to auto-load — source of truth is the trait.
         let skills_dir = Codex.session_skills_dir();
         let (repo, playbook) =
             tokio::task::spawn_blocking(move || ensure_playbook(&project, &session_id, skills_dir))
@@ -4827,26 +4125,6 @@ async fn run_turn_exec(ctx: &mut TurnCtx) -> Result<()> {
                     "-c",
                     "approval_policy=\"never\"",
                 ]);
-                // workspace-write out of the box is too tight for the orx
-                // workflow in four ways (all verified via `codex sandbox` against
-                // codex-cli 0.144; in the TUI these denials escalate to approval
-                // prompts, which `codex exec` doesn't have):
-                //   * Network is blocked by default — DNS doesn't even resolve, so
-                //     `git fetch`/`push`, package installs, and the `orx` CLI's
-                //     localhost API calls all die. The agent's job is launching
-                //     experiments over that API; Auto must keep the network open.
-                //   * The orx store isn't writable — the SQLite DB lives in the
-                //     data dir under `~/.local/share`, outside the workspace, so
-                //     every `orx` command that touches it fails with "unable to
-                //     open database file"; grant the data dir (see
-                //     `ensure_orx_data_dir`).
-                //   * Every stateful `orx` command takes a lifecycle lock before
-                //     opening the store. Grant its directory without granting
-                //     the neighboring credentials (see `ensure_orx_lifecycle_lock_dir`).
-                //   * Git metadata isn't writable — codex protects `.git` inside
-                //     the workspace, and a worktree's real metadata (the hub
-                //     clone's `.git`) sits outside it — so `git fetch`/`commit`
-                //     fail outright; grant the common dir (see `shared_git_dir`).
                 if policy == "workspace-write" {
                     cmd.args(["-c", "sandbox_workspace_write.network_access=true"]);
                 }
@@ -4855,7 +4133,6 @@ async fn run_turn_exec(ctx: &mut TurnCtx) -> Result<()> {
                 cmd.arg("--dangerously-bypass-approvals-and-sandbox");
             }
         }
-        // Reasoning level → Codex's own `model_reasoning_effort` config override.
         if let Some(effort) = codex_reasoning(ctx.reasoning_level.as_deref()) {
             cmd.args(["-c", &format!("model_reasoning_effort=\"{effort}\"")]);
         }
@@ -4870,7 +4147,6 @@ async fn run_turn_exec(ctx: &mut TurnCtx) -> Result<()> {
         {
             cmd.args(["-c", &override_arg]);
         }
-        // Only for the server-name collision check; an unreadable file keeps the default name.
         let configured: serde_json::Map<String, Value> = [
             codex_home.join("config.toml"),
             repo.join(".codex").join("config.toml"),
@@ -4904,12 +4180,7 @@ async fn run_turn_exec(ctx: &mut TurnCtx) -> Result<()> {
         cmd.arg(prompt);
         prepare_env(&mut cmd);
         cmd.env("CODEX_HOME", codex_home);
-        // Plain text only: a synced FORCE_COLOR would put escape codes in the
-        // `--json` event stream, and every unparseable line reads as "not delivered".
         cmd.env("NO_COLOR", "1");
-        // Tag the run this sandboxed turn may launch (`orx exp run`) with the
-        // session so it can be explicitly subscribed to. After prepare_env so it
-        // isn't shadowed by a synced value.
         set_chat_session_env(&mut cmd, &ctx.session_id, "codex", ctx.host.up_port())?;
         ctx.persist_delivery(DeliveryState::Unknown)?;
         let child = crate::keep::spawn(crate::keep::Keep {
@@ -4979,11 +4250,9 @@ async fn run_turn_exec(ctx: &mut TurnCtx) -> Result<()> {
 
 fn apply_exec_event(ctx: &mut TurnCtx, state: &mut ExecState, event: &Value) {
     ctx.mark_delivery(DeliveryState::Accepted);
-    // Legacy events nest under "msg"; item-style events are flat.
     let msg = event.get("msg").unwrap_or(event);
     let kind = msg.get("type").and_then(Value::as_str).unwrap_or("");
 
-    // Session/thread id, wherever this version put it.
     for key in ["session_id", "thread_id", "conversation_id"] {
         if let Some(sid) = msg
             .get(key)
@@ -5086,7 +4355,6 @@ fn apply_exec_event(ctx: &mut TurnCtx, state: &mut ExecState, event: &Value) {
                 .to_string();
             ctx.push_error(detail);
         }
-        // Item-style shape: everything interesting is under "item".
         "item.completed" | "item.updated" => {
             if let Some(item) = msg.get("item") {
                 handle_item(ctx, item, &mut next_id);

@@ -1,18 +1,3 @@
-//! Codex app-server host — one long-lived `codex app-server` child per chat
-//! session, speaking newline-delimited JSON-RPC 2.0 over stdio (the protocol
-//! the Codex TUI/IDE use; `jsonrpc` field omitted on the wire, requests flow
-//! in BOTH directions — the server sends us approval requests we must answer
-//! by id). Mirrors `AgentHost` (opencode.rs): spawn on demand, reap on read,
-//! release when idle (`agent_lifecycle`), kill on session delete / shutdown.
-//!
-//! Wire shapes were pinned against codex-cli 0.144.0 via
-//! `codex app-server generate-json-schema` plus a live spike (see the fixture
-//! transcript in `harness/codex.rs` tests): notifications and server requests
-//! carry camelCase params; approval replies are `{"decision": "accept" |
-//! "acceptForSession" | "decline" | "cancel"}` (wrapped, not bare); thread ids
-//! are plain UUIDs persisted as rollout files under the selected `CODEX_HOME`,
-//! so `thread/resume {threadId}` survives an `orx up` restart.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
@@ -31,22 +16,12 @@ use crate::local::harness::codex::{find_codex, find_codex_required};
 use crate::local::harness::SetupFailure;
 use crate::local::native_store::{self, NativeStore};
 
-/// Ceiling on a request's response wait — generous because `thread/start`
-/// blocks on the user's own MCP servers coming up.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(150);
 const HISTORY_READ_TIMEOUT: Duration = Duration::from_secs(2);
-/// Interrupts are best-effort and sit on the user-facing interrupt/delete
-/// paths — never let a wedged child hold those hostage.
 const INTERRUPT_TIMEOUT: Duration = Duration::from_secs(5);
-/// A healthy app-server answers `initialize` immediately.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
-/// `ensure` reaps under the host locks — a wedged child must not stall every bring-up.
 const TERMINATION_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// One inbound line, classified. JSON-RPC over one stream: a message with both
-/// `id` and `method` is a server→client *request* (approvals — must be
-/// answered); `id` alone is a response to one of our requests; `method` alone
-/// is a notification.
 #[derive(Debug, PartialEq)]
 pub enum Line {
     Request {
@@ -80,7 +55,6 @@ impl std::fmt::Display for JsonRpcError {
 
 impl std::error::Error for JsonRpcError {}
 
-/// Classify one wire line. Pure — the reader task and the tests share it.
 pub fn classify_line(line: &str) -> Line {
     let Ok(msg) = serde_json::from_str::<Value>(line) else {
         return Line::Junk;
@@ -92,14 +66,13 @@ pub fn classify_line(line: &str) -> Line {
     let id = msg.get("id");
     match (id, method) {
         (Some(id), Some(method)) => Line::Request {
-            // Echoed back verbatim in the reply — never assume integer.
             id: id.clone(),
             method,
             params: msg.get("params").cloned().unwrap_or(Value::Null),
         },
         (Some(id), None) => {
             let Some(id) = id.as_i64() else {
-                return Line::Junk; // we only ever send integer ids
+                return Line::Junk;
             };
             let result = match msg.get("error") {
                 Some(err) => Err(JsonRpcError {
@@ -123,17 +96,6 @@ pub fn classify_line(line: &str) -> Line {
     }
 }
 
-/// How a server→client request is answered — the reply schema differs per kind,
-/// and a request settled without a turn (raced abort, interrupt) must get the
-/// shape *its* method can parse or codex stays blocked on us.
-///
-/// * `Approval` — `{"decision": accept|acceptForSession|decline|cancel}` (the two
-///   sandbox-escalation requests).
-/// * `McpApproval` — `{"action": accept|decline|cancel, "content": ...}`.
-/// * `UserInput` — `{"answers": {<qid>: {"answers": [...]}}}`; `{}` is tolerated.
-/// * `Other` — a reply schema we don't speak (e.g.
-///   `item/permissions/requestApproval`, whose reply is a permission-profile
-///   object) → a JSON-RPC method-not-found error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ServerReqKind {
     Approval,
@@ -142,9 +104,6 @@ pub enum ServerReqKind {
     Other,
 }
 
-/// Classify a server→client request by its method — the single source of truth
-/// for both the reply shape (settle paths below) and whether the turn loop
-/// surfaces it as an approval card vs a question card.
 pub fn server_req_kind(method: &str) -> ServerReqKind {
     match method {
         "item/commandExecution/requestApproval" | "item/fileChange/requestApproval" => {
@@ -156,7 +115,6 @@ pub fn server_req_kind(method: &str) -> ServerReqKind {
     }
 }
 
-/// One event delivered to the session's in-flight turn.
 #[derive(Debug)]
 pub enum TurnEvent {
     StartResult(std::result::Result<Value, JsonRpcError>),
@@ -168,66 +126,36 @@ pub enum TurnEvent {
         method: String,
         params: Value,
     },
-    /// A server→client request (approval). The turn loop decides the reply
-    /// (surface a card / auto-answer) and sends it via [`CodexClient::respond`].
     Request {
         id: Value,
         method: String,
         params: Value,
     },
-    /// Child died (EOF on stdout). The turn cannot continue.
     Closed,
 }
 
-/// A live JSON-RPC connection to one session's `codex app-server` child.
 pub struct CodexClient {
     child: KeptHandle,
     terminated: AtomicBool,
-    /// Closes only to stop the child: stdin EOF ends the app-server.
     stdin: Mutex<Option<KeptStdin>>,
     durable: std::sync::Mutex<ClientState>,
     reader_ready: tokio::sync::Notify,
     next_id: AtomicI64,
-    /// Our outstanding requests. Sync mutex: touched from the reader task and
-    /// from `request()`, held only for map ops, never across an await.
     pending:
         std::sync::Mutex<HashMap<i64, oneshot::Sender<std::result::Result<Value, JsonRpcError>>>>,
-    /// The session's in-flight turn, if any (one per session-child). The
-    /// registration guard drops synchronously on task abort, hence sync mutex.
     turn: std::sync::Mutex<Option<mpsc::UnboundedSender<TurnEvent>>>,
-    /// Server→client requests we have not answered yet: raw JSON id text (ids
-    /// are echoed verbatim) → the kind that dictates the settle shape. Guards
-    /// `respond` against stale answers and lets every settle path pick the
-    /// reply schema `id`'s method can actually parse.
     unanswered: std::sync::Mutex<HashMap<String, ServerReqKind>>,
-    /// The in-flight turn's id (from the `turn/start` response), for
-    /// `turn/interrupt`.
     active_turn: std::sync::Mutex<Option<String>>,
-    /// The thread this child has started/resumed — a fresh child (after crash
-    /// or restart) must `thread/resume` before its next `turn/start`.
     resumed_thread: std::sync::Mutex<Option<String>>,
-    /// The effective model codex reported for this child's thread (top-level
-    /// `model` in the `thread/start` / `thread/resume` response) — the required
-    /// `settings.model` when attaching a `collaborationMode` mask, and the
-    /// escape path when the session carries no explicit model.
     thread_model: std::sync::Mutex<Option<String>>,
-    /// The collaboration-mode mask this child last sent on a `turn/start`, in
-    /// memory only (belt-and-braces alongside the DB `prev_permission_mode`
-    /// signal): a `plan` mask leaves the thread sticky-planned, so a later
-    /// non-plan turn must attach `default` to un-stick it. `None` on a fresh
-    /// child (crash/restart replacement) — the DB signal covers that case.
     last_collab_mode: std::sync::Mutex<Option<&'static str>>,
     native_store: NativeStore,
     pub(crate) profile: Option<String>,
     alphaxiv_signed_in: bool,
     skills: Option<u64>,
-    /// The executable this child runs; once detection picks another, the next turn respawns it.
     bin: PathBuf,
     session_id: String,
-    /// Each native (thread, turn)'s model, outliving any one orx turn: sub-agents do.
     turn_models: std::sync::Mutex<HashMap<(String, String), String>>,
-    /// Last time this child was handed out, reported thread work, or ended a
-    /// turn — the idle reaper's clock.
     last_active: std::sync::Mutex<Instant>,
 }
 
@@ -260,11 +188,6 @@ struct ClientState {
 }
 
 impl CodexClient {
-    /// Send a client→server request; `Ok(Err(msg))` is a *server-reported*
-    /// JSON-RPC error, `Err(..)` a transport failure (child gone / timeout).
-    /// Callers that must tell "codex said no" apart from "codex didn't answer"
-    /// (e.g. the thread/resume fallback) use this; everyone else wants
-    /// [`Self::request`].
     pub async fn try_request(
         &self,
         method: &str,
@@ -274,7 +197,6 @@ impl CodexClient {
             .await
     }
 
-    /// [`Self::try_request`] with a caller-chosen deadline.
     pub async fn try_request_with_timeout(
         &self,
         method: &str,
@@ -316,7 +238,6 @@ impl CodexClient {
         }
     }
 
-    /// [`Self::try_request`] with server errors collapsed into `Err`.
     pub async fn request(&self, method: &str, params: Value) -> Result<Value> {
         match self.try_request(method, params).await? {
             Ok(result) => Ok(result),
@@ -324,8 +245,6 @@ impl CodexClient {
         }
     }
 
-    /// Answer a server→client request (approval or userInput). Errors if `id`
-    /// isn't pending — the stale-answer guard (child restarted, turn ended).
     pub async fn respond(&self, id: &Value, result: Value) -> Result<()> {
         if self
             .unanswered
@@ -353,9 +272,6 @@ impl CodexClient {
         self.respond(id, self.approval_reply(id, false)).await
     }
 
-    /// Reject a server→client request whose reply schema we don't speak (e.g.
-    /// `item/tool/requestUserInput`) with a JSON-RPC error — codex fails that
-    /// call instead of blocking on an answer that will never come.
     pub async fn respond_method_unsupported(&self, id: &Value) -> Result<()> {
         if self
             .unanswered
@@ -373,13 +289,6 @@ impl CodexClient {
         .await
     }
 
-    /// Settle every outstanding server request in the shape its method can
-    /// parse, so codex never stays blocked on a request orx is about to
-    /// abandon. Used on interrupt paths. Approval → `{"decision":"cancel"}`
-    /// (deny + interrupt that turn); UserInput → an empty `{"answers": {}}`
-    /// (codex proceeds without answers); Other → a JSON-RPC error. (The old
-    /// blanket `{decision:cancel}` was a latent bug: fired at a userInput id it
-    /// left the request hanging.)
     pub async fn settle_pending_requests(&self) {
         let ids: Vec<(String, ServerReqKind)> = self.unanswered.lock().unwrap().drain().collect();
         for (id, kind) in ids {
@@ -401,14 +310,10 @@ impl CodexClient {
         }
     }
 
-    /// Let the child exit on its own, then stop the keeper's process tree; an orphaned
-    /// native app-server would keep the thread's writer lock.
     async fn terminate(self: &Arc<Self>) {
         self.end(false).await;
     }
 
-    /// With `interrupt`, a child whose turn orx ended without telling it gets SIGTERM at
-    /// once. Detached, so a caller that gives up never leaves a child no stop can reach.
     async fn end(self: &Arc<Self>, interrupt: bool) {
         let client = self.clone();
         let ended = tokio::spawn(async move { client.end_detached(interrupt).await });
@@ -421,9 +326,7 @@ impl CodexClient {
         if keep::handing_off() || self.terminated.swap(true, Ordering::AcqRel) {
             return;
         }
-        // A writer blocked on a wedged child holds stdin; that child gets SIGTERM instead.
         let input_closed = self.stdin.try_lock().map(|mut stdin| stdin.take()).is_ok();
-        // Also ends what the app-server left behind: the npm wrapper's native child, tool shells.
         if self
             .child
             .end_agent(input_closed && !interrupt, TERMINATION_TIMEOUT)
@@ -514,8 +417,6 @@ impl CodexClient {
         &self.child
     }
 
-    /// Register the session's turn event sink. The returned guard deregisters
-    /// on drop (including task abort mid-turn).
     pub fn register_turn(self: &Arc<Self>, tx: mpsc::UnboundedSender<TurnEvent>) -> TurnRoute {
         *self.turn.lock().unwrap() = Some(tx.clone());
         let state = self.durable.lock().unwrap();
@@ -542,7 +443,6 @@ impl CodexClient {
         *self.last_active.lock().unwrap() = Instant::now();
     }
 
-    /// A background terminal outlives its turn, and a skills respawn must not end it.
     async fn running_a_command(&self) -> bool {
         let pid = self.child.pid();
         tokio::task::spawn_blocking(move || crate::local::chat::runs_a_detached_command(pid))
@@ -550,7 +450,6 @@ impl CodexClient {
             .unwrap_or(true)
     }
 
-    /// When this child was last used, or `None` while a turn or request is in flight.
     fn idle_since(&self) -> Option<Instant> {
         if self.terminated.load(Ordering::Acquire)
             || self.turn.lock().unwrap().is_some()
@@ -561,7 +460,6 @@ impl CodexClient {
         Some(*self.last_active.lock().unwrap())
     }
 
-    /// The thread this child has already started/resumed, if any.
     pub fn resumed_thread(&self) -> Option<String> {
         self.resumed_thread.lock().unwrap().clone()
     }
@@ -575,14 +473,10 @@ impl CodexClient {
         }
     }
 
-    /// The effective model codex reported for this child's thread, if known.
     pub fn thread_model(&self) -> Option<String> {
         self.thread_model.lock().unwrap().clone()
     }
 
-    /// Record the effective model from a `thread/start` / `thread/resume`
-    /// response (the top-level `model` field); ignores absent/empty values so a
-    /// response without one never clobbers a known model.
     pub fn set_thread_model(&self, model: Option<&str>) {
         if let Some(model) = model.filter(|m| !m.is_empty()) {
             *self.thread_model.lock().unwrap() = Some(model.to_string());
@@ -594,8 +488,6 @@ impl CodexClient {
         }
     }
 
-    /// The collaboration-mode mask this child last sent (`"plan"` / `"default"`),
-    /// if any — the in-memory belt-and-braces un-stick signal.
     pub fn last_collab_mode(&self) -> Option<&'static str> {
         *self.last_collab_mode.lock().unwrap()
     }
@@ -651,14 +543,7 @@ impl CodexClient {
             .cloned()
     }
 
-    /// Best-effort native interrupt of the in-flight turn. Bounded: this sits
-    /// on the user-facing interrupt/delete paths, and a wedged child (stdin
-    /// full, not answering) must not hold them for the full request timeout.
     pub async fn interrupt_active_turn(&self) {
-        // Settle outstanding requests first, each in its own reply shape (an
-        // approval `cancel` both denies and interrupts server-side; a userInput
-        // gets an empty answer set) — so codex is never left waiting on a
-        // request whose turn orx is abandoning.
         self.settle_pending_requests().await;
         let thread_id = self.resumed_thread();
         let turn_id = self.active_turn.lock().unwrap().clone();
@@ -675,8 +560,6 @@ impl CodexClient {
     }
 }
 
-/// Removes a request's `pending` entry however its caller exits, including
-/// cancellation by an outer timeout; a stale entry would mark the child busy forever.
 struct PendingRequest<'a> {
     client: &'a CodexClient,
     id: i64,
@@ -688,11 +571,6 @@ impl Drop for PendingRequest<'_> {
     }
 }
 
-/// RAII turn registration — dropping (normal exit or task abort) detaches the
-/// event sink so a dangling turn can't receive another turn's events. An
-/// aborted task's guard drops *asynchronously*, possibly after a successor
-/// turn has already registered — so drop only detaches its *own* channel,
-/// never a successor's.
 pub struct TurnRoute {
     client: Arc<CodexClient>,
     tx: mpsc::UnboundedSender<TurnEvent>,
@@ -710,13 +588,10 @@ impl Drop for TurnRoute {
     }
 }
 
-/// Reader task: pump child stdout, route each line. On EOF every pending
-/// request fails and the live turn (if any) gets [`TurnEvent::Closed`].
 async fn read_loop(client: Arc<CodexClient>, stdout: KeptStdout) {
     read_loop_at(client, stdout, None).await;
 }
 
-/// Reads from `resume_at`, or from wherever this attachment's output starts.
 async fn read_loop_at(client: Arc<CodexClient>, stdout: KeptStdout, resume_at: Option<u64>) {
     let mut lines = stdout.lines();
     if let Some(Err(error)) = resume_at.map(|offset| lines.skip_to(offset)) {
@@ -820,13 +695,9 @@ async fn read_loop_at(client: Arc<CodexClient>, stdout: KeptStdout, resume_at: O
                     })
                 };
                 if !routed {
-                    // The next server replays it unanswered from the keeper.
                     if keep::handing_off() {
                         continue;
                     }
-                    // No turn is listening (raced an abort). Never leave the
-                    // server hanging on a request nobody will answer — each
-                    // kind gets the reply shape its method can parse.
                     match kind {
                         ServerReqKind::Approval | ServerReqKind::McpApproval => {
                             let _ = client.respond_decline(&id).await;
@@ -841,13 +712,9 @@ async fn read_loop_at(client: Arc<CodexClient>, stdout: KeptStdout, resume_at: O
                 }
             }
             Line::Notification { method, params } => {
-                // Thread work (incl. sub-agent tails) is activity; account/status chatter is not.
                 if params.get("threadId").is_some() {
                     client.touch();
                 }
-                // Codex settled a request itself (approval deadline, answer
-                // raced): the id is no longer answerable — drop it from the
-                // pending set so the stale-answer guard stays truthful.
                 if method == "serverRequest/resolved" {
                     if let Some(request_id) = params.get("requestId") {
                         let mut state = client.durable.lock().unwrap();
@@ -873,9 +740,6 @@ async fn read_loop_at(client: Arc<CodexClient>, stdout: KeptStdout, resume_at: O
                     );
                 }
                 let turn = client.turn.lock().unwrap();
-                // Raw event tracing for sub-agent lifecycle debugging; enable
-                // with ORX_CODEX_EVENT_LOG=1 on the backend (dev only). The
-                // flag is read once — this sits on the per-notification path.
                 static EVENT_LOG: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
                     std::env::var("ORX_CODEX_EVENT_LOG").is_ok_and(|v| !v.is_empty() && v != "0")
                 });
@@ -993,9 +857,6 @@ pub(crate) fn alphaxiv_config(servers: &Value) -> Result<Value> {
     Ok(overrides)
 }
 
-/// Spawn `codex app-server` (no handshake yet — see `CodexHost::ensure`, which
-/// registers the client *before* the handshake so every kill path can reach
-/// the child even if the spawning turn task is aborted mid-handshake).
 async fn spawn_client(
     session_id: &str,
     up_port: Option<u16>,
@@ -1015,9 +876,6 @@ async fn spawn_client(
 
     crate::local::chat::prepare_env(&mut cmd);
     cmd.env("CODEX_HOME", codex_home);
-    // Stamp the launching session (one app-server child per orx session) so a
-    // run the agent starts via `orx exp run` is tagged with it and can be
-    // explicitly subscribed to. After prepare_env so it isn't shadowed.
     crate::local::chat::set_chat_session_env(&mut cmd, session_id, "codex", up_port)?;
     let state = ClientState {
         legacy: native_store == NativeStore::Legacy,
@@ -1097,8 +955,6 @@ fn client_from_kept(
     }))
 }
 
-/// The `initialize` → `initialized` handshake. Split from `spawn_client` so
-/// the host can register the client between the two (abort-safe teardown).
 async fn handshake(client: &CodexClient) -> Result<()> {
     let init = client.request(
         "initialize",
@@ -1135,11 +991,7 @@ async fn handshake(client: &CodexClient) -> Result<()> {
     client.save_owner(&state)
 }
 
-/// The `orx up` codex host: one `codex app-server` child per chat session,
-/// keyed by the orx session id. Share as `Arc<CodexHost>` in axum state.
 pub struct CodexHost {
-    /// Serializes ensure() spawns (a spawn is quick, and one at a time keeps
-    /// the handshake traffic sane). `inner` is never held across a spawn.
     spawn_lock: Mutex<()>,
     inner: Mutex<HashMap<String, Arc<CodexClient>>>,
     up_port: std::sync::OnceLock<u16>,
@@ -1207,11 +1059,6 @@ impl CodexHost {
         let _ = self.up_port.set(port);
     }
 
-    /// Spawn (or reuse) this session's app-server child. Idempotent while the
-    /// child is alive; a dead child is replaced (its thread is re-resumed by
-    /// the caller — `resumed_thread` starts empty on the replacement).
-    ///
-    /// Cancelled startup retires its child; the detached handoff owns cleanup.
     pub async fn ensure(
         self: &Arc<Self>,
         session_id: &str,
@@ -1301,7 +1148,6 @@ impl CodexHost {
             if ready_tx.is_closed() {
                 return;
             }
-            // Another caller may have completed startup during preparation.
             if let Some(existing) = host
                 .reusable_client(
                     &session,
@@ -1359,7 +1205,6 @@ impl CodexHost {
         result
     }
 
-    /// Called under spawn_lock, so a client cannot be reused mid-handshake.
     async fn reusable_client(
         &self,
         session_id: &str,
@@ -1405,7 +1250,6 @@ impl CodexHost {
             .cloned()
     }
 
-    /// The session's live client, if any (for inline replies / interrupts).
     pub async fn client_for(&self, session_id: &str) -> Option<Arc<CodexClient>> {
         let mut guard = self.inner.lock().await;
         let client = guard.get(session_id)?;
@@ -1415,16 +1259,11 @@ impl CodexHost {
         }
         let dead = guard.remove(session_id)?;
         drop(guard);
-        // The wrapper can die alone while its native child lives on.
         dead.terminate().await;
         None
     }
 
-    /// A running child signed in to `profile`'s account, None for the user's
-    /// own, which every native store shares. Reading through it doesn't count
-    /// as the chat's activity.
     pub async fn live_client(&self, profile: Option<&str>) -> Option<Arc<CodexClient>> {
-        // Under spawn_lock, so a child is never asked before its handshake.
         let _spawning = self.spawn_lock.lock().await;
         let clients: Vec<_> = self.inner.lock().await.values().cloned().collect();
         for client in clients {
@@ -1435,8 +1274,6 @@ impl CodexHost {
         None
     }
 
-    /// Interrupt and harvest the in-flight turn while its child is reachable,
-    /// then retire the child so a successor cannot race native cancellation.
     pub async fn interrupt_session(&self, session_id: &str) -> Option<Vec<Value>> {
         let client = self.client_for(session_id).await?;
         let thread_id = client.resumed_thread();
@@ -1479,8 +1316,6 @@ impl CodexHost {
         });
     }
 
-    /// Release exited children and those idle past the policy's timeout or over
-    /// its idle limit; the next turn respawns and `thread/resume`s.
     async fn reap_idle_at(&self, now: Instant, policy: IdlePolicy) {
         let clients = self
             .inner
@@ -1499,8 +1334,6 @@ impl CodexHost {
             let Some(idle_since) = client.idle_since() else {
                 continue;
             };
-            // An exited npm wrapper can leave its native app-server running: release
-            // it now rather than let it hold the warm slot.
             if exited {
                 doomed.push((session_id, client, idle_since, "exited"));
             } else {
@@ -1535,8 +1368,6 @@ impl CodexHost {
             // A replacement waits for the exit: two app-servers on one thread race its writer lock.
             let _spawning = self.spawn_lock.lock().await;
             let removed = {
-                // Atomic with the touch in `ensure`/`client_for`: a child handed out since
-                // the snapshot is spared.
                 let mut guard = self.inner.lock().await;
                 let untouched = guard
                     .get(&session_id)
@@ -1554,19 +1385,15 @@ impl CodexHost {
         }
     }
 
-    /// Kill and reap one session's child (on session delete).
     pub async fn kill_session(&self, session_id: &str) {
         // A replacement waits for the exit: two app-servers on one thread race its writer lock.
         let _spawning = self.spawn_lock.lock().await;
-        // Released before the stop, which can take seconds, so other chats' turns go on.
         let client = self.inner.lock().await.remove(session_id);
         if let Some(client) = client {
             client.terminate().await;
         }
     }
 
-    /// Stop every keeper unless handing children to the next server. The shutdown already
-    /// ended their turns without telling them.
     pub async fn shutdown(&self) {
         if keep::handing_off() {
             return;

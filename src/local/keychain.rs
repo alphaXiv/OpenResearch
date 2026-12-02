@@ -1,14 +1,9 @@
-//! Answers to an SSH host's password and passphrase prompts, kept in the OS
-//! credential store (macOS Keychain, Windows Credential Manager, the Secret
-//! Service through `secret-tool` elsewhere), one item per host alias.
-
 use std::collections::BTreeMap;
 
 use crate::error::{anyhow, Result};
 
 const SERVICE: &str = "OpenResearch SSH";
 
-/// Prompt text, or `passphrase <key path>`, to the answer that passed it.
 pub(crate) type Answers = BTreeMap<String, String>;
 
 pub(crate) fn load(alias: &str) -> Result<Answers> {
@@ -19,7 +14,6 @@ pub(crate) fn load(alias: &str) -> Result<Answers> {
     }
 }
 
-/// Replaces what is saved for `alias`; no answers removes the item.
 pub(crate) fn save(alias: &str, answers: &Answers) -> Result<()> {
     if answers.is_empty() {
         return platform::delete(alias);
@@ -153,8 +147,6 @@ mod platform {
 
 #[cfg(all(not(target_os = "macos"), not(windows)))]
 mod platform {
-    //! `secret-tool` (libsecret) reads the secret from stdin, so it never
-    //! reaches a command line.
     use super::*;
     use std::io::Write as _;
     use std::process::Stdio;

@@ -14,7 +14,6 @@ export function Tooltip({
   className?: string;
   interactive?: boolean;
   disabled?: boolean;
-  /** `start` and `end` open beside the trigger, toward that edge in reading order, so rows in a list stay visible. */
   side?: "top" | "start" | "end";
 }) {
   const triggerRef = useRef<HTMLSpanElement>(null);

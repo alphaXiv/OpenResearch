@@ -1,25 +1,3 @@
-//! Opt-out usage analytics → the first-party OpenResearch API.
-//!
-//! Why this exists: `orx` shipped with no telemetry, so we had no way to see
-//! installs, DAU/WAU, retention, or which commands people actually use. This
-//! module sends events under a random per-install UUID that is not tied to an
-//! account. The onboarding research profile includes selected categories and
-//! user-entered area/background text; paper identifiers stay local.
-//!
-//! Guarantees, enforced by this module:
-//! - **Official builds only.** Source builds never send production telemetry or
-//!   generate an install id. The official release workflow embeds the immutable
-//!   production build channel; a runtime override may only disable it.
-//! - **Opt-out.** A `--no-telemetry` flag and a persistent `orx telemetry off`
-//!   (also toggleable from `orx up`). Disabled product telemetry sends nothing
-//!   and generates no install id. The telemetry choice itself is the sole
-//!   exception: it is queued durably so opt-outs are observable; see
-//!   `record_consent`.
-//! - **Never blocks or crashes the CLI.** Events enter a disk-backed outbox,
-//!   then send on a background task with a bounded flush window. Failed sends
-//!   retry on the next run; telemetry errors never enter a command's `?` chain.
-//! - **musl-safe.** Reuses a rustls `reqwest` client; adds no TLS/C dependency.
-
 pub(crate) mod harness;
 
 use std::io::IsTerminal;
@@ -30,7 +8,6 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-/// Prefix stamped onto every event name by the single wire encoder.
 const EVENT_PREFIX: &str = "cli_";
 const ANALYTICS_PATH: &str = "/analytics/v1/cli-events";
 
@@ -40,8 +17,6 @@ pub(crate) fn build_channel() -> &'static str {
     BUILD_CHANNEL
 }
 
-/// First-party API origin. Overridable with `ORX_TELEMETRY_HOST` so tests can point
-/// at a throwaway local listener instead of production.
 fn telemetry_host() -> String {
     const DEFAULT: &str = "https://api.openresearch.sh";
     let Ok(candidate) = std::env::var("ORX_TELEMETRY_HOST") else {
@@ -71,20 +46,9 @@ fn telemetry_host() -> String {
     }
 }
 
-/// Flush window granted to an in-flight send before `#[tokio::main]` tears the
-/// runtime down (which cancels un-awaited spawned tasks). On an interactive
-/// terminal we can afford the fuller window; on a pipe/CI/cron run we still
-/// grant a small one rather than skipping — unlike the update checker (whose
-/// dropped cache-warm is a harmless skipped optimization), a dropped telemetry
-/// event is *lost data*, and much of this CLI's usage is non-interactive
-/// (agents driving `orx` with redirected stderr). Skipping entirely would bias
-/// DAU toward humans at a TTY. The bound stays small so scripted runs pay only
-/// a tiny tail.
 const FLUSH_GRACE_TTY: Duration = Duration::from_millis(250);
 const FLUSH_GRACE_PIPE: Duration = Duration::from_millis(120);
 
-/// The flush window appropriate to the current stderr (fuller on a TTY, small
-/// on a pipe/CI). Single source of truth for the two constants.
 fn flush_window() -> Duration {
     if std::io::stderr().is_terminal() {
         FLUSH_GRACE_TTY
@@ -93,15 +57,6 @@ fn flush_window() -> Duration {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Settings — install id + persisted opt-out, at config_dir()/settings.json
-// ---------------------------------------------------------------------------
-
-/// Machine-local CLI settings. Lives at `$XDG_CONFIG_HOME/openresearch/
-/// settings.json` (the config dir, NOT the R2-snapshotted data dir) so the
-/// anonymous install id stays per-install rather than travelling with an agent
-/// box's data snapshot. Beyond telemetry, this is the one file for user-level
-/// config: the data-dir/compute defaults and the onboarding researcher profile.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Settings {
@@ -111,78 +66,46 @@ pub(crate) struct Settings {
     pub acp_harnesses: Vec<crate::local::acp::Definition>,
     #[serde(default)]
     pub ssh: crate::config::SshSettings,
-    /// Random anonymous id (uuid v4), generated once on first enabled run.
     #[serde(default)]
     pub install_id: Option<String>,
-    /// The download page's click id, looked up once when the install id is created.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub download_click_id: Option<String>,
-    /// Set by `orx telemetry off`. `Some(true)` = user opted out persistently.
     #[serde(default)]
     pub telemetry_disabled: Option<bool>,
-    /// User-chosen data directory (Storage settings). Absent = fall back to the
-    /// env/XDG/default chain in `store::data_dir()`. Persisted here — in the one
-    /// `settings.json` — so a write can't clobber `install_id`/`telemetry_disabled`
-    /// (each mutation re-reads and patches only its own field via `mutate_settings`).
     #[serde(default)]
     pub data_dir: Option<String>,
-    /// Legacy repository migration source, retained for remote-install compatibility.
     #[serde(default)]
     pub cache_dir: Option<String>,
-    /// Binary selected by the remote installer. The local SSH launcher uses a
-    /// separate compatibility file, but retaining this avoids dropping it.
     #[serde(default)]
     pub orx_binary_path: Option<String>,
-    /// Default compute target for local-mode launches (Settings → Compute).
-    /// Absent = no default: local launches require an explicit `--backend`.
     #[serde(default)]
     pub default_backend: Option<String>,
-    /// Default `--flavor`, only meaningful alongside `default_backend` and only
-    /// applied when a launch resolves to that same backend without a flavor.
     #[serde(default)]
     pub default_flavor: Option<String>,
-    /// Research areas selected in onboarding.
     #[serde(default)]
     pub research_areas: Vec<String>,
-    /// Free-text specialization supplied when `Other` is selected.
     #[serde(default)]
     pub other_area: Option<String>,
-    /// Free-text researcher background captured in onboarding (Settings →
-    /// profile). Optional; absent/empty = never provided.
     #[serde(default)]
     pub background: Option<String>,
-    /// alphaXiv/arXiv papers the user linked to their profile in onboarding.
     #[serde(default)]
     pub linked_papers: Vec<ProfilePaper>,
-    /// Automatically create and push a private GitHub repository after a new
-    /// local project is registered. Existing projects are never changed.
     #[serde(default)]
     pub github_for_new_projects: Option<bool>,
-    /// Whether the one-time post-publication default prompt has been answered.
     #[serde(default)]
     pub github_default_prompt_seen: Option<bool>,
-    /// Whether the user confirmed Claude full access on this machine while orx runs as root.
     #[serde(default)]
     pub claude_root_full_access: Option<bool>,
-    /// Literature sources the user turned off (Settings → Literature sources).
-    /// Values are `LitSource::as_str()` names; empty = all sources enabled, so a
-    /// source added later defaults to enabled. Enforced by discovery and paper reading.
     #[serde(default)]
     pub disabled_lit_sources: Vec<String>,
-    /// Whether orx may install updates on its own (Settings → Updates). Absent =
-    /// enabled. Turning it off still leaves the outdated-version warning in
-    /// place; only the silent apply stops.
     #[serde(default)]
     pub auto_update: Option<bool>,
     /// Raw, so a channel added by a newer orx reads as this build's channel
     /// instead of making the whole file unreadable.
     #[serde(default)]
     update_channel: Option<serde_json::Value>,
-    /// Surfaces whose `first_action` event has already been sent, so a restart
-    /// cannot re-report a later action as the user's first one.
     #[serde(default)]
     pub first_action_reported: Vec<String>,
-    /// Language the dashboard last reported it is displaying (e.g. `zh-CN`).
     #[serde(default)]
     pub dashboard_locale: Option<String>,
     #[serde(default)]
@@ -194,7 +117,6 @@ pub(crate) struct Settings {
     unknown: serde_json::Map<String, serde_json::Value>,
 }
 
-/// A paper the user linked to their researcher profile.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ProfilePaper {
@@ -219,9 +141,6 @@ pub(crate) struct ResearchProfile {
     pub papers: Vec<ProfilePaper>,
 }
 
-/// The persisted data-dir choice, if any (non-empty). Read by `store::data_dir()`
-/// on every open — so it goes through the plain `load_settings` reader, not the
-/// locked RMW path. `crate::config` re-exports this as `settings_data_dir`.
 pub(crate) fn persisted_data_dir() -> Option<String> {
     load_settings()
         .and_then(|s| s.data_dir)
@@ -234,29 +153,16 @@ pub(crate) fn persisted_cache_dir() -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-/// Set or clear the persisted data dir, preserving every other settings field.
-/// Routes through `mutate_settings` so it inherits the in-process mutex, the
-/// cross-process flock, the atomic temp+rename, and the corrupt-file refusal —
-/// the same guarantees `orx telemetry off` relies on. `crate::config` re-exports
-/// this as `set_settings_data_dir`.
 pub(crate) fn set_persisted_data_dir(data_dir: Option<String>) -> std::io::Result<()> {
     mutate_settings(|s| s.data_dir = data_dir.filter(|v| !v.is_empty()))
 }
 
-/// The persisted default compute target, if any: `(backend, flavor)`. A flavor
-/// without a backend is meaningless and is dropped. `crate::config` re-exports
-/// this as `compute_default`.
 pub(crate) fn compute_default() -> Option<(String, Option<String>)> {
     let s = load_settings()?;
     let backend = s.default_backend.filter(|b| !b.is_empty())?;
     Some((backend, s.default_flavor.filter(|f| !f.is_empty())))
 }
 
-/// Set or clear the default compute target, preserving every other settings
-/// field (same `mutate_settings` guarantees as the data dir). Clearing the
-/// backend also clears the flavor — a dangling flavor must not resurface if a
-/// different backend is chosen later. `crate::config` re-exports this as
-/// `set_compute_default`.
 pub(crate) fn set_compute_default(
     backend: Option<String>,
     flavor: Option<String>,
@@ -271,8 +177,6 @@ pub(crate) fn set_compute_default(
     })
 }
 
-/// The persisted researcher profile. Read by the profile settings endpoint and
-/// blank-project starter prompts.
 pub(crate) fn load_profile() -> ResearchProfile {
     let s = load_settings().unwrap_or_default();
     ResearchProfile {
@@ -283,8 +187,6 @@ pub(crate) fn load_profile() -> ResearchProfile {
     }
 }
 
-/// Set the researcher profile, preserving every other settings field (same
-/// `mutate_settings` guarantees as the data dir).
 pub(crate) fn set_profile(profile: ResearchProfile) -> std::io::Result<()> {
     mutate_settings(|s| {
         s.research_areas = profile.research_areas;
@@ -306,17 +208,12 @@ pub(crate) fn set_profile(profile: ResearchProfile) -> std::io::Result<()> {
     })
 }
 
-/// Literature sources the user has disabled (their `LitSource::as_str()` names).
-/// Read by discovery and paper reading; `crate::config` re-exports this as
-/// `disabled_lit_sources`.
 pub(crate) fn disabled_lit_sources() -> Vec<String> {
     load_settings()
         .map(|s| s.disabled_lit_sources)
         .unwrap_or_default()
 }
 
-/// Persist the disabled-source set, preserving every other settings field (same
-/// `mutate_settings` guarantees as the data dir).
 pub(crate) fn set_disabled_lit_sources(disabled: Vec<String>) -> std::io::Result<()> {
     mutate_settings(|s| s.disabled_lit_sources = disabled)
 }
@@ -331,8 +228,6 @@ pub(crate) fn set_github_for_new_projects(enabled: bool) -> std::io::Result<()> 
     mutate_settings(|settings| settings.github_for_new_projects = Some(enabled))
 }
 
-/// Whether orx may apply updates on its own. Defaults to enabled — the whole
-/// point is that an install nobody tends stays current.
 pub(crate) fn auto_update_enabled() -> bool {
     load_settings()
         .and_then(|settings| settings.auto_update)
@@ -374,8 +269,6 @@ pub(crate) fn set_claude_root_full_access(allowed: bool) -> std::io::Result<()> 
     mutate_settings(|settings| settings.claude_root_full_access = Some(allowed))
 }
 
-/// How this computer is signed in, as a label that names no account, or
-/// `None` when the credential files cannot be checked.
 fn sign_in() -> Option<&'static str> {
     if crate::alphaxiv::signed_in_checked().ok()? {
         Some("alphaxiv")
@@ -437,8 +330,6 @@ fn outbox_dir() -> PathBuf {
     crate::config::config_dir().join("telemetry-outbox")
 }
 
-/// Where a command run in a chat leaves its events for `orx up` to send: orx lets an
-/// agent's sandbox write the data directory, not the config directory.
 fn chat_outbox_dir() -> PathBuf {
     crate::store::data_dir().join("telemetry-outbox")
 }
@@ -454,10 +345,8 @@ fn queued_payload_paths() -> Vec<PathBuf> {
         .collect()
 }
 
-/// A chat command's event is about a kilobyte; anything far larger was not queued by orx.
 const CHAT_OUTBOX_MAX_BYTES: u64 = 1 << 20;
 
-/// The queued payload at `path`, or `None` for a file that is not one.
 fn read_queued_payload(path: &std::path::Path) -> std::io::Result<Option<serde_json::Value>> {
     if path.parent() != Some(chat_outbox_dir().as_path()) {
         return Ok(serde_json::from_slice(&std::fs::read(path)?).ok());
@@ -507,11 +396,8 @@ fn read_chat_queued_payload(path: &std::path::Path) -> std::io::Result<Option<se
 /// persisted opt-out we just failed to parse (a torn write, a hand-edit) —
 /// otherwise `orx telemetry off` could be silently undone by the next write.
 enum SettingsState {
-    /// File doesn't exist — never configured. Safe to create fresh.
     Absent,
-    /// Parsed cleanly.
     Loaded(Box<Settings>),
-    /// File exists but didn't parse. Treat as "present but unknown".
     Corrupt,
 }
 
@@ -525,10 +411,6 @@ fn read_settings_state() -> SettingsState {
     }
 }
 
-/// Loads settings, or `None` when the file is absent or unreadable/corrupt.
-/// A corrupt file is treated as absent for *reads* — telemetry must never
-/// surface a hard failure over its own bookkeeping. (Writes are more careful;
-/// see `mutate_settings`.)
 pub(crate) fn load_settings() -> Option<Settings> {
     match read_settings_state() {
         SettingsState::Loaded(s) => Some(*s),
@@ -536,12 +418,6 @@ pub(crate) fn load_settings() -> Option<Settings> {
     }
 }
 
-/// Atomically persist settings: write a uuid-named temp in the same dir, then
-/// rename into place (atomic on the same filesystem). This is the pattern
-/// `updates::write_check_cache` uses, and for the same reason — separate `orx`
-/// processes can write `settings.json` concurrently (the in-process
-/// `SETTINGS_LOCK` doesn't guard across PIDs), and a bare `fs::write` can leave
-/// a torn file that then parses as corrupt.
 fn write_settings(settings: &Settings) -> std::io::Result<()> {
     let path = settings_path();
     let Some(parent) = path.parent() else {
@@ -564,24 +440,12 @@ fn write_settings(settings: &Settings) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Serializes settings mutations *within this process*. Multiple concurrent
-/// read-modify-write callers exist here — the background `cli_command` send
-/// (which lazily generates the install id) and the `telemetry` subcommand
-/// (which flips `telemetry_disabled`) can run at once. Without this, one
-/// whole-object write clobbers the other's field. The mutex makes each mutation
-/// re-read, patch only its own field, and write back, so updates merge.
 static SETTINGS_LOCK: OnceLock<std::sync::Mutex<()>> = OnceLock::new();
 
 fn settings_lock_path() -> PathBuf {
     crate::config::config_dir().join("settings.lock")
 }
 
-/// Acquire the cross-process advisory lock guarding the settings RMW. Returns
-/// the held guard (kept alive for the critical section), or `None` if the lock
-/// file can't be opened/locked — in which case we proceed unlocked rather than
-/// abandon the mutation (best-effort: the in-process mutex still holds, and a
-/// lost cross-process update is strictly better than a dropped one). `flock` is
-/// advisory and released when the fd closes at end of scope.
 fn lock_settings_file() -> Option<fd_lock::RwLock<std::fs::File>> {
     let path = settings_lock_path();
     std::fs::create_dir_all(path.parent()?).ok()?;
@@ -594,22 +458,6 @@ fn lock_settings_file() -> Option<fd_lock::RwLock<std::fs::File>> {
     Some(fd_lock::RwLock::new(file))
 }
 
-/// Read-modify-write `settings.json`. `f` patches the current settings; the
-/// result is persisted atomically (temp + rename).
-///
-/// Held across the whole read→modify→write: the in-process `SETTINGS_LOCK`
-/// (serializes threads) AND a cross-process `flock` on `settings.lock`. The
-/// flock is what prevents a *lost update* between two `orx` PROCESSES — e.g. a
-/// concurrent `cli_command` install-id write silently reverting an `orx
-/// telemetry off` after it reported success. The atomic rename alone only
-/// prevents torn files, not lost updates; the flock closes that gap by making
-/// each process's read+write mutually exclusive. (We take a *blocking* `write()`
-/// to serialize contending writers, unlike `update.rs`'s `try_write()`, which
-/// wants to reject a second concurrent updater — a different intent.) If the
-/// file is corrupt the
-/// mutation is REFUSED (writes nothing) so a persisted opt-out hiding in an
-/// unparseable file is never silently dropped — the caller's change is lost,
-/// but the user's privacy choice is preserved.
 pub(crate) fn mutate_settings<F: FnOnce(&mut Settings)>(f: F) -> std::io::Result<()> {
     let _guard = SETTINGS_LOCK
         .get_or_init(|| std::sync::Mutex::new(()))
@@ -634,23 +482,15 @@ pub(crate) fn mutate_settings<F: FnOnce(&mut Settings)>(f: F) -> std::io::Result
     write_settings(&settings)
 }
 
-/// The anonymous installation ID: an existing install id, or a freshly generated
-/// one persisted on first use. Returns `None` only if the id can't be persisted
-/// (so a run that couldn't write never invents a throwaway id that would inflate
-/// install counts on every invocation).
 pub(crate) fn install_id() -> Option<String> {
     install_id_or_create(installer_click_id)
 }
 
-/// `click_id` runs only for an install without an id, and before the settings lock.
 fn install_id_or_create(click_id: impl FnOnce() -> Option<String>) -> Option<String> {
-    // Fast path: already generated.
     if let Some(id) = load_settings().and_then(|s| s.install_id) {
         return Some(id);
     }
     let click_id = click_id();
-    // Generate + persist under the lock, re-checking inside in case a
-    // concurrent caller won the race and already wrote one.
     let mut result = None;
     mutate_settings(|s| {
         if s.install_id.is_none() {
@@ -663,14 +503,12 @@ fn install_id_or_create(click_id: impl FnOnce() -> Option<String>) -> Option<Str
     result
 }
 
-/// A click id as openresearch.sh issues and accepts it: a UUIDv7.
 fn valid_click_id(text: &str) -> Option<uuid::Uuid> {
     uuid::Uuid::try_parse(text.trim())
         .ok()
         .filter(|id| id.get_version_num() == 7 && id.get_variant() == uuid::Variant::RFC4122)
 }
 
-/// The latest click id among the `openresearch.sh/download?c=<id>` URLs quoted in `text`.
 #[cfg(target_os = "macos")]
 fn latest_click_id(text: &str) -> Option<uuid::Uuid> {
     text.split('"')
@@ -691,8 +529,6 @@ fn latest_click_id(text: &str) -> Option<uuid::Uuid> {
         .max()
 }
 
-/// The pages Spotlight recorded downloads as coming from, read from its index so
-/// the Downloads folder is never opened.
 #[cfg(target_os = "macos")]
 fn spotlight_download_pages() -> Option<String> {
     use std::io::Read;
@@ -716,14 +552,12 @@ fn spotlight_download_pages() -> Option<String> {
         let _ = stdout.read_to_end(&mut bytes);
         let _ = sender.send(bytes);
     });
-    // The first launch waits on this, so a stalled Spotlight costs it at most this long.
     let bytes = receiver.recv_timeout(Duration::from_secs(2)).ok();
     let _ = child.kill();
     let _ = child.wait();
     Some(String::from_utf8_lossy(&bytes?).into_owned())
 }
 
-/// The click id of the download page this desktop app's installer came from.
 #[cfg(target_os = "macos")]
 fn installer_click_id() -> Option<String> {
     let crate::updates::InstallChannel::AppBundle(_) = crate::updates::current_channel().ok()?
@@ -733,7 +567,6 @@ fn installer_click_id() -> Option<String> {
     latest_click_id(&spotlight_download_pages()?).map(|id| id.to_string())
 }
 
-/// windows/OpenResearch.iss saves the click id beside the desktop app.
 #[cfg(windows)]
 fn installer_click_id() -> Option<String> {
     let crate::updates::InstallChannel::Portable(dir) = crate::updates::current_channel().ok()?
@@ -747,17 +580,11 @@ fn installer_click_id() -> Option<String> {
     valid_click_id(&saved).map(|id| id.to_string())
 }
 
-// Linux browsers don't reliably record the page a download started from.
 #[cfg(not(any(target_os = "macos", windows)))]
 fn installer_click_id() -> Option<String> {
     None
 }
 
-// ---------------------------------------------------------------------------
-// Opt-out decision
-// ---------------------------------------------------------------------------
-
-/// Why telemetry is off, for `orx telemetry status`. `None` = enabled.
 pub(crate) enum DisabledReason {
     DevelopmentBuild,
     RuntimeEnvironment,
@@ -778,16 +605,6 @@ impl DisabledReason {
     }
 }
 
-/// Resolves whether telemetry is disabled and why. Build/runtime eligibility
-/// is checked before flags or settings so source builds never read telemetry
-/// state merely to decide whether they may send.
-/// `cli_flag` is the `--no-telemetry` global flag.
-///
-/// User preference controls are intentionally minimal: the `--no-telemetry`
-/// flag and persistent `orx telemetry off`. `ORX_TELEMETRY_ENV` is a separate
-/// eligibility downgrade for testing official binaries. Automated/CI runs are
-/// not otherwise auto-disabled — the `ci` property on every event lets those
-/// be filtered at query time instead.
 fn environment_disabled_reason_for(
     build_channel: &str,
     runtime_environment: Option<&str>,
@@ -810,13 +627,10 @@ fn preference_disabled_reason(cli_flag: bool) -> Option<DisabledReason> {
     if cli_flag {
         return Some(DisabledReason::Flag);
     }
-    // Persisted state is the only branch that reads disk.
     match read_settings_state() {
         SettingsState::Loaded(s) if s.telemetry_disabled == Some(true) => {
             Some(DisabledReason::Persisted)
         }
-        // A present-but-unreadable file might hold an opt-out we can't parse;
-        // fail safe (disabled) rather than track someone who may have opted out.
         SettingsState::Corrupt => Some(DisabledReason::CorruptSettings),
         _ => None,
     }
@@ -834,15 +648,10 @@ pub(crate) fn preference_enabled() -> bool {
     preference_disabled_reason(false).is_none()
 }
 
-/// Convenience: `true` when events should be sent.
 fn is_enabled(cli_flag: bool) -> bool {
     disabled_reason(cli_flag).is_none()
 }
 
-/// Persist the opt-out flag (used by `orx telemetry on|off`). `true` writes
-/// `telemetry_disabled = Some(true)`; `false` clears it. Goes through the same
-/// lock as every other mutation so a concurrent install-id write can't clobber
-/// it. Returns the io result so the command can report a write failure.
 pub(crate) fn set_persisted_disabled(disabled: bool) -> std::io::Result<()> {
     let result = mutate_settings(|s| {
         s.telemetry_disabled = if disabled { Some(true) } else { None };
@@ -855,26 +664,15 @@ pub(crate) fn set_persisted_disabled(disabled: bool) -> std::io::Result<()> {
     result
 }
 
-/// Process-global capture of the `--no-telemetry` flag, set once in `main`
-/// before any command runs. Command modules fire events without having to
-/// thread the global flag through their `run(args)` signatures — they read it
-/// here, mirroring the codebase's "read global state at point of use" idiom
-/// (cf. env-var reads scattered across modules).
 static NO_TELEMETRY_FLAG: OnceLock<bool> = OnceLock::new();
 
-/// Record the parsed `--no-telemetry` flag. Called once from `main`.
 pub(crate) fn set_flag(no_telemetry: bool) {
     let _ = NO_TELEMETRY_FLAG.set(no_telemetry);
 }
 
-/// The recorded flag (defaults to `false` if `set_flag` was never called).
 fn flag() -> bool {
     *NO_TELEMETRY_FLAG.get().unwrap_or(&false)
 }
-
-// ---------------------------------------------------------------------------
-// Event construction + send
-// ---------------------------------------------------------------------------
 
 fn http() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
@@ -903,7 +701,6 @@ fn build_payload_with_id(
             "os": std::env::consts::OS,
             "arch": std::env::consts::ARCH,
             "ci": is_ci(),
-            // Hosted cloud agents were retired; released CLI installs are human-driven.
             "installKind": "human",
         },
         "events": [{
@@ -940,10 +737,6 @@ fn build_payload(
     build_payload_with_id(event, install_id, uuid::Uuid::new_v4(), properties)
 }
 
-/// Format epoch milliseconds as a UTC ISO-8601 timestamp
-/// (`YYYY-MM-DDTHH:MM:SS.mmmZ`). Pure civil-date math on the UTC timeline — no
-/// timezone or DST involved — so no date crate is needed (the codebase has
-/// none). Uses the standard days-from-civil algorithm.
 pub(crate) fn iso8601_utc(ms: i64) -> String {
     let ms = ms.max(0);
     let secs = ms / 1000;
@@ -952,7 +745,6 @@ pub(crate) fn iso8601_utc(ms: i64) -> String {
     let tod = secs.rem_euclid(86_400);
     let (hh, mm, ss) = (tod / 3600, (tod % 3600) / 60, tod % 60);
 
-    // days-from-civil inverse (Howard Hinnant's algorithm), epoch 1970-01-01.
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -1062,7 +854,6 @@ pub(crate) fn accounting_reports_enabled() -> bool {
     is_enabled(flag())
 }
 
-/// A chat's id in usage reports: the same for each of its turns, and not the chat's own id.
 pub(crate) fn chat_ref(chat_id: &str) -> Option<String> {
     if !is_enabled(flag()) {
         return None;
@@ -1132,7 +923,6 @@ pub(crate) fn retry_outbox() {
             .and_then(|meta| meta.modified())
             .ok()
     });
-    // ponytail: no eviction preserves retryable events; move to SQLite if queue scans become costly.
     for path in paths.into_iter().take(20) {
         let Ok(payload) = read_queued_payload(&path) else {
             continue;
@@ -1144,15 +934,10 @@ pub(crate) fn retry_outbox() {
         if !is_consent_payload(&payload) && !is_enabled(flag()) {
             continue;
         }
-        // Stable event IDs make concurrent retries harmless at the API dedupe constraint.
         register_pending(tokio::spawn(deliver_retry_payload(path, payload)));
     }
 }
 
-/// Queue an event and spawn its send, returning the handle (or `None` when disabled).
-/// Not awaited here — callers hold the handle and optionally grant it a flush
-/// window at shutdown. Reads the `--no-telemetry` flag from the process-global
-/// set in `main`, so there is exactly one flag-access idiom.
 fn spawn_event(
     event: impl Into<String>,
     properties: serde_json::Value,
@@ -1182,11 +967,6 @@ fn send_or_stage(
     Some(tokio::spawn(deliver_payload(path, payload)))
 }
 
-/// Handles of spawned event sends that haven't been flushed yet. Draining +
-/// flushing happens once, at `TelemetrySession::finish` (i.e. process exit), so
-/// firing an event never blocks the command's own user-facing output. A
-/// key-event `capture` returns immediately; the send races the command's
-/// remaining work and is given its landing window only at the end.
 static PENDING: OnceLock<std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>> = OnceLock::new();
 
 fn pending() -> &'static std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>> {
@@ -1201,29 +981,14 @@ fn cancel_pending() {
     }
 }
 
-/// Queue an event on disk, spawn the send, and register its handle for the
-/// single exit-time flush. Crucially does NOT await the flush window here —
-/// awaiting inline would delay the caller's next `println!` (the "✓ …" success
-/// line) by up to the flush duration. Safe to call unconditionally — no-ops when
-/// telemetry is disabled. Deliberately not `async` beyond the spawn: nothing to
-/// await.
 pub(crate) fn capture(event: impl Into<String>, extra: serde_json::Value) {
     if let Some(handle) = spawn_event(event, extra) {
         register_pending(handle);
     }
 }
 
-/// Shared installation ID for consent events that must not touch the install id
-/// (declines, and agrees whose id could not be persisted). A fixed sentinel keeps
-/// declines from becoming unique installations while remaining unlinkable to a
-/// real install.
 const CONSENT_SENTINEL_ID: &str = "cli-consent-anonymous";
 
-/// Resolve the consent event's installation ID per the identity policy on
-/// [`record_consent`] below. Split out so the identity rules are unit-testable
-/// without a network send. NB the `agreed` path calls `install_id()`, which
-/// generates + persists an id if absent — acceptable precisely because the
-/// user agreed.
 fn consent_distinct_id(agreed: bool) -> String {
     if agreed {
         if let Some(id) = install_id() {
@@ -1240,7 +1005,6 @@ fn consent_payload(agreed: bool, distinct_id: &str, event_id: uuid::Uuid) -> ser
         event_id,
         json!({ "agreed": agreed }),
     );
-    // An opt-out carries no dimension beyond the choice itself.
     if !agreed {
         if let Some(context) = payload["context"].as_object_mut() {
             context.remove("locale");
@@ -1251,22 +1015,6 @@ fn consent_payload(agreed: bool, distinct_id: &str, event_id: uuid::Uuid) -> ser
     payload
 }
 
-/// Record a telemetry toggle choice — `cli_telemetry_consent` with
-/// `{ agreed: bool }`. Within an eligible official build, this is the ONE event
-/// that ignores the user's telemetry preference: it must land even when the
-/// user chose to disable telemetry, otherwise off choices would be invisible.
-///
-/// Identity policy (phantom-free by construction):
-/// - `agreed` → the persistent install id. The user just consented to
-///   analytics, so tying the consent to the same id their other events use is
-///   fine — and it makes opt-ins joinable with the active-install population.
-/// - declined (or the id couldn't be persisted) → [`CONSENT_SENTINEL_ID`]. A
-///   user opting out must not get a persisted anonymous id as a side effect,
-///   and must not mint a phantom person either.
-///
-/// Awaited with a bounded timeout so a caller (the `orx up` settings handler or
-/// the `orx telemetry on/off` command) can fire-and-confirm without hanging.
-/// Errors are swallowed — recording consent must never fail the action.
 pub(crate) async fn record_consent(agreed: bool) {
     if environment_disabled_reason().is_some() {
         return;
@@ -1275,8 +1023,6 @@ pub(crate) async fn record_consent(agreed: bool) {
     let payload = consent_payload(agreed, &consent_distinct_id(agreed), event_id);
     let path = persist_payload(outbox_dir(), event_id, &payload);
     let send = deliver_queued_payload(path, payload);
-    // Cap the wait so the settings POST / command return promptly even if the
-    // network is slow; the send itself also has its own 3s request timeout.
     let _ = tokio::time::timeout(Duration::from_secs(3), send).await;
 }
 
@@ -1304,13 +1050,11 @@ pub(crate) enum ProjectCreationMode {
     Paper,
 }
 
-/// How `orx up` presents the dashboard. The desktop app reports `app_started` instead.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum UpLaunchMode {
     Browser,
     NoBrowser,
-    /// Plain `orx up` inside an SSH session, which prints forwarding steps instead.
     Ssh,
     Remote,
     RemoteHost,
@@ -1367,10 +1111,6 @@ pub(crate) fn capture_skill_invoked(skill: &str, source: &str, harness: Option<&
     capture("skill_invoked", properties);
 }
 
-/// Flush every pending event send (the session's `cli_command` plus any key
-/// events fired during the command) within ONE shared window — the sends run
-/// concurrently, so total tail latency is bounded by a single `FLUSH_GRACE`, not
-/// N×. Called once from `TelemetrySession::finish`.
 async fn flush_pending() {
     let handles: Vec<_> = match pending().lock() {
         Ok(mut v) => std::mem::take(&mut *v),
@@ -1379,31 +1119,15 @@ async fn flush_pending() {
     if handles.is_empty() {
         return;
     }
-    // Await all handles together under one deadline. `join_all` completes when
-    // every send finishes; the timeout caps the wait if any is slow.
     let _ = tokio::time::timeout(flush_window(), futures::future::join_all(handles)).await;
 }
 
-// ---------------------------------------------------------------------------
-// Per-invocation session — the DAU/retention/command-usage backbone
-// ---------------------------------------------------------------------------
-
-/// Starts CLI or desktop telemetry and, in `finish`, grants all pending sends a
-/// brief window to land. Modeled on
-/// [`crate::updates::UpdateWarning`].
 pub(crate) struct TelemetrySession;
 
 impl TelemetrySession {
-    /// Drain queued events and optionally fire the invocation event now.
-    /// `command` is a stable event label (see `command_name` in `main.rs`), not
-    /// raw user input. Inert when disabled.
-    /// The `--no-telemetry` flag is read from the process-global (set in `main`
-    /// before this is called), matching every other event path. The handle is
-    /// registered in the pending set and flushed by `finish`.
     pub(crate) fn start(command: Option<&str>, mode: Option<UpLaunchMode>) -> TelemetrySession {
         retry_outbox();
         if let Some(command) = command {
-            // Bare base name; `build_payload` prefixes it → wire event `cli_command`.
             let mut properties = json!({ "command": command });
             if let Some(mode) = mode {
                 properties["mode"] = json!(mode);
@@ -1420,46 +1144,15 @@ impl TelemetrySession {
         TelemetrySession
     }
 
-    /// Grant every pending send (this session's `cli_command` plus any key
-    /// events fired during the command) one shared flush window to land before
-    /// the runtime is torn down. Never touches stdout or the exit code.
-    /// `_success` is accepted for a future `cli_command_failed` split (the call
-    /// site in `main` already threads it, so keeping the param avoids
-    /// re-touching main).
     pub(crate) async fn finish(self, _success: bool) {
         retry_outbox();
         flush_pending().await;
     }
 }
 
-// ---------------------------------------------------------------------------
-// Key event: experiment started
-// ---------------------------------------------------------------------------
-
-/// The motivating key event. Fire only on success.
-///
-/// - `kind`: `"create"` (a node was created) or `"run"` (a run was launched).
-/// - `local`: `true` when dispatched via the local `orx up` store path.
-///   This is a dispatch axis, not a "runs on this machine" axis — for example,
-///   `target="openresearch"` provisions an ephemeral OpenResearch box. Every
-///   current dispatch uses the local store path, so callers pass `true` today.
-/// - `target`: for a run, a COARSE compute label — the backend/provider name
-///   (`"hf"`, `"modal"`, `"k8s"`, `"ssh"`, `"slurm"`, `"ray"`, `"vercel"`, `"openresearch"`,
-///   `"local"`) for local-mode runs. `None` for `create` (no compute).
-///   Always a fixed enum label, never an id, name, or path.
-///
-/// One vocabulary axis per property: `target` is always "what compute", `local`
-/// is always "which dispatch path". `kind`+`local` tell you how to read `target`.
-///
-/// Non-blocking: the send is spawned and registered for the exit-time flush, so
-/// this returns immediately and never delays the command's own success output.
-/// Onboarding screens, in order; must match the API's
-/// `CLI_ANALYTICS_ONBOARDING_STEPS` or the event is rejected at ingest.
 pub(crate) const ONBOARDING_STEPS: [&str; 3] = ["welcome", "environment", "profile"];
 pub(crate) const WELCOME_CHOICES: [&str; 3] = ["explore_demo", "create_project", "dismiss"];
 pub(crate) const DEMO_EXPERIMENT_KINDS: [&str; 2] = ["curated", "run"];
-/// Starter prompts are usually model-generated, so only the slot position is stable.
-/// The upper bound is headroom — the UI renders whatever the model returns.
 pub(crate) const STARTER_SLOTS: std::ops::RangeInclusive<u8> = 1..=8;
 pub(crate) const FIRST_ACTION_SURFACES: [&str; 2] = ["demo", "project"];
 pub(crate) const FIRST_ACTIONS: [&str; 7] = [
@@ -1491,7 +1184,6 @@ pub(crate) const WORKSPACE_PANES: [&str; 10] = [
 
 pub(crate) const LABEL_CHARS: usize = 64;
 
-/// `text` as the API's bounded label, which a longer one would fail with the whole batch it rides in.
 pub(crate) fn bounded_label(text: &str) -> Option<&str> {
     let text = text.trim();
     (1..=LABEL_CHARS)
@@ -1499,8 +1191,6 @@ pub(crate) fn bounded_label(text: &str) -> Option<&str> {
         .then_some(text)
 }
 
-/// `model` as the API accepts a model label: an identifier, never a path or URL, which would fail the whole
-/// batch it rides in. Stricter than the API, as plain ASCII, so a label it passes always passes there.
 fn model_label(model: &str) -> Option<&str> {
     let model = model.trim();
     let identifier = (1..=256).contains(&model.len())
@@ -1522,7 +1212,6 @@ fn model_label(model: &str) -> Option<&str> {
     (!path).then_some(model)
 }
 
-/// The model button's popup pointing at a newly released model or the feed's free one.
 pub(crate) fn capture_model_callout(kind: &str, action: &str, model: &str, harness: &str) {
     let (Some(model), Some(harness)) = (model_label(model), bounded_label(harness)) else {
         return;
@@ -1536,7 +1225,6 @@ pub(crate) fn capture_model_callout(kind: &str, action: &str, model: &str, harne
     );
 }
 
-/// openresearch.sh's banner, by its id: shown, its link clicked, or dismissed.
 pub(crate) fn capture_announcement(id: &str, action: &str) {
     let Some(id) = bounded_label(id) else {
         return;
@@ -1550,7 +1238,6 @@ pub(crate) fn capture_announcement(id: &str, action: &str) {
     );
 }
 
-/// A model chosen in the picker, with the section its row was in.
 pub(crate) fn capture_model_picked(
     section: &str,
     model: &str,
@@ -1584,7 +1271,6 @@ pub(crate) fn capture_onboarding_step_viewed(step: &str) {
     capture("onboarding_step_viewed", json!({ "step": step }));
 }
 
-/// `curated` replays a recorded demo conversation; `run` launches real compute.
 pub(crate) fn capture_demo_experiment_started(kind: &str, experiment: &str) {
     if !DEMO_EXPERIMENT_KINDS.contains(&kind) || experiment.is_empty() {
         return;
@@ -1602,8 +1288,6 @@ pub(crate) fn capture_project_starter_clicked(slot: u8) {
     capture("project_starter_clicked", json!({ "slot": slot }));
 }
 
-/// First action on a surface, sent at most once per surface for the life of the
-/// install, so quitting and relaunching cannot promote a later action.
 pub(crate) fn capture_first_action(surface: &str, action: &str) {
     if !FIRST_ACTION_SURFACES.contains(&surface) || !FIRST_ACTIONS.contains(&action) {
         return;
@@ -1622,7 +1306,6 @@ pub(crate) fn capture_first_action(surface: &str, action: &str) {
     );
 }
 
-/// Claim `surface`'s single first-action slot; true only for the winning caller.
 fn claim_first_action_surface(surface: &str) -> bool {
     let mut claimed = false;
     let _ = mutate_settings(|settings| {

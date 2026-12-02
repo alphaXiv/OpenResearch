@@ -106,8 +106,6 @@ pub(super) async fn run(store: &Store, mut args: crate::ExpRunArgs) -> Result<()
     Ok(())
 }
 
-/// What the run's compute charges for running time, priced before launch the way its backend
-/// bills; None where orx has no price for the backend.
 async fn price(backend: &str, args: &crate::ExpRunArgs) -> Result<Option<Quote>> {
     use crate::jobs::{huggingface as hf, modal, openresearch};
 
@@ -118,7 +116,6 @@ async fn price(backend: &str, args: &crate::ExpRunArgs) -> Result<Option<Quote>>
     };
     let quote = match backend {
         "hf" => hf::hardware_price(&hf::endpoint(), flavor()?).await?,
-        // Estimates are plan-mode reads: use Modal's interpreter as set up, never install one.
         "modal" => modal::hourly_price(&modal::resolve_flavor(flavor()?)).await?,
         "openresearch" => {
             let creds = crate::config::load_credentials()
@@ -129,7 +126,6 @@ async fn price(backend: &str, args: &crate::ExpRunArgs) -> Result<Option<Quote>>
                 args.disk.unwrap_or(100),
                 args.provider.clone(),
             )?;
-            // The offer a launch gets: the cheapest that fits, the way openresearch.sh picks it.
             let dollars = match target {
                 SandboxTarget::New {
                     gpu,
@@ -193,7 +189,6 @@ async fn price(backend: &str, args: &crate::ExpRunArgs) -> Result<Option<Quote>>
     Ok(Some(quote))
 }
 
-/// Dollars to the cent, or to two significant digits below one.
 fn usd(micros: u64) -> String {
     let dollars = micros as f64 / 1e6;
     let decimals = if micros == 0 || dollars >= 0.01 {

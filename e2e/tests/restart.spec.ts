@@ -4,11 +4,8 @@ import type { Agent } from '../src/agent.ts'
 import { SPEEDUP, type Orx } from '../src/orx.ts'
 import { expect, send, test } from '../src/test.ts'
 
-// A stopped turn's lease lapses 60 s after its last heartbeat and orx up looks for lapsed ones
-// every 61 s, both divided by SPEEDUP.
 const leaseExpiry = { timeout: (2 * 61_000) / SPEEDUP + 10_000 }
 
-/** Opens a project on its own server with one finished turn and one the agent is holding. */
 async function midTurn(orx: Orx, page: Page, agent: Agent) {
   await orx.onboard()
   const project = await orx.createProject('restart')
@@ -19,7 +16,6 @@ async function midTurn(orx: Orx, page: Page, agent: Agent) {
   await expect(page.getByText('The baseline trains in four minutes.')).toBeVisible()
   await send(page, 'Profile the data loader.')
   await agent.reached('profiling')
-  // Persisted with what the page shows; a crash before then would rightly lose it.
   await expect(page.getByText('Profiling the loader.')).toBeVisible()
 }
 

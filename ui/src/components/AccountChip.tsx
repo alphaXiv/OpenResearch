@@ -23,7 +23,6 @@ function reserveTab(): Window | null {
   return window.open("/remote-launch", "_blank");
 }
 
-/** Opens sign-in from anywhere; focus returns to `returnFocus` when the dialog closes. */
 export function useSignIn() {
   const workspace = useWorkspace();
   const { owner } = useMachines();
@@ -55,7 +54,6 @@ export function useSignIn() {
   };
 }
 
-/** The status strip's account segment: the avatar and your first name, which pushes the usage segment to the end. */
 export function AccountChip({ onDetails }: { onDetails: () => void }) {
   const workspace = useWorkspace();
   const { owner } = useMachines();
@@ -69,7 +67,6 @@ export function AccountChip({ onDetails }: { onDetails: () => void }) {
   const focusAfterLogin = useRef(false);
   const name = user ? [user.firstName, user.lastName].filter(Boolean).join(" ") || user.email : "";
 
-  // Signing in swaps the plain button for the menu trigger, so focus moves to the new element.
   const signIn = (connectOnly: boolean) => openSignIn(connectOnly, chipRef.current, () => { focusAfterLogin.current = true; });
 
   useEffect(() => {
@@ -100,17 +97,13 @@ export function AccountChip({ onDetails }: { onDetails: () => void }) {
     </Menu.Root> : <button ref={chipRef} type="button" className={chipClass} disabled={accountQuery.isLoading} onClick={() => signIn(false)}>{contents}</button>;
 }
 
-/** sysexits' EX_TEMPFAIL, which `orx login` exits with when OpenResearch couldn't reach alphaXiv. */
 const TRY_AGAIN_LATER = 75;
 
 interface Failure {
-  /** `orx login`'s exit code, from OpenResearch sign-in. */
   exitCode?: number;
-  /** The server's message, from connecting alphaXiv. */
   error?: string;
 }
 
-/** `tab` is shared with the dialog's cancel, which closes whichever tab is reserved then. */
 function SignInDialog({ connectOnly, returnFocus, tab, confirm, cancel }: DialogContentProps<void> & {
   connectOnly: boolean;
   returnFocus: HTMLElement | null;
@@ -145,7 +138,6 @@ function SignInDialog({ connectOnly, returnFocus, tab, confirm, cancel }: Dialog
   </DialogContent>;
 }
 
-/** Where the user approves the sign-in; a `code` means on alphaXiv's page for it rather than the browser the server opened. */
 interface Prompt {
   url: string;
   code?: string;
@@ -196,7 +188,6 @@ export function LoginSession({
         if (event.data instanceof ArrayBuffer) {
           terminal.write(new Uint8Array(event.data));
           output += new TextDecoder().decode(event.data);
-          // ESC starts a terminal escape sequence, so it ends the URL as whitespace does.
           const url = output.replaceAll("\u001b", " ").match(/https?:\/\/\S+(?=\s)/)?.[0];
           if (url) show({ url, code: output.match(/approve the code (\S+):/)?.[1] });
           return;

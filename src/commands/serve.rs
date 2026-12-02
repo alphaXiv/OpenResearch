@@ -1,20 +1,3 @@
-//! `orx serve` — loopback HTTP/SSE surface over the local run store.
-//!
-//! The jobs sibling of `opencode serve`: orx owns external-run truth (SQLite
-//! store + run-log files) and this daemon makes it observable. Locally a UI
-//! hits it directly; on an agent box the api SSH-tunnels to it and re-streams
-//! (the same lens pattern as opencode's port 4779).
-//!
-//! Routes:
-//!   GET /health                       {"ok":true}
-//!   GET /runs                         run list (newest first)
-//!   GET /runs/{id}                    one run
-//!   GET /runs/{id}/logs[?offset=N]    raw log bytes from offset
-//!   GET /event                        SSE: run.updated + run.log events
-//!
-//! Hand-rolled HTTP/1.1 on a tokio TcpListener (the login.rs idiom) — no
-//! framework dependency for a single-tenant loopback daemon.
-
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -49,7 +32,6 @@ pub async fn run(args: crate::ServeArgs) -> Result<()> {
 }
 
 async fn handle(mut stream: TcpStream) -> Result<()> {
-    // Read the head (requests are header-only GETs; 8 KB is plenty).
     let mut buf = vec![0u8; 8192];
     let mut len = 0;
     loop {
@@ -181,10 +163,6 @@ async fn respond(
     Ok(())
 }
 
-/// SSE loop: every 500ms diff the store (status changes → `run.updated`) and
-/// each live run's log file (appended bytes → `run.log`). A comment ping every
-/// ~15s keeps intermediaries from timing the stream out. Ends when the client
-/// disconnects (write fails).
 async fn serve_events(stream: &mut TcpStream) -> Result<()> {
     stream
         .write_all(
@@ -192,18 +170,12 @@ async fn serve_events(stream: &mut TcpStream) -> Result<()> {
         )
         .await?;
 
-    // Baseline: emit current runs once so a fresh subscriber can render
-    // without a separate /runs fetch, then only diffs.
     let mut known: HashMap<String, (String, i64)> = HashMap::new();
     let mut log_offsets: HashMap<String, (u64, String)> = HashMap::new();
     {
         let runs = Store::open()?.list_runs(200)?;
         for run in &runs {
             known.insert(run.id.clone(), (run.status.clone(), run.updated_at));
-            // Live runs replay their WHOLE log from byte 0 through this stream
-            // (chunked per tick), so a subscriber needs no separate backfill
-            // fetch and byte offsets make reconnect dedup exact. Terminal runs
-            // start at EOF — their history lives in R2 via the run's logKey.
             let snapshot = crate::jobs::ssh::service::logs::read(&run.id, 0, 0, None)?;
             let start = if is_terminal(&run.status) {
                 snapshot.size
@@ -274,7 +246,6 @@ async fn emit_log_delta(
 }
 
 async fn write_event(stream: &mut TcpStream, event: &str, data: &serde_json::Value) -> Result<()> {
-    // SSE data must be newline-free per line; JSON-encode guarantees that.
     let frame = format!("event: {event}\ndata: {data}\n\n");
     stream.write_all(frame.as_bytes()).await?;
     stream.flush().await?;

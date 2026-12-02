@@ -83,7 +83,6 @@ impl Api for ModalAccount {
         Ok(api::closed(outcome, received)?.is_some())
     }
 
-    /// The launcher replays the whole log from its start, so the spool's length is the cursor.
     fn resume(len: u64) -> Option<modal::LogResume> {
         Some(modal::LogResume::from_start(len))
     }

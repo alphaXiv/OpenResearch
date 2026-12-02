@@ -7,14 +7,11 @@ use futures::future::{BoxFuture, FutureExt as _, Shared};
 use std::collections::HashMap;
 use std::time::Duration;
 
-/// How long one inspect waits for a source copy before reporting it still running.
 const COPY_WAIT: Duration = Duration::from_secs(5);
 
 pub struct K8sAccount {
     context: Option<String>,
     namespace: String,
-    /// By run. A copy outlives the inspect that started it, so an inspect timeout never starts a
-    /// second one; a finished copy stays, so a staged run is not copied again.
     copies: std::sync::Mutex<HashMap<String, Shared<BoxFuture<'static, Copied>>>>,
 }
 
@@ -136,7 +133,6 @@ impl Api for K8sAccount {
             });
         }
         let mut unstartable = state.unstartable;
-        // Runs from 0.2 were staged before their handle was recorded.
         if state.stage == "RUNNING" && matches!(run.handle, Handle::Api { .. }) {
             let copy = self.copy(run, &job);
             match tokio::time::timeout(crate::config::paced(COPY_WAIT), copy).await {
@@ -151,7 +147,6 @@ impl Api for K8sAccount {
             }
         }
         if let Some(reason) = unstartable {
-            // A waiting pod keeps its node's resources until the Job's deadline.
             k8s::delete_resources(
                 self.context.as_deref(),
                 &self.namespace,
@@ -275,7 +270,6 @@ impl K8sAccount {
         Ok(Some(Self::handle(intent, expected, &job)))
     }
 
-    /// The run's copy in flight or done, or a new one when there is none or the last failed.
     fn copy(&self, run: &WatchedRun, job: &str) -> Shared<BoxFuture<'static, Copied>> {
         let mut copies = lock(&self.copies);
         let current = copies

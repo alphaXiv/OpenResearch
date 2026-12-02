@@ -1,6 +1,3 @@
-//! Patterns read signals from a log an agent cannot change: each line that matches one becomes a
-//! record, as if the run had printed it as an `::orx::` line.
-
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Number, Value};
 use std::collections::BTreeMap;
@@ -9,7 +6,6 @@ const MAX_PATTERNS: usize = 16;
 const MAX_REGEX: usize = 4096;
 const MAX_GROUPS: usize = 64;
 
-/// One pattern as an agent writes it: a regex, and the fields every line it matches carries.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Pattern {
@@ -22,7 +18,6 @@ pub struct Pattern {
     pub row: Option<String>,
 }
 
-/// What a run's fold applies beyond the wire: `run-signals/<run>.config.json`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Config {
@@ -33,8 +28,6 @@ pub struct Config {
 }
 
 impl Config {
-    /// Names the fold this configuration makes, so a checkpoint folded under another is folded
-    /// again; with no patterns it is the fold of the wire alone.
     pub fn hash(&self) -> String {
         use sha2::{Digest, Sha256};
         if self.patterns.is_empty() {
@@ -45,7 +38,6 @@ impl Config {
     }
 }
 
-/// Why pattern `index` (from 0) cannot be used, and where in its regex, when that is known.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PatternError {
     pub index: usize,
@@ -58,7 +50,6 @@ struct Compiled {
     pattern: Pattern,
 }
 
-/// The patterns of a [`Config`], compiled once for a fold.
 pub struct Patterns {
     hash: String,
     list: Vec<Compiled>,
@@ -118,7 +109,6 @@ impl Patterns {
                 .map_err(|error| {
                     let text = error.to_string();
                     let lines: Vec<&str> = text.lines().collect();
-                    // The caret line under the regex the error echoes, indented by four.
                     let column = lines
                         .iter()
                         .find(|line| {
@@ -174,7 +164,6 @@ impl Patterns {
         self.list.iter().map(|c| c.pattern.regex.as_str()).collect()
     }
 
-    /// Statically named signals and columns a view can refer to before a pattern has matched.
     pub fn named_outputs(&self) -> impl Iterator<Item = (Option<&str>, Vec<&str>)> {
         self.list.iter().filter_map(|compiled| {
             let row = compiled.pattern.row.as_deref();
@@ -197,7 +186,6 @@ impl Patterns {
         })
     }
 
-    /// Whether the first matching pattern treats the line as a table row.
     pub fn reads_row(&self, line: &str) -> bool {
         !line.contains("::orx::")
             && self.record(line).is_some_and(|(_, record)| {
@@ -208,7 +196,6 @@ impl Patterns {
             })
     }
 
-    /// The record the first pattern matching `line` makes of it, and which pattern that is.
     pub(crate) fn record(&self, line: &str) -> Option<(usize, Map<String, Value>)> {
         self.list.iter().enumerate().find_map(|(index, compiled)| {
             let captures = compiled.regex.captures(line)?;
@@ -262,8 +249,6 @@ impl Patterns {
     }
 }
 
-/// A captured value: a number when it reads as one, the spelling of a non-finite one as the wire
-/// writes it, else the text.
 fn lexeme(text: &str) -> Value {
     let text = text.trim();
     match text.to_ascii_lowercase().as_str() {
@@ -278,10 +263,8 @@ fn lexeme(text: &str) -> Value {
         .map_or_else(|| Value::from(text), Value::Number)
 }
 
-/// What each pattern matched in one fold, for `orx exp view check`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Tally {
-    /// Nonempty log frames read so far, including carriage-return redraws.
     pub entries: u64,
     pub hits: Vec<Hit>,
 }
@@ -289,6 +272,5 @@ pub struct Tally {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Hit {
     pub matched: u64,
-    /// The first entry it matched: its number from 1, and its text.
     pub first: Option<(u64, String)>,
 }

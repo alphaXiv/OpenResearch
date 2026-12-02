@@ -1,6 +1,3 @@
-//! The first-run nanochat project: embedded source, deterministic local Git
-//! history, and three curated harness-native conversations.
-
 use std::path::{Path, PathBuf};
 
 use rust_embed::RustEmbed;
@@ -34,7 +31,6 @@ const LR_PROBE_EXPERIMENT_ID: &str = "demo_nanochat_lr_probe_v1";
 const LR_PROBE_BRANCH: &str = "orx/tiny-learning-rate-probe-interactive";
 const VOCAB_PROBE_EXPERIMENT_ID: &str = "demo_nanochat_vocab_probe_v1";
 const VOCAB_PROBE_BRANCH: &str = "orx/vocab-8192-probe";
-// Git Bash: uv has no shell installer there, and venvs may use `Scripts/` not `bin/`.
 fn probe_uv() -> String {
     let install_uv = if cfg!(windows) {
         "powershell -NoProfile -ExecutionPolicy Bypass -Command \"irm https://astral.sh/uv/install.ps1 | iex\""
@@ -153,9 +149,7 @@ const BASELINE_VIEW: &str = include_str!("../../demo/nanochat/baseline-view.xml"
 const VOCAB_PROBE_VIEW: &str = include_str!("../../demo/nanochat/vocab-probe-view.xml");
 const VOCAB_PROBE_CONFIG: &str = include_str!("../../demo/nanochat/vocab-probe-config.json");
 const PROBE_VIEW: &str = include_str!("../../demo/nanochat/probe-view.xml");
-/// The leading "n" of nanochat's wordmark, cropped square.
 const PROJECT_ICON: &[u8] = include_bytes!("../../demo/nanochat/icon.png");
-// The log's own timestamps run 10:51:52 -> 14:33:21; the seeded run must span them.
 const RUN_LOG_SPAN_MIN: i64 = 222;
 
 #[derive(RustEmbed)]
@@ -198,7 +192,6 @@ pub struct DemoCompletion {
     pub newly_created: bool,
 }
 
-/// Install or return the first-run demo under production data/cache roots.
 pub fn complete_onboarding(selection: DemoSelection) -> Result<DemoCompletion> {
     let store = Store::open()?;
     let data_root = crate::store::data_dir();
@@ -207,31 +200,16 @@ pub fn complete_onboarding(selection: DemoSelection) -> Result<DemoCompletion> {
 }
 
 thread_local! {
-    /// Set on `prewarm`'s blocking thread: its git children run at idle
-    /// priority on Windows so the demo build only takes cores the catalog
-    /// fill's probes and real user work leave free.
     static BACKGROUND_BUILD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Raised when the onboarding confirm path reaches for the demo install. A
-/// click that lands mid-prewarm makes its remaining git children run at
-/// normal priority, so the lock wait is only the rest of the build at full
-/// speed rather than at yield priority.
 static FOREGROUND_WANTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Prepare the demo's bare origin during onboarding, leaving the final repo
-/// absent so `seed_at` still creates the full snapshot on confirmation.
 pub fn prewarm(
     move_in_progress: std::sync::Arc<std::sync::atomic::AtomicBool>,
     data_dir_gate: std::sync::Arc<tokio::sync::Mutex<()>>,
 ) {
     BACKGROUND_BUILD.with(|flag| flag.set(true));
-    // A move sets its flag before awaiting the gate, so a set flag here (or a
-    // contended lock) means a move owns the data dir — skip the warm-up and
-    // let `seed_at` cover the confirm path. The flag is checked again under
-    // the guard so one claimed between the two reads still wins. The guard
-    // covers only the store read: holding it across the install's ~15 git
-    // spawns would stall a mid-flight move for the whole clone.
     if move_in_progress.load(std::sync::atomic::Ordering::SeqCst) {
         return;
     }
@@ -250,8 +228,6 @@ pub fn prewarm(
             .map(|state| state.onboarding_completed)
             .unwrap_or(true)
     };
-    // A move that starts here races the install's writes; `seed_at` repairs
-    // the origin on the confirm path.
     if !onboarding_pending || move_in_progress.load(std::sync::atomic::Ordering::SeqCst) {
         return;
     }
@@ -271,7 +247,6 @@ fn prewarm_repository(repo: &Path, bare: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The bare repository the demo worktree's `origin` points at.
 fn demo_bare_path() -> PathBuf {
     demo_bare_path_in(&crate::store::data_dir())
 }
@@ -289,7 +264,6 @@ pub(crate) fn installed_origin(owner: &str, repo: &str) -> Option<PathBuf> {
     origin.exists().then_some(origin)
 }
 
-/// Analytics label for launching `experiment`, or `None` outside the demo project.
 pub(crate) fn run_label(experiment: &LocalExperiment) -> Option<&'static str> {
     (experiment.project_id == PROJECT_ID).then_some(match experiment.id.as_str() {
         EXPERIMENT_ID => "cpu_end_to_end",
@@ -313,7 +287,6 @@ pub(crate) fn session_start_ref(owner: &str, repo: &str, session_id: &str) -> Op
     .then_some(BRANCH)
 }
 
-/// Repoint the embedded demo's local origin after the data directory moves.
 pub fn repair_installed_origin(data_root: &Path) -> Result<()> {
     repair_installed_origin_at(data_root, &data_root.join("repos").join(OWNER).join(REPO))
 }
@@ -426,8 +399,6 @@ fn seed_at(
             newly_created: true,
         });
     }
-    // Seeded history is dated from onboarding so the demo reads as recent work. The
-    // bundled run log and commit dates stay absolute; the commits are SHA-pinned.
     let seeded_at = now_ms();
     let bare = demo_bare_path_in(data_root);
     let commit_sha = install_repository(repo, &bare)?;
@@ -568,7 +539,6 @@ fn seed_at(
         side_parent_session_id: None,
         side_parent_leaf_id: None,
         created_at: ago(seeded_at, 240, 0),
-        // Sessions list by updated_at DESC, the order validate_snapshot asserts.
         updated_at: ago(seeded_at, 9, 30),
     };
     let user = StoredChatMessage {
@@ -739,7 +709,6 @@ fn seed_at(
 }
 
 fn draw_run(checkpoint: &Path, ended_at: i64) -> Result<()> {
-    // No host wrote the bundled log, so it has no file identity of its own.
     let mut snapshot = orx_signals::Snapshot::new(RUN_ID, "0-0", "demo");
     snapshot
         .feed(RUN_LOG.as_bytes(), true, ended_at, false)
@@ -1530,8 +1499,6 @@ fn tool_part(
 }
 
 fn install_repository(repo: &Path, bare: &Path) -> Result<String> {
-    // The onboarding pre-warm and a "Get started" click can overlap; the lock
-    // makes the second caller validate the first's work instead of racing it.
     static INSTALL: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _install = INSTALL
         .lock()
@@ -1539,7 +1506,6 @@ fn install_repository(repo: &Path, bare: &Path) -> Result<String> {
     if repo.exists() {
         validate_worktree(repo)?;
     } else if bare.join("HEAD").is_file() {
-        // A kept origin carries the experiment this install was seeded with.
         validate_bare_origin(bare)?;
         super::git::restore_local_repository(repo, bare, "main")?;
         validate_worktree(repo)?;
@@ -1569,8 +1535,6 @@ fn install_repository(repo: &Path, bare: &Path) -> Result<String> {
     git(repo, &["rev-parse", BRANCH])
 }
 
-// Idle follow-up experiments start at the completed baseline commit. Also covers a
-// cached demo clone that predates them when the project is seeded again after a DB reset.
 fn ensure_follow_up_branches(repo: &Path) -> Result<()> {
     for branch in [LR_PROBE_BRANCH, VOCAB_PROBE_BRANCH] {
         if git(
@@ -1785,8 +1749,6 @@ fn commit(repo: &Path, message: &str) -> Result<()> {
 
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
     let mut command = super::git::git_command();
-    // The prewarm's children yield to the catalog fill and to foreground work;
-    // a click landing mid-build flips the rest back to normal priority.
     #[cfg(windows)]
     if BACKGROUND_BUILD.get() && !FOREGROUND_WANTED.load(std::sync::atomic::Ordering::Relaxed) {
         use std::os::windows::process::CommandExt;

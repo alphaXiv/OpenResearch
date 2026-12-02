@@ -1,6 +1,3 @@
-//! `orx telemetry status | on | off` — inspect and control anonymous usage
-//! analytics.
-
 use crate::error::{anyhow, Result};
 use crate::telemetry;
 
@@ -34,7 +31,6 @@ fn status() -> Result<()> {
 }
 
 async fn set_enabled(enabled: bool) -> Result<()> {
-    // Eligible official builds record the decision even for an opt-out.
     telemetry::record_consent(enabled).await;
     telemetry::set_persisted_disabled(!enabled)
         .map_err(|e| anyhow!("Could not save telemetry setting: {e}"))?;
