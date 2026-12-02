@@ -1,6 +1,3 @@
-//! The `login` command: one trip to alphaXiv, which signs in to OpenResearch and
-//! keeps alphaXiv tokens for the library.
-
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -44,22 +41,16 @@ pub async fn run(args: crate::LoginArgs) -> Result<()> {
         return Ok(());
     }
 
-    // Offer to install the `orx` skill shim into any coding agent already set up
-    // here, so it auto-discovers how to drive the CLI. Consent-gated and
-    // best-effort: writes nothing without a yes, never fails login over it.
     crate::commands::install_skills::offer_install_after_login().await;
 
     Ok(())
 }
 
-/// Where the user approves a sign-in: this computer's browser, which orx opens,
-/// or alphaXiv's page for a code, opened on any device.
 pub enum Prompt<'a> {
     Browser(&'a str),
     Device { url: &'a str, code: &'a str },
 }
 
-/// Connects alphaXiv to this computer's OpenResearch sign-in.
 pub async fn connect_alphaxiv(device: bool, show: impl FnOnce(Prompt)) -> Result<Credentials> {
     let creds = load_credentials()
         .await?
@@ -67,8 +58,6 @@ pub async fn connect_alphaxiv(device: bool, show: impl FnOnce(Prompt)) -> Result
     sign_in(creds.api_url, Some(creds.token), device, show).await
 }
 
-/// One trip to alphaXiv, through this computer's browser or, with `device`, a
-/// code approved anywhere; then [`keep`].
 async fn sign_in(
     api_url: String,
     linking: Option<String>,
@@ -97,9 +86,6 @@ async fn sign_in(
     .map_err(|_| anyhow!("Sign-in timed out after 15 minutes."))?
 }
 
-/// Signs in to OpenResearch with the id_token, or links it to the account whose
-/// personal access token is `linking`, and keeps both credentials. On failure
-/// the tokens are revoked and nothing changes.
 async fn keep(
     tokens: crate::alphaxiv::Tokens,
     id_token: String,
@@ -126,7 +112,6 @@ async fn keep(
     if kept.is_err() {
         crate::alphaxiv::revoke(&tokens).await;
     } else if is_team_email(&id_token) {
-        // alphaXiv's own team stays out of product analytics, as with `orx telemetry off`.
         if let Err(error) = crate::telemetry::set_persisted_disabled(true) {
             eprintln!("Could not turn off usage analytics for this alphaXiv account: {error}");
         }
@@ -139,8 +124,6 @@ fn is_team_email(id_token: &str) -> bool {
         .is_some_and(|email| email.trim().to_ascii_lowercase().ends_with("@alphaxiv.org"))
 }
 
-/// Waits for alphaXiv to send the browser back, keeps the sign-in, and tells
-/// the browser how it went.
 async fn complete(
     listener: &TcpListener,
     authorization: &crate::alphaxiv::Authorization,
@@ -182,9 +165,6 @@ async fn complete(
     finished
 }
 
-/// Accepts connections until one hits `/callback`, then returns it, unanswered,
-/// with its `code` once `state` matches and it carries no `error`. Other paths
-/// get a 404 and we keep waiting.
 async fn accept_callback(listener: &TcpListener, state: &str) -> Result<(TcpStream, String)> {
     loop {
         let (stream, _) = listener.accept().await?;
@@ -194,7 +174,6 @@ async fn accept_callback(listener: &TcpListener, state: &str) -> Result<(TcpStre
     }
 }
 
-/// `None` for non-callback requests so the caller keeps listening.
 async fn handle_connection(
     mut stream: TcpStream,
     state: &str,
@@ -204,7 +183,6 @@ async fn handle_connection(
         Err(_) => return None,
     };
 
-    // Request line: "METHOD <target> HTTP/1.1"
     let target = request_line.split_whitespace().nth(1).unwrap_or("/");
     let (path, query) = match target.split_once('?') {
         Some((p, q)) => (p, q),

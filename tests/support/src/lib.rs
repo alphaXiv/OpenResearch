@@ -268,6 +268,8 @@ impl Sshd {
     }
     /// Restarts the listener with the same keys, port, home and proxy.
     pub fn restart(&mut self) -> Result<()> {
+        // SAFETY: kill only sends a signal; the daemon is an unreaped child, so its pid cannot
+        // name an unrelated process.
         unsafe {
             libc::kill(self.daemon.pid() as i32, libc::SIGKILL);
         }
@@ -439,9 +441,12 @@ fn find_sshd() -> Result<PathBuf> {
 }
 
 fn account() -> Result<(String, PathBuf)> {
+    // SAFETY: passwd is plain C data; all-zero bytes (null pointers, zero ids) are a valid value.
     let mut record = unsafe { std::mem::zeroed::<libc::passwd>() };
     let mut buffer = vec![0; 16384];
     let mut result = std::ptr::null_mut();
+    // SAFETY: `record`, `buffer` (with its true length) and `result` are writable and outlive the
+    // call; getpwuid_r stores the record's strings in `buffer`.
     let error = unsafe {
         libc::getpwuid_r(
             libc::getuid(),
@@ -454,9 +459,12 @@ fn account() -> Result<(String, PathBuf)> {
     if error != 0 || result.is_null() {
         bail!("getpwuid_r failed for current user: {error}");
     }
+    // SAFETY: on success pw_name and pw_dir point at NUL-terminated strings inside `buffer`,
+    // which is still alive.
     let name = unsafe { CStr::from_ptr(record.pw_name) }
         .to_str()?
         .to_owned();
+    // SAFETY: as above, for pw_dir.
     let home = unsafe { CStr::from_ptr(record.pw_dir) }.to_str()?.into();
     Ok((name, home))
 }

@@ -1,7 +1,6 @@
 use super::*;
 
 pub fn log_path(data_dir: &Path, run_id: &str) -> PathBuf {
-    // Sanitize the id so malformed local data cannot escape the log directory.
     let safe: String = run_id
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
@@ -9,25 +8,18 @@ pub fn log_path(data_dir: &Path, run_id: &str) -> PathBuf {
     data_dir.join("run-logs").join(format!("{safe}.log"))
 }
 
-/// How long submission and project deletion wait out each other or an orphan scan before failing as busy.
 pub(crate) const RUN_ARTIFACTS_WAIT: Duration = Duration::from_secs(60);
 
 pub(crate) const RUN_ARTIFACTS_POLL: Duration = Duration::from_millis(250);
 
-/// Bounds removal time per orphan pass; classification is unbudgeted but cheap for finished runs.
 const ORPHAN_PASS_BUDGET: Duration = Duration::from_secs(5);
 
-/// Finished runs older than each project's newest few lose their rebuildable environments
-/// (local runs) or their remote dirs (SSH and Slurm runs).
 const FULL_RUNS_PER_PROJECT: i64 = 3;
 
-/// Uploads are written before the message naming them, so the sweep spares recent files.
 const CHAT_ATTACHMENT_SETTLE: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// A harness writes its session before orx records the id, so the sweep spares recent ones.
 const NATIVE_SESSION_SETTLE: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// Spare fresh atomic writes, which may still be between creation and rename.
 const SIGNAL_TEMP_SETTLE: Duration = Duration::from_secs(60 * 60);
 
 const SLIMMED_RUN_PATHS: [&[&str]; 2] = [&["repo", ".venv"], &["repo", ".cache", "uv"]];
@@ -40,10 +32,8 @@ pub(super) const CANCEL_LOCK: (&str, &str) = ("run-logs", ".cancel.lock");
 
 const SHARED_SSH_LOCK: (&str, &str) = ("run-logs", ".supervisor.shared-ssh.lock");
 
-/// The kept end of an engine run's log too large to keep whole.
 pub(super) const TAIL_LOG: (&str, &str) = ("run-logs", ".tail.log");
 
-/// Per-run files as (data-dir root, name suffix); the supervisor lock goes last so it excludes until the end.
 const RUN_ARTIFACTS: [(&str, &str); 25] = [
     ("local-runs", ""),
     ("run-signals", ".json"),
@@ -74,9 +64,7 @@ const RUN_ARTIFACTS: [(&str, &str); 25] = [
 
 #[derive(Default)]
 pub(crate) struct OrphanPass {
-    /// The pass stopped at [`ORPHAN_PASS_BUDGET`] with artifacts left to reclaim.
     pub more: bool,
-    /// Runs whose artifacts were kept because they could not be classified or removed.
     pub kept: Vec<(String, crate::error::Error)>,
 }
 
@@ -86,17 +74,14 @@ pub(super) enum OrphanFate {
     KeepWithAllSnapshots,
 }
 
-/// Runs whose job ran in `<data dir>/local-runs/<id>`, from 0.2.x or the engine.
 const LOCAL_RUNS: &str = "CASE WHEN json_valid(backend_json) THEN
     json_extract(backend_json, '$.kind') IN ('local_job', 'tinker_job')
     OR json_extract(backend_json, '$.handle.type') IN ('Local', 'Tinker') END";
 
-/// Runs that left a run dir on an SSH or Slurm host, from 0.2.x or the engine.
 pub(super) const REMOTE_RUNS: &str = "CASE WHEN json_valid(backend_json) THEN
     json_extract(backend_json, '$.kind') IN ('ssh_job', 'slurm_job')
     OR json_extract(backend_json, '$.handle.type') IN ('Ssh', 'Slurm') END";
 
-/// Removes an attachment file, and its folder once empty. Best effort: the sweep retries what is left.
 fn remove_attachment(dir: &std::path::Path, file_name: &str) {
     let _ = std::fs::remove_file(crate::local::chat::attachment_path(dir, file_name));
     if let Some((folder, _)) = file_name.split_once('/') {
@@ -104,8 +89,6 @@ fn remove_attachment(dir: &std::path::Path, file_name: &str) {
     }
 }
 
-/// The attachment files a directory entry of the attachments dir holds, named
-/// as messages cite them: a file itself, or each file in a folder.
 fn attachment_files(entry: std::fs::DirEntry) -> Vec<(String, std::path::PathBuf)> {
     let Ok(name) = entry.file_name().into_string() else {
         return Vec::new();
@@ -124,7 +107,6 @@ fn attachment_files(entry: std::fs::DirEntry) -> Vec<(String, std::path::PathBuf
         .collect()
 }
 
-/// `(id, status)` of runs matching `runs` past each project's newest [`FULL_RUNS_PER_PROJECT`].
 pub(super) fn runs_past_newest(runs: &'static str) -> String {
     format!(
         "SELECT id, status FROM (
@@ -190,7 +172,6 @@ fn remove_run_artifact(path: &Path) -> Result<()> {
     }
 }
 
-/// Resolves `parts` under `root` through real directories only, so symlinks cannot redirect removal.
 fn real_path_under<'a>(
     root: &Path,
     parts: impl IntoIterator<Item = &'a str>,
@@ -261,7 +242,6 @@ impl Store {
         Ok(())
     }
 
-    /// Reclaim artifacts of deleted runs, then slim finished runs past each project's newest few.
     pub(crate) fn cleanup_orphaned_run_artifacts(&self) -> Result<OrphanPass> {
         let mut lock = self.run_artifacts_lock()?;
         let _guard = match lock.try_write() {
@@ -271,7 +251,6 @@ impl Store {
             }
             Err(error) => return Err(error.into()),
         };
-        // Another dashboard may be copying this data directory.
         if self.data_dir_move_claimed()? {
             return Ok(OrphanPass::default());
         }
@@ -313,7 +292,6 @@ impl Store {
         Ok(())
     }
 
-    /// Returns whether anything was removed.
     fn slim_run(&self, id: &str) -> Result<bool> {
         let root = self.data_dir.join("local-runs");
         let mut targets = Vec::new();
@@ -360,7 +338,6 @@ impl Store {
             retained_runs.insert(id);
             match crate::jobs::BackendDescriptor::parse(&json) {
                 Ok(descriptor) => retained_snapshots.extend(descriptor.source_digest),
-                // An unparseable row could reference any snapshot.
                 Err(_) => retain_all_snapshots = true,
             }
         }
@@ -428,14 +405,12 @@ impl Store {
             let fate = match self.orphan_fate(id, deleting) {
                 Ok(fate) => fate,
                 Err(error) if deleting => return Err(error),
-                // One unreadable orphan must not stall reclaiming the rest.
                 Err(error) => {
                     pass.kept.push((id.clone(), error));
                     OrphanFate::KeepWithAllSnapshots
                 }
             };
             match fate {
-                // Deletion leaves unrelated orphans to the periodic scan.
                 OrphanFate::Reclaim if deleting || deleting_runs.is_none() => reclaimable.push(id),
                 OrphanFate::Reclaim => {}
                 OrphanFate::Keep { snapshot } => retained_snapshots.extend(snapshot),
@@ -450,7 +425,6 @@ impl Store {
                 Err(error) => pass.kept.push((id.clone(), error)),
             }
             remaining -= 1;
-            // Checked after a removal so every pass makes progress.
             if deleting_runs.is_none() && remaining > 0 && started.elapsed() >= ORPHAN_PASS_BUDGET {
                 pass.more = true;
                 return Ok(pass);
@@ -469,7 +443,6 @@ impl Store {
                     && matches!(extension, "tar" | "hf" | "zip")
                     && !retained_snapshots.contains(digest)
                 {
-                    // ZIPs are upload-only; submit holds the shared lock until the upload finishes.
                     remove_run_artifact(&entry.path())?;
                 }
             }
@@ -477,7 +450,6 @@ impl Store {
         Ok(pass)
     }
 
-    /// Only a run being deleted turns a live job into an error; other errors are the caller's to absorb.
     pub(super) fn orphan_fate(&self, id: &str, deleting: bool) -> Result<OrphanFate> {
         let live = |reason: &str| {
             if deleting {
@@ -493,7 +465,6 @@ impl Store {
             match std::fs::read_to_string(self.run_artifact_path(SUBMISSION_HANDLE, id)) {
                 Ok(json) => {
                     let descriptor = crate::jobs::BackendDescriptor::parse(&json)?;
-                    // Rowless remote handles may be the only way to cancel a still-live provider job.
                     if !matches!(descriptor.kind.as_str(), "local_job" | "tinker_job") {
                         fate = OrphanFate::Keep {
                             snapshot: descriptor.source_digest,
@@ -522,7 +493,6 @@ impl Store {
     fn supervisor_is_held(&self, id: &str) -> Result<bool> {
         let path = self.run_artifact_path(SUPERVISOR_LOCK, id);
         match std::fs::symlink_metadata(&path) {
-            // Probing must not create lock files for runs that never had a supervisor.
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
             Err(error) => return Err(error.into()),
             Ok(_) => {}
@@ -576,8 +546,6 @@ impl Store {
         Ok(())
     }
 
-    /// Runs `f` holding run artifacts shared, excluding deletes and orphan scans; waits up to
-    /// [`RUN_ARTIFACTS_WAIT`].
     pub(crate) fn with_run_artifacts_shared<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
         let lock = self.run_artifacts_lock()?;
         let deadline = std::time::Instant::now() + RUN_ARTIFACTS_WAIT;
@@ -601,7 +569,6 @@ impl Store {
         f()
     }
 
-    /// Runs `delete` with exclusive use of run artifacts, waiting up to [`RUN_ARTIFACTS_WAIT`].
     pub(super) fn while_deleting(
         &self,
         noun: &str,
@@ -624,7 +591,6 @@ impl Store {
                 Err(error) => return Err(error.into()),
             }
         };
-        // A move can start while this waits; its copy must not race the removals below.
         if self.data_dir_move_claimed()? {
             return Err(anyhow!(
                 "The data directory is being moved; retry {noun} deletion afterwards."
@@ -633,7 +599,6 @@ impl Store {
         delete()
     }
 
-    /// Attachment file names that image parts of matching messages show; only user messages carry them.
     pub(super) fn chat_attachment_names_where(
         &self,
         filter: &'static str,
@@ -651,7 +616,6 @@ impl Store {
         Ok(names)
     }
 
-    /// Best effort once the rows are gone; the periodic sweep retries what is left.
     pub(super) fn remove_unreferenced_chat_attachments(
         &self,
         names: std::collections::HashSet<String>,
@@ -673,12 +637,10 @@ impl Store {
         }
     }
 
-    /// Remove attachment files no message shows; returns whether the budget ran out first.
     pub(crate) fn cleanup_orphaned_chat_attachments(&self) -> Result<bool> {
         self.cleanup_orphaned_chat_attachments_within(ORPHAN_PASS_BUDGET)
     }
 
-    /// The budget starts at the first removal, so every pass makes progress; removed files leave the listing.
     fn cleanup_orphaned_chat_attachments_within(&self, budget: Duration) -> Result<bool> {
         let Some(_move_hold) = self.hold_off_data_dir_move()? else {
             return Ok(false);
@@ -709,7 +671,6 @@ impl Store {
                 continue;
             }
             let started = *started.get_or_insert_with(std::time::Instant::now);
-            // A file that cannot be removed is retried next pass without stalling the rest.
             remove_attachment(&dir, &name);
             if started.elapsed() >= budget {
                 return Ok(true);
@@ -718,7 +679,6 @@ impl Store {
         Ok(false)
     }
 
-    /// Hold through ownership lookup, native purge and local row deletion, across dashboard processes.
     pub fn lock_native_deletion(&self) -> Result<crate::file_lock::FileLock> {
         let path = self
             .conn
@@ -786,7 +746,6 @@ impl Store {
         Ok((deleting, retained))
     }
 
-    /// Reclaim orx-launched agent history no chat records; returns whether the budget ran out first.
     pub(crate) fn cleanup_orphaned_native_sessions(&self) -> Result<bool> {
         let Some(_move_hold) = self.hold_off_data_dir_move()? else {
             return Ok(false);
@@ -799,7 +758,6 @@ impl Store {
         )
     }
 
-    /// Every native id recorded by chats other than `chat_ids`.
     pub fn native_ids_outside(
         &self,
         chat_ids: &[String],

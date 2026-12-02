@@ -1,6 +1,5 @@
 use super::*;
 
-/// The schema this build sets up, recorded in `store_metadata` once a store has it.
 const SCHEMA: i64 = match i64::from_str_radix(env!("ORX_STORE_SCHEMA"), 10) {
     Ok(schema) => schema,
     Err(_) => panic!("ORX_STORE_SCHEMA is not an integer"),
@@ -113,7 +112,6 @@ impl Store {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            // SQLite and its sidecars contain scoped rental capabilities.
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
         }
         crate::paths::create_dir_all(&dir.join("run-logs"))?;
@@ -141,10 +139,7 @@ impl Store {
             delay = (delay * 2).min(Duration::from_millis(50));
         }
         conn.busy_timeout(busy_timeout.saturating_sub(opened_at.elapsed()))?;
-        // WAL mode is crash-safe with NORMAL: commits skip per-write fsync and rely on checkpoints.
         conn.pragma_update(None, "synchronous", "NORMAL")?;
-        // Schemas only grow, so a store this build already set up needs no write lock to open,
-        // unless an older build recreated a retired table that setup folds in and drops.
         let has_metadata: bool = conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'store_metadata')",
             [],
@@ -662,7 +657,6 @@ impl Store {
                 preferred_reasoning_level TEXT
             );",
         )?;
-        // SQLite has no ADD COLUMN IF NOT EXISTS.
         for ddl in [
             "ALTER TABLE native_invocation_identities ADD COLUMN session_id TEXT",
             "ALTER TABLE native_invocation_identities ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0",
@@ -801,17 +795,14 @@ impl Store {
                  DELETE FROM chat_watch_models WHERE chat_session_id = OLD.id;
              END;",
         )?;
-        // Covers the periodic native-id scan so it never reads the large parts_json.
         schema.execute_batch(
             "CREATE INDEX IF NOT EXISTS idx_chat_messages_native_ids
              ON chat_messages(base_native_session_id, result_native_session_id, session_id);",
         )?;
-        // Lets the sidebar's awaiting-input check skip transcripts that never held a prompt card.
         schema.execute_batch(
             "CREATE INDEX IF NOT EXISTS idx_chat_messages_prompts
              ON chat_messages(session_id) WHERE instr(parts_json, '\"prompt\"') > 0;",
         )?;
-        // Keep the shown-runs projection proportional to what is live and unanswered, never to history.
         schema.execute_batch(&format!(
             "CREATE INDEX IF NOT EXISTS idx_runs_unsettled ON runs(chat_session_id, id) WHERE {UNSETTLED_RUN};
              CREATE INDEX IF NOT EXISTS idx_runs_experiment ON runs(experiment_id, created_at);
@@ -887,19 +878,13 @@ impl Store {
         schema.execute_batch("CREATE TRIGGER IF NOT EXISTS delete_chat_invocation_identities AFTER DELETE ON chat_sessions BEGIN DELETE FROM native_invocation_identities WHERE session_id = OLD.id; END;")?;
         schema.execute_batch("CREATE TRIGGER IF NOT EXISTS delete_acp_session AFTER DELETE ON chat_sessions BEGIN DELETE FROM acp_sessions WHERE session_id = OLD.id; END;")?;
         schema.execute_batch("CREATE TRIGGER IF NOT EXISTS delete_chat_subscriptions AFTER DELETE ON chat_sessions BEGIN DELETE FROM chat_subscriptions WHERE subscriber_session_id = OLD.id OR target_session_id = OLD.id; END;")?;
-        // A delegate that outlives its delegator, in a worktree of its own, stands as the user's.
         schema.execute_batch("CREATE TRIGGER IF NOT EXISTS delete_chat_delegates AFTER DELETE ON chat_sessions BEGIN DELETE FROM chat_delegates WHERE session_id = OLD.id OR parent_session_id = OLD.id; END;")?;
-        // Legacy tool failures cannot identify the missing dependency, so require one fresh check.
         schema.execute(
             "DELETE FROM ssh_host_tests
              WHERE reachable = 1 AND tools_found = 0 AND missing_tools = ''",
             [],
         )?;
         migrate_chat_spawns(&schema)?;
-        // Chat messages became a tree (forked turns). Legacy rows are one linear
-        // chain each; after this a NULL parent_id genuinely means "branch root".
-        // All-or-nothing, because a half-applied backfill that still bumped the
-        // marker would leave those transcripts unparented for good.
         let schema_version: i64 = schema.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if schema_version < 1 {
             schema.execute(
@@ -918,10 +903,6 @@ impl Store {
                  ) WHERE active_leaf_id IS NULL",
                 [],
             )?;
-            // Legacy turns never recorded where the harness stood, so hand the
-            // session's live id to its newest message: without it, switching
-            // back to a pre-upgrade branch would resume from nothing and strand
-            // that conversation's harness history.
             schema.execute(
                 "UPDATE chat_messages SET result_native_session_id = (
                      SELECT s.native_session_id FROM chat_sessions s WHERE s.id = session_id
@@ -933,15 +914,10 @@ impl Store {
             schema.pragma_update(None, "user_version", 1)?;
         }
         schema.execute_batch(include_str!("search.sql"))?;
-        // Older builds of this branch created a one-root-per-project unique
-        // index; multiple baselines are allowed, so make sure it's gone.
         schema.execute(
             "DROP INDEX IF EXISTS uidx_local_experiments_project_baseline",
             [],
         )?;
-        // Provider-owned permission ids + the independent Codex/OpenCode Plan
-        // axis. These updates are idempotent and intentionally do not touch
-        // Claude's native `plan`, Manual, or Accept edits modes.
         schema.execute(
             "UPDATE chat_sessions
              SET plan_mode = 1, permission_mode = 'ask'
@@ -996,8 +972,6 @@ impl Store {
                     ('manual', 'auto', 'auto-approve'))",
             [],
         )?;
-        // Seed before normalizing preferences: on the first open of an older
-        // database the latest session may itself carry a retired mode or Plan.
         schema.execute(
             "INSERT OR IGNORE INTO ui_state (
                  id, onboarding_completed, tour_completed,
@@ -1016,8 +990,6 @@ impl Store {
              )",
             [now_ms()],
         )?;
-        // Preferred-agent state never carries Plan for command-activated
-        // harnesses: new sessions start in Build/Default until `/plan` is used.
         schema.execute(
             "UPDATE ui_state SET preferred_permission_mode = 'ask'
              WHERE preferred_harness = 'codex' AND preferred_permission_mode = 'plan'",
@@ -1092,8 +1064,6 @@ impl Store {
         })
     }
 
-    /// Whether `table` has `column`: a store an older orx last wrote, opened
-    /// read-only, lacks the columns added since.
     pub(super) fn has_column(&self, table: &str, column: &str) -> Result<bool> {
         Ok(self.conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",

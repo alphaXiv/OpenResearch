@@ -16,7 +16,6 @@ window.addEventListener("pointerdown", (event) => {
   for (const listener of listeners) listener();
 }, true);
 
-/** Native menu commands have no keyboard target; transcript clicks can leave focus on body. */
 export function commandRegion(target: EventTarget | null = document.activeElement): "left" | "right" | null {
   if (!(target instanceof Element) || target === document.body || target.closest(MENU)) return lastRegion;
   return elementRegion(target);

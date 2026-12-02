@@ -7,36 +7,20 @@ pub struct StoredUiState {
     pub tour_completed: bool,
     pub preferred_agent: Option<StoredAgentSelection>,
     pub workspace: Option<GlobalWorkspaceState>,
-    /// Whether delegates may delegate in turn unless a `delegate` call says
-    /// otherwise. Off: only chats the user started delegate.
     pub nested_delegation: bool,
-    /// Whether OpenCode's free models are offered beside the user's own.
     pub opencode_free_models: bool,
-    /// The `provider/model` that reviews OpenCode's Auto requests; none means the chat's own.
     pub opencode_review_model: Option<String>,
-    /// The model families the picker lists first, by the key the picker gives each.
     pub favorite_models: Vec<String>,
-    /// Models turned off in the picker and for delegates: a canonical id, plus `:free` for its free tier.
     pub hidden_models: Vec<String>,
-    /// Agents, accounts and OpenCode providers turned off in Settings, by the keys
-    /// [`crate::local::model_routes::turned_off`] and [`crate::local::model_routes::off_providers`] read.
     pub hidden_agents: Vec<String>,
-    /// The picker's section ids in the user's order.
     pub model_section_order: Vec<String>,
     pub collapsed_model_sections: Vec<String>,
-    /// The picker's own record of models it has seen, opaque to the server.
     pub model_sightings: Option<serde_json::Value>,
     pub run_banner: RunBannerLevel,
-    /// Whether the watcher looks at runs and keeps chats' status reports; off, nothing is sent
-    /// to a model.
     pub run_watching: bool,
-    /// The ids of model feed nudges the user dismissed.
     pub seen_nudges: Vec<String>,
-    /// When this copy first opened its store, in ms; empty for a store older than the field.
     pub created_at: Option<i64>,
-    /// Whether a chat's status report opens on its own; off, only the user opens one.
     pub status_for_new_chats: bool,
-    /// The icon the user gave this machine, which the dashboards that reach it show for its chats.
     pub machine_icon: Option<serde_json::Value>,
 }
 
@@ -51,20 +35,17 @@ pub struct StoredAgentSelection {
     pub reasoning_level: Option<String>,
 }
 
-/// Settings a project sets for itself; each absent one follows the machine's.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compute: Option<ComputeDefault>,
-    /// The agent new chats in the project start with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<StoredAgentSelection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disabled_lit_sources: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "SlurmDefaults::is_empty")]
     pub slurm: SlurmDefaults,
-    /// The Kubernetes namespace runs go to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub k8s_namespace: Option<String>,
     /// Fields from a newer orx, kept across this version's saves.
@@ -72,7 +53,6 @@ pub struct ProjectSettings {
     unknown: serde_json::Map<String, serde_json::Value>,
 }
 
-/// `#SBATCH` defaults a project sets over the machine's Slurm settings; each absent one follows them.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SlurmDefaults {
@@ -122,9 +102,6 @@ impl RunBannerLevel {
     }
 }
 
-/// Most recent preflight result per ssh host alias (Settings → Compute → SSH).
-/// Serializes to the wire shape the UI's `SshPreflight` type expects; `host`
-/// is the row key only (the API embeds results under their host entry).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SshHostTest {
@@ -134,7 +111,6 @@ pub struct SshHostTest {
     pub tools_found: bool,
     pub missing_tools: Vec<String>,
     pub error: Option<String>,
-    /// Unix millis.
     pub tested_at: i64,
 }
 
@@ -273,7 +249,6 @@ impl Store {
         )? > 0)
     }
 
-    /// The literature sources a chat turned off for itself; `None` follows its project.
     pub fn chat_lit_sources(&self, id: &str) -> Result<Option<Vec<String>>> {
         let json: Option<String> = self
             .conn
@@ -292,7 +267,6 @@ impl Store {
         .transpose()
     }
 
-    /// Whether the chat exists to take the choice.
     pub fn set_chat_lit_sources(&self, id: &str, disabled: Option<&[String]>) -> Result<bool> {
         let json = disabled.map(serde_json::to_string).transpose()?;
         Ok(self.conn.execute(
@@ -301,7 +275,6 @@ impl Store {
         )? > 0)
     }
 
-    /// The project's overrides of machine settings; an unknown project reads as none.
     pub fn project_settings(&self, id: &str) -> Result<ProjectSettings> {
         let json: Option<String> = self
             .conn
@@ -318,8 +291,6 @@ impl Store {
         })
     }
 
-    /// Edits the project's overrides in one write transaction, so concurrent edits of
-    /// different settings keep each other's changes.
     pub fn update_project_settings(
         &self,
         id: &str,
@@ -355,7 +326,6 @@ impl Store {
         Ok(())
     }
 
-    /// Store one of the picker's JSON columns; `column` is always a literal.
     pub fn set_ui_json(&self, column: &'static str, value: &impl Serialize) -> Result<()> {
         self.conn.execute(
             &format!("UPDATE ui_state SET {column} = ?1 WHERE id = 1"),
@@ -399,7 +369,6 @@ impl Store {
         Ok(())
     }
 
-    /// Records that the user dismissed openresearch.sh's announcement `id`, so it never shows again here.
     pub fn dismiss_announcement(&self, id: &str) -> Result<()> {
         self.conn.execute(
             "INSERT OR IGNORE INTO dismissed_announcements (id) VALUES (?1)",

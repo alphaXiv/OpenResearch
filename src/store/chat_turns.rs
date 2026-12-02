@@ -1,8 +1,5 @@
 use super::*;
 
-/// Normalized transcript entry; `parts_json` is the wire-format parts array
-/// the UI renders (orx is the system of record for transcripts, not the
-/// harness's own storage).
 #[derive(Debug, Clone)]
 pub struct StoredChatMessage {
     pub id: String,
@@ -11,24 +8,13 @@ pub struct StoredChatMessage {
     pub parts_json: String,
     pub created_at: i64,
     pub completed_at: Option<i64>,
-    /// Message this one follows on its branch. NULL only for a branch root.
     pub parent_id: Option<String>,
-    /// Harness session id current *before* this turn ran. Re-sampling a turn
-    /// resumes from it, so a fork branches the harness's own history instead of
-    /// appending onto the sibling's.
     pub base_native_session_id: Option<String>,
-    /// Harness session id this turn ended at, recorded on the assistant reply.
-    /// Selecting a branch restores it, so the next message continues the branch
-    /// on screen rather than whichever fork ran most recently.
     pub result_native_session_id: Option<String>,
-    /// Claude message this turn ended at within `result_native_session_id`,
-    /// where a fork of the branch past it branches the native session.
     pub result_native_message_id: Option<String>,
-    /// The harness that owns both native session ids on this message.
     pub native_harness: Option<String>,
 }
 
-/// Where a running turn's harness can go on from, written with the transcript flush it matches.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredTurnCheckpoint {
     pub keep_id: String,
@@ -44,7 +30,6 @@ pub enum TurnCheckpointWrite<'a> {
         offset: u64,
         state_json: &'a str,
     },
-    /// The transcript moved past the last checkpoint without a new one.
     Clear {
         turn_id: &'a str,
     },
@@ -94,19 +79,11 @@ pub enum ChatTurnAdmission {
 
 pub(crate) const CHAT_TURN_LEASE_TTL: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// Delete turn leases not renewed within the TTL, except `held`, the claim tokens of this
-/// process's running turns: a stall or sleep leaves them stale but their turns alive.
-/// The recovery a turn cut short offers: replay a prompt the agent never saw, otherwise
-/// ask it to carry on, since replaying could repeat work.
 const RECOVERY_ACTION_SQL: &str =
     "CASE WHEN delivery_state IN ('not_sent', 'rejected') THEN 'retry' ELSE 'continue' END";
 
-/// A turn cut short that resumes on its own at the next start, or at once past startup.
 pub(crate) const QUIT_ERROR_KIND: &str = "server_quit";
 
-/// A crash or a lapsed lease may come from the turn itself, so a turn it cuts short resumes on
-/// its own only if the agent never saw its prompt, and only once: a setup that crashes orx
-/// retries a message once, not at every start.
 const RESTART_RETRY_SQL: &str =
     "delivery_state IN ('not_sent', 'rejected') AND restart_retried = 0";
 
@@ -151,9 +128,6 @@ fn write_turn_checkpoint(conn: &Connection, checkpoint: TurnCheckpointWrite<'_>)
 
 pub(super) fn upsert_chat_message_with(conn: &Connection, m: &StoredChatMessage) -> Result<()> {
     conn.execute(
-        // A streaming message is written many times; only its parts and a
-        // late-arriving harness session id may change, never its place in
-        // the tree.
         "INSERT INTO chat_messages
                  (id, session_id, role, parts_json, created_at, parent_id,
                   base_native_session_id, result_native_session_id, completed_at, native_harness,
@@ -281,8 +255,6 @@ impl Store {
             .optional()?)
     }
 
-    /// Only a server runs turns, so a server holding the engine lock knows every lease it
-    /// finds belongs to one that died.
     pub fn clear_chat_turn_leases(&self) -> Result<()> {
         self.conn.execute("DELETE FROM chat_turn_leases", [])?;
         Ok(())
@@ -297,7 +269,6 @@ impl Store {
         Ok(())
     }
 
-    /// The turn the chat's agent is in now, if one is going.
     pub(crate) fn active_chat_turn(&self, chat: &str) -> Result<Option<String>> {
         Ok(self
             .conn
@@ -311,22 +282,14 @@ impl Store {
             .optional()?)
     }
 
-    /// Insert or replace a message's parts — assistant messages are rewritten
-    /// as their parts stream in.
     pub fn upsert_chat_message(&self, m: &StoredChatMessage) -> Result<()> {
         upsert_chat_message_with(&self.conn, m)
     }
 
-    /// Persist a message on the session's active branch and report its parent.
-    /// `m.parent_id` is derived from the session's leaf, not read. Immediate: a
-    /// torn read-leaf/append would make a permission card and its own reply
-    /// siblings, hiding one of them.
     pub fn upsert_chat_message_on_branch(&self, m: &StoredChatMessage) -> Result<Option<String>> {
         self.upsert_chat_message_with_checkpoint(m, TurnCheckpointWrite::Keep)
     }
 
-    /// [`Self::upsert_chat_message_on_branch`], committing the turn's checkpoint with it so
-    /// a resumed turn never applies output the message already shows, or misses some.
     pub fn upsert_chat_message_with_checkpoint(
         &self,
         m: &StoredChatMessage,
@@ -337,7 +300,6 @@ impl Store {
             rusqlite::TransactionBehavior::Immediate,
         )?;
         write_turn_checkpoint(&tx, checkpoint)?;
-        // Outer None = no such row yet; inner None = a row that is a branch root.
         let known: Option<Option<String>> = tx
             .query_row(
                 "SELECT parent_id FROM chat_messages WHERE id = ?1",
@@ -373,8 +335,6 @@ impl Store {
         Ok(parent)
     }
 
-    /// Reattaches each recovery card stored as a branch root, as a turn without a user message
-    /// once left it, to the message before it, since a root card hides the history above it.
     pub fn reattach_root_recovery_cards(&self) -> Result<()> {
         self.conn.execute(
             r#"UPDATE chat_messages AS m SET parent_id = (
@@ -539,7 +499,6 @@ impl Store {
             .optional()?)
     }
 
-    /// The turn a user message started.
     pub fn chat_turn_for_user_message(
         &self,
         session_id: &str,
@@ -695,9 +654,6 @@ impl Store {
         Ok(())
     }
 
-    /// Deletes a queued message consumed as a steer and records its original
-    /// submission id and request hash as a delivered steer receipt so a retry
-    /// of the original send cannot execute it a second time.
     pub fn consume_queued_steer_message(&self, id: &str) -> Result<()> {
         let tx = self.begin_immediate()?;
         tx.execute(
@@ -855,8 +811,6 @@ impl Store {
         Ok(())
     }
 
-    /// Claim a terminal recovery action exactly once. `Retry` reuses this row;
-    /// `Continue` records the newly-created recovery turn after admission.
     pub fn mark_chat_turn_recovered(&self, id: &str, recovered_by: &str) -> Result<bool> {
         let changed = self.conn.execute(
             "UPDATE chat_turns SET recovered_by_turn_id = ?2, recovery_action = NULL,
@@ -916,7 +870,6 @@ impl Store {
         Ok(())
     }
 
-    /// Fail an in-flight turn because this server is quitting, so the next start resumes it.
     pub fn fail_chat_turn_for_quit(&self, turn_id: &str) -> Result<()> {
         self.conn.execute(
             &format!(
@@ -933,8 +886,6 @@ impl Store {
         Ok(())
     }
 
-    /// Turns that resume on their own ([`QUIT_ERROR_KIND`]) and are still their chat's latest
-    /// and unrecovered, oldest first.
     pub fn chat_turns_to_resume(&self) -> Result<Vec<StoredChatTurn>> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT {CHAT_TURN_COLS} FROM chat_turns
@@ -951,10 +902,7 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// On server startup no in-flight task survives. Convert unfinished rows
-    /// into explicit, user-recoverable terminal states without replaying them.
     pub fn reconcile_unfinished_chat_turns(&self) -> Result<Vec<StoredChatTurn>> {
-        // Sub-agent usage outliving its parent turn: its native connection died with the server.
         self.finalize_usage_turns("codex-late:", "cancelled")?;
         self.reconcile_unfinished_chat_turns_inner(true, &[])
     }
@@ -1042,7 +990,6 @@ impl Store {
         Ok(replies)
     }
 
-    /// A chat's messages created at or after `since`, oldest first.
     pub fn list_chat_messages_since(
         &self,
         session_id: &str,
@@ -1082,8 +1029,6 @@ impl Store {
         )?)
     }
 
-    /// Message ids that start with `msg_` and `hex`, at most two: enough to
-    /// tell a unique match from an ambiguous one.
     pub fn chat_message_ids_with_prefix(&self, hex: &str) -> Result<Vec<String>> {
         if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Ok(Vec::new());
@@ -1095,8 +1040,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// A single chat message by id (used to reconcile a message's persisted
-    /// state against an in-memory copy mid-turn). `None` if it doesn't exist.
     pub fn get_chat_message(&self, id: &str) -> Result<Option<StoredChatMessage>> {
         Ok(self
             .conn

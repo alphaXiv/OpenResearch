@@ -7,7 +7,6 @@ import { WINDOWS_TITLEBAR } from "./desktopTitlebar";
 import { appHotkeys } from "./hotkeys";
 import { Machines } from "./Machines";
 
-/** The whole page: every machine's workspace and the overlays that outlive them. */
 export function AppRoot() {
   return <>
     <HotkeysProvider appHotkeys={appHotkeys}>

@@ -42,7 +42,6 @@ const features = tableFeatures({
 
 type Row = string[];
 
-/** Matches against the source text, so "1.50" is found as typed rather than as 1.5. */
 const includesCell = (row: { original: Row }, columnId: string, query: string) =>
   row.original[Number(columnId)]?.toLowerCase().includes(query) ?? false;
 
@@ -87,7 +86,6 @@ export function CsvTable({
 }: {
   text: string;
   path: string;
-  /** The text ends mid-file, so its last record may be cut off. */
   truncated: boolean;
   scrollPosition?: FileScrollPosition;
   onScrollPositionChange?: (position: FileScrollPosition) => void;

@@ -318,7 +318,6 @@ import { PaperTitle } from "./PaperTitle";
 
 const TOOL_LINE_CLASS_NAME = "tool-line flex-1 min-w-0 line-clamp-2 break-words text-base leading-6";
 const TOOL_OUTPUT_CLASS_NAME = "tool-output py-1.5 px-2.5 font-mono text-xs text-subtext whitespace-pre-wrap wrap-anywhere max-h-65 overflow-y-auto bg-background border border-border-variant rounded-sm";
-/** Below this context, rereading a cold chat costs less than compacting it; matches the server's floor. */
 const COLD_COMPACT_MIN_TOKENS = 200_000;
 const SELECTION_ACTION_GAP_PX = 8;
 const CHAT_ANNOTATION_HIGHLIGHT_NAME = "chat-annotations";
@@ -551,7 +550,6 @@ function legacyAnnotationMarkdown(text: string, root: HTMLElement): string | und
   return best?.markdown;
 }
 
-/** Absent outside a secure context, which the DOM types leave out. */
 const secureClipboard = (): Pick<Clipboard, "read"> | undefined => navigator.clipboard;
 
 function currentTranscriptSelection(root: HTMLElement): SelectionAction | null {
@@ -865,7 +863,6 @@ const PLAN_RESOLVED_CLASS_NAME = [
 
 const USER_MESSAGE_BUBBLE_CLASS_NAME = "bg-panel rounded-2xl py-2.5 px-4 text-base leading-normal whitespace-pre-wrap wrap-anywhere";
 
-/** Rises a send from the composer, re-measured every frame because the pin and late row measurements keep moving it. */
 function riseIntoPlace(
   threadRef: React.RefObject<HTMLElement | null>,
   innerRef: React.RefObject<HTMLElement | null>,
@@ -903,7 +900,6 @@ function riseIntoPlace(
     const found = thread && inner ? arrived(start !== null) : null;
     if (start === null) {
       if (!found) {
-        // The frame the message lands in has not painted yet, so the last painted spot is where content glides from.
         from = settled;
         if (now < giveUpAt) frame = requestAnimationFrame(step);
         else stop();
@@ -912,7 +908,6 @@ function riseIntoPlace(
       start = now;
       found.fading?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 250, delay: 350, easing: "ease", fill: "backwards" });
     }
-    // A fast reply can drop the status line mid-rise, and the server's copy replaces the sent row; both keep rising.
     if (found) tail = found;
     const risen = tail?.rising ?? [];
     const lead = risen.at(0);
@@ -947,14 +942,11 @@ function riseIntoPlace(
 
 const PROMPT_ACTIONS_CLASS_NAME = "prompt-actions flex flex-wrap gap-2";
 
-// --- chat state --------------------------------------------------------------
-
 const NO_MESSAGES: ChatMessage[] = [];
 const EMPTY_SESSIONS: ChatSession[] = [];
 const EMPTY_RUNS: ShownRun[] = [];
 const EMPTY_PROJECTS: Project[] = [];
 const runsIndexes = new WeakMap<readonly ShownRun[], Map<string, ShownRun[]>>();
-/** The shown runs by chat, kept per list so rows given a chat's runs skip renders while the list is unchanged. */
 function runsBySessionOf(shownRuns: readonly ShownRun[]) {
   let bySession = runsIndexes.get(shownRuns);
   if (bySession) return bySession;
@@ -966,8 +958,6 @@ function runsBySessionOf(shownRuns: readonly ShownRun[]) {
 type DelegateRow = { session: ChatSession; status: DelegateStatus };
 const EMPTY_DELEGATES: DelegateRow[] = [];
 const EMPTY_RECOVERY_OVERRIDES = {};
-
-// --- rendering ---------------------------------------------------------------
 
 type OpenSubagent = (
   spawnPartId: string,
@@ -984,7 +974,6 @@ function cleanToolError(value: string): string {
     .trim();
 }
 
-/** The body of an alphaXiv write's approval card: what it writes, with each paper linked by title. */
 function AlphaXivApproval({ tool, input }: { tool: string; input: Record<string, unknown> }) {
   const { useAlphaXivFolders } = useMachines().owner.queries;
   const { resolvePaperQuery } = useWorkspace().queries;
@@ -1027,23 +1016,13 @@ function emptyToolInput(input: unknown): boolean {
 
 const TOOL_LABEL_DWELL_MS = 250;
 
-/** Hold each in-progress tool label on screen for a minimum dwell before
- * swapping to the next, so a burst of sub-second calls reads as a steady
- * sequence instead of a flicker. Activation and deactivation are immediate —
- * only label→label swaps are paced — and the swap always lands on the latest
- * activity, skipping intermediates that expired within one dwell. */
 function useDwelledActivity(activity: ToolActivity | null, provisional: boolean): ToolActivity | null {
   const [shown, setShown] = useState<ToolActivity | null>(activity);
   const shownAt = useRef(Date.now());
   const latest = useRef(activity);
   useEffect(() => {
-    // Updated in the effect (not during render) so discarded concurrent
-    // renders can't leak into the pending swap's timer.
     latest.current = activity;
     if (activity?.label === shown?.label) return;
-    // A provisional activity (its call not yet classifiable) never replaces a
-    // real label — hold the previous one until the call resolves. It still
-    // paints when there is nothing better to show.
     if (provisional && activity != null && shown != null) return;
     if (activity == null || shown == null) {
       shownAt.current = Date.now();
@@ -1062,9 +1041,6 @@ function useDwelledActivity(activity: ToolActivity | null, provisional: boolean)
     }, remaining);
     return () => window.clearTimeout(timeout);
   }, [activity, shown, provisional]);
-  // Same-label activities pass through fresh: the dwell paces label swaps
-  // only, so metadata that resolves later (run ids, file refs) isn't held
-  // back with a stale copy.
   return activity != null && activity.label === shown?.label ? activity : shown;
 }
 
@@ -1128,7 +1104,6 @@ function squashToolParts(parts: ChatPart[]): SquashedToolPart[] {
 
 type FailureInput = NonNullable<ChatToolState["input"]>;
 
-/** How a chat answers a failed turn: the agent or account it ran on, and what fixes a cause here, if anything does. */
 export interface FailureActions {
   agent: (input: FailureInput) => Harness | undefined;
   fix: (cause: FailureCause, input: FailureInput) => (() => void) | undefined;
@@ -1209,7 +1184,6 @@ function TurnStatusRow({
   const quiet = cause === "network" || cause === "overloaded";
   const fixLabel = cause && FIX_LABEL[cause];
   const fix = fixLabel && input && failure?.fix(cause, input);
-  // While the agent is signed out, only signing in, here or in the composer, sends the turn again.
   const waitsForSignIn = cause === "sign_in" && agent?.authState === "needsLogin";
   const recover = onRecover && turnId && (action === "retry" || action === "continue") && !waitsForSignIn
     ? action
@@ -1256,7 +1230,6 @@ function TurnStatusRow({
   );
 }
 
-/** A tool run that failed to draw, one row per call as it reads without the work log's recognizers. */
 function PlainToolRun({ parts }: { parts: ChatPart[] }) {
   return parts.map((part) => {
     const activity = plainActivity(part);
@@ -1270,8 +1243,6 @@ function PlainToolRun({ parts }: { parts: ChatPart[] }) {
   });
 }
 
-/** Routine successful calls are static activity rows. Only failures disclose
- * raw command/output, because that detail is useful for diagnosis. */
 function ToolRow({
   part,
   expansionState,
@@ -1293,7 +1264,6 @@ function ToolRow({
   revealPartId?: string;
   activity: ToolActivity;
   repeatCount?: number;
-  /** Supporting work, such as reading code, drawn a step dimmer than research. */
   quiet?: boolean;
   onOpenFile?: OpenTranscriptFile;
   onOpenRun?: OpenTranscriptTarget;
@@ -1389,7 +1359,6 @@ function ToolRow({
   );
 }
 
-/** Toggles the row on click, unless a nested link or button without `data-row-toggle` was hit. */
 function toggleUnlessControl(toggle: () => void) {
   return (event: React.MouseEvent<HTMLElement>) => {
     const control = (event.target as Element).closest("a, button, [role='button']");
@@ -1398,8 +1367,6 @@ function toggleUnlessControl(toggle: () => void) {
   };
 }
 
-/** Consecutive calls render as one Codex-style activity group: a readable
- * aggregate description and a collapsible list of semantic rows. */
 function ToolGroup({
   parts,
   expansionState,
@@ -1424,9 +1391,7 @@ function ToolGroup({
   revealPartId?: string;
   pendingTail?: boolean;
   streaming?: boolean;
-  /** What the closed group says it did; "Used tools" when absent. */
   summary?: string;
-  /** The other steps a summary that names one step leaves out. */
   summaryMore?: string[];
   quiet?: boolean;
   onOpenSubagent?: OpenSubagent;
@@ -1462,8 +1427,6 @@ function ToolGroup({
   const rawPending = tailPart?.state?.status !== "error"
     ? (tailActivity && activityInProgress(tailActivity)) ?? null
     : null;
-  // Hold the prior label while a call lacks input, unless its name provides a
-  // specific progress label already.
   const tailUnclassified = !!tailPart && tailPart.state?.status === "running" &&
     !rawPending?.progressLabel &&
     (emptyToolInput(tailPart.state.input) || (rawPending?.kind === "command" && !inputString(tailPart.state.input ?? {}, "command", "cmd")));
@@ -1631,13 +1594,11 @@ function toolFacet(part: ChatPart, activity: ToolActivity): ToolFacet {
   }
 }
 
-/** The Markdown files the agent wrote to the artifacts directory. */
 function reportPaths(activity: ToolActivity): string[] {
   if (activity.kind !== "edit") return [];
   return (activity.files ?? []).flatMap((file) => /(?:^|[\\/])artifacts[\\/].+\.md$/i.test(file.path) ? [file.path] : []);
 }
 
-/** The papers a call finished reading, which the shelf shows in place of its row. */
 function shelvedPapers(part: ChatPart, activity: ToolActivity): ShelfPaper[] {
   const lit = activity.litCall;
   if (lit?.kind !== "paper" || part.state?.status !== "completed") return [];
@@ -1653,7 +1614,6 @@ function literatureSearches(activity: ToolActivity): number {
   return activity.litCall && activity.kind === "search" ? Math.max(1, activity.queries?.length ?? 0) : 0;
 }
 
-/** The runs a call names that this workspace knows. */
 function knownRunIds(activity: ToolActivity, runExperimentName?: (runId: string) => string): string[] {
   if (activity.kind !== "run" && activity.kind !== "log") return [];
   return (activity.runIds ?? []).filter((runId) => !runExperimentName || Boolean(runExperimentName(runId)));
@@ -1672,11 +1632,7 @@ function reportTitle(parts: ChatPart[], path: string): { title: string; lines: n
 
 type ToolGroupProps = React.ComponentProps<typeof ToolGroup>;
 
-/** A run of tool calls sorted by what the research did: papers read, runs
- * launched, reports written, then the code and other work that supported it.
- * The calls still pending sort last, where the current step shows. */
 function ResearchToolRun({ parts, pendingTail, discovered, ...props }: ToolGroupProps & {
-  /** Papers `orx discover` found earlier in the message, for naming the papers read. */
   discovered: () => Map<string, PaperMeta>;
 }) {
   const pendingId = pendingTail ? parts.at(-1)?.id : undefined;
@@ -1728,7 +1684,6 @@ function ResearchToolRun({ parts, pendingTail, discovered, ...props }: ToolGroup
         const cards = new Map<string, ChatPart[]>();
         const rows: ChatPart[] = [];
         for (const part of facetParts) {
-          // A card names one decision, so a call that made others stays a row that lists them.
           const runIds = part.state?.status === "error" || toolActivity(part).more ? [] : knownRunIds(toolActivity(part), props.runExperimentName);
           for (const runId of runIds) cards.set(runId, [...(cards.get(runId) ?? []), part]);
           if (runIds.length === 0) rows.push(part);
@@ -1775,7 +1730,6 @@ function ResearchToolRun({ parts, pendingTail, discovered, ...props }: ToolGroup
           const paths = reportPaths(activity);
           const completed = part.state?.status === "completed";
           if (completed) for (const path of paths) reports.add(path);
-          // Cards stand in for the row only when they cover everything it did.
           if (!completed || paths.length < (activity.files?.length ?? 0) || activity.more) rows.push(part);
         }
         return (
@@ -1801,11 +1755,6 @@ function ResearchToolRun({ parts, pendingTail, discovered, ...props }: ToolGroup
   });
 }
 
-/** Interactive card for a plan / permission prompt, and the record of an
- * answered question. Approving resumes the session. Once resolved, cards
- * mirror Claude Code: a permission leaves no trace, a plan collapses to an expandable
- * "Proposed plan" row, a question collapses to a compact record of the
- * chosen answer — all inline at the card's chronological position. */
 function PromptCard({
   part,
   questionText = part.prompt?.question,
@@ -1826,7 +1775,6 @@ function PromptCard({
   const [submitting, setSubmitting] = useState(false);
   const allowRef = useRef<HTMLButtonElement>(null);
   if (!p) return null;
-  // Read-only host (no onRespond): actions disabled or hidden, card visible.
   const done = !onRespond || submitting;
 
   const respond = async (answer: Omit<PromptAnswer, "promptId">) => {
@@ -1842,8 +1790,6 @@ function PromptCard({
   if (p.kind === "env") return <EnvRequestCard part={part} done={done} respond={respond} />;
   if (p.kind === "instructions") return <InstructionsProposalCard part={part} done={done} respond={respond} />;
 
-  // Resolved rendering, keyed off `resolved` alone (`done` also covers
-  // read-only hosts, where an *unresolved* card must stay visible).
   if (p.resolved) {
     if (p.kind === "permission") return null;
     if (p.kind === "plan") {
@@ -1906,11 +1852,6 @@ function PromptCard({
   }
 
   if (p.kind === "plan") {
-    // With a plan-strip host (onOpenPlan), the docked strip owns the approval
-    // actions and the full plan lives in the right pane — the inline card is a
-    // compact, clamped in-transcript record. Without one, it keeps its own
-    // buttons (approving leaves plan mode; resumeMode values are
-    // harness-agnostic permission-mode wire ids).
     const docked = !!onOpenPlan;
     return (
       <div className={`prompt-card my-2 mx-0 py-3 px-3.5 border border-accent-blue-border rounded-lg bg-accent-blue-subtle flex flex-col gap-2 [&.readonly]:opacity-60 plan ${done ? "readonly" : ""}`}>
@@ -1954,8 +1895,6 @@ function PromptCard({
     const summary =
       inputString(toolInput, "command", "cmd", "filePath", "file_path", "path") ||
       "";
-    // Codex approval cards ship a human-readable reason (and fileChange cards
-    // carry nothing else) — show it so the user knows what they're granting.
     const reason =
       (typeof p.toolInput?.reason === "string" && p.toolInput.reason) || "";
     const description = inputString(toolInput, "description") || "";
@@ -2009,7 +1948,6 @@ function PromptCard({
                 ref={allowRef}
                 size="small"
                 variant="primary"
-                // A declined confirmation remounts this button after its dialog let focus go.
                 onClick={() => void respond({ approve: true }).then((delivered) => {
                   if (!delivered) requestAnimationFrame(() => {
                     if (document.activeElement === document.body) allowRef.current?.focus();
@@ -2025,33 +1963,17 @@ function PromptCard({
     );
   }
 
-  // An open question is answered from the composer (`QuestionDock`).
   return null;
 }
 
-/** Whether a message renders anything once resolved-permission cards vanish —
- * a bridge permission card rides its own message, so resolving it leaves the
- * message empty and it must drop out of the transcript entirely. */
 function messageHasVisibleContent(m: ChatMessage, activePermissionId?: string | null): boolean {
   if (m.role === "user") return true;
   return m.parts.some((part) => partIsVisible(part, activePermissionId));
 }
 
-/** Memoized: streaming re-broadcasts the whole updated message up to ~13x/sec, and
- * `upsertMessage` preserves object identity for every untouched message — so
- * only the message actually being streamed re-renders (and re-parses its
- * markdown/KaTeX), not the entire transcript. Callback props must stay
- * referentially stable for this to hold (see the useCallback/useMemo wiring
- * in ChatPanel). `Transcript` below adds a second boundary for the other hot
- * path — composer keystrokes re-render ChatPanel itself, and the transcript
- * memo stops those from touching the rows at all. */
-/** Resolve an `image` (attachment) part into what the transcript renders: a
- * source URL, whether it's an image (inline image vs file chip), and a name. */
 function attachmentPartView(p: ChatPart, chatAttachmentUrl: (name: string) => string): { src: string; isImage: boolean; name: string } {
   const raw = p.text ?? "";
   const src = raw.startsWith("data:") ? raw : chatAttachmentUrl(raw);
-  // Server file names are `<id>/<name>`, or `att-<uuid>__<name>` from earlier
-  // versions; optimistic parts carry the real name on the part instead (no server file yet).
   const leaf = raw.slice(raw.lastIndexOf("/") + 1);
   const derived = raw.startsWith("data:")
     ? ""
@@ -2065,7 +1987,6 @@ function attachmentPartView(p: ChatPart, chatAttachmentUrl: (name: string) => st
   return { src, isImage, name };
 }
 
-/** Where a chat moved to another agent, its model named as the picker names it. */
 function SwitchNotice({ part }: { part: ChatPart }) {
   const modelName = useModelName();
   const input = part.state?.input ?? {};
@@ -2081,8 +2002,6 @@ function SwitchNotice({ part }: { part: ChatPart }) {
   );
 }
 
-/** The pager stays visible once a prompt has more than one version — hiding it
- * would leave no sign that the other versions exist. */
 function ForkControls({
   text,
   createdAt,
@@ -2106,7 +2025,6 @@ function ForkControls({
   pagerDisabled: boolean;
   onEdit: () => void;
   editDisabled: boolean;
-  /** The ref Copy link puts on the clipboard, once the message is saved. */
   citeRef?: string;
 }) {
   const many = count > 1;
@@ -2216,37 +2134,28 @@ export const Message = memo(({
   onOpenExperiment?: OpenTranscriptTarget;
   experimentName?: (experimentId: string) => string;
   onRespond?: (answer: PromptAnswer) => Promise<boolean>;
-  /** Open a plan's full markdown in the right pane (plan cards/strip). */
   onOpenPlan?: (plan: string, promptId: string, intent: TabOpenIntent) => void;
-  /** Open a sub-agent's transcript in the right pane (spawn-row "view"). */
   onOpenSubagent?: OpenSubagent;
   busy?: boolean;
   recoveringTurnId?: string | null;
   onRecover?: (turnId: string, action: "retry" | "continue") => void;
   failure?: FailureActions;
-  /** Known slash-skills, for rendering a `/name` token as a command chip. */
   skills?: SkillInfo[];
   predictTextTail?: boolean;
-  /** Set only on a user message, the one bearer of the fork controls. */
   forkCount?: number;
   forkIndex?: number;
   forkPrevId?: string;
   forkNextId?: string;
   forkDisabled: boolean;
-  /** Paging between forks is a read-only pointer move, so it stays available
-   * when editing does not (an unavailable harness still has branches to read). */
   branchDisabled: boolean;
   onFork: (messageId: string, text: string) => void;
   onSelectFork: (leafId: string) => void;
   expansionState?: Map<string, boolean>;
   revealNonce?: number;
-  /** Only the tool group and error detail holding this part open on reveal. */
   revealPartId?: string;
 }) => {
   const { chatAttachmentUrl } = useWorkspace().api;
   useLocale();
-  // Editing re-asks as a new fork rather than rewriting history, so the original
-  // stays reachable through the pager.
   const [editDraft, setEditDraft] = useState<string | null>(null);
   const shell = shellExchangePart(message);
   if (shell) return <ShellExchangeCard part={shell} />;
@@ -2273,14 +2182,10 @@ export const Message = memo(({
       .filter((p) => p.type === "text")
       .map((p) => p.text ?? "")
       .join("\n");
-    // Known `/command` tokens render as the chips the composer showed, where
-    // they were typed. Unknown commands (or skills removed since) stay plain text.
     const isCommand = (name: string) => !!skills?.some((s) => s.name === canonicalSkillName(name));
-    // Optimistic parts carry a data URL; server parts carry a file name.
     const attachments = message.parts
       .filter((p) => p.type === "image" && p.text)
       .map((part) => attachmentPartView(part, chatAttachmentUrl));
-    // The agent reads where each attachment sits; the bubble shows the attachments themselves instead.
     const shownText = attachments.length > 0 ? withoutAttachmentTokens(text) : text;
     const images = attachments.filter((a) => a.isImage);
     const files = attachments.filter((a) => !a.isImage);
@@ -2293,8 +2198,6 @@ export const Message = memo(({
     if (editDraft !== null) {
       const submit = () => {
         const next = editDraft.trim();
-        // Closing the editor on a send that cannot run would drop the edit with
-        // nothing to show for it.
         if (!next || forkDisabled) return;
         setEditDraft(null);
         onFork(message.id, next);
@@ -2372,7 +2275,6 @@ export const Message = memo(({
           )}
         </div>
         {forkCount === undefined ? message.id.startsWith(LOCAL_PREFIX) && (
-          // Holds the controls' row so the server's copy of a just-sent message moves nothing below it.
           <div aria-hidden="true" className="h-7" />
         ) : (
           <ForkControls
@@ -2473,8 +2375,6 @@ interface ReceiptItem {
   label: string;
 }
 
-/** What a finished turn produced, for its fold line: papers it read (or the
- * searches, when it read none), runs, reports and figures. */
 function turnReceipt(parts: ChatPart[], figures: number, runExperimentName?: (runId: string) => string): ReceiptItem[] {
   const papers = new Map<string, ShelfPaper>();
   const runs = new Set<string>();
@@ -2505,7 +2405,6 @@ function turnReceipt(parts: ChatPart[], figures: number, runExperimentName?: (ru
   return items;
 }
 
-/** The papers an answer links, each marked with whether the turn fetched it. */
 function answerSources(answer: ChatPart[], turnParts: ChatPart[]): CitedPaper[] {
   const read = new Map<string, ShelfPaper>();
   for (const part of turnParts) {
@@ -2521,8 +2420,6 @@ function answerSources(answer: ChatPart[], turnParts: ChatPart[]): CitedPaper[] 
 
 const TURN_FIGURE_PATH = /\bartifacts\/[^\s"'`)<>]+\.(?:svg|png|jpe?g|gif|webp)\b/i;
 
-/** Images in the artifacts directory a finished turn wrote and named: written
- * while it ran, and mentioned in its calls or its answer. */
 function useTurnFigures(messages: ChatMessage[], finished: boolean): string[] {
   const projectId = useContext(FileScopeContext)?.projectId ?? "";
   const text = useMemo(() => finished
@@ -2649,8 +2546,6 @@ function AssistantTurn({ messages, response, options }: {
 
 const TURN_MARKER_TOOLS = new Set(["provider_switch", "compacted"]);
 
-/** Whether `message` belongs to a turn that takes an earlier failed turn's place: shell
- * exchanges, local send errors, agent switches, compactions and standalone approvals start none. */
 function startsTurn(message: ChatMessage) {
   if (message.id.startsWith(LOCAL_PREFIX)) return false;
   if (message.role === "user") return !shellExchangePart(message);
@@ -2663,8 +2558,6 @@ function shellExchangePart(message: ChatMessage): ChatPart | null {
   return message.role === "user" && part?.type === "tool" && part.tool === SHELL_TOOL ? part : null;
 }
 
-/** A composer `!` command and what it printed: the user's own shell run, shown
- * where it happened on the branch. */
 function ShellExchangeCard({ part }: { part: ChatPart }) {
   const { state } = part;
   const command = inputString(state?.input ?? {}, "command") ?? "";
@@ -2703,10 +2596,6 @@ function ShellExchangeCard({ part }: { part: ChatPart }) {
   );
 }
 
-/** Shared assistant-parts renderer, reused for a message body and (recursively)
- * for a sub-agent's nested transcript. Coalesces consecutive tool parts into one
- * collapsed group, including clickable sub-agent rows. Text and prompts break
- * a run and render inline; reasoning parts are never rendered. */
 function renderParts(
   parts: ChatPart[],
   opts: {
@@ -2746,8 +2635,6 @@ function renderParts(
     onOpenSubagent,
     predictTextTail = false,
   } = opts;
-  // A steer never becomes the tail — the streaming caret belongs on the
-  // assistant text it interrupted.
   const visibleTail = parts
     .filter((part) => part.type !== "steer" && partIsVisible(part, activePermissionId))
     .at(-1);
@@ -2782,11 +2669,6 @@ function renderParts(
     toolRun = [];
   };
   for (const part of parts) {
-    // A part that renders nothing must not break a tool run either — e.g. the
-    // empty reasoning parts encrypted-thinking models produced (stored
-    // transcripts predating the ingest-side skip still carry them), or a
-    // resolved permission card. Without this, each invisible part splits
-    // consecutive tools into single-row groups.
     if (!partIsVisible(part, activePermissionId)) continue;
     if (part.type === "tool" && part.tool === "api_error") {
       flushTools();
@@ -2798,8 +2680,6 @@ function renderParts(
       continue;
     }
     flushTools();
-    // The visibility skip above guarantees text parts here are non-empty and
-    // that reasoning parts never reach this point.
     if (part.type === "text")
       rendered.push(
         <Md
@@ -2823,8 +2703,6 @@ function renderParts(
           />
         </div>
       ) : (
-        // A message the user sent into this turn while it ran — the same bubble a
-        // user message gets, sitting where the agent received it.
         <div
           key={part.id}
           dir="auto"
@@ -2856,13 +2734,10 @@ function renderParts(
   return rendered;
 }
 
-/** A sub-agent spawn row's display title — what its tab is named. */
 export function spawnRowTitle(part: ChatPart): string {
   return toolActivity(part).label;
 }
 
-/** Whether a tool name is a sub-agent spawn: codex tags rows `subagent`,
- * Claude spawns via `Task`/`Agent`, OpenCode via `task`. */
 function isSpawnTool(tool: string | undefined): boolean {
   const name = (tool ?? "").toLowerCase();
   return name === "subagent" || name === "task" || name === "agent";
@@ -2872,17 +2747,11 @@ function isSubagentPart(part: ChatPart): boolean {
   return part.type === "tool" && (isParentUpdate(part) || isSpawnTool(part.tool) || part.state?.title === "subagent" || (part.children?.length ?? 0) > 0);
 }
 
-/** The spawn tool result that stands in for a prose-less sub-agent transcript
- * (a sync Claude agent's final report is delivered as the tool output). The
- * async-launch acknowledgement is internal metadata, not a report — newly
- * stored parts omit it, and the prefix guard covers older transcripts. */
 function spawnFinalReport(part: ChatPart): string {
   const output = part.state?.status === "completed" ? (part.state.output ?? "") : "";
   return output.startsWith("Async agent launched") || output.startsWith("The subagent is working in the background") ? "" : output;
 }
 
-/** Find a part by id anywhere in a parts tree (depth-first). Used by the
- * end-pane sub-agent tab to locate a spawn part across a session's messages. */
 export function findPartById(parts: ChatPart[], id: string): ChatPart | null {
   for (const part of parts) {
     if (part.id === id) return part;
@@ -2892,9 +2761,6 @@ export function findPartById(parts: ChatPart[], id: string): ChatPart | null {
   return null;
 }
 
-/** The sub-agent's transcript, rendered standalone in the end-pane tab (the
- * only place the transcript is shown — the inline row just opens this). Reuses
- * `renderParts`, so nested sub-agents are themselves click-to-open rows. */
 export function SubagentTranscript({
   spawn,
   expansionState,
@@ -2927,8 +2793,6 @@ export function SubagentTranscript({
   const errorMessage = errored
     ? cleanToolError(spawn.state?.error || spawn.state?.output || "")
     : "";
-  // Gate the empty state on what actually renders, not the raw part count — a
-  // stored transcript of nothing but invisible parts must still read as empty.
   const rendered = renderParts(parts, {
     expansionState,
     revealNonce: searchQuery ? searchNonce : undefined,
@@ -2940,8 +2804,6 @@ export function SubagentTranscript({
     experimentName,
     onOpenSubagent,
     predictTextTail: running,
-    // Same contract as the main transcript's streamTailTool: while the
-    // sub-agent runs, its tail tool (completed or not) keeps the group lit.
     pendingTailToolId: running ? partsTailToolId(parts) : null,
   });
   // Claude Code forwards a sub-agent's tool activity but never its text/thinking
@@ -2971,7 +2833,6 @@ export function SubagentTranscript({
 
 const DisclosureState = createContext<Map<string, boolean> | undefined>(undefined);
 
-/** A `<details>` whose open state outlives its virtualized row. */
 function Disclosure({ id, ...props }: React.ComponentProps<"details"> & { id: string }) {
   const state = useContext(DisclosureState);
   const [open] = useState(() => state?.get(`details:${id}`) ?? false);
@@ -2992,7 +2853,6 @@ function AgentUpdateRow({ part }: { part: ChatPart }) {
   );
 }
 
-/** Agent events open their transcript even before its first content arrives. */
 function SubagentBlock({
   part,
   pendingTail,
@@ -3042,12 +2902,6 @@ function SubagentBlock({
   );
 }
 
-/** Memoized transcript: composer keystrokes re-render ChatPanel (draft state
- * lives there), and this boundary keeps them from re-allocating N Message
- * elements and running N memo comparisons. Every prop passed here must stay
- * referentially stable across keystrokes (memoized/useCallback, never inline)
- * or the boundary silently breaks — with that held, typing costs one shallow
- * compare instead of O(messages) work. */
 interface AnnouncedToolState {
   status: string;
   part: ChatPart;
@@ -3183,10 +3037,8 @@ const TRANSCRIPT_ROW_SIZES_LIMIT = 5_000;
 
 export type FocusedMessage = { sessionId: string; messageId: string; nonce: number; query?: string; partId?: string; spawnPartId?: string };
 
-// Transcripts remount per chat and side chats per tab switch; a request is handled once, not once per mount.
 let handledFocusNonce: number | undefined;
 let openedSearchNonce: number | undefined;
-/** The opened request whose plan or subagent tab may replace the side pane that searched for it. */
 let handedOffSearchNonce: number | undefined;
 
 const Transcript = memo(({
@@ -3226,15 +3078,12 @@ const Transcript = memo(({
   assistantLabel,
   onLeaveFeed,
 }: {
-  /** The branch on screen, oldest first. */
   messages: ChatMessage[];
   scrollRef: React.RefObject<HTMLDivElement | null>;
   scrollToEndRef: React.RefObject<(() => void) | null>;
   stickToBottom: React.RefObject<boolean>;
   onPinToBottom: () => void;
-  /** Every branch, for counting the forks of each turn. */
   allMessages: ChatMessage[];
-  /** False greys out the edit control (busy turn, harness not ready). */
   canFork: boolean;
   onFork: (messageId: string, text: string) => void;
   onSelectFork: (leafId: string) => void;
@@ -3252,28 +3101,22 @@ const Transcript = memo(({
   onRecover?: (turnId: string, action: "retry" | "continue") => void;
   failure?: FailureActions;
   skills?: SkillInfo[];
-  /** Chats this one delegated to, oldest first. */
   delegates: DelegateRow[];
   onOpenDelegate?: (sessionId: string) => void;
-  /** The chat and its project, for the projects its agent proposes to create. */
   project?: Project;
   session?: ChatSession;
   focusedMessageId?: string | null;
   focusedPartId?: string;
   focusNonce?: number;
   searchQuery?: string;
-  /** Where the virtualizer last scrolled, so the bottom pin follows only other scrolls. */
   programmaticScroll: React.RefObject<number | null>;
   highlightName: string;
-  /** Names each assistant article, as the Markdown export does. */
   assistantLabel: string;
-  /** Ctrl+End and Ctrl+Home leave the feed, forward or back. */
   onLeaveFeed: (forward: boolean) => void;
 }) => {
   const { transcriptRowSizes, transcriptDisclosures: disclosures } = useWorkspace();
   useLocale();
   const messages = useMemo(() => questionsInPlace(branch), [branch]);
-  // A search hit on a question card lands on the turn it folded into.
   const focusedRowId = useMemo(() => {
     if (messages.some((message) => message.id === focusedMessageId)) return focusedMessageId;
     const card = branch.find((message) => message.id === focusedMessageId);
@@ -3290,7 +3133,6 @@ const Transcript = memo(({
     },
     [messages, activePermissionId],
   );
-  // Each delegate sits under the turn that started it: the last row begun before it was.
   const delegatesByRow = useMemo(() => {
     const rows = new Map<number, DelegateRow[]>();
     for (const delegate of delegates) {
@@ -3310,7 +3152,6 @@ const Transcript = memo(({
     }));
     return proposals.length ? [[row, proposals] as const] : [];
   })), [visibleMessages]);
-  // forkPositions indexes only non-local ids, so a local bearer would page as 0/1.
   const positions = useMemo(() => {
     const bearers = visibleMessages.filter(
       (group) => group[0].role === "user" && !group[0].id.startsWith(LOCAL_PREFIX),
@@ -3340,7 +3181,6 @@ const Transcript = memo(({
     if (jumping && targetIndex !== undefined) indexes.add(targetIndex);
     return [...indexes].sort((a, b) => a - b);
   }, [rowIndexes, focusedRow, selectedRows, jumping, targetIndex, scrollRef]);
-  // The virtualizer re-estimates every unmeasured row whenever a message streams; groups keep their identity until they change.
   const estimates = useRef(new WeakMap<ChatMessage[], number>());
   const estimateSize = useCallback((index: number) => {
     const group = visibleMessages[index];
@@ -3358,14 +3198,12 @@ const Transcript = memo(({
     estimates.current.set(group, size);
     return size;
   }, [visibleMessages, scrollRef]);
-  // Seed via the measurement cache, not estimateSize, so remembered rows count as measured for anchoring.
   const [initialMeasurementsCache] = useState(() => visibleMessages.flatMap((group, index) => {
     const remembered = transcriptRowSizes.get(group[0].id);
     if (!remembered || remembered.width !== scrollRef.current?.offsetWidth) return [];
     const { size } = remembered;
     return [{ key: group[0].id, index, start: 0, end: size, size, lane: 0 }];
   }));
-  // Offscreen rows keep their old height through a resize, so each height carries its measuring width.
   const measuredWidths = useRef(new Map<string, number>());
   const transcriptColumn = scrollRef.current?.querySelector(".chat-thread-inner");
   const virtualizer = useVirtualizer({
@@ -3380,7 +3218,6 @@ const Transcript = memo(({
     initialMeasurementsCache,
     measureElement: (element, entry, instance) => {
       const id = element.getAttribute("data-message-id");
-      // Entry-less calls may return the cached size unmeasured; width is read live since scrollRect lags row observers.
       if (id && (entry || !instance.itemSizeCache.has(id))) measuredWidths.current.set(id, instance.scrollElement?.offsetWidth ?? 0);
       return measureVirtualElement(element, entry, instance);
     },
@@ -3399,7 +3236,6 @@ const Transcript = memo(({
       // virtual-core passes size corrections with the last scroll event's offset; apply them to the live scrollTop so a scroll since isn't undone.
       const element = instance.scrollElement;
       const target = options.adjustments === undefined ? offset : (element?.scrollTop ?? offset) + options.adjustments;
-      // A write that leaves scrollTop in place fires no scroll event, and a stale record would claim the user's next one.
       const landing = element ? Math.max(0, Math.min(target, element.scrollHeight - element.clientHeight)) : target;
       programmaticScroll.current = element && Math.abs(landing - element.scrollTop) < 0.5 ? null : landing;
       elementScroll(target, { behavior: options.behavior }, instance);
@@ -3515,7 +3351,6 @@ const Transcript = memo(({
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
     const row = focusedRow ? scroll?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(focusedRow)}"]`) : null;
-    // Focus in a row's portaled menu or viewer still marks the row, which keeps it mounted, but stays where it is.
     if (!scroll || !row || row.contains(document.activeElement) || !scroll.contains(document.activeElement)) return;
     row.focus({ preventScroll: true });
     const viewport = scroll.getBoundingClientRect();
@@ -3528,7 +3363,6 @@ const Transcript = memo(({
   const pendingTailTool = busy ? streamTailTool(messages) : null;
   const userLabel = m.chat_export_you();
   const headingPrefix = useId();
-  // A later agent turn takes a failed turn's place; shell exchanges and local send errors start none.
   let latestTurnRow = visibleMessages.length - 1;
   while (latestTurnRow > 0 && !visibleMessages[latestTurnRow].some(startsTurn)) latestTurnRow--;
   return (
@@ -3572,8 +3406,6 @@ const Transcript = memo(({
         const revealWork = isTarget && (jumping || handledFocusNonce !== focusNonce) && ((focusedPartId && splitResponseParts(group, false).work.some((turn) => findPartById(turn.parts, focusedPartId)))
           || searchQuery && !searchQuery.toLowerCase().split(/\s+/u).every((term) => answerText.includes(term)));
 
-        // A session owns one turn slot, so one recovery disables every status
-        // card until its durable admission resolves.
         const recoveryDisabled = busy || recoveringTurnId !== null;
         const latest = item.index === latestTurnRow;
         return (
@@ -3595,7 +3427,6 @@ const Transcript = memo(({
               virtualizer.setOptions({ ...virtualizer.options, anchorTo: "start" });
             }}
             onInputCapture={() => draftRows.current.add(rowId)}
-            // Screen readers can move focus through every row as they read, so focus holds a row only while it lasts.
             onFocusCapture={() => setFocusedRow(rowId)}
             onBlur={(event) => {
               if (!event.currentTarget.contains(event.relatedTarget)) setFocusedRow((current) => current === rowId ? null : current);
@@ -3665,32 +3496,25 @@ const Transcript = memo(({
   );
 });
 
-// --- session rail ------------------------------------------------------------
-
 type SessionFilter = "active" | "archived" | "all";
 
-/** A chat the inbox lists, with the machine it is on; null for the sidebar's own. */
 type InboxChat = { machine: SidebarMachine | null; project: Project; session: ChatSession };
 
 const SIDEBAR_GROUPINGS = ["projects", "inbox"] as const;
 type SidebarGrouping = (typeof SIDEBAR_GROUPINGS)[number];
 
 const WORKING_PLACES = ["above", "below", "bottom"] as const;
-/** Where the one-list rail puts Working: before the inbox, right after it, or held at the rail's foot with Done. */
 type WorkingPlace = (typeof WORKING_PLACES)[number];
 
-/** Whether the rail's current filter shows a session in this archived state. */
 const matchesFilter = (filter: SessionFilter, archived: boolean) =>
   filter === "all" ? true : filter === "archived" ? archived : !archived;
 
-/** Menu label + rail section heading per filter — "Recents" for the default view. */
 const SESSION_FILTERS: { id: SessionFilter; label: () => string; railLabel: () => string }[] = [
   { id: "archived", label: m.chat_panel_archived, railLabel: m.chat_panel_archived },
   { id: "active", label: m.chat_panel_active, railLabel: m.chat_recents },
   { id: "all", label: m.chat_panel_all, railLabel: m.chat_all_sessions },
 ];
 
-/** The rail's view options: grouping, then the project filter or where Working sits. */
 function SidebarViewMenu({
   value,
   onChange,
@@ -3765,38 +3589,27 @@ function SidebarViewMenu({
   );
 }
 
-/** How long the reveal flag stays set: the 700ms sweep plus slack. After this
- * a remount (scrolling the rail, switching sessions) shows a static title. */
 const TITLE_REVEAL_CLEAR_MS = 1000;
-/** How long a session card holds for a pointer that has stopped on its way across the rows beside its own. */
 const CARD_AIM_MS = 150;
 
 type Point = { x: number; y: number };
 
-/** Shared by the sidebar's rows: until when a card opens at once, and the pointer on its way to an open one. */
 interface CardHover {
   warmUntil: number;
   aim: { owner: string; until: number; stop: () => void } | null;
 }
 
-/** Whether `p` lies in the triangle `a`, `b`, `c`. */
 function inTriangle(p: Point, a: Point, b: Point, c: Point): boolean {
   const side = (u: Point, v: Point) => (v.x - u.x) * (p.y - u.y) - (v.y - u.y) * (p.x - u.x);
   const signs = [side(a, b), side(b, c), side(c, a)];
   return !(signs.some((sign) => sign < 0) && signs.some((sign) => sign > 0));
 }
 
-/** A session title that fades in behind a left-to-right mask when a
- * harness-generated one replaces the first-line placeholder. `animate` is false
- * everywhere else (initial load, renames, re-renders), and then this renders the
- * bare string — the animated form is deliberately the exception. The text stays
- * one run so kerning and antialiasing match the static title it settles into. */
 function TitleReveal({ title, animate }: { title: string; animate: boolean }) {
   if (!animate) return <>{title}</>;
   return <span className="title-reveal">{title}</span>;
 }
 
-/** The right of an inbox row's second line: an icon and what the chat is doing, timed from when it began. */
 function InboxStatus({ status, unread }: { status: ChatStatus; unread: boolean }) {
   const timed = status.kind === "running" || status.kind === "queued" || status.kind === "background" || (status.kind === "working" && status.since !== null);
   const [now, setNow] = useState(Date.now);
@@ -3844,9 +3657,6 @@ function InboxStatus({ status, unread }: { status: ChatStatus; unread: boolean }
   return tip ? <Tooltip content={tip} className="shrink-0">{body}</Tooltip> : body;
 }
 
-/** One Recents row. Hover swaps the timestamp for a three-dot menu with
- * Rename, Archive/Unarchive, and Delete (Claude-desktop style). Rename turns
- * the title into an inline input. */
 function SessionRow({
   session,
   active,
@@ -3877,31 +3687,21 @@ function SessionRow({
   active: boolean;
   unread: boolean;
   busy: boolean;
-  /** An actionable question or held approval needs the user's attention. */
   waiting: boolean;
-  /** The chat's runs above its composer: live, flagged, or ended and not yet answered. */
   runs: readonly ShownRun[];
-  /** The run an inbox card gives its middle line to. */
   leadRun?: ShownRun | null;
-  /** `inbox`: title and agent, then project and what the chat is doing. `done`: one line, restored from its hover button. */
   variant: "list" | "inbox" | "done";
-  /** Nonce set while this row's freshly auto-generated title should play its
-   * reveal; it doubles as the remount key so a second retitle replays it.
-   * Undefined the rest of the time (static title). */
   revealTitle: number | undefined;
   onOpen: () => void;
   onRename: (title: string) => void;
   onSetArchived: (archived: boolean) => void;
-  /** Marks done the inbox chats listed below this one; only an inbox row in the inbox offers it. */
   onMarkBelowDone?: () => void;
-  /** Makes the chat a project of its own; labelled for a chat without one. */
   onMoveToProject?: { label: string; run: () => void };
   onDelete: () => void;
   onProjectSettings: () => void;
   onOpenExperiment: (projectId: string, experimentId: string) => void;
   modelName: string | null;
   projectName?: string;
-  /** The host a remote chat is on, when the sidebar lists chats of several machines. */
   machineName?: string;
   harnessLogo?: string;
   cardHover: React.RefObject<CardHover>;
@@ -3922,13 +3722,11 @@ function SessionRow({
   const ref = useRef<HTMLDivElement>(null);
   const inbox = variant === "inbox";
   const plain = variant === "list";
-  /** Where the row's menu opens: the cursor for a right-click, the kebab for a click. */
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   const open = menuAt !== null;
   const report = useQuery({ ...workspace.queries.getChatReportQuery(session.id), enabled: open, subscribed: open });
   const uiState = useMachineUiState(workspace);
   const runWatching = uiState?.runWatching;
-  // The server keeps no status for a delegate or side chat.
   const statusOff = (report.data === null || report.data && !report.data.enabled)
     && runWatching !== false && !session.delegate && !session.sideParentSessionId;
   const runMark = sessionRunMark(runs, session.id);
@@ -3938,14 +3736,12 @@ function SessionRow({
   const attention = runMark === "waiting" ? m.chat_run_needs_attention() : runMark === "flagged" ? m.chat_run_flagged() : waiting ? m.chat_panel_waiting_for_your_input() : null;
   const sessionDescription = `${title} · ${harnessLabel(session.harness, session.harnessName)}${modelName ? ` · ${modelName}` : ""}${machineName ? ` · ${machineName}` : ""}${attention ? ` · ${attention}` : ""}`;
   const [editing, setEditing] = useState(false);
-  // Seeded by startEditing() before the input mounts; "" is just a placeholder.
   const [draft, setDraft] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const titleRef = useRef<HTMLSpanElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const cardId = useId();
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
-  /** How the card moves: fading in, appearing at once as the pointer slides over from a neighbour's, or fading out. */
   const [cardMotion, setCardMotion] = useState<"enter" | "warm" | "leave">("enter");
   const cardShown = anchor !== null && cardMotion !== "leave";
   const openTimer = useRef<number | undefined>(undefined);
@@ -3982,12 +3778,10 @@ function SessionRow({
     setCardMotion("leave");
     closeTimer.current = window.setTimeout(() => setAnchor(null), CARD_FADE_MS);
   }
-  /** Whether keyboard focus is on the row or in its card, which holds the card open whatever the pointer does. */
   function keyboardHeld() {
     const focused = document.activeElement;
     return Boolean(focused?.matches(":focus-visible") && (focused === ref.current || cardRef.current?.contains(focused)));
   }
-  /** Fades the card once the pointer has had time to cross onto it, unless the keyboard holds it open. */
   function scheduleClose(grace = 150) {
     window.clearTimeout(openTimer.current);
     window.clearTimeout(closeTimer.current);
@@ -3995,10 +3789,6 @@ function SessionRow({
       if (!pointerInside.current && !keyboardHeld()) fadeCard();
     }, grace);
   }
-  /**
-   * Holds the card while the pointer stays in the triangle between where it left the row and the card's near edge,
-   * so a diagonal path over the rows beside this one reaches the card instead of opening theirs.
-   */
   function aimAt(from: Point, card: DOMRect) {
     const edge: [Point, Point] = from.x <= card.left ? [{ x: card.left, y: card.top }, { x: card.left, y: card.bottom }]
       : from.x >= card.right ? [{ x: card.right, y: card.top }, { x: card.right, y: card.bottom }]
@@ -4064,11 +3854,9 @@ function SessionRow({
   function commit() {
     const next = draft.trim();
     setEditing(false);
-    // Only persist a real change; an empty title would be rejected server-side.
     if (next && next !== (session.title?.trim() || "")) onRename(next);
   }
 
-  // Focus + select the input once the row enters edit mode.
   useEffect(() => {
     if (editing) {
       inputRef.current?.focus();
@@ -4107,7 +3895,6 @@ function SessionRow({
     />
   );
 
-  // Not a <button>: the kebab is a real button and can't nest inside one.
   return (
     <div
       ref={ref}
@@ -4116,7 +3903,6 @@ function SessionRow({
       data-sidebar-keyboard-row
       aria-label={sessionDescription}
       aria-describedby={cardShown ? cardId : undefined}
-      // The card is a portal inside this row, so React reports the pointer entering and leaving the two as one.
       onMouseEnter={() => {
         stopAim();
         pointerInside.current = true;
@@ -4124,13 +3910,10 @@ function SessionRow({
         window.clearTimeout(closeTimer.current);
         if (!editing && !open) {
           preloadSession();
-          // Read what the card shows while the pointer settles, so it opens whole instead of growing as it loads.
           const { queryClient, queries } = workspace;
           void queryClient.prefetchQuery(queries.getSessionExperimentsQuery(session.id));
           for (const { run } of runs) if (run.monitor) void queryClient.prefetchQuery(queries.getRunMonitorQuery(run.id));
-          // Read before the menu opens, so its status item can't appear under a click aimed at Delete.
           void queryClient.prefetchQuery(queries.getChatReportQuery(session.id));
-          // While the pointer crosses this row on its way to another's card, this one waits for it to settle.
           const settle = () => {
             const wait = (cardHover.current.aim?.until ?? 0) - Date.now();
             if (wait > 0) openTimer.current = window.setTimeout(settle, wait);
@@ -4152,7 +3935,6 @@ function SessionRow({
       onFocus={(event) => {
         preloadSession();
         void workspace.queryClient.prefetchQuery(workspace.queries.getChatReportQuery(session.id));
-        // A click focuses the row too; only the keyboard's focus opens the card.
         if (event.target === event.currentTarget && event.currentTarget.matches(":focus-visible")) showCard();
       }}
       onBlur={(event) => {
@@ -4169,17 +3951,11 @@ function SessionRow({
         setMenuAt({ x: e.clientX, y: e.clientY });
       }}
       onClick={() => {
-        // While editing, a body click is a no-op; blur/Enter/Esc drive it.
         if (editing) return;
-        // With the menu open, a body click just dismisses it — switching
-        // sessions underneath an open menu would leave it orphaned.
         if (open) setMenuAt(null);
         else { closeCard(); onOpen(); }
       }}
       onKeyDown={(e) => {
-        // Only keys aimed at the row itself: the kebab, menu items, and the
-        // rename input are descendants, and preventDefault here would cancel
-        // their activation.
         if (e.target !== e.currentTarget) return;
         if (e.key === "Tab" && !e.shiftKey && cardShown && cardRef.current) {
           e.preventDefault();
@@ -4187,8 +3963,6 @@ function SessionRow({
         } else if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           closeCard();
-          // Mirror the click branch: dismiss an open menu instead of
-          // navigating underneath it.
           if (open) setMenuAt(null);
           else onOpen();
         }
@@ -4349,7 +4123,6 @@ function SessionRow({
   );
 }
 
-/** A chat's actions, opened at a point: the cursor, or below the row's kebab. */
 function SessionMenu({ at, label, archiveLabel, onClose, onRename, onSetArchived, onMarkBelowDone, onMoveToProject, onProjectSettings, onTurnOnStatus, onDelete }: {
   at: { x: number; y: number };
   label: string;
@@ -4359,9 +4132,7 @@ function SessionMenu({ at, label, archiveLabel, onClose, onRename, onSetArchived
   onSetArchived: () => void;
   onMarkBelowDone?: () => void;
   onMoveToProject?: { label: string; run: () => void };
-  /** Absent for a chat without a project, which has no settings of its own. */
   onProjectSettings?: () => void;
-  /** Present while the chat's status is off, or not yet started, and the chat could keep one. */
   onTurnOnStatus?: () => void;
   onDelete: () => void;
 }) {
@@ -4407,7 +4178,6 @@ interface SidebarActions {
   projectRemoved: (project: Project) => void;
   newProjectChat: (project: Project) => void;
   openProjectSettings: (project: Project) => void;
-  /** `machine`, in this and the session actions after it, names the machine the chat is on; null for this one. */
   openSession: (session: ChatSession, project: Project, machine: string | null) => void;
   openExperiment: (session: ChatSession, projectId: string, experimentId: string, machine: string | null) => void;
   openChatProjectSettings: (project: Project, machine: string | null) => void;
@@ -4420,14 +4190,11 @@ interface SidebarActions {
 }
 
 const RAIL_MOVE_MS = 380;
-/** Whether a rail layout holds chats yet, rather than only its loading or empty state. */
 const railSettled = (layout: Map<string, { row: SidebarRow }>) => [...layout.values()].some(({ row }) => "session" in row);
 const RAIL_FADE_MS = 180;
-/** Eases in gently, then settles on a long tail. */
 const RAIL_CURVE = [0.47, 0.44, 0, 1] as const;
 const RAIL_EASE = `cubic-bezier(${RAIL_CURVE.join(", ")})`;
 
-/** `RAIL_EASE` at time `t`, to sample what a row overlaps along the way. */
 function railEase(t: number) {
   const [x1, y1, x2, y2] = RAIL_CURVE;
   const at = (a: number, b: number, s: number) => 3 * a * s * (1 - s) ** 2 + 3 * b * s ** 2 * (1 - s) + s ** 3;
@@ -4441,8 +4208,6 @@ function railEase(t: number) {
   return at(y1, y2, (low + high) / 2);
 }
 
-// Sidebar rows skip the panel's per-keystroke renders: `actions` is a stable ref
-// the panel refreshes every render, so handlers still reach its current state.
 const SidebarProjectCard = memo(({
   actions,
   project,
@@ -4464,7 +4229,6 @@ const SidebarProjectCard = memo(({
   );
 });
 
-/** A machine whose chats the inbox can't list now, with the way to reach them. */
 function MachineStatusRow({ index, machine, onOpen }: { index: number; machine: SidebarMachine; onOpen: () => void }) {
   const reconnect = useMutate(mutReconnectRemote);
   const status = machine.status ? remoteConnection(machine.status) : null;
@@ -4485,7 +4249,6 @@ function MachineStatusRow({ index, machine, onOpen }: { index: number; machine: 
   );
 }
 
-/** Reads again from the page that failed, or the whole list when its first read did. */
 const retryList = (query: { isFetchNextPageError: boolean; fetchNextPage: () => Promise<unknown>; refetch: () => Promise<unknown> }) => {
   void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch());
 };
@@ -4501,9 +4264,7 @@ const SidebarSessionRow = memo(({
 }: Omit<React.ComponentProps<typeof SessionRow>, "onOpen" | "onOpenExperiment" | "onRename" | "onSetArchived" | "onMarkBelowDone" | "onMoveToProject" | "onDelete" | "onProjectSettings" | "unread" | "modelName" | "harnessLogo"> & {
   actions: React.RefObject<SidebarActions>;
   project: Project;
-  /** Whether the row sits in the inbox section, whose menu can mark the chats below it done. */
   markBelowDone: boolean;
-  /** The machine the chat is on, when it is not the sidebar's own. */
   machine: string | null;
 }) => {
   useLocale();
@@ -4538,18 +4299,13 @@ const SidebarSessionRow = memo(({
   );
 });
 
-// --- panel -------------------------------------------------------------------
-
-// The four starter prompts progress starting point → gap → baseline → experiment.
 const STARTER_ICONS = [BookOpen, Search, SquareTerminal, FlaskConical];
-// Shown for a blank project when prompts tailored to its researcher aren't available.
 const blankStarterPrompts = (): StarterPrompt[] => [
   { title: m.chat_panel_starter_blank_1_title(), prompt: m.chat_panel_starter_blank_1_prompt() },
   { title: m.chat_panel_starter_blank_2_title(), prompt: m.chat_panel_starter_blank_2_prompt() },
   { title: m.chat_panel_starter_blank_3_title(), prompt: m.chat_panel_starter_blank_3_prompt() },
   { title: m.chat_panel_starter_blank_4_title(), prompt: m.chat_panel_starter_blank_4_prompt() },
 ];
-// One outline colour per step so the four boxes read as distinct choices.
 const STARTER_TONES = [
   { box: "border-accent-blue/45", icon: "text-accent-blue" },
   { box: "border-accent-green/45", icon: "text-accent-green" },
@@ -4562,19 +4318,16 @@ const STARTER_GRID_CLASS =
 /** An empty picture or PDF would fail the agent's read, and can break its session. */
 const isEmptyMedia = (file: File) => file.size === 0 && (isPictureType(file.type) || file.type === "application/pdf");
 
-/** A file as a data URL; a picture is also decoded, so its chip shows at full size the moment it mounts. */
 function readAttachment(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
       const { result } = reader;
       if (typeof result !== "string") { reject(new Error(`unexpected read result for ${file.name}`)); return; }
-      // An empty file reads as a bare `data:`; the send path needs the comma before its (empty) base64.
       if (!result.includes(",")) { resolve(`data:${file.type || "application/octet-stream"};base64,`); return; }
       if (!isPictureType(file.type)) { resolve(result); return; }
       const preview = new Image();
       preview.src = result;
-      // A failed decode still attaches; the chip shows whatever the browser can.
       preview.decode().catch(() => {}).finally(() => resolve(result));
     };
     reader.onerror = () => reject(reader.error ?? new Error(`could not read ${file.name}`));
@@ -4631,27 +4384,18 @@ export function ChatPanel({
   contentLoading?: boolean;
   contentError?: string | null;
   onRetryContent?: () => void;
-  /** Brand and project creation controls at the top of the rail. */
   railHeader?: React.ReactNode;
   railWidth?: number;
   onResizeRail?: (event: React.PointerEvent) => void;
-  /** Whether the agents rail is showing (collapsed via its own header icon). */
   railOpen: boolean;
   mobileRail?: boolean;
   onCloseMobileRail?: () => void;
   contentInert?: boolean;
-  /** Reopen the rail (from the chat header's sidebar icon). */
   onShowRail: () => void;
-  /** Opens the form to start the project from a paper, a folder or an .orx file, keeping the unsent `draft`. */
   onImportProject?: (draft: string) => void;
-  /** Run a harness setup command (`path` is its setup route) in the right panel's terminal tab. */
   onRunSetup?: (command: string, path: string) => void;
-  /** Settings sections replace chat; Artifacts remains a right-panel tool. */
   mainView: "chat" | SettingsTab;
   onSelectMainView: (view: "chat" | SettingsTab) => void;
-  /** Open a project file in the right pane (chat tool rows are clickable).
-   * `sessionId` is the chat session the click came from, so relative paths
-   * can resolve against that session's worktree. */
   onOpenFile?: (
     path: string,
     sessionId: string | undefined,
@@ -4660,33 +4404,22 @@ export function ChatPanel({
     ref: string | undefined,
     intent: TabOpenIntent,
   ) => void;
-  /** Open a run's logs in the right pane (agent-emitted `<run>` evidence chips), at `seek` when given.
-   * Run ids are globally unique, so no session context is needed. */
   onOpenRun?: (runId: string, intent: TabOpenIntent, seek?: LogSeek) => void;
   onOpenRunPage?: (run: Run, intent: TabOpenIntent) => void;
-  /** Resolve a run to the experiment name shown on tool activity links. */
   runExperimentName?: (runId: string) => string;
-  /** A chat in this project, or undefined for one elsewhere. */
   chatInfo?: ChatLinks["chat"];
-  /** Open the chat a message an agent cited lives in, at that message. */
   onOpenMessage?: (cited: string) => void;
-  /** A message to scroll to and mark once its chat is on screen. */
   focusedMessage?: FocusedMessage | null;
   onOpenSearchHit: (hit: ChatSearchHit, query: string) => void;
   onClearSearch: () => void;
-  /** Open an experiment overview, where its notes are displayed. */
   onOpenExperiment?: OpenTranscriptTarget;
-  /** Resolve an experiment id to the name shown on tool activity links. */
   experimentName?: (experimentId: string) => string;
-  /** Open a plan's markdown as a right-pane tab (plan strip / plan cards). */
   onOpenPlan?: (
     plan: string,
     sessionId: string,
     promptId: string,
     intent: TabOpenIntent,
   ) => void;
-  /** Open a sub-agent's transcript as a right-pane tab (spawn-row "view").
-   * `sessionId` is the chat session; `spawnPartId` locates the spawn part. */
   onOpenSubagent?: (
     sessionId: string,
     spawnPartId: string,
@@ -4694,26 +4427,16 @@ export function ChatPanel({
     intent: TabOpenIntent,
   ) => void;
   runtime: RuntimeInfo;
-  /** Requests composer focus on change; a nonzero value also focuses on mount. */
   composerFocusNonce?: number;
-  /** Find-box state owned by the parent so its toolbar can open it; side chats own theirs. */
   find?: readonly [number | null, Dispatch<SetStateAction<number | null>>];
-  /** Demo run currently executing, for the monitor-it hint above the composer. */
   activeSessionId: string | null;
   onActiveSessionChange: (sessionId: string | null, options?: { replace?: boolean; projectId?: string; launching?: boolean }) => void;
-  /** Database-backed selection used to seed new chat sessions. */
   preferredAgent: ModelSelection | null;
-  /** Opens the main draft to start `agent`, which it starts with over the project's. */
   onPreferredAgentChange: (selection: ModelSelection) => Promise<void>;
-  /** A second instance hosting a side chat in the right pane: no rail, and
-   * global shortcuts act on it only while focus is inside it. */
   embedded?: boolean;
   sideParentSessionId?: string;
-  /** Branch a side chat off `parentSessionId`; a question, if given, is its first message. */
   onOpenSideChat?: (parentSessionId: string, question: string) => void;
-  /** Open a chat this one delegated to. */
   onOpenDelegate?: (sessionId: string) => void;
-  /** Middle-pane content when a settings section is active. */
   children?: React.ReactNode;
 }) {
   const { portalContainer } = useContext(WorkspaceDomContext);
@@ -4738,7 +4461,6 @@ export function ChatPanel({
     getUsageQuery,
   } = useWorkspace().queries;
   const machineSelection = useMachines();
-  // The alphaXiv account and library belong to the machine the app runs on.
   const { owner } = machineSelection;
   const { setScopedQueryData, queryClient, isCurrentScope, deletedSessionIds } = useWorkspace();
   const workspace = useWorkspace();
@@ -4754,7 +4476,6 @@ export function ChatPanel({
   const patchSession = (session: Pick<ChatSession, "id" | "projectId">, changes: ChatSessionPatch) =>
     mutPatchChatSession.runAsHeadlessPromise(workspace, session, changes, {});
   const agentSwitch = useMutate(mutPatchChatSession);
-  // Covers a switch still waiting behind another write to the session, not only the request itself.
   const switchingAgent = agentSwitch.isOptimisticData;
   const { composers } = useWorkspace();
   const { composerStashes, mountedComposers } = composers;
@@ -4764,11 +4485,9 @@ export function ChatPanel({
   const navigate = useNavigate();
   const { data: sidebarProjects = [], isSuccess: projectsLoaded } = useQuery({ ...listProjectsQuery(), enabled: !embedded });
   const { data: projectActivity = [] } = useQuery({ ...listProjectActivityQuery(), enabled: !embedded });
-  // Null until chosen: the inbox for someone new, the project list they knew for someone who used orx before it.
   const [storedGrouping] = useState<string | null>(() => {
     try {
       const stored = localStorage.getItem("sidebar-grouping");
-      // Someone already on the inbox needs no introduction to it.
       if (stored && stored !== "projects" && !localStorage.getItem("sidebar-inbox-intro")) localStorage.setItem("sidebar-inbox-intro", "seen");
       return stored;
     } catch { return "inbox"; }
@@ -4821,7 +4540,6 @@ export function ChatPanel({
   const recentActivity = new Map(projectActivity.map((activity) => [activity.projectId, activity.lastActivityAt]));
   const byRecency = (a: Project, b: Project) => Math.max(recentActivity.get(b.id) ?? 0, b.updatedAt) - Math.max(recentActivity.get(a.id) ?? 0, a.updatedAt);
   const currentProject = sidebarProjects.find((project) => project.id === projectId);
-  // A project nobody named holds one chat, so it lists as a plain chat above the projects, newest first.
   const chatCounts = new Map(projectActivity.map((activity) => [activity.projectId, activity.totalAgents]));
   const unnamedProjects = sidebarProjects.filter((project) => project.unnamed && (project.id === projectId || chatCounts.get(project.id))).sort(byRecency);
   const sortedProjects = sidebarProjects.filter((project) => !project.unnamed)
@@ -4841,12 +4559,9 @@ export function ChatPanel({
       enabled: !embedded,
     })),
   });
-  // The inbox lists the chats of every machine in the window; each other machine's rows read and write through its own workspace.
   const otherMachines = !embedded && sidebarGrouping === "inbox"
     ? machineSelection.machines.filter((machine) => machine.workspace !== workspace) : [];
-  // A remote's gateway serves nothing until it connects; reading earlier would leave a failure to retry by hand.
   const reachable = otherMachines.map((machine) => !machine.session || usable(machine.session.status));
-  /** Whether the list at this index of every machine's lists, this computer's first, can be read now. */
   const listReachable = (index: number) => index === 0 || reachable[index - 1];
   const otherProjects = useQueries({ queries: otherMachines.map((machine, index) => ({ ...machine.workspace.queries.listProjectsQuery(), enabled: reachable[index] })) });
   const otherShownRuns = useQueries({ queries: otherMachines.map((machine, index) => ({ ...machine.workspace.queries.listChatShownRunsQuery(), enabled: reachable[index] })) });
@@ -4857,7 +4572,6 @@ export function ChatPanel({
   const flatSessions = openLists[0];
   useEffect(() => {
     if (groupingChosen || !projectsLoaded) return;
-    // A project older than a day was made before this choice existed; onboarding's, and its demo seeded hours back, are newer.
     const returning = sidebarProjects.some((project) => project.createdAt < Date.now() - 24 * 60 * 60 * 1000);
     const grouping = returning ? "projects" : "inbox";
     try { localStorage.setItem("sidebar-grouping", grouping); } catch {}
@@ -4865,7 +4579,6 @@ export function ChatPanel({
     setGroupingChosen(true);
   }, [groupingChosen, projectsLoaded, sidebarProjects]);
   const doneExpanded = sidebarGrouping === "inbox" && !collapsedInbox.includes("done");
-  // Done is a place to look something up, not a view to stay in: opening a chat or clicking away closes it.
   const closeDone = useCallback(() => setCollapsedInbox((collapsed) => {
     if (collapsed.includes("done")) return collapsed;
     const next = [...collapsed, "done"];
@@ -4883,7 +4596,6 @@ export function ChatPanel({
   }, [doneExpanded, closeDone]);
   const doneLists = useSidebarLists([workspace, ...otherMachines.map((machine) => machine.workspace)].map((listed, index) => ({
     workspace: listed,
-    // Folded, Done loads only for its count, which a server sending `totals` already gives.
     enabled: !embedded && sidebarGrouping === "inbox" && listReachable(index) && (doneExpanded || openLists[index].isSuccess && !openLists[index].data.pages.at(0)?.totals),
   })), "archived");
   const sidebarMachines = otherMachines.map((machine, index): SidebarMachine => {
@@ -4926,8 +4638,6 @@ export function ChatPanel({
     });
   }, [setScopedQueryData, queryClient, sessionsOptions]);
   const activeId = activeSessionId;
-  // Session rows keep their identity across unrelated updates, so the memoized
-  // transcript only re-renders when one of its delegates or their status changes.
   const delegatesRef = useRef<DelegateRow[]>(EMPTY_DELEGATES);
   const chatLinks = useMemo<ChatLinks | null>(
     () => (chatInfo && onOpenDelegate && onOpenMessage ? { chat: chatInfo, onOpenChat: onOpenDelegate, onOpenMessage } : null),
@@ -4964,13 +4674,10 @@ export function ChatPanel({
   }
   const [goalScope, setGoalScope] = useState<typeof composerScopeRef.current | null>(null);
   const goalArmed = goalScope === composerScopeRef.current;
-  // Pasted/dropped/uploaded attachments waiting in the composer, as data URLs.
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const cited = citedAttachments(draft, attachments);
   const [attachError, setAttachError] = useState<string | null>(null);
   const [imageRefusedFor, setImageRefusedFor] = useState<string | null>(null);
-  // Unsent composer content belongs to the scope it was typed in — stash on
-  // the way out, restore on return, so a draft can't bleed into another chat.
   const stashScope = `${sessionsOptions.queryKey[1]}:`;
   const stashKey = stashScope + (embedded
     ? activeId ? `side:${activeId}` : `${projectId}:side:${sideParentSessionId ?? "new"}`
@@ -4979,11 +4686,6 @@ export function ChatPanel({
   const pendingScope = useRef<string | null>(null);
   const composerLiveRef = useRef(EMPTY_COMPOSER_STASH);
   composerLiveRef.current = { draft, attachments, annotations, unconfirmedSend, pendingClientTurn: pendingClientTurn.current };
-  // On offer until the user has sent anything in the demo: a send either adds
-  // a session or moves a recorded session's leaf off its seeded message. The
-  // nudge anchors to the first scope that had it — seeding it in every scope
-  // would read as the draft bleeding across chats. A new project's seeded
-  // prompt (an openresearch:// reproduce link) is offered the same way until it has a chat.
   const seededPrompt = !embedded && sessionsLoaded && sessions.length === 0 ? composers.composerSeed(projectId) : null;
   const composerPrefillOffer =
     projectId === DEMO_PROJECT_ID && !embedded &&
@@ -4991,7 +4693,6 @@ export function ChatPanel({
       sessions.every((session) => session.sideParentSessionId || DEMO_SEEDED_LEAF_IDS[session.id] === session.activeLeafId)
       ? DEMO_RUN_EXPERIMENT_PROMPT
       : seededPrompt;
-  // Per project, so a seeded project's anchor can't block the demo's.
   const prefillScopesRef = useRef(new Map<string, string>());
   const canAnchorPrefill = activeId !== null || seededPrompt !== null;
   if (composerPrefillOffer !== null && !prefillScopesRef.current.has(projectId) && canAnchorPrefill) {
@@ -5004,8 +4705,6 @@ export function ChatPanel({
   const stashOwner = { queryKey: sessionsOptions.queryKey, activeId, sideParentSessionId };
   const stashOwnerRef = useRef(stashOwner);
   stashOwnerRef.current = stashOwner;
-  // Layout effect: the restore must land before paint or the outgoing chat's
-  // draft flashes for a frame inside the incoming one.
   useLayoutEffect(() => {
     const owner = stashOwnerRef.current;
     const restored = composerStashes.get(stashKey) ?? EMPTY_COMPOSER_STASH;
@@ -5045,7 +4744,6 @@ export function ChatPanel({
   const queuedPlanOverrideSeen = useRef(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const shownRuns = useQuery(listChatShownRunsQuery()).data?.runs ?? EMPTY_RUNS;
-  // A run that leaves the shown list ended and was answered; the sidebar's own record of each chat's last run catches up.
   const shownRunIds = useRef(new Set<string>());
   useEffect(() => {
     const ids = new Set(shownRuns.map((item) => `${item.sessionId} ${item.run.id}`));
@@ -5061,13 +4759,7 @@ export function ChatPanel({
   useEffect(() => setSelection(preferredAgent), [preferredAgent]);
   const preferredAgentRef = useRef(preferredAgent);
   preferredAgentRef.current = preferredAgent;
-  // A new draft starts from the agent it was given, whatever an open chat was switched to.
   useEffect(() => { if (activeId === null) setSelection(preferredAgentRef.current); }, [activeId]);
-  // Unsent composer tweaks (model/mode/reasoning) for the *open* session — the
-  // session's harness is fixed, so these override only its mutable settings and
-  // are applied (and persisted server-side) on the next send. Cleared when the
-  // active session changes. Distinct from `selection`, which is the sticky
-  // global preference that seeds *new* sessions.
   const [sessionOverride, setSessionOverride] = useState<Partial<ModelSelection>>({});
   const [recoveryOverrides, setRecoveryOverrides] = useState<
     Partial<ModelSelection> & { planMode?: boolean }
@@ -5076,15 +4768,8 @@ export function ChatPanel({
   const recoveringTurnRef = useRef(false);
   const activeLeafRef = useRef<string | null>(null);
   const preparingSend = useRef(false);
-  /** A new chat's first message, shown from send until its session can hold it. */
   const [launch, setLaunch] = useState<{ projectId: string; sessionId: string | null; reached?: boolean; left?: boolean; message: ChatMessage } | null>(null);
-  // Sessions whose title was just replaced by a harness-generated one, mapped
-  // to a nonce that bumps per reveal so a second retitle remounts the spans and
-  // replays the animation instead of sitting on a finished one.
   const [titleReveals, setTitleReveals] = useState<Map<string, number>>(new Map());
-  // Last title seen per session id. The SSE subscription is keyed on projectId
-  // alone, so its closure can't read `sessions`; this ref is what tells an
-  // incoming title from the one already on screen.
   const seenTitles = useRef(new Map<string, string | null>());
   // Tombstones: a turn finishing in the same instant as a delete can emit its
   // final chat.session upsert *after* chat.session.deleted; ignoring upserts
@@ -5116,8 +4801,6 @@ export function ChatPanel({
     unmounting.current = false;
     return () => { unmounting.current = true; };
   }, []);
-  // A hit can open in the other chat pane, which highlights it until this box closes or unmounts,
-  // unless this pane gave way to the plan or subagent tab that still shows the hit.
   useLayoutEffect(() => {
     if (findOpen) return () => { if (!unmounting.current || handedOffSearchNonce !== openedSearchNonce) onClearSearch(); };
   }, [findOpen, onClearSearch]);
@@ -5161,17 +4844,12 @@ export function ChatPanel({
     return cancelResume;
   }, [activeId, projectId, dismissTranscriptSelection, cancelResume]);
 
-  // Slash-skills: menu state is derived from the draft — open while the token
-  // under the caret is an unfinished `/command` (no whitespace yet) with
-  // matches, wherever in the message it was typed.
-
   const [skillIdx, setSkillIdx] = useState(0);
   const [mentionIdx, setMentionIdx] = useState(0);
   const [skillMenuDismissed, setSkillMenuDismissed] = useState(false);
   const [modelPickerRequest, setModelPickerRequest] = useState(0);
   const [composerCursor, setComposerCursor] = useState(0);
 
-  // Only reachable while the menu is open, which needs a live slash context.
   function pickSkill(skill: SkillInfo) {
     if (!slashContext || skill.disabled) return;
     if (
@@ -5180,8 +4858,6 @@ export function ChatPanel({
       activateComposerCommand(skill.name, draft, slashContext);
       return;
     }
-    // The command replaces the `/query` token in place, so the chip lands where
-    // it was typed and the rest of the message stays untouched.
     const next = insertSlashCommand(draft, slashContext, skill.name.replace(/@u$/, "^").replace(/@p$/, "~"));
     composerRef.current?.setText(next.text, next.cursor);
   }
@@ -5194,8 +4870,6 @@ export function ChatPanel({
     composerRef.current?.setText(next.text, next.cursor);
   }
 
-  /** Queue files (upload button, clipboard paste, or drag-drop) as composer
-   * attachments, which the harness reads off disk by path, cited in the draft at the caret. */
   function addFiles(
     files: File[],
     target?: { scope: typeof composerScopeRef.current; stashKey: string },
@@ -5231,7 +4905,6 @@ export function ChatPanel({
       total += file.size;
       accepted.push(file);
     }
-    // Read together, inserted in drop order once all are ready, so decoding images can't reorder them.
     void Promise.allSettled(accepted.map(readAttachment)).then((results) => {
       if (!isCurrentScope(sessionsOptions.queryKey)) return;
       results.forEach((result, index) => {
@@ -5247,8 +4920,6 @@ export function ChatPanel({
           name: file.name,
           size: file.size,
         };
-        // The read is async — if the composer moved on, the file belongs to
-        // the scope it was pasted into, not whatever chat is now showing.
         if (composerMountedRef.current && composerScopeRef.current.projectId === scope.projectId && composerScopeRef.current.activeId === scope.activeId && composerScopeRef.current.mainView === scope.mainView) {
           setAttachments((cur) => [...cur, attachment]);
           composerRef.current?.insertToken(attachmentToken(attachment));
@@ -5264,20 +4935,17 @@ export function ChatPanel({
     });
   }
 
-  /** Attach a drop's files; a folder can't be read as one, so it gets its own message. */
   function addDropped(transfer: DataTransfer) {
     const files: File[] = [];
     const folders: string[] = [];
     for (const item of Array.from(transfer.items)) {
       if (item.kind !== "file") continue;
-      // Not every webview implements entries; without one, a folder fails its read and says so.
       const entry = typeof item.webkitGetAsEntry === "function" ? item.webkitGetAsEntry() : null;
       const file = item.getAsFile();
       if (entry?.isDirectory) folders.push(entry.name);
       else if (file) files.push(file);
     }
     addFiles(files);
-    // After addFiles, so a size refusal from the same drop isn't hidden behind it.
     if (folders.length > 0) setAttachError((current) => current ?? m.chat_attachment_folder({ name: ltr(folders[0]) }));
   }
 
@@ -5286,10 +4954,8 @@ export function ChatPanel({
   const acceptsDrops = useRef<() => boolean>(() => false);
   acceptsDrops.current = () =>
     !asking && connection === null && !contentInert && composerRef.current !== null
-    // A modal's backdrop has no dialog role, so check for an open modal rather than the target.
     && document.querySelector('[role=dialog][aria-modal="true"], [role=alertdialog]') === null;
   const [draggingFiles, setDraggingFiles] = useState(false);
-  // A file dropped in this panel, or for the main chat anywhere outside a side chat or dialog, joins its composer.
   useEffect(() => {
     let depth = 0;
     const carriesFiles = (e: DragEvent) => Boolean(e.dataTransfer?.types.includes("Files"));
@@ -5323,7 +4989,6 @@ export function ChatPanel({
     };
     window.addEventListener("dragenter", dragenter);
     window.addEventListener("dragleave", dragleave);
-    // On the document, so these run before the window-wide guard in main.tsx.
     document.addEventListener("dragover", dragover);
     document.addEventListener("drop", drop);
     return () => {
@@ -5376,15 +5041,10 @@ export function ChatPanel({
   const openSession = sessions.find((s) => s.id === activeId);
   const assistantLabel = openSession ? harnessLabel(openSession.harness, openSession.harnessName) : m.chat_the_agent();
 
-  // The selection the composer displays and edits:
-  //  * with a session open — that session's stored settings, with any unsent
-  //    picker tweaks layered on. The harness is the session's, not the global.
-  //  * with no session — the sticky global preference (seeds a new session).
   const savedSelection = selection ?? defaultSelection(harnesses);
   const retryOptions = (pendingScope.current === stashKey
     ? pendingClientTurn.current
     : composerStashes.get(stashKey)?.pendingClientTurn)?.options;
-  // Another agent picked during a turn waits here for the message that takes the chat over.
   const pendingAgent = openSession && sessionOverride.harness !== undefined
     && (sessionOverride.harness !== openSession.harness || (sessionOverride.profile ?? null) !== (openSession.profile ?? null))
     ? sessionOverride as ModelSelection
@@ -5408,7 +5068,6 @@ export function ChatPanel({
   const { data: skills = EMPTY_SKILLS } = useQuery(getSkillsQuery(rawSelection?.harness, projectId));
   const { data: uiState } = useQuery(getUiStateQuery());
   const catalogHarness = selectionHarness(harnesses, rawSelection);
-  // A pending pick is a whole selection of its own; the running session's native options aren't its.
   const nativeSession = pendingAgent ? null : openSession;
   const activeHarness = sessionAcpHarness(nativeSession, catalogHarness);
   const acpOptions = nativeOptions(nativeSession?.nativeConfiguration, { model: m.model_picker_model(), mode: m.model_picker_mode() });
@@ -5420,7 +5079,6 @@ export function ChatPanel({
   const setupPath = (command: string) => {
     if (!activeHarness) return undefined;
     const setup = setupCommands?.[activeHarness.id];
-    // The setup route refuses a Claude login its auth state rules out.
     if (activeHarness.id === "claude-code" && command === setup?.login && !activeHarness.loginEligible) return undefined;
     return harnessSetupPath(activeHarness, setup, command);
   };
@@ -5428,8 +5086,6 @@ export function ChatPanel({
     () => commandsForHarness(skills, planActivation, activeHarness?.supportsCompaction),
     [skills, planActivation, activeHarness?.supportsCompaction],
   );
-  // `!` at the start of the draft is a shell command, not a message (Claude
-  // Code's bash mode); the slash menu stays shut over paths like `!ls /tmp`.
   const shellCommand = bashCommand(draft);
   const bashMode = shellCommand !== null;
   const slashContext = slashCommandContext(draft, composerCursor);
@@ -5449,18 +5105,15 @@ export function ChatPanel({
   const selectableSkillIndices = skillMatches.flatMap((skill, index) => skill.disabled ? [] : [index]);
   const activeSkillIdx = selectableSkillIndices.includes(skillIdx) ? skillIdx : selectableSkillIndices[0] ?? -1;
   useEffect(() => setSkillIdx(0), [slashToken]);
-  // `@path` mentions list the checkout the agent works in; the text is sent as typed.
   const mentionContext = bashMode ? null : fileMentionContext(draft, composerCursor);
   const mentionQuery = mentionContext?.end === composerCursor ? mentionContext.query : null;
   const mentionTree = useQuery({
     ...getCodeTreeQuery(projectId, activeId ? { sessionId: activeId } : {}),
-    // Also loaded for `@path` tokens already in the draft, which chip only when the path exists.
     enabled: mentionQuery !== null || /(^|\s)@\S/.test(draft),
   });
   const mentionEntries = mentionTree.data?.entries;
   const mentionPool = useMemo(() => mentionCandidates(mentionEntries ?? []), [mentionEntries]);
   const libraryUserId = owner.queries.useOpenResearchAccount().data?.user?.id;
-  // A `/` in the query browses the checkout, so papers and chats sit that out.
   const searchesBeyondFiles = mentionQuery !== null && !mentionQuery.includes("/");
   const paperSearch = useDebouncedValue(mentionQuery ?? "", 200);
   const mentionPapers = useQuery({
@@ -5489,21 +5142,15 @@ export function ChatPanel({
       }))
       .filter((chat) => chat.title.toLowerCase().includes(needle))
       .slice(0, 3);
-    // Room for every section above the fold.
     return [...files.slice(0, papers.length + chats.length > 0 ? 4 : undefined), ...papers, ...chats];
   }, [mentionPool, mentionQuery, skillMenuDismissed, searchesBeyondFiles, mentionPapers.data, sessions, activeId, chatInfo]);
   const mentionMenuOpen = mentionMatches.length > 0;
   const mentionPaths = useMemo(() => new Set(mentionPool.map((candidate) => candidate.path)), [mentionPool]);
   const activeMentionIdx = Math.min(mentionIdx, Math.max(0, mentionMatches.length - 1));
   useEffect(() => setMentionIdx(0), [mentionQuery]);
-  // Reconcile the selected model's settings, including stale saved preferences.
   const composerSelection = deriveComposerSelection(acpModel && rawSelection ? { ...rawSelection, model: acpModel.currentValue } : rawSelection, activeHarness);
-  // Reasoning choices follow the *selected model*, not just the harness — an
-  // OpenCode model with no `variants` hides the picker entirely, and Codex's
-  // top tiers appear only on the models that accept them.
   const reasoning = reasoningFor(activeHarness, composerSelection?.model);
   const selectedModel = activeHarness?.models.find((model) => model.id === composerSelection?.model);
-  // A new chat starts only on a model its agent lists; a side chat runs its parent's.
   const canRun = !!activeHarness?.agentReady && (!!activeId || !!sideParentSessionId || !!selectedModel);
   // OpenCode reports a text-only model's image Read as both success and error, so refuse up front.
   const noImageInputError = selectedModel?.imageInput === false
@@ -5515,18 +5162,6 @@ export function ChatPanel({
   const imageInputError = imageInputBlocked || imageRefused ? noImageInputError : null;
   useEffect(() => setImageRefusedFor(null), [selectedModel?.id]);
 
-  // Editing the pickers: every change updates the sticky global preference —
-  // the config a "New session" composer opens with is whatever the user chose
-  // LAST, whether they chose it on an empty composer or inside a session. With
-  // a session open the change additionally lands as that session's unsent
-  // tweak (applied on the next send).
-  //
-  // The session override is *merged*, never replaced. It has to be: the pickers
-  // build their `next` by spreading `composerSelection`, whose reasoning level
-  // is a reconciled value rather than the session's stored one. Replacing would
-  // let a change on one axis pin a reconciled value on another — picking a
-  // permission mode would write a reasoning level the user never chose, and the
-  // next send would persist it over their real setting.
   const invalidatePendingRetry = () => {
     if (pendingClientTurn.current) pendingClientTurn.current.invalidated = true;
     pendingClientTurn.current = null;
@@ -5598,13 +5233,10 @@ export function ChatPanel({
   };
   const setPermissionMode = (id: string) => withFullAccess(id === "bypassPermissions", () => applyPermissionMode(id));
   const applyPermissionMode = (id: string) => {
-    // The running session keeps its own mode until the pick takes over.
     if (pendingAgent) {
       setSessionOverride((current) => ({ ...current, permissionMode: id }));
       return;
     }
-    // Plan is session-scoped. Claude exposes it in the permission dropdown,
-    // but it must not become the saved default for future sessions.
     if (id === "plan" && activeHarness?.id === "claude-code") {
       if (composerSelection?.permissionMode !== id) invalidatePendingRetry();
       setRecoveryOverrides((current) => ({ ...current, permissionMode: id }));
@@ -5636,7 +5268,6 @@ export function ChatPanel({
         setSettingsError(m.chat_update_permissions_failed());
       });
   };
-  /** Runs `then` once Claude may bypass permissions: as root that first needs the user's confirmation, kept per machine. */
   const withFullAccess = (bypass: boolean, then: () => void, cancel?: () => void) => {
     if (!bypass || activeHarness?.id !== "claude-code" || !activeHarness.fullAccessNeedsRootConsent) { then(); return; }
     workspace.dialogs.showConfirmDialog({
@@ -5726,14 +5357,12 @@ export function ChatPanel({
     }
   }
 
-  /** Returns whether the command took focus for itself (a picker or dialog). */
   function runComposerCommand(name: ComposerCommandName, argument = ""): boolean {
     switch (name) {
       case "plan":
         void togglePlanMode();
         return false;
       case "new":
-        // In a side chat, a new chat is another side chat off the same parent.
         if (embedded) {
           const parent = openSession?.sideParentSessionId ?? sideParentSessionId;
           if (parent) onOpenSideChat?.(parent, "");
@@ -5796,7 +5425,6 @@ export function ChatPanel({
     else onOpenSideChat(openSession.id, question);
   }
 
-  /** Adopt a chat from an agent's own CLI into this project, then open it. */
   async function importChat(chat: NativeChat) {
     setSettingsError(null);
     const visit = projectVisitRef.current;
@@ -5812,8 +5440,6 @@ export function ChatPanel({
     }
   }
 
-  /** `/goal <text>` sets, `/goal clear` clears, and a bare `/goal` reports what
-   * the agent is currently working toward. */
   async function setGoal(argument: string) {
     const wanted = argument.trim();
     if (!wanted) {
@@ -5825,8 +5451,6 @@ export function ChatPanel({
     const inSourceScope = () => composerScopeRef.current.activeId === sourceScope.activeId;
     setSettingsError(null);
     let sessionId = activeId;
-    // Declaring the goal before the first message is the natural moment for it,
-    // so an empty composer gets a session rather than losing the goal.
     if (!sessionId) {
       if (!canRun || !composerSelection) {
         setSettingsError(m.chat_selected_harness_unavailable());
@@ -5852,8 +5476,6 @@ export function ChatPanel({
     }
   }
 
-  /** Compaction runs in the backend; its progress is the transcript row it
-   * publishes over SSE, so only a failure needs a toast. */
   async function compactSession() {
     if (!activeHarness?.supportsCompaction) return;
     const sessionId = activeId;
@@ -5866,7 +5488,6 @@ export function ChatPanel({
       return;
     }
     setSettingsError(null);
-    // Compacting unarchives the session, so the archived filter would hide it.
     if (sessionFilter === "archived") setSessionFilter("active");
     const sourceScope = composerScopeRef.current;
     try {
@@ -5887,8 +5508,6 @@ export function ChatPanel({
     composerRef.current?.setText(next.text, next.cursor);
   }
 
-  /** Drop every trace of a session — the local row, the open-thread selection,
-   * and the cached transcript. Used on delete (ours or another dashboard's). */
   const forgetSession = useCallback((sessionId: string) => {
     removeCachedSession(sessionId);
     composerStashes.delete(`${stashScope}${sessionId}`);
@@ -5897,8 +5516,6 @@ export function ChatPanel({
     if (composerScopeRef.current.projectId === projectId
       && composerScopeRef.current.activeId === sessionId
       && composerScopeRef.current.mainView === "chat") {
-      // The session is gone — its composer dies with it. Cleared in the same
-      // batch as the navigation so the stash cleanup can't resurrect the key.
       setDraft("");
       setAttachments([]);
       setAnnotations([]);
@@ -5908,7 +5525,6 @@ export function ChatPanel({
     seenTitles.current.delete(sessionId);
   }, [removeCachedSession, composerStashes, stashScope, projectId, workspace.unread]);
 
-  // Reconcile deletions and title animations after missed session events.
   const syncSessionList = useCallback(async (force = false): Promise<ChatSession[] | null> => {
     // Snapshot BEFORE the fetch: a session created while the request is in
     // flight is absent from the response but also absent here, so it can
@@ -5941,7 +5557,6 @@ export function ChatPanel({
     [projectId, isCurrentScope, sessionsOptions.queryKey, queryClient, getChatMessagesQuery, syncSessionList],
   );
 
-  // Reset everything when the project changes.
   useEffect(() => {
     if (projectId === DEMO_PROJECT_ID) {
       const readDemoSessions = loadReadDemoSessions();
@@ -5967,10 +5582,6 @@ export function ChatPanel({
           }
           if (ev.session.projectId !== projectId) return;
           if (deletedSessionIds.has(ev.session.id)) return;
-          // A generated title landing on a session already on screen is the
-          // auto-title arriving — reveal it. A session we've never seen is
-          // skipped on purpose: a list load or a newly created row must not
-          // animate a title that was simply always there.
           const known = seenTitles.current.has(ev.session.id);
           const changed = seenTitles.current.get(ev.session.id) !== ev.session.title;
           seenTitles.current.set(ev.session.id, ev.session.title);
@@ -5980,7 +5591,6 @@ export function ChatPanel({
               next.set(ev.session.id, (cur.get(ev.session.id) ?? 0) + 1);
               return next;
             });
-            // Drop the flag once the sweep is over so later remounts don't replay it.
             window.setTimeout(() => {
               setTitleReveals((cur) => {
                 if (!cur.has(ev.session.id)) return cur;
@@ -6003,8 +5613,6 @@ export function ChatPanel({
     if (event.type === "reconnected") void syncSessionList(true);
   }), [onChatEvent, syncSessionList]);
 
-  // Every fork stays loaded; only the branch on screen drives the transcript,
-  // the streaming tail, and the pending-permission lookup.
   const allMessages = activeId ? (state.messagesBySession[activeId] ?? NO_MESSAGES) : NO_MESSAGES;
   const activeLeafId = activeId ? (state.activeLeafBySession[activeId] ?? null) : null;
   activeLeafRef.current = activeLeafId;
@@ -6018,8 +5626,6 @@ export function ChatPanel({
 
   const busy = activeId ? state.busySessions.has(activeId) : false;
 
-  // The agent's last model response warmed its prompt cache; past the lifetime it reported,
-  // the next message would reread the whole chat at full price, so the composer offers to compact first.
   const contextUsage = openSession?.contextUsage;
   const cacheWarmUntil = (contextUsage?.usedTokens ?? 0) >= COLD_COMPACT_MIN_TOKENS
     && contextUsage?.cacheTtlSecs && contextUsage.cacheWarmedAt
@@ -6039,9 +5645,6 @@ export function ChatPanel({
   const canFork = !busy && !!activeHarness?.agentReady;
   const hasPendingTailTool = busy && streamTailTool(messages) != null;
   const hasStreamingText = busy && streamTailIsText(messages);
-  // Messages the user parked behind the running turn (oldest first), and steers
-  // its agent has not read yet. Populated by chat.queued events and the seed
-  // snapshot; a parked one runs when its turn ends.
   const queueItems = activeId ? state.queuedBySession[activeId] : undefined;
   const [queued, unreadSteers] = useMemo(() => {
     const items = queueItems ?? [];
@@ -6084,7 +5687,6 @@ export function ChatPanel({
     }
   }, [queued]);
   const historyLoading = !!activeId && historyQuery.isPending;
-  // Async questions can await an answer while the agent continues working.
   const awaitingInput = busy && messages.some((message) => message.parts.some(
     (part) => part.type === "prompt" && part.prompt && !part.prompt.resolved && part.prompt.nativeId,
   ));
@@ -6093,14 +5695,11 @@ export function ChatPanel({
   )), [messages, busy]);
   const activeSession = openSession;
   const ancestors = embedded || !onOpenDelegate ? [] : delegateAncestors(sessions, activeSession);
-  // Once the user writes in a delegate, whether it still reports to its parent is theirs to decide.
   const steeringDelegate = Boolean(activeSession?.delegate?.notifies) && (draft.trim() !== ""
     || messages.some((message) => message.parts.some((part) =>
       (part.type === "steer" || (message.role === "user" && part.type === "text")) && Boolean(part.text) && !part.orx)));
-  // Nonce while the open session's title is mid-reveal; undefined = static.
   const activeTitleReveal = activeSession ? titleReveals.get(activeSession.id) : undefined;
 
-  // Shell exchanges don't start a new agent turn or resolve its pending plan.
   const pendingPlan = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
       if (messages[i].role === "user" && !shellExchangePart(messages[i])) break;
@@ -6122,8 +5721,6 @@ export function ChatPanel({
     const resolved = resolveComposerCommand(name);
     const command = commands.find((candidate) => candidate.name === canonicalSkillName(resolved ?? name));
     if (!command || command.source !== "command") return !!command;
-    // Chip a command only where it would run: plan composes with a prompt, the
-    // rest are whole-message commands and are otherwise ordinary prose.
     if (resolved && takesArgument(resolved)) {
       return resolved === "plan" || draft.trim().toLowerCase().startsWith(`/${name}`);
     }
@@ -6149,17 +5746,10 @@ export function ChatPanel({
     attachment: (id) => attachments.find((attachment) => attachment.id === id),
   }), [knownCommand, commands, bashMode, mentionPaths, attachments, citedInDraft, chatInfo]);
 
-  /** Sent messages keep any command token as prose — it was never intercepted. */
   const transcriptSkills = useMemo(
     () => commands.filter((command) => command.source !== "command"),
     [commands],
   );
-  // A submitted plan revision, until its replacement card arrives: hides the
-  // outgoing card's strip so it never sits there looking actionable while
-  // the model rewrites the plan (the transcript's Working… spinner is the
-  // feedback). Cleared when the session's turn ends or a DIFFERENT plan card
-  // shows up in the same session — pendingPlan derives from the ACTIVE
-  // session, so the replaced check must not fire on a session switch.
   const [revising, setRevising] = useState<{ sessionId: string; promptId: string } | null>(null);
   const revisingPlan = revising && revising.sessionId === activeId ? revising : null;
   useEffect(() => {
@@ -6171,7 +5761,6 @@ export function ChatPanel({
   }, [revising, pendingPlan, state.busySessions, activeId]);
 
   const pendingPermission = useMemo(() => firstPendingPermission(messages), [messages]);
-  // Held prompts must be answered before steering the running turn.
   const canSteerTurn =
     busy &&
     !!activeHarness?.supportsSteering &&
@@ -6179,16 +5768,11 @@ export function ChatPanel({
     !pendingPlan &&
     !awaitingInput &&
     !pendingPermission;
-  // Enter hands the message to the running turn. Attachments still park (only
-  // a full turn builds their on-disk preamble).
   const steering =
     canSteerTurn &&
     cited.attachments.length === 0 &&
     annotations.length === 0;
 
-  // Plan opens are stamped with the session like file opens are. Memoized
-  // (along with openFileInSession and respond below) so the memoized Message
-  // rows don't all re-render on every streaming tick.
   const openPlan = useMemo(
     () =>
       onOpenPlan && activeId
@@ -6207,8 +5791,6 @@ export function ChatPanel({
     [onOpenSubagent, activeId],
   );
 
-  // File opens resolve against the active session's worktree — the agent runs
-  // there, so that's where its paths point.
   const openFileInSession = useMemo(
     () =>
       onOpenFile &&
@@ -6222,9 +5804,6 @@ export function ChatPanel({
     [onOpenFile, activeId],
   );
 
-  // Drop any unsent composer tweak when switching sessions, so it never bleeds
-  // from one session's pickers onto another's. A hidden machine's effects rerun
-  // when it is shown again, so only a real session change resets them.
   const overridesSession = useRef<string | null | undefined>(undefined);
   const queuedBySessionRef = useRef(state.queuedBySession);
   queuedBySessionRef.current = state.queuedBySession;
@@ -6244,7 +5823,6 @@ export function ChatPanel({
     setSettingsError(null);
   }, [activeId]);
 
-  // A launch belongs to its new-chat route until the created chat's route takes over, and ends once the user leaves either.
   const launchHere = mainView === "chat" && launch?.projectId === projectId
     && (activeId === launch.sessionId || (activeId === null && !launch.reached));
   if (launch && !launch.left && !launchHere) setLaunch({ ...launch, left: true });
@@ -6252,19 +5830,16 @@ export function ChatPanel({
   const launching = launch && !launch.left && launchHere ? launch : null;
   const launchingMessage = launching?.message;
   const launchMessages = useMemo(() => launchingMessage ? [launchingMessage] : null, [launchingMessage]);
-  // A chat's first turn sets up its checkout before the agent says anything.
   const firstTurnStarting = launching !== null || (busy && allMessages.length === 1);
   const statusLine = firstTurnStarting ? (activeSession?.sideParentSessionId || sideParentSessionId ? m.chat_starting() : m.chat_setting_up_worktree())
     : busy && !awaitingInput && !hasPendingTailTool && !hasStreamingText ? m.chat_thinking() : null;
   const statusLineRef = useRef<HTMLDivElement>(null);
-  /** Finds the message a send just added, and keeps finding it as the server's copy replaces the local one. */
   const sentTail = () => {
     let sent: string | null = null;
     return (started: boolean) => {
       const bubble = [...threadInnerRef.current?.querySelectorAll(".msg-user") ?? []].at(-1);
       const row = bubble?.closest<HTMLElement>("[data-message-id]");
       if (!bubble || !row) return null;
-      // Only the local copy starts a rise; after that, only a row with the same text, never another chat's prompt.
       if (started ? bubble.textContent !== sent : !row.dataset.messageId?.startsWith(LOCAL_PREFIX)) return null;
       sent = bubble.textContent;
       const status = statusLineRef.current;
@@ -6272,17 +5847,12 @@ export function ChatPanel({
     };
   };
 
-  // Opening a session or returning from settings starts pinned at the latest messages.
   const threadMounted = launching !== null || (mainView === "chat" && (messages.length > 0 || busy));
 
-  // Keyed by project so a switch never shows another project's prompts; a
-  // harness or model switch keeps them, and only a failed harness is retried.
   const starterHarness = composerSelection?.harness ?? null;
   const starterModel = composerSelection?.model ?? null;
   const historyError = !historyQuery.data ? historyQuery.error : null;
-  // A chat without a project has no project to suggest a start from.
   const starterVisible = mainView === "chat" && !embedded && !threadMounted && !contentLoading && !contentError && !historyLoading && !historyError && !currentProject?.scratch;
-  // A new project stays one after the user names it, until it has a chat or they open another; any other empty project is an ordinary one.
   const newProjectId = useRef<string | undefined>(undefined);
   if (currentProject?.unnamed) newProjectId.current = currentProject.id;
   else if (activeId || newProjectId.current !== currentProject?.id) newProjectId.current = undefined;
@@ -6296,16 +5866,12 @@ export function ChatPanel({
     : starterQuery.data?.blank ? blankStarterPrompts()
       : (starterQuery.data?.prompts ?? null);
   const starterLoading = starterVisible && starterHarness !== null && starterQuery.isPending;
-  // The demo project is the only surface that isn't a user-created project.
   const telemetrySurface: FirstActionSurface =
     projectId === DEMO_PROJECT_ID ? "demo" : "project";
   const applyStarterPrompt = (prompt: string) => {
     setSkillMenuDismissed(false);
     composerRef.current?.setText(prompt, prompt.length);
   };
-  // Seeds without taking focus; focus may still belong to the welcome dialog.
-  // Declared after the stash-restore effect so `current` below is the scope's
-  // just-restored draft.
   useEffect(() => {
     if (!composerPrefill) return;
     setDraft((current) => current || composerPrefill);
@@ -6326,7 +5892,6 @@ export function ChatPanel({
   const updateTranscriptBottom = useCallback((el: HTMLDivElement) => {
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
     const atBottom = distance < 60;
-    // Wheels, keys, focus moves and screen readers scroll unannounced; only the virtualizer's own scrolls are recorded.
     const programmatic = programmaticScroll.current !== null && Math.abs(el.scrollTop - programmaticScroll.current) <= 1;
     const movedUp = el.scrollTop < lastTranscriptTop.current;
     // Chromium can reset the offset while the pane resizes; that is no user scroll, and the resize re-pins.
@@ -6335,7 +5900,6 @@ export function ChatPanel({
     programmaticScroll.current = null;
     lastTranscriptTop.current = el.scrollTop;
     lastTranscriptSize.current = size;
-    // Trackpads scroll a pixel at a time, so any upward scroll lets go before the next resize re-pins it.
     if (!programmatic && !resized) stickToBottom.current = distance <= 1 || (atBottom && !movedUp);
     setTranscriptAtBottom(atBottom);
   }, []);
@@ -6351,10 +5915,8 @@ export function ChatPanel({
     const el = threadRef.current;
     const inner = threadInnerRef.current;
     if (!el || !inner) return;
-    // Virtual rows anchor their own growth; viewport and footer changes need the same pin.
     const observer = new ResizeObserver(() => {
       if (stickToBottom.current) scrollToEndRef.current?.();
-      // Disclosure animation must not re-pin while its first frames remain near the bottom.
       else setTranscriptAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 60);
     });
     observer.observe(el);
@@ -6367,11 +5929,8 @@ export function ChatPanel({
     pinTranscriptToBottom();
   }, [pinTranscriptToBottom]);
 
-  /** `queue` (the ⌘/Ctrl+Enter chord) parks the message even on a harness that steers. */
   async function send({ queue = false, starter, takeoverConfirmed = false }: { queue?: boolean; starter?: string; takeoverConfirmed?: boolean } = {}) {
     if (switchingAgent) return;
-    // Slash tokens stay in the wire form: the server resolves every selected
-    // skill and supplies this exact message as their shared request context.
     const originalText = (starter ?? draft).trim();
     const composerCommand = starter === undefined
       ? parseComposerCommand(originalText, planActivation)
@@ -6431,7 +5990,6 @@ export function ChatPanel({
     const planPermissionMode = planRequested && activeHarness?.id === "claude-code"
       ? toggledPlanMode ? "plan" : "auto"
       : undefined;
-    // Attachments travel in the order the text cites them.
     const sending = citedAttachments(composerCommand ? composerCommand.prompt : originalText, attachments);
     const { text } = sending;
     const pending = sending.attachments;
@@ -6540,14 +6098,12 @@ export function ChatPanel({
     const takeover = openSession && effective && (effective.harness !== openSession.harness
       || (effective.profile ?? null) !== (openSession.profile ?? null)) ? effective : undefined;
     const mode = retry ? retry.mode : busy && steering && !queue && !takeover && !planRequested && !goalRequested ? "steer" : null;
-    // The compaction holds the turn, so the message parks behind it and runs on the compacted chat.
     const compactFirst = autoCompactOffered && !fullContext && !retry && !takeover;
     const turnOpts = retry?.options ?? (effective ? {
       agent: takeover,
       model: effective.model,
       serviceTier: effective.serviceTier,
       permissionMode: effective.permissionMode,
-      // A persisted plan toggle must reach the running turn's settings check.
       planMode: busy && planActivation === "command" ? (independentPlanMode ?? openSession?.planMode) : independentPlanMode,
       reasoningLevel: effective.reasoningLevel,
     } : {});
@@ -6586,12 +6142,6 @@ export function ChatPanel({
       setImageRefusedFor(null);
     };
     if (busy || turnOpts.agent || compactFirst) {
-      // A turn is already running. Steering hands the message to it now, and
-      // the delivered text comes back inline on the assistant message. Parking
-      // (no steering support, or the queue chord) instead runs it when the turn
-      // ends: the server enqueues it and echoes chat.queued to render the chip
-      // — no optimistic transcript bubble, since it hasn't run yet. A takeover
-      // parks at the head of the queue and stops the turn.
       if (!activeId || !activeHarness?.agentReady) {
         clearFailedPlanCommand();
         return;
@@ -6609,7 +6159,6 @@ export function ChatPanel({
         }, 3000);
       }
       clearComposer();
-      // A takeover keeps its pick until the server takes it, so a retry goes to the same agent.
       if (inSourceScope() && !turnOpts.agent) setSessionOverride({});
       const images: ChatImageAttachment[] = pending.map((a) => ({
         mediaType: a.mediaType,
@@ -6622,7 +6171,6 @@ export function ChatPanel({
           if (compactFirst) {
             const { message } = await mutCompactChatSession.runAsHeadlessPromise(workspace, sid, {});
             dispatch({ type: "upsertMessage", sessionId: sid, message, onlyIfMissing: true });
-            // Compacting unarchives the session, so the archived filter would hide it.
             if (inSourceScope() && sessionFilter === "archived") setSessionFilter("active");
           }
           await persistMessageGoal(sid);
@@ -6667,8 +6215,6 @@ export function ChatPanel({
       if (activeHarness?.agentReady) setModelPickerRequest((request) => request + 1);
       return;
     }
-    // `composerSelection` already resolves to the open session's settings (+ any
-    // unsent tweak) or, for a new session, the global preference.
     if (!effective) {
       clearFailedPlanCommand();
       return;
@@ -6676,9 +6222,6 @@ export function ChatPanel({
     let sid = activeId;
     let submitted = false as boolean;
     try {
-      // Clear before the first await — once the scope can move, a stash
-      // cleanup must never see the sent text still in the composer. Failure
-      // paths below restore it via restoreComposer().
       clearComposer();
       preparingSend.current = true;
       try {
@@ -6698,8 +6241,6 @@ export function ChatPanel({
         if (!isCurrentScope(sessionsOptions.queryKey)) return;
         const historySid = sid;
         const history = getChatMessagesQuery(historySid);
-        // Join pending repair even when it has published an intermediate snapshot. A live invalidation
-        // (e.g. SSE reconnect) can cancel the joined read; retrying joins its replacement or reads the cache.
         const awaitHistory = (): Promise<unknown> => queryClient.fetchQuery({
           ...history,
           ...(queryClient.getQueryState(history.queryKey)?.fetchStatus === "fetching" ? { staleTime: 0 } : {}),
@@ -6710,7 +6251,6 @@ export function ChatPanel({
         await awaitHistory();
       } finally {
         preparingSend.current = false;
-        // Same tick as the optimistic message below, so the handoff never paints between them.
         setLaunch(null);
       }
       if (!isCurrentScope(sessionsOptions.queryKey) || deletedSessionIds.has(sid)
@@ -6727,13 +6267,7 @@ export function ChatPanel({
         dispatch({ type: "busy", sessionId: sid, busy: true });
       }
       if (inSourceScope()) pinTranscriptToBottom();
-      // The session being sent to is never archived after this turn (new ones
-      // start active; existing ones are unarchived server-side by activity) —
-      // leave the Archived-only view so its row stays visible.
       if (inSourceScope() && sessionFilter === "archived") setSessionFilter("active");
-      // A takeover parked above, so `effective.harness` is the target session's
-      // and these overrides are valid — the backend persists them as the
-      // session's sticky settings. Clear the unsent tweak now.
       if (inSourceScope()) setSessionOverride({});
       const images: ChatImageAttachment[] = pending.map((a) => ({
         mediaType: a.mediaType,
@@ -6790,7 +6324,6 @@ export function ChatPanel({
     }
   }
 
-  /** Create the session a first message (or `!` command) lands in and open it. */
   async function openNewSession(selection: ModelSelection, planMode: boolean | undefined, launchMessage?: ChatMessage) {
     const scope = composerScopeRef.current;
     const visit = projectVisitRef.current;
@@ -6809,14 +6342,12 @@ export function ChatPanel({
     if (sideParentSessionId && draftLitSources !== null) {
       await mutSetChatLitSources.runAsHeadlessPromise(workspace, session.id, draftLitSources, {});
     }
-    // A chat without a project can land in a scratch project of its own.
     const here = session.projectId === projectId;
     if (here && isCurrentScope(sessionsOptions.queryKey) && projectVisitRef.current === visit) {
       setSessions((cur) => [session, ...cur.filter((row) => row.id !== session.id)]);
       if (!queryClient.getQueryData(sessionsOptions.queryKey)) void syncSessionList(true);
     }
     if (isCurrentScope(sessionsOptions.queryKey) && projectVisitRef.current === visit && composerScopeRef.current === scope) {
-      // Synchronous, so no frame shows the new route without the launch it continues.
       if (launchMessage) flushSync(() => setLaunch((current) => current?.message === launchMessage ? { ...current, sessionId: session.id } : current));
       onActiveSessionChangeRef.current(session.id, { replace: true, projectId: session.projectId, launching: Boolean(launchMessage) });
       composerScopeRef.current = { ...scope, activeId: session.id };
@@ -6829,8 +6360,6 @@ export function ChatPanel({
     composerRef.current?.setText(next, next.length);
   }
 
-  /** Enter in bash mode: run the command where the agent works and show the
-   * exchange on the branch. A new chat gets its session first, as send() does. */
   async function runShell() {
     if (switchingAgent) return;
     const command = shellCommand;
@@ -6939,8 +6468,6 @@ export function ChatPanel({
   const usageLimit = usage?.limits?.find(accountOf);
   const limitTimerStopped = openSession?.limitTimerStopped ?? false;
 
-  // A compaction holds the turn slot, so the message sent during it waits only on that and reads like a steer.
-  // A finished one still counts until the queue drains, unless a usage limit holds the queue.
   const compaction = messages.at(-1)?.parts.find((part) => part.tool === "compacted")?.state?.status;
   const compacting = compaction === "running" || (compaction === "completed" && !usageLimit && !limitTimerStopped);
   const sentBehindCompaction = compacting && queued[0] && (queued[0].dispatchState ?? "queued") === "queued" ? queued[0] : null;
@@ -6952,13 +6479,11 @@ export function ChatPanel({
   const signedOutTurn = composerSignedOut && messages.at(-1)?.parts.find((part) => part.id === "turn-recovery" && isSignInFailure(part));
   const signInTurn = signedOutTurn ? signedOutTurn.state?.input : undefined;
   const signInRecovery = parseRecoveryAction(signInTurn?.recoveryAction);
-  // Without a sign-in here, the composer keeps the agent's note and its command.
   const composerSignIn = composerSignedOut ? signIn(activeHarness, () => {
     if (signInTurn?.turnId && (signInRecovery === "retry" || signInRecovery === "continue")) {
       void recoverFailedTurn(signInTurn.turnId, signInRecovery);
     }
   }) : undefined;
-  /** The agent or account a failure ran on; a failure saved before it was named is the chat's own. */
   const failedAgent = (input: FailureInput) => input.harness
     ? selectionHarness(harnesses, { harness: input.harness, profile: input.profile ?? null }) ?? (input.harness === activeHarness?.id ? activeHarness : undefined)
     : activeHarness;
@@ -6968,7 +6493,6 @@ export function ChatPanel({
       if (cause === "sign_in") {
         const agent = failedAgent(input);
         const action = parseRecoveryAction(input.recoveryAction);
-        // A ready agent may still hold the token the turn saw rejected, so Sign in stays beside Retry.
         if (agent && harnessKey(agent) === harnessKey(activeHarness) && composerSignIn) return undefined;
         return signIn(agent, () => { if (input.turnId && (action === "retry" || action === "continue")) void recoverFailedTurn(input.turnId, action); });
       }
@@ -6993,12 +6517,8 @@ export function ChatPanel({
     [workspace, activeId, projectId, busy, activeHarness?.agentReady, pinTranscriptToBottom, dispatch],
   );
 
-  /** Show a different fork. The server descends to that branch's newest tip and
-   * echoes the real leaf back over chat.branch. */
   const selectBranch = useCallback(
     (leafId: string) => {
-      // Moving the branch pointer out from under a running turn would land that
-      // turn's reply on whichever branch the pointer stopped at.
       if (!activeId || busy) return;
       const sid = activeId;
       mutSelectChatBranch.runWithOptions(workspace, sid, leafId, {
@@ -7038,9 +6558,6 @@ export function ChatPanel({
     const message = allMessages.find((message) => message.id === focusedMessage.messageId);
     return message && findPartById(message.parts, focusedMessage.partId);
   }, [focusedMessage, activeId, allMessages]);
-  /** Deliver a card answer; resolves `false` when delivery failed (so a
-   * caller can e.g. restore a consumed draft). Stable per session so the
-   * memoized Message rows don't re-render on unrelated state changes. */
   const allMessagesRef = useRef(allMessages);
   allMessagesRef.current = allMessages;
   const respond = useCallback(
@@ -7050,7 +6567,6 @@ export function ChatPanel({
         showAlert(error instanceof Error ? error.message : String(error), "error");
         return false;
       });
-      // An end-turn Claude approval resumes under bypass permissions.
       const endTurnApproval = () => {
         const prompt = allMessagesRef.current
           .map((message) => findPartById(message.parts, answer.promptId))
@@ -7155,7 +6671,6 @@ export function ChatPanel({
     const title = session.title?.trim() || m.chat_untitled();
     const unnamed = (machine?.projects ?? sidebarProjects).find((project) => project.id === session.projectId)?.unnamed;
     const siblings = queryClient.getQueryData(target.queries.listChatSessionsQuery(session.projectId).queryKey)?.filter((row) => row.id !== session.id && !row.sideParentSessionId);
-    // The last chat of an unnamed project takes the project with it.
     const lastOfUnnamed = unnamed && !siblings?.length;
     showConfirmDialog({
       title: m.chat_panel_delete(),
@@ -7169,7 +6684,6 @@ export function ChatPanel({
         const active = !machine && session.id === activeId;
         if (active && !lastOfUnnamed) onActiveSessionChangeRef.current(null, { replace: true });
         mutDeleteChatSession.runWithOptions(target, session, { onSuccessData: () => {
-          // Another machine's chat leaves its caches through that machine's own `chat.session.deleted`.
           if (!machine) forgetSession(session.id);
           if (!lastOfUnnamed) return;
           target.setScopedQueryData(target.queries.listProjectsQuery().queryKey, (rows) => rows?.filter((row) => row.id !== session.projectId));
@@ -7185,7 +6699,6 @@ export function ChatPanel({
     requestNewChatFocus(projectId);
     onActiveSessionChange(null);
   }, [onActiveSessionChange, projectId, requestNewChatFocus]);
-  /** A new chat without a project gets a scratch project of its own. */
   const startScratchChat = useCallback(async () => {
     try {
       const project = await mutCreateScratchProject.runAsHeadlessPromise(workspace, {});
@@ -7196,14 +6709,12 @@ export function ChatPanel({
       showAlert(error instanceof Error ? error.message : String(error), "error");
     }
   }, [onActiveSessionChange, workspace, requestNewChatFocus]);
-  /** A new chat in `target`; an unnamed project holds one chat, so it gets a new project instead. */
   const startChatIn = useCallback((target: string) => {
     if (sidebarProjects.find((project) => project.id === target)?.unnamed) return void startScratchChat();
     setSessionFilter("active");
     requestNewChatFocus(target);
     onActiveSessionChange(null, { projectId: target });
   }, [onActiveSessionChange, sidebarProjects, startScratchChat, requestNewChatFocus]);
-  /** The sidebar's New chat goes where work happened last. */
   const startNewTask = useCallback(async () => {
     try {
       const activity = await queryClient.fetchQuery({ ...listProjectActivityQuery(), staleTime: 0 });
@@ -7285,7 +6796,6 @@ export function ChatPanel({
   const chatWaiting = ({ machine, session }: InboxChat) => machine ? session.awaitingInput === true : sessionWaiting(session);
   const chatRuns = ({ machine, session }: InboxChat) => (machine?.runsBySession ?? runsBySession).get(session.id) ?? EMPTY_RUNS;
   const atWork = (chat: InboxChat) => chatStatusWorking(chatStatus(chat.session, chatBusy(chat), chatWaiting(chat), chatRuns(chat)));
-  /** Every open chat not at work on every machine, read whole from the servers in the inbox's order; throws when a page can't be read. */
   const inboxChats = async () => {
     const lists = await Promise.all([null, ...sidebarMachines.filter((_, index) => reachable[index])].map(async (machine) => {
       const read: ChatSession[] = [];
@@ -7313,15 +6823,12 @@ export function ChatPanel({
     return (await inboxChats()).filter((chat) => chat.session.updatedAt < cutoff);
   };
   const cleanupScanning = useRef(false);
-  // The first time the inbox shows, chats left alone for days can go straight to Done.
   const offerInboxCleanup = async () => {
     if (cleanupScanning.current) return;
     try {
       if (localStorage.getItem("sidebar-inbox-intro") === "seen") return;
-      // Pending until a scan succeeds, so a failed one is tried again on the next switch.
       localStorage.setItem("sidebar-inbox-intro", "pending");
     } catch { return; }
-    // Best-effort: a scan that fails asks again on the next switch.
     cleanupScanning.current = true;
     const stale = await idleChats().catch(() => null).finally(() => { cleanupScanning.current = false; });
     if (!stale) return;
@@ -7334,7 +6841,6 @@ export function ChatPanel({
       confirmLabel: m.sidebar_inbox_intro_confirm({ count }),
       cancelLabel: m.sidebar_inbox_intro_keep(),
       onCancel: "close",
-      // Read again from the newest render: a chat that resumed while the dialog was open stays put.
       onConfirm: () => sidebarActions.current.markIdleDone(),
     });
   };
@@ -7349,11 +6855,6 @@ export function ChatPanel({
       return project ? [{ machine, project, session }] : [];
     });
   };
-  /**
-   * Every machine's chats in one list, newest first. A machine with pages left could still hold a chat newer than
-   * one another machine loaded, so the list stops at the newest of their cursors, keeping the chat on screen and
-   * those at work, which a server lists first however old.
-   */
   const machinesChats = (lists: typeof openLists, archived: boolean) => {
     const chats = lists.flatMap((list, index) =>
       listedChats(list.data?.pages.flatMap((page) => page.sessions) ?? EMPTY_SESSIONS, archived, index ? sidebarMachines[index - 1] : null));
@@ -7369,14 +6870,11 @@ export function ChatPanel({
         retry: () => retryList(query) });
     }
   };
-  // Rows before this index hold at the rail's top while it is short; the rest, at least Done, hold at its foot.
   let inboxEnd = 0;
-  // Paging the open chats only needs to keep up with the rows above this index.
   let openEnd = 0;
   if (sidebarGrouping === "inbox") {
     const open = machinesChats(openLists, false);
     const working = open.filter(atWork);
-    // Newest first by creation, so streaming updates don't reshuffle what's running.
     working.sort((a, b) => b.session.createdAt - a.session.createdAt);
     const waiting = open.filter((chat) => !working.includes(chat));
 
@@ -7388,7 +6886,6 @@ export function ChatPanel({
     };
     const pushWorking = () => { if (working.length) pushSection("working", working); };
     const pushWaiting = () => {
-      // The loaded pages reach only as far as the rail has scrolled; the server counts the rest.
       const totals = openLists.map((list) => list.data?.pages[0]?.total);
       const openTotal = totals.every((total) => total !== undefined) ? totals.reduce((sum, total) => sum + total, 0) : undefined;
       const count = openTotal === undefined ? waiting.length : Math.max(waiting.length, openTotal - working.length);
@@ -7416,12 +6913,10 @@ export function ChatPanel({
       pushListStatus(doneLists[0], !done.length, m.chat_inbox_done_empty());
     }
 
-    // Mid-archive a chat is briefly in both lists; it stays where it was until the other list catches up.
     const seen = new Set<string>();
     const unique = sidebarRows.filter((row) => !("session" in row) || (!seen.has(sidebarRowKey(row)) && Boolean(seen.add(sidebarRowKey(row)))));
     sidebarRows.splice(0, sidebarRows.length, ...unique);
 
-    // Holds Working and a preview of Done at the rail's foot while the inbox is short; scrolling closes the gap first.
     const heightOf = (rows: SidebarRow[]) => rows.reduce((total, row) => total + sidebarRowHeight(row), 0);
     const height = heightOf(sidebarRows.slice(0, doneStart)) + Math.min(heightOf(sidebarRows.slice(doneStart)), DONE_PREVIEW_HEIGHT);
     if (height < railHeight) sidebarRows.splice(inboxEnd, 0, { kind: "spacer", height: railHeight - height });
@@ -7442,7 +6937,6 @@ export function ChatPanel({
     estimateSize: (index) => sidebarRowHeight(sidebarRows[index]),
     overscan: 5,
     rangeExtractor: (range) => {
-      // Pinned inbox rows and section headers stay on screen wherever the list is scrolled.
       const pinned = sidebarRows.flatMap((row, index) => row.kind === "section" || (inboxPinned && index < inboxEnd) ? [index] : []);
       const indexes = [...new Set([...pinned, ...railFlightIndexes, ...defaultRangeExtractor(range)])].sort((a, b) => a - b);
       const focused = sidebarRows.findIndex((row) => sidebarRowKey(row) === focusedSidebarRow);
@@ -7453,7 +6947,6 @@ export function ChatPanel({
 
   let railTop = 0;
   const railTops = sidebarRows.map((row) => (railTop += sidebarRowHeight(row)) - sidebarRowHeight(row));
-  // Rows glide between places, fade in when new and fade out where they were when gone.
   const railLayout = new Map(sidebarRows.map((row, index) => [sidebarRowKey(row), { row, top: railTops[index] }]));
   const railCommitted = useRef<{ grouping: SidebarGrouping; layout: typeof railLayout; scrollTop: number } | null>(null);
   const railGhosts = useRef(new Map<string, { row: SidebarRow; top: number }>());
@@ -7461,9 +6954,7 @@ export function ChatPanel({
   const railReducedMotion = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const railSameList = railCommitted.current?.grouping === sidebarGrouping && sidebarScrollable && !railReducedMotion;
   if (!railSameList) railGhosts.current.clear();
-  // A row leaving the screen stays mounted until it has slid out of view.
   const railFlight = useRef(new Map<string, number>());
-  // Where a row that left and came back in a later update was last drawn, to slide from.
   const railReturns = useRef(new Map<string, number>());
   const now = performance.now();
   for (const [key, until] of railFlight.current) if (until < now) railFlight.current.delete(key);
@@ -7473,7 +6964,6 @@ export function ChatPanel({
     railReturns.current.set(key, ghost.top);
     railFlight.current.set(key, now + RAIL_MOVE_MS);
   }
-  // The first rows to load appear in place, so nothing they replace is left to fade out.
   if (railSameList && railSettled(railCommitted.current!.layout)) {
     const viewTop = sidebarVirtualizer.scrollOffset ?? 0;
     for (const [key, was] of railCommitted.current?.layout ?? []) {
@@ -7487,9 +6977,7 @@ export function ChatPanel({
   const railFlightIndexes = sidebarRows.flatMap((row, index) => railFlight.current.has(sidebarRowKey(row)) ? [index] : []);
   const sidebarVirtualItems = sidebarVirtualizer.getVirtualItems();
 
-  // A section just opened scrolls into view far enough to show its first rows.
   const railReveal = useRef<RailSection | null>(null);
-  // Where each row was last drawn at rest, from the top of the rail's viewport.
   const railRest = useRef(new Map<string, number>());
   useLayoutEffect(() => {
     const previous = railCommitted.current;
@@ -7509,7 +6997,6 @@ export function ChatPanel({
       if (target > body.scrollTop) body.scrollTo({ top: target, behavior: railReducedMotion ? "instant" : "smooth" });
     }
 
-    // Rows are measured where they are drawn, so a row held by `sticky` moves from where it sits, not from its slot in the list.
     const viewTop = body.getBoundingClientRect().top;
     syncRailPins();
     const pinned = [...railPins.current?.querySelectorAll<HTMLElement>("[data-pin]") ?? []].filter((pin) => pin.style.visibility === "visible");
@@ -7541,9 +7028,7 @@ export function ChatPanel({
         el.animate([{ opacity: 0 }, { opacity: 1 }], { id: "rail-arrive", duration: RAIL_FADE_MS, delay, easing: "ease-out", fill: "backwards" });
         continue;
       }
-      // A row still fading in lands where it now belongs rather than flying there.
       if (el.getAnimations().some((animation) => animation.id === "rail-arrive")) continue;
-      // Start from where the row is drawn now, so a move that interrupts another doesn't jump.
       moves.push({ el, key, at, offset: was + drawn - at, from: returning ?? known });
     }
 
@@ -7551,13 +7036,10 @@ export function ChatPanel({
     const heightOf = (key: string) => sidebarRowHeight(railLayout.get(key)!.row);
     const offsets = new Map(moves.map(({ key, offset }) => [key, offset]));
     for (const { el, key, at, offset, from } of moves) {
-      // A move this one interrupts would otherwise keep sliding the row from where it was headed before.
       el.getAnimations().forEach((animation) => animation.cancel());
       if (Math.abs(offset) < 0.5) continue;
       el.animate([{ transform: `translateY(${offset}px)` }, { transform: "none" }], move);
 
-      // A row passing several others goes behind them: faint where it overlaps them, whole in the gap it lands in.
-      // Rows a mover slides past each pass it once; only the mover passes several.
       const to = railLayout.get(key)!.top;
       const passed = from === undefined ? 0 : [...railLayout].filter(([other, { top }]) => {
         const otherWas = previous.layout.get(other)?.top;
@@ -7580,7 +7062,6 @@ export function ChatPanel({
 
     railReturns.current.clear();
 
-    // A list that got shorter at its end clamps the scroll; leaving rows hold their place on screen.
     const scrolled = previous.scrollTop - body.scrollTop;
     for (const el of body.querySelectorAll<HTMLElement>("[data-rail-ghost]:not([data-fading])")) {
       el.dataset.fading = "";
@@ -7600,7 +7081,6 @@ export function ChatPanel({
   const pendingSidebarFocus = useRef<number | null>(null);
   useLayoutEffect(() => {
     if (pendingSidebarFocus.current === null) return;
-    // A pinned header has a copy in the list and one at the rail's foot; focus the one showing.
     const rows = railBodyRef.current?.parentElement?.querySelectorAll<HTMLElement>(`[data-index="${pendingSidebarFocus.current}"] [data-sidebar-keyboard-row]`) ?? [];
     const row = [...rows].find((el) => getComputedStyle(el).visibility !== "hidden");
     if (row) {
@@ -7608,7 +7088,6 @@ export function ChatPanel({
       row.focus();
     }
   });
-  // The visible range, not the rendered rows: pinned headers are always rendered.
   const lastVisibleIndex = sidebarVirtualizer.range?.endIndex ?? -1;
   const listReachableRef = useRef(listReachable);
   listReachableRef.current = listReachable;
@@ -7617,12 +7096,10 @@ export function ChatPanel({
     const page = (query: typeof flatSessions, end: number) => {
       if (lastVisibleIndex >= end - 6 && query.hasNextPage && !query.isFetching && !query.isError) void query.fetchNextPage();
     };
-    // A folded inbox never grows, so paging it would only read every page.
     if (!collapsedInbox.includes("inbox")) openLists.forEach((list, index) => { if (listReachableRef.current(index)) page(list, openEnd); });
     if (doneExpanded) doneLists.forEach((list, index) => { if (listReachableRef.current(index)) page(list, sidebarRows.length); });
   }, [sidebarGrouping, railOpen, embedded, lastVisibleIndex, openEnd, openLists, collapsedInbox, doneExpanded, doneLists, sidebarRows.length]);
   const sidebarMachine = (id: string | null) => sidebarMachines.find((machine) => machine.id === id) ?? null;
-  /** Shows `href` on another machine, connecting to it first when it was disconnected. */
   const showOn = (machine: string, href: string) => {
     machineSelection.open(machine, href).catch((error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error"));
   };
@@ -7682,7 +7159,6 @@ export function ChatPanel({
     markIdleDone: async () => (await idleChats()).forEach((chat) => setArchived(chat.session, true, false, chat.machine)),
     moveToProject: (s, project, machine) => {
       const target = sidebarMachine(machine);
-      // The new project's folder is on the chat's machine, so its dialog opens there.
       if (target) showOn(target.id, taskLocation(project.id, s.id));
       showCreateProject(target?.workspace ?? workspace, project, s);
     },
@@ -7691,16 +7167,12 @@ export function ChatPanel({
   const openRuntimeDetails = useCallback(() => onSelectMainView("openresearch"), [onSelectMainView]);
   const openSettings = useCallback(() => onSelectMainView("settings"), [onSelectMainView]);
 
-  /** How far above the rail's foot a section header pins: on the headers of the sections after it. */
   const railStickyBottom = (section: RailSection) => {
     const start = sidebarRows.findIndex((row) => row.kind === "section" && row.section === section);
     return sidebarRows.slice(start + 1).reduce((height, row) => height + (row.kind === "section" ? sidebarRowHeight(row) : 0), 0);
   };
   const railGap = inboxPinned ? sidebarVirtualizer.measurementsCache[inboxEnd]?.size ?? 0 : 0;
 
-  // Section headers below the fold pin to the rail's foot in a layer outside the scroller, which fades
-  // the rows out beneath them; a mask, unlike a fill, works over the window material. Scrolling updates
-  // which are pinned straight from the scroll event, so the handoff doesn't wait for a render.
   const railPins = useRef<HTMLDivElement>(null);
   const railPinState = useRef({ rows: sidebarRows, tops: railTops });
   railPinState.current = { rows: sidebarRows, tops: railTops };
@@ -7719,7 +7191,6 @@ export function ChatPanel({
       pinned.add(row.section);
       below += sidebarRowHeight(row);
     }
-    // One copy of a header shows at a time: the pinned one, or the one in the list.
     for (const pin of pins.querySelectorAll<HTMLElement>("[data-pin]")) {
       const shown = pinned.has(pin.dataset.pin!);
       pin.style.visibility = shown ? "visible" : "hidden";
@@ -7773,7 +7244,6 @@ export function ChatPanel({
       };
       const toggle = () => {
         const body = railBodyRef.current;
-        // A header pinned to the rail's foot opens and shows its section instead of folding it away unseen.
         const pinned = body && top + sidebarRowHeight(row) > body.scrollTop + body.clientHeight - railStickyBottom(row.section) + 1;
         if (row.collapsed || pinned) {
           setCollapsed(false);
@@ -7942,7 +7412,6 @@ export function ChatPanel({
           setFocusedSidebarRow(sidebarRowKey(rows[index]));
           const body = railBodyRef.current;
           if (sidebarScrollable && body && rows[index].kind !== "section") {
-            // Keep the row clear of the headers pinned over the rail's foot.
             const covered = Number.parseFloat(body.style.getPropertyValue("--rail-pinned")) || 0;
             const top = railTops[index];
             const bottom = top + sidebarRowHeight(rows[index]);
@@ -8000,11 +7469,9 @@ export function ChatPanel({
       </Dialog.Portal>
     </Dialog.Root>
   ) : railOpen ? rail : null;
-  // Sits exactly where the open sidebar's toggle does; in the macOS app it only holds the titlebar toggle's place.
   const railReopen = (!railOpen || mobileRail) && !embedded && (
     <SidebarToggle open={false} onClick={onShowRail} className="ms-2.5 max-md:ms-1 mac-titlebar:invisible mac-titlebar:ms-titlebar-inset" />
   );
-  // With the sidebar closed, New chat follows its toggle.
   const railClosedControls = railReopen && (
     <div className="flex items-center gap-1">
       {railReopen}
@@ -8171,7 +7638,6 @@ export function ChatPanel({
                       surface: telemetrySurface,
                       action: "starter_click",
                     });
-                    // Don't auto-send past an unavailable agent or a non-empty composer.
                     const composerEmpty = !draft.trim() && annotations.length === 0;
                     if (edit || !activeHarness?.agentReady || !composerEmpty) applyStarterPrompt(item.prompt);
                     else void send({ starter: item.prompt });
@@ -8390,11 +7856,7 @@ export function ChatPanel({
                   ...(resumeMode ? { resumeMode } : {}),
                 });
               }}
-              // Plain rejection — no note; the model stops and waits.
               onReject={() => { void respond({ promptId: pendingPlan.promptId, approve: false }); }}
-              // The strip owns its own revise textarea (Claude-desktop style);
-              // the note comes back on submit, always non-empty (note presence
-              // is what distinguishes revise from reject on the wire).
               onRevise={(note) => {
                 if (activeId) setRevising({ sessionId: activeId, promptId: pendingPlan.promptId });
                 void respond({ promptId: pendingPlan.promptId, approve: false, note });
@@ -8663,9 +8125,6 @@ export function ChatPanel({
                     }
                     setComposerCursor(cursor);
                     if (v === draft) return;
-                    // Composer commands run rather than send: each fires the moment
-                    // its space lands, but not mid-IME-composition, where the text
-                    // can transiently look complete.
                     const completedCommand =
                       typed && cursor > 0 && /\s/.test(v[cursor - 1]) && bashCommand(v) === null
                         ? slashCommandContext(v, cursor - 1)
@@ -8718,7 +8177,6 @@ export function ChatPanel({
                         );
                         return;
                       }
-                      // A bare trailing `@` still sends on Enter; `@` is common in prose.
                       if (
                         e.key === "Tab"
                         || (mentionQuery !== "" && matchesKeyboardEvent(e, "Enter"))
@@ -8973,7 +8431,6 @@ export function ChatPanel({
   );
 }
 
-/** Bar controls sit on the surface tint, where the default surface hover vanishes. */
 const BAR_BUTTON = "[&:hover:not(:disabled)]:bg-hover-muted [&.active]:bg-hover-muted";
 
 const COMPOSER_HINT_CLASS =

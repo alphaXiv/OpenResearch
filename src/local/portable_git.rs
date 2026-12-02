@@ -1,8 +1,3 @@
-//! The Git for Windows orx installs for a user who has none: PortableGit, unpacked
-//! into `%LOCALAPPDATA%\OpenResearch\PortableGit` with no administrator prompt and
-//! no PATH change. [`super::shell_env::search_path`] appends its `cmd` directory,
-//! which is also how [`super::bash`] finds the bash it ships.
-
 #[cfg(windows)]
 use crate::error::{anyhow, Context};
 use crate::error::{bail, Result};
@@ -14,7 +9,6 @@ fn base() -> Option<PathBuf> {
     crate::config::data_local_dir().map(|dir| dir.join("OpenResearch"))
 }
 
-/// The installed copy's `cmd` directory, the one Git's own installer puts on PATH.
 #[cfg(windows)]
 pub fn cmd_dir() -> Option<PathBuf> {
     let dir = base()?.join("PortableGit").join("cmd");
@@ -26,7 +20,6 @@ pub async fn install() -> Result<()> {
     bail!("orx installs Git only on Windows.")
 }
 
-/// Download the latest PortableGit, check it against GitHub's digest, and unpack it.
 #[cfg(windows)]
 pub async fn install() -> Result<()> {
     static INSTALLING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -40,7 +33,6 @@ pub async fn install() -> Result<()> {
         .await
         .with_context(|| format!("Could not create {}", parent.display()))?;
     sweep_stale(&parent).await;
-    // A copy without `cmd\git.exe` is a damaged leftover the rename cannot replace.
     if root.exists() {
         tokio::fs::remove_dir_all(&root)
             .await
@@ -64,7 +56,6 @@ pub async fn install() -> Result<()> {
     result
 }
 
-/// Runs the unpacked `git.exe` itself: whatever `git` PATH finds first may not be this one.
 #[cfg(windows)]
 async fn verify(staging: &Path) -> Result<()> {
     let output = crate::process::tokio_command(staging.join(r"cmd\git.exe"))
@@ -89,7 +80,6 @@ async fn rename_into_place(staging: &Path, root: &Path) -> Result<()> {
                 attempt += 1;
                 tokio::time::sleep(std::time::Duration::from_millis(500 * attempt)).await;
             }
-            // Another orx process finished first.
             Err(_) if cmd_dir().is_some() => return Ok(()),
             Err(error) => {
                 return Err(error)
@@ -99,8 +89,6 @@ async fn rename_into_place(staging: &Path, root: &Path) -> Result<()> {
     }
 }
 
-/// Downloads and staging folders an interrupted install left beside `PortableGit`.
-/// Recent ones are left alone: they may be another orx process's install in progress.
 #[cfg(windows)]
 async fn sweep_stale(parent: &Path) {
     let Ok(mut entries) = tokio::fs::read_dir(parent).await else {
@@ -133,8 +121,6 @@ async fn sweep_stale(parent: &Path) {
     }
 }
 
-/// The x64 release asset and its SHA-256, from GitHub's own digest. orx ships
-/// Windows for x64 only, which Arm machines run emulated.
 #[cfg(windows)]
 async fn latest_asset() -> Result<(String, String)> {
     let suffix = "-64-bit.7z.exe";
@@ -199,8 +185,6 @@ async fn download(url: &str, sha256: &str, archive: &Path) -> Result<()> {
     Ok(())
 }
 
-/// PortableGit is a 7-Zip self-extractor; `post-install.bat` finishes its `/etc`
-/// setup. The copy stays relocatable, so it is set up in staging and then moved.
 #[cfg(windows)]
 async fn unpack(archive: &Path, staging: &Path) -> Result<()> {
     // Quoted by hand: 7-Zip's extractor reads `-o"<dir>"`, not an argument quoted whole.
@@ -216,7 +200,6 @@ async fn unpack(archive: &Path, staging: &Path) -> Result<()> {
     if !status.success() {
         bail!("Extracting Git for Windows failed ({status}).");
     }
-    // The extractor normally runs and deletes it; run it here only if it remains.
     if staging.join("post-install.bat").is_file() {
         let status = crate::process::tokio_command(staging.join("git-bash.exe"))
             .args([
@@ -244,7 +227,6 @@ fn client() -> Result<reqwest::Client> {
     crate::net::remote_client()
         .user_agent(super::github::UA)
         .connect_timeout(std::time::Duration::from_secs(20))
-        // Per read, not total: a slow link must still finish the 60 MB download.
         .read_timeout(std::time::Duration::from_secs(60))
         .build()
         .context("Could not create an HTTP client")

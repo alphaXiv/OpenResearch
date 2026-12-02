@@ -1,14 +1,3 @@
-//! HTTP client for the OpenResearch API.
-//!
-//! JSON field names use `serde(rename_all = "camelCase")` so the wire
-//! format matches the API exactly. The `request` helper surfaces errors as:
-//!   - network failure  -> `Could not reach the API at {url}: ...`
-//!   - HTTP 401         -> `Unauthorized — your token is invalid or revoked. Run `orx login` again.`
-//!   - other non-2xx    -> `Request to {path} failed ({status} {reason}): {body}`
-//!
-//! All endpoint fns are `async` and take `&Credentials` as the first argument,
-//! matching how commands call them.
-
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -20,10 +9,6 @@ use serde_json::Value;
 use crate::config::Credentials;
 use crate::error::{anyhow, Result};
 
-// ---------------------------------------------------------------------------
-// Response DTOs
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Org {
@@ -32,13 +17,6 @@ pub struct Org {
     pub created_by: String,
 }
 
-/// Disk pricing for an offer. Mirrors the backend `zDisk` discriminated union,
-/// keyed on the `sizable` bool: when `true`, `per_gb_hour` is set and the disk
-/// bills per GB/hour; when `false`, `included_gb` is set and the offer bundles a
-/// fixed capacity. Modeled as a flat struct with optional payloads rather than an
-/// enum because serde's tagged enums can't key on a bool discriminator, and an
-/// untagged enum would not apply the container's `camelCase` rename to variant
-/// fields. The unused payload is simply `None`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Disk {
@@ -47,7 +25,6 @@ pub struct Disk {
     pub included_gb: Option<f64>,
 }
 
-/// A single GPU offer from the compute catalog (`GET /compute/catalog`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GpuOffer {
@@ -55,9 +32,7 @@ pub struct GpuOffer {
     pub offer_id: String,
     pub gpu: String,
     pub gpu_count: i64,
-    /// Effective vCPUs allocated to the instance.
     pub vcpus: f64,
-    /// System RAM in GB.
     pub ram_gb: f64,
     pub price_per_hour: f64,
     pub disk: Disk,
@@ -69,18 +44,13 @@ pub struct ListCatalog {
     pub offers: Vec<GpuOffer>,
 }
 
-/// A single CPU-only offer from the CPU catalog (`GET /compute/catalog/cpu`).
-/// Sibling to [`GpuOffer`]; CPU instances live in their own RunPod-only catalog.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CpuOffer {
     pub provider: String,
     pub offer_id: String,
-    /// Flavor id: cpu5c (compute), cpu5g (general), or cpu5m (memory-optimized).
     pub cpu_flavor: String,
-    /// Virtual CPUs allocated to the instance.
     pub vcpus: f64,
-    /// System RAM in GB.
     pub ram_gb: f64,
     pub price_per_hour: f64,
     pub disk: Disk,
@@ -107,35 +77,23 @@ pub struct CurrentUserResponse {
     pub user: CurrentUser,
 }
 
-// Thin envelope DTOs for the list endpoints.
-
 #[derive(Debug, Clone, Deserialize)]
 pub struct ListOrgs {
     pub orgs: Vec<Org>,
 }
 
-// ---------------------------------------------------------------------------
-// Request bodies (mirroring the inline TS body shapes)
-// ---------------------------------------------------------------------------
-
-/// The `target` of a standalone instance (`POST /sandboxes`). Mirrors
-/// the provider catalog's GPU and CPU variants.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SandboxTarget {
-    /// Provision a fresh GPU instance.
     New {
         gpu: String,
         #[serde(rename = "gpuCount")]
         gpu_count: i64,
         #[serde(rename = "diskGb")]
         disk_gb: i64,
-        /// Single lowercase word — same under camelCase, so no rename needed.
-        /// Omitted from the payload when `None`.
         #[serde(skip_serializing_if = "Option::is_none")]
         provider: Option<String>,
     },
-    /// Provision a fresh CPU-only instance.
     #[serde(rename = "new-cpu")]
     NewCpu {
         #[serde(rename = "cpuFlavor")]
@@ -145,8 +103,6 @@ pub enum SandboxTarget {
     },
 }
 
-/// Body of `POST /sandboxes`. `projectId` is intentionally omitted — the server
-/// rejects it for `new`/`new-cpu` (those are org-level standalone only).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateSandboxBody {
@@ -175,8 +131,6 @@ impl std::fmt::Debug for RentalLeaseCapability {
     }
 }
 
-/// A sandbox as returned by `POST /sandboxes`. Mirrors the API's `zSandbox`;
-/// fields are nullable while a box is still provisioning.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Sandbox {
@@ -212,16 +166,11 @@ pub struct SandboxEnvelope {
     pub rental_lease: Option<RentalLeaseCapability>,
 }
 
-/// `GET /sandboxes` — each row is a `Sandbox` (the extra `connections` the
-/// dashboard renders is ignored on deserialize).
 #[derive(Debug, Clone, Deserialize)]
 pub struct ListSandboxes {
     pub sandboxes: Vec<Sandbox>,
 }
 
-/// A registered SSH public key (`zSshKey`, secrets-free). `public_key` is the
-/// raw OpenSSH line, so the CLI can tell whether this machine holds the
-/// matching private half.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SshKey {
@@ -242,18 +191,6 @@ pub struct SshKeyEnvelope {
     pub ssh_key: SshKey,
 }
 
-// ---------------------------------------------------------------------------
-// Core request helper — preserves TS error semantics exactly.
-// ---------------------------------------------------------------------------
-
-/// Render a transport failure with its full `source()` chain.
-///
-/// `main` prints an error's `Display`, not its `{:#}` alternate form, so an
-/// `anyhow` context layer alone would hide the cause. `reqwest`'s own
-/// `Display` is just `error sending request for url (...)`; the actionable
-/// part — `invalid peer certificate: UnknownIssuer`, a DNS failure, a refused
-/// connection — only appears in the chain. Flatten it into the message so the
-/// user sees it without a debug build.
 pub(crate) fn transport_error(base: &str, err: reqwest::Error) -> crate::error::Error {
     let mut detail = err.to_string();
     let mut source: Option<&(dyn std::error::Error + 'static)> = std::error::Error::source(&err);
@@ -306,8 +243,6 @@ impl std::fmt::Display for ApiResponseError {
 
 impl std::error::Error for ApiResponseError {}
 
-/// OpenResearch answered 503 to an alphaXiv sign-in: it couldn't fetch
-/// alphaXiv's signing keys, so a retry in a moment may pass.
 #[derive(Debug)]
 pub struct AlphaXivUnavailable;
 
@@ -319,12 +254,6 @@ impl std::fmt::Display for AlphaXivUnavailable {
 
 impl std::error::Error for AlphaXivUnavailable {}
 
-/// Sends a request and returns the response after applying the shared error
-/// semantics (network failure, 401, other non-2xx). Body decoding is left to
-/// the caller so both JSON-decoding and no-content endpoints can share this.
-///
-/// `body` is `None` for GET requests (no `content-type` header sent), or
-/// `Some(json)` for a JSON request body, matching the TS `init` shape.
 async fn send_request(
     creds: &Credentials,
     method: Method,
@@ -376,7 +305,6 @@ async fn send_request(
     Ok(res)
 }
 
-/// Issues a request and decodes the JSON body into `T`.
 async fn request<T: DeserializeOwned>(
     creds: &Credentials,
     method: Method,
@@ -388,7 +316,6 @@ async fn request<T: DeserializeOwned>(
     Ok(parsed)
 }
 
-/// Issues a request that returns no body (e.g. `204 No Content`).
 async fn request_no_content(
     creds: &Credentials,
     method: Method,
@@ -399,7 +326,6 @@ async fn request_no_content(
     Ok(())
 }
 
-/// `POST /feedback`. Accepted without a login; a token only attributes it.
 pub async fn submit_feedback(creds: Option<&Credentials>, body: &impl Serialize) -> Result<()> {
     let base = creds.map_or_else(crate::config::default_api_url, |c| c.api_url.clone());
     let mut req = http()
@@ -412,7 +338,6 @@ pub async fn submit_feedback(creds: Option<&Credentials>, body: &impl Serialize)
     let res = req.send().await?;
     let status = res.status();
     if !status.is_success() {
-        // The body names the rejected field so the agent can fix it and retry.
         let detail: String = res
             .text()
             .await
@@ -433,12 +358,6 @@ async fn api_post<T: DeserializeOwned>(creds: &Credentials, path: &str, body: Va
     request(creds, Method::POST, path, Some(body)).await
 }
 
-// ---------------------------------------------------------------------------
-// Endpoint fns (one per TS export, same path/method/shape)
-// ---------------------------------------------------------------------------
-
-/// How long the sign-in and account calls wait on OpenResearch, so a hung API
-/// can't hold the sign-in page open.
 const ACCOUNT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 pub async fn current_user(creds: &Credentials) -> Result<CurrentUserResponse> {
@@ -452,8 +371,6 @@ pub async fn current_user(creds: &Credentials) -> Result<CurrentUserResponse> {
         })?
 }
 
-/// Posts an alphaXiv id_token issued to the desktop app to `path`, as the
-/// account behind `token` if any, and maps the refusals both routes share.
 async fn post_alphaxiv_id_token(
     api_url: &str,
     path: &str,
@@ -490,8 +407,6 @@ async fn post_alphaxiv_id_token(
     }
 }
 
-/// A personal access token for the account behind an alphaXiv id_token issued
-/// to the desktop app — `POST /auth/alphaxiv/desktop`.
 pub async fn alphaxiv_desktop_token(api_url: &str, id_token: &str) -> Result<String> {
     #[derive(Deserialize)]
     struct Issued {
@@ -511,8 +426,6 @@ pub async fn alphaxiv_desktop_token(api_url: &str, id_token: &str) -> Result<Str
     }
 }
 
-/// Links the alphaXiv account behind an id_token issued to the desktop app to
-/// the signed-in account — `POST /auth/alphaxiv/link`.
 pub async fn link_alphaxiv(creds: &Credentials, id_token: &str) -> Result<()> {
     let response = post_alphaxiv_id_token(
         &creds.api_url,
@@ -542,7 +455,6 @@ pub async fn list_cpu_catalog(creds: &Credentials) -> Result<ListCpuCatalog> {
     api_get(creds, "/compute/catalog/cpu").await
 }
 
-/// Spin up a standalone instance in an org (no experiment) — `POST /sandboxes`.
 pub async fn create_sandbox(
     creds: &Credentials,
     body: &CreateSandboxBody,
@@ -551,13 +463,10 @@ pub async fn create_sandbox(
     api_post(creds, "/sandboxes", body).await
 }
 
-/// One box's provisioning state / SSH target — `GET /sandboxes/{id}`. The
-/// openresearch backend polls this while its box goes provisioning → online.
 pub async fn get_sandbox(creds: &Credentials, sandbox_id: &str) -> Result<SandboxEnvelope> {
     api_get(creds, &format!("/sandboxes/{}", sandbox_id)).await
 }
 
-/// Tear a box down (destroys the provider instance) — `DELETE /sandboxes/{id}`.
 pub async fn delete_sandbox(creds: &Credentials, sandbox_id: &str) -> Result<()> {
     request_no_content(
         creds,
@@ -568,20 +477,14 @@ pub async fn delete_sandbox(creds: &Credentials, sandbox_id: &str) -> Result<()>
     .await
 }
 
-/// Every sandbox in an org (project-scoped + standalone) — `GET /sandboxes`.
 pub async fn list_sandboxes(creds: &Credentials, org_id: &str) -> Result<ListSandboxes> {
     api_get(creds, &format!("/sandboxes?organizationId={}", org_id)).await
 }
 
-/// The user's registered SSH public keys — `GET /ssh-keys`. Boxes authorize
-/// org members' registered keys, so an empty list means an unreachable box.
 pub async fn list_ssh_keys(creds: &Credentials) -> Result<ListSshKeys> {
     api_get(creds, "/ssh-keys").await
 }
 
-/// Register a public key on the account — `POST /ssh-keys`. The api pushes it to
-/// every live box in the user's orgs, so an already-running box becomes
-/// reachable without a restart.
 pub async fn create_ssh_key(
     creds: &Credentials,
     name: &str,
@@ -595,29 +498,20 @@ pub async fn create_ssh_key(
     .await
 }
 
-// ---------------------------------------------------------------------------
-// Published projects: the one place research leaves for openresearch.sh, and
-// only the `.orx` file the user chose to publish.
-// ---------------------------------------------------------------------------
-
-/// Largest `.orx` file openresearch.sh accepts or serves.
 const MAX_PUBLISHED_PROJECT_BYTES: u64 = 1024 * 1024 * 1024;
 
-/// A link the signed-in user published (`zSharedProject`).
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PublishedProject {
     pub id: String,
     pub slug: String,
     pub url: String,
-    /// The local project id the link was published from.
     pub source_project_id: String,
     pub name: String,
     pub byte_size: u64,
     pub published_at: String,
 }
 
-/// What anyone with a link sees (`zPublicSharedProject`).
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PublicProject {
@@ -628,7 +522,6 @@ pub struct PublicProject {
     pub publisher: Option<String>,
 }
 
-/// A `/shared-projects` request that surfaces the service's own message, which it writes for people.
 async fn shared_projects_request(
     creds: &Credentials,
     method: Method,
@@ -662,16 +555,10 @@ async fn shared_projects_request(
     })
 }
 
-/// How long a shared-project transfer waits on a connection that stops moving; a whole-request
-/// timeout would cut off a large file.
 fn transfer_stall() -> std::time::Duration {
     crate::config::paced(std::time::Duration::from_secs(60))
 }
 
-/// Uploads `file`, the `.orx` written with `manifest`, as the link for
-/// `source_project_id`: `POST /shared-projects`, a PUT to the presigned URL,
-/// then `POST /shared-projects/{id}/publish`. Publishing again replaces the file behind the same link.
-/// `on_progress` hears the bytes uploaded so far and the file's size.
 pub async fn publish_project(
     creds: &Credentials,
     source_project_id: &str,
@@ -709,7 +596,6 @@ pub async fn publish_project(
             crate::store::human_bytes(MAX_PUBLISHED_PROJECT_BYTES)
         ));
     }
-    // Runs past the page's request, so these are its only timeouts.
     let stall = transfer_stall();
     let stalled =
         |_| anyhow!("openresearch.sh stopped answering. Check your connection and try again.");
@@ -719,7 +605,6 @@ pub async fn publish_project(
         "/shared-projects",
         Some(serde_json::json!({
             "sourceProjectId": source_project_id,
-            // The service keeps names to 200 characters.
             "name": manifest.project.name.trim().chars().take(200).collect::<String>(),
             "summary": {
                 "experiments": manifest.experiments.len(),
@@ -792,7 +677,6 @@ pub async fn publish_project(
     Ok(published.shared_project)
 }
 
-/// The signed-in user's link for a local project — `GET /shared-projects`.
 pub async fn find_published_project(
     creds: &Credentials,
     project_id: &str,
@@ -812,7 +696,6 @@ pub async fn find_published_project(
         .find(|link| link.source_project_id == project_id))
 }
 
-/// Unpublish: the link stops working and its file is deleted — `DELETE /shared-projects/{id}`.
 pub async fn delete_published_project(creds: &Credentials, id: &str) -> Result<()> {
     shared_projects_request(
         creds,
@@ -824,7 +707,6 @@ pub async fn delete_published_project(creds: &Credentials, id: &str) -> Result<(
     Ok(())
 }
 
-/// The slug of an openresearch.sh project link, or the slug itself.
 pub fn published_project_slug(link: &str) -> Option<&str> {
     let link = link.trim();
     let link = link[..link.find(['?', '#']).unwrap_or(link.len())].trim_end_matches('/');
@@ -832,8 +714,6 @@ pub fn published_project_slug(link: &str) -> Option<&str> {
     (slug.len() == 12 && slug.bytes().all(|b| b.is_ascii_alphanumeric())).then_some(slug)
 }
 
-/// A feed openresearch.sh publishes to every orx at `path`, unparsed; no sign-in. None when the
-/// server has no such feed, as an older server may not.
 pub async fn public_feed(api_url: &str, path: &str) -> Result<Option<String>> {
     let url = format!("{api_url}{path}");
     let response = http()
@@ -856,7 +736,6 @@ pub async fn public_feed(api_url: &str, path: &str) -> Result<Option<String>> {
     Ok(Some(body))
 }
 
-/// A public link request's response, or why the link doesn't open.
 async fn public_project_response(api_url: &str, path: &str) -> Result<reqwest::Response> {
     let response = http()
         .get(format!("{api_url}{path}"))
@@ -872,7 +751,6 @@ async fn public_project_response(api_url: &str, path: &str) -> Result<reqwest::R
     }
 }
 
-/// A link's public details; no sign-in — `GET /shared-projects/by-slug/{slug}`.
 pub async fn get_public_project(api_url: &str, slug: &str) -> Result<PublicProject> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -887,8 +765,6 @@ pub async fn get_public_project(api_url: &str, slug: &str) -> Result<PublicProje
     Ok(found.shared_project)
 }
 
-/// Saves a link's `.orx` file to `out`; no sign-in — `GET /shared-projects/by-slug/{slug}/file`.
-/// `on_progress` hears the bytes received so far and the file's size when the response gives it.
 pub async fn download_public_project(
     api_url: &str,
     slug: &str,
@@ -930,30 +806,16 @@ pub async fn download_public_project(
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// alphaXiv literature endpoints (public — no auth, different hosts).
-//
-// These do NOT go through `send_request`/`Credentials`: they hit alphaXiv's
-// public API/web hosts and require no token, so discovery and paper reading work
-// even without `orx login`. They keep their own (simpler) error semantics and
-// translate a 404 into `Ok(None)` where "not generated yet" is a normal answer.
-// ---------------------------------------------------------------------------
-
-/// Sent on external requests — some CDNs reject the default (empty) UA.
 const ALPHAXIV_UA: &str = concat!("openresearch-cli/", env!("CARGO_PKG_VERSION"));
 
-/// Longest `Retry-After` worth waiting out in-process; a longer one fails fast with the wait.
 const MAX_RETRY_WAIT_SECS: u64 = 5;
 
-/// How long to wait before retrying a throttled request: the host's `Retry-After`,
-/// else a growing backoff, plus jitter so concurrent `orx` processes don't retry in lockstep.
 fn retry_delay(retry_after: Option<u64>, attempt: u64) -> std::time::Duration {
     let secs = retry_after.unwrap_or(attempt);
     let jitter_ms = u64::try_from(uuid::Uuid::new_v4().as_u128() % 500).unwrap_or(0);
     std::time::Duration::from_millis(secs * 1000 + jitter_ms)
 }
 
-/// `Retry-After` as seconds from now: either delta-seconds or an HTTP-date (RFC 9110).
 fn retry_after_secs(value: &str) -> Option<u64> {
     let value = value.trim();
     value.parse().ok().or_else(|| {
@@ -965,8 +827,6 @@ fn retry_after_secs(value: &str) -> Option<u64> {
     })
 }
 
-/// Send a keyless literature GET, retrying 429s: parallel agent calls routinely
-/// burst past these hosts' per-IP limits. Other statuses are left to the caller.
 async fn public_get(
     request: impl Fn() -> reqwest::RequestBuilder,
     service: &str,
@@ -1003,8 +863,6 @@ async fn public_get(
     }
 }
 
-/// One alphaXiv full-text or discovery search hit. Serialize is derived so the
-/// CLI can emit endpoint results verbatim.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PaperHit {
@@ -1105,8 +963,6 @@ pub async fn discover_papers_by_embedding(
     discover_papers("embedding", query, options).await
 }
 
-/// `2401.12345v2` → `2401.12345`; alphaXiv lookups want the versionless id.
-/// Like alphaXiv, a `v` after a dash is part of the name: `2610.deepseek-v4` stays.
 pub(crate) fn versionless_id(paper_id: &str) -> &str {
     paper_id
         .rfind('v')
@@ -1115,8 +971,6 @@ pub(crate) fn versionless_id(paper_id: &str) -> &str {
         .map_or(paper_id, |i| &paper_id[..i])
 }
 
-/// One hit from the fast (Google-backed) paper search — the endpoint built for
-/// title lookups, versus the BM25 discovery primitive.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FastPaperHit {
@@ -1126,7 +980,6 @@ pub struct FastPaperHit {
     pub snippet: Option<String>,
 }
 
-/// Title/keyword paper search (`GET /search/v2/paper/fast`).
 pub async fn search_papers_fast(query: &str) -> Result<Vec<FastPaperHit>> {
     let base = crate::config::alphaxiv_api_url();
     let url = format!(
@@ -1152,25 +1005,19 @@ pub async fn search_papers_fast(query: &str) -> Result<Vec<FastPaperHit>> {
     Ok(res.json::<Vec<FastPaperHit>>().await?)
 }
 
-/// A paper resolved for the "start from a paper" project flow.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolvedPaper {
-    /// Canonical versionless id (`2401.12345`).
     pub paper_id: String,
     pub title: Option<String>,
-    /// Full names in byline order, from the paper's BibTeX.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub authors: Vec<String>,
-    /// First publication, in Unix milliseconds.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub published_at: Option<i64>,
-    /// Linked GitHub repo — author repos first, then most stars.
     pub repo_url: Option<String>,
     pub repo_stars: Option<i64>,
 }
 
-/// The names in a BibTeX entry's `author` field, each as "Given Family".
 fn bibtex_authors(bibtex: &str) -> Vec<String> {
     let Some(start) = bibtex
         .find("author={")
@@ -1191,10 +1038,6 @@ fn bibtex_authors(bibtex: &str) -> Vec<String> {
         .collect()
 }
 
-/// Resolve an arXiv or alphaXiv paper id to title + linked GitHub repo. `/papers/v3/{id}` scrapes
-/// arXiv on a miss, so brand-new papers resolve too (their repo links may lag).
-/// A missing or unparseable implementations answer just means no repo; a rate limit or
-/// unreachable host fails the resolve rather than silently starting a blank project.
 pub async fn resolve_paper(paper_id: &str) -> Result<ResolvedPaper> {
     let id = versionless_id(paper_id);
     let base = crate::config::alphaxiv_api_url();
@@ -1283,7 +1126,6 @@ pub async fn resolve_paper(paper_id: &str) -> Result<ResolvedPaper> {
         .paper_resources
         .iter()
         .filter(is_github)
-        // Author repos beat community ones; stars break ties.
         .max_by_key(|r| (r.source.as_deref() == Some("author"), r.stars.unwrap_or(0)))
         .or_else(|| impls.alpha_xiv_implementations.iter().find(is_github));
     if let Some(repo) = best {
@@ -1293,13 +1135,8 @@ pub async fn resolve_paper(paper_id: &str) -> Result<ResolvedPaper> {
     Ok(resolved)
 }
 
-/// A declared length past this is not a paper; arXiv's own submission limit is
-/// far below it.
 const MAX_PAPER_PDF_BYTES: u64 = 64 * 1024 * 1024;
 
-/// `export.arxiv.org` is the host arXiv asks automated clients to use. Old-style
-/// ids (`hep-th/9901001`) carry a slash, so each segment is encoded separately.
-/// alphaXiv-exclusive papers (`2610.some-slug`) have no arXiv copy; alphaXiv serves their PDF.
 fn paper_pdf_url(paper_id: &str) -> String {
     let id = versionless_id(paper_id);
     let path = id
@@ -1314,7 +1151,6 @@ fn paper_pdf_url(paper_id: &str) -> String {
     }
 }
 
-/// `2401.12345` or old-style `hep-th/9901001`; anything else is an alphaXiv id.
 pub(crate) fn is_arxiv_id(id: &str) -> bool {
     let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
     id.contains('/')
@@ -1323,8 +1159,6 @@ pub(crate) fn is_arxiv_id(id: &str) -> bool {
         })
 }
 
-/// PDFs run to tens of MB, so the deadline is per read, not for the whole
-/// download: a slow link must still finish the paper (OR-468).
 fn paper_pdf_http() -> &'static Client {
     static CLIENT: OnceLock<Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
@@ -1336,8 +1170,6 @@ fn paper_pdf_http() -> &'static Client {
     })
 }
 
-/// Download a paper's PDF, for paper projects that start blank because the
-/// paper has no linked public code repository.
 pub async fn fetch_paper_pdf(paper_id: &str) -> Result<Vec<u8>> {
     // The id reaches here straight from the request body; `..` would walk to
     // another paper's PDF on the same host.
@@ -1369,7 +1201,6 @@ pub async fn fetch_paper_pdf(paper_id: &str) -> Result<Vec<u8>> {
             reason
         ));
     }
-    // arXiv answers some unknown ids with an HTML page rather than a 404.
     let is_pdf = res
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
@@ -1387,10 +1218,6 @@ pub async fn fetch_paper_pdf(paper_id: &str) -> Result<Vec<u8>> {
     capped_body(res, MAX_PAPER_PDF_BYTES, &url).await
 }
 
-/// Reads the body while enforcing `max` live: a response that never declares
-/// its length can't grow past the cap unchecked. A bare "error decoding
-/// response body" says nothing about which download died; the error names the
-/// URL so the failure is actionable.
 async fn capped_body(res: reqwest::Response, max: u64, url: &str) -> Result<Vec<u8>> {
     use futures::StreamExt;
     let mut body = Vec::new();
@@ -1406,11 +1233,7 @@ async fn capped_body(res: reqwest::Response, max: u64, url: &str) -> Result<Vec<
     Ok(body)
 }
 
-/// Look up a paper's linked GitHub repository (the most-starred repo associated
-/// with it on alphaXiv). Returns `Ok(None)` when the paper has no linked repo or
-/// isn't known to alphaXiv. Best-effort metadata — callers shouldn't fail on it.
 pub async fn fetch_paper_github(paper_id: &str) -> Result<Option<String>> {
-    // The feed lookup wants a versionless universal id (`2401.12345`, not `2401.12345v2`).
     let versionless = versionless_id(paper_id);
     let base = crate::config::alphaxiv_api_url();
     let url = format!(
@@ -1447,9 +1270,6 @@ pub async fn fetch_paper_github(paper_id: &str) -> Result<Option<String>> {
     Ok(body.papers.into_iter().next().and_then(|p| p.github_url))
 }
 
-/// Fetch one of a paper's markdown documents from the alphaXiv web app.
-/// `kind` is `"overview"` (the machine-readable report) or `"abs"` (full text).
-/// Returns `Ok(None)` on 404 — i.e. that document hasn't been generated yet.
 pub async fn fetch_paper_markdown(kind: &str, paper_id: &str) -> Result<Option<String>> {
     let base = crate::config::alphaxiv_web_url();
     let url = format!("{}/{}/{}.md", base, kind, paper_id);
@@ -1475,40 +1295,22 @@ pub async fn fetch_paper_markdown(kind: &str, paper_id: &str) -> Result<Option<S
     Ok(Some(res.text().await?))
 }
 
-// ---------------------------------------------------------------------------
-// Unified literature hit + OpenAlex / bioRxiv sources.
-//
-// Discovery returns a uniform list and `orx paper` fetches one paper. Like the
-// alphaXiv block above, these hit public hosts with
-// no token and keep their own light error semantics. bioRxiv has no search API,
-// so `--source biorxiv` searches OpenAlex filtered to bioRxiv's source and
-// bioRxiv's own API is used only to fetch a preprint by DOI.
-// ---------------------------------------------------------------------------
-
-/// OpenAlex source id for the bioRxiv repository — `--source biorxiv` filters to it.
 pub const BIORXIV_SOURCE_ID: &str = "S4306402567";
 
-/// A single discovery hit, uniform across sources. Per-source-only fields
-/// (`votes`, `citations`, `snippets`) are omitted when empty.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LitHit {
-    /// `"alphaxiv" | "openalex" | "biorxiv" | "pubmed"` — set by the search fn.
     pub source: String,
-    /// Self-routing id for `orx paper`: an arXiv id, a DOI, an OpenAlex `W…` id, or a PMID.
     pub id: String,
     pub title: String,
     #[serde(rename = "abstract", default)]
     pub abstract_: String,
     #[serde(default)]
     pub publication_date: Option<String>,
-    /// alphaXiv community votes; `None` for other sources.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub votes: Option<i64>,
-    /// Citation count (OpenAlex); `None` for alphaXiv.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub citations: Option<i64>,
-    /// Matched full-text snippets; alphaXiv only.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub snippets: Vec<PaperSnippet>,
 }
@@ -1528,14 +1330,11 @@ impl From<PaperHit> for LitHit {
     }
 }
 
-/// `https://openalex.org/W123` (or any `.../W123`, with an optional trailing
-/// slash, query or fragment) → `W123`.
 fn strip_openalex_prefix(id: &str) -> &str {
     let id = id.split(['?', '#']).next().unwrap_or(id);
     id.trim_end_matches('/').rsplit('/').next().unwrap_or(id)
 }
 
-/// `https://doi.org/10.1101/x` / `doi:10.1101/x` → `10.1101/x`.
 fn strip_doi_prefix(doi: &str) -> &str {
     doi.strip_prefix("https://doi.org/")
         .or_else(|| doi.strip_prefix("http://doi.org/"))
@@ -1543,9 +1342,6 @@ fn strip_doi_prefix(doi: &str) -> &str {
         .unwrap_or(doi)
 }
 
-/// Rebuild abstract text from OpenAlex's `abstract_inverted_index` (token →
-/// positions). Returns `""` when the index is absent (OpenAlex omits abstracts
-/// for some works).
 fn reconstruct_abstract(index: &Option<HashMap<String, Vec<i64>>>) -> String {
     let Some(index) = index else {
         return String::new();
@@ -1564,8 +1360,6 @@ fn reconstruct_abstract(index: &Option<HashMap<String, Vec<i64>>>) -> String {
         .join(" ")
 }
 
-// OpenAlex serves snake_case JSON, so the Rust field names match the wire
-// directly — no `rename_all` here (unlike the OpenResearch API DTOs above).
 #[derive(Debug, Clone, Deserialize)]
 struct OaAuthor {
     #[serde(default)]
@@ -1586,13 +1380,8 @@ struct OaLocation {
     landing_page_url: Option<String>,
 }
 
-/// One OpenAlex work — used both for `/works` search rows (populated per the
-/// `select` list) and for a single-work fetch (all fields present). Unselected
-/// fields simply default.
 #[derive(Debug, Clone, Deserialize)]
 pub struct OpenAlexWork {
-    // The three fields `paper.rs` reads straight off the struct stay `pub`; the
-    // rest are reached through the accessor methods below.
     #[serde(default)]
     id: Option<String>,
     #[serde(default)]
@@ -1612,12 +1401,10 @@ pub struct OpenAlexWork {
 }
 
 impl OpenAlexWork {
-    /// Abstract text reconstructed from the inverted index (`""` when absent).
     pub fn abstract_text(&self) -> String {
         reconstruct_abstract(&self.abstract_inverted_index)
     }
 
-    /// Author display names, in order.
     pub fn author_names(&self) -> Vec<String> {
         self.authorships
             .iter()
@@ -1625,28 +1412,22 @@ impl OpenAlexWork {
             .collect()
     }
 
-    /// Bare DOI (`10.…`) when the work has one.
     pub fn doi_bare(&self) -> Option<String> {
         self.doi.as_deref().map(|d| strip_doi_prefix(d).to_string())
     }
 
-    /// Bare OpenAlex work id (`W…`) when present.
     pub fn work_id(&self) -> Option<String> {
         self.id
             .as_deref()
             .map(|i| strip_openalex_prefix(i).to_string())
     }
 
-    /// A readable open-access URL: PDF if OpenAlex has one, else the landing page.
     pub fn oa_url(&self) -> Option<String> {
         self.best_oa_location
             .as_ref()
             .and_then(|l| l.pdf_url.clone().or_else(|| l.landing_page_url.clone()))
     }
 
-    /// Best self-routing id for `orx paper`. For bioRxiv-sourced hits always the
-    /// DOI (routes back to the richer bioRxiv fetch); otherwise the DOI when
-    /// present, else the bare OpenAlex work id.
     fn routing_id(&self, prefer_doi: bool) -> String {
         let doi = self.doi_bare();
         if prefer_doi {
@@ -1673,7 +1454,6 @@ impl OpenAlexWork {
     }
 }
 
-/// Fields to request from OpenAlex `/works` search — keeps the payload small.
 const OPENALEX_SELECT: &str =
     "id,doi,title,publication_date,cited_by_count,abstract_inverted_index";
 
@@ -1683,7 +1463,6 @@ fn openalex_discovery_url(
     mailto: Option<&str>,
     options: OpenAlexDiscoveryOptions<'_>,
 ) -> Result<reqwest::Url> {
-    // Preserve relevance by reranking a broader page instead of sorting the whole corpus by date.
     let fetch_limit = if options.prioritize == "default" {
         options.limit
     } else {
@@ -1741,7 +1520,6 @@ fn rerank_openalex_works(works: &mut [OpenAlexWork], prioritize: &str) {
     }
 }
 
-/// Search OpenAlex works, optionally restricted to a source such as bioRxiv.
 pub async fn discover_openalex(
     query: &str,
     options: OpenAlexDiscoveryOptions<'_>,
@@ -1781,9 +1559,6 @@ pub async fn discover_openalex(
         .collect())
 }
 
-/// The `/works/{id}` selector for a work fetched by id or DOI. A DOI (bare,
-/// `doi:`-prefixed, or a `doi.org` URL) becomes OpenAlex's `doi:<doi>` form
-/// (slashes kept literal); anything else is treated as a bare `W…` work id.
 fn openalex_selector(input: &str) -> String {
     let bare = strip_doi_prefix(input.trim());
     if bare.starts_with("10.") {
@@ -1792,8 +1567,6 @@ fn openalex_selector(input: &str) -> String {
     strip_openalex_prefix(bare).to_string()
 }
 
-/// Fetch a single OpenAlex work by its `W…` id or a DOI. Returns `Ok(None)` on
-/// 404 (unknown id) — a normal "not found" answer.
 pub async fn fetch_openalex_work(id_or_doi: &str) -> Result<Option<OpenAlexWork>> {
     let base = crate::config::openalex_api_url();
     let mut url = format!("{}/works/{}", base, openalex_selector(id_or_doi));
@@ -1821,9 +1594,6 @@ pub async fn fetch_openalex_work(id_or_doi: &str) -> Result<Option<OpenAlexWork>
     Ok(Some(res.json::<OpenAlexWork>().await?))
 }
 
-/// One version row from the bioRxiv details API. `authors` is a single
-/// semicolon-delimited string; `published` is the peer-reviewed DOI or the
-/// literal string `"NA"`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct BiorxivDetail {
     #[serde(default)]
@@ -1844,9 +1614,6 @@ pub struct BiorxivDetail {
     pub published: String,
 }
 
-/// Fetch a bioRxiv preprint's metadata by DOI (`10.1101/…`). The details
-/// endpoint lists every version oldest→newest; this returns the latest, or
-/// `Ok(None)` when bioRxiv knows no such preprint (200 with an empty collection).
 pub async fn fetch_biorxiv(doi: &str) -> Result<Option<BiorxivDetail>> {
     let base = crate::config::biorxiv_api_url();
     let url = format!("{}/details/biorxiv/{}/na/json", base, doi.trim());
@@ -1878,11 +1645,6 @@ pub async fn fetch_biorxiv(doi: &str) -> Result<Option<BiorxivDetail>> {
     Ok(body.collection.into_iter().last())
 }
 
-// ---------------------------------------------------------------------------
-// PubMed via NCBI E-utilities: esearch ranks PMIDs (Best Match), efetch returns
-// the records. efetch serves abstracts only as XML, so records are parsed here.
-// ---------------------------------------------------------------------------
-
 #[derive(Clone, Copy)]
 pub struct PubmedDiscoveryOptions<'a> {
     pub limit: u32,
@@ -1891,16 +1653,13 @@ pub struct PubmedDiscoveryOptions<'a> {
     pub prioritize: &'a str,
 }
 
-/// One PubMed record, parsed from an efetch `<PubmedArticle>` or `<PubmedBookArticle>`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PubmedArticle {
     pub pmid: String,
     pub title: String,
     pub abstract_: String,
     pub authors: Vec<String>,
-    /// Journal title, or the book title for a book record.
     pub journal: String,
-    /// `YYYY[-MM[-DD]]`: the electronic date when present, else the issue date.
     pub publication_date: Option<String>,
     pub doi: Option<String>,
     pub pmcid: Option<String>,
@@ -1927,7 +1686,6 @@ fn pubmed_discovery_url(
     email: &str,
     options: PubmedDiscoveryOptions<'_>,
 ) -> Result<reqwest::Url> {
-    // PubMed has no citation counts, so only date priorities rerank a broader relevance page.
     let fetch_limit = if matches!(options.prioritize, "recency" | "historical") {
         options.limit.saturating_mul(4).max(50)
     } else {
@@ -1994,9 +1752,6 @@ async fn fetch_pubmed_articles(pmids: &[String]) -> Result<Vec<PubmedArticle>> {
     parse_pubmed_articles(&xml)
 }
 
-/// Search PubMed, keeping esearch's relevance order unless a date priority reranks it.
-/// Also returns esearch's query feedback (terms it did not find or ignored), which
-/// does not make the search fail.
 pub async fn discover_pubmed(
     query: &str,
     options: PubmedDiscoveryOptions<'_>,
@@ -2060,7 +1815,6 @@ pub async fn discover_pubmed(
         return Ok((Vec::new(), feedback));
     }
 
-    // efetch returns records in the order of the requested ids.
     let mut articles = fetch_pubmed_articles(&result.idlist).await?;
     rerank_pubmed_articles(&mut articles, options.prioritize);
     let hits = articles
@@ -2083,7 +1837,6 @@ fn rerank_pubmed_articles(articles: &mut [PubmedArticle], prioritize: &str) {
     }
 }
 
-/// Undated records sort last in either direction.
 fn compare_dates(a: &Option<String>, b: &Option<String>, newest_first: bool) -> std::cmp::Ordering {
     match (a, b) {
         (Some(a), Some(b)) if newest_first => b.cmp(a),
@@ -2094,8 +1847,6 @@ fn compare_dates(a: &Option<String>, b: &Option<String>, newest_first: bool) -> 
     }
 }
 
-/// Fetch one PubMed record by PMID. Returns `Ok(None)` when PubMed has no such
-/// record (efetch answers 200 with an empty set).
 pub async fn fetch_pubmed(pmid: &str) -> Result<Option<PubmedArticle>> {
     Ok(fetch_pubmed_articles(&[pmid.to_string()])
         .await?
@@ -2114,7 +1865,6 @@ fn xml_path<'a, 'i>(
     path.iter().try_fold(node, |n, name| xml_child(n, name))
 }
 
-/// All text under a node, so inline markup (`<i>`, `<sup>`) in titles and abstracts is kept as text.
 fn xml_text(node: roxmltree::Node<'_, '_>) -> String {
     node.descendants()
         .filter(|n| n.is_text())
@@ -2124,8 +1874,6 @@ fn xml_text(node: roxmltree::Node<'_, '_>) -> String {
         .to_string()
 }
 
-/// `<Year>/<Month>/<Day>` → `YYYY[-MM[-DD]]`. Month may be numeric or `Jan`…`Dec`;
-/// an issue date may instead be a free-form `<MedlineDate>` such as `2024 Jan-Feb`.
 fn pubmed_date(node: roxmltree::Node<'_, '_>) -> Option<String> {
     let year = match xml_child(node, "Year") {
         Some(y) => xml_text(y),
@@ -2155,7 +1903,6 @@ fn pubmed_date(node: roxmltree::Node<'_, '_>) -> Option<String> {
     })
 }
 
-/// Labeled sections of a (possibly structured) `<Abstract>` under `parent`.
 fn pubmed_abstract(parent: roxmltree::Node<'_, '_>) -> String {
     let Some(abs) = xml_child(parent, "Abstract") else {
         return String::new();
@@ -2172,7 +1919,6 @@ fn pubmed_abstract(parent: roxmltree::Node<'_, '_>) -> String {
         .join("\n\n")
 }
 
-/// Author names under `parent`.
 fn pubmed_authors(parent: roxmltree::Node<'_, '_>) -> Vec<String> {
     let Some(list) = xml_child(parent, "AuthorList") else {
         return Vec::new();
@@ -2192,7 +1938,6 @@ fn pubmed_authors(parent: roxmltree::Node<'_, '_>) -> Vec<String> {
         .collect()
 }
 
-/// An id of `kind` from the record's own id list; each reference in `ReferenceList` carries one too.
 fn pubmed_article_id(data: roxmltree::Node<'_, '_>, kind: &str) -> Option<String> {
     xml_child(data, "ArticleIdList")?
         .children()
@@ -2230,7 +1975,6 @@ fn parse_pubmed_article(node: roxmltree::Node<'_, '_>) -> Option<PubmedArticle> 
     })
 }
 
-/// Book chapters (e.g. StatPearls) come back as `<PubmedBookArticle>` and rank highly for clinical queries.
 fn parse_pubmed_book_article(node: roxmltree::Node<'_, '_>) -> Option<PubmedArticle> {
     let document = xml_child(node, "BookDocument")?;
     let book = xml_child(document, "Book");

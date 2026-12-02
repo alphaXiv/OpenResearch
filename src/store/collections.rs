@@ -1,22 +1,17 @@
 use super::*;
 
-/// Log collection retries after a minute, doubling to an hour, then hourly.
 const LOG_COLLECTION_RETRY_MS: i64 = 60 * 1000;
 
 const LOG_COLLECTION_MAX_RETRY_MS: i64 = 60 * 60 * 1000;
 
-/// Failures before retries reach the cap and the collection reads as failed.
 const LOG_COLLECTION_FAILED_AFTER: u32 = 7;
 
-/// Failed remote cleanups retry after 5 minutes, doubling up to a day.
 const REMOTE_CLEANUP_RETRY_MS: i64 = 5 * 60 * 1000;
 
 const REMOTE_CLEANUP_MAX_RETRY_MS: i64 = 24 * 60 * 60 * 1000;
 
-/// Just past the source cache's idle window, so tars a pass had to skip are removable.
 const SOURCE_SWEEP_DELAY_MS: i64 = (crate::jobs::ssh::cleanup::SOURCE_IDLE_MINUTES + 1) * 60 * 1000;
 
-/// Remote dirs waiting for removal; `deleted` entries ignore a target's keep setting.
 pub(crate) struct RemoteCleanup {
     pub run_id: String,
     pub backend_json: String,
@@ -41,8 +36,6 @@ fn remote_cleanup_eligibility() -> String {
     )
 }
 
-/// Queues the SSH/Slurm runs whose `column` equals `value`; deletion wins over a pending finish.
-/// An engine run's entry carries its container from the launch intent, which a deletion removes.
 pub(super) fn queue_remote_cleanups(
     conn: &Connection,
     column: &'static str,
@@ -113,7 +106,6 @@ impl Store {
         Ok(())
     }
 
-    /// When an open signal debt is next attempted; `None` once it is settled.
     pub(crate) fn signal_collection_retry_at(&self, run_id: &str) -> Result<Option<i64>> {
         Ok(self
             .conn
@@ -167,7 +159,6 @@ impl Store {
         Ok(attempts >= LOG_COLLECTION_FAILED_AFTER)
     }
 
-    /// A terminal run owes final log and notify collection.
     pub(crate) fn queue_log_collection(&self, run_id: &str) -> Result<()> {
         self.conn.execute(
             "INSERT OR IGNORE INTO log_collections (run_id, next_attempt_at) VALUES (?1, ?2)",
@@ -196,7 +187,6 @@ impl Store {
         Ok(())
     }
 
-    /// The run's final log and notify have both been consumed.
     pub(crate) fn finish_log_collection(&self, run_id: &str) -> Result<()> {
         self.conn.execute(
             "INSERT INTO log_collections (run_id, done, collected) VALUES (?1, 1, 1)
@@ -206,12 +196,10 @@ impl Store {
         Ok(())
     }
 
-    /// The engine owes this finished run its kept log: local copies may stop short of the end.
     pub(crate) fn log_collection_pending(&self, run_id: &str) -> Result<bool> {
         Ok(self.log_collection(run_id)?.is_some())
     }
 
-    /// An unfinished collection: whether retries have reached their cap, and the last error.
     pub(crate) fn log_collection(&self, run_id: &str) -> Result<Option<(bool, Option<String>)>> {
         Ok(self
             .conn
@@ -241,7 +229,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// Makes one run's unfinished collection, or every one, due now.
     pub(crate) fn retry_log_collections_now(&self, run_id: Option<&str>) -> Result<()> {
         self.conn.execute(
             "UPDATE log_collections SET next_attempt_at = 0
@@ -251,7 +238,6 @@ impl Store {
         Ok(())
     }
 
-    /// Schedules the next attempt; true exactly when this failure brings retries to their cap.
     pub(crate) fn defer_log_collection(&self, run_id: &str, error: &str) -> Result<bool> {
         let attempts: u32 = self.conn.query_row(
             "UPDATE log_collections SET attempts = attempts + 1, last_error = ?2,
@@ -269,12 +255,10 @@ impl Store {
         Ok(attempts == LOG_COLLECTION_FAILED_AFTER)
     }
 
-    /// Queues retirement if both collections have settled. Call in the settlement transaction.
     pub(crate) fn queue_finished_remote_cleanup(&self, run_id: &str) -> Result<()> {
         queue_remote_cleanups(&self.conn, "id", run_id, false)
     }
 
-    /// Due entries; a finished run waits until newer runs push it past its project's newest few.
     pub(crate) fn due_remote_cleanups(&self, limit: usize) -> Result<Vec<RemoteCleanup>> {
         let mut statement = self.conn.prepare(&format!(
             "SELECT run_id, backend_json, deleted FROM remote_cleanups
@@ -298,7 +282,6 @@ impl Store {
             remote_cleanup_eligibility()), params![run_id, deleted], |row| row.get(0))?)
     }
 
-    /// `deleted` is what the pass acted on; a deletion queued meanwhile stays for the next pass.
     pub(crate) fn finish_remote_cleanup(&self, run_id: &str, deleted: bool) -> Result<()> {
         self.conn.execute(
             "DELETE FROM remote_cleanups WHERE run_id = ?1 AND deleted = ?2",
@@ -329,7 +312,6 @@ impl Store {
         Ok(())
     }
 
-    /// Revisits a host's source cache once its tars from this pass have gone idle.
     pub(crate) fn schedule_source_sweep(&self, host: &str, root: Option<&str>) -> Result<()> {
         self.conn.execute(
             "INSERT INTO remote_source_sweeps (host, root, due_at) VALUES (?1, ?2, ?3)
@@ -343,7 +325,6 @@ impl Store {
         Ok(())
     }
 
-    /// Due (host, root) source-cache sweeps; `None` is the default root.
     pub(crate) fn due_source_sweeps(&self) -> Result<Vec<(String, Option<String>)>> {
         let mut statement = self
             .conn

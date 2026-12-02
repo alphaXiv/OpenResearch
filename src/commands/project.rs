@@ -1,5 +1,3 @@
-//! Operates on a project registered in the local orx store.
-
 use crate::client;
 use crate::config::Credentials;
 use crate::error::{anyhow, Result};
@@ -98,7 +96,6 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
         }
         ProjectCommand::Import { file, path } => {
             let local = expand_path(&file)?;
-            // A link, or a bare slug, that isn't also a file here.
             let slug = if local.exists() {
                 None
             } else {
@@ -111,7 +108,6 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
                     let download = crate::local::git::TemporaryDirectory::new("orx-import")?;
                     let downloaded = download.path().join("download.orx");
                     client::download_public_project(&api, slug, &downloaded, |_, _| {}).await?;
-                    // The publisher picks the name, so it must not steer the folder elsewhere.
                     let folder = public
                         .name
                         .replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "-");
@@ -162,8 +158,6 @@ fn print_skipped(skipped: &[String]) {
     }
 }
 
-/// Proposes a project for the calling chat; the user creates it from the card
-/// the dashboard draws for this command.
 fn propose(name: &str, path: Option<&str>) -> Result<()> {
     let session_id = std::env::var(crate::local::chat::CHAT_SESSION_ENV)
         .ok()

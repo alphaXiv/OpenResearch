@@ -39,7 +39,6 @@ pub enum Request {
         offset: u64,
         length: u64,
     },
-    /// Folds the run's log with `config` (an `orx_signals::Config` as JSON) from its next scan.
     ConfigureSignals {
         run: RunId,
         config: String,
@@ -75,8 +74,6 @@ pub enum Request {
         sha: Sha,
         len: u64,
     },
-    /// Holds a staged blob in a run dir as `source.tar`; across filesystems each request copies
-    /// a bounded slice, so the client repeats it until `pinned`.
     PinSource {
         run: RunId,
         sha: Sha,
@@ -87,8 +84,6 @@ pub enum Request {
         #[serde(with = "bytes")]
         bytes: Vec<u8>,
     },
-    /// Publishes the launch like `Launch` without starting it, and submits a batch job of
-    /// `directives` (`#SBATCH` lines) that starts it.
     SlurmSubmit {
         intent: LaunchIntent,
         directives: String,
@@ -122,14 +117,11 @@ pub enum Response {
     },
     Inspect {
         summary: Summary,
-        /// The host's clock when it answered, in ms since the epoch; absent from older hosts.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         answered_at: Option<i64>,
     },
     Changes {
         runs: Vec<(RunId, Summary)>,
-        /// The host's clock when it answered: every watched run unchanged then is unchanged
-        /// as of this time. Absent from older hosts.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         answered_at: Option<i64>,
     },
@@ -217,8 +209,6 @@ pub struct ByteRange {
     pub end: u64,
 }
 
-/// A log file's inode; runs write each log once at a run-unique path. Serialized as the
-/// opaque string `dev-ino`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(into = "String", try_from = "String")]
 pub struct FileIdent {
@@ -340,7 +330,6 @@ pub struct ExitReceipt {
     pub reason: ExitReason,
     pub processes: Vec<Survivor>,
     pub outcome: CancelOutcome,
-    /// Why a run that never started failed to, in words for the user.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
 }
@@ -356,7 +345,6 @@ pub struct ProcessOutcome {
 pub enum RunState {
     Missing,
     Staging,
-    /// `reason` is the scheduler's word on why a queued job has not started.
     Starting {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
@@ -387,8 +375,6 @@ pub enum RunState {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Summary {
-    /// Sent only by a `serve` that keeps signal checkpoints; its presence is how a connection
-    /// advertises `ReadSignals` and `ConfigureSignals`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signals: Option<SignalsSummary>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -411,7 +397,6 @@ pub struct SignalsSummary {
 pub enum SignalsPage {
     Reset {
         summary: SignalsSummary,
-        /// The host's clock when it answered, in ms since the epoch.
         answered_at: i64,
     },
     Data {
@@ -458,7 +443,6 @@ pub struct LegacyInspection {
     pub receipt_unreadable: bool,
 }
 
-/// A clean EOF is distinct from a truncated header or payload; lengths are big-endian.
 pub fn read_frame<T: DeserializeOwned>(reader: &mut impl Read) -> io::Result<Option<T>> {
     let mut header = [0; 4];
     loop {

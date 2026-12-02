@@ -2,7 +2,6 @@ import { autoDir } from "../../i18n";
 import { m } from "../../paraglide/messages.js";
 import type { RunOutcome, RunRule } from "../../runMonitor/types";
 
-/** The rules the run was launched with, which OpenResearch checks with no model; the one that stopped it is marked. */
 export function Rules({ rules, outcome, heading }: { rules: RunRule[]; outcome: RunOutcome | null; heading: string }) {
   if (rules.length === 0) return null;
   const stopper = outcome?.by === "rule" ? outcome.rule?.name : undefined;

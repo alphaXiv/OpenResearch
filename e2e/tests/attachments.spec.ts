@@ -3,7 +3,6 @@ import path from 'node:path'
 import type { Page } from '@playwright/test'
 import { composer, expect, test } from '../src/test.ts'
 
-/** Pastes a file named `name` into the composer, as the clipboard hands one to the page. */
 async function pasteFile(page: Page, name: string, text: string) {
   await composer(page).evaluate((editor, [fileName, body]) => {
     const data = new DataTransfer()
@@ -12,7 +11,6 @@ async function pasteFile(page: Page, name: string, text: string) {
   }, [name, text])
 }
 
-/** Pastes a PNG named image.png into the composer, as the clipboard hands a screenshot to the page. */
 async function pasteScreenshot(page: Page) {
   await composer(page).evaluate(async (editor) => {
     const canvas = document.createElement('canvas')

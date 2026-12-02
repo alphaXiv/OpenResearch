@@ -48,7 +48,7 @@ A message reaches `orx up`, which starts or reuses the chat's agent in the chat'
 
 ## Architecture
 
-These documents introduce how the pieces of OpenResearch fit together: the reasons, invariants and boundaries a reader can't recover from the code. Exact behavior, numbers, flags, UI states and per-agent quirks live in the code and its comments. Read these before planning a change to a component. A change edits one only when it makes something the document says untrue, which is a deliberate architecture change the PR names; when an ordinary fix seems to need a doc edit, the detail belongs in a comment beside the code.
+These documents introduce how the pieces of OpenResearch fit together: the reasons, invariants and boundaries a reader can't recover from the code. Exact behavior, numbers, flags, UI states and per-agent quirks live in the code. Read these before planning a change to a component. A change edits one only when it makes something the document says untrue, which is a deliberate architecture change the PR names; when an ordinary fix seems to need a doc edit, the detail belongs in the code or the commit.
 
 - [Where state lives](arc/storage.md): directories, the store, locks, egress.
 - [Chats and agents](arc/agents.md): harnesses, isolation, permissions, recovery.
@@ -96,7 +96,7 @@ Lint rules have no exceptions. Never add a comment or attribute that silences on
 - Use what exists before adding: the platform API before a native bridge, `createDialogs` in `ui/src/dialog.tsx` before any other dialog, the primitives in `ui/src/components/ui/` before new ones, a sibling's flow before a new one. A new dependency, or a diff that only adds, needs its reason in the PR.
 - UI work follows the skills in `.agents/skills/`: `orx-flows`, `orx-copy`, `orx-look`, `orx-testing`, `orx-accessibility`. `pnpm install` in `ui/` links them for Claude Code; a harness without skills reads them as files.
 - UI text goes through Paraglide, with each new key in every catalog in `ui/messages/`. Style with theme tokens (`bg-background`, `text-subtext`), never raw colors.
-- Default to no comment. Write one for a non-obvious why, an invariant the local code can't show, or a trap: one line, timeless, impersonal. History belongs in the commit. A comment about behavior that no longer exists is false; delete it with the behavior. Don't take this as an excuse to delete a comment that was already fine.
+- Comments on source code should not be written or edited by an agent. A human should explicitly ask for either of those. One exception: an agent may write and edit doc comments on clap types (anything deriving `Parser`, `Subcommand`, `Args` or `ValueEnum`), because they are `orx --help` text, not comments.
 
 ## Commits, issues and pull requests
 

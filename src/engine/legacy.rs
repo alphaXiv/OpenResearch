@@ -1,5 +1,3 @@
-//! Runner-1 rows remain read-only until their launch has settled and no old supervisor holds them.
-
 use super::bus::RunEvent;
 use super::{handle_of, phase_of, Engine};
 use crate::error::Result;
@@ -7,21 +5,19 @@ use crate::jobs::ssh::ContainerRun;
 use crate::jobs::BackendDescriptor;
 use crate::store::{Contact, RunStatus, SeenRow, StoredRun, ATTENTION, RECOVERED, TERMINAL};
 
-/// 0.2.x launched without wrapper or tags, so `CancelLegacy` only reaches the recorded group.
 const LEGACY_CANCEL_NOTE: &str = "Cancelled. This run was launched by orx 0.2.x, so only its \
      process group was stopped; workers it started in new sessions are not covered (OR-469).";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Adoption {
-    /// An old supervisor holds the run: read its row until terminal, never write it.
     Watch,
-    /// `ssh_job`: `InspectLegacy` for state, `CancelLegacy` with the shipped container step.
     Inspect {
         dir: String,
         container: Option<ContainerRun>,
     },
-    /// Other kinds: the native adapter reading the old descriptor fields.
-    Native { kind: String },
+    Native {
+        kind: String,
+    },
 }
 
 fn adoption(descriptor: BackendDescriptor) -> Option<Adoption> {
@@ -58,7 +54,6 @@ impl Engine {
             let store = self.store();
             let mut candidates = Vec::new();
             let mut interrupted = Vec::new();
-            // Only the engine writes contact, so a 0.2.x tombstone was already adopted once.
             let mut tombstones = Vec::new();
             for run in store.list_engine_runs()? {
                 let Ok(descriptor) = BackendDescriptor::parse(&run.backend_json) else {
@@ -93,7 +88,6 @@ impl Engine {
             (candidates, interrupted, tombstones)
         };
 
-        // Without a handle a 0.2.x CLI may still be submitting it, so wait out the same settle.
         for run in interrupted {
             if self.memory().locks.holds(&run.id)
                 || self.clock.wall_ms() - run.updated_at < super::ORPHANED_RUN_SETTLE_MS
@@ -124,7 +118,6 @@ impl Engine {
             } else if self.reread_watch(&run.id, None, true)?.is_some() {
                 decisions.push((run.id, adoption));
             } else {
-                // Its supervisor finished it between the snapshot and the lock.
                 self.memory().locks.release(&run.id);
             }
         }
@@ -135,8 +128,6 @@ impl Engine {
         Ok(decisions)
     }
 
-    /// Takes the handle a 0.2.x launch kept in its recovery file, or fails the run as its
-    /// supervisor did when the launch died before recording one.
     fn settle_interrupted_submission(&self, id: &str) -> Result<()> {
         {
             let store = self.store();
@@ -178,9 +169,6 @@ impl Engine {
         Ok(())
     }
 
-    /// Rereads a watched run and records what it found in one transaction: a finished run's
-    /// chat results are queued as its watch ends. Returns the row while it is still active;
-    /// `adopting` ends the watch of an active run too.
     fn reread_watch(
         &self,
         id: &str,

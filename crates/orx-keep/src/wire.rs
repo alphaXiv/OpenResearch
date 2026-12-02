@@ -1,12 +1,8 @@
-//! The keeper's frozen surfaces (FROZEN.md): its spec, its files and its frames.
-
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
 
 pub const PROTOCOL: u32 = 1;
-/// Larger frames are refused rather than buffered.
 pub const MAX_FRAME: usize = 16 << 20;
-/// Output frames carry at most this many bytes.
 pub const MAX_OUTPUT: usize = 64 << 10;
 
 pub const LOCK_FILE: &str = "keeper.lock";
@@ -26,47 +22,37 @@ pub mod kind {
     pub const REFUSED: u8 = 0x84;
 }
 
-/// What the keeper starts, read once from its stdin.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Spec {
     pub protocol: u32,
-    /// Proves an attachment comes from the server that started the keeper or its successor.
     pub token: String,
     pub program: String,
     pub args: Vec<String>,
-    /// Changes over the keeper's inherited environment; `None` removes the variable.
     pub env: Vec<(String, Option<String>)>,
     #[serde(default)]
     pub env_clear: bool,
     pub cwd: Option<String>,
     pub stdio: Stdio,
     pub retain: Retain,
-    /// How long the child outlives the last attachment.
     pub orphan_seconds: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Stdio {
-    /// Separate stdin and stdout pipes; stderr appends to `stderr` or is discarded.
     Pipes { stderr: Option<String> },
-    /// One pseudoterminal for input and output.
     Pty { cols: u16, rows: u16 },
-    /// A stdin pipe, and one pipe for stdout and stderr in the order the child writes them.
     Merged,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Retain {
-    /// Keep every byte not yet acknowledged; past `limit` the child waits to be read.
     Unacked { limit: u64 },
-    /// Keep the newest `bytes`, dropping older ones, and never make the child wait.
     Tail { bytes: u64 },
 }
 
-/// `endpoint.json`, published once the keeper listens.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Endpoint {
@@ -77,18 +63,14 @@ pub struct Endpoint {
     pub child_pid: u32,
 }
 
-/// `exit.json`, and the body of an exit frame.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Exit {
     pub code: Option<i32>,
     pub signal: Option<i32>,
     pub finished_at: u64,
-    /// Why the keeper ended the child, when it did: `orphaned` or `stopped`.
     #[serde(default)]
     pub reason: Option<String>,
-    /// The child's output had not ended when its exit was recorded: something it started
-    /// still held its stdout, and output after the exit may be missing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unfinished_output: bool,
 }
@@ -98,7 +80,6 @@ pub struct Exit {
 pub struct Hello {
     pub protocol: u32,
     pub token: String,
-    /// The first output offset wanted; the keeper starts at its oldest retained byte if later.
     pub from: u64,
 }
 
@@ -107,7 +88,6 @@ pub struct Hello {
 pub struct Welcome {
     pub protocol: u32,
     pub child_pid: u32,
-    /// The offset output frames start at: `from`, or the oldest byte still retained if later.
     pub start: u64,
     pub next: u64,
 }
@@ -129,7 +109,6 @@ pub enum Control {
         signal: Signal,
     },
     CloseStdin,
-    /// End the child's process tree, deliver its exit, then exit.
     Stop,
     #[serde(other)]
     Unknown,
@@ -178,7 +157,6 @@ pub fn output_body(offset: u64, bytes: &[u8]) -> Vec<u8> {
     body
 }
 
-/// An output or ack body's leading offset and the bytes after it.
 pub fn split_offset(body: &[u8]) -> io::Result<(u64, &[u8])> {
     let (offset, rest) = body
         .split_first_chunk::<8>()

@@ -66,8 +66,6 @@ impl ProbeEnvironment {
     }
 }
 
-/// The user's opencode, unless orx's own copy is newer. Only OpenCode 2 resolves,
-/// so a user's 1.x is stood in for by orx's copy.
 pub(crate) async fn resolve_binary() -> Result<ResolvedBinary> {
     let user = user_binary().await;
     let Some((path, version)) = crate::local::harness::managed::installed("opencode") else {
@@ -85,9 +83,6 @@ pub(crate) async fn resolve_binary() -> Result<ResolvedBinary> {
     }
 }
 
-/// First opencode that resolves, in discovery order. The `--version` probes run
-/// in parallel (a cold node start can take seconds); only the pick stays
-/// discovery-ordered.
 pub(crate) async fn user_binary() -> Result<ResolvedBinary> {
     let candidates = super::opencode_candidates();
     let results = futures::future::join_all(candidates.into_iter().map(resolve_binary_at)).await;
@@ -105,10 +100,6 @@ pub(crate) async fn user_binary() -> Result<ResolvedBinary> {
 
 pub(crate) async fn resolve_binary_at(path: PathBuf) -> Result<ResolvedBinary> {
     let path = crate::paths::canonicalize(path)?;
-    // The installer's layout pins the matching plugin release in
-    // `<install>/package.json` next to `bin/` — when that pin is at least as
-    // fresh as the binary it stands in for the multi-second `--version`
-    // child (one costs ~4s on Windows).
     if let Some(binary) = resolve_binary_from_pin(&path) {
         return Ok(binary);
     }
@@ -139,12 +130,6 @@ pub(crate) async fn resolve_binary_at(path: PathBuf) -> Result<ResolvedBinary> {
     Ok(binary)
 }
 
-/// The opencode version pinned by the installer's own layout:
-/// `<install>/{package.json,bin/opencode.exe}` carries
-/// `dependencies."@opencode-ai/plugin"` written at install/upgrade time.
-/// A binary whose mtime sits outside the manifest's install burst was
-/// replaced without the pin following — distrust it and let the caller spawn
-/// `--version` instead. Any other layout returns `None` the same way.
 fn resolve_binary_from_pin(path: &Path) -> Option<ResolvedBinary> {
     let install = path.parent()?.parent()?;
     if !install
@@ -157,10 +142,6 @@ fn resolve_binary_from_pin(path: &Path) -> Option<ResolvedBinary> {
     let metadata = std::fs::metadata(path).ok()?;
     let pin_path = install.join("package.json");
     let pin_modified = std::fs::metadata(&pin_path).ok()?.modified().ok()?;
-    // The installer writes the manifest then extracts the binary, so a fresh
-    // install legitimately has the binary a few seconds newer; a *replaced*
-    // binary differs by days, and a manifest newer than the binary describes
-    // a different install. Five minutes separates the two, either direction.
     let gap = match metadata.modified().ok()?.duration_since(pin_modified) {
         Ok(gap) => gap,
         Err(earlier) => earlier.duration(),
@@ -205,7 +186,6 @@ pub(crate) struct AgentEndpoint {
 }
 
 impl AgentEndpoint {
-    /// Whether the server answers as OpenCode 2; on a busy machine each request may take seconds, up to `deadline`.
     pub(crate) async fn check_health(&mut self, deadline: tokio::time::Instant) -> Result<bool> {
         // The readiness route moved: /api/health (<=2.0.3) -> /api/status
         // (2.0.4-2.0.5) -> /api/info (2.0.6+). Unknown routes can serve SPA
@@ -230,10 +210,6 @@ impl AgentEndpoint {
         Ok(false)
     }
 
-    /// Whether OpenCode's plugins have activated. Until then its integration list lacks the sign-ins plugins add,
-    /// such as GitHub Copilot's, and shows generic API keys instead. A version with no plugin list counts as active.
-    /// The first request boots the server's location, which takes seconds on a busy machine, so only `deadline`
-    /// bounds the wait; no answer by then counts as not yet active.
     pub async fn plugins_active(&self, deadline: tokio::time::Instant) -> Result<bool> {
         let answer = async {
             let response = self.get("/api/plugin", deadline).send().await?;
@@ -290,8 +266,6 @@ impl AgentEndpoint {
 
 const TERMINATION_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Owns a spawned `opencode serve` process and its process group. Stopping or
-/// dropping it kills the process group and any MCP/tool children it started.
 pub(crate) struct ServerChild {
     child: Child,
     id: Option<u32>,
@@ -321,7 +295,6 @@ impl ServerChild {
 
     pub(crate) async fn kill(&mut self) -> std::io::Result<()> {
         if self.try_wait()?.is_none() {
-            // Not yet reaped, so the PID still belongs to our server.
             crate::local::chat::kill_agent_tree(self.id.take()).await;
             if let Err(error) = self.child.start_kill() {
                 if self.child.try_wait()?.is_none() {
@@ -352,8 +325,6 @@ impl Drop for ServerChild {
     }
 }
 
-/// Sets up `cmd` as an `opencode serve` that reports its port on stdout and takes the returned
-/// password.
 fn serve_command(cmd: &mut Command) -> String {
     let password = uuid::Uuid::new_v4().to_string();
     cmd.env("OPENCODE_DISABLE_AUTOUPDATE", "1")
@@ -363,7 +334,6 @@ fn serve_command(cmd: &mut Command) -> String {
     password
 }
 
-/// A client for one server, carrying its password.
 pub(crate) fn server_client(password: &str) -> Result<reqwest::Client> {
     let auth = base64::engine::general_purpose::STANDARD.encode(format!("opencode:{password}"));
     let mut value = reqwest::header::HeaderValue::from_str(&format!("Basic {auth}"))?;
@@ -375,8 +345,6 @@ pub(crate) fn server_client(password: &str) -> Result<reqwest::Client> {
         .build()?)
 }
 
-/// Waits for a started server to answer: its first stdout line names its URL, then it must pass
-/// a health check before `exited` reports it gone.
 async fn await_ready(
     password: &str,
     first_line: impl std::future::Future<Output = Result<Option<String>>>,
@@ -419,8 +387,6 @@ async fn await_ready(
     }
 }
 
-/// Starts a short-lived server orx's own process holds: discovery, generation, migration and
-/// sign-in, none of which outlive this server.
 pub(crate) async fn start_server(
     binary: &ResolvedBinary,
     mut cmd: Command,
@@ -441,6 +407,7 @@ pub(crate) async fn start_server(
     cmd.process_group(0);
     #[cfg(target_os = "linux")]
     {
+        // SAFETY: getpid takes no arguments, cannot fail and touches no memory.
         let parent_pid = unsafe { libc::getpid() };
         // SAFETY: async-signal-safe syscalls after fork; terminates the server if orx dies abruptly.
         unsafe {
@@ -480,8 +447,6 @@ pub(crate) async fn start_server(
     }
 }
 
-/// A chat's resident server, kept so it outlives this server ([`crate::keep`]). Its stdout
-/// carries nothing a turn reads past its readiness line, so the keeper only tails it.
 pub(crate) async fn start_kept_server(
     binary: &ResolvedBinary,
     mut cmd: Command,
@@ -525,7 +490,6 @@ pub(crate) async fn start_kept_server(
     }
 }
 
-/// Ends a kept server and everything it started, unless this server hands it to the next.
 pub(crate) async fn stop_kept(keeper: &KeptHandle) -> Result<()> {
     if keeper.stop(TERMINATION_TIMEOUT).await.is_none() && !keep::handing_off() {
         return Err(anyhow!(
@@ -622,8 +586,6 @@ async fn prepare_database_waiting(
     Ok(lease)
 }
 
-/// Brings the user's OpenCode sign-ins into orx's own database. Best effort: orx's own sign-ins
-/// still work without them.
 async fn copy_user_credentials(lease: &DatabaseLease) {
     use crate::local::native_store::{opencode_database, opencode_db, NativeStore};
     let user = match crate::paths::canonicalize(opencode_db(NativeStore::Legacy)) {

@@ -1,7 +1,6 @@
 use super::*;
 
 impl Store {
-    /// The rules the run was launched with, as frozen then.
     pub(crate) fn run_monitor_config(&self, run_id: &str) -> Result<Option<String>> {
         Ok(self
             .conn
@@ -14,7 +13,6 @@ impl Store {
             .flatten())
     }
 
-    /// The experiment's run monitor settings as stored, `None` when none were set.
     pub(crate) fn run_monitor_json(&self, experiment: &str) -> Result<Option<String>> {
         Ok(self
             .conn
@@ -45,9 +43,6 @@ impl Store {
         }
     }
 
-    /// Rewrites the experiment's run monitor settings with `patch` under the write lock, unless
-    /// they changed since the writer read them as `expected`. Returns what is stored now, or
-    /// `None` on such a change.
     pub(crate) fn patch_run_monitor_json(
         &self,
         experiment: &str,
@@ -81,7 +76,6 @@ impl Store {
         Ok(Some(next))
     }
 
-    /// The run's monitor state as stored: `None` when nothing was published yet.
     pub(crate) fn run_monitor_state(&self, run_id: &str) -> Result<Option<serde_json::Value>> {
         let text: Option<String> = self
             .conn
@@ -98,7 +92,6 @@ impl Store {
         .transpose()
     }
 
-    /// Advances the published pointer by one revision, preserving the other monitor state.
     pub(crate) fn set_run_monitor_published(
         &self,
         run_id: &str,
@@ -130,8 +123,6 @@ impl Store {
         Ok(true)
     }
 
-    /// Records the rule counts with any Ask flags or the winning Stop under the run's
-    /// cancel lock. Returns when the rule's cancel was accepted.
     pub(crate) fn record_rules(
         &self,
         run: &StoredRun,
@@ -193,7 +184,6 @@ impl Store {
         Ok(accepted)
     }
 
-    /// Records the agent turn repairing the run's experiment after the run stopped.
     pub(crate) fn record_revision(&self, run_id: &str, turn: &str) -> Result<()> {
         let tx = self.begin_immediate()?;
         let now = now_ms();
@@ -208,8 +198,6 @@ impl Store {
         Ok(())
     }
 
-    /// Whether the agent is repairing the run's experiment after it stopped: its latest
-    /// revision's turn is still going and no run of the experiment started since.
     pub(crate) fn run_revising(&self, run: &StoredRun) -> Result<bool> {
         if run.status != "cancelled" {
             return Ok(false);

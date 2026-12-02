@@ -5,14 +5,8 @@ import { monitorBehind } from "../../runMonitor/revision";
 import { useWorkspace } from "../../workspace";
 import type { StripMonitor } from "./RunStrip";
 
-/** How long a summary may run ahead of its monitor before the monitor is read again; its own event usually lands first. */
 const CATCH_UP_MS = 2_000;
 
-/**
- * Each run's whole live state, read while `reads` says so and again when the run's summary gets ahead of it. Null for
- * a run with no monitor to read, as against an older server. Across a generation the blocks wait for the reread
- * instead of drawing the old basis.
- */
 export function useRunMonitors(runs: Run[], reads: (run: Run) => boolean): StripMonitor[] {
   const workspace = useWorkspace();
   const { getRunMonitorQuery } = workspace.queries;
@@ -22,7 +16,6 @@ export function useRunMonitors(runs: Run[], reads: (run: Run) => boolean): Strip
     const { data } = queries[index];
     if (!data || !reads(run) || !monitorBehind(run.monitor, data)) return [];
     const regenerated = run.monitor!.generation !== data.generation;
-    // Keyed by the monitor's own revision, so later summaries never push its reread back.
     return [{ index, runId: run.id, regenerated, key: `${run.id}:${data.generation}:${data.rev}:${regenerated}` }];
   });
 
@@ -56,5 +49,4 @@ export function useRunMonitors(runs: Run[], reads: (run: Run) => boolean): Strip
   });
 }
 
-/** One run's whole live state, read for as long as it is shown. */
 export const useRunMonitor = (run: Run): StripMonitor => useRunMonitors([run], () => true)[0];

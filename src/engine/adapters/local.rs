@@ -21,8 +21,6 @@ pub(super) mod log;
 #[path = "../../../crates/orx-host/src/signals.rs"]
 pub(crate) mod signals;
 
-/// Keeps this machine from idle sleep until dropped. Windows runs have no `orx-host wrap` to
-/// hold it, so the engine holds one while any local run is unfinished.
 #[cfg(windows)]
 pub(crate) fn keep_awake() -> std::io::Result<std::os::windows::io::OwnedHandle> {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -212,8 +210,6 @@ impl Local {
         let (payload, env) = prepare()?;
         #[cfg(unix)]
         {
-            // Before the intent, so a wrapper that cannot run fails the run rather than leaving
-            // an intent recovery cannot tell from a launch.
             let binary = crate::engine::transport::local_binary(&self.root)?;
             if !launch.try_exists()? {
                 let sha = orx_host::sha(&fs::read(&binary)?);
@@ -310,7 +306,6 @@ impl Local {
             let mut child = localbox::windows::spawn(&mut command, &dir)?;
             let released = (|| -> Result<()> {
                 fs::write(dir.join("pid"), child.id().to_string())?;
-                // Without started, recovery reads Absent and the accepted cancel ends the run.
                 if cancelled() {
                     bail!("The run was cancelled before it started");
                 }
@@ -445,8 +440,6 @@ impl Backend for Local {
                         Err(error) => Err(error),
                     };
                     let mut state = orx_host::wrapper::state(dir)?;
-                    // A wrapper that died before reading an accepted cancel leaves no receipt;
-                    // cancelling again publishes it now that the wrapper lock is free.
                     if matches!(state, orx_host_proto::RunState::Starting { .. })
                         && dir.join("cancel.req").try_exists()?
                     {
@@ -496,7 +489,6 @@ impl Backend for Local {
                     signal: None,
                 }
             } else if job.stage == "ERROR" && !localbox::process_group_alive(dir) {
-                // The Windows run.sh creates log only after the launch gate releases it.
                 let never_started =
                     cfg!(windows) && matches!(dir.join("log").try_exists(), Ok(false));
                 Observation::Failed {
@@ -510,7 +502,6 @@ impl Backend for Local {
                     },
                 }
             } else {
-                // A killed launcher whose payload survives in its group is still running.
                 Observation::Running { started_at: None }
             };
             result.push((run.id.clone(), observation));
@@ -544,7 +535,6 @@ impl Backend for Local {
                 },
             };
         }
-        // A payload that finished before the cancel keeps its result; the observation records it.
         let finished = localbox::exit_code_state(&dir).is_some();
         let result = tokio::task::spawn_blocking(move || -> Result<CancelOutcome> {
             localbox::cancel_job(&dir)?;
@@ -560,6 +550,8 @@ impl Backend for Local {
                     }
                     if poll == 100 {
                         // The still-existing group retains its id after its leader exits.
+                        // SAFETY: kill only sends a signal; `pid` was checked positive above, so
+                        // `-pid` names that one process group, never a broadcast target.
                         unsafe {
                             libc::kill(-pid, libc::SIGKILL);
                         }

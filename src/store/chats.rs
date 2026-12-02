@@ -1,7 +1,5 @@
 use super::*;
 
-/// One chat thread with a harness. `native_session_id` is the harness's own
-/// session/rollout id (set after the first turn for CLIs that mint it lazily).
 #[derive(Debug, Clone)]
 pub struct StoredChatSession {
     pub profile_id: Option<String>,
@@ -9,49 +7,23 @@ pub struct StoredChatSession {
     pub project_id: String,
     pub harness: String,
     pub native_session_id: Option<String>,
-    /// Claude message within `native_session_id` the next start branches
-    /// from, as a new native session. Set by a fork switch, cleared by any
-    /// other write of the native id, the new session's first among them.
     pub native_fork_at: Option<String>,
     pub title: Option<String>,
-    /// Who wrote `title`: `"fallback"` (first-line placeholder), `"generated"`
-    /// (harness auto-title), `"user"` (explicitly chosen — a rename, or the
-    /// title a delegating agent gave, neither of which auto-titling may
-    /// overwrite). NULL on legacy rows, which the conditional setter treats as
-    /// "unknown, don't overwrite".
     pub title_source: Option<String>,
-    /// Native model id the chat is pinned to. `None`, on legacy rows or after an explicit clear,
-    /// inherits the agent's own configuration; a read never fills it in.
     pub model: Option<String>,
-    /// Codex processing tier (`"default"` or `"priority"`); None uses CLI configuration.
     pub service_tier: Option<String>,
-    /// Permission-mode wire id (`"auto"` / `"plan"` / …); None = harness default.
     pub permission_mode: Option<String>,
-    /// Independent Plan state for Codex/OpenCode. Claude keeps Plan in
-    /// `permission_mode`, matching its native permission-mode model.
     pub plan_mode: bool,
     /// Codex must send one `collaborationMode: default` after leaving Plan;
     /// persisted so a restart cannot strand the native thread in Plan.
     pub plan_reset_pending: bool,
-    /// Reasoning-level wire id (`"low"` / `"medium"` / `"high"`); None = default.
     pub reasoning_level: Option<String>,
-    /// Hidden from the default Recents list, but fully intact and resumable.
     pub archived: bool,
-    /// Serialized `ContextUsage` for the latest turn; None until first reported.
     pub context_usage_json: Option<String>,
-    /// Hidden context prepended only when a seeded transcript starts its first
-    /// real native harness session. Never serialized to the UI.
     pub bootstrap_context: Option<String>,
-    /// What the user asked the agent to keep working toward (`/goal`), carried
-    /// into every turn until they clear it.
     pub goal: Option<String>,
-    /// Tip of the branch the UI is currently showing. Forked turns make the
-    /// transcript a tree; this picks which path through it is live.
     pub active_leaf_id: Option<String>,
-    /// Chat this side chat branched from. Side chats share that chat's
-    /// worktree, stay out of history, and are deleted with it.
     pub side_parent_session_id: Option<String>,
-    /// Parent branch tip captured when this side chat was created.
     pub side_parent_leaf_id: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -60,31 +32,25 @@ pub struct StoredChatSession {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Delegation {
     pub depth: u32,
-    /// The chat that delegated to this one; `None` for a chat the user started.
     pub parent: Option<String>,
     pub may_delegate: bool,
 }
 
-/// One chat's standing request to hear from another. A paused one, which the
-/// user stopped, tells nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatSubscription {
     pub subscriber_session_id: String,
     pub target_session_id: String,
     pub paused: bool,
     pub told_prompt_id: Option<String>,
-    /// The target is working, or idle after a turn the subscriber was not told.
     pub outstanding: bool,
 }
 
-/// What a subscription tells: a finished turn, or a question its target asked.
 #[derive(Debug, Clone, Copy)]
 pub enum ToldEvent<'a> {
     Turn(&'a str),
     Prompt(&'a str),
 }
 
-/// A chat whose latest turn has ended since its subscriber was last told.
 #[derive(Debug, Clone)]
 pub struct ReadyChatSubscription {
     pub subscriber_session_id: String,
@@ -98,8 +64,6 @@ pub struct ReadyChatSubscription {
 
 const CHAT_SUBSCRIPTION_CLAIM_TTL: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// Each subscription with its target's latest turn and whether the target is
-/// idle after it: done, with nothing queued.
 const LATEST_SUBSCRIBED_TURNS: &str = "subscribed AS (
     SELECT s.subscriber_session_id, s.target_session_id, s.paused, s.told_turn_id,
            s.told_prompt_id, s.claim_token, s.claimed_at, s.created_at,
@@ -119,7 +83,6 @@ latest AS (
     SELECT *, NOT (idle IS 1 AND told_turn_id IS turn_id) AS pending FROM subscribed
 )";
 
-/// The chats the user started or kept: neither a side chat nor a delegate.
 pub(super) const TOP_LEVEL_CHATS: &str = "side_parent_session_id IS NULL
      AND id NOT IN (SELECT session_id FROM chat_delegates)";
 
@@ -181,8 +144,6 @@ const AWAITING_INPUT_SQL: &str = "WITH RECURSIVE open_cards(id) AS (
      SELECT EXISTS (SELECT 1 FROM active WHERE id IN open_cards)";
 
 impl Store {
-    /// Record `child` as a delegate of `parent`; recording it again, as a
-    /// retried start does, changes nothing.
     pub fn record_chat_delegate(
         &self,
         child: &str,
@@ -197,7 +158,6 @@ impl Store {
         Ok(())
     }
 
-    /// Forget who delegated to `id`; it stands as a chat the user started.
     pub fn remove_chat_delegate(&self, id: &str) -> Result<bool> {
         Ok(self
             .conn
@@ -205,7 +165,6 @@ impl Store {
             == 1)
     }
 
-    /// The chats `parent` delegated to, oldest first.
     pub fn chat_delegates_of(&self, parent: &str) -> Result<Vec<String>> {
         let mut stmt = self.conn.prepare(
             "SELECT session_id FROM chat_delegates WHERE parent_session_id = ?1
@@ -215,8 +174,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// How many delegations deep `id` is, who delegated to it, and whether it
-    /// may delegate. A chat the user started is at depth 0 and may.
     pub fn delegation(&self, id: &str) -> Result<Delegation> {
         Ok(self.conn.query_row(
             "WITH RECURSIVE chain(id, depth) AS (
@@ -239,9 +196,6 @@ impl Store {
         )?)
     }
 
-    /// Subscribe `subscriber` to `target`; an existing subscription, paused
-    /// or not, stays as it is. `told_turn_id` names a turn of `target` the
-    /// subscriber already knows.
     pub fn subscribe_chat(
         &self,
         subscriber: &str,
@@ -257,8 +211,6 @@ impl Store {
         Ok(())
     }
 
-    /// Stop `target` telling `subscriber` anything; subscribing again keeps it
-    /// stopped.
     pub fn pause_chat_subscription(&self, subscriber: &str, target: &str) -> Result<bool> {
         Ok(self.conn.execute(
             "UPDATE chat_subscriptions SET paused = 1
@@ -267,8 +219,6 @@ impl Store {
         )? == 1)
     }
 
-    /// A subscription the user paused stays, so subscribing again cannot undo
-    /// the user's choice.
     pub fn unsubscribe_chat(&self, subscriber: &str, target: &str) -> Result<bool> {
         Ok(self.conn.execute(
             "DELETE FROM chat_subscriptions
@@ -277,7 +227,6 @@ impl Store {
         )? == 1)
     }
 
-    /// Every subscription, or one subscriber's.
     pub fn list_chat_subscriptions(
         &self,
         subscriber: Option<&str>,
@@ -301,9 +250,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// Subscriptions whose target is idle after a turn the subscriber has not
-    /// been told about. A delegate is still working while delegates of its own
-    /// have not answered it: a turn that ends waiting on them is not its answer.
     pub fn list_ready_chat_subscriptions(&self) -> Result<Vec<ReadyChatSubscription>> {
         let mut stmt = self.conn.prepare(&format!(
             "WITH {LATEST_SUBSCRIBED_TURNS}
@@ -336,9 +282,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// The answers of turns the target finished since the subscriber was last
-    /// told, before the one it is told now: a later turn started before the
-    /// subscriber was free to hear them. Oldest first.
     pub fn untold_chat_answers(&self, ready: &ReadyChatSubscription) -> Result<Vec<String>> {
         let mut stmt = self.conn.prepare(
             "SELECT e.assistant_message_id FROM chat_turns e
@@ -365,8 +308,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// Lease a subscription to tell `event`, unless it was told already or
-    /// another sweep holds the lease.
     pub fn claim_chat_subscription(
         &self,
         subscriber: &str,
@@ -374,8 +315,6 @@ impl Store {
         event: ToldEvent,
     ) -> Result<Option<String>> {
         let token = uuid::Uuid::new_v4().to_string();
-        // A turn older than the one told already would rewind the cursor and
-        // tell the newer one twice.
         let (told, id, newer) = match event {
             ToldEvent::Turn(id) => (
                 "told_turn_id",
@@ -406,8 +345,6 @@ impl Store {
         Ok((claimed == 1).then_some(token))
     }
 
-    /// Release a claim. `told` records the event as told; without it the
-    /// event is retried on a later sweep.
     pub fn settle_chat_subscription(
         &self,
         subscriber: &str,
@@ -484,7 +421,6 @@ impl Store {
         Ok(rows.next().transpose()?)
     }
 
-    /// The chat if the sidebar lists it: neither a side chat nor a delegate.
     pub fn get_sidebar_chat_session(&self, id: &str) -> Result<Option<StoredChatSession>> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT {CHAT_SESSION_COLS} FROM chat_sessions WHERE id = ?1 AND {TOP_LEVEL_CHATS}"
@@ -527,8 +463,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// Every project's sessions for the composer's `/resume` picker, capped so a
-    /// long-lived install cannot turn one dialog open into a multi-megabyte read.
     pub fn list_all_chat_sessions(&self) -> Result<Vec<StoredChatSession>> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT {CHAT_SESSION_COLS} FROM chat_sessions WHERE {TOP_LEVEL_CHATS}
@@ -560,7 +494,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// How many chats the sidebar's archive filter holds, however far down its paging they run.
     pub fn count_sidebar_chat_sessions(&self, archived: Option<bool>) -> Result<i64> {
         Ok(self.conn.query_row(
             &format!(
@@ -572,9 +505,6 @@ impl Store {
         )?)
     }
 
-    /// Top-level chats with an experiment run in flight, wherever they fall in the sidebar's paging.
-    /// Top-level chats still at work: with an experiment running, or among `live`,
-    /// the chats whose agent or delegates the server sees working.
     pub fn sidebar_chat_sessions_at_work(
         &self,
         archived: Option<bool>,
@@ -605,8 +535,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// The session whose worktree `id` runs in: the top of its chain of
-    /// existing side-chat parents (a delegate can delegate again), else itself.
     pub fn chat_worktree_owner(&self, id: &str) -> Result<String> {
         Ok(self.conn.query_row(
             "WITH RECURSIVE chain(id, depth) AS (
@@ -630,9 +558,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// Each agent and account (`profile_id`) a chat on this machine ran a turn on. Seeded
-    /// chats, such as the demo's, never ran one. An agent a chat switched away from counts as
-    /// its own install, since a switch records the agent of its earlier messages but no account.
     pub fn chat_agents_used(&self) -> Result<Vec<(String, Option<String>)>> {
         let mut stmt = self.conn.prepare(
             "SELECT harness, profile_id FROM chat_sessions AS s
@@ -679,15 +604,10 @@ impl Store {
         Ok(())
     }
 
-    /// `None` clears it, which a fork of the session's very first turn needs:
-    /// that turn ran with no harness session to resume from. Either way the
-    /// next start resumes it whole, not at a fork point.
     pub fn set_chat_session_native_id(&self, id: &str, native_id: Option<&str>) -> Result<()> {
         self.set_chat_session_native_fork(id, native_id, None)
     }
 
-    /// Points the session at the native session its next start resumes and,
-    /// for Claude, the message within it that start branches from.
     pub fn set_chat_session_native_fork(
         &self,
         id: &str,
@@ -748,8 +668,6 @@ impl Store {
         Ok(())
     }
 
-    /// Deliberately leaves `updated_at` alone: paging between forks is not
-    /// activity, and would otherwise reorder the Recents list.
     pub fn set_chat_session_active_leaf(&self, id: &str, leaf_id: Option<&str>) -> Result<()> {
         self.conn.execute(
             "UPDATE chat_sessions SET active_leaf_id = ?2 WHERE id = ?1",
@@ -778,10 +696,6 @@ impl Store {
         Ok(())
     }
 
-    /// Persist the latest context-window usage (serialized `ContextUsage`).
-    /// Does not bump `updated_at` — usage is a passive by-product of a turn that
-    /// already bumped it, and re-ordering the session on every token report would
-    /// be noise.
     pub fn set_chat_session_context_usage(&self, id: &str, json: &str) -> Result<()> {
         self.conn.execute(
             "UPDATE chat_sessions SET context_usage_json = ?2 WHERE id = ?1",
@@ -790,7 +704,6 @@ impl Store {
         Ok(())
     }
 
-    /// The session bound to an agent's own chat, if one was already adopted.
     pub fn chat_session_for_native_id(&self, native_id: &str) -> Result<Option<StoredChatSession>> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT {CHAT_SESSION_COLS} FROM chat_sessions WHERE native_session_id = ?1
@@ -810,8 +723,6 @@ impl Store {
         Ok(())
     }
 
-    /// Cleared after a compaction: the pre-compaction total would otherwise be
-    /// inherited by the next turn and keep the meter pinned high.
     pub fn clear_chat_session_context_usage(&self, id: &str) -> Result<()> {
         self.conn.execute(
             "UPDATE chat_sessions SET context_usage_json = NULL WHERE id = ?1",
@@ -887,8 +798,6 @@ impl Store {
         Ok(())
     }
 
-    /// Archive/unarchive. Doesn't bump `updated_at`, so the session keeps its
-    /// place in the recency ordering when it comes back.
     pub fn set_chat_session_archived(&self, id: &str, archived: bool) -> Result<()> {
         self.conn.execute(
             "UPDATE chat_sessions SET archived = ?2 WHERE id = ?1",
@@ -897,9 +806,6 @@ impl Store {
         Ok(())
     }
 
-    /// Unconditional title write. `source` records who wrote it — see
-    /// [`StoredChatSession::title_source`] for the vocabulary — which is what
-    /// later lets auto-titling tell a placeholder from a title worth keeping.
     pub fn set_chat_session_title(&self, id: &str, title: &str, source: &str) -> Result<()> {
         self.conn.execute(
             "UPDATE chat_sessions SET title = ?2, title_source = ?3, updated_at = ?4 WHERE id = ?1",
@@ -908,11 +814,6 @@ impl Store {
         Ok(())
     }
 
-    /// Adopt a generated title only while the title is still unset or the
-    /// first-line placeholder. Atomic check-and-set: a user Rename (`'user'`)
-    /// and a legacy row (NULL source with a non-blank title) are never
-    /// overwritten, and a session that already has a `'generated'` title is
-    /// never re-titled. Returns true if a row was written.
     pub fn set_chat_session_title_if_placeholder(&self, id: &str, title: &str) -> Result<bool> {
         let n = self.conn.execute(
             "UPDATE chat_sessions SET title = ?2, title_source = 'generated', updated_at = ?3 \

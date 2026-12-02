@@ -64,8 +64,6 @@ fn publish_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
     })
 }
 
-/// The configuration the log of the checkpoint at `path` is folded with, from the file beside it;
-/// with none, the fold of the wire alone.
 pub fn configured(path: &Path) -> io::Result<(Config, Option<Arc<Patterns>>)> {
     let file = path.with_extension("config.json");
     let config: Config = match fs::read(&file) {
@@ -100,8 +98,6 @@ pub fn configured(path: &Path) -> io::Result<(Config, Option<Arc<Patterns>>)> {
     Ok((config, Some(Arc::new(patterns))))
 }
 
-/// Saves the configuration the log of the checkpoint at `path` is folded with, unless it is
-/// already that; the next scan folds with it.
 pub fn configure(path: &Path, config: &Config) -> io::Result<()> {
     let Some(parent) = path.parent() else {
         return Err(io::Error::other("missing signals directory"));
@@ -199,8 +195,6 @@ pub fn load(path: &Path) -> io::Result<Option<Snapshot>> {
     Ok(Some(snapshot))
 }
 
-/// Says, once, that `snapshot` folds a log other than the one an earlier checkpoint read: a
-/// rebuild that replaces that checkpoint explains what vanished with the old log.
 pub fn note_replaced(snapshot: &mut Snapshot, len: u64) {
     if !snapshot.diagnostics.counts.contains_key("log_replaced") {
         snapshot.diagnose(
@@ -212,15 +206,12 @@ pub fn note_replaced(snapshot: &mut Snapshot, len: u64) {
     }
 }
 
-/// When the log last changed, in ms since the epoch; a bound on when anything in it was written.
 fn written_at(log_path: &Path) -> Option<i64> {
     let modified = fs::metadata(log_path).ok()?.modified().ok()?;
     let since = modified.duration_since(std::time::UNIX_EPOCH).ok()?;
     i64::try_from(since.as_millis()).ok()
 }
 
-/// Whether folding on from `old`'s cursor continues it over the log at `log_path`, which has
-/// `ident` and `len`: the same log, read as far as `old` read it, under the same fold.
 pub fn resumes(
     old: &Snapshot,
     run: &str,
@@ -260,8 +251,6 @@ pub fn resumes(
     ))
 }
 
-/// A bounded scan commits raw-frame carry, aggregates and cursor in one owner-only publication.
-/// `started` is when the payload started, if the host recorded it.
 pub fn scan(
     log_path: &Path,
     path: &Path,
@@ -330,7 +319,6 @@ pub fn scan(
         None => false,
     };
     let observed = resume;
-    // Read again with new patterns, the same log replaces nothing.
     let reconfigured = old.as_ref().is_some_and(|old| old.config_hash != hash);
     let replaced = old.is_some() && !resume && !reconfigured;
     let mut snapshot = if resume {

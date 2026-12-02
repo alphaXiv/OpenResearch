@@ -10,9 +10,7 @@ import type { Workspace } from "./workspace";
 import { taskLocation } from "./workspaceState";
 
 interface CloseRequest {
-  /** What the window found when asked to close. */
   work: PendingWork;
-  /** Whether keeping the work running minimizes the window, where no Dock shows a hidden app. */
   minimizes: boolean;
 }
 
@@ -67,7 +65,6 @@ function agentRows(agents: PendingAgent[], disabled: boolean, go: (href: string)
 }
 
 interface Machine {
-  /** The machine whose work would be interrupted. */
   machine: Workspace;
   open: (href: string) => void;
 }
@@ -80,14 +77,12 @@ function CloseDialogContent({ minimizes, machine, open, confirm, cancel, isDisab
   useEffect(() => {
     asking = true;
     window.ipc?.postMessage("close:asking");
-    // A workspace that goes away takes its dialog with it, and the next close must ask again.
     return () => void (asking = false);
   }, []);
 
   const runs = (fate: AfterQuit) => work?.runs.filter((run) => run.afterQuit === fate) ?? [];
   const blocked = runs("needsApp").length > 0;
   const finished = work !== undefined && work.agents.length === 0 && work.runs.length === 0;
-  // Nothing left to ask about: the close is dropped and the user stays where they were.
   useEffect(() => {
     if (finished) cancel();
   }, [finished, cancel]);
@@ -151,10 +146,6 @@ function CloseDialogContent({ minimizes, machine, open, confirm, cancel, isDisab
 
 let asking = false;
 
-/**
- * Answers the window's `orx:close-request`: it waits for `close:asking` once the dialog shows, then for the choice.
- * Opening a listed item cancels the close and hands its path to `open`.
- */
 export function askBeforeClosing({ showCustomDialog }: ReturnType<typeof createDialogs>, detail: unknown, { machine, open }: Machine) {
   if (asking) {
     window.ipc?.postMessage("close:asking");
@@ -162,7 +153,6 @@ export function askBeforeClosing({ showCustomDialog }: ReturnType<typeof createD
   }
   asking = true;
   const { work, minimizes } = detail as CloseRequest;
-  // The window's count is newer than any poll still cached.
   const { queryKey } = machine.queries.getPendingWorkQuery();
   machine.setScopedQueryData(queryKey, work);
   showCustomDialog({
@@ -173,10 +163,8 @@ export function askBeforeClosing({ showCustomDialog }: ReturnType<typeof createD
   });
 }
 
-/** The agents a restart into an update stops; the others go on with their turns after it. */
 export const stoppedByRestart = (agents: PendingAgent[]) => agents.filter((agent) => !agent.resumesAfterRestart);
 
-/** Experiments carry on through a restart, so only the agents it stops are listed. */
 function RestartDialogContent({ agents: found, machine, open, confirm, cancel, isDisabled }: DialogContentProps<void> & { agents: PendingAgent[] } & Machine) {
   const live = useQuery({ ...machine.queries.getPendingWorkQuery(), gcTime: 0 }, machine.queryClient);
   const agents = live.data ? stoppedByRestart(live.data.agents) : found;
@@ -209,7 +197,6 @@ function RestartDialogContent({ agents: found, machine, open, confirm, cancel, i
   );
 }
 
-/** Resolves whether the user agreed to stop `agents` for a restart; opening a listed chat cancels it. */
 export function askBeforeRestarting({ showCustomDialog }: ReturnType<typeof createDialogs>, agents: PendingAgent[], { machine, open }: Machine) {
   return new Promise<boolean>((resolve) => {
     showCustomDialog({

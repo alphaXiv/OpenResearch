@@ -11,34 +11,25 @@ pub struct SubmittingRun<'a> {
     pub chat_session_id: Option<&'a str>,
     pub spec_digest: &'a str,
     pub launch: &'a LaunchSpec,
-    /// The rules the run checks, frozen at launch.
     pub monitor_config: Option<&'a str>,
 }
 
-/// Where and how a run launches, durable from its first transaction so recovery after a
-/// restart can find the job.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LaunchSpec {
-    /// Backend kind, e.g. `ssh_job`.
     pub kind: String,
-    /// Host alias, cluster, namespace or account, as the backend names it.
     pub target: Option<String>,
     pub options: serde_json::Value,
 }
 
-/// A run row's `(status, updated_at)` as last seen.
 pub type SeenRow = (String, i64);
 
-/// Notify-file bytes already turned into notices, with the file they came from.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct NotifyCursor {
     pub ident: orx_host_proto::FileIdent,
     pub offset: u64,
-    /// Bumped whenever the file is replaced or truncated, so offsets never collide across files.
     pub generation: u64,
 }
 
-/// Who stopped a run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum StopBy {
@@ -47,24 +38,19 @@ pub enum StopBy {
     Rule,
 }
 
-/// Who stopped a run and why, kept once with the first cancel accepted for it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StopContext {
     pub by: StopBy,
-    /// When the cancel was accepted; set by the store.
     #[serde(skip)]
     pub at: i64,
-    /// The agent's `--reason`, or what a rule saw.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    /// The rule as the run froze it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule: Option<serde_json::Value>,
 }
 
 impl StopContext {
-    /// A stop by `by`, with nothing more said.
     pub fn by(by: StopBy) -> Self {
         Self {
             by,
@@ -102,13 +88,11 @@ pub struct EngineRunState {
     pub started_at: Option<i64>,
     pub contact: Contact,
     pub cancel_unconfirmed: Option<Vec<u32>>,
-    /// What the backend last said the run is waiting for; only while submitting or starting.
     pub waiting_reason: Option<String>,
     pub spec_digest: Option<String>,
     pub submission_attempt: u32,
     pub submission_fence: Option<SubmissionFence>,
     pub cancel_accepted_at: Option<i64>,
-    /// Present on every runner-2 row.
     pub launch: Option<LaunchSpec>,
     pub notify_cursor: Option<NotifyCursor>,
 }
@@ -216,7 +200,6 @@ impl Store {
         Ok(())
     }
 
-    /// Forgets every root's connection state and the auth state of a host no run uses.
     pub(crate) fn forget_engine_host(&self, alias: &str) -> Result<()> {
         self.conn
             .execute("DELETE FROM engine_hosts WHERE alias = ?1", params![alias])?;
@@ -318,8 +301,6 @@ impl Store {
         Ok(())
     }
 
-    /// Runner-1 runs an old supervisor holds, with the row as the engine last saw it. Durable,
-    /// so a run that finishes while the engine is down still gets its chat result.
     pub fn legacy_watches(&self) -> Result<Vec<(String, Option<SeenRow>)>> {
         let mut stmt = self.conn.prepare(
             "SELECT run_id, seen_status, seen_updated_at FROM legacy_watches ORDER BY run_id",
@@ -334,7 +315,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// `None` starts watching without overwriting what was already seen.
     pub fn watch_legacy_run(&self, run_id: &str, seen: Option<(&str, i64)>) -> Result<()> {
         self.conn.execute(
             "INSERT INTO legacy_watches (run_id, seen_status, seen_updated_at) VALUES (?1, ?2, ?3)
@@ -377,7 +357,6 @@ impl Store {
         )? == 1)
     }
 
-    /// Release only when the launch was never sent.
     pub fn clear_submission_fence(&self, run_id: &str, attempt: u32) -> Result<bool> {
         Ok(self.conn.execute(
             "UPDATE runs SET submission_fence = NULL
@@ -386,7 +365,6 @@ impl Store {
         )? == 1)
     }
 
-    /// Call only after recovery proves absence and the previous submitter is gone.
     pub fn advance_submission_attempt(&self, run_id: &str, attempt: u32) -> Result<bool> {
         Ok(self.conn.execute(
             "UPDATE runs SET submission_attempt = submission_attempt + 1, submission_fence = NULL
@@ -435,7 +413,6 @@ impl Store {
         Ok(changed == 1)
     }
 
-    /// For a submitter subprocess of the fenced attempt, recorded before it can act.
     pub fn record_submitter(
         &self,
         run_id: &str,
@@ -450,7 +427,6 @@ impl Store {
         )? == 1)
     }
 
-    /// Compare-and-set on `status`; the engine decides which moves are legal.
     pub fn set_engine_phase(
         &self,
         run_id: &str,
@@ -474,13 +450,10 @@ impl Store {
         Ok(changed)
     }
 
-    /// `None` accepts legacy intent; a reason accepts an API cancel, including during submission.
     pub fn accept_run_cancel(&self, run_id: &str, reason: Option<&str>) -> Result<Option<i64>> {
         self.accept_run_stop(run_id, reason, None)
     }
 
-    /// [`Self::accept_run_cancel`], recording who stopped the run when this cancel is the first
-    /// accepted: a later or legacy one never replaces it.
     pub fn accept_run_stop(
         &self,
         run_id: &str,
@@ -493,7 +466,6 @@ impl Store {
         self.accept_run_stop_locked(run_id, reason, stop)
     }
 
-    /// [`Self::accept_run_stop`] for a caller already holding the run's cancel lock.
     pub(super) fn accept_run_stop_locked(
         &self,
         run_id: &str,
@@ -519,8 +491,6 @@ impl Store {
         ).optional()?)
     }
 
-    /// Who stopped the run, when the cancel that stopped it said; `None` for a run no one
-    /// stopped, or one stopped before orx kept this.
     pub(crate) fn run_stop(&self, run_id: &str) -> Result<Option<StopContext>> {
         let row = self
             .conn

@@ -1,12 +1,3 @@
-//! Kubernetes launch intents. Cluster/namespace come from the settings file (`orx up`
-//! Settings → Compute, or `~/.config/openresearch/k8s.json`).
-//!
-//! There are no flavors: the run's shape is a **manifest committed on the
-//! experiment branch** (default `.orx/k8s.yaml`, or `--manifest <path>`),
-//! read at the recorded revision — the same commit the job receives — so
-//! uncommitted manifest edits never run. See `jobs/kubernetes.rs` for the contract orx
-//! enforces on it.
-
 use std::collections::HashMap;
 
 use crate::compute::SourceSnapshot;
@@ -15,10 +6,8 @@ use crate::jobs::{huggingface as hf, kubernetes as k8s};
 use crate::local::git;
 use crate::store::{LaunchSpec, Store};
 
-/// Manifest path on the experiment branch when `--manifest` is omitted.
 const DEFAULT_MANIFEST: &str = ".orx/k8s.yaml";
 
-/// The machine's Kubernetes settings with the namespace of the run's project, if it set one.
 pub fn settings_for(args: &crate::ExpRunArgs) -> Result<k8s::K8sSettings> {
     let mut settings = k8s::load_settings()?.unwrap_or_default();
     if let Some(namespace) = crate::local::experiment_project_settings(&args.exp_id)?.k8s_namespace
@@ -50,8 +39,6 @@ pub async fn launch_spec(
         .manifest
         .clone()
         .unwrap_or_else(|| DEFAULT_MANIFEST.to_string());
-    // Same default as the HF path — no-timeout jobs are a footgun. The
-    // manifest's own activeDeadlineSeconds wins when set.
     let timeout_seconds = match &args.timeout {
         Some(t) => hf::parse_timeout(t)?,
         None => 4 * 3600,
@@ -78,7 +65,6 @@ pub async fn launch_spec(
         .await
         .map_err(|e| anyhow!("git task failed: {e}"))??
     };
-    // DNS-safe, run-unique token for {{ORX_RUN}} in resource names.
     let run_token = run_id
         .chars()
         .filter(|c| c.is_ascii_hexdigit())

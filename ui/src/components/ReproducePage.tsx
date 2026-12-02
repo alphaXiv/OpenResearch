@@ -10,12 +10,9 @@ import { RouteFailure, RoutePending } from "../routePages";
 import { NewProjectDialog } from "./ProjectsHome";
 import { showAlert } from "./ui";
 
-// Mirrors the backend's versionless_id/is_arxiv_id: a `v` after a dash is part of an alphaXiv name.
 const VERSION_SUFFIX = /([^-])v\d+$/;
 const ARXIV_ID = /^\d{4}\.\d{4,5}(v\d+)?$|\//;
 
-/** Where an `openresearch://reproduce` link lands: a new project for the paper,
- * confirmed by the user, whose first chat opens with a reproduce prompt. */
 export function ReproducePage({ paperId }: { paperId: string | null }) {
   const { composers } = useWorkspace();
   const { showCustomDialog } = useWorkspace().dialogs;
@@ -31,7 +28,6 @@ export function ReproducePage({ paperId }: { paperId: string | null }) {
   const shownPaper = useRef<string | null>(null);
   const projects = projectsQuery.data;
   const state = stateQuery.data;
-  // A first launch walks through onboarding instead; the link can be opened again after.
   const onboarding = projects?.length === 0 && state?.onboardingCompleted === false;
   useEffect(() => {
     if (!paperId || onboarding) void navigate({ to: "/", replace: true });
@@ -48,7 +44,6 @@ export function ReproducePage({ paperId }: { paperId: string | null }) {
         preferredAgent: state.preferredAgent,
         initialPaperId: paperId,
         onCreated: (project, publicationError) => {
-          // The dialog lets the user switch papers or modes; only the linked paper gets the prompt.
           if (project.paperId === paperId.replace(VERSION_SUFFIX, "$1")) {
             const title = queryClient.getQueryData(resolvePaperQuery(paperId).queryKey)?.title?.trim() || project.name;
             const source = ARXIV_ID.test(paperId) ? `arXiv:${paperId}` : `alphaxiv.org/abs/${paperId}`;

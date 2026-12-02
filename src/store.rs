@@ -1,12 +1,3 @@
-//! Local run store — orx's own truth for externally-executed runs.
-//!
-//! Mirrors the opencode model: state lives in a SQLite db beside the work
-//! (`orx.db` under the data dir), and `orx up` exposes it over loopback
-//! HTTP/SSE. Run logs are plain append-only files under `run-logs/<runId>.log`
-//! so reading and appending them never contend on the db.
-//!
-//! Data dir: resolved by [`data_dir()`].
-
 mod acp;
 mod artifacts;
 mod chat_turns;
@@ -60,8 +51,6 @@ use crate::error::{anyhow, Context, Result};
 use crate::local::model::{LocalExperiment, LocalProject};
 use crate::workspace_state::{GlobalWorkspaceState, WorkspaceState};
 
-/// Binary size in IEC units, to three significant figures: `512 B`, `3.97 GiB`,
-/// `64 MiB`. The dashboard's `fmtBytes` prints the same.
 pub fn human_bytes(n: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
     let mut size = n as f64;
@@ -88,12 +77,10 @@ pub fn human_bytes(n: u64) -> String {
     format!("{number} {}", UNITS[unit])
 }
 
-/// Heartbeats and claims older than this belong to an owner that is gone.
 fn expired_before(ttl: std::time::Duration) -> i64 {
     now_ms() - crate::config::paced(ttl).as_millis() as i64
 }
 
-/// Lock wait budget for opening the store and for each later SQLite statement.
 pub(crate) const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 
 pub(crate) fn is_db_locked(error: &crate::error::Error) -> bool {
@@ -110,28 +97,19 @@ pub struct Store {
 }
 
 impl Store {
-    /// Open (creating dirs/schema as needed). WAL so the supervise writers and
-    /// the serve readers never block each other.
     pub fn open() -> Result<Self> {
         Self::open_at_with_move_lock(data_dir(), data_dir_move_lock_path(), BUSY_TIMEOUT)
     }
 
-    /// Open a store rooted at an explicit directory, bypassing `data_dir()`
-    /// resolution.
     pub fn open_at(dir: PathBuf) -> Result<Self> {
         let move_lock_path = dir.join(".orx-data-dir-move.lock");
         Self::open_at_with_move_lock(dir, move_lock_path, BUSY_TIMEOUT)
     }
 
-    /// Opens the store for a command that only reads it. Where the store cannot be
-    /// written, as in a sandboxed agent, it opens read-only and applies no schema;
-    /// elsewhere it opens as `open` does, so a newer reader still finds its columns.
     pub fn open_for_reading() -> Result<Self> {
         Self::open_for_reading_within(BUSY_TIMEOUT)
     }
 
-    /// Open like `open_for_reading`, but cap SQLite's lock wait — `orx exp wait`
-    /// shrinks this to its deadline so one blocked open can't overshoot it.
     pub fn open_for_reading_within(busy_timeout: Duration) -> Result<Self> {
         let dir = data_dir();
         let db = dir.join("orx.db");
@@ -143,7 +121,6 @@ impl Store {
         if !exists {
             return writable();
         }
-        // SQLite opens a file it may not write read-only.
         let conn = Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
             .with_context(|| format!("Could not open {}", db.display()))?;
         if !conn.is_readonly(rusqlite::DatabaseName::Main)? {
@@ -159,7 +136,6 @@ impl Store {
         })
     }
 
-    /// Read the store without acquiring its WAL write lock, creating it first if it doesn't exist.
     pub(crate) fn open_read_only(dir: PathBuf) -> Result<Self> {
         let db = dir.join("orx.db");
         let exists = db
@@ -179,15 +155,10 @@ impl Store {
         })
     }
 
-    /// Short write transaction over this connection; rolls back when dropped
-    /// without `commit()`. Finish it before I/O on any other connection.
-    /// Immediate so read-then-write callers wait on `busy_timeout` instead of failing on upgrade.
     pub fn begin(&self) -> Result<rusqlite::Transaction<'_>> {
         self.begin_immediate()
     }
 
-    /// `begin` that takes the write lock up front, so a check made inside it
-    /// cannot be raced by another writer between the check and the insert.
     pub fn begin_immediate(&self) -> Result<rusqlite::Transaction<'_>> {
         Ok(rusqlite::Transaction::new_unchecked(
             &self.conn,
@@ -195,11 +166,6 @@ impl Store {
         )?)
     }
 
-    /// Coalesce the WAL back into the main `orx.db` file and truncate it, so a
-    /// filesystem-level copy of `orx.db` alone captures all committed data.
-    /// Best-effort — used before relocating the data dir. Errors are returned so
-    /// the caller can decide, but a busy checkpoint is non-fatal (the WAL sidecar
-    /// gets copied too when present).
     pub fn checkpoint(&self) -> Result<()> {
         self.conn
             .pragma_update(None, "wal_checkpoint", "TRUNCATE")?;

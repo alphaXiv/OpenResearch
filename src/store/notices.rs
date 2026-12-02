@@ -18,7 +18,6 @@ pub const NOTIFY: &str = "notify";
 
 const TERMINAL_LOG_BYTES: u64 = 4 * 1024;
 
-/// How much of a log's end is read to find its last human lines among progress records.
 const TERMINAL_LOG_SCAN: u64 = 64 * 1024;
 
 const TERMINAL_LOG_LINES: usize = 40;
@@ -112,8 +111,6 @@ impl NoticeOutbox {
 
 const RUN_NOTICE_RETRY_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
 
-/// The line that says why a run failed, as a person scanning its log's end finds it: a Python
-/// traceback's exception line, else the last line that names an error.
 pub fn last_error(log: &str) -> Option<&str> {
     let lines: Vec<&str> = log
         .lines()
@@ -154,8 +151,6 @@ impl Store {
         )?)
     }
 
-    /// Ends an outage for a chat: withdraws its attention notice if it was never sent, and
-    /// returns whether one was sent (or is in flight), so a recovery notice is owed.
     pub fn settle_outage_notice(&self, run_id: &str, chat: &str) -> Result<bool> {
         let dedupe = self.outage_dedupe(run_id, chat, ATTENTION)?;
         let withdrawn = self.conn.execute(
@@ -163,7 +158,6 @@ impl Store {
                AND client_turn_id IS NULL",
             params![run_id, chat, dedupe],
         )?;
-        // Retired attention keeps its audit row without reserving the next outage's key.
         self.conn.execute(
             "UPDATE run_notices SET dedupe = 'retired:' || client_turn_id || ':' || dedupe
              WHERE run_id = ?1 AND chat_session_id = ?2 AND dedupe = ?3 AND retired_at IS NOT NULL",
@@ -196,7 +190,6 @@ impl Store {
         )? == 1)
     }
 
-    /// Dismiss run updates for the chat that asked to stop the run and go to Done.
     pub(crate) fn dismiss_run_notices(&self, run_id: &str, chat: &str, now: i64) -> Result<()> {
         let tx = self.begin_immediate()?;
         tx.execute(
@@ -210,7 +203,6 @@ impl Store {
              AND delivered_at IS NULL AND client_turn_id IS NULL",
             params![run_id, chat],
         )?;
-        // An assigned batch keeps the body its retry hash was computed from, so it is retired.
         tx.execute(
             "UPDATE run_notices SET retired_at = ?3, next_delivery_at = NULL, delivery_error = NULL
              WHERE run_id = ?1 AND chat_session_id = ?2
@@ -221,8 +213,6 @@ impl Store {
         Ok(())
     }
 
-    /// The chat's agent read an ended run's log itself, so the result notice still waiting for
-    /// the chat would only repeat it: it counts as delivered now. One a turn already claimed stays.
     pub(crate) fn result_read_by_agent(&self, run_id: &str, chat: &str, now: i64) -> Result<bool> {
         Ok(self.conn.execute(
             "UPDATE run_notices SET delivered_at = ?3, next_delivery_at = NULL
@@ -330,7 +320,6 @@ impl Store {
         Ok(Some(failures + 1))
     }
 
-    /// Why the run's latest retired notice batch never reached its chat.
     pub(crate) fn run_notice_error(&self, run_id: &str) -> Result<Option<String>> {
         Ok(self
             .conn
@@ -399,7 +388,6 @@ impl Store {
         let client_turn_id = match assigned {
             Some(id) => id,
             None => {
-                // A released drain can resume a result batch even if it cannot see flag wakes.
                 let id = format!("{}{}", outbox.turn_prefix(), uuid::Uuid::new_v4());
                 tx.execute(
                     &format!(
@@ -469,7 +457,6 @@ impl Store {
         Ok(())
     }
 
-    /// Uses the accepted prompt because the terminal notice can predate collection settling.
     fn acknowledge_covered_signal_notice(&self, notice: &RunNotice, cause: &str) -> Result<bool> {
         let details = RunNotice::terminal_signal_details(&notice.run_id, cause);
         Ok(self.conn.execute(
@@ -494,7 +481,6 @@ impl Store {
         )? == 1)
     }
 
-    /// Run under the engine lock after legacy delivery stops and before notice production.
     pub fn migrate_run_wakeups(&self) -> Result<()> {
         let needed: bool = self.conn.query_row(
             "SELECT user_version != 2 OR EXISTS (
@@ -569,7 +555,6 @@ impl Store {
         Ok(())
     }
 
-    /// Recovery notices advance the outage generation, including outages begun by 0.2.x.
     pub fn outage_dedupe(&self, run_id: &str, chat: &str, kind: &str) -> Result<String> {
         let generation: i64 = self.conn.query_row(
             "SELECT COUNT(*) FROM run_notices WHERE run_id = ?1 AND chat_session_id = ?2 AND kind = ?3",
@@ -578,8 +563,6 @@ impl Store {
         Ok(format!("{kind}:{generation}"))
     }
 
-    /// The last `bytes` of a run's log as this machine keeps it: the newest kept range, else
-    /// the tail collected after it ended, else the live log; empty before there is any.
     pub fn recent_log(&self, run_id: &str, bytes: u64) -> Result<String> {
         use std::io::{Read, Seek, SeekFrom};
 
@@ -624,7 +607,6 @@ impl Store {
 
     pub(crate) fn terminal_evidence(&self, run: &StoredRun) -> Result<TerminalEvidence> {
         let log = self.recent_log(&run.id, TERMINAL_LOG_SCAN)?;
-        // Progress records are for orx; the agent reads the log a person would.
         let records = log
             .lines()
             .filter(|line| line.trim_start().starts_with("::orx::"))

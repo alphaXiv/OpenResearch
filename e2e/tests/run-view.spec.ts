@@ -4,7 +4,6 @@ import path from 'node:path'
 import type { RunStep } from '../src/run.ts'
 import { expect as baseExpect, send, test } from '../src/test.ts'
 
-// Waits on the run or the agent, which a busy machine slows, get this budget.
 const expect = baseExpect.configure({ timeout: 30_000 })
 
 const VIEW = `<signal name="loss" label="Training loss" digits="3" better="lower" />

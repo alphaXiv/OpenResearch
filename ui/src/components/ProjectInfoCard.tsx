@@ -106,7 +106,6 @@ export function ProjectInfoCard({ project, chatCount, collapsed, busy, onToggleC
   </>;
 }
 
-/** Asks before deleting `project`, offering to delete its artifacts too, then deletes it. */
 export function confirmDeleteProject(workspace: Workspace, project: Project, returnFocus: RefObject<HTMLButtonElement | null>, onRemoved: () => void) {
   workspace.dialogs.showCustomDialog({
     component: DeleteProjectDialog,

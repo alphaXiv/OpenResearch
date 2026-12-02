@@ -55,7 +55,6 @@ fn main() {
 
     println!("cargo:rustc-env=ORX_BUILD_CHANNEL={channel}");
 
-    // `desktop_app`: this build includes the windowed app (src/commands/app.rs).
     println!("cargo:rustc-check-cfg=cfg(desktop_app)");
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let linux_desktop = os == "linux" && std::env::var_os("CARGO_FEATURE_DESKTOP").is_some();
@@ -69,8 +68,6 @@ fn main() {
     fingerprint_store_schema();
 }
 
-/// Sets `ORX_STORE_SCHEMA` to a digest of every store source, any of which may hold setup code,
-/// so a build opening a store it already set up can skip the setup.
 fn fingerprint_store_schema() {
     println!("cargo:rerun-if-changed=src/store.rs");
     println!("cargo:rerun-if-changed=src/store");
@@ -88,8 +85,6 @@ fn fingerprint_store_schema() {
     println!("cargo:rustc-env=ORX_STORE_SCHEMA={fingerprint}");
 }
 
-/// Writes `$OUT_DIR/agent_skills.rs`: one `AgentSkill` per `agent-skills/<name>/SKILL.md`,
-/// with every other file in that directory as a resource.
 fn embed_agent_skills() {
     println!("cargo:rerun-if-changed=agent-skills");
     let root =
@@ -141,7 +136,6 @@ fn collect_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
         std::fs::read_dir(dir).unwrap_or_else(|error| panic!("read {}: {error}", dir.display()));
     for entry in entries {
         let path = entry.unwrap().path();
-        // Hidden files and Python's bytecode cache are neither shipped nor fingerprinted.
         let name = path.file_name().unwrap().to_string_lossy();
         if name.starts_with('.') || name == "__pycache__" {
             continue;
@@ -154,7 +148,6 @@ fn collect_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
     }
 }
 
-/// Resource 1 is the icon Explorer shows for orx.exe and the app window loads, and its manifest.
 fn embed_windows_icon() {
     println!("cargo:rerun-if-changed=windows/OpenResearch.ico");
     println!("cargo:rerun-if-changed=windows/orx.manifest");
@@ -163,7 +156,6 @@ fn embed_windows_icon() {
     }
     let manifest_dir = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let icon = manifest_dir.join("windows").join("OpenResearch.ico");
-    // An absolute path, so it doesn't matter which directory rc.exe resolves against.
     let rc = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("icon.rc");
     let escape = |path: std::path::PathBuf| path.display().to_string().replace('\\', "\\\\");
     let manifest = manifest_dir.join("windows").join("orx.manifest");

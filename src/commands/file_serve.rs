@@ -14,9 +14,6 @@ struct ByteRange {
     length: u64,
 }
 
-/// `Ok(None)` means no usable single range was requested. Unsupported or
-/// malformed ranges are ignored per HTTP semantics; only a valid but
-/// unsatisfiable range returns `Err(())` and becomes 416.
 fn requested_byte_range(
     headers: &HeaderMap,
     size: u64,
@@ -145,9 +142,6 @@ fn range_for(
     requested_byte_range(headers, size)
 }
 
-/// `type_path` must be the path the bytes actually came from: content type and
-/// disposition are derived from its extension, and an in-repo symlink would
-/// otherwise let a requested name dictate the type of another file's contents.
 pub async fn disk_response(
     type_path: &str,
     file: std::fs::File,
@@ -203,7 +197,6 @@ pub async fn disk_response(
     )
 }
 
-/// See [`disk_response`] for `type_path`.
 pub async fn git_response(
     type_path: &str,
     repo: PathBuf,

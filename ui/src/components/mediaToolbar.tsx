@@ -5,7 +5,6 @@ import { ltr } from "../i18n";
 import { m } from "../paraglide/messages.js";
 import { IconButton, IconButtonLink } from "./ui";
 
-// A file header's element that media previews portal their controls into.
 export const MediaToolbarSlot = createContext<HTMLElement | null>(null);
 
 export function MediaDownloadButton({ url, name }: { url: string; name: string }) {

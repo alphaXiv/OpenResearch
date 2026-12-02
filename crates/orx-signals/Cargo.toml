@@ -13,3 +13,6 @@ serde_json = { version = "1", features = ["preserve_order"] }
 base64 = "0.22"
 regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "perf"] }
 sha2 = "0.10"
+
+[lints]
+workspace = true

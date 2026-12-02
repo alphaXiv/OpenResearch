@@ -1,36 +1,16 @@
-//! Read the Overleaf editor session cookie from a browser already signed in,
-//! so the live sync (`crate::local::overleaf_live`) need not have it pasted.
-//!
-//! The cookie is HttpOnly, so no page can hand it over: the value is read from
-//! the browser's own on-disk cookie store, on this machine, at the user's
-//! request. Chromium encrypts each cookie with AES-128-CBC under a key kept in
-//! the login Keychain; reading it asks macOS for that key, which is the one
-//! prompt the user sees. Firefox stores cookies in the clear. Both are what
-//! tools like `browser_cookie3` read.
-//!
-//! macOS only: the Keychain and these paths are Apple's. Elsewhere the import
-//! is unavailable and the paste remains.
-
 #[cfg(target_os = "macos")]
 mod imp {
     use std::path::{Path, PathBuf};
 
     use crate::error::{anyhow, Result};
 
-    /// The cookie names Overleaf's editor authenticates with, cloud first.
     const SESSION_COOKIES: &[&str] = &["overleaf_session2", "overleaf.sid", "sharelatex.sid"];
 
-    /// A browser whose store was read, and the `name=value` found in it.
     pub struct Imported {
         pub source: String,
         pub cookie: String,
     }
 
-    /// The Overleaf session cookie from whichever signed-in browser has one for
-    /// `host`, or `None` when no browser holds one. An unreadable store (a
-    /// browser that is not installed, a locked file) is skipped, not an error;
-    /// the error case is reserved for when a store was found but its key could
-    /// not be obtained, so the caller can say why.
     pub fn import_session(host: &str) -> Result<Option<Imported>> {
         let mut denied = None;
         for browser in chromium_browsers() {
@@ -72,33 +52,25 @@ mod imp {
             .unwrap_or(0)
     }
 
-    /// Chromium `expires_utc` is microseconds since 1601; `0` is a session
-    /// cookie, which never expires on its own.
     fn chromium_expired(expires_utc: i64) -> bool {
         const EPOCH_1601_TO_1970_SECS: i64 = 11_644_473_600;
         expires_utc != 0 && expires_utc < (unix_now() + EPOCH_1601_TO_1970_SECS) * 1_000_000
     }
 
-    /// Firefox `expiry` is seconds since 1970; `0` is a session cookie.
     fn firefox_expired(expiry: i64) -> bool {
         expiry != 0 && expiry < unix_now()
     }
 
-    /// `host` matches a stored cookie's host when they are equal or the stored
-    /// host is a leading-dot parent (`.overleaf.com` covers `www.overleaf.com`).
     fn host_matches(cookie_host: &str, host: &str) -> bool {
         let cookie_host = cookie_host.trim_start_matches('.');
         host == cookie_host || host.ends_with(&format!(".{cookie_host}"))
     }
 
-    /// The session cookie to keep out of a store's rows: a known session name,
-    /// non-empty, and the latest-expiring when a name repeats across profiles.
     fn pick(
         rows: Vec<(String, String, i64)>,
         host: &str,
         rows_host: impl Fn(usize) -> String,
     ) -> Option<String> {
-        // Preferred cookie name first (lowest rank), then the latest expiry.
         let mut best: Option<(usize, (usize, std::cmp::Reverse<i64>))> = None;
         for (i, (name, value, expiry)) in rows.iter().enumerate() {
             let Some(rank) = SESSION_COOKIES.iter().position(|c| c == name) else {
@@ -115,10 +87,6 @@ mod imp {
         best.map(|(i, _)| format!("{}={}", rows[i].0, rows[i].1))
     }
 
-    // --- reading a sqlite cookie store -------------------------------------
-
-    /// Open a copy: the browser keeps its own file locked, and a copy also
-    /// keeps this read from touching the store the browser is writing.
     fn read_sqlite<T>(
         path: &Path,
         query: &str,
@@ -154,13 +122,9 @@ mod imp {
         result.map_err(|e: rusqlite::Error| anyhow!("could not read the cookie store: {e}"))
     }
 
-    // --- Chromium family ---------------------------------------------------
-
     struct Chromium {
         name: &'static str,
-        /// Under `~/Library/Application Support`.
         support: &'static str,
-        /// The Keychain item: service, then account.
         keychain: (&'static str, &'static str),
     }
 
@@ -206,8 +170,6 @@ mod imp {
                 .join(self.support)
         }
 
-        /// Every profile's cookie file. Chromium moved cookies under `Network/`,
-        /// so both are tried, across `Default` and each `Profile N`.
         fn cookie_files(&self) -> Vec<PathBuf> {
             let root = self.root();
             let Ok(entries) = std::fs::read_dir(&root) else {
@@ -229,10 +191,6 @@ mod imp {
         }
 
         fn read(&self, host: &str) -> Result<Option<String>> {
-            // The name and host are stored in the clear; only the value is
-            // encrypted. Scanning them first means the Keychain is asked for
-            // the key — the one prompt the user sees — only when this browser
-            // actually holds a live Overleaf cookie, not for every install.
             let mut candidates: Vec<(String, String, Vec<u8>, i64)> = Vec::new();
             for file in self.cookie_files() {
                 let read = read_sqlite(
@@ -272,8 +230,6 @@ mod imp {
             Ok(pick(rows, host, move |i| hosts_clone[i].clone()))
         }
 
-        /// The AES key the store is encrypted with. `security` prints the
-        /// Keychain value and, on first use, shows the system access prompt.
         fn key(&self) -> Result<[u8; 16]> {
             let (service, account) = self.keychain;
             let output = crate::process::command("security")
@@ -291,13 +247,10 @@ mod imp {
         }
     }
 
-    /// PBKDF2-HMAC-SHA1 with Chromium's fixed macOS salt and round count.
     fn derive_key(secret: &[u8]) -> [u8; 16] {
         pbkdf2::pbkdf2_hmac_array::<sha1::Sha1, 16>(secret, b"saltysalt", 1003)
     }
 
-    /// Decrypt one `encrypted_value`. `v10` is AES-128-CBC with a fixed IV;
-    /// an unprefixed value is a cookie the browser stored in the clear.
     fn decrypt(encrypted: &[u8], key: &[u8; 16]) -> Option<String> {
         use cbc::cipher::block_padding::Pkcs7;
         use cbc::cipher::{BlockDecryptMut, KeyIvInit};
@@ -318,11 +271,6 @@ mod imp {
         Some(decode_plaintext(plain))
     }
 
-    /// Recent Chromium prefixes the plaintext with a 32-byte domain hash to
-    /// spot stolen cookies; older versions do not. This leans on the value
-    /// being printable text (a session cookie is URL-encoded ASCII): a
-    /// binary-looking result means the hash is still attached, so drop it.
-    /// Not a general cookie decoder — only session cookies reach here.
     fn decode_plaintext(plain: &[u8]) -> String {
         if let Ok(text) = std::str::from_utf8(plain) {
             if text.chars().all(|c| !c.is_control()) {
@@ -337,8 +285,6 @@ mod imp {
         String::from_utf8_lossy(plain).into_owned()
     }
 
-    // --- Firefox -----------------------------------------------------------
-
     fn firefox_session(host: &str) -> Result<Option<String>> {
         let profiles = home().join("Library/Application Support/Firefox/Profiles");
         let Ok(entries) = std::fs::read_dir(&profiles) else {
@@ -348,8 +294,6 @@ mod imp {
         let mut hosts: Vec<String> = Vec::new();
         for entry in entries.flatten() {
             let file = entry.path().join("cookies.sqlite");
-            // A profile in use or half-written is skipped, not fatal: another
-            // profile may still hold the cookie.
             let Ok(read) = read_sqlite(
                 &file,
                 "SELECT host, name, value, expiry FROM moz_cookies",
@@ -379,7 +323,6 @@ mod imp {
     }
 }
 
-/// Whether a browser store can be read at all here.
 pub const SUPPORTED: bool = cfg!(target_os = "macos");
 
 #[cfg(target_os = "macos")]
@@ -391,7 +334,6 @@ pub struct Imported {
     pub cookie: String,
 }
 
-/// No browser store is read off macOS; the paste is the only path there.
 #[cfg(not(target_os = "macos"))]
 pub fn import_session(_host: &str) -> crate::error::Result<Option<Imported>> {
     Ok(None)

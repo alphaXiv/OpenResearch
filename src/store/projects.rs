@@ -1,15 +1,10 @@
 use super::*;
 
-/// An experiment a chat created, launched a run of, or asked to be woken for.
-/// Listed live first, then unarchived before archived, each newest activity first.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionExperiment {
     pub experiment: LocalExperiment,
     pub project_name: String,
-    /// Its newest live run, else its newest run; `None` until it has been run.
-    /// A forced relaunch can leave an older run live, so the newest run alone
-    /// could hide work still in flight.
     pub current_run: Option<StoredRun>,
 }
 
@@ -23,23 +18,12 @@ pub struct ProjectActivitySummary {
     pub last_activity_at: i64,
 }
 
-/// The Overleaf project one `.tex` file pushes to. Per file, not per project:
-/// a checkout can hold a paper and a rebuttal, and they are different Overleaf
-/// projects.
 #[derive(Debug, Clone)]
 pub struct OverleafLink {
     pub overleaf_project_id: String,
-    /// `www.overleaf.com`, or a Server Pro site.
     pub host: String,
-    /// Overleaf's HEAD at the last sync. A poll that sees the same sha knows
-    /// nothing moved there, and can skip the clone.
     pub head: String,
-    /// What both sides agreed on at the last sync (path to content hash) — the
-    /// only thing that gives a later difference a direction.
     pub baseline: std::collections::BTreeMap<String, String>,
-    /// The checkout the baseline was taken from. A session worktree and the hub
-    /// clone hold different copies of the same path, and an agreement made
-    /// against one says nothing about the other.
     pub root: String,
 }
 
@@ -52,16 +36,13 @@ impl OverleafLink {
     }
 }
 
-/// A new project a chat waits to move into once its turn ends.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatProjectMove {
     pub name: String,
     pub path: String,
-    /// The proposal the user confirmed, as [`LocalProject::proposal`] records it.
     pub proposal: Option<String>,
     pub requested_at: i64,
-    /// Whether the chat had no project when asked; older versions leave it out.
     pub scratch: Option<bool>,
 }
 
@@ -88,7 +69,6 @@ fn project_found(id: &str, changed: usize) -> Result<()> {
     Ok(())
 }
 
-/// The one insert of a project row, so every column `PROJECT_COLS` names gets its value.
 fn insert_local_project(conn: &rusqlite::Connection, p: &LocalProject) -> Result<()> {
     conn.execute(
         &format!("INSERT INTO local_projects ({PROJECT_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"),
@@ -106,8 +86,6 @@ const EXPERIMENT_COLS: &str = "id, project_id, parent_experiment_id, slug, branc
                                updated_at, chat_session_id, archived";
 
 impl Store {
-    /// Atomically install a fully-materialized demo project. The project id is
-    /// the idempotency key: a completed prior seed is left byte-for-byte intact.
     pub fn create_demo_snapshot(
         &self,
         project: &LocalProject,
@@ -296,8 +274,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// Delete a childless experiment with its runs' rows and local artifacts, queueing their
-    /// remote dirs. `before_rows` runs once the checks pass, so a refusal leaves it undone.
     pub fn delete_local_experiment(
         &self,
         id: &str,
@@ -313,7 +289,6 @@ impl Store {
         id: &str,
         before_rows: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
-        // A concurrent delete may have won, and a new experiment may now own its branch.
         if self.get_local_experiment(id)?.is_none() {
             return Err(anyhow!("Experiment {id} not found."));
         }
@@ -336,14 +311,12 @@ impl Store {
                 "Cannot delete this experiment while its runs are still in flight."
             ));
         }
-        // Refuse what cleanup would, such as a supervisor still winding down, before `before_rows` acts.
         validate_deleted_runs(&runs)?;
         self.validate_run_artifact_roots()?;
         for run in &runs {
             self.orphan_fate(&run.id, true)?;
         }
         before_rows()?;
-        // Keep rows on filesystem errors so deletion can be retried with the same handles.
         self.cleanup_deleted_run_artifacts(&runs, "experiment")?;
         let tx = self.begin()?;
         queue_remote_cleanups(&tx, "experiment_id", id, true)?;
@@ -353,9 +326,6 @@ impl Store {
         Ok(())
     }
 
-    /// Delete a project, its rows, run artifacts and chat attachments; its artifacts folder is the caller's. GitHub repo and cache clone are kept.
-    /// Blocks up to [`RUN_ARTIFACTS_WAIT`] while a submission or orphan scan holds the artifacts lock.
-    /// `native_purge` runs under the native-deletion lock after run-artifact cleanup, just before the rows go.
     pub fn delete_local_project_with(
         &self,
         id: &str,
@@ -375,7 +345,6 @@ impl Store {
             .is_some()
             .then(|| self.lock_native_deletion())
             .transpose()?;
-        // Keep rows on filesystem errors so deletion can be retried with the same handles.
         self.cleanup_deleted_run_artifacts(&self.list_runs_by_project(id)?, "project")?;
         if let Some(purge) = native_purge {
             purge()?;
@@ -423,8 +392,6 @@ impl Store {
         Ok(())
     }
 
-    /// A scratch project becomes a project at its new folder, created as of now,
-    /// in one write so a failure leaves the record as it was.
     pub fn promote_local_project(&self, p: &LocalProject) -> Result<()> {
         let changed = self.conn.execute(
             "UPDATE local_projects SET name = ?2, repo_path = ?3, created_at = ?4, updated_at = ?5,
@@ -445,8 +412,6 @@ impl Store {
         Ok(())
     }
 
-    /// Bump updated_at only — records a visit for the recency sort and fires
-    /// the SSE project.updated diff.
     pub fn touch_local_project(&self, id: &str) -> Result<()> {
         self.conn.execute(
             "UPDATE local_projects SET updated_at = ?2 WHERE id = ?1",
@@ -455,9 +420,6 @@ impl Store {
         Ok(())
     }
 
-    /// The user's edits; `None` leaves a field as it is, `Some(None)` clears it.
-    /// Each writer names only the columns it changes, so one holding an older
-    /// read cannot revert another's write, such as a promotion's new folder.
     pub fn edit_local_project(
         &self,
         id: &str,
@@ -492,7 +454,6 @@ impl Store {
         project_found(id, changed)
     }
 
-    /// A project gets a new GitHub repository with syncing off until its first push lands.
     pub fn set_project_github_repository(&self, id: &str, owner: &str, repo: &str) -> Result<()> {
         let changed = self.conn.execute(
             "UPDATE local_projects SET github_owner = ?2, github_repo = ?3,
@@ -511,8 +472,6 @@ impl Store {
         project_found(id, changed)
     }
 
-    /// A child takes a snapshot of its parent's run view, as it does of the run command; a later
-    /// edit to the parent leaves it as it was.
     pub fn create_local_experiment(&self, e: &LocalExperiment) -> Result<()> {
         self.conn.execute(
             &format!(
@@ -611,11 +570,6 @@ impl Store {
             .collect()
     }
 
-    /// Full-row update by id (title / description / run_command / agent_status).
-    ///
-    /// `chat_session_id` is deliberately omitted: session ownership is stamped
-    /// once at creation and is immutable thereafter. The parent changes only
-    /// through `set_experiment_parent`, so a stale row cannot undo a move.
     pub fn update_local_experiment(&self, e: &LocalExperiment) -> Result<()> {
         self.conn.execute(
             "UPDATE local_experiments SET slug = ?2, branch_name = ?3,
@@ -659,8 +613,6 @@ impl Store {
         Ok(changed)
     }
 
-    /// Project totals include archived sessions so the agent count reflects
-    /// every agent that has worked on the project, not only the visible rail.
     pub fn list_project_activity_summaries(&self) -> Result<Vec<ProjectActivitySummary>> {
         let mut stmt = self.conn.prepare(
             &format!(
@@ -730,9 +682,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// Records a move of `project_id`'s files before it touches any, so a start
-    /// after a crash can finish or undo it.
-    /// Returns `false`, recording nothing, when the request was cancelled or replaced.
     pub fn begin_project_move(
         &self,
         project_id: &str,
@@ -774,7 +723,6 @@ impl Store {
         Ok(())
     }
 
-    /// Each move still recorded, as its project id and state.
     pub fn project_moves_in_flight(&self) -> Result<Vec<(String, String)>> {
         let mut stmt = self
             .conn
@@ -783,7 +731,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// A new project the user asked a chat to move into once it is idle.
     pub fn set_chat_project_move(
         &self,
         session_id: &str,
@@ -792,7 +739,6 @@ impl Store {
         proposal: Option<&str>,
         scratch: Option<bool>,
     ) -> Result<i64> {
-        // Distinct for every request, even two in one millisecond, so the time names one request.
         use std::sync::atomic::{AtomicI64, Ordering};
         static LAST: AtomicI64 = AtomicI64::new(0);
         let requested_at = loop {
@@ -843,8 +789,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// Removes the waiting move, or only the one requested at `requested_at`,
-    /// returning it: whoever takes it owns it.
     pub fn take_chat_project_move(
         &self,
         session_id: &str,
@@ -854,14 +798,12 @@ impl Store {
             "DELETE FROM chat_project_moves WHERE session_id = ?1 AND (?2 IS NULL OR requested_at = ?2)
              RETURNING name, path, proposal_id, requested_at, scratch",
         )?;
-        // Stepped to the end, so the delete has committed before the row is returned.
         let rows = stmt
             .query_map(params![session_id, requested_at], ChatProjectMove::from_row)?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(rows.into_iter().next())
     }
 
-    /// Creates `p` and moves chats, with their transcripts, into it at once.
     pub fn create_local_project_for_chats(
         &self,
         p: &LocalProject,
@@ -879,7 +821,6 @@ impl Store {
         Ok(())
     }
 
-    /// The Overleaf project a `.tex` in this project pushes to, if one is linked.
     pub fn overleaf_link(&self, project_id: &str, tex_path: &str) -> Result<Option<OverleafLink>> {
         Ok(self
             .conn
@@ -894,10 +835,6 @@ impl Store {
                         host: row.get(1)?,
                         head: row.get(2)?,
                         root: row.get(4)?,
-                        // A baseline that will not parse is one we cannot trust
-                        // to say who changed what; empty makes the next sync
-                        // treat every difference as a conflict rather than
-                        // guess a direction.
                         baseline: serde_json::from_str(&baseline).unwrap_or_default(),
                     })
                 },

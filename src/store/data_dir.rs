@@ -1,15 +1,6 @@
 use super::*;
 
 pub fn data_dir() -> PathBuf {
-    // Resolution order (most to least authoritative):
-    //   1. $ORX_DATA_DIR — explicit imperative override (launch.json, tests,
-    //      the Codex sandbox pin). Stays on top so a forced path always wins.
-    //   2. persisted user choice (config_dir()/settings.json `dataDir`) — set
-    //      from the UI's Storage settings. Read fresh every call (no cache) so a
-    //      just-completed data-dir move is picked up by the next Store::open().
-    //   3. $XDG_DATA_HOME/openresearch — ambient system default *base*; an
-    //      explicit UI choice rightly beats it, so it sits below (2).
-    //   4. ~/.local/share/openresearch — hardcoded default.
     if let Some(dir) = data_dir_override() {
         return dir;
     }
@@ -23,8 +14,6 @@ fn data_dir_override() -> Option<PathBuf> {
     crate::config::env_path("ORX_DATA_DIR")
 }
 
-/// `$XDG_DATA_HOME/openresearch` else `~/.local/share/openresearch` — the tail
-/// of the resolution chain, shared by `data_dir()` and `default_data_dir()`.
 fn xdg_default_data_dir() -> PathBuf {
     let base = crate::config::env_path("XDG_DATA_HOME").unwrap_or_else(|| {
         crate::config::home_dir()
@@ -35,10 +24,6 @@ fn xdg_default_data_dir() -> PathBuf {
     base.join("openresearch")
 }
 
-/// The data dir ignoring any persisted user choice — where resolution would
-/// land if `settings.json` had no `dataDir`. Used by the Storage UI to show the
-/// "(default)" path and offer resetting to it. `$ORX_DATA_DIR` still wins, since
-/// it's a forced override.
 pub fn default_data_dir() -> PathBuf {
     if let Some(dir) = data_dir_override() {
         return dir;
@@ -46,22 +31,15 @@ pub fn default_data_dir() -> PathBuf {
     xdg_default_data_dir()
 }
 
-/// Where `data_dir()`'s answer came from — surfaced by the Storage settings API
-/// so the UI can explain a forced env override (read-only) vs. a user choice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DataDirSource {
-    /// `$ORX_DATA_DIR` is set — forces the path, UI field is read-only.
     Env,
-    /// Persisted user choice in `settings.json`.
     Config,
-    /// Derived from `$XDG_DATA_HOME` (no user choice).
     Xdg,
-    /// Hardcoded `~/.local/share/openresearch`.
     Default,
 }
 
-/// Classify the current `data_dir()` resolution for the Storage settings UI.
 pub fn data_dir_source() -> DataDirSource {
     if data_dir_override().is_some() {
         return DataDirSource::Env;
@@ -82,12 +60,10 @@ pub(crate) fn open_lifecycle_lock() -> Result<fd_lock::RwLock<std::fs::File>> {
 /// The legacy `orx.lifecycle.lock` stays a hard link to this lock, so binaries that know only
 /// that path contend on the same file.
 pub(crate) fn open_lifecycle_lock_in(config_dir: &Path) -> Result<fd_lock::RwLock<std::fs::File>> {
-    // The config dir stays put while the user can move the live data directory.
     let path = lifecycle_lock_path_in(config_dir);
     let legacy = config_dir.join("orx.lifecycle.lock");
     if !path.exists() {
         drop(open_lifecycle_lock_at(&legacy)?);
-        // Keep the legacy lock if this filesystem cannot share its inode.
         if std::fs::create_dir_all(path.parent().unwrap()).is_err() {
             return open_lifecycle_lock_at(&legacy);
         }
@@ -188,7 +164,6 @@ pub(crate) fn acquire_data_dir_read_lock() -> Result<DataDirMoveLock> {
 }
 
 impl Store {
-    /// The data directory this store was opened in.
     pub(crate) fn data_dir(&self) -> &Path {
         &self.data_dir
     }
@@ -268,12 +243,10 @@ impl Store {
         )?)
     }
 
-    /// Keeps any dashboard from starting a data-dir move until dropped; `None` while a move holds or claims it.
     pub(super) fn hold_off_data_dir_move(&self) -> Result<Option<crate::file_lock::FileLock>> {
         if self.data_dir_move_claimed()? {
             return Ok(None);
         }
-        // A move takes this lock exclusively before claiming its lease.
         let hold = open_lifecycle_lock_at(&self.data_dir_move_lock_path)?.into_inner();
         match hold.try_lock_shared() {
             Ok(()) => {}

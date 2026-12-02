@@ -1,7 +1,5 @@
 use super::*;
 
-/// A locally tracked run. `backend_json` stores the backend descriptor used by
-/// the detached supervisor.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoredRun {
@@ -12,25 +10,17 @@ pub struct StoredRun {
     #[serde(serialize_with = "serialize_public_backend")]
     pub backend_json: String,
     pub command: String,
-    /// Unix millis.
     pub created_at: i64,
     pub updated_at: i64,
     pub ended_at: Option<i64>,
     pub exit_code: Option<i64>,
     pub commit_sha: Option<String>,
     pub result_markdown: Option<String>,
-    /// Cancel intent polled by the detached supervisor.
     pub cancel_requested: bool,
     pub cancel_reason: Option<String>,
-    /// The `orx up` chat session that launched this run, when it was started by
-    /// an agent harness child (which exports `ORX_CHAT_SESSION_ID`). `None` for
-    /// CLI-launched runs. This records attribution; wake-ups are
-    /// separately and explicitly registered in `chat_run_wakeups`.
     pub chat_session_id: Option<String>,
 }
 
-/// The descriptor a run shows, without secrets. An engine run reads as the 0.2.x descriptor of
-/// what it launched: its OpenResearch box's own, else the fields its launch intent decided.
 pub fn public_backend(value: &str, launch: Option<&LaunchSpec>) -> Option<serde_json::Value> {
     let mut backend = serde_json::from_str::<serde_json::Value>(value).ok()?;
     let Some(fields) = backend.as_object_mut() else {
@@ -49,7 +39,6 @@ pub fn public_backend(value: &str, launch: Option<&LaunchSpec>) -> Option<serde_
                 }
             }
         }
-        // A box's descriptor keeps where it runs, not what was rented; the launch says that.
         if let Some(launch) = launch {
             let options = &launch.options;
             let directives = &options["directives"];
@@ -96,21 +85,13 @@ fn serialize_public_backend<S: serde::Serializer>(
     )
 }
 
-/// Run lifecycle: active states can finish once; terminal outcomes never change.
-/// Both status updates and submission upserts enforce these transitions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunStatus {
-    /// Submitted to the backend; not yet observed running.
     Starting,
-    /// The backend has confirmed the job is under way.
     Running,
-    /// Terminal: the job ran to completion with a successful exit.
     Done,
-    /// Terminal: the job errored, or was never observed as launched.
     Failed,
-    /// Terminal: cancellation was requested and honored.
     Cancelled,
-    /// Terminal: the rental ended before its execution outcome could be retrieved.
     Lost,
 }
 
@@ -126,9 +107,6 @@ impl RunStatus {
         }
     }
 
-    /// Parses the stored/wire vocabulary. `None` for anything else — callers
-    /// that only need "is this finished" should prefer [`is_terminal_status`],
-    /// which treats an unrecognized string the same as a non-terminal one.
     pub fn parse(status: &str) -> Option<Self> {
         Some(match status {
             "starting" => Self::Starting,
@@ -141,7 +119,6 @@ impl RunStatus {
         })
     }
 
-    /// A run in a terminal state is finished and will never change again.
     pub fn is_terminal(self) -> bool {
         matches!(
             self,
@@ -165,30 +142,23 @@ impl std::fmt::Display for RunStatus {
     }
 }
 
-/// What quitting `orx up` does to a pending run.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum AfterQuit {
-    /// Already finished; only its result has not reached a chat.
     Reports,
-    /// Its machine or service finishes it and keeps the outcome.
     Continues,
-    /// Runs on this machine, or only the engine stops its sandbox or collects its outcome, so the app won't quit.
     NeedsApp,
 }
 
-/// A chat with a turn in flight.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PendingAgent {
     pub project_id: String,
     pub project: Option<String>,
     pub session_id: String,
-    /// The chat a side chat branched from, which is where it opens.
     pub side_parent_id: Option<String>,
     pub harness: String,
     pub title: Option<String>,
-    /// Its kept agent goes on with the turn after a restart into an update; a quit still stops it.
     pub resumes_after_restart: bool,
 }
 
@@ -199,17 +169,12 @@ pub(crate) struct PendingRun {
     pub project: Option<String>,
     pub experiment_id: String,
     pub run_id: String,
-    /// The chat its result goes to.
     pub session_id: Option<String>,
-    /// The experiment's title, as the dashboard names it.
     pub name: String,
-    /// The backend kind, such as `modal_job`.
     pub backend: Option<String>,
     pub after_quit: AfterQuit,
 }
 
-/// Chats with a turn in flight, and runs unfinished or with a result no chat has received.
-/// A desktop window reads it from `GET /api/pending-work` of servers newer than itself.
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct PendingWork {
     pub agents: Vec<PendingAgent>,
@@ -228,9 +193,6 @@ impl PendingWork {
     }
 }
 
-/// Whether a stored run status string denotes a finished run. An unrecognized
-/// string is treated as non-terminal (the conservative choice: it keeps a run
-/// visible as active rather than silently dropping it from "in flight" views).
 pub fn is_terminal_status(status: &str) -> bool {
     RunStatus::parse(status).is_some_and(RunStatus::is_terminal)
 }
@@ -257,12 +219,10 @@ pub(super) const SELECT_RUN: &str =
                                  commit_sha, result_markdown, cancel_requested,
                                  chat_session_id, cancel_reason FROM runs";
 
-/// A run whose line stays whatever was dismissed: in flight, or with processes not known gone.
 pub(super) const UNSETTLED_RUN: &str = "(status NOT IN ('done', 'failed', 'cancelled', 'lost')
      OR cancel_unconfirmed IS NOT NULL
      OR CASE WHEN json_valid(contact) THEN json_extract(contact, '$.type') END = 'stopping')";
 
-/// Run `r`'s flag `f` that no one has kept going or stopped on: it waits for someone, ended or not.
 const OPEN_FLAG: &str = "(f.kind = 'flag' AND r.cancel_requested = 0
      AND NOT EXISTS (SELECT 1 FROM run_monitor_events c WHERE c.run_id = r.id AND c.kind = 'choice'
                      AND json_extract(c.body_json, '$.flagId') = json_extract(f.body_json, '$.id')
@@ -340,7 +300,6 @@ fn shown_runs_sql() -> String {
     )
 }
 
-/// Whether `run` is in `chat`: launched there or followed from it.
 fn followed(run: &str, chat: &str) -> String {
     format!(
         "({run}.chat_session_id = {chat}
@@ -349,8 +308,6 @@ fn followed(run: &str, chat: &str) -> String {
     )
 }
 
-/// Whether an ended `run` stays shown in `chat`: it is in the chat, not dismissed there, and no
-/// newer run of its experiment in the chat superseded it.
 fn kept(run: &str, chat: &str) -> String {
     format!(
         "({followed}
@@ -365,8 +322,6 @@ fn kept(run: &str, chat: &str) -> String {
     )
 }
 
-/// The chat turn `run` was launched in: the chat's last turn to start before it. Null for a run
-/// launched outside any turn of the chat, which is launched with no other.
 fn launched_in(chat: &str, run: &str) -> String {
     format!(
         "(SELECT MAX(t.created_at) FROM chat_turns t
@@ -380,7 +335,6 @@ pub(super) fn row_to_run(
     row_to_run_at(row, 0)
 }
 
-/// A [`SELECT_RUN`] row whose columns start at `first`.
 fn row_to_run_at(
     row: &rusqlite::Row<'_>,
     first: usize,
@@ -422,9 +376,6 @@ impl Store {
              ON CONFLICT(id) DO UPDATE SET
                backend_json = excluded.backend_json,
                commit_sha = excluded.commit_sha",
-            // chat_session_id is deliberately absent from the DO UPDATE SET:
-            // run ownership is immutable, so a later status upsert never
-            // rewrites (or clears) the session that launched the run.
             params![
                 run.id,
                 run.experiment_id,
@@ -442,7 +393,6 @@ impl Store {
                 run.chat_session_id,
             ],
         )?;
-        // Late submission handles must survive even when their status update is stale.
         if self.update_status(&run.id, status, run.ended_at, run.exit_code)? {
             self.conn.execute(
                 "UPDATE runs SET result_markdown = ?2, updated_at = ?3 WHERE id = ?1",
@@ -455,7 +405,6 @@ impl Store {
         Ok(())
     }
 
-    /// Atomically apply a legal transition; false leaves the outcome untouched.
     pub fn update_status(
         &self,
         run_id: &str,
@@ -503,7 +452,6 @@ impl Store {
         Ok(run)
     }
 
-    /// The newest run a chat launched, so its sidebar card can still say how it ended.
     pub fn latest_chat_run(&self, session_id: &str) -> Result<Option<StoredRun>> {
         Ok(self
             .conn
@@ -515,7 +463,6 @@ impl Store {
             .optional()?)
     }
 
-    /// Newest first (creation time).
     pub fn list_runs(&self, limit: usize) -> Result<Vec<StoredRun>> {
         let mut stmt = self
             .conn
@@ -524,7 +471,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// What quitting would interrupt or leave unreported, given the chats with a turn in this process.
     pub(crate) fn pending_work(&self, working: &[String]) -> Result<PendingWork> {
         let mut statement = self.conn.prepare(
             "SELECT s.project_id, p.name, s.id, s.side_parent_session_id, s.harness, NULLIF(TRIM(s.title), '')
@@ -546,7 +492,6 @@ impl Store {
             })?
             .collect::<std::result::Result<_, _>>()?;
 
-        // A run under a detached supervisor is finished by it, whatever its backend.
         let mut statement = self.conn.prepare(
             "SELECT r.status, r.project_id, p.name, r.experiment_id, r.id,
                     COALESCE(r.chat_session_id, e.chat_session_id),
@@ -595,7 +540,6 @@ impl Store {
         Ok(PendingWork { agents, runs })
     }
 
-    /// Runs or local processes that prevent moving their working directory.
     pub fn count_active_runs(&self) -> Result<usize> {
         let mut statement = self
             .conn
@@ -624,7 +568,6 @@ impl Store {
         Ok(count)
     }
 
-    /// Runs the engine may act on: in flight, or terminal with a kill still pending.
     pub fn list_engine_runs(&self) -> Result<Vec<StoredRun>> {
         let mut stmt = self.conn.prepare(&format!(
             "{SELECT_RUN} WHERE status IN ('submitting', 'starting', 'running') OR contact IS NOT NULL"
@@ -669,7 +612,6 @@ impl Store {
         Ok(run)
     }
 
-    /// The active runs each chat launched or subscribed to.
     pub fn chat_active_runs(&self) -> Result<Vec<(String, StoredRun)>> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT * FROM (
@@ -688,9 +630,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// The runs each chat shows above its composer: live ones, ones with a flag no one settled, and
-    /// ended ones until a turn completes after the one that carried their terminal notice (the notice is marked delivered only after
-    /// that turn is accepted, so its time is no anchor). Costs what is live and unanswered, not history.
     pub fn chat_shown_runs(&self) -> Result<Vec<StoredChatShownRun>> {
         let mut stmt = self.conn.prepare(&shown_runs_sql())?;
         let rows = stmt.query_map([], |row| {
@@ -776,7 +715,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// First requester wins; true when this call set the cancel intent.
     pub fn request_cancel(&self, run_id: &str, reason: &str) -> Result<bool> {
         let changed = self.conn.execute(
             "UPDATE runs SET cancel_requested = 1, cancel_reason = ?2, updated_at = ?3
@@ -794,10 +732,6 @@ impl Store {
         Ok(())
     }
 
-    /// Update only the run's backend descriptor — for a supervisor learning
-    /// more about its job mid-flight (e.g. the openresearch box's SSH
-    /// endpoint) without clobbering status/markdown/cancel state.
-    /// The descriptor an orx 0.2 launch wrote beside the store in case SQLite refused it.
     pub fn submission_handle(&self, run_id: &str) -> Result<Option<String>> {
         match std::fs::read_to_string(self.run_artifact_path(SUBMISSION_HANDLE, run_id)) {
             Ok(json) => Ok(Some(json)),
