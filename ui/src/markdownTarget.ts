@@ -35,21 +35,24 @@ export function resolveMarkdownTarget(
   }
   if (!pathname || pathname.includes("\0")) return null;
 
+  // On Windows the document's drive is the root a leading slash means.
+  const drive = preserveLeadingSlash ? /^[a-z]:(?=\/|$)/i.exec(folder)?.[0] : undefined;
+  const root = drive ? [drive] : [];
   const leadingSlash = pathname.startsWith("/");
-  const parts = leadingSlash ? [] : folder.split("/").filter(Boolean);
+  const parts = leadingSlash ? [...root] : folder.split("/").filter(Boolean);
   for (const part of pathname.split("/")) {
     if (!part || part === ".") continue;
     if (part === "..") {
-      if (parts.length === 0) return null;
+      if (parts.length === root.length) return null;
       parts.pop();
       continue;
     }
     parts.push(part);
   }
 
-  if (parts.length === 0) return null;
+  if (parts.length === root.length) return null;
   return {
-    path: `${preserveLeadingSlash && (leadingSlash || folder.startsWith("/")) ? "/" : ""}${parts.join("/")}`,
+    path: `${preserveLeadingSlash && !drive && (leadingSlash || folder.startsWith("/")) ? "/" : ""}${parts.join("/")}`,
     query,
     hash,
   };

@@ -239,6 +239,7 @@ describe("HTML preview links", () => {
     ["artifacts/reports/dash.html", ["artifacts/papers/p.pdf", "artifacts/notes.md"]],
     ["reports/dash.html", ["papers/p.pdf", "notes.md"]],
     ["/abs/reports/dash.html", ["/abs/papers/p.pdf", "/notes.md"]],
+    ["C:/reports/dash.html", ["C:/papers/p.pdf", "C:/notes.md"]],
   ] satisfies [string, string[]][]) {
     test(`a link in a chat figure at ${src} resolves where the file pane would`, async (t) => {
       const files: string[] = [];
