@@ -1,7 +1,3 @@
-//! A run's monitor: what its line, strip, monitor route and `orx exp status` read. One projection
-//! from the fold's checkpoint, the estimator and the run's lifecycle, evaluated on the server and
-//! numbered by `rev`, which only grows and survives restarts through `run_monitor_state`.
-
 use super::adapters::signals::{cached_status, REFOLD_FAILED};
 use super::estimate;
 use super::Phase;
@@ -15,31 +11,24 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
-/// Collection rewrites its time at most once a minute while nothing changes, so only a longer
-/// silence means the laptop has not watched the run.
 const STALE_AFTER_MS: i64 = 90_000;
 
 const FINAL_LOG_GRACE_MS: i64 = 15_000;
 const READING_FINAL_LOG: &str = "The final log is still being read.";
 
-/// The monitor route's bound; larger series are paged.
 const MAX_BODY: usize = 4 * 1024 * 1024;
 
 const SENTINELS: [&str; 3] = ["NaN", "Infinity", "-Infinity"];
-/// A stage on course to take this many times as long as the run that timed it is said to be slow.
 const PACE_NOTED: f64 = 2.0;
 
 fn interval(seconds: u64) -> i64 {
     crate::config::paced(Duration::from_secs(seconds)).as_millis() as i64
 }
 
-/// A run's checkpoint, or why it could not be read, and its collection status.
 #[derive(Clone)]
 struct Fold {
     snapshot: Option<Arc<Snapshot>>,
     error: Option<String>,
-    /// Only what the projection reads of the status, so a rewrite that changes none of it is
-    /// no change.
     status: Value,
 }
 
@@ -69,21 +58,17 @@ fn signal_paths(data: &Path, run: &str) -> [PathBuf; 2] {
 
 type Received = HashMap<String, (Option<FileStamp>, Arc<Snapshot>)>;
 
-/// Checkpoints the laptop has just published, each until the projection takes it.
 fn received() -> &'static Mutex<Received> {
     static RECEIVED: OnceLock<Mutex<Received>> = OnceLock::new();
     RECEIVED.get_or_init(Mutex::default)
 }
 
-/// Hands a checkpoint the laptop has just written at `path` to the projection, which then never
-/// reads it back. Best effort: one not taken is read from the file.
 pub(crate) fn hand_over(path: &Path, snapshot: &Snapshot) {
     let Some(run) = path.file_stem().and_then(|stem| stem.to_str()) else {
         return;
     };
     let stamp = stamp_of(path);
     if let Ok(mut received) = received().lock() {
-        // Runs the projection does not watch, such as in another data directory, are not kept.
         if received.len() >= 256 && !received.contains_key(run) {
             received.clear();
         }
@@ -91,18 +76,14 @@ pub(crate) fn hand_over(path: &Path, snapshot: &Snapshot) {
     }
 }
 
-/// A line for the developer's log about a run's monitor.
 fn log(line: std::fmt::Arguments) {
     eprintln!("orx up: {line}");
 }
 
-/// The run's checkpoint as it is at `stamp`: the one held, the one just handed over, or else read
-/// from its file.
 fn fold_at(data: &Path, run: &str, stamp: Option<FileStamp>, held: Option<&Entry>) -> Fold {
     let held = held
         .filter(|held| held.live && held.stamps[0] == stamp)
         .map(|held| (held.fold.snapshot.clone(), held.fold.error.clone()));
-    // Taken whether or not it is used, so one handed over mid-projection is not kept.
     let handed = received()
         .lock()
         .ok()
@@ -132,7 +113,6 @@ fn fold_at(data: &Path, run: &str, stamp: Option<FileStamp>, held: Option<&Entry
     }
 }
 
-/// What the projection reads of the run's collection status.
 fn fold_status(data: &Path, run: &str, present: bool, error: Option<String>) -> Value {
     let status = cached_status(data, run, present, error);
     json!({
@@ -144,7 +124,6 @@ fn fold_status(data: &Path, run: &str, present: bool, error: Option<String>) -> 
     })
 }
 
-/// What the store says of a run besides its signals, on the laptop's clock.
 struct Lifecycle {
     run: StoredRun,
     phase: Option<Phase>,
@@ -152,27 +131,17 @@ struct Lifecycle {
     started_at: Option<i64>,
     timeout_ms: Option<i64>,
     kind: String,
-    /// What `orx runs` and `orx exp wait` print for this state too.
     state: String,
     retry_at: Option<i64>,
     slug: String,
-    /// The experiment's run monitor settings as stored, the view's markup among them.
     settings: Option<String>,
-    /// The parent experiment's run this one is compared with.
     parent: Option<StoredRun>,
-    /// The experiment's own last run that finished before this one, which times its stages first.
     earlier: Option<StoredRun>,
-    /// Why a failed run that recorded no message failed, as its log's last error says.
     log_error: Option<String>,
-    /// The rules the run was launched with, or why they cannot be read.
     rules: std::result::Result<Vec<super::rules::Rule>, String>,
-    /// Who stopped the run, once a cancel was accepted, or why that cannot be read.
     stop: std::result::Result<Option<crate::store::StopContext>, String>,
-    /// The chat's agent is repairing the experiment after this run stopped.
     revising: bool,
-    /// What the watcher said of the run, and whether and by what it is watched.
     watch: Value,
-    /// The run's flags, oldest first, with what became of each.
     flags: Vec<Value>,
 }
 
@@ -283,7 +252,6 @@ impl Lifecycle {
             .map(|limit| self.start() + limit)
     }
 
-    /// Changes whenever anything the projection reads from the store does.
     fn key(&self) -> String {
         format!(
             "{}|{}|{:?}|{:?}|{}|{:?}|{}|{:?}|{:?}|{:?}|{:?}|{}|{}|{:?}",
@@ -305,8 +273,6 @@ impl Lifecycle {
     }
 }
 
-/// The parent experiment's run a run is compared with: its latest that finished with signals,
-/// else its newest with signals, including a checkpoint not yet projected into a summary.
 fn parent_run(store: &Store, experiment: &str) -> Result<Option<StoredRun>> {
     let mut newest = None;
     for run in store
@@ -334,7 +300,6 @@ fn parent_run(store: &Store, experiment: &str) -> Result<Option<StoredRun>> {
     Ok(newest)
 }
 
-/// The summary's tone in each lifecycle phase.
 fn tone(phase: Option<Phase>) -> &'static str {
     match phase {
         Some(Phase::Submitting | Phase::Starting) | None => "starting",
@@ -345,7 +310,6 @@ fn tone(phase: Option<Phase>) -> &'static str {
     }
 }
 
-/// How fresh what the projection shows is, with the reason when it is not.
 fn availability(fold: &Fold, life: &Lifecycle, now: i64) -> (&'static str, Option<String>) {
     let status = &fold.status;
     let reason = status["reason"].as_str().map(str::to_owned);
@@ -376,7 +340,6 @@ fn availability(fold: &Fold, life: &Lifecycle, now: i64) -> (&'static str, Optio
     }
 }
 
-/// The result notice checks collection when its chat is ready to receive it.
 pub(crate) fn terminal_signal_note(store: &Store, run: &str) -> Result<Option<String>> {
     let status = super::adapters::signals::read_availability(store.data_dir(), run)?;
     if let Some(reason) = status.as_ref().and_then(|value| value["reason"].as_str()) {
@@ -389,7 +352,6 @@ pub(crate) fn terminal_signal_note(store: &Store, run: &str) -> Result<Option<St
         .then(|| READING_FINAL_LOG.to_owned()))
 }
 
-/// The default view, derived from the order in which the run first reported each signal.
 pub(crate) fn default_view(snapshot: Option<&Snapshot>) -> Value {
     let Some(snapshot) = snapshot else {
         return json!({"signals": {}, "headline": [], "blocks": []});
@@ -400,7 +362,6 @@ pub(crate) fn default_view(snapshot: Option<&Snapshot>) -> Value {
             value.is_number() || value.as_str().is_some_and(|s| SENTINELS.contains(&s))
         })
     };
-    // The stage line already says the counter: "round" under "Round 12 of 24" is no headline.
     let counter = snapshot
         .progress()
         .map(|phase| counted(phase.unit.as_deref().unwrap_or_default()));
@@ -410,7 +371,6 @@ pub(crate) fn default_view(snapshot: Option<&Snapshot>) -> Value {
             .find(|name| measured(name))
             .cloned()
     };
-    // A row's columns live in its table; what the run printed on its own heads the view.
     let columns: BTreeSet<&String> = snapshot.row_columns.values().flatten().collect();
     let own: Vec<&String> = order
         .iter()
@@ -445,7 +405,6 @@ pub(crate) fn default_view(snapshot: Option<&Snapshot>) -> Value {
         }
         return json!({"signals": signals, "headline": [headline], "blocks": blocks});
     }
-    // A run that reports only rows leads with the table its first value came in.
     let headline = headline(&mut order.iter());
     let table = order.first().and_then(|first| {
         snapshot
@@ -473,8 +432,6 @@ pub(crate) fn default_view(snapshot: Option<&Snapshot>) -> Value {
     json!({"signals": signals, "headline": headline.into_iter().collect::<Vec<_>>(), "blocks": blocks})
 }
 
-/// The view a run is drawn with, where it comes from, and why its experiment's saved view could
-/// not be read: then the default one is drawn.
 fn view_of(life: &Lifecycle, snapshot: Option<&Snapshot>) -> (Value, Value, Option<String>) {
     let experiment = &life.run.experiment_id;
     let problem = match super::view::stored(experiment, life.settings.as_deref()) {
@@ -496,15 +453,12 @@ fn view_of(life: &Lifecycle, snapshot: Option<&Snapshot>) -> (Value, Value, Opti
     (tree, from, problem)
 }
 
-/// How a signal is compared with its parent's run: at the same stage and step, or with the value
-/// the parent ended with.
 #[derive(Clone, Copy, PartialEq)]
 enum Compare {
     Step,
     Final,
 }
 
-/// Compare each directed signal at its latest reported step in the matching stage, or at the end.
 fn versus(
     view: &Value,
     snapshot: Option<&Snapshot>,
@@ -519,7 +473,6 @@ fn versus(
     }
     let finite = |value: Option<&Value>| value.and_then(Value::as_f64).filter(|v| v.is_finite());
     let mut versus = serde_json::Map::new();
-    // A table's column holds its last row, which is no result to compare.
     let columns: BTreeSet<&String> = snapshot.row_columns.values().flatten().collect();
     for (name, spec) in view["signals"].as_object().into_iter().flatten() {
         let Some(better) = spec["better"].as_str().filter(|_| !columns.contains(name)) else {
@@ -586,10 +539,6 @@ fn versus(
     versus
 }
 
-/// The parent's value at step `x` of its `points`, interpolated only between two steps it
-/// reported; never extrapolated.
-/// The stage a run's series on the step axis belongs to: its name, and how many stages of that
-/// name came before it. A series with none yet counts in the stage the run reports steps in now.
 pub(super) fn series_stage(run: &Snapshot, name: &str) -> Option<(String, usize)> {
     let at = match run.series_stages.get(name) {
         Some(occurrence) => run
@@ -603,7 +552,6 @@ pub(super) fn series_stage(run: &Snapshot, name: &str) -> Option<(String, usize)
     Some((stage.clone(), before))
 }
 
-/// The first counted stage or displayed point. An inner None means work preceded the retained stages.
 fn first_work_stage(snapshot: &Snapshot, names: &[&str], planned: bool) -> Option<Option<usize>> {
     let point = names
         .iter()
@@ -628,9 +576,6 @@ fn first_work_stage(snapshot: &Snapshot, names: &[&str], planned: bool) -> Optio
     }))
 }
 
-/// Whether the parent's series `name` is of the same stage as the run's, so their steps can be
-/// compared: the fold restarts a series at each stage, so a finished parent holds its last. A run
-/// that reports no steps is placed by elapsed seconds, which never match another run's steps.
 pub(super) fn same_stage(run: &Snapshot, parent: &Snapshot, name: &str) -> bool {
     let stepped = |snapshot: &Snapshot| snapshot.phases.iter().any(|p| p.done.is_some());
     let same_axis = stepped(run) == stepped(parent);
@@ -652,10 +597,6 @@ pub(super) fn parent_at(points: &[orx_signals::Point], x: f64) -> Option<f64> {
     Some(y0 + (y1 - y0) * (x - x0) / (x1 - x0))
 }
 
-/// The signal a run leads with. A value that went wrong is never hidden by the view's order: the
-/// first non-finite one, else the first that fell to exactly zero where the parent's did not, among
-/// the view's headline and then its other signals. Otherwise the first headline with a number,
-/// else the first.
 fn headline<'a>(
     view: &'a Value,
     latest: &BTreeMap<String, Value>,
@@ -749,7 +690,6 @@ fn periodic_pause(run: &Snapshot, history: &Snapshot, silence: f64) -> bool {
         .collect();
     pauses.iter().enumerate().any(|(index, &(step, gap))| {
         let interval = pauses.get(index + 1).map_or(step, |next| next.0 - step);
-        // A known pause earns at most twice its observed duration at its next interval.
         interval > 0.0
             && done >= interval
             && (done % interval).abs() < 1e-6
@@ -757,7 +697,6 @@ fn periodic_pause(run: &Snapshot, history: &Snapshot, silence: f64) -> bool {
     })
 }
 
-/// The estimator's inputs for this run, and the offset that maps its host times to the laptop.
 fn estimate_input(
     fold: &Fold,
     life: &Lifecycle,
@@ -787,24 +726,19 @@ fn estimate_input(
     let clock = clock.map(|(host, laptop)| (host as f64, laptop as f64));
     let mut input = estimate::with_signals(run, signals, stages, clock, now as f64);
     if snapshot.is_none() {
-        // Nothing reported: the run has been going since it started, on the laptop's clock.
         input.as_of = now as f64;
         input.now = now as f64;
     }
-    // An ended run's last signals are often folded after it ended; it is evaluated at its end.
     input.as_of = input.as_of.min(input.now);
     (input, offset)
 }
 
-/// One evaluation: the summary and the monitor, without the numbers that publishing assigns.
 struct Evaluated {
     summary: Value,
     body: Value,
-    /// Slices of progress the estimate timed.
     slices: usize,
 }
 
-/// `parent` and `earlier` are the checkpoints of the runs `life` names so.
 fn evaluate(
     fold: &Fold,
     life: &Lifecycle,
@@ -815,7 +749,6 @@ fn evaluate(
     let snapshot = fold.snapshot.as_deref();
     let (state, reason) = availability(fold, life, now);
     let last_collected = fold.status["lastCollectedAt"].as_i64();
-    // Time the laptop did not watch is unknown: nothing advances past the last collection.
     let at = if !life.live() {
         life.end()
     } else if state == "live" {
@@ -823,14 +756,12 @@ fn evaluate(
     } else {
         last_collected.unwrap_or(now).min(now)
     };
-    // When the data last changed or was last confirmed, so a quiet run publishes nothing new.
     let known = last_collected.unwrap_or(0).max(life.run.updated_at);
     let as_of = if life.live() {
         known.min(at)
     } else {
         known.max(at)
     };
-    // The run's own plan, when it declared one, else its experiment's.
     let (configured, plan_problem) =
         match super::view::stored_plan(&life.run.experiment_id, life.settings.as_deref()) {
             Ok(plan) => (plan, None),
@@ -840,7 +771,6 @@ fn evaluate(
         .and_then(|s| s.plan.as_deref())
         .unwrap_or(&configured);
     let planned = !plan.is_empty();
-    // A plan that counts work the run reports only as rows: its bar has no step to move by.
     let disagrees = snapshot
         .filter(|s| planned && !s.phases.iter().any(|phase| phase.done.is_some()))
         .and_then(|s| {
@@ -881,12 +811,9 @@ fn evaluate(
     }
     let started = life.started();
     let last_phase = snapshot.and_then(|s| s.phases.len().checked_sub(1));
-    // The stage the run is in, or with a plan its first before any began.
     let current = stages
         .iter()
         .position(|stage| stage.phase.is_some() && stage.phase == last_phase);
-    // How many times as long a step of this stage takes as one of the run that timed it, once
-    // four slices of its own pace are measured.
     let pace = (|| {
         let prior = stages.get(current?)?.prior?;
         output.as_ref().filter(|o| o.completed_slices >= 4)?;
@@ -903,10 +830,8 @@ fn evaluate(
         })
     })();
 
-    // A run that finished did all it had to, however much that was.
     let done = life.phase == Some(Phase::Done);
     let finished = done && snapshot.and_then(Snapshot::progress).is_some();
-    // Every stage of a plan that finished is done; the ones it skipped are not segments.
     let planned_done = done && planned;
     let finished = |fill: Option<f64>| {
         if planned_done {
@@ -955,8 +880,6 @@ fn evaluate(
         })
     });
     let whole = finished(output.as_ref().and_then(|o| o.whole)).filter(|_| started);
-    // A bar or counter read from the log times only itself: more work may follow it, unless a
-    // declared plan says what does.
     let floor = !planned
         && snapshot.is_some_and(|s| {
             s.progress().is_some_and(|phase| {
@@ -970,38 +893,32 @@ fn evaluate(
         })
     };
     let estimate = match output.as_ref() {
-        Some(output) => output
-            .estimate
-            .as_ref()
-            .map(|eta| {
-                let range = eta.range;
-                let mut estimate = json!({
-                    "loMs": range.map(|r| r.lo_ms.round() as i64),
-                    "midMs": range.map(|r| r.mid_ms.round() as i64),
-                    "hiMs": range.map(|r| r.hi_ms.round() as i64),
-                    "at": laptop(eta.at),
-                    "pending": eta.pending,
-                    "pastLimitMs": eta.past_limit_ms.map(|ms| ms.round() as i64),
-                    "floor": floor || eta.floor,
-                });
-                if eta.floor {
-                    // The stages, this one or to come, that no earlier run timed.
-                    let from = current.unwrap_or(0);
-                    estimate["untimed"] = stages
-                        .iter()
-                        .enumerate()
-                        .filter(|(index, stage)| {
-                            !stage.skipped
-                                && stage.prior.is_none()
-                                && (*index > from || *index == from && stage.of.is_none())
-                        })
-                        .map(|(_, stage)| json!(stage.name))
-                        .collect();
-                }
-                estimate
-            })
-            ,
-        // Timing the estimator cannot read leaves the estimate pending, saying why.
+        Some(output) => output.estimate.as_ref().map(|eta| {
+            let range = eta.range;
+            let mut estimate = json!({
+                "loMs": range.map(|r| r.lo_ms.round() as i64),
+                "midMs": range.map(|r| r.mid_ms.round() as i64),
+                "hiMs": range.map(|r| r.hi_ms.round() as i64),
+                "at": laptop(eta.at),
+                "pending": eta.pending,
+                "pastLimitMs": eta.past_limit_ms.map(|ms| ms.round() as i64),
+                "floor": floor || eta.floor,
+            });
+            if eta.floor {
+                let from = current.unwrap_or(0);
+                estimate["untimed"] = stages
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, stage)| {
+                        !stage.skipped
+                            && stage.prior.is_none()
+                            && (*index > from || *index == from && stage.of.is_none())
+                    })
+                    .map(|(_, stage)| json!(stage.name))
+                    .collect();
+            }
+            estimate
+        }),
         None => Some(estimating()),
     };
     let estimate = estimate.filter(|_| started && life.live());
@@ -1023,7 +940,6 @@ fn evaluate(
     let limit = life.ends_at().map(|ends_at| json!({"endsAt": ends_at}));
     let phases: Vec<Value> = if planned {
         let occurrences = snapshot.map_or(&[][..], |s| &s.phases);
-        // A finished stage's end is when the next began; the last one of an ended run, its log's.
         let log_end = snapshot
             .and_then(|s| s.timing.last_log_at)
             .filter(|_| !life.live());
@@ -1080,8 +996,6 @@ fn evaluate(
     } else {
         versus(&view, snapshot, compared, Compare::Final)
     };
-    // Each signal compares its own way, else at the same step while the run goes and with what the
-    // parent ended with once it ended.
     let versus: serde_json::Map<String, Value> = view["signals"]
         .as_object()
         .into_iter()
@@ -1145,8 +1059,6 @@ fn evaluate(
             .flat_map(|block| block["chart"].as_array().into_iter().flatten())
             .filter_map(Value::as_str)
             .collect();
-        // On the step axis a line is one stage's: the parent's goes under the child's of the same
-        // stage, and under any while either has none to say.
         let shown =
             |name: &str| x_name != "step" || snapshot.is_none_or(|s| same_stage(s, parent, name));
         let series: serde_json::Map<String, Value> = parent
@@ -1324,7 +1236,6 @@ fn evaluate(
                 Some(current_end()? + future?)
             })
         } else {
-            // Without a plan, only the earlier run knows which stages lie ahead.
             timed.iter().find_map(|(prior, _, _)| {
                 let first = first_work_stage(prior, &displayed, planned)?.unwrap_or(0);
                 let from = if let Some(current) = current {
@@ -1411,7 +1322,6 @@ fn evaluate(
             estimate.remove("pastLimitMs");
             estimate
         });
-    // A flag no one settled waits after the run ends too; it colours a run that finished.
     let flagged = open.is_some() && (life.live() || life.phase == Some(Phase::Done));
     let mut summary = json!({
         "tone": match (life.revising, flagged) {
@@ -1457,7 +1367,6 @@ fn evaluate(
         };
         summary["unavailable"] = json!(message);
     }
-    // A plan's stages, so a line's underline is segmented without the full monitor.
     if started && (planned && stages.len() > 1 || whole.is_none()) {
         summary["segments"] = segments
             .iter()
@@ -1550,7 +1459,6 @@ fn evaluate(
     }
 }
 
-/// What the experiment's config tells the watcher, label by label in the brief's own order.
 fn brief(settings: Option<&str>) -> Value {
     let settings: Value = settings
         .and_then(|raw| serde_json::from_str(raw).ok())
@@ -1564,8 +1472,6 @@ fn brief(settings: Option<&str>) -> Value {
         .collect()
 }
 
-/// The watch as the page reads it: everything but the sentence and the counts, which it reads
-/// beside it.
 fn watch_body(watch: &Value) -> Value {
     let mut body = watch.clone();
     if let Some(body) = body.as_object_mut() {
@@ -1575,8 +1481,6 @@ fn watch_body(watch: &Value) -> Value {
     body
 }
 
-/// The revisions, lifecycle phase and summary last published, which list an ended run
-/// without reading its checkpoint.
 #[derive(Clone)]
 struct Published {
     generation: String,
@@ -1589,7 +1493,6 @@ struct Published {
 }
 
 impl Published {
-    /// Whatever of a pointer can be read; the counters only grow from what was stored.
     fn read(value: &Value) -> Option<Self> {
         let summary = &value["summary"];
         value.is_object().then(|| Self {
@@ -1617,10 +1520,8 @@ impl Published {
     }
 }
 
-/// A run's monitor at one `rev`.
 pub(crate) struct Projection {
     summary: Value,
-    /// Null for an ended run listed from its stored summary, until it is opened.
     body: Value,
     snapshot: Option<Arc<Snapshot>>,
     published: Published,
@@ -1632,7 +1533,6 @@ impl Projection {
         &self.summary
     }
 
-    /// The checkpoint the projection read.
     pub(crate) fn snapshot(&self) -> Option<&Snapshot> {
         self.snapshot.as_deref()
     }
@@ -1641,7 +1541,6 @@ impl Projection {
         format!("\"{}:{}\"", self.published.generation, self.published.rev)
     }
 
-    /// The whole monitor, with every series point the checkpoint keeps.
     pub(crate) fn monitor(&self) -> Value {
         let mut monitor = self.body.clone();
         monitor["series"] = series_json(self.snapshot.as_deref(), None);
@@ -1665,7 +1564,6 @@ fn series_json(snapshot: Option<&Snapshot>, from: Option<&BTreeMap<String, usize
     Value::Object(series)
 }
 
-/// The rows of the view's table after `from` of them.
 fn rows_after(body: &Value, snapshot: Option<&Snapshot>, from: &BTreeMap<String, usize>) -> Value {
     let Some(snapshot) = snapshot else {
         return json!({});
@@ -1718,7 +1616,6 @@ fn outcome_groups(rows: &[orx_signals::Signals], by: &str) -> Value {
     )
 }
 
-/// How long each series and row table is, and how many rows the fold has dropped in all.
 #[derive(Clone, PartialEq, Default)]
 struct Lengths {
     series: BTreeMap<String, usize>,
@@ -1746,8 +1643,6 @@ impl Lengths {
         }
     }
 
-    /// How many rows left the front of each table when `later` only adds to these, its tables
-    /// past the fold's row cap sliding forward; `was` and `now` are the checkpoints they measure.
     fn slid(
         &self,
         later: &Self,
@@ -1794,21 +1689,16 @@ fn hash(evaluated: &Evaluated, snapshot: Option<&Snapshot>) -> String {
 #[derive(Clone)]
 struct Entry {
     projection: Arc<Projection>,
-    /// The checkpoint's and the status file's stamps when last read.
     stamps: [Option<FileStamp>; 2],
-    /// The checkpoint is held only while the run is live.
     fold: Fold,
     live: bool,
     life_key: String,
     evaluated_at: i64,
     lengths: Lengths,
     fold_series_rev: u64,
-    /// Why its last projection failed, as logged; the projection shown then says it failed.
     failed: Option<String>,
 }
 
-/// One run's place in the cache. `turn` is held by the one projecting it, across the read, the
-/// store write and the event, and is never waited on while there is a projection to show.
 #[derive(Default)]
 struct Slot {
     held: Mutex<Option<Arc<Entry>>>,
@@ -1827,7 +1717,6 @@ impl Slot {
 
 type Key = (PathBuf, String);
 
-/// What a reader is told while a run's projection fails; why is logged.
 const MONITOR_FAILED: &str = "Couldn't update this run's progress. OpenResearch is trying again.";
 const SIGNALS_UNREADABLE: &str =
     "Couldn't read the progress saved for this run. Its log shows what it printed.";
@@ -1836,13 +1725,11 @@ const MONITOR_UNREAD: &str = "Couldn't load this run's progress. Try again in a 
 const SERIES_MOVING: &str =
     "This run's progress changed each time it was read. Try again in a moment.";
 
-/// Ended runs whose projection stays in memory after they were last opened.
 const ENDED_HELD: usize = 32;
 
 #[derive(Default)]
 struct Cache {
     slots: HashMap<Key, Arc<Slot>>,
-    /// Ended runs held, least recently projected first.
     ended: std::collections::VecDeque<Key>,
 }
 
@@ -1862,7 +1749,6 @@ fn slot(store: &Store, run: &str) -> Result<Arc<Slot>> {
     Ok(cache()?.slots.entry(key(store, run)).or_default().clone())
 }
 
-/// Keeps every live run in the cache and only the most recently projected ended ones.
 fn remember(store: &Store, run: &str, live: bool) -> Result<()> {
     let key = key(store, run);
     let mut cache = cache()?;
@@ -1884,7 +1770,6 @@ fn remember(store: &Store, run: &str, live: bool) -> Result<()> {
     Ok(())
 }
 
-/// Drops a deleted run's slot once nobody is using it.
 fn forget(store: &Store, run: &str) -> Result<()> {
     let key = key(store, run);
     let mut cache = cache()?;
@@ -1901,8 +1786,6 @@ fn forget(store: &Store, run: &str) -> Result<()> {
 
 type Read = HashMap<Key, (Option<FileStamp>, Arc<Snapshot>)>;
 
-/// A run's checkpoint, read at most once while it is unchanged: the one a live run's projection
-/// holds, else its file, kept for the few ended runs that others are compared with.
 pub(crate) fn checkpoint(store: &Store, run: &str) -> Result<Option<Arc<Snapshot>>> {
     static READ: OnceLock<Mutex<Read>> = OnceLock::new();
     let read = || {
@@ -1942,8 +1825,6 @@ pub(crate) fn checkpoint(store: &Store, run: &str) -> Result<Option<Arc<Snapshot
     Ok(Some(snapshot))
 }
 
-/// The checkpoints of the runs `life` is compared with and timed from, parent and earlier; one that
-/// cannot be read is no comparison and no timing, and its own run says why.
 fn related_checkpoints(store: &Store, life: &Lifecycle) -> [Option<Arc<Snapshot>>; 2] {
     [&life.parent, &life.earlier].map(|run| {
         let run = run.as_ref()?;
@@ -1960,15 +1841,10 @@ fn related_checkpoints(store: &Store, life: &Lifecycle) -> [Option<Arc<Snapshot>
 type Sink = Box<dyn Fn(String, Arc<Value>) + Send + Sync>;
 static SINK: OnceLock<Sink> = OnceLock::new();
 
-/// Where `run.monitor` events go once published: the engine's bus, in `orx up`.
 pub(crate) fn install_events(sink: impl Fn(String, Arc<Value>) + Send + Sync + 'static) {
     let _ = SINK.set(Box::new(sink));
 }
 
-/// The run's monitor as last published. A live run this process has not projected is projected
-/// now, and so is an ended one whose summary says less than its lifecycle, or whose last projection
-/// failed; any other ended run is listed from the summary it last published, and its checkpoint is
-/// read only when it is opened. `None` for an ended run that never published a monitor.
 pub(crate) fn current(store: &Store, run: &StoredRun) -> Result<Option<Arc<Projection>>> {
     let now = crate::store::now_ms();
     let ended = Phase::parse(&run.status).filter(|phase| phase.is_terminal());
@@ -1979,7 +1855,6 @@ pub(crate) fn current(store: &Store, run: &StoredRun) -> Result<Option<Arc<Proje
         if published.phase != ended {
             return false;
         }
-        // Projection reports any errors reading the state behind a flag or revision.
         match published.summary["tone"].as_str() {
             Some("revising") => store.run_revising(run).is_ok_and(|revising| revising),
             Some("flag") => super::flags::read(store, run).is_ok_and(|flags| {
@@ -2028,7 +1903,6 @@ pub(crate) fn current(store: &Store, run: &StoredRun) -> Result<Option<Arc<Proje
     })))
 }
 
-/// [`advance`], or what it showed when it failed: a projection that says so.
 fn reprojected(store: &Store, run: &StoredRun, now: i64) -> Result<Arc<Projection>> {
     advance(store, run, now).or_else(|error| match slot(store, &run.id)?.held()? {
         Some(held) if held.failed.is_some() => Ok(held.projection.clone()),
@@ -2036,8 +1910,6 @@ fn reprojected(store: &Store, run: &StoredRun, now: i64) -> Result<Arc<Projectio
     })
 }
 
-/// Keeps every live run's monitor current: projected each second, and at once when its lifecycle
-/// changes. A run stays watched after it ends through final collection and pending flag reviews.
 pub(crate) async fn keep_current(
     engine: Arc<super::Engine>,
     mut stop: tokio::sync::watch::Receiver<()>,
@@ -2061,7 +1933,6 @@ pub(crate) async fn keep_current(
                 _ => continue,
             },
         };
-        // A pass that fails keeps watching what it held.
         let held = watched.clone();
         let engine = engine.clone();
         let pass = tokio::task::spawn_blocking(move || {
@@ -2093,10 +1964,6 @@ pub(crate) async fn keep_current(
     }
 }
 
-/// One pass of [`keep_current`]: projects the run that `changed`, or else every run `held`, live or
-/// awaiting collection, checks each live run's rules, and returns the runs to watch next. A run
-/// whose projection failed stays. Without an `engine`, a rule's stop is recorded in the store
-/// alone.
 fn watch(
     store: &Store,
     changed: Option<String>,
@@ -2120,7 +1987,6 @@ fn watch(
             forget(store, &id)?;
             continue;
         };
-        // A failure is logged where it happens, once.
         let now = crate::store::now_ms();
         let advanced = advance(store, &run, now);
         if let Ok(projection) = &advanced {
@@ -2141,7 +2007,6 @@ fn watch(
         }
         let failed = advanced.is_err();
         let ended = Phase::parse(&run.status).is_some_and(Phase::is_terminal);
-        // A finished run can still change when the agent's turn ends.
         let agent_work = advanced.as_ref().is_ok_and(|projection| {
             projection.summary["tone"] == "revising"
                 || matches!(
@@ -2158,15 +2023,11 @@ fn watch(
     Ok(next)
 }
 
-/// Why each run's rules last failed to be checked, so a lasting failure is logged once.
 fn rule_errors() -> &'static Mutex<HashMap<String, String>> {
     static ERRORS: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
     ERRORS.get_or_init(Mutex::default)
 }
 
-/// Checks a live run's rules against what it reported since they last looked, and acts on any
-/// that tripped: an `ask` wakes the run's chats, a `stop` cancels the run through the engine and
-/// keeps who stopped it. Nothing is checked on data that is not live, or while a stop is pending.
 fn check_rules(
     store: &Store,
     engine: Option<&super::Engine>,
@@ -2296,14 +2157,10 @@ fn check_rules(
     Ok(())
 }
 
-/// Re-projects the run when anything it reads changed, at most once a second, and publishes a
-/// new `rev` with its event when the result differs. Time alone re-evaluates a live run every
-/// ten seconds, so a stall, the limit and the cost advance without new reports.
 pub(crate) fn advance(store: &Store, run: &StoredRun, now: i64) -> Result<Arc<Projection>> {
     publish(store, run, now, SINK.get()).map(|(projection, _)| projection)
 }
 
-/// [`advance`], sending to `sink`: the projection, and its event when it published a new `rev`.
 fn publish(
     store: &Store,
     run: &StoredRun,
@@ -2311,7 +2168,6 @@ fn publish(
     sink: Option<&Sink>,
 ) -> Result<(Arc<Projection>, Option<Value>)> {
     let slot = slot(store, &run.id)?;
-    // Another projection of this run is under way: what it last showed stands until it lands.
     let _turn = match slot.turn.try_lock() {
         Ok(turn) => turn,
         Err(std::sync::TryLockError::WouldBlock) => match slot.held()? {
@@ -2345,8 +2201,7 @@ fn publish(
             "run {} ({}) monitor failed: {cause}",
             run.id, run.status
         ));
-    } // Until a projection succeeds, every reader is told it failed, never shown the last one as if
-      // it were live.
+    }
     let published = match held.as_ref() {
         Some(held) => Some(held.projection.published.clone()),
         None => store
@@ -2432,7 +2287,6 @@ fn publish(
     Err(anyhow!(MONITOR_FAILED))
 }
 
-/// One projection under the run's turn, or `None` if another publisher advanced its revision.
 fn project(
     store: &Store,
     run: &StoredRun,
@@ -2446,7 +2300,6 @@ fn project(
     let life_key = life.key();
     let [checkpoint, status] = signal_paths(store.data_dir(), &run.id);
     let stamps = [stamp_of(&checkpoint), stamp_of(&status)];
-    // What a failed projection showed is never kept as if nothing changed.
     let same_life = held.as_ref().filter(|held| {
         held.failed.is_none()
             && held.life_key == life_key
@@ -2458,17 +2311,13 @@ fn project(
     if let Some(held) = same_media {
         let recent = now - held.evaluated_at < interval(1);
         let idle = !life.live() || now - held.evaluated_at < interval(10);
-        // New points wait for the next second; losing or recovering a checkpoint does not.
         let throttle =
             life.live() && stamps[0].is_some() && held.fold.status["state"] != "unavailable";
         if (recent || idle) && held.stamps == stamps || recent && throttle {
             return Ok(Some((held.projection.clone(), None)));
         }
     }
-    // The status file was rewritten with nothing the projection reads changed: checked without
-    // reading the checkpoint, which an ended run no longer holds.
     let rewritten = same_media.filter(|held| {
-        // Only a checkpoint gives a projection its generation; without one there is none to read.
         !held.projection.published.generation.is_empty()
             && held.stamps[0] == stamps[0]
             && (!life.live() || now - held.evaluated_at < interval(10))
@@ -2503,7 +2352,6 @@ fn project(
     let slices = evaluated.slices;
     let mut summary = evaluated.summary;
     let mut body = evaluated.body;
-    // A recovery is published, so readers told of the failure hear it ended.
     let unchanged = previous.as_ref().filter(|p| {
         p.phase == life.phase
             && p.hash == hash
@@ -2521,7 +2369,6 @@ fn project(
                 hash: String::new(),
                 summary: Value::Null,
             });
-            // Points and rows extend what this process published only on the same basis.
             let basis = held.as_ref().and_then(|held| {
                 let same = held.projection.published.generation == generation
                     && held.fold_series_rev == fold_series_rev
@@ -2608,7 +2455,6 @@ fn project(
     let projection = Arc::new(Projection {
         summary,
         body,
-        // An ended run's series are read again when asked for, never held for every past run.
         snapshot: fold.snapshot.clone().filter(|_| live),
         published,
         slices,
@@ -2635,7 +2481,6 @@ fn project(
     Ok(Some((projection, event)))
 }
 
-/// The run's whole monitor at its current `rev`, with series read again for an ended run.
 pub(crate) fn monitor(store: &Store, run: &StoredRun) -> Result<(Arc<Projection>, Value)> {
     for _ in 0..3 {
         let projection = advance(store, run, crate::store::now_ms()).context(MONITOR_UNREAD)?;
@@ -2659,7 +2504,6 @@ pub(crate) fn monitor(store: &Store, run: &StoredRun) -> Result<(Arc<Projection>
     Err(anyhow!(SERIES_MOVING))
 }
 
-/// What a `--json` status or a stopped server reads: the same projection, published by nothing.
 pub(crate) fn offline(store: &Store, run: &StoredRun, now: i64) -> Result<Value> {
     let life = Lifecycle::read(store, run)?;
     let [checkpoint, _] = signal_paths(store.data_dir(), &run.id);
@@ -2677,7 +2521,6 @@ pub(crate) fn offline(store: &Store, run: &StoredRun, now: i64) -> Result<Value>
     Ok(monitor)
 }
 
-/// Shares `MAX_BODY` fairly among the series, keeping the newest points.
 pub(crate) fn bounded(mut monitor: Value) -> Value {
     let size = monitor.to_string().len();
     if size <= MAX_BODY {
@@ -2701,7 +2544,6 @@ pub(crate) fn bounded(mut monitor: Value) -> Value {
     monitor
 }
 
-/// Up to `limit` points of one series after `after`, from the run's current checkpoint.
 pub(crate) fn series_page(
     monitor: &Value,
     name: &str,
@@ -2723,10 +2565,7 @@ pub(crate) fn series_page(
     }))
 }
 
-// --- `orx exp status` ------------------------------------------------------
-
 struct StatusFacts<'a> {
-    /// The view's signals, whose declared sign and unit the values are printed with.
     signals: &'a Value,
     whole: Option<f64>,
     estimate: Option<&'a Value>,
@@ -2736,18 +2575,13 @@ struct StatusFacts<'a> {
     degraded: bool,
     at: i64,
     versus: &'a serde_json::Map<String, Value>,
-    /// Why the experiment's saved view could not be read.
     view_problem: Option<&'a str>,
-    /// Where the plan counts work the run reports only as rows.
     disagrees: Option<&'a Value>,
     setup: Option<&'a Value>,
-    /// A plan's stages as the monitor lists them, and the one the run is in.
     stages: Option<(&'a [Value], Option<usize>)>,
     stage: &'a Value,
     stage_position: Option<(usize, usize)>,
-    /// How much slower than the run that timed it the stage is going, when it is.
     pace: Option<&'a Value>,
-    /// What the run's sentence reads now.
     bindings: &'a Value,
 }
 
@@ -2890,7 +2724,6 @@ fn status_text(life: &Lifecycle, fold: &Fold, watch: &Value, facts: &StatusFacts
     lines.join("\n")
 }
 
-/// Who stopped the run and why, in the lead the page gives it, once a stop was accepted.
 fn stop_text(life: &Lifecycle) -> Option<String> {
     use crate::store::StopBy;
     let stop = match &life.stop {
@@ -2923,7 +2756,6 @@ fn stop_text(life: &Lifecycle) -> Option<String> {
     })
 }
 
-/// Where the plan and the run disagree, and how to make them agree, as `orx` says it.
 pub(crate) fn disagreement(disagrees: &Value) -> String {
     let unit = disagrees["unit"].as_str().unwrap_or("steps");
     format!(
@@ -2935,7 +2767,6 @@ pub(crate) fn disagreement(disagrees: &Value) -> String {
     )
 }
 
-/// A plan's stages on one line: `✓ download 2m · ● train · ○ eval about 11m · – export skipped`.
 fn stages_text(life: &Lifecycle, stages: &[Value], current: Option<usize>) -> String {
     stages
         .iter()
@@ -2995,7 +2826,6 @@ fn eta_text(life: &Lifecycle, snapshot: Option<&Snapshot>, facts: &StatusFacts) 
     let now = facts.at;
     let text = match facts.estimate {
         Some(estimate) if estimate["pending"] == true => {
-            // Only bad timing keeps an estimate pending; a cost input degrades the cost alone.
             let timing = [
                 "now",
                 "as_of",
@@ -3022,7 +2852,6 @@ fn eta_text(life: &Lifecycle, snapshot: Option<&Snapshot>, facts: &StatusFacts) 
                 .flatten()
                 .filter_map(Value::as_str)
                 .collect();
-            // A run that reports in chunks can pass its midpoint between reports.
             let mid = estimate["midMs"].as_i64().unwrap_or(0);
             let mid_left = mid - gone;
             if !floor && mid > 0 && mid <= gone {
@@ -3041,7 +2870,6 @@ fn eta_text(life: &Lifecycle, snapshot: Option<&Snapshot>, facts: &StatusFacts) 
                     false,
                 ));
             }
-            // A floor counted down to nothing promises nothing: what is left is unknown.
             if floor && mid_left < 1_000 {
                 return Some(with_cost(
                     if untimed.is_empty() {
@@ -3054,7 +2882,6 @@ fn eta_text(life: &Lifecycle, snapshot: Option<&Snapshot>, facts: &StatusFacts) 
                     false,
                 ));
             }
-            // A range whose ends read alike says nothing the time left does not.
             let mut detail: Vec<String> = if !untimed.is_empty() {
                 vec![format!("no earlier run timed {}", untimed.join(", "))]
             } else if floor {
@@ -3085,7 +2912,6 @@ fn eta_text(life: &Lifecycle, snapshot: Option<&Snapshot>, facts: &StatusFacts) 
                     short(stall)
                 ));
             }
-            // A floor that every later stage is missing from counts only the stage the run is in.
             let stage = facts.stages.and_then(|(stages, current)| {
                 let current = current?;
                 let name = stages.get(current)?["name"]
@@ -3126,9 +2952,7 @@ fn eta_text(life: &Lifecycle, snapshot: Option<&Snapshot>, facts: &StatusFacts) 
                         None => state,
                     }
                 }
-                // Most runs never report progress, so nothing is promised that may never come.
                 None => "No estimate (no progress found in the log)".to_owned(),
-                // A bar with a total says how much of it is left, never how much of the run.
                 Some(phase) if phase.of.is_some() => {
                     "No estimate (how much is left is unknown)".to_owned()
                 }
@@ -3158,7 +2982,6 @@ fn with_cost(text: String, cost: Option<&Value>, last_seen: bool) -> String {
     }
 }
 
-/// A duration as the page writes it (`fmtDuration`), rounded down: "45s", "12m", "1h 0m", "2d 3h".
 pub(crate) fn short(ms: i64) -> String {
     let seconds = ms.max(0) / 1000;
     let (minutes, hours) = (seconds / 60, seconds / 3600);
@@ -3170,14 +2993,11 @@ pub(crate) fn short(ms: i64) -> String {
     }
 }
 
-/// `HH:MM UTC`: status prints for agents and logs, which carry no time zone.
 pub(crate) fn clock_text(ms: i64) -> String {
     let iso = crate::telemetry::iso8601_utc(ms);
     format!("{} UTC", &iso[11..16])
 }
 
-/// One measurement the way its view declared it, as the page's `fmtSignal` writes it: the word
-/// `labels` gives its raw value, else as a duration, compactly, or scaled and rounded to `digits`.
 pub(crate) fn value_text(value: &Value, spec: &Value) -> String {
     let raw = match value {
         Value::Number(n) => n.as_f64().map(|n| n.to_string()),
@@ -3209,8 +3029,6 @@ pub(crate) fn value_text(value: &Value, spec: &Value) -> String {
     }
 }
 
-/// `value` to exactly `digits` places, rounded half away from zero on its shortest decimal, with
-/// grouping and the sign and `%` its view declares, as `Intl.NumberFormat` writes it.
 pub(crate) fn fixed(value: f64, digits: usize, spec: &Value) -> String {
     let shortest = value.abs().to_string();
     let (whole, fraction) = shortest.split_once('.').unwrap_or((&shortest, ""));
@@ -3255,8 +3073,6 @@ pub(crate) fn fixed(value: f64, digits: usize, spec: &Value) -> String {
     format!("{sign}{text}{unit}")
 }
 
-/// `value` in the page's compact notation: 1.2K, 12K, 123M, to two significant figures and never
-/// fewer than its whole part.
 fn compact(value: f64) -> String {
     let size = value.abs();
     let mut group = 0;
@@ -3301,8 +3117,6 @@ fn count_words(done: f64, of: Option<f64>, unit: &str) -> String {
     }
 }
 
-/// What a stage counts in, singular and lower case: "rounds" and "Round" are both "round", and no
-/// unit is "step".
 fn counted(text: &str) -> String {
     let text = if text.is_empty() { "step" } else { text };
     let text = text.to_lowercase();
@@ -3310,8 +3124,6 @@ fn counted(text: &str) -> String {
         .map_or_else(|| text.clone(), str::to_owned)
 }
 
-/// How a run's signals fall short of current and whole, in the words of the state they are in.
-/// `reading` is whether anything will still read this run's log.
 fn signal_notes(
     run: &str,
     reading: bool,
@@ -3368,7 +3180,6 @@ fn signal_notes(
         "Data as of {}.",
         crate::telemetry::iso8601_utc(snapshot.updated_at)
     ));
-    // A settled collection marks the checkpoint too, unless a collection held it then.
     let settled = (availability["state"] == "incomplete")
         .then_some("collection_incomplete")
         .filter(|settled| !snapshot.coverage.reasons.iter().any(|r| r == settled));
@@ -3390,9 +3201,6 @@ fn signal_notes(
     notes
 }
 
-/// A number no view gave digits, as the page writes it (`fmtMeasure`): to three significant
-/// figures and never fewer than its whole part, and one too small or too large for that as
-/// `3e-4`, with the sign and the `%` its view declares. A nonzero value never reads as zero.
 pub(crate) fn measure(value: f64, spec: &Value) -> String {
     let size = value.abs();
     let text = if size == 0.0 {
@@ -3422,9 +3230,6 @@ pub(crate) fn measure(value: f64, spec: &Value) -> String {
     format!("{sign}{text}{unit}")
 }
 
-/// A positive `size`'s shortest decimal, rounded half away from zero to the count of significant
-/// digits `count` gives for its power of ten, as `Intl.NumberFormat` rounds: the digits without
-/// trailing zeros, and the power of ten of the first.
 fn significant(size: f64, count: impl Fn(i32) -> usize) -> (String, i32) {
     let shortest = format!("{size:e}");
     let (mantissa, power) = shortest.split_once('e').expect("exponent form");

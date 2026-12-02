@@ -1,21 +1,14 @@
-//! When `orx up` releases idle resident agent children (Claude, Codex, OpenCode, ACP). Each
-//! holds a few hundred MB, so low-RAM machines keep fewer of them warm; the
-//! next message to a released chat respawns and resumes it.
-
 use std::sync::LazyLock;
 use std::time::Duration;
 
 pub(crate) const REAPER_INTERVAL: Duration = Duration::from_secs(30);
 
 const LOW_MEMORY_BYTES: u64 = 8 * 1024 * 1024 * 1024;
-/// Never evict for the idle limit sooner than this, so switching between two
-/// chats does not respawn one on every message.
 pub(crate) const MIN_IDLE_BEFORE_LIMIT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct IdlePolicy {
     pub idle_timeout: Duration,
-    /// Idle children kept warm per host; `None` is unbounded.
     pub max_idle: Option<usize>,
 }
 
@@ -42,8 +35,6 @@ impl IdlePolicy {
         }
     }
 
-    /// Indexes of idle children to release over `max_idle`, least recently used
-    /// first. `idle` holds each idle child's time since its last use.
     pub(crate) fn over_limit(&self, idle: &[Duration]) -> Vec<usize> {
         let Some(max_idle) = self.max_idle else {
             return Vec::new();

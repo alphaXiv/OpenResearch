@@ -40,14 +40,12 @@ export function createChatQueries(
     staleTime: 0,
   });
 
-  /** Scans the agents' own stores, so it is read once per picker open. */
   const listNativeChatsQuery = () => queryOptions({
     queryKey: workspaceKey("listNativeChats"),
     queryFn: ({ signal }) => api.listNativeChats(signal),
     staleTime: 0,
   });
 
-  /** The `/resume` picker's one-shot list: no live merge, refetched each open. */
   const listAllChatSessionsQuery = () => queryOptions({
     queryKey: workspaceKey("listAllChatSessions"),
     queryFn: async ({ signal }) =>
@@ -88,7 +86,6 @@ export function createChatQueries(
         });
         signal.throwIfAborted();
         const current = client.getQueryData<Awaited<ReturnType<typeof api.getChatMessages>>>(queryKey);
-        // A local turn or branch choice can precede its persisted server event.
         const newUser = before !== undefined && data.messages.some((message) => message.role === "user" && !before.messages.some((old) => old.id === message.id));
         const optimistic = newUser
           ? []
@@ -103,14 +100,12 @@ export function createChatQueries(
         };
       },
       staleTime: Infinity,
-      // Skip the immediate mount refetch right after a route loader or hover preload just populated the cache.
       refetchOnMount: (query) => (Date.now() - query.state.dataUpdatedAt > 2_000 ? "always" : false),
       refetchOnWindowFocus: "always",
     });
 
   async function refreshChatMessages(sessionId: string) {
     const options = { ...getChatMessagesQuery(sessionId), staleTime: 0 };
-    // A reconnect seed needs a new read without rejecting callers of a pre-gap cold read.
     if (client.queryClient.isFetching({ queryKey: options.queryKey, exact: true })) {
       await client.queryClient.fetchQuery(options).catch(() => {});
     }
@@ -120,7 +115,6 @@ export function createChatQueries(
     });
   }
 
-  /** Cards that arrived during a list's fetch, by query; replayed onto the whole list once the fetch lands. */
   const cardsDuringFetch = new Set<string>();
 
   async function readSidebarChatPage(filter: SidebarFilter, before: api.SidebarChatCursor | null, signal: AbortSignal) {
@@ -135,7 +129,6 @@ export function createChatQueries(
         for (const card of event.cards) cards.set(card.sessionId, card);
         totals = event.totals;
       });
-      // The fetch builds the list from the pages it started with, so a card applied meanwhile is put back on top.
       const offFetch = client.queryClient.getQueryCache().subscribe((event) => {
         if (event.query !== query || event.type !== "updated" || query.state.fetchStatus !== "idle") return;
         offCards();
@@ -167,7 +160,6 @@ export function createChatQueries(
     getNextPageParam: (page) => page.next ?? undefined,
   });
 
-  /** The chat, author and first words of the message a ref cites. */
   const citedMessageQuery = (cited: string) => queryOptions({
     queryKey: workspaceKey("citedMessage", cited),
     queryFn: () => api.citedMessage(cited),
@@ -175,7 +167,6 @@ export function createChatQueries(
     retry: false,
   });
 
-  /** `source` is "active" against an older server: its runs carry no monitor, and none can be fetched. */
   const listChatShownRunsQuery = () => queryOptions({
     queryKey: workspaceKey("listChatShownRuns"),
     queryFn: async ({ signal, client, queryKey }) => {
@@ -183,7 +174,6 @@ export function createChatQueries(
         const shown = await api.listChatShownRuns(signal);
         return shown ? { source: "shown", ...shown } : { source: "active", runs: await api.listChatActiveRuns(signal) };
       }, (incoming) => incoming);
-      // The list has no revision of its own, so each run keeps whichever copy is newer, the cache's or the reply's.
       const cached = new Map(client.getQueryData<ShownRuns>(queryKey)?.runs.map((item) => [item.run.id, item.run]));
       return {
         ...read,
@@ -196,14 +186,12 @@ export function createChatQueries(
     staleTime: Infinity,
   });
 
-  /** Kept current by `chat.report` events. */
   const getChatReportQuery = (sessionId: string) => queryOptions({
     queryKey: workspaceKey("getChatReport", sessionId),
     queryFn: ({ signal, client, queryKey }) => readLiveSnapshot(client, queryKey, () => api.getChatReport(sessionId, signal)),
     staleTime: Infinity,
   });
 
-  /** Read again each time the offer shows, since setting up an agent adds models. */
   const listChatReportModelsQuery = (sessionId: string) => queryOptions({
     queryKey: workspaceKey("listChatReportModels", sessionId),
     queryFn: ({ signal }) => api.listChatReportModels(sessionId, signal),
@@ -249,7 +237,6 @@ function holdChatTurn(id: string, ws: Workspace, sessionId: string, onRestore: (
   });
 }
 
-/** Runs `write` in the place `holdChatTurn` took for this call; the library calls `mutate` in the order calls were made. */
 function inChatTurn<T>(id: string, ws: Workspace, sessionId: string, write: () => Promise<T>) {
   const key = `${id}\0${ws.identity}\0${sessionId}`;
   const [turn, ...rest] = heldTurns.get(key) ?? [];
@@ -261,7 +248,6 @@ function inChatTurn<T>(id: string, ws: Workspace, sessionId: string, write: () =
 type SidebarFilter = "active" | "archived" | "all";
 type SidebarList = InfiniteData<SidebarChatPage>;
 
-/** `useInfiniteQuery` of each workspace's sidebar list, for a set of workspaces that changes. */
 export function useSidebarLists(lists: { workspace: Workspace; enabled: boolean }[], filter: SidebarFilter) {
   const queryClient = useQueryClient();
   const options = lists.map(({ workspace, enabled }) => ({ ...workspace.queries.listSidebarChatSessionsQuery(filter), enabled }));
@@ -289,18 +275,9 @@ export function useSidebarLists(lists: { workspace: Workspace; enabled: boolean 
 }
 type PendingWrite = { fields: Partial<ChatSession>; moving: boolean };
 
-/**
- * Chat writes in flight, by workspace and chat: fields a card read before the write landed must not undo, and
- * whether the write moves the chat between sections in a way no card has shown yet.
- */
 const pendingWrites = new Map<unknown, Map<string, PendingWrite[]>>();
 const pendingIn = (identity: unknown) => pendingWrites.get(identity) ?? new Map<string, PendingWrite[]>();
 
-/**
- * Puts `row` where the server would list it: replaced in place, dropped when the list no longer holds it, or
- * joined in sort order. One past the loaded pages waits for paging to reach it, unless the server lists it
- * first because it is at work.
- */
 function putSidebarRow(data: SidebarList, filter: SidebarFilter, id: string, row: ChatSession | null, atWork = false): SidebarList {
   const belongs = row !== null && (filter === "all" || row.archived === (filter === "archived"));
   const listed = data.pages.some((page) => page.sessions.some((session) => session.id === id));
@@ -315,7 +292,6 @@ function putSidebarRow(data: SidebarList, filter: SidebarFilter, id: string, row
   }
   if (row === null || !belongs) return data;
 
-  // A page holds everything down to its cursor, even once the cursor's own row has moved out.
   let placed = false;
   const pages = data.pages.map((page, index) => {
     if (placed) return page;
@@ -329,11 +305,9 @@ function putSidebarRow(data: SidebarList, filter: SidebarFilter, id: string, row
   return { ...data, pages };
 }
 
-/** Whether `a` lists after `b`, in the server's newest-first order. */
 export const sortsAfter = (a: { updatedAt: number; id: string }, b: { updatedAt: number; id: string }) =>
   a.updatedAt < b.updatedAt || a.updatedAt === b.updatedAt && a.id < b.id;
 
-/** The server's counts with the moves in flight that it has not shown yet. */
 function withPendingMoves(identity: unknown, totals: SidebarChatTotals): SidebarChatTotals {
   let { active, archived } = totals;
   for (const writes of pendingIn(identity).values()) {
@@ -355,7 +329,6 @@ function withCounts(data: SidebarList, filter: SidebarFilter, totals: SidebarCha
   return { ...data, pages: [{ ...first, total, totals }, ...rest] };
 }
 
-/** Moves one chat between the sections' counts; a server without `totals` counts each list on its own. */
 function shiftCounts(data: SidebarList, filter: SidebarFilter, archived: boolean): SidebarList {
   const first = data.pages.at(0);
   if (!first) return data;
@@ -366,7 +339,6 @@ function shiftCounts(data: SidebarList, filter: SidebarFilter, archived: boolean
   return { ...data, pages: [{ ...first, total: first.total + (filter === "archived" ? step : -step) }, ...rest] };
 }
 
-/** Edits each loaded sidebar list under `family`, keeping one a resync invalidated due for its read. */
 export function editSidebarLists(client: QueryClient, family: QueryKey, edit: (data: SidebarList, filter: SidebarFilter) => SidebarList) {
   for (const query of client.getQueryCache().findAll({ queryKey: family })) {
     const data = query.state.data as SidebarList | undefined;
@@ -387,7 +359,6 @@ function withPending(identity: unknown, row: ChatSession) {
   return (pendingIn(identity).get(row.id) ?? []).reduce<ChatSession>((merged, write) => Object.assign(merged, write.fields), { ...row });
 }
 
-/** A card that shows a write's move means the server's counts include it. */
 function acknowledge(identity: unknown, { sessionId, session }: SidebarCard) {
   for (const write of pendingIn(identity).get(sessionId) ?? []) if (session?.archived === write.fields.archived) write.moving = false;
 }
@@ -397,14 +368,12 @@ const putCard = (identity: unknown, data: SidebarList, filter: SidebarFilter, ca
 
 export function applySidebarCards(client: QueryClient, scope: QueryKey, { cards, totals }: Extract<ChatEvent, { type: "sidebar" }>) {
   const identity = scope[1];
-  // Every card of the read first: its counts already include each move these cards show.
   cards.forEach((card) => acknowledge(identity, card));
   const counts = withPendingMoves(identity, totals);
   editSidebarLists(client, [...scope, "listSidebarChatSessions"], (data, filter) =>
     withCounts(cards.reduce((list, card) => putCard(identity, list, filter, card), data), filter, counts));
 }
 
-/** Puts back on a freshly fetched list the cards and writes in flight it may predate. */
 function replaySidebarCards(client: QueryClient, queryKey: QueryKey, cards: SidebarCard[], cardTotals: SidebarChatTotals | undefined) {
   const identity = queryKey[1];
   const filter = queryKey.at(-1) as SidebarFilter;
@@ -421,7 +390,6 @@ function replaySidebarCards(client: QueryClient, queryKey: QueryKey, cards: Side
   });
 }
 
-/** Joins the workspace's chat writes, so a turn sent after a setting starts with it. */
 export const mutPatchChatSession = mutations.define({
   id: "chat/session",
   mutate: (ws: Workspace, session: Pick<ChatSession, "id" | "projectId">, changes: ChatSessionPatch | "stop-and-archive") =>
@@ -438,7 +406,6 @@ export const mutPatchChatSession = mutations.define({
       update: (row) => ({ ...row, ...shown }),
     });
 
-    // Only a chat the sidebar lists has a card to move; a side chat or delegate is in the project's list alone.
     const family = ws.queries.listSidebarChatSessionsQuery("all").queryKey.slice(0, -1);
     const known = findSidebarRow(ws.queryClient, family, session.id);
     const movedTo = known && known.archived !== shown.archived ? shown.archived : undefined;
@@ -461,7 +428,6 @@ export const mutPatchChatSession = mutations.define({
           const placed = putSidebarRow(data, filter, session.id, known);
           return unshown ? shiftCounts(placed, filter, known.archived) : placed;
         });
-        // A refused write is rare; reading the lists again settles whatever changed while it was in flight.
         void ws.queryClient.invalidateQueries({ queryKey: family });
       });
     }
@@ -490,7 +456,6 @@ export const mutDeleteChatSession = mutations.define({
     editSidebarLists(ws.queryClient, family, (data, filter) => putSidebarRow(data, filter, session.id, null));
     onRestore(() => {
       if (known) editSidebarLists(ws.queryClient, family, (data, filter) => putSidebarRow(data, filter, session.id, known));
-      // A refused delete is rare; reading the lists again settles whatever changed while it was in flight.
       void ws.queryClient.invalidateQueries({ queryKey: family });
     });
   },
@@ -530,7 +495,6 @@ export const mutImportNativeChat = mutations.define({
   describeResult: null,
 });
 
-/** `configuration` with one ACP option set to `value`, in whichever shape the agent reported it. */
 function withNativeValue(configuration: unknown, optionId: string, value: string): unknown {
   if (typeof configuration !== "object" || configuration === null) return configuration;
   const config: Record<string, unknown> = { ...configuration };
@@ -639,7 +603,6 @@ export const mutForkChatTurn = mutations.define({
   refetchOnSuccess: false,
 });
 
-/** The server descends to the newest tip under `leafId` and echoes the real leaf over `chat.branch`. */
 export const mutSelectChatBranch = mutations.define({
   id: "chat/branch",
   mutate: (ws: Workspace, sessionId: string, leafId: string) =>
@@ -703,8 +666,6 @@ export const mutSteerQueuedMessage = mutations.define({
   describeResult: null,
 });
 
-/** Marks the resumed turn busy; the card stays mounted, holding its draft, until the server resolves it. Refetches the
- * transcript on success too: a stale card's answer no-ops server-side and nothing re-broadcasts. */
 export const mutRespondChat = mutations.define({
   id: "chat/respond",
   mutate: (ws: Workspace, session: Pick<ChatSession, "id" | "projectId">, answer: PromptAnswer) =>
@@ -723,7 +684,6 @@ export const mutRespondChat = mutations.define({
   describeResult: null,
 });
 
-/** The server clears the failure at once and updates once the gap since the last update passes. */
 export const mutRefreshChatReport = mutations.define({
   id: "chat/report/refresh",
   mutate: (ws: Workspace, sessionId: string) => ws.api.refreshChatReport(sessionId),
@@ -746,7 +706,6 @@ export const mutMarkChatReportRead = mutations.define({
   describeResult: null,
 });
 
-/** Turning it off hides the card at once; turning it on shows it when the server's reply or event lands. */
 export const mutSetChatReportEnabled = mutations.define({
   id: "chat/report/enabled",
   mutate: (ws: Workspace, sessionId: string, enabled: boolean) => ws.api.setChatReportEnabled(sessionId, enabled),
@@ -760,7 +719,6 @@ export const mutSetChatReportEnabled = mutations.define({
   describeResult: null,
 });
 
-/** The status starts writing as soon as a model is picked; the server's event fills it. */
 export const mutChooseChatReportModel = mutations.define({
   id: "chat/report/model",
   mutate: (ws: Workspace, sessionId: string, choice: ChatReportChoice) => ws.api.chooseChatReportModel(sessionId, choice),

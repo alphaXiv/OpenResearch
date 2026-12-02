@@ -22,3 +22,6 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [build-dependencies]
 cc = "1"
+
+[lints]
+workspace = true

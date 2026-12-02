@@ -1,7 +1,3 @@
-//! Takes no args. Clears local credentials, then forgets the alphaXiv tokens,
-//! revoking them at alphaXiv, and prints a confirmation, or reports "Not logged
-//! in." when there are neither.
-
 use crate::config::{clear_credentials, load_credentials};
 use crate::error::Result;
 

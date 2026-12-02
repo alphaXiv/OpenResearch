@@ -1,10 +1,6 @@
-//! Tripwires: what orx flags on its own, with no model, on every live run, watched or not. A
-//! tripwire only flags, and raises each condition once a run.
-
 use super::*;
 use crate::store::Raise;
 
-/// Words that make a kind of log line an error rather than a warning.
 const ERROR_WORDS: [&str; 8] = [
     "exception",
     "traceback",
@@ -15,22 +11,14 @@ const ERROR_WORDS: [&str; 8] = [
     "segmentation fault",
     "abort",
 ];
-/// How long a run that reports no progress may print nothing before it is flagged.
 const SILENT_S: u64 = 600;
 const TAIL: u64 = 16 * 1024;
 const TAIL_LINES: usize = 6;
-/// The comparisons with the parent a verdict takes the median of, so one odd point decides nothing.
 const SMOOTHED: usize = 5;
-/// Comparisons kept to judge the parent's own scatter by.
 const KEPT: usize = 14;
-/// How far into a stage a run is before it is judged against its parent: a healthy run may
-/// start slower.
 const JUDGED_FROM: f64 = 0.1;
-/// How many times the parent's own scatter a gap must pass to be more than noise.
 const SPREADS: f64 = 3.0;
 
-/// A signal's comparisons with the parent in one stage, oldest first: step, the run's value,
-/// the parent's.
 #[derive(Default)]
 pub(super) struct Compared {
     stage: (String, usize),
@@ -38,9 +26,6 @@ pub(super) struct Compared {
 }
 
 impl Compared {
-    /// Whether the run is far worse than its parent: over its last few comparisons, at least
-    /// 1.5 times worse, unless the better value is within noise of zero, and by a gap past the
-    /// parent's own scatter; never in the stage's first tenth.
     fn far_worse(&self, lower_is_better: bool, of: Option<f64>) -> bool {
         let recent = &self.points[self.points.len().saturating_sub(SMOOTHED)..];
         let Some(&(step, ..)) = recent.last().filter(|_| recent.len() == SMOOTHED) else {
@@ -66,7 +51,6 @@ impl Compared {
     }
 }
 
-/// One condition a run meets now.
 struct Tripped {
     kind: &'static str,
     fingerprint: String,
@@ -75,22 +59,16 @@ struct Tripped {
     evidence: Evidence,
 }
 
-/// Which lines a tripwire cites.
 enum Evidence {
-    /// The log's last lines a person reads.
     Tail,
-    /// The last lines that print a value that is not a number.
     NonFinite,
     Line(digest::Line),
 }
 
-/// Text orx writes into a sentence, with nothing the page would read as a token.
 fn plain(text: &str) -> String {
     text.replace(['{', '}'], "").replace("**", "")
 }
 
-/// `covered` names the tripwires and signals a rule the run was launched with already checks: that
-/// rule decides, and the tripwire stays out of its way.
 fn conditions(
     seen: &Seen,
     run: &Now,
@@ -147,7 +125,6 @@ fn conditions(
             .compared
             .get(name)
             .is_some_and(|compared| compared.far_worse(spec["better"] == "lower", of));
-        // The latest comparison is the one the sentence shows, so it must read worse too.
         if !prominent.contains(name.as_str())
             || covered.contains(&("parent", name.clone()))
             || vs["good"] != false
@@ -191,7 +168,6 @@ fn conditions(
                 .is_none_or(|(stage, _, at)| *stage != run.stage() || now - at >= stall / 2)
         })
     {
-        // The last progress and the last line land moments apart: half the stall is silence.
         let log = if silent_for.is_some_and(|silent| silent >= stall / 2) {
             "its log is silent too"
         } else {
@@ -253,7 +229,6 @@ fn conditions(
         if !(severe || named_error) {
             continue;
         }
-        // The kind the line names, "torch.OutOfMemoryError", else its start; the evidence shows it whole.
         let text = match crate::local::share::find_secret(&line.text) {
             Some(kind) => digest::withheld_text(kind),
             None => digest::clip(line.text.trim(), digest::MAX_LINE),
@@ -274,8 +249,6 @@ fn conditions(
     tripped
 }
 
-/// Keeps each comparison with the parent at a new step, afresh in each stage and whenever the
-/// steps go back, as a relaunch from a checkpoint does.
 fn compare(seen: &mut Seen, run: &Now) {
     let stage = run.stage();
     for (name, vs) in run.body["versus"]["step"].as_object().into_iter().flatten() {
@@ -300,7 +273,6 @@ fn compare(seen: &mut Seen, run: &Now) {
     }
 }
 
-/// Wakes the run's chats with its open flag, when none was woken with it yet.
 fn route(store: &Store, run: &StoredRun) -> Result<()> {
     let flags = super::super::flags::read(store, run)?;
     let Some(flag) = super::super::flags::open(&flags) else {
@@ -318,23 +290,19 @@ fn route(store: &Store, run: &StoredRun) -> Result<()> {
     Ok(())
 }
 
-/// The run's log's last lines, and its identity.
 async fn tail(run: &str) -> Option<(String, Vec<digest::Line>)> {
     let (ident, _, _, len) = bounded(read_lines(run, None, 0, 1)).await.ok()?;
     let from = len.unwrap_or(0).saturating_sub(TAIL);
     let (ident, mut lines, ..) = bounded(read_lines(run, Some(&ident), from, TAIL))
         .await
         .ok()?;
-    // A read that starts mid-line starts with the rest of that line.
     if from > 0 && !lines.is_empty() {
         lines.remove(0);
     }
     Some((ident, lines))
 }
 
-/// Raises each condition the run meets that it has not raised yet, while it has no open flag.
 pub(super) async fn check(store: &std::sync::Mutex<Store>, seen: &mut Seen, run: &Now, now: i64) {
-    // What orx cannot see now flags nothing: lost contact says so on the run already.
     if !run.live() || run.body["availability"]["state"] != "live" {
         return;
     }
@@ -448,7 +416,6 @@ pub(super) async fn check(store: &std::sync::Mutex<Store>, seen: &mut Seen, run:
             Ok::<_, crate::error::Error>(raised.first().copied())
         })();
         match raised {
-            // One flag at a time: the next condition waits until this one is settled.
             Ok(Some(Raise::Raised)) => {
                 seen.tripped.insert(tripped.fingerprint);
                 return;

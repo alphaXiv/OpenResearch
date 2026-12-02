@@ -6,8 +6,6 @@ import { Menu } from "@base-ui/react/menu";
 
 import { m } from "../paraglide/messages.js";
 import { mutSetChatLitSources, mutSetLitSources, mutUpdateProjectSettings } from "../queries/settings";
-// Which sources an agent's discovery and paper reading may use. A chat follows its
-// project and a project follows every project's choice, until either sets its own.
 
 import { LitSourceLogo, LIT_SOURCE_NAME, type LitSource } from "./LitSourceLogo";
 import { IconButton, MenuItem, SwitchIndicator, Tooltip, showAlert } from "./ui";
@@ -22,7 +20,6 @@ const sameSources = (a: readonly LitSource[], b: readonly LitSource[]) =>
 const toggled = (disabled: readonly LitSource[], source: LitSource) =>
   disabled.includes(source) ? disabled.filter((off) => off !== source) : [...disabled, source];
 
-/** The sources the project turned off, whether it chose them, and the choice for every project it otherwise follows. */
 export function useProjectLitSources(projectId: string) {
   const { getLitSourcesQuery, getProjectSettingsQuery } = useWorkspace().queries;
 
@@ -35,10 +32,6 @@ export function useProjectLitSources(projectId: string) {
   return { error: null, sources: { disabled: own ?? machineOff, own: own !== null, machineOff } };
 }
 
-/**
- * A chat's sources. A draft has no chat yet, so its choice lives in `draft` until
- * the first message creates the chat with it; a side chat's draft starts from its parent's.
- */
 export function useChatLitSources(
   projectId: string,
   sessionId: string | null,
@@ -72,7 +65,6 @@ export function useChatLitSources(
         setOwn(sameSources(next, inherited) ? null : next);
       },
       revert: () => setOwn(null),
-      // The chat keeps its own choice until the default it was saved as is saved.
       saveForProject: () => void mutUpdateProjectSettings
         .runAsHeadlessPromise(workspace, projectId, { disabledLitSources: own }, {})
         .then(() => setOwn(null), showError),
@@ -106,9 +98,7 @@ export function LitSourcesList({ disabled, onToggle }: { disabled: readonly LitS
   );
 }
 
-/** The composer's sources menu: this chat's toggles, and while they differ from its project, a way to keep or drop them. */
 export function ChatLitSources({ sources, error }: ReturnType<typeof useChatLitSources>) {
-  // Inside the sources popover, so choosing an action doesn't count as a click outside it.
   const menuHost = useRef<HTMLDivElement>(null);
   return (
     <>

@@ -1,8 +1,3 @@
-//! Delegated chats. An agent hands a task to another model through the orx
-//! MCP server; the delegate runs as a side chat of the delegating chat, or in
-//! a worktree of its own, and the delegator subscribes to it (see `news`).
-//! Agents cite messages by ref and read each other's state through here.
-
 use serde_json::{json, Value};
 use sha2::{Digest as _, Sha256};
 use std::sync::OnceLock;
@@ -16,29 +11,19 @@ use crate::local::harness::{self, PermissionMode};
 use crate::local::model_routes::Route;
 use crate::store::{now_ms, Store, StoredChatMessage, StoredChatSession};
 
-/// A delegate's answer rides inline up to this size; `status` reads the rest.
 const ANSWER_INLINE_BYTES: usize = 16 * 1024;
 
-/// The first line of a delegate's answer, as the dashboard previews it.
 const ANSWER_PREVIEW_CHARS: usize = 200;
 
-/// The longest `wait`. Harnesses give the orx server a tool timeout past it,
-/// so a wait ends on its own terms rather than the harness's.
 pub const WAIT_MAX_SECONDS: u64 = 1800;
 pub const TOOL_TIMEOUT_SECONDS: u64 = WAIT_MAX_SECONDS + 60;
 
 static AGENT_KEY: OnceLock<String> = OnceLock::new();
 
-/// The key [`agent_token`] derives from; a server sets it once, before any agent starts, to
-/// the one its kept agents' tokens came from.
 pub fn set_agent_key(key: String) {
     let _ = AGENT_KEY.set(key);
 }
 
-/// Proves which chat a call to the orx MCP server speaks for. Derived from a
-/// key a server lineage keeps while any agent it started runs, so a respawned
-/// or kept agent keeps its token and nothing needs revoking: a deleted chat's
-/// token names no chat.
 pub fn agent_token(session_id: &str) -> String {
     let key = AGENT_KEY.get_or_init(|| format!("{}{}", uuid::Uuid::new_v4(), uuid::Uuid::new_v4()));
     Sha256::digest(format!("{key}:{session_id}").as_bytes())
@@ -47,8 +32,6 @@ pub fn agent_token(session_id: &str) -> String {
         .collect()
 }
 
-/// The orx MCP server one chat's agent spawns: this binary's `mcp` over
-/// stdio, with the env that names the chat to the `orx up` on `up_port`.
 pub struct McpServer {
     pub command: String,
     pub args: [&'static str; 1],
@@ -69,9 +52,6 @@ pub fn mcp_server(session_id: &str, up_port: u16) -> Result<McpServer> {
     })
 }
 
-/// Claude Code caches a delegate like a main conversation (1h on a
-/// subscription, at 2× the 5m write price). It gets the lifetime a native
-/// subagent would instead, unless the user pinned the main-conversation TTL.
 pub fn delegate_prompt_cache_ttl() -> Option<String> {
     let var = |key: &str| {
         crate::local::shell_env::var(key)
@@ -93,8 +73,6 @@ pub fn delegate_prompt_cache_ttl() -> Option<String> {
     )
 }
 
-/// How much a chat may do unasked, from asking (0) to bypassing (3). Plan
-/// asks. `None` for a harness without permission modes.
 fn permission_rank(session: &StoredChatSession) -> Option<u8> {
     let mode =
         harness::effective_permission_id(&session.harness, session.permission_mode.as_deref())
@@ -115,17 +93,12 @@ fn mode_rank(mode: PermissionMode) -> u8 {
     }
 }
 
-/// The broadest mode the delegate's harness offers that is no broader than
-/// the delegator's. Plan narrows to asking: a delegate is sent to do its task.
-/// A delegator whose modes orx cannot read gets a delegate that asks.
 pub fn delegate_permission(parent: &StoredChatSession, harness_id: &str) -> Result<Option<String>> {
     let ceiling = permission_rank(parent).unwrap_or(0);
     let child =
         harness::chat_harness(harness_id).ok_or_else(|| anyhow!("unknown agent {harness_id}"))?;
     let choices = child.options().permission_modes;
     if choices.is_empty() {
-        // Its own policy decides what it may do, which only a chat that may
-        // do anything can stand behind.
         return if ceiling == mode_rank(PermissionMode::Bypass) {
             Ok(None)
         } else {
@@ -156,8 +129,6 @@ pub fn delegate_permission(parent: &StoredChatSession, harness_id: &str) -> Resu
         })
 }
 
-/// The id of a chat an agent starts. Given the agent's `clientRequestId` it
-/// is fixed, so a retry finds the chat the first attempt started.
 pub fn started_chat_id(parent: &StoredChatSession, request: Option<&str>) -> String {
     let uuid = match request {
         Some(request) => request_key(&parent.id, request),
@@ -166,8 +137,6 @@ pub fn started_chat_id(parent: &StoredChatSession, request: Option<&str>) -> Str
     format!("chat_{uuid}")
 }
 
-/// What an agent's `clientRequestId` names: the same across retries and
-/// restarts, and its own to each calling chat.
 pub fn request_key(caller: &str, request: &str) -> uuid::Uuid {
     let digest = Sha256::digest(format!("{caller}:{request}").as_bytes());
     uuid::Uuid::from_bytes(
@@ -177,8 +146,6 @@ pub fn request_key(caller: &str, request: &str) -> uuid::Uuid {
     )
 }
 
-/// A delegate's chat: a side chat of its delegator, unless it gets a worktree
-/// of its own. Either way it stays out of the sidebar while it is a delegate.
 pub fn delegate_session(
     id: String,
     parent: &StoredChatSession,
@@ -220,8 +187,6 @@ pub fn delegate_session(
     }
 }
 
-/// What a message says to another agent: a user's text, or an assistant's
-/// final-answer parts, else its trailing text.
 pub fn message_text(message: &StoredChatMessage) -> String {
     let parts = stored_to_wire(message).parts;
     let text = |part: &WirePart| part.text.clone().filter(|_| part.kind == "text");
@@ -249,7 +214,6 @@ pub fn message_text(message: &StoredChatMessage) -> String {
     chosen.join("\n\n").trim().to_string()
 }
 
-/// The text a turn ended with.
 pub fn answer(store: &Store, assistant_message_id: &str) -> Result<String> {
     Ok(store
         .get_chat_message(assistant_message_id)?
@@ -257,18 +221,13 @@ pub fn answer(store: &Store, assistant_message_id: &str) -> Result<String> {
         .unwrap_or_default())
 }
 
-/// How many hex digits of a message's random id its ref carries.
 const REF_HEX: usize = 8;
 
-/// How an agent cites a message: the start of its id, like a short commit hash.
 pub fn message_ref(message_id: &str) -> String {
     let len = "msg_".len() + REF_HEX;
     message_id.get(..len).unwrap_or(message_id).to_string()
 }
 
-/// Replace each ref an agent wrote with the message it cites, quoted with its
-/// chat and attachments, so the receiving agent reads the exact words. One that
-/// cites no message stays as written.
 pub fn expand_refs(store: &Store, text: &str) -> Result<String> {
     let mut expanded = String::with_capacity(text.len());
     let mut rest = text;
@@ -298,8 +257,6 @@ pub fn expand_refs(store: &Store, text: &str) -> Result<String> {
     Ok(expanded.trim().to_string())
 }
 
-/// Whether `cited`, found at `start` of `text`, is a whole ref rather than
-/// part of a longer id or word.
 fn is_ref(text: &str, start: usize, cited: &str) -> bool {
     let word = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
     let hex = &cited["msg_".len()..];
@@ -308,7 +265,6 @@ fn is_ref(text: &str, start: usize, cited: &str) -> bool {
         && !text[start + cited.len()..].starts_with(word)
 }
 
-/// The one message a ref cites.
 pub fn cited_message(store: &Store, cited: &str) -> Result<Option<StoredChatMessage>> {
     let Some(hex) = cited.strip_prefix("msg_") else {
         return Ok(None);
@@ -357,7 +313,6 @@ fn quote(message: &StoredChatMessage) -> Result<String> {
     ))
 }
 
-/// Who wrote a message, as an agent reads it.
 pub fn author(message: &StoredChatMessage) -> String {
     let source = stored_to_wire(message)
         .parts
@@ -379,7 +334,6 @@ pub fn author(message: &StoredChatMessage) -> String {
     }
 }
 
-/// A question or approval a chat's latest turn waits on.
 #[derive(Clone)]
 pub struct PendingPrompt {
     pub id: String,
@@ -387,8 +341,6 @@ pub struct PendingPrompt {
 }
 
 impl PendingPrompt {
-    /// The card's kind. OpenCode asks to leave Plan with a question card,
-    /// which is the user's approval all the same.
     pub fn kind(&self) -> &str {
         if self.prompt.plan_exit {
             "plan"
@@ -397,7 +349,6 @@ impl PendingPrompt {
         }
     }
 
-    /// What the user must do in the chat, as in "waits for the user to …".
     pub fn awaits(&self) -> String {
         if self.kind() == "env" {
             let names: Vec<String> = self
@@ -418,9 +369,6 @@ impl PendingPrompt {
     }
 }
 
-/// The oldest open card. Claude's approval bridge puts each card in an
-/// assistant message of its own beside the turn's, so every message since the
-/// turn began is searched.
 pub fn pending_prompt(store: &Store, session_id: &str) -> Result<Option<PendingPrompt>> {
     let Some(turn) = store.latest_chat_turn(session_id)? else {
         return Ok(None);
@@ -440,8 +388,6 @@ pub fn pending_prompt(store: &Store, session_id: &str) -> Result<Option<PendingP
     }))
 }
 
-/// Whether another chat may answer `pending`: only a delegate's questions
-/// are; the user answers every chat they opened.
 pub fn asks_agents(store: &Store, chat_id: &str, pending: &PendingPrompt) -> Result<bool> {
     Ok(pending.kind() == "question" && store.delegation(chat_id)?.parent.is_some())
 }
@@ -454,7 +400,6 @@ pub(super) fn question_text(id: &str, model: &str, pending: &PendingPrompt) -> S
     )
 }
 
-/// A question as its asker put it: header, question and options.
 pub(super) fn question_body(prompt: &WirePrompt) -> String {
     let mut lines = Vec::new();
     if let Some(header) = prompt.header.as_deref().filter(|h| !h.trim().is_empty()) {
@@ -475,7 +420,6 @@ pub(super) fn question_body(prompt: &WirePrompt) -> String {
     lines.join("\n").trim().to_string()
 }
 
-/// One chat as `viewer` sees it: working, asking, or idle with its answer.
 pub fn status(
     store: &Store,
     target: &StoredChatSession,
@@ -525,7 +469,6 @@ pub fn status(
     if let Some(turn) = turn.filter(|_| !working) {
         let answer = answer(store, &turn.assistant_message_id)?;
         if !answer.is_empty() {
-            // In full: this is where a truncated answer points.
             text.push_str(&format!(
                 "\n\nIts answer {}:\n\n{answer}",
                 message_ref(&turn.assistant_message_id),
@@ -535,7 +478,6 @@ pub fn status(
     Ok(text)
 }
 
-/// A chat's recent messages, oldest first, each with the ref that cites it.
 pub fn transcript(
     store: &Store,
     session_id: &str,
@@ -611,8 +553,6 @@ pub fn read_message(message: &StoredChatMessage) -> Result<String> {
     Ok(text)
 }
 
-/// A delegate's link to the chat that started it, for the dashboard: whether
-/// it tells that chat when it finishes, where it stands, and its answer.
 pub fn session_links(store: &Store, session: &StoredChatSession) -> Result<Value> {
     let delegation = store.delegation(&session.id)?;
     let Some(parent) = delegation.parent else {
@@ -647,9 +587,6 @@ pub fn session_links(store: &Store, session: &StoredChatSession) -> Result<Value
     }))
 }
 
-/// The user keeps a delegate for themselves: it stops telling the chat that
-/// started it, and stands as that chat's side chat, or as a chat in the sidebar
-/// when it has its own worktree. The delegator's agent can still read it.
 pub fn release_delegate(store: &Store, id: &str) -> Result<Option<StoredChatSession>> {
     let Some(session) = store.get_chat_session(id)? else {
         return Ok(None);
@@ -663,7 +600,6 @@ pub fn release_delegate(store: &Store, id: &str) -> Result<Option<StoredChatSess
     Ok(Some(session))
 }
 
-/// The first line of text, without the Markdown markers that lead it.
 pub fn preview(text: &str) -> String {
     let line = text
         .lines()
@@ -675,8 +611,6 @@ pub fn preview(text: &str) -> String {
     line.chars().take(ANSWER_PREVIEW_CHARS).collect()
 }
 
-/// A started chat's first message: who sent it and, for a delegate, where it
-/// sits, so nesting stays deliberate, then the task it was given.
 pub fn delegate_task(task: &str, parent: &str, delegate: Option<(u32, bool)>) -> String {
     let Some((depth, may_delegate)) = delegate else {
         return format!(

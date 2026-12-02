@@ -1,10 +1,3 @@
-//! Starter prompts for a project's empty chat: a brief of what the project
-//! actually contains — paper, README, code, manifests — handed to a headless
-//! harness child that writes four prompts about *this* project. Results are
-//! cached per brief fingerprint so reopening the empty state doesn't pay for
-//! another model call. A blank project is briefed from the researcher's
-//! onboarding profile instead, and falls back to the UI's pre-written prompts.
-
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -20,7 +13,6 @@ const PAPER_PDF: &str = "paper.pdf";
 const ALPHAXIV_PROFILE_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_LISTED_FILES: usize = 5000;
 const MAX_WALK_DEPTH: usize = 4;
-/// Paths shown to the model; shallow ones first so the layout reads at a glance.
 const MAX_TREE_PATHS: usize = 120;
 const MAX_ENTRYPOINTS: usize = 3;
 const MAX_MANIFESTS: usize = 3;
@@ -30,12 +22,8 @@ const ENTRYPOINT_CHARS: usize = 2500;
 const MANIFEST_CHARS: usize = 1200;
 const BACKGROUND_CHARS: usize = 2000;
 const PAPER_FETCH_TIMEOUT: Duration = Duration::from_secs(12);
-/// A cold CLI start plus one reasoning-model round trip over a long brief.
 const GENERATION_TIMEOUT: Duration = Duration::from_secs(90);
-/// A failed generation (harness missing, not signed in, garbage reply) is
-/// remembered this long so re-entering the empty state fails fast.
 const FAILURE_TTL: Duration = Duration::from_secs(60);
-/// Model children running at once, across on-demand, warm, and pre-warm.
 const MAX_CONCURRENT: usize = 2;
 const STARTER_TITLE_CHARS: usize = 60;
 const STARTER_PROMPT_CHARS: usize = 600;
@@ -46,14 +34,9 @@ pub struct StarterPrompt {
     pub prompt: String,
 }
 
-/// What the empty chat has to offer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Starter {
-    /// No brief, no model for an agent whose one-shots need one, or a failed
-    /// blank-project request: the UI shows its pre-written prompts.
     Blank,
-    /// Written for this project (or, when blank, its researcher); `None` when
-    /// the harness can't answer.
     Generated(Option<Vec<StarterPrompt>>),
 }
 
@@ -68,7 +51,6 @@ const SETUP_FILES: &[&str] = &[
     "Cargo.toml",
 ];
 
-/// Launch-script name prefixes, strongest signal first.
 const ENTRYPOINT_PREFIXES: &[&str] = &[
     "train",
     "main",
@@ -81,7 +63,6 @@ const ENTRYPOINT_PREFIXES: &[&str] = &[
     "eval",
 ];
 
-/// The chat harness that writes the prompts, and the model it runs on.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Agent {
     pub profile: Option<String>,
@@ -98,8 +79,6 @@ impl Agent {
                 .is_none_or(|model| model.trim().is_empty())
     }
 
-    /// The model as far as the harness's one-shot cares: dropped for a
-    /// harness that ignores it.
     pub(crate) fn effective_model(&self) -> Option<&str> {
         let honours =
             super::harness::chat_harness(&self.harness).is_some_and(|h| h.one_shot_honours_model());
@@ -107,10 +86,6 @@ impl Agent {
     }
 }
 
-/// Four prompts about this project, from the cache or a fresh model call.
-/// `Generated(None)` when the harness can't answer (not installed, timed out,
-/// replied with something that isn't four prompts). A blank project is briefed
-/// from the researcher's profile and falls back to `Blank` instead.
 pub async fn prompts(project: &LocalProject, agent: &Agent, locale: &str) -> Starter {
     let brief = tokio::task::spawn_blocking({
         let project = project.clone();
@@ -140,23 +115,16 @@ pub async fn prompts(project: &LocalProject, agent: &Agent, locale: &str) -> Sta
     }
 }
 
-/// Which instructions the model gets: read this project, or start from nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Project,
     Blank,
 }
 
-/// A project with no paper and no files: there is nothing for a model to
-/// read, so its prompts can only be about the researcher.
 fn is_blank(paper_id: Option<&str>, files: &[String]) -> bool {
     paper_id.is_none() && files.is_empty()
 }
 
-/// Generate for a project that does not exist yet, from what the new-project
-/// form already knows: the name, and a paper id or an existing repository.
-/// The brief is built exactly as it will be once the project is created, so
-/// the cache entry is found by content the moment the empty chat opens.
 pub fn prewarm(
     name: String,
     paper_id: Option<String>,
@@ -173,8 +141,6 @@ pub fn prewarm(
             let paper_id = paper_id.clone();
             move || match path {
                 Some(path) => {
-                    // Creation registers the enclosing repository, not the
-                    // typed folder, so brief the same root.
                     let repo = super::git::repository_root(Path::new(&path)).ok()?;
                     let files = list_files(&repo);
                     if is_blank(paper_id.as_deref(), &files) {
@@ -200,9 +166,6 @@ pub fn prewarm(
     });
 }
 
-/// Cache by content (brief, locale) so a pre-warmed entry serves the
-/// project created after it. The paper text (a network fetch) is fixed for a
-/// paper id, so it is fetched only on a miss and never decides staleness.
 async fn generate(
     brief: String,
     kind: Kind,
@@ -211,13 +174,10 @@ async fn generate(
     locale: &str,
 ) -> Option<Vec<StarterPrompt>> {
     let key = fingerprint(&brief, locale);
-    // Serialize per brief: an in-flight pre-warm, the dev double-effect, and a
-    // reopened empty state all wait on the first call's cache entry.
     let lock = brief_lock(&key);
     let _guard = lock.lock().await;
     match lock_map(cache()).get(&key) {
         Some(Cached::Prompts(prompts)) => return Some(prompts.clone()),
-        // Only the agent that failed is held back; another may still answer.
         Some(Cached::Failed {
             at,
             harness,
@@ -290,7 +250,6 @@ async fn generate_uncached(
     parse_prompts(&raw)
 }
 
-/// The chat agent and model last picked in the composer, if it can still chat.
 pub(crate) fn preferred_agent() -> Option<Agent> {
     crate::store::Store::open()
         .and_then(|store| store.ui_state())
@@ -304,7 +263,6 @@ pub(crate) fn preferred_agent() -> Option<Agent> {
         .filter(|agent| super::harness::is_chat_harness(&agent.harness))
 }
 
-/// The user's preferred chat agent, else the first harness that is ready.
 pub(crate) async fn resolve_agent(selection: Option<Agent>) -> Option<Agent> {
     if let Some(agent) = selection {
         return (super::harness::is_chat_harness(&agent.harness)
@@ -352,9 +310,6 @@ pub(crate) async fn resolve_agent(selection: Option<Agent>) -> Option<Agent> {
         })
 }
 
-/// Generate in the background for a just-created project, so the first open
-/// of its empty chat hits the cache. Fire-and-forget: any failure just leaves
-/// the on-demand path to run.
 pub fn warm(project: LocalProject, locale: String, selection: Option<Agent>) {
     tokio::spawn(async move {
         let agent = resolve_agent(selection).await?;
@@ -362,8 +317,6 @@ pub fn warm(project: LocalProject, locale: String, selection: Option<Agent>) {
     });
 }
 
-/// Fingerprint → outcome. Small and rebuilt on restart; cleared wholesale
-/// rather than evicted, since a hit is only ever the current brief anyway.
 type Cache = Mutex<HashMap<String, Cached>>;
 const MAX_CACHED: usize = 64;
 
@@ -382,7 +335,6 @@ fn cache() -> &'static Cache {
     CACHE.get_or_init(Default::default)
 }
 
-/// These maps hold plain data with no invariant a panic could break.
 fn lock_map<T>(map: &Mutex<T>) -> MutexGuard<'_, T> {
     map.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
@@ -391,14 +343,11 @@ fn brief_lock(key: &str) -> Arc<tokio::sync::Mutex<()>> {
     static LOCKS: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
     let mut locks = lock_map(LOCKS.get_or_init(Default::default));
     if locks.len() >= MAX_CACHED {
-        // Only an in-flight caller holds a second reference to its entry.
         locks.retain(|_, lock| Arc::strong_count(lock) > 1);
     }
     locks.entry(key.to_string()).or_default().clone()
 }
 
-/// The agent is left out on purpose: switching harness or model in the
-/// composer keeps the prompts already on screen instead of regenerating them.
 fn fingerprint(brief: &str, locale: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(locale.as_bytes());
@@ -410,7 +359,6 @@ fn fingerprint(brief: &str, locale: &str) -> String {
 pub(super) const SYSTEM_PROMPT: &str = "You help a researcher start work in an AI research \
 workspace where a coding agent runs experiments for them. You reply with JSON only.";
 
-/// Rules both prompt kinds share; the JSON shape is what `parse_prompts` reads.
 fn output_rules(locale: &str) -> String {
     format!(
         "- Each prompt opens a new chat on its own: never refer to another prompt \
@@ -466,8 +414,6 @@ fn blank_generation_prompt(brief: &str, locale: &str) -> String {
     )
 }
 
-/// Model output → four prompts. Tolerates code fences and prose around the
-/// array; rejects anything that isn't four usable entries.
 fn parse_prompts(raw: &str) -> Option<Vec<StarterPrompt>> {
     let start = raw.find('[')?;
     let end = raw.rfind(']')?;
@@ -498,8 +444,6 @@ fn clip(text: &str, chars: usize) -> String {
         .to_string()
 }
 
-/// Everything local the model gets to read about the project, in a stable
-/// order (the fingerprint depends on it).
 fn brief(project: &LocalProject, files: &[String]) -> String {
     brief_parts(
         &project.name,
@@ -577,8 +521,6 @@ fn brief_parts(
     out
 }
 
-/// The researcher's alphaXiv profile when they linked one that says something,
-/// else the profile saved from an earlier onboarding.
 async fn researcher_profile() -> crate::telemetry::ResearchProfile {
     if crate::alphaxiv::signed_in() {
         let fetched = tokio::time::timeout(
@@ -597,8 +539,6 @@ async fn researcher_profile() -> crate::telemetry::ResearchProfile {
         .unwrap_or_default()
 }
 
-/// A blank project's brief: its name and the researcher's profile,
-/// or `None` when the profile says nothing to tailor to.
 fn blank_brief(name: &str, profile: &crate::telemetry::ResearchProfile) -> Option<String> {
     let areas: Vec<&str> = profile
         .research_areas
@@ -649,9 +589,6 @@ fn head(text: &str, chars: usize) -> String {
     out
 }
 
-/// alphaXiv's generated overview of the paper, else the opening of its full
-/// text. Best-effort and bounded: the brief stands without it. Remembered per
-/// paper id — the text is static and the fetch is the slow part of a miss.
 async fn paper_text(paper_id: &str) -> Option<String> {
     static TEXTS: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
     let texts = TEXTS.get_or_init(Default::default);
@@ -676,8 +613,6 @@ async fn paper_text(paper_id: &str) -> Option<String> {
     Some(text)
 }
 
-/// Tracked and untracked files honoring gitignore, or a shallow walk for a
-/// folder git cannot list.
 fn list_files(repo: &Path) -> Vec<String> {
     let mut files = match super::git::list_worktree_files(repo) {
         Ok(files) if !files.is_empty() => files,
@@ -685,8 +620,6 @@ fn list_files(repo: &Path) -> Vec<String> {
     };
     files.sort();
     files.dedup();
-    // Keep the shallow paths when capping: README, manifests, and launch
-    // scripts live near the root, and deep trees sort ahead of them by name.
     files.sort_by_key(|f| f.matches('/').count());
     files.truncate(MAX_LISTED_FILES);
     files
@@ -720,8 +653,6 @@ fn walk(root: &Path) -> Vec<String> {
     out
 }
 
-/// Shallowest first, then by how strongly the name suggests a launch script
-/// (`train.py` over `eval_*.py`), so the first entry is the natural start.
 fn entrypoints(files: &[String]) -> Vec<String> {
     let mut found: Vec<(usize, usize, &String)> = files
         .iter()

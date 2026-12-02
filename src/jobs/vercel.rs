@@ -1,22 +1,3 @@
-//! Vercel Sandbox backend — ephemeral Firecracker microVMs on a Vercel project.
-//!
-//! Driven through the official `vercel` Python SDK (`vercel.sandbox`), the same
-//! shape as the Modal backend: every operation shells out to a bundled launcher
-//! running in an orx-managed venv. Sandboxes are addressable by name
-//! (`get_sandbox(name=...)`), which lets the engine reattach from a fresh process.
-//!
-//! Two Vercel specifics shape the launcher:
-//! - A sandbox outlives its command until the session's execution time limit,
-//!   billing provisioned memory the whole time, so the engine `finish`es
-//!   (stops and destroys) it once the run is terminal and its logs are drained.
-//! - Process output streams are single-use and forward-only, while a reconnect
-//!   reads logs from the start. The job therefore writes
-//!   to a log file inside the sandbox and `logs` tails that file from line 1.
-//!
-//! Auth is Vercel's own: `VERCEL_OIDC_TOKEN`, or `VERCEL_TOKEN` +
-//! `VERCEL_TEAM_ID` + `VERCEL_PROJECT_ID`, from the process env or the synced
-//! `~/.openresearch/env`.
-
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -29,16 +10,6 @@ use serde_json::{json, Value};
 use super::managed_env::ManagedEnv;
 use crate::error::{anyhow, Result};
 
-/// Bundled Python launcher. Subcommands (argv[1]):
-///   submit                spec JSON on stdin -> {"sandboxName": "...", "processId": "..."}
-///   status <name> <pid>   -> {"stage": "...", "message": "..."?}
-///   logs   <name>         streams the job's merged stdout/stderr from line 1
-///   cancel <name>         stop the sandbox (the job dies with it)
-///   finish <name>         stop and destroy the sandbox once the run is over
-///
-/// Exit 3 = the `vercel` package isn't importable (surfaced as a friendly hint),
-/// 6 = submit created nothing that still runs (`jobs::Refused` on stderr).
-/// `@@LOG_FOLLOW@@` is replaced with [`LOG_FOLLOW_SH`] before the launcher runs.
 const LAUNCHER: &str = r#"
 import sys, json, shlex, subprocess
 
@@ -351,7 +322,6 @@ fn launcher() -> &'static str {
     SRC.get_or_init(|| LAUNCHER.replace("@@LOG_FOLLOW@@", LOG_FOLLOW_SH))
 }
 
-/// The sync API with `SandboxResources` and process handles is in vercel 0.12.
 pub(crate) const VERCEL_ENV: ManagedEnv = ManagedEnv {
     name: "vercel",
     label: "Vercel Sandbox",
@@ -362,32 +332,22 @@ pub(crate) const VERCEL_ENV: ManagedEnv = ManagedEnv {
     override_var: Some("ORX_VERCEL_PYTHON"),
 };
 
-/// Credentials the Sandbox SDK reads from its environment.
 pub const OIDC_TOKEN: &str = "VERCEL_OIDC_TOKEN";
 pub const TOKEN: &str = "VERCEL_TOKEN";
 pub const TEAM_ID: &str = "VERCEL_TEAM_ID";
 pub const PROJECT_ID: &str = "VERCEL_PROJECT_ID";
 const ACCESS_TOKEN_KEYS: [&str; 3] = [TOKEN, TEAM_ID, PROJECT_ID];
 
-/// Default image: Vercel's managed Python image, which ships pip, venv, and uv.
 pub const DEFAULT_IMAGE: &str = "vercel/sandbox/python:3.14";
 
-/// Vercel caps one session at 24 hours (45 minutes on Hobby).
 pub const MAX_TIMEOUT_SECS: u64 = 24 * 3600;
 
-/// Job timeout when the plan is not Hobby (and when the plan cannot be read).
 pub const DEFAULT_TIMEOUT_SECS: u64 = 4 * 3600;
 
-/// Hobby's session cap. The job timeout is this minus [`SESSION_GRACE_SECS`].
 pub const HOBBY_SESSION_SECS: u64 = 45 * 60;
 
-/// Headroom past the job's own kill deadline, so the final log lines and the
-/// exit status can still be read before Vercel stops the session.
 const SESSION_GRACE_SECS: u64 = 5 * 60;
 
-/// Vercel team billing plans that change sandbox limits.
-/// <https://vercel.com/docs/sandbox/pricing> and the Sandbox FAQ: Hobby 45
-/// minutes and 4 vCPUs, Pro 24 hours and 8 vCPUs, Enterprise 24 hours and 32.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TeamPlan {
@@ -430,9 +390,6 @@ impl TeamPlan {
     }
 }
 
-/// Limits applied at launch. `plan` is absent when the team could not be read
-/// (OIDC only, or the lookup failed); those launches keep the wide caps and
-/// surface a plan-limit error from sandbox create instead of blocking.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LaunchLimits {
     pub plan: Option<TeamPlan>,
@@ -461,13 +418,10 @@ impl LaunchLimits {
         self.max_session_secs
     }
 
-    /// Longest `--timeout` that still leaves [`SESSION_GRACE_SECS`] inside the session cap.
     pub fn max_job_timeout(self) -> u64 {
         self.max_session_secs.saturating_sub(SESSION_GRACE_SECS)
     }
 
-    /// Hobby defaults to the longest job that fits a 45-minute session plus grace.
-    /// Every other case keeps the 4-hour default.
     pub fn default_timeout(self) -> u64 {
         if self.plan == Some(TeamPlan::Hobby) {
             self.max_job_timeout()
@@ -512,7 +466,6 @@ pub struct Project {
     pub name: String,
 }
 
-/// The Vercel REST API as one access token sees it. Errors never carry the token.
 pub struct Api<'a> {
     client: reqwest::Client,
     base: &'a str,
@@ -568,7 +521,6 @@ impl<'a> Api<'a> {
         Ok(plan_from_team_body(&body))
     }
 
-    /// The teams this token can use. A team-scoped token sees only its team.
     pub async fn teams(&self) -> Result<Vec<Team>> {
         let body = self.get("/v2/teams", &[("limit", "100")]).await?;
         let teams = body["teams"].as_array().cloned().unwrap_or_default();
@@ -590,7 +542,6 @@ impl<'a> Api<'a> {
             .collect())
     }
 
-    /// The account's default team, which the dashboard opens on.
     pub async fn default_team_id(&self) -> Result<Option<String>> {
         let body = self.get("/v2/user", &[]).await?;
         Ok(body["user"]["defaultTeamId"].as_str().map(str::to_string))
@@ -600,7 +551,6 @@ impl<'a> Api<'a> {
         let body = self
             .get("/v10/projects", &[("teamId", team_id), ("limit", "100")])
             .await?;
-        // The endpoint answers with a bare array or a paginated object.
         let projects = body
             .as_array()
             .or_else(|| body["projects"].as_array())
@@ -628,9 +578,6 @@ fn project_from_body(body: &Value) -> Option<Project> {
     })
 }
 
-/// One `GET /v2/teams/{teamId}` when a token and team id are both available.
-/// Missing credentials, an unreadable plan, or a failed request yield `None`
-/// and do not block the launch.
 pub async fn lookup_team_plan() -> Option<TeamPlan> {
     let (token, _) = credential(TOKEN)?;
     let (team_id, _) = credential(TEAM_ID)?;
@@ -729,9 +676,6 @@ pub fn check_vcpus(vcpus: Option<u32>, limits: &LaunchLimits) -> Result<()> {
     })
 }
 
-/// Ensure a usable interpreter exists, provisioning the orx-managed venv on
-/// first use. A no-op when `ORX_VERCEL_PYTHON` is set. Only the launch path
-/// calls this — the supervisor relies on the env already being there.
 pub async fn ensure_env() -> Result<()> {
     if VERCEL_ENV.override_python().is_some() {
         return Ok(());
@@ -746,9 +690,6 @@ pub async fn ensure_env() -> Result<()> {
     Ok(())
 }
 
-/// A credential's value and where it came from: a non-empty process env value
-/// wins, then the synced env file (`orx up` Settings → Environment). The one
-/// resolver behind both readiness and the launcher's env, so they agree.
 fn resolve_credential(
     key: &str,
     process: impl Fn(&str) -> Option<String>,
@@ -769,8 +710,6 @@ pub fn credential(key: &str) -> Option<(String, &'static str)> {
     )
 }
 
-/// The synced credentials the launcher must set explicitly — those the
-/// inherited process env lacks or holds empty.
 fn auth_overrides(
     process: impl Fn(&str) -> Option<String>,
     synced: impl Fn(&str) -> Option<String>,
@@ -784,9 +723,6 @@ fn auth_overrides(
         .collect()
 }
 
-/// Where usable Vercel credentials come from, if anywhere: `"env"` when the
-/// process env supplies them, `"syncedEnv"` when any part comes from the
-/// Environment tab. Sync and cheap (env + fs only).
 pub fn token_source() -> Option<&'static str> {
     if let Some((_, source)) = credential(OIDC_TOKEN) {
         return Some(source);
@@ -802,13 +738,10 @@ pub fn token_source() -> Option<&'static str> {
     }
 }
 
-/// Credentials to inject into the launcher subprocess.
 fn auth_env() -> Vec<(String, String)> {
     auth_overrides(|k| std::env::var(k).ok(), crate::config::synced_env_var)
 }
 
-/// Drop the Vercel credentials from a job's env: the job has no business
-/// creating more sandboxes on the user's project.
 pub fn strip_credentials(env: &mut HashMap<String, String>) {
     env.remove(OIDC_TOKEN);
     for key in ACCESS_TOKEN_KEYS {
@@ -843,7 +776,6 @@ fn launcher_error(what: &str, code: Option<i32>, stderr: &str) -> crate::error::
         refused.message.push_str(hint.unwrap_or(""));
         return refused.into();
     }
-    // The SDK's traceback ends with the useful line.
     let detail = stderr.lines().last().unwrap_or("no stderr");
     anyhow!(
         "vercel sandbox {} failed{}: {}{}",
@@ -854,8 +786,6 @@ fn launcher_error(what: &str, code: Option<i32>, stderr: &str) -> crate::error::
     )
 }
 
-/// Extra context when Vercel rejects a create for a plan limit and orx could
-/// not (or did not) reject it first. The sandbox error itself stays in `detail`.
 fn plan_limit_hint(stderr: &str) -> Option<&'static str> {
     let lower = stderr.to_ascii_lowercase();
     let timeout = lower.contains("execution_time")
@@ -921,9 +851,6 @@ async fn launcher_capture(
     Ok(out.stdout)
 }
 
-/// Parse a `--flavor` into a vCPU count. Vercel Sandbox has no GPUs; memory is
-/// fixed at 2 GB per vCPU. Accepts `cpu` (the default 2 vCPUs), `cpu-<n>`, or
-/// a bare `<n>`, where n is 1 or an even number up to 32 (plan caps apply).
 pub fn resolve_flavor(name: Option<&str>) -> Result<Option<u32>> {
     let Some(raw) = name.map(str::trim).filter(|n| !n.is_empty()) else {
         return Ok(None);
@@ -951,7 +878,6 @@ pub fn resolve_flavor(name: Option<&str>) -> Result<Option<u32>> {
     }
 }
 
-/// A stable, valid sandbox name for a run: lowercase alphanumerics and dashes.
 pub fn sandbox_name(run_id: &str) -> String {
     let mut name = String::from("orx-");
     for c in run_id.chars() {
@@ -965,29 +891,22 @@ pub fn sandbox_name(run_id: &str) -> String {
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct VercelJobSpec {
     pub name: String,
-    /// `bash -c` payload (the shared snapshot-and-run script).
     pub script: String,
     pub image: String,
     pub vcpus: Option<u32>,
-    /// Sourced by the job from a 0600 file (tokens, synced env).
     pub env: HashMap<String, String>,
     pub timeout_seconds: u64,
-    /// Plan session cap. The execution time limit is the job timeout plus grace,
-    /// and never more than this.
     pub session_cap: u64,
     pub region: Option<String>,
     pub tags: HashMap<String, String>,
     pub source_archive: Option<PathBuf>,
 }
 
-/// The reattach handle: sandbox name and the job's process id.
 pub struct Submitted {
     pub sandbox_name: String,
     pub process_id: String,
 }
 
-/// Create the sandbox, upload the source, and start the job. The launcher waits for its spec on
-/// stdin, so it creates nothing before it is recorded on `fence`.
 pub async fn run_job(
     spec: &VercelJobSpec,
     fence: Option<&crate::engine::Fence<'_>>,
@@ -1026,16 +945,12 @@ pub async fn run_job(
     })
 }
 
-/// The session limit for a job deadline: the deadline plus grace, never past
-/// the plan's session cap. Callers reject a timeout that would eat the grace
-/// (`check_timeout`) so this cap is a backstop, not the usual path.
 pub fn session_limit(timeout_seconds: u64, session_cap: u64) -> u64 {
     timeout_seconds
         .saturating_add(SESSION_GRACE_SECS)
         .min(session_cap)
 }
 
-/// Sandbox state in the shared stage vocabulary.
 #[derive(Debug, Clone)]
 pub struct JobState {
     pub stage: String,
@@ -1043,8 +958,6 @@ pub struct JobState {
     pub exit_code: Option<i32>,
 }
 
-/// `None` when Vercel answers 404, which it does both for a destroyed sandbox and for one
-/// created under another team or project.
 pub async fn inspect_job(sandbox_name: &str, process_id: &str) -> Result<Option<JobState>> {
     let out = launcher_capture(&["status", sandbox_name, process_id], None, None).await?;
     let v: Value = serde_json::from_slice(&out)
@@ -1066,7 +979,6 @@ pub async fn inspect_job(sandbox_name: &str, process_id: &str) -> Result<Option<
     }))
 }
 
-/// False when Vercel answers 404, as for [`inspect_job`].
 pub async fn cancel_job(sandbox_name: &str) -> Result<bool> {
     let out = launcher_capture(&["cancel", sandbox_name], None, None).await?;
     let v: Value = serde_json::from_slice(&out)
@@ -1074,17 +986,11 @@ pub async fn cancel_job(sandbox_name: &str) -> Result<bool> {
     Ok(v["missing"] != true)
 }
 
-/// Stop and destroy the sandbox; called once the run is terminal.
 pub async fn finish_job(sandbox_name: &str) -> Result<()> {
     launcher_capture(&["finish", sandbox_name], None, None).await?;
     Ok(())
 }
 
-/// One pass over the job's log, invoking `sink` per line past `skip`.
-///
-/// Same replay/dedup contract as `modal::stream_logs`: each connect replays the
-/// log from line 1, so the caller passes how many lines it has consumed and
-/// gets the new total back. Ends when the job exits or after `idle` silence.
 pub async fn stream_logs(
     sandbox_name: &str,
     skip: u64,
@@ -1152,9 +1058,6 @@ pub async fn stream_logs(
     Ok(seen.max(skip))
 }
 
-/// Fail fast before source staging or submission if Vercel Sandbox isn't
-/// usable, provisioning the orx-managed env on first use. `caller_overrides`
-/// come from the calling shell.
 pub async fn preflight(
     caller_overrides: &std::collections::BTreeMap<String, String>,
 ) -> Result<()> {

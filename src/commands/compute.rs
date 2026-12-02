@@ -1,5 +1,3 @@
-//! Configure compute and inspect execution readiness without a dashboard server.
-
 use super::up::compute_settings as settings;
 use crate::error::anyhow;
 use clap::{Args, Subcommand, ValueEnum};
@@ -25,8 +23,6 @@ pub async fn run(args: crate::ComputeArgs) -> Result<()> {
     catalog(args.catalog, args.json).await
 }
 
-/// Lists the compute catalog. With `--cpu`, lists CPU-only offers; otherwise the
-/// GPU catalog, optionally filtered by gpu id and/or count.
 async fn catalog(args: CatalogArgs, json: bool) -> Result<()> {
     let CatalogArgs {
         cpu,
@@ -42,7 +38,6 @@ async fn catalog(args: CatalogArgs, json: bool) -> Result<()> {
 
     let offers = list_catalog(&creds).await?.offers;
 
-    // The API already returns offers sorted by price ascending; keep that order.
     let filtered: Vec<_> = offers
         .into_iter()
         .filter(|o| gpu.as_ref().is_none_or(|g| o.gpu.eq_ignore_ascii_case(g)))
@@ -92,9 +87,6 @@ async fn catalog(args: CatalogArgs, json: bool) -> Result<()> {
     Ok(())
 }
 
-/// Formats an offer's disk pricing for the `DISK` column: sizable offers show a
-/// per-GB/hour rate, fixed offers show the bundled capacity. Falls back to `—`
-/// if the expected payload is missing for the given `sizable` flag.
 fn fmt_disk(disk: &Disk) -> String {
     let value = if disk.sizable {
         disk.per_gb_hour.map(|r| format!("${:.4}/GB·hr", r))
@@ -104,9 +96,6 @@ fn fmt_disk(disk: &Disk) -> String {
     value.unwrap_or_else(|| "—".to_string())
 }
 
-/// Lists the CPU-only offer catalog as a price-sorted table. From a local
-/// (`orx up`) project, launch one with `orx exp run --backend openresearch
-/// --flavor <flavor>:<vcpus>`.
 async fn run_cpu(creds: &crate::config::Credentials, json: bool) -> Result<()> {
     let offers = list_cpu_catalog(creds).await?.offers;
 
@@ -577,7 +566,6 @@ async fn run_command(command: ComputeCommand, json_output: bool) -> Result<()> {
     Ok(())
 }
 
-/// Checks run in the server, which owns SSH connections and relays their login prompts.
 async fn check(args: &CheckArgs, action: &str) -> Result<Value> {
     let body = json!({"backend":args.backend.name(), "host":args.host, "container":args.container, "noContainer":args.no_container, "address":args.address, "callerPythonOverrides":crate::jobs::caller_python_overrides()});
     let client = crate::plane::local_plane::ApiClient::discover().await?;
@@ -748,7 +736,6 @@ async fn secret_prompt(label: &str) -> Result<String> {
     }
 }
 
-/// Terminal echo switched off after printing the prompt, restored on drop.
 #[cfg(unix)]
 struct EchoOff(String);
 

@@ -28,14 +28,12 @@ export function resolveMarkdownTarget(
 
   let pathname: string;
   try {
-    // Markdown keeps a `%` not followed by two alphanumerics literal (`50%off`).
     pathname = decodeURIComponent(encodedPath.replace(/%(?![0-9a-f]{2})/gi, "%25"));
   } catch {
     return null;
   }
   if (!pathname || pathname.includes("\0")) return null;
 
-  // On Windows the document's drive is the root a leading slash means.
   const drive = preserveLeadingSlash ? /^[a-z]:(?=\/|$)/i.exec(folder)?.[0] : undefined;
   const root = drive ? [drive] : [];
   const leadingSlash = pathname.startsWith("/");
@@ -58,25 +56,20 @@ export function resolveMarkdownTarget(
   };
 }
 
-/** Re-escapes a resolved path so resolving it again yields the same path. */
 export function encodeMarkdownPath(path: string): string {
   return path.replace(/[%#?:]/g, encodeURIComponent);
 }
 
-/** An asset `src` of the document at decoded `documentPath`, in the document's own root. */
 export function documentAssetTarget(documentPath: string, src: string, preserveLeadingSlash = false): MarkdownTarget | null {
   return resolveMarkdownTarget(documentPath.split("/").slice(0, -1).join("/"), src, preserveLeadingSlash);
 }
 
-/** One place an image may load from; `resolveAsset` serves an HTML document's assets from that same place,
- * and `resolveLink` names the file a relative link in it opens. */
 export interface ImageCandidate {
   url: string;
   resolveAsset: (src: string) => string | null;
   resolveLink: (href: string) => string | null;
 }
 
-/** A cited file link's path; `resolveFilePath` takes the still-encoded target. */
 export function citedFilePath(path: string, resolveFilePath?: (path: string) => string | null): string | null {
   const native = nativeMarkdownPath(path);
   if (native || /^file:/i.test(path)) return native;
@@ -93,8 +86,6 @@ export function markdownTargetUrl(url: string, target: MarkdownTarget): string {
   return `${url}${target.query ? `&${target.query}` : ""}${target.hash}`;
 }
 
-/** Split a cited `path:42`, `path:42:7`, `path:42-50`, or GitHub-style
- * `path#L42[C3][-L50[C1]]` into the path and its first line. */
 export function splitLineSuffix(target: string): { path: string; line?: number } {
   const match = /^(.+?)(?::(\d+)(?:[:-]\d+)?|#L(\d+)(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)$/.exec(target);
   if (!match) return { path: target };
@@ -102,7 +93,6 @@ export function splitLineSuffix(target: string): { path: string; line?: number }
   return line > 0 ? { path: match[1], line } : { path: match[1] };
 }
 
-/** First line of a `<file lines=…>` value: "20", "20-40", or "L20-L40". */
 export function firstCitedLine(lines: string): number | undefined {
   const line = Number.parseInt(lines.replace(/^L/i, ""), 10);
   return line > 0 ? line : undefined;
@@ -141,10 +131,7 @@ export function chatImageTarget(src: string): (Pick<MarkdownTarget, "path" | "ha
   if (!windows && isExternalMarkdownTarget(src)) return null;
   const resolved = resolveMarkdownTarget("", windows ? src.replaceAll("\\", "/") : src, true);
   if (!resolved) return null;
-  // Local-image queries must not override the selected file or session.
   const target = { path: resolved.path, hash: resolved.hash };
-  // An encoded drive path (`C%3A/…`) decodes to `C:/…`, so classify the decoded
-  // path too — the re-resolve round trip keeps the absolute source.
   if (isWindowsDrivePath(target.path)) {
     return { ...target, path: target.path.replaceAll("\\", "/"), source: "absolute" };
   }
@@ -157,8 +144,6 @@ export function chatImageTarget(src: string): (Pick<MarkdownTarget, "path" | "ha
   return { ...target, source: "checkout" };
 }
 
-/** `artifacts/` is both the legacy prefix for the artifact root and a real folder
- * inside it, so try each reading in the established order. */
 export function chatImageTargets(src: string): NonNullable<ReturnType<typeof chatImageTarget>>[] {
   const target = chatImageTarget(src);
   if (!target) return [];
@@ -175,7 +160,6 @@ interface HastNode {
   properties?: Record<string, string | number | boolean | (string | number)[] | null | undefined>;
 }
 
-/** Remote images become links to them, or their text inside a link, so rendering Markdown never fetches from the network. */
 export function rehypeNetworkImages() {
   return (tree: HastNode) => {
     const visit = (node: HastNode, insideLink: boolean) => node.children?.forEach((child, index, children) => {
@@ -195,7 +179,6 @@ export function rehypeSafeUrls() {
       for (const key of ["href", "src"]) {
         if (node.properties && Object.hasOwn(node.properties, key)) {
           const value = String(node.properties[key] || "");
-          // File destinations travel out of band, never as live browser protocols.
           if (key === "href" && (splitLineSuffix(value).line != null || nativeMarkdownPath(value))) node.properties["data-cited-href"] = value;
           node.properties[key] = key === "src" && node.tagName === "img" && isWindowsDrivePath(value)
             ? value : defaultUrlTransform(value);

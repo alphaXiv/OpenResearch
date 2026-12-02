@@ -30,7 +30,6 @@ export async function readLiveSnapshot<T>(
   const revision = query ? revisions.get(query) : undefined;
   const data = await read();
   if (!query || revisions.get(query) === revision || query.state.fetchStatus !== "fetching" || client.getQueryCache().find({ queryKey, exact: true }) !== query) return data;
-  // Publish a complete baseline so a streaming cold load can render during repair.
   client.setQueryData<T>(queryKey, (current) => current ?? data);
   const changed = new Set<string>();
   repairs.set(query, changed);

@@ -10,13 +10,11 @@ import { useWorkspace } from "../workspace";
 import { ProjectIconButton, ProjectIconTile } from "./ProjectIcon";
 import { Button, IconButton, MENU_LABEL, MenuItem, Tooltip, showAlert } from "./ui";
 
-/** Where the next chat goes. A new project offers a name and an icon, and Import; all optional. */
 export function ComposerProjectPicker({ projects, activity, projectId, projectName, draftProject, onSelect, onNewProject, onImport, onOpenSettings }: {
   projects: Project[];
   activity: ProjectActivity[];
   projectId: string;
   projectName: string;
-  /** The new project the next chat starts. */
   draftProject?: Project;
   onSelect: (id: string) => void;
   onNewProject: () => void;
@@ -118,7 +116,6 @@ export function ComposerProjectPicker({ projects, activity, projectId, projectNa
   </div>;
 }
 
-/** The icon and name of a project that has neither yet; both save as they are set, and the name is optional. */
 function ProjectIdentity({ project }: { project: Project }) {
   const workspace = useWorkspace();
   const saved = project.unnamed ? "" : project.name;

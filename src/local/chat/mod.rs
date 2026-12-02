@@ -1,13 +1,3 @@
-//! Unified chat layer for `orx up` — one session/message model over
-//! harness adapters (Claude Code, Codex, OpenCode, Cursor, Antigravity), each a local child
-//! process using the user's own login. orx's SQLite is the system of record
-//! for transcripts; each harness keeps its native session for context/resume.
-//!
-//! Flow: `POST /api/chat/sessions/{id}/message` → `ChatHost::send_message`
-//! persists the user message and spawns one turn task. The adapter streams
-//! normalized parts into the per-turn assistant message; every flush persists
-//! the message and broadcasts it as a `chat.message` SSE event.
-
 mod adoption;
 pub mod delegation;
 pub mod env_request;
@@ -41,16 +31,8 @@ use crate::store::{
     StoredQueuedChatMessage,
 };
 
-/// Min interval between mid-turn persist+broadcast flushes (streaming parts
-/// can update many times a second; the final flush is always unconditional).
 const FLUSH_INTERVAL: Duration = Duration::from_millis(75);
 
-/// Max chars of a tool part's `output`/`error` kept on the wire and in the
-/// store. Every flush re-broadcasts (and re-persists) the FULL assistant
-/// message, so uncapped tool outputs make each 75ms SSE frame O(total tool
-/// output) for the whole turn. The UI never shows more than 20k chars of a
-/// tool output anyway (ToolRow slices); capping below that keeps the
-/// truncation marker visible under the UI's own slice.
 const TOOL_TEXT_CAP: usize = 16_000;
 const TOOL_TEXT_TRUNCATION_MARKER: &str = "\n… [output truncated]";
 const TOOL_TARGET_CAP: usize = 256;
@@ -59,10 +41,7 @@ const TOOL_TARGET_SCAN_BYTES: usize = 256_000;
 const CHAT_TARGET_FILE_ENV: &str = "ORX_CHAT_TARGET_FILE";
 const CHAT_TARGET_POINTER_ENV: &str = "ORX_CHAT_TARGET_POINTER";
 
-/// Keep the head and tail of `text` within [`TOOL_TEXT_CAP`] chars, marking
-/// the omitted middle. Idempotent — an already-capped string is left alone.
 fn cap_tool_text(text: &mut String) {
-    // Bytes >= chars, so a string within the cap in bytes needs no scan.
     if text.len() <= TOOL_TEXT_CAP {
         return;
     }
@@ -343,13 +322,8 @@ fn target_event_pointer(session_id: &str) -> PathBuf {
         .join(format!("{}.current", safe_session_name(session_id)))
 }
 
-/// Variables the user saved for a chat while its agent ran, in the chat's shell
-/// hook directory. The hooks source it in every tool shell, so a value saved
-/// mid-turn reaches the agent's next command; a spawn clears it.
 const CHAT_SHELL_ENV: &str = "env";
 
-/// Exports `vars` to the shells of `session_id`'s running agent. False when
-/// its agent started without shell hooks, so only its next start sees them.
 pub fn export_to_chat_shell(session_id: &str, vars: &[(&str, &str)]) -> Result<bool> {
     use std::io::Write;
 
@@ -670,9 +644,6 @@ pub fn cleanup_session_transcript_artifacts(session_id: &str) {
     let _ = std::fs::remove_dir_all(shell_hook_dir(session_id));
 }
 
-/// Find a part by id anywhere in the tree (depth-first), returning `&mut` to it.
-/// Shared by the harnesses that route sub-agent events into a spawn part's
-/// `children`.
 pub fn find_part_mut<'a>(parts: &'a mut [WirePart], id: &str) -> Option<&'a mut WirePart> {
     for part in parts.iter_mut() {
         if part.id == id {
@@ -685,10 +656,6 @@ pub fn find_part_mut<'a>(parts: &'a mut [WirePart], id: &str) -> Option<&'a mut 
     None
 }
 
-/// Upsert by id, carrying forward the existing part's `children`. Used for spawn
-/// parts: a fresh build has empty children, but the sub-agent transcript already
-/// streamed into the on-transcript part — replacing the whole part would drop it.
-/// Non-spawn parts have no children, so this is equivalent to a plain upsert.
 pub fn upsert_preserving_children(parts: &mut Vec<WirePart>, mut part: WirePart) {
     match parts.iter_mut().find(|p| p.id == part.id) {
         Some(existing) => {
@@ -723,8 +690,6 @@ pub fn upsert_preserving_children(parts: &mut Vec<WirePart>, mut part: WirePart)
     }
 }
 
-/// Bound every live tool part's `output`/`error` before persistence. The
-/// head-and-tail cap keeps accepting new tail output without growing memory.
 fn cap_tool_parts(parts: &mut [WirePart]) {
     for part in parts.iter_mut() {
         if let Some(state) = part.state.as_mut() {
@@ -760,18 +725,12 @@ fn tool_state_signature(parts: &[WirePart]) -> Vec<(String, String)> {
     states
 }
 
-/// How long a bridge approval card may sit unanswered before it's denied and
-/// the turn continues. Kept under the `MCP_TOOL_TIMEOUT` the claude child runs
-/// with (60 min — see `harness::claude`), so orx answers before the CLI gives
-/// up on the tool call.
 const BRIDGE_ANSWER_TIMEOUT: Duration = Duration::from_secs(55 * 60);
-
-// --- wire types (what the UI renders) ---------------------------------------
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WireToolState {
-    pub status: String, // running | completed | error
+    pub status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub input: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -782,7 +741,6 @@ pub struct WireToolState {
     pub title: Option<String>,
 }
 
-/// One option in an AskUserQuestion prompt.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WireQuestionOption {
@@ -791,46 +749,22 @@ pub struct WireQuestionOption {
     pub description: Option<String>,
 }
 
-/// An interactive request the user must act on before the harness continues.
-/// The three kinds (`plan` / `permission` / `question`) originated with Claude
-/// Code's ExitPlanMode / permission_denials / AskUserQuestion, but `permission`
-/// and `question` are now shared: OpenCode emits them from its serve
-/// `permission.asked` / `question.asked` events (see `harness/opencode.rs`),
-/// and Codex emits `question` from `item/tool/requestUserInput`. `plan` is
-/// Claude + Codex, each via its own mechanism (ExitPlanMode vs the end-turn
-/// card synthesized from a collaboration-mode `plan` item — see
-/// `harness/codex.rs`).
-///
-/// How the answer flows back is per-harness (see [`crate::local::harness::ResumeAction`]):
-/// Claude ends its turn and resumes with a new message; OpenCode is paused
-/// mid-turn and the answer is replied inline over the live serve session — which
-/// is what `native_id` is for. The UI renders a card either way.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WirePrompt {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub native_choices: Vec<NativePermissionChoice>,
-    /// `plan` | `permission` | `question` | `env` | `instructions`.
     pub kind: String,
-    /// Whether this prompt has been answered (resolved permission cards
-    /// vanish; resolved plan/question cards collapse to a one-line row).
     #[serde(default)]
     pub resolved: bool,
-    /// plan: the proposed plan markdown.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plan: Option<String>,
-    /// plan: true when the harness synthesized this card from the turn's final
-    /// text because the model never called ExitPlanMode. The approval flow is
-    /// identical; the UI just softens the framing ("ready to proceed?" instead
-    /// of "proposed plan").
     #[serde(default)]
     pub synthesized: bool,
-    /// permission: the tool the harness was blocked from using, + its input.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_input: Option<Value>,
-    /// question: the prompt text + selectable options.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub question: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -839,23 +773,10 @@ pub struct WirePrompt {
     pub options: Vec<WireQuestionOption>,
     #[serde(default)]
     pub multi_select: bool,
-    /// OpenCode question emitted by its native `plan_exit` tool. The adapter
-    /// uses the tool call id to distinguish this from ordinary Yes/No prompts.
     #[serde(default)]
     pub plan_exit: bool,
-    /// The harness-native id used to reply over a live protocol (opencode's
-    /// permission/question request id, the Claude bridge's held request id).
-    /// The backend resume path routes on it; the UI reads only its *presence*
-    /// (a held mid-turn card — the turn is blocked on this answer) and echoes
-    /// the `WirePart` id when answering. `None` for end-turn cards, which
-    /// resume by message, not by reply id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_id: Option<String>,
-    /// Answer echo, stamped when the user resolves the card so the collapsed
-    /// rendering can show the outcome (and it survives a reload):
-    /// questions record the chosen labels, plan/permission whether it was
-    /// approved, and any freeform note rides along. Absent on cards resolved
-    /// without an answer (stale-card cleanup, cancelled bridge requests).
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub answers: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -864,19 +785,14 @@ pub struct WirePrompt {
     pub note: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub annotations: Vec<TextAnnotation>,
-    /// The chat whose agent answered for the user, through `answer`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answered_by: Option<String>,
-    /// env: the variables the agent asks the user to set.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub variables: Vec<env_request::EnvRequestVar>,
-    /// instructions: the whole file the agent proposes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instructions: Option<String>,
-    /// instructions: the version of the file the proposal replaces.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instructions_version: Option<String>,
-    /// instructions: the proposal as a unified diff against that version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diff: Option<String>,
 }
@@ -893,7 +809,7 @@ pub enum MessagePhase {
 pub struct WirePart {
     pub id: String,
     #[serde(rename = "type")]
-    pub kind: String, // text | reasoning | tool | prompt | steer
+    pub kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -902,55 +818,35 @@ pub struct WirePart {
     pub tool: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state: Option<WireToolState>,
-    /// Present only on `prompt` parts — the interactive request.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prompt: Option<WirePrompt>,
-    /// Nested parts belonging to a sub-agent this part spawned (Codex
-    /// collaboration). A spawn part streams the sub-agent's own transcript here;
-    /// arbitrary depth for sub-agents that spawn their own. `default` +
-    /// `skip_serializing_if` keeps old `parts_json` rows and childless parts
-    /// byte-identical on the wire — no migration.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<WirePart>,
-    /// Set on a message orx or another chat's agent wrote, which the
-    /// dashboard shows as theirs rather than the user's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orx: Option<OrxSource>,
 }
 
-/// What orx or another chat's agent wrote into a chat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OrxKind {
-    /// A delegate's task, from the chat that delegated it.
     Task,
-    /// A `send` from another chat.
     Message,
-    /// A subscribed chat finished its turn.
     Answer,
-    /// A subscribed chat asks a question.
     Question,
-    /// A legacy run-result message retained for stored transcripts.
     Run,
-    /// A legacy monitoring notice retained for stored transcripts.
     Monitoring,
 }
 
-/// Who wrote a message into a chat when the user did not.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OrxSource {
     pub kind: OrxKind,
-    /// The chat or run it comes from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
-    /// A run's status, or the state a chat's turn ended in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
 }
 
-/// How the transcript shows a message orx or another chat's agent wrote. Its
-/// agent reads more: the sender's ids, cited messages and what to do next.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OrxDisplay {
     pub text: String,
@@ -979,7 +875,6 @@ impl WirePart {
         }
     }
 
-    /// `text` holds the attachment file name (served via /api/chat/attachments).
     pub fn image(id: impl Into<String>, name: impl Into<String>) -> Self {
         Self {
             kind: "image".into(),
@@ -994,9 +889,6 @@ impl WirePart {
         }
     }
 
-    /// A message the user sent into this turn while it was running. It rides
-    /// the assistant message so it renders where the agent actually received
-    /// it — a separate user row would sort after the whole turn.
     pub fn steer(id: impl Into<String>, text: impl Into<String>) -> Self {
         Self {
             kind: "steer".into(),
@@ -1004,9 +896,6 @@ impl WirePart {
         }
     }
 
-    /// A synthetic tool part — a status row (`error`, `interrupted`, …) that
-    /// isn't a real tool call. The UI renders errors like harness tools and
-    /// keeps interruption markers for history consumers only.
     pub fn tool(
         id: impl Into<String>,
         tool: impl Into<String>,
@@ -1032,7 +921,6 @@ impl WirePart {
         }
     }
 
-    /// An interactive prompt part (plan / permission / question).
     pub fn prompt(id: impl Into<String>, prompt: WirePrompt) -> Self {
         Self {
             id: id.into(),
@@ -1056,15 +944,11 @@ pub struct NativePermissionChoice {
     pub kind: String,
 }
 
-// --- image attachments ---------------------------------------------------------
-
-/// A pasted image or uploaded file riding the send-message request.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImageAttachment {
     pub media_type: String,
     pub data_base64: String,
-    /// Original file name (uploads/drops); pasted images carry none.
     #[serde(default)]
     pub name: Option<String>,
 }
@@ -1075,19 +959,14 @@ pub struct TextAnnotation {
     pub text: String,
 }
 
-/// An attachment written to disk, ready to hand the harness by path.
 pub struct SavedAttachment {
-    /// Server-minted file name, served via /api/chat/attachments.
     pub file_name: String,
     pub path: std::path::PathBuf,
-    /// Human-readable name shown in the transcript and told to the agent.
     pub display_name: String,
 }
 
 pub const ATTACHMENTS_DIR: &str = "chat-attachments";
 
-/// Opens what an agent reads from orx or another chat's agent, so it can tell
-/// those messages from the user's.
 pub const ORX_MESSAGE_PREFIX: &str = "[orx] ";
 
 pub fn attachments_dir() -> Result<std::path::PathBuf> {
@@ -1097,8 +976,6 @@ pub fn attachments_dir() -> Result<std::path::PathBuf> {
     Ok(dir)
 }
 
-/// The saved file's extension: canonical for images and PDFs, else the original
-/// name's own when it is plain ASCII, so the agent and the served type see it.
 fn attachment_ext(media_type: &str, original: Option<&str>) -> String {
     let canonical = match media_type {
         "image/png" => "png",
@@ -1122,7 +999,6 @@ fn attachment_ext(media_type: &str, original: Option<&str>) -> String {
     canonical.into()
 }
 
-/// A message without the composer's `ATTACHMENT_KINDS` tokens (`[Image #n]`, `[PDF #n]`, `[File #n]`).
 fn without_attachment_tokens(text: &str) -> std::borrow::Cow<'_, str> {
     static TOKEN: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(r"\[(?:Image|PDF|File) #\d+\] ?").unwrap());
@@ -1133,7 +1009,6 @@ fn basename(name: &str) -> &str {
     name.rsplit(['/', '\\']).next().unwrap_or(name)
 }
 
-/// The extensions agents read as pictures, matching the composer's `PICTURE_FILE`.
 fn is_picture_ext(ext: &str) -> bool {
     matches!(ext, "png" | "jpg" | "gif" | "webp")
 }
@@ -1178,8 +1053,6 @@ fn safe_attachment_name(original: Option<&str>, ext: &str) -> String {
 
 const ATTACHMENT_ID_LEN: usize = 12;
 
-/// Whether `name` stays inside the attachments dir: one or two parts of ASCII
-/// alphanumerics, `_`, `-` and `.`, none empty or starting with a dot.
 pub(crate) fn stays_in_attachments_dir(name: &str) -> bool {
     let parts: Vec<&str> = name.split('/').collect();
     parts.len() <= 2
@@ -1192,8 +1065,6 @@ pub(crate) fn stays_in_attachments_dir(name: &str) -> bool {
         })
 }
 
-/// Matches the `<id>/<name>[.<ext>]` names `save_images` mints, and the
-/// `att-<uuid>__<name>[.<ext>]` names earlier versions did.
 pub(crate) fn is_attachment_name(name: &str) -> bool {
     if !stays_in_attachments_dir(name) {
         return false;
@@ -1204,16 +1075,12 @@ pub(crate) fn is_attachment_name(name: &str) -> bool {
     }
 }
 
-/// The path of an attachment `file_name` in `dir`, with this platform's separators.
 pub(crate) fn attachment_path(dir: &std::path::Path, file_name: &str) -> std::path::PathBuf {
     file_name
         .split('/')
         .fold(dir.to_path_buf(), |path, part| path.join(part))
 }
 
-/// Decode pasted/uploaded attachments to the attachments dir, each in a folder
-/// of its own so the file keeps its original name (when present) and the agent
-/// sees a short, meaningful path: `<id>/<name>`.
 fn save_images(images: &[ImageAttachment]) -> Result<Vec<SavedAttachment>> {
     if images.is_empty() {
         return Ok(Vec::new());
@@ -1228,7 +1095,6 @@ fn save_images(images: &[ImageAttachment]) -> Result<Vec<SavedAttachment>> {
         let safe = safe_attachment_name(img.name.as_deref(), &ext);
         let id = uuid::Uuid::new_v4().simple().to_string()[..ATTACHMENT_ID_LEN].to_string();
         let folder = dir.join(&id);
-        // Not `create_dir_all`: an id already in use is an error, not a shared folder.
         std::fs::create_dir(&folder)
             .map_err(|e| anyhow!("Could not create {}: {}", folder.display(), e))?;
         let path = folder.join(&safe);
@@ -1237,8 +1103,6 @@ fn save_images(images: &[ImageAttachment]) -> Result<Vec<SavedAttachment>> {
             return Err(anyhow!("Could not write {}: {}", path.display(), e));
         }
         let file_name = format!("{id}/{safe}");
-        // Original basename, minus control chars so it can't break out of the
-        // <attached-files> block it's injected into; falls back to the safe name.
         let display_name = img
             .name
             .as_deref()
@@ -1255,28 +1119,16 @@ fn save_images(images: &[ImageAttachment]) -> Result<Vec<SavedAttachment>> {
     Ok(saved)
 }
 
-/// How much of the model's context window a session has consumed, measured off
-/// the most recent API request the harness reported. Latest report wins (not
-/// cumulative), so auto-compaction naturally drops the number.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ContextUsage {
-    /// Tokens occupying the context window after the most recent API request
-    /// (input + cache read + cache write + output of that request).
     pub used_tokens: u64,
-    /// Total context window of the model, when known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context_window: Option<u64>,
-    /// Tokens at which the agent compacts on its own; absent when it doesn't
-    /// say or has auto-compaction off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compact_at: Option<u64>,
-    /// How long the provider keeps this chat's prompt cache, as the harness
-    /// last reported it; absent when the harness doesn't say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_ttl_secs: Option<u64>,
-    /// Unix-ms timestamp of the latest model response that warmed or refreshed
-    /// the prompt cache; absent when the harness doesn't track cache lifetime.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_warmed_at: Option<i64>,
 }
@@ -1289,18 +1141,12 @@ pub struct WireMessage {
     pub parts: Vec<WirePart>,
     pub created_at: i64,
     pub completed_at: Option<i64>,
-    /// Position on the transcript tree. None is a branch root; siblings sharing
-    /// a parent are the forks of one turn.
     #[serde(default)]
     pub parent_id: Option<String>,
 }
 
-/// The synthetic tool part that marks an adopted chat in the transcript.
 const IMPORTED_TOOL: &str = "imported";
 
-/// The adopted transcript as stored rows, ending in the marker that says the
-/// chat continues in the agent's own history. Every row records the native
-/// session, so a rewind or a branch switch resumes it instead of unbinding it.
 fn imported_rows(
     session_id: &str,
     native_id: &str,
@@ -1348,12 +1194,6 @@ fn imported_rows(
     Ok(rows)
 }
 
-/// Adopt a chat from an agent's own CLI: a session bound to its native id, with
-/// the transcript backfilled. The messages are a readable copy — the agent
-/// resumes from its own session, not from these.
-///
-/// Idempotent: the picker filters chats orx already owns, but a stale list (or
-/// a second window) must not end up with two sessions driving one native chat.
 pub fn import_native_chat(
     store: &Store,
     project_id: &str,
@@ -1379,8 +1219,6 @@ pub fn import_native_chat(
         harness: harness.to_string(),
         native_session_id: Some(native_id.to_string()),
         native_fork_at: None,
-        // Not the user's own words, but the closest source there is: it must
-        // not be replaced by the auto-titler on the first turn.
         title_source: title.is_some().then(|| "user".to_string()),
         title,
         model,
@@ -1427,7 +1265,6 @@ pub fn session_json(s: &StoredChatSession, busy: bool) -> Value {
     session_json_with(Store::open().ok().as_ref(), s, busy)
 }
 
-/// `session_json` for a caller that already holds the store, such as a list.
 pub fn session_json_with(store: Option<&Store>, s: &StoredChatSession, busy: bool) -> Value {
     let delegate = store
         .map(|store| {
@@ -1472,7 +1309,6 @@ pub fn session_json_with(store: Option<&Store>, s: &StoredChatSession, busy: boo
                 "requestedAt": waiting.requested_at,
             })
         });
-    // Null when unknown.
     let limit_timer_stopped = store.and_then(|store| {
         store
             .chat_limit_timer_stopped(&s.id)
@@ -1490,8 +1326,6 @@ pub fn session_json_with(store: Option<&Store>, s: &StoredChatSession, busy: boo
         "nativeConfiguration": native_configuration,
         "nativeModels": native_models,
         "title": s.title,
-        // The UI animates the reveal of a harness-generated title, so it needs
-        // to tell one from a placeholder or a user rename.
         "titleSource": s.title_source,
         "model": native_model.or(s.model.as_deref().filter(|m| crate::local::harness::concrete_model(m))),
         "serviceTier": s.service_tier,
@@ -1582,8 +1416,6 @@ fn with_turn_context(
     text: String,
 ) -> String {
     let mut contexts = Vec::new();
-    // The goal rides every turn: the agent has to be told it again each time,
-    // and it outlives compaction and a lost native session.
     let goal = goal.map(|goal| {
         format!("<orx-goal>\nKeep working toward this goal until it is met, across every turn:\n\n{goal}\n</orx-goal>")
     });
@@ -1624,17 +1456,10 @@ fn with_selected_chat_context(text: String, annotations: &[TextAnnotation]) -> S
     )
 }
 
-// --- composer `!` shell commands ---------------------------------------------
-
-/// Tool name on the user-side transcript part recording a composer `!` command.
-/// Harness user messages never carry tool parts, so this alone marks one.
 const USER_SHELL_TOOL: &str = "bash";
 
-/// The synthetic tool part that marks a compaction in the transcript.
 const COMPACTED_TOOL: &str = "compacted";
 
-/// A cancelled compaction's row would otherwise sit at `running` forever, where
-/// it reads as one that succeeded.
 fn fail_running_compaction(parts: &mut [WirePart]) {
     for part in parts {
         if part.tool.as_deref() != Some(COMPACTED_TOOL) {
@@ -1648,7 +1473,6 @@ fn fail_running_compaction(parts: &mut [WirePart]) {
     }
 }
 
-/// A compaction summary is a whole transcript, not a title — it needs room.
 const COMPACT_SUMMARY_TIMEOUT: Duration = Duration::from_secs(180);
 
 pub(super) const COMPACT_SYSTEM_PROMPT: &str = "You are compacting a coding chat so it can continue in a fresh session. \
@@ -1656,13 +1480,9 @@ Summarize the transcript below: what the user is trying to do, the decisions tak
 what is done, and what is still open. Keep specifics — paths, ids, names, numbers. Write the summary only.";
 
 const SHELL_COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
-/// How long a killed group's pipes get to drain; a `setsid` grandchild that
-/// inherited them could otherwise hold the request open forever.
 const SHELL_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
-/// Bytes kept per stream while a command runs; `cap_tool_text` trims further.
 const SHELL_STREAM_BYTES: usize = 64 * 1024;
 
-/// One `!` command the user ran from the composer, as the next turn hears it.
 struct ShellExchange {
     command: String,
     cwd: String,
@@ -1717,10 +1537,6 @@ fn shell_exchange(message: &WireMessage) -> Option<ShellExchange> {
     })
 }
 
-/// Composer `!` commands since the last real message on `leaf`'s branch, oldest
-/// first. A retry's leaf is the user message being re-sampled, whose own turn
-/// saw the commands before it, so the walk starts behind such a message.
-/// Walked row by row: the run is empty on nearly every turn.
 fn pending_shell_exchanges(store: &Store, leaf: Option<&str>) -> Result<Vec<ShellExchange>> {
     let mut exchanges = Vec::new();
     let mut cursor = leaf.map(str::to_string);
@@ -1769,11 +1585,8 @@ fn shell_context(exchanges: &[ShellExchange]) -> Option<String> {
     Some(context)
 }
 
-/// What a child has printed so far, readable before its pipe closes.
 type ShellStream = Arc<std::sync::Mutex<Vec<u8>>>;
 
-/// Drain a child's pipe to the end, keeping the first `SHELL_STREAM_BYTES`.
-/// Reading on past the cap keeps a chatty child from blocking on a full pipe.
 async fn read_shell_stream<R: tokio::io::AsyncRead + Unpin>(pipe: Option<R>, kept: ShellStream) {
     use tokio::io::AsyncReadExt as _;
     let Some(mut pipe) = pipe else {
@@ -1790,8 +1603,6 @@ async fn read_shell_stream<R: tokio::io::AsyncRead + Unpin>(pipe: Option<R>, kep
     }
 }
 
-/// Kill the command's whole process group: a pipeline or a backgrounded
-/// grandchild would otherwise outlive the timeout and hold the pipes open.
 #[cfg(unix)]
 pub(crate) fn kill_shell_group(pid: Option<u32>) {
     if let Some(pid) = pid.and_then(|pid| libc::pid_t::try_from(pid).ok()) {
@@ -1802,8 +1613,6 @@ pub(crate) fn kill_shell_group(pid: Option<u32>) {
     }
 }
 
-/// Windows has no group to signal, and the caller's second wait is untimed, so
-/// without this a timed-out command hangs the turn until the child exits.
 #[cfg(not(unix))]
 pub(crate) fn kill_shell_group(pid: Option<u32>) {
     let Some(pid) = pid else {
@@ -1822,8 +1631,6 @@ pub(crate) fn kill_shell_group(pid: Option<u32>) {
     }
 }
 
-/// Kill an agent and every command it started. Agents such as `agy` start each
-/// command in its own session, out of reach of [`kill_shell_group`].
 pub(crate) async fn kill_agent_tree(pid: Option<u32>) {
     let Some(pid) = pid else {
         return;
@@ -1862,9 +1669,6 @@ fn stop_process_tree(pid: u32) {
     }
 }
 
-/// Whether the agent `pid` still runs a command it started in a session of its
-/// own, as agy's commands and Codex's background terminals run. A process tree it cannot read
-/// counts as busy.
 #[cfg(unix)]
 pub(crate) fn runs_a_detached_command(pid: u32) -> bool {
     let Ok(pid) = libc::pid_t::try_from(pid) else {
@@ -1903,13 +1707,11 @@ pub(crate) fn runs_a_detached_command(pid: u32) -> bool {
     false
 }
 
-/// Windows has no sessions to tell a detached command apart.
 #[cfg(not(unix))]
 pub(crate) fn runs_a_detached_command(_pid: u32) -> bool {
     false
 }
 
-/// The child of `parent` on one `ps -o pid=,ppid=` line.
 #[cfg(unix)]
 fn tree_child(line: &str, parent: libc::pid_t) -> Option<u32> {
     let mut fields = line.split_whitespace();
@@ -1935,7 +1737,6 @@ fn stop_process_tree(pid: u32) {
         PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
     };
 
-    /// An open handle, which also keeps the PID from being reused, and its start time.
     fn open(pid: u32) -> Option<(OwnedHandle, u64)> {
         // SAFETY: a plain open; the handle is owned below.
         let handle = unsafe {
@@ -2023,8 +1824,6 @@ fn stop_process_tree(pid: u32) {
     }
 }
 
-/// Drain one stream on its own task from the moment the child starts, so a
-/// chatty command never blocks on a full pipe while we wait for it.
 fn drain_shell_stream<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
     pipe: Option<R>,
 ) -> (tokio::task::JoinHandle<()>, ShellStream) {
@@ -2032,8 +1831,6 @@ fn drain_shell_stream<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
     (tokio::spawn(read_shell_stream(pipe, kept.clone())), kept)
 }
 
-/// The stream's text once the pipe closes, or whatever had arrived when the
-/// drain timeout hit (a `cmd &` grandchild can keep the pipe open for hours).
 async fn drained((mut handle, kept): (tokio::task::JoinHandle<()>, ShellStream)) -> String {
     if tokio::time::timeout(SHELL_DRAIN_TIMEOUT, &mut handle)
         .await
@@ -2045,13 +1842,11 @@ async fn drained((mut handle, kept): (tokio::task::JoinHandle<()>, ShellStream))
     String::from_utf8_lossy(&kept).into_owned()
 }
 
-/// Appended to a failed bash spawn; empty where bash is expected to exist.
 #[cfg(windows)]
 const BASH_HINT: &str = " — install Git for Windows to run shell commands.";
 #[cfg(not(windows))]
 const BASH_HINT: &str = "";
 
-/// Refuses `harness` for a chat that already ran another ACP agent.
 pub(crate) fn refuse_acp_switch(store: &Store, session_id: &str, harness: &str) -> Result<()> {
     if harness.starts_with("acp:")
         && store
@@ -2104,7 +1899,6 @@ impl ChatHost {
         Ok(session)
     }
 
-    /// Moves `session` to `agent` while the caller holds its turn slot.
     async fn switch_agent(
         self: &Arc<Self>,
         session: StoredChatSession,
@@ -2220,12 +2014,6 @@ impl ChatHost {
             .ok_or_else(|| anyhow!("chat session not found"))
     }
 
-    /// Compact a session's context: the harness does it natively where it can,
-    /// and otherwise summarize a reference handoff to reseed a fresh session.
-    ///
-    /// Runs as a turn — it rewrites the state a turn would be reading, takes as
-    /// long as one, and Stop must be able to cancel it. Returns as soon as the
-    /// progress row is on the transcript; the work reports itself over events.
     pub async fn compact_session(self: &Arc<Self>, session_id: &str) -> Result<WireMessage> {
         let Some(guard) = TurnGuard::claim(self, session_id, None).await else {
             return Err(anyhow!("session is busy — interrupt it first"));
@@ -2241,7 +2029,6 @@ impl ChatHost {
         if !harness.supports_compaction() {
             return Err(anyhow!("Compaction is not supported by {}", harness.name()));
         }
-        // OpenCode can still compact natively on the model its running server already has.
         if harness.one_shot_needs_model()
             && session
                 .model
@@ -2255,8 +2042,6 @@ impl ChatHost {
                 harness.name()
             ));
         }
-        // Taken before the progress row exists, so the summary never describes
-        // its own compaction.
         let snapshot = crate::local::harness::compaction_snapshot(session_id)?;
         if snapshot.trim().is_empty() {
             return Err(anyhow!("this chat has nothing to compact yet"));
@@ -2281,8 +2066,6 @@ impl ChatHost {
             TurnState::Active(ActiveTurn {
                 handle,
                 message_id: marker.id.clone(),
-                // No `chat_turns` row backs a compaction, so the id only has to
-                // be unique: `interrupt`'s lookup by it is a no-op by design.
                 turn_id: format!("compact_{}", marker.id),
             }),
         );
@@ -2292,9 +2075,6 @@ impl ChatHost {
         Ok(marker)
     }
 
-    /// The compaction itself, off the request that asked for it. Every write is
-    /// gated on still owning the turn slot: Stop frees it for a real turn, and
-    /// a late compaction must not rewrite that turn's session out from under it.
     async fn run_compaction(
         self: Arc<Self>,
         session_id: String,
@@ -2306,8 +2086,6 @@ impl ChatHost {
             .compaction_outcome(&session_id, &session, &snapshot)
             .await;
         if self.owns_compaction(&session_id, &marker.id).await {
-            // Best-effort: whatever the harness did already happened, and a
-            // failed row update must not be reported as a failed compaction.
             if let Ok(store) = Store::open() {
                 let settled = match outcome {
                     Ok(reseed) => self
@@ -2320,7 +2098,6 @@ impl ChatHost {
                     Some(error) => ("error", Some(error.to_string())),
                     None => ("completed", None),
                 };
-                // Stop can land mid-write; its `error` row is the truthful one.
                 if self.owns_compaction(&session_id, &marker.id).await {
                     let _ = self.publish_compaction_marker(
                         &store,
@@ -2336,8 +2113,6 @@ impl ChatHost {
         self.drain_queue(&session_id).await;
     }
 
-    /// `Some(summary)` when the harness could not compact natively and the next
-    /// turn has to be reseeded with a summary instead.
     async fn compaction_outcome(
         self: &Arc<Self>,
         session_id: &str,
@@ -2353,8 +2128,6 @@ impl ChatHost {
             profile: session.profile_id.clone(),
             host: self.clone(),
             session_id: session_id.to_string(),
-            // A pending fork's native session holds other forks' turns, so
-            // only a summary of the branch can compact it.
             native_session_id: session
                 .native_session_id
                 .clone()
@@ -2385,8 +2158,6 @@ impl ChatHost {
         session_id: &str,
         reseed: Option<String>,
     ) -> Result<()> {
-        // Native id last: a crash before it lands leaves the summary unused
-        // rather than a session with no context at all.
         if let Some(summary) = reseed {
             store.set_chat_session_bootstrap_context(session_id, Some(&summary))?;
             store.set_chat_session_native_id(session_id, None)?;
@@ -2399,10 +2170,6 @@ impl ChatHost {
         Ok(())
     }
 
-    /// Decides synchronously whether `session_id` should be compacted before orx
-    /// resumes it on its own: once its prompt cache has gone cold on a large
-    /// chat, and before a flag's wake once its context is past
-    /// [`WAKE_COMPACT_SHARE`] of its window. Unknown usage compacts nothing.
     pub(super) fn plan_resume_compaction(
         &self,
         store: &Store,
@@ -2445,12 +2212,6 @@ impl ChatHost {
         })
     }
 
-    /// Compacts `plan` in a background task that owns `guard`'s turn slot, then
-    /// hands that same slot straight to `resume` so no queued message runs
-    /// between the two — without blocking the watcher loop, turn-lease
-    /// heartbeats, or `data_dir_gate`. A compaction failure shows on its row
-    /// and `resume` still goes ahead with history intact. Returns `Err(guard)`
-    /// if the progress row could not be recorded so the caller can resume now.
     pub(super) async fn spawn_resume_compaction<F, Fut>(
         self: &Arc<Self>,
         plan: ResumeCompaction,
@@ -2558,10 +2319,6 @@ impl ChatHost {
         )
     }
 
-    /// Summarize the transcript through a throwaway child, for the caller to
-    /// reseed the next turn with. Any `bootstrap_context` already on the session
-    /// (an earlier compaction, a demo seed) is summarized along with it rather
-    /// than dropped.
     async fn compaction_summary(
         &self,
         session: &StoredChatSession,
@@ -2599,10 +2356,6 @@ impl ChatHost {
         ))
     }
 
-    /// Write the compaction row and broadcast it. `previous` updates the row in
-    /// place; without it the row is appended to the active branch. Never
-    /// broadcasts a row that failed to persist — with no parent a live client
-    /// reads it as a new branch root and blanks the transcript.
     fn publish_compaction_marker(
         &self,
         store: &Store,
@@ -2651,8 +2404,6 @@ impl ChatHost {
         Ok(message)
     }
 
-    /// Run a composer `!` command in `cwd` and record the exchange on the
-    /// session's branch, where the next turn picks it up as context.
     pub async fn run_shell_command(
         &self,
         session_id: &str,
@@ -2695,8 +2446,6 @@ impl ChatHost {
                     kill_shell_group(pid);
                     let _ = child.wait().await;
                 }
-                // A bash that exits leaving `cmd &` behind still holds the
-                // pipes; the drain timeout keeps whatever was printed by then.
                 let (out, mut err) = tokio::join!(drained(stdout), drained(stderr));
                 if let Ok(Ok(status)) = status {
                     exit_code = status.code().map(i64::from);
@@ -2749,7 +2498,6 @@ impl ChatHost {
         ) else {
             return Err(anyhow!("chat session is gone"));
         };
-        // Activity unarchives, as sending does.
         if session.archived {
             store.set_chat_session_archived(session_id, false)?;
         }
@@ -2781,19 +2529,10 @@ impl ChatHost {
     }
 }
 
-// --- permission bridge ---------------------------------------------------------
-
-/// The decision returned to the `orx mcp` permission bridge for one
-/// blocked tool call. Serialized verbatim into Claude Code's
-/// permission-prompt-tool contract (the bridge stringifies it into the MCP
-/// tool result), so the wire shape is exactly
-/// `{"behavior":"allow","updatedInput":{…}}` / `{"behavior":"deny","message":"…"}`.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "behavior", rename_all = "lowercase")]
 pub enum PermissionDecision {
     Allow {
-        /// The (possibly rewritten) tool input. The contract requires it on an
-        /// allow; we echo the original input.
         #[serde(rename = "updatedInput", skip_serializing_if = "Option::is_none")]
         updated_input: Option<Value>,
     },
@@ -2810,14 +2549,9 @@ impl PermissionDecision {
     }
 }
 
-/// One outstanding bridge request: the oneshot unblocks the long-poll handler
-/// in `request_permission` (and thereby the `orx mcp` HTTP call and the
-/// claude turn behind it).
 struct PendingPermission {
     session_id: String,
-    // A save takes the sender before writing and keeps its place until it records the result.
     tx: Option<tokio::sync::oneshot::Sender<PermissionDecision>>,
-    /// Which request holds the card, so a re-posted one takes it over.
     held: u64,
 }
 
@@ -2842,7 +2576,6 @@ fn plan_auto_policy(tool_name: &str, tool_input: &Value) -> Option<PermissionDec
                 updated_input: Some(tool_input.clone()),
             });
         }
-        // A non-read-only Bash command is the user's call — card.
         return None;
     }
     match tool_name {
@@ -2857,12 +2590,6 @@ fn plan_auto_policy(tool_name: &str, tool_input: &Value) -> Option<PermissionDec
     }
 }
 
-/// Cleanup for one bridge request, running on *every* exit from
-/// `request_permission` — answered, timed out, or the handler future dropped
-/// mid-await (the HTTP connection died with the claude child). Removes the
-/// pending entry and resolves the card so it can't be answered into the void.
-/// Re-resolving an already-answered card is a no-op (`mark_prompt_resolved`
-/// skips it) so this late pass can't shadow an echo-stamped broadcast.
 struct PendingGuard {
     host: Arc<ChatHost>,
     session_id: String,
@@ -2887,7 +2614,6 @@ impl Drop for PendingGuard {
                 return;
             }
         }
-        // The next server shows this card again when the agent posts its request again.
         if crate::keep::handing_off() {
             return;
         }
@@ -2905,22 +2631,15 @@ impl Drop for PendingGuard {
 
 const TURN_ENDED: &str = "the turn this approval belonged to has already ended";
 
-/// How long a bridge request waits for the turn it belongs to while a starting server resumes it.
 const RESUMING_TURN_WAIT: Duration = Duration::from_secs(30);
 
-/// A card for a held tool call, or why the call gets none.
 enum Posted {
     Held(HeldPermission),
     Refused(PermissionDecision),
 }
 
-/// A bridge card on screen, waiting for the user.
 struct HeldPermission {
     rx: tokio::sync::oneshot::Receiver<PermissionDecision>,
-    /// Cleanup on every exit path — answered, timed out, or the handler
-    /// future dropped (HTTP connection died with the claude child): remove
-    /// the pending entry and resolve the card so it can't be answered into
-    /// the void.
     _guard: PendingGuard,
 }
 
@@ -2953,114 +2672,47 @@ impl HeldPermission {
     }
 }
 
-// --- host --------------------------------------------------------------------
-
-/// Owns turn tasks and the chat event stream. One per `orx up` process.
 pub type SessionTeardown =
     Box<dyn Fn(&str) -> futures::future::BoxFuture<'static, ()> + Send + Sync>;
 
 pub struct ChatHost {
     pub(crate) harnesses: Arc<Mutex<Option<(std::time::Instant, Value)>>>,
-    /// Lazy opencode serve manager (only the opencode adapter spawns it).
     pub opencode: Arc<AgentHost>,
-    /// Lazy codex app-server manager (only the codex adapter spawns it).
     pub codex: Arc<crate::local::codex::CodexHost>,
-    /// Persistent Claude Code child manager (one resident child per session;
-    /// only the claude adapter spawns it).
     pub claude: Arc<crate::local::claude::ClaudeHost>,
     pub acp: Arc<crate::local::acp::host::Host>,
     http: reqwest::Client,
     events: broadcast::Sender<(&'static str, Value)>,
-    /// Sessions with a turn reserved, running, or settling after interruption.
-    /// A key remains present throughout the lifecycle, so a replacement turn
-    /// cannot race native shutdown for the preceding one.
     turns: Mutex<HashMap<String, TurnState>>,
-    /// Cross-process ownership tokens for locally active turn slots.
     durable_turns: std::sync::Mutex<HashMap<String, String>>,
-    /// Set once `orx up` commits to exiting; no turn starts after, and queues wait for the next start.
     exiting: std::sync::atomic::AtomicBool,
-    /// Set while startup resumes the turns a quit stopped, whose slots no queue may take first.
     resuming_quit_turns: std::sync::atomic::AtomicBool,
     deleting_sessions: Arc<std::sync::Mutex<HashSet<String>>>,
-    /// Per-session serialization for `respond`. Answering a prompt reads the
-    /// card, delivers the answer (a non-idempotent POST for inline harnesses),
-    /// and marks it resolved — steps that must not interleave for one session,
-    /// or a double-submit could fire the reply twice. Held only for the brief
-    /// `respond` critical section; keyed per session so different sessions don't
-    /// contend. (The busy `turns` slot can't gate this: an inline harness is
-    /// *deliberately* busy while paused on the prompt.)
     respond_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
-    /// Guards the read-modify-write of a chat message's `parts_json` blob so two
-    /// writers can't lost-update each other. The dangerous pair: a still-running
-    /// opencode turn's `flush` (which carries a concurrently-resolved card's flag
-    /// forward via `adopt_resolved_prompts`) vs `respond`'s `mark_prompt_resolved`
-    /// — both do read→modify→write on the *same* message, and SQLite's WAL
-    /// serializes the writes but not the logical transaction. A single process-
-    /// wide sync mutex (writes are brief and already WAL-serialized, so this adds
-    /// no real contention) makes each RMW atomic. Sync because `flush` is sync;
-    /// never held across an `.await`.
     msg_write: std::sync::Mutex<()>,
-    /// The session id of each prompt card answered, for a running turn waiting on a local answer.
     pub(crate) prompt_answered: tokio::sync::broadcast::Sender<String>,
-    /// Outstanding permission-bridge requests, keyed by the prompt part id the
-    /// card was surfaced under. Sync mutex, never held across an await.
     pending_permissions: std::sync::Mutex<HashMap<String, PendingPermission>>,
-    /// Claude can ask to run parallel tools in one model response. Review stays
-    /// sequential: each session holds this gate from card creation through the
-    /// user's answer, so later bridge requests cannot surface alongside it.
     permission_review_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
-    /// Serializes terminal recovery per session so double-clicks converge on
-    /// the first durable action before either request re-reads the failed turn.
     recovery_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     submission_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
-    /// Per-session bridge token and immutable spawn-time Plan policy, minted
-    /// once per bridged child spawn (the
-    /// resident bridge carries it for the child's whole life — re-minting
-    /// mid-child would strand it). The rest of the localhost API is
-    /// unauthenticated, but this endpoint *grants tool permissions*, so the
-    /// bridge must echo the token its child was spawned with.
     gate_tokens: std::sync::Mutex<HashMap<String, GateToken>>,
-    /// Latest explicit Plan transition per session. The monotonic revision
-    /// lets a detached queue item defer to a newer Enter/Exit operation.
     plan_changes: std::sync::Mutex<HashMap<String, (u64, bool)>>,
     permission_changes: std::sync::Mutex<HashMap<String, (u64, String)>>,
-    /// Sessions whose running turn surfaced a bridge card — checked (and
-    /// cleared) by the synthesized-plan-card fallback so it never double-cards
-    /// a turn the bridge already carded.
     bridge_prompted: std::sync::Mutex<HashSet<String>>,
-    /// The port `orx up` bound, for the bridge env contract.
     up_port: std::sync::OnceLock<u16>,
-    /// Messages the user sent while the session's turn was in flight, oldest
-    /// first. `drain_queue` runs the front one when a turn finishes or the user
-    /// stops it. Persisted before acknowledgement; a
-    /// queued message only becomes a transcript bubble once it actually runs.
     queued: std::sync::Mutex<HashMap<String, VecDeque<QueuedMessage>>>,
     queue_persistence: std::sync::Mutex<()>,
-    /// Browser idempotency claims held while a non-queued request is being
-    /// prepared but has not reached atomic durable admission yet.
     pending_client_turns: std::sync::Mutex<HashMap<(String, String), PendingClientTurn>>,
     queue_dispatch_suppressed: std::sync::Mutex<HashSet<String>>,
-    /// Whether a project move may be waiting, so most turn ends skip the store.
     project_moves_waiting: std::sync::atomic::AtomicBool,
-    /// Holds a project against every other change to it, and against a
-    /// data-directory move, until dropped; refuses while either is under way.
     project_change: std::sync::OnceLock<project_move::ProjectChangeGuard>,
-    /// What `orx up` ends with a chat that is being deleted, besides its agent: its terminals.
     session_teardown: std::sync::OnceLock<SessionTeardown>,
     queue_dispatch_cancelled: std::sync::Mutex<HashSet<String>>,
-    /// Sink for mid-turn steering text, present only while a capable harness is running.
     steering: std::sync::Mutex<HashMap<String, SteerSink>>,
-    /// Steers handed toward the agent that it has not read yet, oldest first;
-    /// each also has a queued row, held out of `queued` until released.
     pending_steers: std::sync::Mutex<HashMap<String, Vec<SteerMessage>>>,
-    /// When each chat last got a steer, read or not: an agent can read one before `wait` looks.
     last_steered_at: std::sync::Mutex<HashMap<String, i64>>,
     queue_dispatch_in_flight: std::sync::Mutex<HashMap<String, String>>,
-    /// Running turns a previous server left whose kept agent was taken back to resume them,
-    /// by session; each resumes once its predecessor's lease is gone.
     resumable: std::sync::Mutex<HashMap<String, adoption::Resumable>>,
-    /// Chats a stop left idle. Run notices and chat news wait until the chat's next turn
-    /// starts, so they don't restart work the user just stopped.
     pub(crate) stopped: std::sync::Mutex<HashSet<String>>,
 }
 
@@ -3183,8 +2835,6 @@ enum TurnState {
     Cancelling,
 }
 
-/// A user message parked while the session was busy, replayed verbatim through
-/// the normal send path once the running turn ends.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct QueuedMessage {
@@ -3204,7 +2854,6 @@ struct QueuedMessage {
     dispatch_error: Option<String>,
     #[serde(default)]
     next_retry_at: Option<i64>,
-    /// The agent a takeover switches the chat to before this message runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     agent: Option<crate::store::StoredAgentSelection>,
 }
@@ -3258,8 +2907,6 @@ pub(crate) fn legacy_opening_message(
     })
 }
 
-/// The running turn's end of the steering channel. Steers it never handed to
-/// the agent, including when the turn is aborted, run as queued messages.
 pub struct SteerReceiver {
     rx: mpsc::UnboundedReceiver<SteerMessage>,
     host: Arc<ChatHost>,
@@ -3282,18 +2929,11 @@ impl Drop for SteerReceiver {
     }
 }
 
-/// A running turn's steering sink, paired with the settings that turn is
-/// actually running under. The session row is the wrong thing to compare a
-/// send against: the composer persists a permission change *before* the
-/// message that carries it, so the row already agrees while the live child
-/// still holds the old policy.
 struct SteerSink {
     tx: mpsc::UnboundedSender<SteerMessage>,
     settings: TurnSettings,
 }
 
-/// The composer selections a turn started with, in the wire vocabulary a send
-/// carries.
 #[derive(Clone, Default)]
 struct TurnSettings {
     model: Option<String>,
@@ -3316,9 +2956,6 @@ impl TurnSettings {
         }
     }
 
-    /// Whether a send's settings are the ones this turn is already running
-    /// under. A real change only takes effect at a turn boundary, so it routes
-    /// the message to the queue instead of the live turn.
     fn accept(&self, overrides: &TurnOverrides) -> bool {
         let matches = |sent: Option<&str>, running: Option<&str>| {
             sent.filter(|value| !value.is_empty())
@@ -3334,7 +2971,6 @@ impl TurnSettings {
                 overrides.permission_mode.as_deref(),
                 self.permission_mode.as_deref(),
             )
-            // A turn with no level runs on the agent's default, which a send names.
             && matches(
                 overrides.reasoning_level.as_deref(),
                 Some(
@@ -3348,9 +2984,6 @@ impl TurnSettings {
                 .is_none_or(|mode| mode == self.plan_mode)
     }
 
-    /// Whether a queued message would run under the same settings as this live
-    /// turn. Queuing strips `plan_mode` and `permission_mode` onto the session
-    /// row, so compare the effective settings (queued overrides over session).
     fn accept_queued(&self, session: &StoredChatSession, overrides: &TurnOverrides) -> bool {
         let effective = TurnOverrides {
             model: if overrides.clear_model {
@@ -3401,19 +3034,14 @@ impl TurnSettings {
     }
 }
 
-/// A message handed to a turn already in flight: what the transcript shows,
-/// and the expanded text the harness receives.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SteerMessage {
-    /// Also the id of its queued row.
     pub id: String,
     pub display: String,
     pub text: String,
     pub client_turn_id: Option<String>,
-    /// Set when orx or another chat's agent wrote it.
     pub orx: Option<OrxSource>,
-    /// Orders a steer the turn never read among the queued messages.
     pub sent_at: i64,
 }
 
@@ -3426,11 +3054,7 @@ struct AnnotatedText {
 struct TranscriptDisplay {
     text: Option<String>,
     annotations: Option<Vec<TextAnnotation>>,
-    /// Messages orx or another chat's agent wrote, shown each under its
-    /// sender in place of `text`.
     orx: Vec<OrxDisplay>,
-    /// A re-sampled turn re-sends the anchor's attachments and annotations, which
-    /// would otherwise build a stray duplicate bubble even with the text blanked.
     record_user_message: bool,
 }
 
@@ -3444,8 +3068,6 @@ struct SendTurnRequest {
     admission: TurnAdmission,
     client_turn_id: Option<String>,
     request_hash: Option<String>,
-    /// Records output a Claude child produced on its own, claimed with
-    /// `claim_continuation`; no prompt is sent.
     continuation: bool,
 }
 
@@ -3460,8 +3082,6 @@ enum TurnAdmission {
     },
 }
 
-/// Replayed files are already on disk, so a fork never re-decodes or duplicates
-/// them.
 enum TurnAttachments {
     Uploaded(Vec<ImageAttachment>),
     Replayed(Vec<SavedAttachment>),
@@ -3520,7 +3140,6 @@ pub fn is_client_turn_conflict(error: &crate::error::Error) -> bool {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SendMessageResult {
-    /// A queued submission has no durable turn yet, so this is its client turn id.
     pub turn_id: String,
     pub queued: bool,
     pub existing: bool,
@@ -3568,8 +3187,6 @@ fn contextualize_messages(
         .join("\n\n")
 }
 
-/// The parts of a user message: its text, or each message orx wrote with its
-/// sender, then attachments and annotations.
 fn transcript_parts(
     display_text: &str,
     orx: &[OrxDisplay],
@@ -3692,7 +3309,6 @@ fn selected_slash_skills(
     (selected, has_request)
 }
 
-/// Bundled catalog only: user skill names are free text and stay local.
 pub(crate) fn builtin_slash_skill_names(project: &LocalProject, text: &str) -> Vec<&'static str> {
     selected_slash_skills(project, text, None, None)
         .0
@@ -3704,8 +3320,6 @@ pub(crate) fn builtin_slash_skill_names(project: &LocalProject, text: &str) -> V
         .collect()
 }
 
-/// Slash tokens select supplementary instructions. The transcript keeps the
-/// exact message, while every recognized selection shares that complete request.
 fn expand_slash_skills(
     project: &LocalProject,
     text: &str,
@@ -3740,8 +3354,6 @@ fn new_queued_id() -> String {
     format!("q_{}", uuid::Uuid::new_v4())
 }
 
-/// Chip label for a parked message: its text, or an attachment count for an
-/// image/file-only send (which carries no text to show).
 fn queued_label(m: &QueuedMessage) -> String {
     let display_text = m
         .orx
@@ -3814,18 +3426,12 @@ fn persisted_queue_delay(next_retry_at: Option<i64>, now: i64) -> Duration {
     )
 }
 
-/// A planned compaction to run in the background before an automatic resume.
 pub(super) struct ResumeCompaction {
     session_id: String,
     session: StoredChatSession,
     snapshot: String,
 }
 
-/// Reserves a session's turn slot for the duration of `send_message`'s setup.
-/// `claim` inserts a `None` reservation under the `turns` lock iff the session
-/// isn't already busy — closing the check-then-insert race. On drop (early
-/// error / panic) it clears the reservation; call `defuse` once the real abort
-/// handle has replaced it so the running turn's slot survives.
 pub(crate) struct TurnGuard {
     host: Arc<ChatHost>,
     session_id: String,
@@ -3852,7 +3458,6 @@ impl TurnGuard {
         }
     }
 
-    /// `Some` if the slot was free and is now reserved; `None` if already busy.
     pub(crate) async fn claim(
         host: &Arc<ChatHost>,
         session_id: &str,
@@ -3891,8 +3496,6 @@ impl TurnGuard {
         })
     }
 
-    /// Reserve an operation only when no turn or queued user message exists. A
-    /// `Reserved` claim, the automatic turn of a result or news, also waits out a Stop.
     async fn claim_idle(
         host: &Arc<ChatHost>,
         session_id: &str,
@@ -3924,7 +3527,6 @@ impl TurnGuard {
         })
     }
 
-    /// Hand ownership of the slot to the spawned turn — stop clearing it on drop.
     fn defuse(mut self) {
         self.armed = false;
     }
@@ -3969,19 +3571,13 @@ impl Drop for TurnGuard {
     }
 }
 
-/// Who takes a turn slot as its turn gives it up.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SlotHolder {
-    /// The next queued user message.
     Queue,
-    /// What the chat's Claude child began on its own while the slot was taken.
     HeldReply,
     None,
 }
 
-/// RAII registration of a turn's steering sink. An aborted turn's guard can
-/// drop *after* a successor turn registered its own, so drop only detaches its
-/// own channel (the `same_channel` discipline `TurnRoute` uses for events).
 struct SteerRoute {
     host: Arc<ChatHost>,
     session_id: String,
@@ -4065,7 +3661,6 @@ impl ChatHost {
             queue_persistence: std::sync::Mutex::new(()),
             pending_client_turns: std::sync::Mutex::new(HashMap::new()),
             queue_dispatch_suppressed: std::sync::Mutex::new(HashSet::new()),
-            // Until the first pass reads the store, a move from before a restart may wait.
             project_moves_waiting: std::sync::atomic::AtomicBool::new(true),
             project_change: std::sync::OnceLock::new(),
             session_teardown: std::sync::OnceLock::new(),
@@ -4079,8 +3674,6 @@ impl ChatHost {
         }
     }
 
-    /// Record the port `orx up` bound (once, at startup) so plan-mode turns can
-    /// hand it to the `orx mcp` bridge.
     pub fn set_up_port(&self, port: u16) {
         let _ = self.up_port.set(port);
         self.opencode.set_up_port(port);
@@ -4088,7 +3681,6 @@ impl ChatHost {
         self.acp.set_up_port(port);
     }
 
-    /// Record how `orx up` holds a project while a chat becomes a project of its own.
     pub fn set_project_change_guard(&self, guard: project_move::ProjectChangeGuard) {
         let _ = self.project_change.set(guard);
     }
@@ -4101,21 +3693,10 @@ impl ChatHost {
         self.deleting_sessions.lock().unwrap().contains(session_id)
     }
 
-    /// The bound `orx up` port, if this host runs under a server (None in
-    /// contexts with no HTTP surface — the bridge is skipped there).
     pub fn up_port(&self) -> Option<u16> {
         self.up_port.get().copied()
     }
 
-    /// Mint the bridge token and capture that child's immutable Plan policy.
-    /// One token per *child* now, minted at spawn (not per turn): the resident
-    /// claude child — and its bridge — live across turns, so a live plan child
-    /// keeps its token until a config-change/interrupt/crash respawn mints a new
-    /// one. Overwriting on each mint is still correct (a respawn's old child is
-    /// killed first), but the mint site moved to `claude::spawn_client`;
-    /// re-minting while a plan child is live would strand its held bridge
-    /// requests, since `request_permission` equality-checks the token with no
-    /// expiry.
     pub fn mint_gate_token(&self, session_id: &str, plan_mode: bool, bypass: bool) -> String {
         let token = uuid::Uuid::new_v4().to_string();
         self.gate_tokens.lock().unwrap().insert(
@@ -4129,8 +3710,6 @@ impl ChatHost {
         token
     }
 
-    /// Reinstates the token of a child a previous server spawned, which its bridge still
-    /// presents.
     pub fn restore_gate_token(&self, session_id: &str, token: &str, plan_mode: bool, bypass: bool) {
         self.gate_tokens.lock().unwrap().insert(
             session_id.to_string(),
@@ -4142,23 +3721,14 @@ impl ChatHost {
         );
     }
 
-    /// Whether this session's running turn surfaced a bridge card, leaving the flag set.
     pub fn bridge_prompted(&self, session_id: &str) -> bool {
         self.bridge_prompted.lock().unwrap().contains(session_id)
     }
 
-    /// Whether this session's running turn surfaced a bridge card — and clear
-    /// the flag. Consulted by the synthesized-plan-card fallback at turn end.
     pub fn take_bridge_prompted(&self, session_id: &str) -> bool {
         self.bridge_prompted.lock().unwrap().remove(session_id)
     }
 
-    /// Bridge entry point (`POST /api/internal/permissions`): decide one
-    /// blocked tool call from a bridged Claude turn. Plan auto-decides where
-    /// the answer is unambiguous; otherwise this surfaces a card and **blocks until
-    /// the user answers** (or the timeout denies) — the held HTTP response is
-    /// what pauses the claude turn mid-flight. A call posted again with its
-    /// `tool_use_id`, after a restart cut the first, takes over the card it showed.
     pub async fn request_permission(
         self: &Arc<Self>,
         session_id: &str,
@@ -4174,13 +3744,10 @@ impl ChatHost {
             Some(gate) if gate.value == token => gate.plan_mode,
             _ => return Err(anyhow!("unknown or stale gate token")),
         };
-        // A bridge child that outlived its turn has nothing left to approve.
         if !self.is_busy(session_id).await && !self.turn_resuming(session_id).await? {
             return Ok(PermissionDecision::deny(TURN_ENDED));
         }
 
-        // Tier 1 — Plan has a small automatic read/deny policy. Manual and
-        // Accept edits surface whatever Claude delegated to the bridge.
         if plan_mode {
             if let Some(decision) = plan_auto_policy(tool_name, &tool_input) {
                 return Ok(decision);
@@ -4202,8 +3769,6 @@ impl ChatHost {
                 .and_then(Value::as_array)
                 .filter(|q| !q.is_empty())
             {
-                // Every card is up before any is answered, so the user can
-                // move between the questions of one batch.
                 let mut cards = Vec::with_capacity(questions.len());
                 for (index, question) in questions.iter().enumerate() {
                     let input = json!({ "questions": [question] });
@@ -4255,8 +3820,6 @@ impl ChatHost {
         )
     }
 
-    /// Whether the session's turn is one a starting server is about to resume, waiting
-    /// [`RESUMING_TURN_WAIT`] for it to start.
     async fn turn_resuming(&self, session_id: &str) -> Result<bool> {
         let deadline = tokio::time::Instant::now() + RESUMING_TURN_WAIT;
         loop {
@@ -4277,8 +3840,6 @@ impl ChatHost {
         }
     }
 
-    /// Shows the card for a held tool call under `prompt_id`, or takes over the one already
-    /// shown there; a fresh id without one.
     async fn post_permission(
         self: &Arc<Self>,
         session_id: &str,
@@ -4287,7 +3848,6 @@ impl ChatHost {
         tool_input: Value,
         prompt_id: Option<String>,
     ) -> Result<Posted> {
-        // Revalidate after queued approvals.
         let gate_is_current = self
             .gate_tokens
             .lock()
@@ -4319,10 +3879,6 @@ impl ChatHost {
             crate::local::harness::question_prompt(tool_name, Some(&tool_input))
                 .filter(|q| !q.options.is_empty())
         {
-            // Malformed question input — unparseable, or no options at all —
-            // falls through to a permission card instead: options are the
-            // question card's primary interface, and allow/deny on the raw
-            // tool call is a saner fallback than an options-less card.
             WirePrompt {
                 native_id: Some(prompt_id.clone()),
                 tool_input: Some(tool_input),
@@ -4340,10 +3896,6 @@ impl ChatHost {
 
         let is_question = prompt.kind == "question";
         let held = self.post_held_card(session_id, prompt_id, prompt).await?;
-        // A question card answered mid-turn is NOT an exit recourse from plan
-        // mode, so it must not count as "saw a prompt" — a turn that asks a
-        // question and then ends with its plan as plain text still needs the
-        // synthesized plan card. Plan/permission cards keep counting.
         if !is_question {
             self.bridge_prompted
                 .lock()
@@ -4353,14 +3905,12 @@ impl ChatHost {
         Ok(Posted::Held(held))
     }
 
-    /// Shows a card the caller holds a request open on until the user answers it.
     async fn post_held_card(
         self: &Arc<Self>,
         session_id: &str,
         prompt_id: String,
         prompt: WirePrompt,
     ) -> Result<HeldPermission> {
-        // Held before the card shows, so an answer can't arrive with no one waiting for it.
         let held = self.hold_card(session_id, prompt_id.clone());
         self.post_card(session_id, &prompt_id, prompt).await?;
         Ok(held)
@@ -4372,9 +3922,6 @@ impl ChatHost {
         prompt_id: &str,
         prompt: WirePrompt,
     ) -> Result<()> {
-        // The card rides its own assistant message: the running turn owns its
-        // in-flight message's parts (a foreign part appended there would be
-        // clobbered by the turn's next flush).
         let mut msg = WireMessage {
             id: format!("msg_{prompt_id}"),
             role: "assistant".into(),
@@ -4402,8 +3949,6 @@ impl ChatHost {
         Ok(())
     }
 
-    /// A request posted again finds the card it showed before: still open, it waits on it
-    /// once more; answered, the answer went to the request a restart cut off.
     fn take_over_card(
         self: &Arc<Self>,
         session_id: &str,
@@ -4434,7 +3979,6 @@ impl ChatHost {
         ))
     }
 
-    /// Waits on the shown card `prompt_id` for the user's answer.
     fn hold_card(self: &Arc<Self>, session_id: &str, prompt_id: String) -> HeldPermission {
         static NEXT_HELD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let held = NEXT_HELD.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -4467,22 +4011,14 @@ impl ChatHost {
         pending.remove(prompt_id)?.tx
     }
 
-    /// Settle a pending bridge request with the user's decision (the native
-    /// resume path). Err if it's no longer pending — a stale card.
     pub fn settle_permission(&self, prompt_id: &str, decision: PermissionDecision) -> Result<()> {
         let tx = self
             .take_pending_permission(prompt_id)
             .ok_or_else(|| anyhow!("this approval is no longer pending"))?;
-        // A dropped receiver means the request handler already died; its guard
-        // is cleaning the card up, so a lost send is fine.
         let _ = tx.send(decision);
         Ok(())
     }
 
-    /// Whether a bridge approval card of this session is still awaiting the
-    /// user. The claude turn watchdog consults this: a child held on the
-    /// `orx mcp` long-poll is silently blocked *by design* (user think-time is
-    /// unbounded), so the no-output timeout must not kill it.
     pub fn has_pending_permission(&self, session_id: &str) -> bool {
         self.pending_permissions
             .lock()
@@ -4491,9 +4027,6 @@ impl ChatHost {
             .any(|p| p.session_id == session_id)
     }
 
-    /// Deny-and-unblock every pending bridge request of a session. Called when
-    /// its turn ends or is interrupted: the bridge child dies with the turn,
-    /// and a card left pending would strand its long-poll forever.
     fn cancel_pending_permissions(&self, session_id: &str) {
         let drained: Vec<_> = {
             let mut map = self.pending_permissions.lock().unwrap();
@@ -4511,9 +4044,6 @@ impl ChatHost {
         }
     }
 
-    /// The per-session `respond` lock, created on first use. The map only grows
-    /// (one small `Arc<Mutex>` per session ever answered) — negligible for a
-    /// single `orx up` process's session count.
     async fn respond_lock(&self, session_id: &str) -> Arc<Mutex<()>> {
         self.respond_locks
             .lock()
@@ -4545,17 +4075,10 @@ impl ChatHost {
         }
     }
 
-    /// Publish an arbitrary named event onto the SSE broadcast that `/api/events`
-    /// forwards. Used by non-chat features (e.g. the data-dir move) that want to
-    /// stream progress to the UI without standing up a second channel.
     pub fn emit_event(&self, name: &'static str, data: Value) {
         self.emit(name, data);
     }
 
-    /// Shut down both harness hosts' long-lived child processes. They respawn
-    /// lazily on the next turn — used after a data-dir move so a child that
-    /// captured the old path (Codex hard-pins `$ORX_DATA_DIR` at spawn) comes
-    /// back resolving the new one.
     pub async fn shutdown_harnesses(&self) {
         self.opencode.shutdown().await;
         self.codex.shutdown().await;
@@ -4588,15 +4111,11 @@ impl ChatHost {
         self.turns.lock().await.keys().cloned().collect()
     }
 
-    /// What will pick each idle chat back up: its agent's background tasks and
-    /// its delegates still working or waiting themselves, as `{count, since, tasks}`
-    /// by chat id.
     pub async fn waiting_on(&self) -> Result<HashMap<String, Value>> {
         let background = self.claude.background_tasks().await;
         let busy = self.busy_sessions().await;
         let store = Store::open()?;
 
-        // When each chat's own work began: its background tasks or its running turn.
         let mut active: HashMap<String, i64> = background
             .iter()
             .map(|(id, (_, since))| (id.clone(), *since))
@@ -4609,7 +4128,6 @@ impl ChatHost {
             *first = (*first).min(started);
         }
 
-        // A delegate at work keeps its delegator waiting, up the chain, since the earliest start below it.
         let mut delegates: HashMap<String, BTreeSet<String>> = HashMap::new();
         let mut queue: Vec<String> = active.keys().cloned().collect();
         while let Some(id) = queue.pop() {
@@ -4657,9 +4175,6 @@ impl ChatHost {
             .collect()
     }
 
-    /// Stop one thing `chat_id` waits on: a delegate chat and the chats it
-    /// delegated to, or one of its agent's background tasks. `Ok(false)` when
-    /// neither is running.
     pub async fn stop_background(self: &Arc<Self>, chat_id: &str, task_id: &str) -> Result<bool> {
         let store = Store::open()?;
         if store.delegation(task_id)?.parent.as_deref() != Some(chat_id) {
@@ -4693,9 +4208,6 @@ impl ChatHost {
             .await;
     }
 
-    /// Stop every active turn for server shutdown without marking it cancelled,
-    /// leaving it for the next start to resume.
-    /// Stops run together so shutdown waits on the slowest agent, not the sum.
     pub async fn stop_for_shutdown(self: &Arc<Self>) {
         let sessions = self.busy_sessions().await;
         let stops = sessions.iter().map(|session_id| async move {
@@ -4706,8 +4218,6 @@ impl ChatHost {
         futures::future::join_all(stops).await;
     }
 
-    /// Resume each turn the last server left to resume on its own, then run the queues waiting
-    /// behind them.
     pub async fn resume_quit_turns(self: &Arc<Self>) {
         self.resuming_quit_turns
             .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -4751,8 +4261,6 @@ impl ChatHost {
         self.turns.lock().await.contains_key(session_id)
     }
 
-    /// Run `f` only if none of `session_ids` has a turn, holding the turn map so none can start
-    /// until it returns.
     pub async fn while_idle<T>(
         &self,
         session_ids: &[String],
@@ -4769,9 +4277,6 @@ impl ChatHost {
         f()
     }
 
-    /// Stop admitting turns for a restart into an update unless it would stop work
-    /// ([`Self::stopped_by_restart`]). Every admission claims under the turn map's lock, so
-    /// none can slip in after this check.
     pub async fn stop_admitting_unless_restart_stops(&self) -> bool {
         let turns = self.turns.lock().await;
         let idle = self.restart_stops(&turns).is_empty();
@@ -4781,14 +4286,11 @@ impl ChatHost {
         idle
     }
 
-    /// The chats whose work a restart into an update would cut short.
     pub async fn stopped_by_restart(&self) -> HashSet<String> {
         let turns = self.turns.lock().await;
         self.restart_stops(&turns)
     }
 
-    /// Chats with a turn, a queued message or an approval, save those whose work the next
-    /// server resumes on their kept agent.
     fn restart_stops(&self, turns: &HashMap<String, TurnState>) -> HashSet<String> {
         let mut sessions: HashSet<String> = turns.keys().cloned().collect();
         sessions.extend(
@@ -4811,9 +4313,6 @@ impl ChatHost {
         sessions
     }
 
-    /// Leaves the turns that resume to the next server, which goes on from each one's last
-    /// checkpoint, so nothing more is recorded about them; the rest stop as for a quit, agents
-    /// included. No other kept child stops from here on.
     pub async fn hand_off(self: &Arc<Self>) {
         self.stop_admitting();
         let stopped = self.stopped_by_restart().await;
@@ -4825,7 +4324,6 @@ impl ChatHost {
             self.end_agents(session_id).await;
         });
         futures::future::join_all(stops).await;
-        // The next server would adopt an agent still doing the work its turn gave up.
         adoption::stop_kept(
             |owner| match owner {
                 Some(
@@ -4846,7 +4344,6 @@ impl ChatHost {
         }
     }
 
-    /// Ends the chat's agent, whichever harness runs it.
     pub(crate) async fn end_agents(&self, session_id: &str) {
         self.claude.kill_session(session_id).await;
         self.codex.kill_session(session_id).await;
@@ -4854,13 +4351,11 @@ impl ChatHost {
         self.acp.stop(session_id).await;
     }
 
-    /// Stop admitting turns, including the next queued message of a turn that ends from here on.
     pub fn stop_admitting(&self) {
         self.exiting
             .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
-    /// Give up every turn lease this process holds, so the next start recovers its turns at once.
     pub fn release_turn_leases(&self) {
         let claims = std::mem::take(&mut *self.durable_turns.lock().unwrap());
         let Ok(store) = Store::open() else {
@@ -4871,7 +4366,6 @@ impl ChatHost {
         }
     }
 
-    /// Whether the turn ending in `session_id` hands its slot to the next queued message.
     fn drains_queue(&self, session_id: &str) -> bool {
         if self.exiting.load(std::sync::atomic::Ordering::SeqCst) {
             return false;
@@ -4947,9 +4441,6 @@ impl ChatHost {
         })
     }
 
-    /// The session's parked messages, oldest first — for the reload snapshot.
-    /// Parked messages in run order, then steers the running turn's agent has
-    /// not read yet (`dispatchState: "steering"`).
     pub fn queued_items(&self, session_id: &str) -> Vec<Value> {
         let settings = self
             .steering
@@ -5112,7 +4603,6 @@ impl ChatHost {
         }
     }
 
-    /// Dispatches the session's queue after `delay` if the chat is idle then.
     fn kick_queue(self: &Arc<Self>, session_id: String, delay: Duration) {
         let host = self.clone();
         tokio::spawn(async move {
@@ -5137,7 +4627,6 @@ impl ChatHost {
         });
     }
 
-    /// Claim tokens of this process's running turns, whose leases its own expiry must spare.
     pub(crate) fn held_turn_leases(&self) -> Vec<String> {
         self.durable_turns
             .lock()
@@ -5147,8 +4636,6 @@ impl ChatHost {
             .collect()
     }
 
-    /// Resumes or recovers the turns whose server is gone, once their lease expires. A
-    /// handing-off server leaves them to its successor.
     pub async fn reconcile_expired_turn_leases(self: &Arc<Self>) -> Result<()> {
         if crate::keep::handing_off() {
             return Ok(());
@@ -5159,9 +4646,6 @@ impl ChatHost {
         Ok(())
     }
 
-    /// Register the running turn's steering sink. The returned guard
-    /// deregisters on drop (including task abort mid-turn), so a send between
-    /// turns can never be handed to a dead turn.
     fn register_steering(
         self: &Arc<Self>,
         session_id: &str,
@@ -5191,11 +4675,6 @@ impl ChatHost {
         }
     }
 
-    /// Persist a steer as a queued message before the running turn gets it,
-    /// held out of dispatch while it is pending. The agent reading it
-    /// ([`Self::forget_steer`]) removes the row; anything else that loses it
-    /// ([`Self::release_steer`]) lets it run as an ordinary queued message, as
-    /// does a restart, unless the turn resumes and holds it again ([`Self::hold_steers`]).
     pub(crate) fn queue_steer(
         &self,
         session_id: &str,
@@ -5215,9 +4694,6 @@ impl ChatHost {
         let id = message.id.clone();
         let client_turn_id = format!("ct_{}", uuid::Uuid::new_v4());
         let steer_client_turn_id = message.client_turn_id.clone();
-        // The raw text: the queue path expands slash-skills itself. What orx
-        // wrote is the agent's text, which no path expands, and keeps how it
-        // is shown.
         let orx: Vec<OrxDisplay> = message
             .orx
             .iter()
@@ -5277,11 +4753,9 @@ impl ChatHost {
             .lock()
             .unwrap()
             .insert(session_id.to_string(), crate::store::now_ms());
-        // The row is saved; a failed reload only delays its bubble until the next one.
         if let Err(error) = self.refresh_persisted_queue_locked(session_id, store) {
             eprintln!("orx up: could not reload the queue of chat {session_id}: {error}");
         }
-        // Queued from here on: `Err` must mean the message was not, so a receipt failure only logs.
         if let Some(id) = steer_client_turn_id.as_deref() {
             if let Err(error) = store.finish_steer(session_id, id) {
                 eprintln!(
@@ -5292,7 +4766,6 @@ impl ChatHost {
         Ok(())
     }
 
-    /// Whether a steer is still waiting for the agent to read it.
     pub fn steer_pending(&self, session_id: &str, steer_id: &str) -> bool {
         self.pending_steers
             .lock()
@@ -5301,8 +4774,6 @@ impl ChatHost {
             .is_some_and(|pending| pending.iter().any(|steer| steer.id == steer_id))
     }
 
-    /// Holds again the steers a kept agent was handed before a restart, so its reading one
-    /// records it rather than the queue running it. A steer whose row is gone was read.
     pub(crate) fn hold_steers(
         &self,
         session_id: &str,
@@ -5332,7 +4803,6 @@ impl ChatHost {
         Ok(held)
     }
 
-    /// Whether the chat got a steer sent at or after `since` (ms).
     pub fn steered_since(&self, session_id: &str, since: i64) -> bool {
         self.last_steered_at
             .lock()
@@ -5341,8 +4811,6 @@ impl ChatHost {
             .is_some_and(|at| *at >= since)
     }
 
-    /// The agent read the steer and the transcript holds it, so its queued row
-    /// goes. False when the row could not be deleted and is still pending.
     pub fn forget_steer(&self, session_id: &str, steer_id: &str) -> bool {
         let _mutation = self.queue_persistence.lock().unwrap();
         if !self.steer_pending(session_id, steer_id) {
@@ -5361,14 +4829,12 @@ impl ChatHost {
         true
     }
 
-    /// The agent will never read the steer: it runs as a queued message instead.
     pub fn release_steer(self: &Arc<Self>, session_id: &str, steer_id: &str) {
         if self.take_pending_steer(session_id, steer_id) {
             self.requeue_released_steers(session_id);
         }
     }
 
-    /// Releases every pending steer of `session_id` whose id is not in `keep`.
     pub(crate) fn release_steers_except(
         self: &Arc<Self>,
         session_id: &str,
@@ -5389,8 +4855,6 @@ impl ChatHost {
         }
     }
 
-    /// Every unread steer of the session goes back to the queue: its agent
-    /// process ended or its turn was stopped.
     pub fn release_steers(self: &Arc<Self>, session_id: &str) {
         if self
             .pending_steers
@@ -5424,8 +4888,6 @@ impl ChatHost {
         self.resume_persisted_queues();
     }
 
-    /// Drop every parked message for a session being deleted. Emits an
-    /// empty `chat.queued` only if there was something to clear.
     pub fn clear_queue(&self, session_id: &str) -> Result<()> {
         let _mutation = self.queue_persistence.lock().unwrap();
         self.queue_dispatch_cancelled
@@ -5482,7 +4944,6 @@ impl ChatHost {
         Ok(())
     }
 
-    /// Remove one parked message by id (the ✕ on a queued chip).
     pub fn cancel_queued(self: &Arc<Self>, session_id: &str, item_id: &str) -> Result<bool> {
         let _mutation = self.queue_persistence.lock().unwrap();
         let store = Store::open()?;
@@ -5534,7 +4995,6 @@ impl ChatHost {
         Ok(removed)
     }
 
-    /// Reset an exhausted queued delivery and resume the same persisted item.
     pub fn retry_queued(self: &Arc<Self>, session_id: &str, item_id: &str) -> Result<bool> {
         let _mutation = self.queue_persistence.lock().unwrap();
         if self
@@ -5596,7 +5056,6 @@ impl ChatHost {
         Ok(true)
     }
 
-    /// Promote a parked queued message into the running turn as a live steer.
     pub async fn steer_queued(
         self: &Arc<Self>,
         session_id: &str,
@@ -5768,16 +5227,6 @@ impl ChatHost {
         Ok(SteerQueuedOutcome::Steered)
     }
 
-    /// Dispatch the oldest parked message into a slot its releaser left
-    /// `Draining`. An idle slot is left alone: claiming it just to look would
-    /// refuse a fork or send that lands in between. Each queued request keeps
-    /// its browser idempotency key and becomes one durable turn in original
-    /// order. Boxed return: `drain_queue` →
-    /// `send_message_showing` → (spawned) `drain_queue` is an async recursion
-    /// cycle the auto-`Send` solver can't close on its own, so we assert the
-    /// boxed future is `Send` to break it.
-    /// Stops the running turn and runs this message next on `agent`, ahead of
-    /// anything already queued, which follows on `agent` too.
     #[expect(clippy::too_many_arguments)]
     pub async fn take_over(
         self: &Arc<Self>,
@@ -5857,7 +5306,6 @@ impl ChatHost {
             })?;
             self.refresh_persisted_queue_locked(session_id, &store)?;
         }
-        // Ending the turn hands the slot to the queue, now led by this message.
         let stopped = match running {
             Some(turn_id) => {
                 self.stop_turn(session_id, StopMode::TakeOver(turn_id))
@@ -5875,9 +5323,6 @@ impl ChatHost {
         })
     }
 
-    /// Switches agents for the takeover `item_id` in the slot the queue holds.
-    /// Messages queued behind it were written for the old agent, so they drop
-    /// their settings and run on the new agent's.
     async fn take_over_agent(
         self: &Arc<Self>,
         session_id: &str,
@@ -5887,7 +5332,6 @@ impl ChatHost {
         let session = Store::open()?
             .get_chat_session(session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))?;
-        // A retry after a restart finds the switch done and still rewrites the queue.
         let switched = if session.harness == agent.harness && session.profile_id == agent.profile {
             None
         } else {
@@ -5935,7 +5379,6 @@ impl ChatHost {
                 guard.release().await;
                 return;
             }
-            // Scope the guard: a std mutex must never be held across an await.
             let (item, dispatch_cleanup) = {
                 let _mutation = self.queue_persistence.lock().unwrap();
                 let cancelled = self
@@ -6178,13 +5621,6 @@ impl ChatHost {
         })
     }
 
-    /// Deliver a message into the session's *running* turn. Falls back to
-    /// [`send_message`](Self::send_message) — a fresh turn when idle, the
-    /// parked queue when busy — whenever the live turn can't take it, notably
-    /// attachments (they need the on-disk preamble only a full turn builds)
-    /// and changed composer settings, which apply only at a turn boundary.
-    /// `orx` shows a message orx or another chat's agent wrote, whose agent
-    /// reads `text`.
     #[expect(clippy::too_many_arguments)]
     pub async fn steer_message(
         self: &Arc<Self>,
@@ -6300,7 +5736,6 @@ impl ChatHost {
         .map(Some)
     }
 
-    /// Persist the user message and run one harness turn in the background.
     #[expect(clippy::too_many_arguments)]
     pub async fn send_message(
         self: &Arc<Self>,
@@ -6364,7 +5799,6 @@ impl ChatHost {
             orx: orx.into_iter().collect(),
             ..message_transcript(&text, &annotations)
         };
-        // Sending once the account is back starts the chat's stopped timer again.
         let restarts_timer = {
             let store = Store::open()?;
             match store.get_chat_session(session_id)? {
@@ -6762,10 +6196,6 @@ impl ChatHost {
         }
     }
 
-    /// Re-sample a turn as a new fork, leaving the existing branch intact.
-    ///
-    /// Forks share the session's git worktree, so a re-sampled turn starts from
-    /// whatever files the previous one left behind.
     pub async fn fork_turn(
         self: &Arc<Self>,
         session_id: &str,
@@ -6784,10 +6214,6 @@ impl ChatHost {
         let anchor_parts: Vec<WirePart> = serde_json::from_str(&anchor.parts_json)?;
         let text = match &kind {
             ForkKind::Edit(edited) => edited.trim().to_string(),
-            // A retry re-asks the anchor's question *plus* whatever the user
-            // steered into the reply being re-sampled: those parts ride the
-            // assistant message, so taking only the anchor would silently
-            // re-run the pre-steer prompt.
             ForkKind::Retry => {
                 let steered: Vec<WirePart> = serde_json::from_str(&target.parts_json)?;
                 anchor_parts
@@ -6806,12 +6232,9 @@ impl ChatHost {
             .map(|text| TextAnnotation { text })
             .collect::<Vec<_>>();
         let attachments = match &kind {
-            // An edited message replaces the original outright, attachments
-            // included; a retry re-asks the same question, files and all.
             ForkKind::Edit(_) => Vec::new(),
             ForkKind::Retry => replayed_attachments(&anchor_parts)?,
         };
-        // What orx wrote is re-sent as its agent first read it, not as shown.
         let orx_input = match kind {
             ForkKind::Retry if anchor_parts.iter().any(|part| part.orx.is_some()) => store
                 .chat_turn_for_user_message(session_id, &anchor.id)?
@@ -6825,8 +6248,6 @@ impl ChatHost {
             .await
             .ok_or_else(|| anyhow!("session is busy — interrupt it first"))?;
         let (leaf, display) = match &kind {
-            // A retry keeps the user message and adds a reply beside the one it
-            // already has, so the fork point is the user message itself.
             ForkKind::Retry => (
                 Some(anchor.id.clone()),
                 TranscriptDisplay {
@@ -6889,10 +6310,6 @@ impl ChatHost {
                 },
             )
             .await;
-        // Nothing ran, so put the branch back: a rewound session with no turn
-        // behind it silently continues from the older harness thread. Best-effort
-        // and harness id first, because a half-applied restore that kept the
-        // rewind is worse than either end state.
         let started = matches!(&submitted, Ok(TurnSubmission::Started(_)));
         if !started {
             if forks || rewind.is_some() {
@@ -6912,13 +6329,7 @@ impl ChatHost {
         submitted.map(|_| started)
     }
 
-    /// Show a different fork of a turn. The whole branch under `leaf_id` comes
-    /// with it, and the harness is rewound to where that branch ended so the
-    /// next message continues what is on screen.
     pub async fn select_branch(self: &Arc<Self>, session_id: &str, leaf_id: &str) -> Result<()> {
-        // Hold the turn slot for the rewrite. A turn is already appending onto
-        // the current leaf, and `turns` alone would miss one running in another
-        // `orx up` — either way its reply would graft onto the branch we moved to.
         let _guard = TurnGuard::claim(self, session_id, None)
             .await
             .ok_or_else(|| anyhow!("session is busy — interrupt it first"))?;
@@ -6940,9 +6351,6 @@ impl ChatHost {
             }
             BranchResume::Replay => store.set_chat_session_native_id(session_id, None)?,
             BranchResume::Rewind => {
-                // The id this branch ended at lives on its newest assistant message;
-                // a branch tipped by an unanswered user message resumes from that
-                // turn's own base.
                 let resume = active_path(&messages, Some(tip.id.as_str()))
                     .into_iter()
                     .rev()
@@ -6968,8 +6376,6 @@ impl ChatHost {
         Ok(())
     }
 
-    /// Stops the chat's resident agent before its branch moves, so the next
-    /// turn resumes the selected fork. Call while holding the turn slot.
     async fn leave_branch(&self, session: &StoredChatSession) -> Result<()> {
         match crate::local::harness::branch_resume(&session.harness) {
             BranchResume::Fork => self.claude.stop_idle(&session.id).await?,
@@ -6979,7 +6385,6 @@ impl ChatHost {
         Ok(())
     }
 
-    /// Starts a turn with messages orx writes, each shown under its sender.
     async fn send_orx_messages(
         self: &Arc<Self>,
         session_id: &str,
@@ -7016,9 +6421,6 @@ impl ChatHost {
         .await
     }
 
-    /// Persists one displayed user turn, then expands and contextualizes each
-    /// raw annotated message separately for the harness. `transcript_text`
-    /// overrides the displayed text; an empty override records no user message.
     async fn send_message_showing(
         self: &Arc<Self>,
         session_id: &str,
@@ -7109,10 +6511,6 @@ impl ChatHost {
         {
             return Err(anyhow!("this agent activates Plan through permissions"));
         }
-        // Atomically claim the session's turn slot: the busy-check and the
-        // reservation happen under one lock so two concurrent sends (or a
-        // send racing a /respond resume) can't both spawn a turn against the
-        // same session. `_guard` releases the reservation on any early error.
         let (mut guard, mut pending_client_turn) = match admission {
             TurnAdmission::Preclaimed(guard) | TurnAdmission::FlagWake(guard) => (guard, None),
             TurnAdmission::RejectIfBusy | TurnAdmission::Recovery { .. } => {
@@ -7172,7 +6570,6 @@ impl ChatHost {
                     .unwrap()
                     .get(session_id)
                     .is_some_and(|queue| !queue.is_empty());
-                // A re-sampled turn can't wait in the queue, so it tries the account anyway.
                 let limited = matches!(images, TurnAttachments::Uploaded(_))
                     && store
                         .usage_limit(&session.harness, session.profile_id.as_deref())?
@@ -7184,9 +6581,6 @@ impl ChatHost {
                     if matches!(turns.get(session_id), Some(TurnState::Cancelling)) {
                         return Err(anyhow!("session is stopping — send again once it is idle"));
                     }
-                    // The queue re-sends from the original upload; a re-sampled
-                    // turn holds already-saved files and claims its slot up front
-                    // rather than parking.
                     let TurnAttachments::Uploaded(images) = images else {
                         return Err(anyhow!("a re-sampled turn cannot be queued"));
                     };
@@ -7213,8 +6607,6 @@ impl ChatHost {
                             .get_chat_session(session_id)?
                             .ok_or_else(|| anyhow!("chat session not found"))?;
                         let reset_pending = plan_reset_pending(&current, plan_mode);
-                        // Every busy send carries the composer's plan state, so
-                        // only write when it actually moves.
                         if current.plan_mode != plan_mode
                             || current.plan_reset_pending != reset_pending
                         {
@@ -7342,8 +6734,6 @@ impl ChatHost {
             }
             session.reasoning_level = overrides.reasoning_level.clone();
         }
-        // Composer selections are sticky: an override that differs from the
-        // stored value is persisted so the next turn (and a reload) keep it.
         if overrides.clear_model && session.model.is_some() {
             store.set_chat_session_model_value(&session.id, None)?;
             session.model = None;
@@ -7417,9 +6807,6 @@ impl ChatHost {
             session.permission_mode = Some(mode.clone());
             changes.insert(session_id.to_string(), (revision, mode));
         }
-        // Normalize an unknown legacy value to the provider's current default.
-        // Incoming values were rejected above; this branch is only stored data
-        // from an older build or a manually edited database.
         let effective_permission = crate::local::harness::effective_permission_id(
             &session.harness,
             session.permission_mode.as_deref(),
@@ -7461,8 +6848,6 @@ impl ChatHost {
                 session.reasoning_level = Some(level);
             }
         }
-        // Activity unarchives (Claude-desktop behavior): a session being talked
-        // to shouldn't stay hidden from the default Recents view.
         if session.archived && !flag_wake {
             store.set_chat_session_archived(&session.id, false)?;
             session.archived = false;
@@ -7473,9 +6858,6 @@ impl ChatHost {
             .map(|orx| orx.text.as_str())
             .or(transcript_text.as_deref())
             .unwrap_or(&text);
-        // The input auto-titling runs on — set only on the first message.
-        // Owned because the title carries what the user typed, not the expanded
-        // harness prompt built from its selected slash skills.
         let mut title_seed = None;
         if session.title.is_none() {
             let titled_text = if saved_images.is_empty() {
@@ -7483,15 +6865,11 @@ impl ChatHost {
             } else {
                 without_attachment_tokens(display_text)
             };
-            // First *non-empty* line: a message that opens with a blank line
-            // would otherwise write no placeholder at all, leaving `title` NULL
-            // so every later message re-ran the whole first-message path.
             let first_line = titled_text
                 .lines()
                 .find(|l| !l.trim().is_empty())
                 .unwrap_or("")
                 .trim();
-            // Text only: an attachment-only message has nothing to name from.
             title_seed = (!first_line.is_empty()).then(|| titled_text.to_string());
             let mut title: String = first_line.chars().take(64).collect();
             if first_line.chars().count() > 64 {
@@ -7499,7 +6877,6 @@ impl ChatHost {
                 title.push('…');
             }
             if title.is_empty() && !saved_images.is_empty() {
-                // Title an attachment-only message after its first non-picture file (the "upload my paper" flow).
                 title = saved_images
                     .iter()
                     .find(|a| {
@@ -7515,9 +6892,6 @@ impl ChatHost {
         }
 
         let parts = transcript_parts(display_text, &orx, &saved_images, &transcript_annotations);
-        // A resume whose transcript text is empty (e.g. a note-less plan
-        // approval) records no user message: the resolved card already tells
-        // that part of the story, and an empty bubble would just be noise.
         let user_msg = if !record_user_message || parts.is_empty() {
             None
         } else {
@@ -7535,8 +6909,6 @@ impl ChatHost {
             &store,
             session.active_leaf_id.as_deref(),
         )?);
-        // Slash-skills: the transcript keeps the `/name` the user typed; the
-        // harness gets the expanded prompt. What orx writes is never a command.
         let worktree =
             crate::local::git::existing_session_worktree_path(&store, &project, &session.id)?;
         if prepared_input.is_none() && orx.is_empty() {
@@ -7545,8 +6917,6 @@ impl ChatHost {
                     .await;
             }
         }
-        // A command keeps its leading `/`, and what orx writes keeps its
-        // leading `[orx]`; any other message carries the ref an agent cites it by.
         let message_ref = user_msg
             .as_ref()
             .filter(|_| {
@@ -7580,9 +6950,6 @@ impl ChatHost {
                 expanded,
             )
         });
-        // Harnesses take plain text; attachments ride as on-disk paths every
-        // CLI can open with its own file-reading tool (Read handles PDFs and
-        // images alike).
         if !saved_images.is_empty() {
             let list: String = saved_images
                 .iter()
@@ -7616,8 +6983,6 @@ impl ChatHost {
                 })
             })
             .transpose()?;
-        // A continuation's output already reached the agent's own transcript;
-        // recovering it means continuing, never re-sending an empty prompt.
         let delivery = if continuation {
             DeliveryState::Accepted
         } else {
@@ -7797,7 +7162,6 @@ impl ChatHost {
         let harness = ctx.harness.clone();
         let model = ctx.model.clone();
         let profile = ctx.profile.clone();
-        // A resumed turn goes on with its execution, attempt and target events from its checkpoint.
         let resumed = ctx.resume.is_some();
         if resumed {
             let path = target_event_path(&sid, &ctx.assistant.id);
@@ -7914,7 +7278,6 @@ impl ChatHost {
                     if crate::local::harness::failure_cause(&kind, &message)
                         == Some(crate::local::harness::FailureCause::UsageLimit)
                     {
-                        // A reset already past is unknown: holding until it would retry at once.
                         limited_until = ctx
                             .usage_reset_at
                             .or_else(|| {
@@ -7982,7 +7345,6 @@ impl ChatHost {
         Ok(TurnSubmission::Started(turn_id))
     }
 
-    /// Turn cleanup: drop the handle, bump the session, broadcast idle.
     async fn finish_turn(
         self: &Arc<Self>,
         session_id: &str,
@@ -8002,8 +7364,6 @@ impl ChatHost {
         if !should_finish {
             return;
         }
-        // Any bridge card still pending belongs to the turn that just ended —
-        // deny it so the (dying) bridge child's long-poll unblocks.
         self.cancel_pending_permissions(session_id);
         let (session, delegator) = if let Ok(store) = Store::open() {
             let _ = store.touch_chat_session(session_id);
@@ -8051,10 +7411,6 @@ impl ChatHost {
         }
     }
 
-    /// Records what a resident Claude child wrote on its own after its turn
-    /// ended, such as its reply once a background task finished, as a turn with
-    /// no user message. While the chat is busy the lines wait: its next Claude
-    /// turn folds them in, or the slot passes to them as its turn ends.
     pub(crate) async fn record_continuation(self: &Arc<Self>, session_id: &str) {
         let Some(mut guard) = TurnGuard::claim(self, session_id, None).await else {
             return;
@@ -8066,7 +7422,6 @@ impl ChatHost {
         self.record_claimed_continuation(session_id, guard).await;
     }
 
-    /// Records the segment `claim_continuation` marked, in the slot `guard` holds.
     async fn record_claimed_continuation(self: &Arc<Self>, session_id: &str, guard: TurnGuard) {
         let request = SendTurnRequest {
             messages: Vec::new(),
@@ -8090,11 +7445,6 @@ impl ChatHost {
         }
     }
 
-    /// Gives up a turn slot under the turn map's lock: to the next queued
-    /// message when `drains`, else to a segment the chat's `claude` child began
-    /// on its own meanwhile, claiming it, else frees it. Claiming before the slot
-    /// reads as free leaves no later check to take it from whoever claims next.
-    /// Publish the busy state before unlocking so the next turn cannot overtake it.
     fn pass_slot(
         &self,
         turns: &mut HashMap<String, TurnState>,
@@ -8139,9 +7489,6 @@ impl ChatHost {
         }
     }
 
-    /// Records the segment [`Self::pass_slot`] passed the slot to. Not
-    /// async: the recording turn's own release leads back here, and the
-    /// compiler cannot prove such a cycle of futures `Send`.
     fn record_held_continuation(self: &Arc<Self>, session_id: &str) {
         let chat = self.clone();
         let session_id = session_id.to_string();
@@ -8151,15 +7498,10 @@ impl ChatHost {
         });
     }
 
-    /// Abort an in-flight turn. Child processes die via kill_on_drop; the
-    /// opencode adapter additionally gets a native abort so the serve process
-    /// stops generating. Returns whether a turn (or a reservation) was
-    /// actually aborted — `false` means the session was already idle.
     pub async fn interrupt(self: &Arc<Self>, session_id: &str) -> Result<bool> {
         self.stop_turn(session_id, StopMode::Cancel).await
     }
 
-    /// [`Self::interrupt`] for a chat someone stopped, holding its results and news until its next turn.
     pub async fn interrupt_and_hold(self: &Arc<Self>, session_id: &str) -> Result<bool> {
         self.stop_turn(session_id, StopMode::Hold).await
     }
@@ -8179,7 +7521,6 @@ impl ChatHost {
                     return Ok(false);
                 }
             }
-            // Under `turns`, so a turn starting now cannot clear the hold this Stop sets.
             if user || mode == StopMode::Hold {
                 self.stopped.lock().unwrap().insert(session_id.to_string());
             }
@@ -8191,7 +7532,6 @@ impl ChatHost {
             let Some(state) = turns.get_mut(session_id) else {
                 return Ok(false);
             };
-            // A queued message still starting is the next turn this Stop hands over to.
             if mode == StopMode::User
                 && matches!(state, TurnState::Reserved { .. })
                 && self
@@ -8393,8 +7733,6 @@ impl ChatHost {
                 } else {
                     true
                 };
-                // Surface retained/unknown steers on the stopped turn before removing their
-                // queued copies so nothing vanishes silently and OpenCode cannot run them twice.
                 for steer in &read_steers {
                     host.forget_steer(&session_id, &steer.id);
                 }
@@ -8402,11 +7740,8 @@ impl ChatHost {
                     for steer in retained_steers.iter().chain(&unknown_steers) {
                         host.forget_steer(&session_id, &steer.id);
                     }
-                    // A steer the aborted turn was still handing over runs next instead.
                     host.release_steers(&session_id);
                 } else {
-                    // Recording the stop notice failed: durably mark retained/unknown rows as
-                    // blocked so a restart cannot reload them as dispatchable queue entries.
                     let mut still_held = HashSet::new();
                     for steer in &retained_steers {
                         let reason = format!(
@@ -8457,11 +7792,9 @@ impl ChatHost {
                     let _ = host.block_stop_steer(&session_id, &steer.id, &reason);
                 }
             }
-            // Settle dead native requests after the final flush, before a new turn can start.
             let _ = host.resolve_stale_prompts(&session_id, true);
             if user {
                 host.record_interruption(&session_id);
-                // Before the queue takes the slot, so cleanup can't cut the next turn's delegations.
                 host.stop_delegates_of_stopped(&session_id).await;
             }
             host.finish_turn(&session_id, None, user).await;
@@ -8470,9 +7803,6 @@ impl ChatHost {
         Ok(true)
     }
 
-    /// Stop `id`'s delegates and every delegate below them, returning those
-    /// that were running. A stop is no news to the chat that delegated; an
-    /// answer that came before it still is.
     pub async fn stop_delegates(self: &Arc<Self>, id: &str) -> Result<Vec<String>> {
         let store = Store::open()?;
         let mut stopped = Vec::new();
@@ -8499,8 +7829,6 @@ impl ChatHost {
         Ok(())
     }
 
-    /// Best-effort like the marker: the chat's own turn is stopped either way.
-    /// Boxed to break the `stop_turn` → `stop_delegates` → `stop_turn` cycle.
     fn stop_delegates_of_stopped<'a>(
         self: &'a Arc<Self>,
         session_id: &'a str,
@@ -8512,11 +7840,6 @@ impl ChatHost {
         })
     }
 
-    /// Adds steers the agent read just before a stop to the stopped turn's reply, where the
-    /// turn itself would have shown them.
-    /// Durably marks a pending steer's persisted queue row as blocked (non-dispatchable)
-    /// when a stop notice could not be written to the transcript, so a restart cannot reload
-    /// it as a dispatchable entry.
     pub(crate) fn block_stop_steer(&self, session_id: &str, steer_id: &str, reason: &str) -> bool {
         let _mutation = self.queue_persistence.lock().unwrap();
         let blocked = Store::open().and_then(|store| {
@@ -8634,9 +7957,6 @@ impl ChatHost {
         }
     }
 
-    /// The marker a user Stop leaves in the transcript. The dashboard hides the
-    /// standalone row, but history consumers use it to tell a stopped turn
-    /// from a silent one.
     fn record_interruption(&self, session_id: &str) {
         let mut msg = WireMessage {
             id: format!("msg_{}", uuid::Uuid::new_v4()),
@@ -8680,38 +8000,13 @@ impl ChatHost {
         }
     }
 
-    /// Answer an interactive prompt (plan / permission / question) and resume.
-    ///
-    /// `ChatHost` owns the harness-agnostic orchestration — locate the
-    /// unresolved card, mark it resolved, broadcast — but the *harness* decides
-    /// (and, for inline-approval harnesses, performs) how the answer flows back,
-    /// via [`Harness::resume_from_prompt`]. That split is deliberate: Claude ends
-    /// its turn on a prompt and resumes with a new user message
-    /// ([`ResumeAction::SendMessage`]), while OpenCode is still mid-turn, paused
-    /// over its serve session, and the reply is POSTed to that live process
-    /// ([`ResumeAction::Handled`]) — so a busy session is *expected* there and
-    /// must not be rejected.
     pub async fn respond(self: &Arc<Self>, mut req: PromptAnswer) -> Result<()> {
-        // Serialize answers to one session: the load→deliver→resolve sequence
-        // below is non-idempotent (an inline reply POSTs to the live harness), so
-        // two racing `respond`s (a double-click, two tabs) must not interleave.
-        // The loser waits, then finds the card already resolved and no-ops. Held
-        // for the whole critical section.
         let gate = self.respond_lock(&req.session_id).await;
         let _gate = gate.lock().await;
 
-        // Load the session and the *unresolved* prompt card (full WirePrompt, so
-        // the harness can read its reply target — e.g. opencode's permission id).
-        // Nothing is mutated yet, so any error below leaves the card actionable.
-        // A card already resolved (the loser of the race above, or a re-submit)
-        // is a clean no-op — `unresolved_prompt` returns `None`.
         let session = Store::open()?
             .get_chat_session(&req.session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))?;
-        // Already resolved (the loser of a double-submit, or a re-click) is a
-        // clean no-op — NOT an error. Returning `Err` here would make the UI's
-        // catch clear `busy` on a session whose turn is still streaming; a plain
-        // `Ok` leaves the live turn (and its busy state) untouched.
         let Some(prompt) = unresolved_prompt(&req.session_id, &req.prompt_id)? else {
             if session.harness.starts_with("acp:") {
                 return Err(anyhow!(
@@ -8740,12 +8035,6 @@ impl ChatHost {
         let harness = crate::local::harness::session_harness(&session.harness, &session.id)
             .ok_or_else(|| anyhow!("unknown agent: {}", session.harness))?;
 
-        // Ask the harness how the answer resumes. Inline harnesses deliver the
-        // reply to their live process here and return `Handled`; end-turn
-        // harnesses return the follow-up message to send. Answer validation
-        // (e.g. a question with no selection) surfaces as an `Err` here, before
-        // we mark anything resolved — so a failed delivery leaves the card
-        // actionable and retryable (nothing has been mutated yet).
         let resume_ctx = ResumeCtx {
             host: self.clone(),
             session_id: session.id.clone(),
@@ -8771,13 +8060,6 @@ impl ChatHost {
                 mode,
                 plan_mode,
             } => {
-                // A native (mid-turn) card may resume while its turn is still
-                // running — plan approval under the permission bridge replaces
-                // the paused plan turn with the implementation turn, so
-                // interrupt first. End-turn cards keep the old contract: the
-                // session should be idle, and `send_message`'s guard rejects if
-                // a turn is somehow running (answering a stale card must never
-                // kill an unrelated live turn).
                 if prompt.native_id.is_some() && self.is_busy(&req.session_id).await {
                     self.interrupt(&req.session_id).await?;
                 }
@@ -8793,11 +8075,6 @@ impl ChatHost {
                     plan_revision: None,
                     reasoning_level: None,
                 };
-                // Plan/permission resumes are scaffolding the user never typed
-                // ("Implement the plan.", "The user approved that action…") —
-                // the transcript shows only their own note (usually nothing;
-                // the resolved card tells the rest). A question resume's text
-                // IS the user's answer, so it stays a normal bubble.
                 let transcript = match prompt.kind.as_str() {
                     "plan" | "permission" => Some(req.note.clone().unwrap_or_default()),
                     "question" if !req.annotations.is_empty() => {
@@ -8841,14 +8118,10 @@ impl ChatHost {
                 Ok(())
             }
             ResumeAction::Handled { plan_mode } => {
-                // The inline reply unblocked the still-running turn; it keeps
-                // streaming and will `finish_turn` itself. Leave `busy` alone.
                 if let Some(plan_mode) = plan_mode {
                     self.set_plan_mode(&req.session_id, plan_mode).await?;
                 }
                 self.resolve_prompt_card(&req);
-                // A held reply reads as the user's own; say which chat gave it,
-                // where that can join the running turn rather than start one.
                 if prompt.native_id.is_some()
                     && req.from.is_some()
                     && crate::local::harness::supports_steering(&session.harness)
@@ -8868,8 +8141,6 @@ impl ChatHost {
                 Ok(())
             }
             ResumeAction::Nothing => {
-                // Card closed with no resume (e.g. a denied Claude permission);
-                // broadcast idle so `busy` clears in the UI.
                 self.resolve_prompt_card(&req);
                 if let Ok(Some(session)) = Store::open()?.get_chat_session(&req.session_id) {
                     self.emit(
@@ -8882,23 +8153,12 @@ impl ChatHost {
         }
     }
 
-    /// Resolve one card answerless and broadcast — for zombie native cards
-    /// whose held turn died without cleanup (process crash/restart, so
-    /// [`PendingGuard`] never ran). Collapses the card so it stops rendering
-    /// actionable and swallowing every answer. Best-effort by design.
     pub fn resolve_zombie_prompt(&self, session_id: &str, prompt_id: &str) {
         if let Ok(Some(msg)) = mark_prompt_resolved(&self.msg_write, session_id, prompt_id, None) {
             self.emit("chat.message", message_json(&msg, session_id));
         }
     }
 
-    /// Mark an answered card resolved (stamping the answer echo) and broadcast
-    /// the updated message so it re-renders collapsed on every client
-    /// immediately (send_message only emits the new user message, never the
-    /// mutated assistant one). Best-effort: by the time this runs the answer
-    /// has already been delivered, so a (store-only) failure is logged rather
-    /// than surfaced — an Err from `respond` would make the UI's catch clear
-    /// `busy` on a turn that is actually still streaming.
     fn resolve_prompt_card(&self, req: &PromptAnswer) {
         let resolved =
             mark_prompt_resolved(&self.msg_write, &req.session_id, &req.prompt_id, Some(req))
@@ -8908,7 +8168,6 @@ impl ChatHost {
             Err(e) => eprintln!("orx up: answered prompt not marked resolved: {e}"),
         }
         let _ = self.prompt_answered.send(req.session_id.clone());
-        // A delegate's card stops showing the question; the answered turn goes on.
         if let Ok(Some(session)) =
             Store::open().and_then(|store| store.get_chat_session(&req.session_id))
         {
@@ -8927,24 +8186,6 @@ impl ChatHost {
         value
     }
 
-    /// Broadcast a freshly re-read session row, resolving `busy` live from the
-    /// turn map.
-    ///
-    /// For the mutations that *don't* know `busy` — rename, archive, auto-title
-    /// — which is why they have to ask. The turn-transition sites
-    /// (`send_message`'s prologue, `finish_turn`, `respond`,
-    /// `TurnCtx::set_title`) hard-code the busy value they are establishing and
-    /// emit inline instead.
-    ///
-    /// Callers pass the row they re-read *after* their write: re-reading keeps
-    /// the broadcast from clobbering a concurrent title/archive/`updated_at`
-    /// change with a stale snapshot. `None` in means the row is genuinely gone
-    /// (deleted mid-flight) and nothing is emitted; `None` comes back out, for
-    /// the HTTP handlers that answer 404 on it.
-    ///
-    /// Takes the row rather than a `&Store`: `Store` is `!Sync`, so a `&Store`
-    /// held across the await would make the spawned auto-title future
-    /// non-`Send`. Callers do the read (propagating store errors).
     pub(crate) async fn emit_session(
         &self,
         session: Option<StoredChatSession>,
@@ -8968,8 +8209,6 @@ impl ChatHost {
         Some(session)
     }
 
-    /// Branch a side chat off `parent`, seeded with a snapshot of the parent's
-    /// live branch as it is right now, on `agent` or else the parent's agent.
     pub async fn open_side_chat(
         &self,
         parent: &StoredChatSession,
@@ -9002,8 +8241,6 @@ impl ChatHost {
         store.create_chat_session(&session)?;
         store.set_chat_lit_sources(&session.id, store.chat_lit_sources(&parent.id)?.as_deref())?;
         transaction.commit()?;
-        // Checked after the insert: a parent delete that began earlier has
-        // already listed its side chats and would miss this one.
         if self.deleting_sessions.lock().unwrap().contains(&parent.id)
             || store.get_chat_session(&parent.id)?.is_none()
         {
@@ -9014,7 +8251,6 @@ impl ChatHost {
         Ok(session)
     }
 
-    /// Set (or, with `None`, clear) the goal every turn is reminded of.
     pub async fn set_goal(
         &self,
         session_id: &str,
@@ -9025,9 +8261,6 @@ impl ChatHost {
         Ok(self.emit_session(store.get_chat_session(session_id)?).await)
     }
 
-    /// Enter or leave the independent Plan axis used by Codex/OpenCode.
-    /// Leaving Codex Plan arms a durable one-turn reset for its sticky native
-    /// collaboration mode; entering Plan clears any obsolete reset.
     pub async fn set_plan_mode(
         &self,
         session_id: &str,
@@ -9086,7 +8319,6 @@ impl ChatHost {
                 .as_deref()
                 .and_then(|id| permission_mode_for(&session.harness, id))
                 .unwrap_or(PermissionMode::Auto);
-            // A newer user selection takes precedence over an old child's status.
             if session.harness != "claude-code" || selected != previous {
                 return Ok(());
             }
@@ -9136,10 +8368,6 @@ impl ChatHost {
         Ok(self.emit_session(store.get_chat_session(session_id)?).await)
     }
 
-    /// Fire-and-forget auto-title: run the harness's one-shot title child in
-    /// parallel with the first turn, then adopt the result only while the title
-    /// is still unset or the first-line placeholder (a user Rename always
-    /// wins). Failures are silent — the placeholder is a perfectly good title.
     fn spawn_title_generation(
         self: &Arc<Self>,
         session_id: String,
@@ -9166,16 +8394,11 @@ impl ChatHost {
             ) {
                 return;
             }
-            // `emit_session` resolves busy live rather than assuming the turn is
-            // still running: generation can outlive a fast turn, and a stale
-            // `busy: true` would strand the UI.
             let session = store.get_chat_session(&session_id).ok().flatten();
             host.emit_session(session).await;
         });
     }
 
-    /// Rename a session and broadcast the updated row. Returns `None` for an
-    /// unknown id (e.g. deleted mid-flight).
     pub async fn set_title(
         &self,
         session_id: &str,
@@ -9198,9 +8421,6 @@ impl ChatHost {
         }
         self.clear_queue(session_id)?;
         let _ = self.interrupt(session_id).await;
-        // A live opencode serve child would keep running in (and lock) the
-        // session's worktree; the resident claude child's cwd is that worktree
-        // too, so reap it before `cleanup_session_worktree` below.
         self.end_agents(session_id).await;
         self.respond_locks.lock().await.remove(session_id);
         self.recovery_locks.lock().await.remove(session_id);
@@ -9232,7 +8452,6 @@ impl ChatHost {
         self.emit("chat.session.deleted", json!({ "sessionId": session_id }));
         if let Some(session) = session {
             cleanup_session_transcript_artifacts(&session.id);
-            // A side chat runs in its parent's worktree, which outlives it.
             if worktree_owner == session_id {
                 if let Ok(Some(project)) = store.get_local_project(&session.project_id) {
                     cleanup_session_worktree(&project, session_id);
@@ -9253,8 +8472,6 @@ impl ChatHost {
     pub fn purge_native_history_blocking(store: &Store, session_ids: &[String]) -> Result<()> {
         let (ids, retained) = store.native_sessions_for_deletion(session_ids, &["opencode"])?;
         crate::local::native_store::delete_opencode_sessions(&ids, &retained)?;
-        // ACP agents keep history in homes orx does not own, so it is left alone.
-        // Survivors span every harness: a Codex sub-agent may be recorded by any other chat.
         let (ids, _) =
             store.native_sessions_for_deletion(session_ids, &["claude-code", "codex", "cursor"])?;
         crate::local::native_store::delete_isolated_sessions(
@@ -9264,8 +8481,6 @@ impl ChatHost {
     }
 }
 
-/// Remove a deleted session's worktree in the background — git + rm are
-/// blocking and best-effort, and must never hold up the delete response.
 pub fn cleanup_session_worktree(project: &LocalProject, session_id: &str) {
     let project = project.clone();
     let session_id = session_id.to_string();
@@ -9274,40 +8489,28 @@ pub fn cleanup_session_worktree(project: &LocalProject, session_id: &str) {
     });
 }
 
-/// A user's answer to an interactive prompt.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PromptAnswer {
     pub session_id: String,
     pub prompt_id: String,
-    /// Approve (proceed) vs reject (dismiss). False skips a question.
     #[serde(default = "default_true")]
     pub approve: bool,
-    /// For plan/permission approval: a provider-owned permission id to resume
-    /// under. It is validated against the session harness. None keeps the
-    /// session's mode. Only meaningful for end-turn resume (Claude); inline
-    /// harnesses reply over their live protocol and ignore it.
     #[serde(default)]
     pub resume_mode: Option<String>,
-    /// For questions: the chosen option labels.
     #[serde(default)]
     pub answers: Vec<String>,
-    /// Optional freeform note the user added (plan refinement / extra context).
     #[serde(default)]
     pub note: Option<String>,
     #[serde(default)]
     pub annotations: Vec<TextAnnotation>,
-    /// The chat whose agent answered for the user, through `answer`.
     #[serde(skip)]
     pub from: Option<String>,
-    /// For env requests: the values the user saved.
     #[serde(default)]
     pub env: Vec<env_request::EnvAnswer>,
 }
 
 impl PromptAnswer {
-    /// What the asking agent reads of an answer, and how the transcript shows
-    /// it: as the answering chat's message when the user did not answer.
     pub(crate) fn as_written(&self, text: String) -> (String, Option<OrxDisplay>) {
         let Some(from) = &self.from else {
             return (text, None);
@@ -9359,41 +8562,22 @@ fn default_true() -> bool {
     true
 }
 
-/// What a harness needs to resume an answered prompt over its own machinery —
-/// handed to [`Harness::resume_from_prompt`]. End-turn harnesses ignore it (they
-/// just build a `SendMessage`); inline harnesses reach through `host` to talk to
-/// their live process. Kept harness-neutral: it carries the shared `host`, the
-/// orx session id, and the native session id, and each harness pulls what it
-/// needs (an opencode reply reaches `host.opencode` / `host.http`, exactly as
-/// `interrupt` does).
 pub struct ResumeCtx {
     pub host: Arc<ChatHost>,
-    /// The orx session id (for the `is_busy` liveness check).
     pub session_id: String,
-    /// The harness's own session id, if one has been minted (opencode needs it
-    /// to address the reply endpoint).
     pub native_session_id: Option<String>,
 }
 
 impl ResumeCtx {
-    /// Shared HTTP client (mirrors `TurnCtx::http`).
     pub fn http(&self) -> &reqwest::Client {
         &self.host.http
     }
 
-    /// Whether the session still has a turn in flight. An inline harness whose
-    /// turn has already ended (errored / been interrupted) has no paused process
-    /// left to receive a reply, so it uses this to reject a stale answer instead
-    /// of firing a reply into the void.
     pub async fn is_busy(&self) -> bool {
         self.host.is_busy(&self.session_id).await
     }
 }
 
-/// The still-*unresolved* prompt card with `prompt_id`, if present — read before
-/// any mutation so the harness can inspect it (kind, reply target) and validate
-/// the answer first. Returns `None` if there's no such card *or* it's already
-/// resolved, so a double-answer is a no-op rather than a second resume.
 fn unresolved_prompt(session_id: &str, prompt_id: &str) -> Result<Option<WirePrompt>> {
     let store = Store::open()?;
     for msg in store.list_chat_messages(session_id)?.iter().rev() {
@@ -9442,10 +8626,6 @@ fn first_unresolved_permission_id(session_id: &str) -> Result<Option<String>> {
     Ok(None)
 }
 
-/// Flip a prompt to resolved and stamp the answer echo (see
-/// [`WirePrompt::answers`]) so the collapsed card can show the outcome.
-/// `None` (stale-card cleanup, cancelled bridge requests) leaves any earlier
-/// echo intact — a re-resolve must not erase it.
 fn stamp_resolved(prompt: &mut WirePrompt, answer: Option<&PromptAnswer>) {
     prompt.resolved = true;
     if let Some(answer) = answer {
@@ -9464,18 +8644,6 @@ fn stamp_resolved(prompt: &mut WirePrompt, answer: Option<&PromptAnswer>) {
     }
 }
 
-/// Resolve the prompt part with `prompt_id` in the session's last assistant
-/// message that carries it ([`stamp_resolved`] with `answer`), persist it, and
-/// return the mutated message (so the caller can broadcast a `chat.message`
-/// and the card re-renders collapsed). `None` if no such prompt part exists,
-/// or if it was already resolved and there's no answer to stamp — an
-/// answerless re-resolve (stale-card cleanup) has nothing to change, and
-/// skipping the write keeps its late broadcast from shadowing an echo-stamped
-/// one a client already received.
-///
-/// The read→modify→write runs under `msg_write` so it's atomic against a
-/// still-running turn's `flush` reconcile-and-persist of the same message (see
-/// `TurnCtx::flush`) — otherwise the flush could clobber this resolve.
 fn mark_prompt_resolved(
     msg_write: &std::sync::Mutex<()>,
     session_id: &str,
@@ -9578,7 +8746,6 @@ fn resolve_stale_prompts_in_parts(parts: &mut [WirePart], native_only: bool) -> 
 }
 
 impl ChatHost {
-    /// [`resolve_stale_prompts`] + broadcast, for harness turn-entry use.
     pub fn resolve_stale_prompts(&self, session_id: &str, native_only: bool) -> Result<()> {
         for msg in resolve_stale_prompts(&self.msg_write, session_id, native_only)? {
             self.emit("chat.message", message_json(&msg, session_id));
@@ -9587,11 +8754,6 @@ impl ChatHost {
     }
 }
 
-// --- per-turn context handed to adapters --------------------------------------
-
-/// Composer selections a single message can override, mirroring the sticky
-/// per-session settings. Empty/None fields leave the stored value in place;
-/// `clear_model` explicitly selects the CLI default.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TurnOverrides {
@@ -9646,7 +8808,6 @@ fn send_live_steer(
     sink: &mpsc::UnboundedSender<SteerMessage>,
     message: SteerMessage,
 ) -> Result<bool> {
-    // The claim stays uncertain until the steer's queued row is written.
     if let Some(id) = client_turn_id {
         if !store.claim_steer(session_id, id, request_hash)? {
             let Some((hash, delivered)) = store.steer_receipt(session_id, id)? else {
@@ -9722,7 +8883,6 @@ fn turn_request_hash(
         "settings": overrides,
         "images": images.hash_value(),
     });
-    // Only messages orx wrote hash it, so a retry from before it existed still matches.
     if !transcript.orx.is_empty() {
         value["orx"] = json!(transcript.orx);
     }
@@ -9783,7 +8943,6 @@ fn stamp_turn_revisions(
     }
 }
 
-/// Whether the chat's next turn has to take its agent out of Plan once `plan_mode` applies.
 fn plan_reset_pending(session: &StoredChatSession, plan_mode: bool) -> bool {
     !plan_mode
         && crate::local::harness::needs_plan_reset(&session.harness)
@@ -9826,8 +8985,6 @@ pub struct TurnCtx {
     pub profile: Option<String>,
     pub host: Arc<ChatHost>,
     pub turn_id: String,
-    /// What the turn's message last showed it waiting on, so the session
-    /// is re-sent when that changes.
     asking: Option<String>,
     durable: bool,
     usage_execution_id: String,
@@ -9843,59 +9000,36 @@ pub struct TurnCtx {
     pub(crate) orx_retry_started: Option<Instant>,
     orx_retry_count: u32,
     pub(crate) terminal_error: Option<(String, String)>,
-    /// Epoch ms when the account's usage limit resets, when the agent said.
     pub(crate) usage_reset_at: Option<i64>,
     pub session_id: String,
     pub harness: String,
     pub native_session_id: Option<String>,
-    /// Message within `native_session_id` a Claude start branches from.
     pub native_fork_at: Option<String>,
-    /// Native message the turn has reached so far, recorded on its reply.
     pub native_message_id: Option<String>,
     pub model: Option<String>,
     pub reset_codex_model: bool,
-    /// Codex processing tier for this turn (`default` or `priority`).
     pub service_tier: Option<String>,
-    /// Effective permission mode for this turn (session value; harness applies
-    /// its own default when `None`).
     pub permission_mode: Option<crate::local::harness::PermissionMode>,
-    /// Independent Plan state for Codex/OpenCode/Cursor.
     pub plan_mode: bool,
-    /// Codex must attach one native `default` collaboration-mode mask after
-    /// Plan is left, even if ORX restarted before the next turn.
     pub plan_reset_pending: bool,
-    /// Effective reasoning-level wire id for this turn (harness-owned vocabulary;
-    /// the harness interprets it, e.g. Claude → `--effort`). Default when `None`.
     pub reasoning_level: Option<String>,
     pub project: LocalProject,
     pub text: String,
     pub assistant: WireMessage,
-    /// Latest context-window usage the harness reported this turn. Persisted at
-    /// turn end; `report_usage` also streams it live over `chat.usage`.
     pub context_usage: Option<ContextUsage>,
-    /// Messages the user sends into this turn while it runs. `None` on
-    /// harnesses that can't take mid-turn input — those park sends instead.
     pub steering: Option<SteerReceiver>,
     last_flush: Instant,
-    /// A change `maybe_flush` held back, which no later event may arrive to carry.
     deferred_flush: bool,
-    /// Steers recorded in this reply whose queued rows go once it is saved.
     read_steers: Vec<String>,
     last_flushed_tool_states: Vec<(String, String)>,
     last_attempted_tool_states: Vec<(String, String)>,
-    /// Last message snapshot persisted to the store, so streaming flushes without prompts
-    /// skip reading the full row back from SQLite and scale their cadence with payload size.
     last_saved: Option<SavedMessageSnapshot>,
     target_event_path: Option<PathBuf>,
     target_event_offset: u64,
     pending_target_events: Vec<(String, String, String, String, String)>,
     target_event_bindings: HashMap<String, Vec<String>>,
-    /// The turn records output the agent produced on its own; there is no prompt to send.
     pub continuation: bool,
-    /// Set when this turn continues one a previous server left running: the harness attaches
-    /// to the kept agent and goes on from the checkpoint, sending nothing it already sent.
     pub resume: Option<Resume>,
-    /// Whether the store holds a checkpoint that this turn's transcript still matches.
     checkpointed: bool,
 }
 
@@ -9908,8 +9042,6 @@ struct SavedMessageSnapshot {
     native_harness: String,
 }
 
-/// Where a harness goes on from in a resumed turn: its kept agent, the output offset its last
-/// checkpoint had applied through, and the state it recorded there.
 #[derive(Debug, Clone)]
 pub struct Resume {
     pub keep_id: String,
@@ -9917,7 +9049,6 @@ pub struct Resume {
     pub state: Value,
 }
 
-/// The turn's own progress a resumed turn restores; the harness's state rides beside it.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub(crate) struct CtxCheckpoint {
@@ -9956,10 +9087,7 @@ fn turn_ctx_from_stored(
         text.push_str(flags);
     }
     let position = handoff::position_for(store, session)?;
-    // A pending fork branches at the branch's resume point, which turns after
-    // it, such as an interrupted one, never reached.
     if position.switched || position.since.is_none() || session.native_fork_at.is_some() {
-        // A retry records no user message: it re-sends the branch's leaf.
         let prompt = turn
             .user_message_id
             .as_deref()
@@ -10116,7 +9244,6 @@ impl TurnCtx {
         }
     }
 
-    /// The execution native hooks record into; `None` when nothing is recorded.
     pub(crate) fn usage_execution_id(&self) -> Option<&str> {
         self.durable.then_some(self.usage_execution_id.as_str())
     }
@@ -10125,8 +9252,6 @@ impl TurnCtx {
         self.attempt_count
     }
 
-    /// Records a sample that may sum several requests, so the price list never applies a
-    /// context tier to it.
     pub(crate) fn record_native_usage(
         &self,
         sample_id: &str,
@@ -10233,8 +9358,6 @@ impl TurnCtx {
         })
     }
 
-    /// When the account's usage limit resets (epoch ms), so a turn that fails on it holds the
-    /// account's chats until then.
     pub fn mark_usage_reset_at(&mut self, reset_at: i64) {
         self.usage_reset_at = Some(reset_at);
     }
@@ -10381,7 +9504,6 @@ impl TurnCtx {
                 "harness": self.harness,
                 "profile": self.profile,
             });
-            // Shipped apps count down to it beside Try again.
             if let Some(reset_at) = self.usage_reset_at {
                 input["resetAt"] = json!(reset_at);
             }
@@ -10476,7 +9598,6 @@ impl TurnCtx {
         self.pending_target_events = remaining;
     }
 
-    /// Record the harness's own session id (CLIs mint/rotate them per turn).
     pub fn persist_native_session_id(&mut self, native_id: &str) -> Result<()> {
         Store::open()?.set_chat_session_native_id(&self.session_id, Some(native_id))?;
         self.native_session_id = Some(native_id.to_string());
@@ -10484,8 +9605,6 @@ impl TurnCtx {
         Ok(())
     }
 
-    /// Records the id the agent reports, which also ends a pending fork: the
-    /// branched session is the one later starts resume.
     pub fn set_native_session_id(&mut self, native_id: &str) {
         if self.native_session_id.as_deref() == Some(native_id) && self.native_fork_at.is_none() {
             return;
@@ -10503,12 +9622,6 @@ impl TurnCtx {
             return;
         }
         if let Ok(store) = Store::open() {
-            // A harness-native title replaces the first-line placeholder but
-            // never a title the user set via Rename, and never a title already
-            // generated (so a later `session.updated` from opencode can't
-            // re-title mid-conversation). The check-and-set is a single
-            // conditional UPDATE so a concurrent Rename can't slip in between a
-            // read and the write.
             match store.set_chat_session_title_if_placeholder(&self.session_id, title) {
                 Ok(true) => {}
                 _ => return,
@@ -10522,11 +9635,6 @@ impl TurnCtx {
         }
     }
 
-    /// Record the latest context-window usage a harness reported and stream it
-    /// live over `chat.usage`. Merging: a report that omits `context_window`,
-    /// `compact_at`, `cache_ttl_secs` or `cache_warmed_at` inherits the
-    /// previously-known value (an `assistant` event carries the token count
-    /// but not the window; the `result` event fills the window).
     pub fn report_usage(&mut self, mut usage: ContextUsage) {
         if let Some(prev) = &self.context_usage {
             if usage.context_window.is_none() {
@@ -10545,8 +9653,6 @@ impl TurnCtx {
         self.publish_usage(usage);
     }
 
-    /// Record where the agent compacts on its own, or that it no longer does,
-    /// which a merging `report_usage` can't say.
     pub fn report_compact_at(&mut self, compact_at: Option<u64>) {
         let Some(usage) = &self.context_usage else {
             return;
@@ -10578,15 +9684,11 @@ impl TurnCtx {
         );
     }
 
-    /// Insert or replace a part by id, preserving arrival order.
     pub fn upsert_part(&mut self, part: WirePart) {
         self.clear_retry_status();
         self.upsert_part_raw(part);
     }
 
-    /// Record a steer at the point the agent read it, without waiting for the
-    /// flush interval. Its queued row goes once the reply is saved.
-    /// The oldest pending steer sent as `text` that this turn has not already recorded.
     pub fn pending_steer_sent_as(&self, text: &str) -> Option<SteerMessage> {
         self.host
             .pending_steers
@@ -10611,7 +9713,6 @@ impl TurnCtx {
         let pos = index.min(self.assistant.parts.len());
         self.assistant.parts.insert(pos, part);
         self.read_steers.push(steer.id.clone());
-        // Read from output a checkpoint covers, so it commits with the next one.
         if self.checkpointed {
             self.last_flush = Instant::now() - FLUSH_INTERVAL;
             self.deferred_flush = true;
@@ -10625,10 +9726,6 @@ impl TurnCtx {
         }
     }
 
-    /// Like `upsert_part`, but carries forward an existing part's `children` when
-    /// the incoming part has none — so re-upserting a spawn row (e.g. an
-    /// authoritative final-message merge) doesn't drop the sub-agent transcript
-    /// that streamed into it.
     pub fn upsert_part_preserving_children(&mut self, part: WirePart) {
         self.clear_retry_status();
         self.upsert_part_raw(part);
@@ -10666,11 +9763,6 @@ impl TurnCtx {
         }
     }
 
-    /// Upsert a part into the `children` of the part with `parent_id` (anywhere
-    /// in the tree), carrying forward existing children — for a sub-agent's
-    /// transcript hung under its spawn row. No-op if the parent isn't found yet.
-    /// Shared by every harness that streams sub-agent activity (Codex threadId,
-    /// Claude parent_tool_use_id, OpenCode child sessionID).
     pub fn upsert_child(&mut self, parent_id: &str, part: WirePart) {
         self.clear_retry_status();
         if let Some(parent) = find_part_mut(&mut self.assistant.parts, parent_id) {
@@ -10678,8 +9770,6 @@ impl TurnCtx {
         }
     }
 
-    /// Append streamed text to a child part (creating it via `make` on the first
-    /// delta) inside `parent_id`'s children. No-op if the parent isn't found.
     pub fn append_child_text(
         &mut self,
         parent_id: &str,
@@ -10706,8 +9796,6 @@ impl TurnCtx {
             .push(WirePart::tool(id, "error", "error", Some(message)));
     }
 
-    /// Mid-turn persistence cadence: 75 ms for typical messages, scaling smoothly up to 500 ms
-    /// once `parts_json` grows past 64 KiB so long multi-agent turns do not saturate SQLite's WAL.
     fn flush_interval(&self) -> Duration {
         const SMALL_BYTES: usize = 64 * 1024;
         const LARGE_BYTES: usize = 512 * 1024;
@@ -10724,7 +9812,6 @@ impl TurnCtx {
         FLUSH_INTERVAL + Duration::from_millis(extra as u64)
     }
 
-    /// Persist + broadcast the assistant message, rate-limited mid-turn.
     pub fn maybe_flush(&mut self) {
         let tool_states = tool_state_signature(&self.assistant.parts);
         let unattempted_state = tool_states != self.last_flushed_tool_states
@@ -10737,7 +9824,6 @@ impl TurnCtx {
         }
     }
 
-    /// Wakes a quiet turn when its reply or delivery confirmation needs saving.
     pub fn flush_due(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
         let interval = self.flush_interval();
         let reply = self.deferred_flush.then(|| self.last_flush + interval);
@@ -10750,9 +9836,6 @@ impl TurnCtx {
         }
     }
 
-    /// [`Self::maybe_flush`] for a harness that can resume: the flush, when it happens,
-    /// commits a checkpoint at `offset` with `state`, then lets the keeper forget what it
-    /// covers.
     pub fn maybe_flush_at(
         &mut self,
         keeper: &crate::keep::KeptHandle,
@@ -10772,8 +9855,6 @@ impl TurnCtx {
         }
     }
 
-    /// [`Self::flush`] with a checkpoint: the transcript and where the harness has applied
-    /// its agent's output through commit together, and only then is that output released.
     pub fn flush_at(
         &mut self,
         keeper: &crate::keep::KeptHandle,
@@ -10817,8 +9898,6 @@ impl TurnCtx {
         }
     }
 
-    /// Restores a checkpoint's turn progress and hands its harness state to the harness as
-    /// [`Self::resume`]. The transcript already matches it: it was committed with it.
     pub(crate) fn restore_checkpoint(
         &mut self,
         checkpoint: &crate::store::StoredTurnCheckpoint,
@@ -10866,9 +9945,6 @@ impl TurnCtx {
     }
 
     pub fn flush(&mut self) -> Result<()> {
-        // Harness output held back since the last checkpoint would reach the transcript
-        // without one, and a resumed turn would apply it twice. Without any, the checkpoint
-        // still matches and only orx's own parts change.
         let turn_id = self.turn_id.clone();
         let stale = self.checkpointed && self.deferred_flush;
         let checkpoint = if stale {
@@ -10916,8 +9992,6 @@ impl TurnCtx {
         // when this message actually carries a prompt part.
         let has_prompt = self.assistant.parts.iter().any(|p| p.prompt.is_some());
         {
-            // Clone the host handle so the guard borrows it, not `self` — the
-            // reconcile below needs `&mut self`.
             let host = self.host.clone();
             let _guard = has_prompt.then(|| host.msg_write.lock().unwrap());
             let stored = if has_prompt || self.last_saved.is_none() {
@@ -10952,8 +10026,6 @@ impl TurnCtx {
                 store.write_chat_turn_checkpoint(checkpoint)?;
             } else {
                 let mut wire_assistant = self.assistant.clone();
-                // Stamp the branch position onto the SSE copy (see the interrupt
-                // marker above for what an unparented broadcast does to a client).
                 wire_assistant.parent_id = store.upsert_chat_message_with_checkpoint(
                     &StoredChatMessage {
                         id: wire_assistant.id.clone(),
@@ -10977,8 +10049,6 @@ impl TurnCtx {
             }
             self.last_saved = Some(snapshot);
         }
-        // A delegate's card shows what it waits on, so a card appearing or
-        // resolved mid-turn re-sends its session.
         let asking = self.assistant.parts.iter().find_map(|part| {
             part.prompt
                 .as_ref()
@@ -10999,13 +10069,6 @@ impl TurnCtx {
         Ok(())
     }
 
-    /// Merge the persisted resolution state of prompt parts into the in-memory
-    /// assistant message, so a concurrent `respond` that resolved a card isn't
-    /// clobbered by this turn's next flush. Only ever flips `false`→`true` and
-    /// fills an empty echo (`answers`/`approved`/`note`/`annotations`/`answered_by`) — never the reverse —
-    /// so it's safe regardless of ordering: the in-memory copy normally never
-    /// carries an echo of its own, and dropping the stored one here would
-    /// erase the stamped outcome on the next flush.
     fn adopt_resolved_prompts(&mut self, stored: Option<&StoredChatMessage>) {
         let Some(stored) = stored else {
             return;
@@ -11023,10 +10086,6 @@ impl TurnCtx {
                 continue;
             };
             prompt.resolved = true;
-            // Adopt the echo even when this copy is already resolved but
-            // echo-less (codex's turn loop resolves its in-memory card
-            // without one) — else this flush would persist the bare copy
-            // over the stamped outcome.
             if prompt.answers.is_empty()
                 && prompt.approved.is_none()
                 && prompt.note.is_none()
@@ -11042,13 +10101,6 @@ impl TurnCtx {
     }
 }
 
-// --- transcript tree ------------------------------------------------------------
-
-/// Where a Claude session continuing the branch ending at `leaf` branches: the
-/// native session and message the branch's newest Claude reply that recorded
-/// one ended at. Later turns, such as one interrupted before Claude wrote a
-/// message or one recorded before orx kept them, reach Claude through the
-/// handoff (`handoff::position`); a branch with no such reply starts fresh.
 fn claude_resume_point(
     messages: &[StoredChatMessage],
     leaf: Option<&str>,
@@ -11067,10 +10119,6 @@ fn claude_resume_point(
         })
 }
 
-/// Moves a Claude chat onto the branch ending at `leaf`. Claude keeps one
-/// session id for a whole chat, so resuming it would bring every fork's turns
-/// along; instead the next start branches a new session at the branch's
-/// resume point, or starts fresh when it has none.
 fn fork_claude_branch(
     store: &Store,
     session_id: &str,
@@ -11081,10 +10129,6 @@ fn fork_claude_branch(
     store.set_chat_session_native_fork(session_id, native.as_deref(), at.as_deref())
 }
 
-/// Where to put the harness session id before re-sampling `anchor`'s turn.
-/// `None` leaves it alone: turns recorded before this build carry no fork point,
-/// and clearing it on their behalf would re-sample with none of the conversation
-/// and strand the original thread. Only a turn that began a session may clear it.
 fn rewind_target(anchor: &StoredChatMessage) -> Option<Option<String>> {
     match &anchor.base_native_session_id {
         Some(base) => Some(Some(base.clone())),
@@ -11093,8 +10137,6 @@ fn rewind_target(anchor: &StoredChatMessage) -> Option<Option<String>> {
     }
 }
 
-/// The user message whose turn `message` belongs to — itself for a user message,
-/// otherwise the nearest user ancestor on its branch.
 fn turn_anchor<'a>(
     messages: &'a [StoredChatMessage],
     message: &'a StoredChatMessage,
@@ -11109,14 +10151,11 @@ fn turn_anchor<'a>(
     }
 }
 
-/// The newest tip below `from`, following the most recent child at each step.
-/// Selecting a fork selects the whole branch under it, not just that message.
 fn branch_tip<'a>(
     messages: &'a [StoredChatMessage],
     from: &'a StoredChatMessage,
 ) -> &'a StoredChatMessage {
     let mut tip = from;
-    // `list_chat_messages` is ordered oldest-first, so the last match is newest.
     while let Some(child) = messages
         .iter()
         .rfind(|m| m.parent_id.as_deref() == Some(tip.id.as_str()))
@@ -11126,9 +10165,6 @@ fn branch_tip<'a>(
     tip
 }
 
-/// The branch ending at `leaf`, oldest first. An absent or unknown leaf falls
-/// back to the whole list, which is exactly right for a session that has never
-/// been forked.
 pub(crate) fn active_path<'a>(
     messages: &'a [StoredChatMessage],
     leaf: Option<&str>,
@@ -11208,7 +10244,6 @@ fn side_chat_session(
         .active_leaf_id
         .as_ref()
         .filter(|id| messages.iter().any(|m| &m.id == *id));
-    // Legacy transcripts without a valid leaf keep their existing snapshot semantics.
     let bootstrap_context = if leaf.is_none() && !messages.is_empty() {
         side_chat_context(&parent.id, messages.iter())
     } else {
@@ -11226,7 +10261,6 @@ fn side_chat_session(
         title_source: None,
         model: parent.model.clone(),
         service_tier: parent.service_tier.clone(),
-        // Claude keeps Plan in its permission mode; a side chat starts outside Plan.
         permission_mode: parent.permission_mode.clone().filter(|mode| {
             crate::local::harness::permission_mode_for(&parent.harness, mode)
                 != Some(crate::local::harness::PermissionMode::Plan)
@@ -11246,8 +10280,6 @@ fn side_chat_session(
     }
 }
 
-/// Attachments of a turn being re-sampled. The files are already on disk from
-/// the original send, so a fork points at them instead of rewriting the bytes.
 fn replayed_attachments(parts: &[WirePart]) -> Result<Vec<SavedAttachment>> {
     let dir = attachments_dir()?;
     let mut saved = Vec::new();
@@ -11255,8 +10287,6 @@ fn replayed_attachments(parts: &[WirePart]) -> Result<Vec<SavedAttachment>> {
         let Some(file_name) = part.text.clone() else {
             continue;
         };
-        // Names are server-minted; anything that could leave the attachments
-        // dir did not come from `save_images`.
         if !stays_in_attachments_dir(&file_name) {
             continue;
         }
@@ -11280,19 +10310,11 @@ fn replayed_attachments(parts: &[WirePart]) -> Result<Vec<SavedAttachment>> {
     Ok(saved)
 }
 
-/// What a fork of a turn re-samples.
 pub enum ForkKind {
-    /// Ask the same question again: the user message is reused, so only the
-    /// assistant reply is new and the two replies sit side by side under it.
     Retry,
-    /// Ask a different question in its place, as a sibling of the original user
-    /// message.
     Edit(String),
 }
 
-// --- shared adapter helpers ----------------------------------------------------
-
-/// Transcript replay for the UI.
 pub fn list_messages(session_id: &str) -> Result<Vec<WireMessage>> {
     let store = Store::open()?;
     Ok(store
@@ -11302,8 +10324,6 @@ pub fn list_messages(session_id: &str) -> Result<Vec<WireMessage>> {
         .collect())
 }
 
-/// Materialize restart recovery on the assistant message linked to every turn
-/// the store just converted from in-flight to failed. Nothing is replayed.
 fn materialize_unfinished_turns(
     store: &Store,
     turns: Vec<StoredChatTurn>,
@@ -11320,7 +10340,6 @@ fn materialize_unfinished_turns(
         let mut message = match store.get_chat_message(&turn.assistant_message_id)? {
             Some(stored) => stored_to_wire(&stored),
             None => {
-                // A turn orx started on its own, such as a run notice, follows the chat's leaf.
                 let parent_id = match &turn.user_message_id {
                     Some(id) => Some(id.clone()),
                     None => store
@@ -11372,12 +10391,7 @@ fn materialize_unfinished_turns(
     Ok(messages)
 }
 
-// --- run watcher ----------------------------------------------------------------
-
-/// The share of its context window past which a chat is compacted before a flag wakes it.
 const WAKE_COMPACT_SHARE: f64 = 0.70;
-/// Below this context, rereading a cold chat costs less than compacting it; Claude Code's own
-/// idle compaction uses the same floor. The composer's `COLD_COMPACT_MIN_TOKENS` matches it.
 const COLD_COMPACT_MIN_TOKENS: u64 = 200_000;
 
 #[derive(Debug)]
@@ -11463,7 +10477,6 @@ async fn send_run_notice_batch(
     result
 }
 
-/// Once the turn is admitted, its prepared input is authoritative for retries.
 fn run_notice_request(
     store: &Store,
     notices: &[crate::store::RunNotice],
@@ -11551,8 +10564,6 @@ fn run_notice_request(
     Ok(request)
 }
 
-/// Delivers one claimed batch of run notices and records the outcome.
-/// Returns `true` when the caller should track `session_id` in its held set.
 async fn deliver_run_notice_batch(
     chat: &Arc<ChatHost>,
     session_id: &str,
@@ -11599,7 +10610,6 @@ async fn deliver_run_notice_batch(
                 } else {
                     return Ok(false);
                 }
-                // Reconciling an existing reply releases a reservation without emitting busy.
                 if matches!(submission, TurnSubmission::Existing(_)) {
                     return Ok(true);
                 }
@@ -11631,7 +10641,6 @@ async fn deliver_run_notice_batch(
     }
 }
 
-/// Returns the chats whose turn slot was taken; whoever holds it reports `chat.busy` false on release.
 async fn process_run_notices(
     chat: &Arc<ChatHost>,
     store: Store,
@@ -11665,7 +10674,6 @@ async fn process_run_notices(
         }
         let notices = store.run_notice_batch(&session_id)?;
         if notices.is_empty() {
-            // A covered result can empty the first batch while a later batch still waits.
             held.push(session_id);
             guard.release().await;
             continue;
@@ -11766,14 +10774,12 @@ pub async fn watch_run_notices(
     }
 }
 
-/// Renews chat-turn leases every 3 s and stops turns whose lease was lost.
 pub async fn keep_turn_leases(
     chat: Arc<ChatHost>,
     data_dir_move_in_progress: Arc<std::sync::atomic::AtomicBool>,
     data_dir_gate: Arc<tokio::sync::Mutex<()>>,
 ) {
     loop {
-        // Also the turn leases' heartbeat, so it keeps pace with their TTL.
         tokio::time::sleep(crate::config::paced(Duration::from_secs(3))).await;
         if data_dir_move_in_progress.load(std::sync::atomic::Ordering::SeqCst) {
             continue;
@@ -11790,28 +10796,16 @@ pub async fn keep_turn_leases(
     }
 }
 
-/// How [`ChatHost::stop_turn`] leaves a turn.
 #[derive(PartialEq, Eq)]
 enum StopMode {
-    /// Stopped on purpose: the stored turn is recorded as interrupted.
     Cancel,
-    /// Stopped like `Cancel`, holding the chat's results and news until its next turn.
     Hold,
-    /// Stopped by the user like `Cancel`, leaving a marker; the slot passes
-    /// straight to the chat's queue, so queued messages run next.
     User,
-    /// Cut short: the stored turn is left for lease reconciliation, which offers Continue.
     LeaseLost(String),
-    /// Cut short by a quit, without waiting on the agent: shutdown kills it next and the
-    /// next start resumes the turn.
     Shutdown,
-    /// Stopped like `User`, and only while turn `.0` still holds the slot: a takeover queued
-    /// behind it must never stop the turn it starts itself.
     TakeOver(String),
 }
 
-/// A turn whose lease another claim reaped stops here and is recorded as cut
-/// short, with a way to continue.
 async fn stop_turns_whose_lease_was_lost(chat: &Arc<ChatHost>) {
     let lost = chat.renew_turn_leases();
     for (session_id, token) in &lost {
@@ -11827,10 +10821,6 @@ async fn stop_turns_whose_lease_was_lost(chat: &Arc<ChatHost>) {
     }
 }
 
-// --- spawned agents -------------------------------------------------------------
-
-/// The PATH a child gets: this orx first, so an agent shelling out to `orx`
-/// reaches the running one.
 fn child_path() -> Option<std::ffi::OsString> {
     let mut path = orx_bin_dir()?.into_os_string();
     if let Some(existing) = crate::local::shell_env::search_path().filter(|p| !p.is_empty()) {
@@ -11840,15 +10830,10 @@ fn child_path() -> Option<std::ffi::OsString> {
     Some(path)
 }
 
-/// Env prep shared by the CLI adapters: this orx first on PATH (agents shell
-/// out to `orx`) and the dashboard-managed env vars, real env winning. Only the
-/// starting order — [`PATH_GUARD`] is what holds it once the child's shell reads
-/// a user profile.
 pub fn prepare_env(cmd: &mut tokio::process::Command) {
     if let Some(path) = child_path() {
         cmd.env("PATH", path);
     }
-    // Agents open browsers and editors themselves.
     crate::local::shell_env::restore_host_gui_env(cmd.as_std_mut());
     for (key, value) in crate::config::list_synced_env() {
         if crate::local::shell_env::var(&key).is_none() {
@@ -11856,33 +10841,20 @@ pub fn prepare_env(cmd: &mut tokio::process::Command) {
         }
     }
     crate::jobs::ssh::prepare_sharing_env(cmd);
-    // orx updates Claude Code itself (`harness::managed`), so a managed copy
-    // never runs the CLI's own updater against the user's install location.
     cmd.env("DISABLE_AUTOUPDATER", "1");
     cmd.env_remove("ORX_INVOCATION_CONTEXT");
 }
 
-/// Env var carrying the launching chat session's id into a harness child. The
-/// agent shells out `orx exp run`, a fresh `orx` subprocess that inherits this,
-/// so run creation can stamp `StoredRun::chat_session_id` (see
-/// `launching_chat_session`) and `orx exp wake` can register the current chat.
 pub const CHAT_SESSION_ENV: &str = "ORX_CHAT_SESSION_ID";
 
-/// Harness label paired with [`CHAT_SESSION_ENV`] for child telemetry.
 pub const CHAT_HARNESS_ENV: &str = "ORX_CHAT_HARNESS";
 
-/// Marks a process as a child of a local `orx up` harness. Separate from
-/// [`CHAT_SESSION_ENV`], which the cloud box's opencode plugin also exports for
-/// attribution — presence of a session id alone no longer implies local.
 pub const LOCAL_SESSION_ENV: &str = "ORX_LOCAL_SESSION";
 
-/// Loopback port of the trusted `orx up` process that owns local agent runs.
 pub const UP_PORT_ENV: &str = "ORX_UP_PORT";
 
-/// Version of that `orx up`, which keeps running its own code after an update lands on disk.
 pub const UP_VERSION_ENV: &str = "ORX_UP_VERSION";
 
-/// Route-scoped bearer for agent subprocesses calling their owning `orx up`.
 pub const UP_AUTH_TOKEN_ENV: &str = "ORX_UP_AUTH_TOKEN";
 
 static UP_AUTH_TOKEN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -11895,8 +10867,6 @@ pub(crate) fn up_auth_token() -> Option<&'static str> {
     UP_AUTH_TOKEN.get().map(String::as_str)
 }
 
-/// Directory of the `orx` running this session, for the shell hooks to restore
-/// to the front of `PATH`.
 const BIN_DIR_ENV: &str = "ORX_BIN_DIR";
 
 /// Re-front [`BIN_DIR_ENV`] on `PATH` once the user's own startup file has run:
@@ -11910,8 +10880,6 @@ const PATH_GUARD: &str =
      export PATH=\"$ORX_BIN_DIR${PATH:+:$PATH}\"\n\
      fi\n";
 
-/// Directory holding the running `orx`; None if relative (PATH would resolve it against the
-/// agent's cwd) or if it contains the PATH separator.
 fn orx_bin_dir() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     // A rebuild under a live `orx up` leaves current_exe unresolvable on Linux;
@@ -11985,7 +10953,6 @@ fn bash_env_hook(original: Option<String>) -> String {
     ) + PATH_GUARD
 }
 
-/// The user's shell setup a harness child inherits.
 fn child_env_value(key: &str) -> Option<std::ffi::OsString> {
     std::env::var_os(key).or_else(|| {
         crate::config::list_synced_env()
@@ -11994,22 +10961,15 @@ fn child_env_value(key: &str) -> Option<std::ffi::OsString> {
     })
 }
 
-/// Stamp the launching session id, this dashboard's data dir and the running orx's
-/// bin dir onto a harness child's env, and write the shell hooks its tool calls source. Call *after*
-/// `prepare_env` so a dashboard-synced value can't shadow either. Harness
-/// children are one-per-session, so this is unambiguous.
 pub fn set_chat_session_env(
     cmd: &mut tokio::process::Command,
     session_id: &str,
     harness: &str,
     up_port: Option<u16>,
 ) -> crate::error::Result<()> {
-    // The agent's `orx` opens the store this dashboard serves, whatever a synced
-    // `ORX_DATA_DIR` or the agent's own home would resolve.
     let data_dir = crate::commands::remote_host::canonical_data_dir().map_err(|error| {
         anyhow!("The agent could not be given this dashboard's data directory: {error:#}")
     })?;
-    // A project's own variables override the synced ones; the user's shell still wins.
     let project_vars = Store::open_read_only(data_dir.clone())
         .and_then(|store| match store.get_chat_session(session_id)? {
             Some(session) => store.project_env(&session.project_id),
@@ -12029,7 +10989,6 @@ pub fn set_chat_session_env(
     cmd.env(LOCAL_SESSION_ENV, "1");
     cmd.env("ORX_SESSION_ID", session_id);
     cmd.env("ORX_AGENT_TOKEN", delegation::agent_token(session_id));
-    // Never let a child inherit a port owned by some outer orx up process.
     match up_port {
         Some(port) => {
             cmd.env(UP_PORT_ENV, port.to_string());
@@ -12068,7 +11027,6 @@ pub fn set_chat_session_env(
     if std::fs::create_dir_all(&shell_dir).is_err() {
         return Ok(());
     }
-    // The spawn's environment already holds every saved value, newer than these.
     match std::fs::remove_file(shell_dir.join(CHAT_SHELL_ENV)) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
             return Err(anyhow!(
@@ -12113,9 +11071,6 @@ pub fn set_chat_session_env(
     Ok(())
 }
 
-/// The chat session that launched this run, read from the env the harness child
-/// exported (see [`set_chat_session_env`]). `None` for runs launched outside
-/// chat — those intentionally poke no chat session on completion.
 pub fn launching_chat_session() -> Option<String> {
     std::env::var(CHAT_SESSION_ENV)
         .ok()
@@ -12128,17 +11083,10 @@ pub fn launching_chat_harness() -> Option<String> {
         .filter(|harness| !harness.is_empty())
 }
 
-/// Whether this process is running inside a local `orx up` session.
-/// [`LOCAL_SESSION_ENV`] is exported only by [`set_chat_session_env`] onto
-/// `orx up` harness children, so its presence means this process is one (or a
-/// subprocess of one). Project, experiment, and run commands resolve their ids
-/// through `local::resolve`; this is for commands that take no such id.
 pub fn in_local_session() -> bool {
     std::env::var(LOCAL_SESSION_ENV).is_ok_and(|v| !v.is_empty())
 }
 
-/// Resolve the trusted local server for an agent subprocess. A marked local
-/// session must never silently fall back to launching workers from its sandbox.
 pub fn trusted_up_port() -> Result<Option<u16>> {
     if !in_local_session() {
         return Ok(None);
@@ -12156,7 +11104,6 @@ pub fn trusted_up_port() -> Result<Option<u16>> {
     Ok(Some(port))
 }
 
-/// Append-only stderr sink for a harness child (startup/debug diagnostics).
 pub fn harness_log(name: &str) -> Result<std::fs::File> {
     let path = harness_log_path(name);
     if let Some(parent) = path.parent() {

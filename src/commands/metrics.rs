@@ -1,5 +1,3 @@
-//! `orx metrics <runId>…`: what runs logged to Trackio, summarized for reading curves.
-
 use std::fmt::Write as _;
 
 use crate::error::{anyhow, Result};
@@ -8,7 +6,6 @@ use crate::store::Store;
 
 pub async fn run(args: crate::MetricsArgs) -> Result<()> {
     let store = Store::open_for_reading()?;
-    // Dropped at exit, which stops a local dashboard this command had to start.
     let local = std::sync::Arc::new(trackio::LocalServer::default());
     let mut reports = Vec::new();
     let mut text = Vec::new();
@@ -138,7 +135,6 @@ fn render_metric(metric: &MetricSummary) -> String {
     )
 }
 
-/// Four significant figures, switching to exponent form outside a readable range.
 fn value(v: f64) -> String {
     let magnitude = v.abs();
     if v == 0.0 {

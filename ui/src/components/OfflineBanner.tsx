@@ -3,12 +3,6 @@ import { m } from "../paraglide/messages.js";
 import { CircleAlert } from "lucide-react";
 import { useSyncExternalStore } from "react";
 
-/** Shown while the event stream is down: everything on screen is a snapshot
- *  from whenever the backend was last reachable.
- *
- *  A banner rather than a blocking overlay — the transcript, logs, and diffs
- *  already rendered stay worth reading — and not dismissible, since nothing
- *  else on the page distinguishes stale from live. */
 export function OfflineBanner({ hasSidebar = false }: { hasSidebar?: boolean }) {
   const { onConnectionChange, isConnected } = useWorkspace().events;
 

@@ -1,25 +1,13 @@
-//! `orx ssh-key` — register the public key this computer authenticates with.
-//!
-//! Boxes trust the keys registered on the account, so a machine whose key isn't
-//! registered can't reach any box it provisions. A key is only uploaded when the
-//! user asks: this command, `orx compute connect openresearch`, or the dashboard's
-//! OpenResearch compute settings, never at sign-in.
-
 use crate::client::{create_ssh_key, list_ssh_keys};
 use crate::config::Credentials;
 use crate::error::{anyhow, Result};
 use crate::local::ssh_identity::{self, fingerprint, key_comment};
 use crate::output::print_table;
 
-/// Where `add` looks when no path is given: the key `ssh-keygen -t ed25519`
-/// writes, which ssh offers by default.
 pub(crate) const DEFAULT_KEY: &str = "~/.ssh/id_ed25519.pub";
 
-/// The shared http client has no timeout, and the settings page waits on this.
 const REGISTER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
-/// Registers [`DEFAULT_KEY`], creating the key pair if missing. `false` when the
-/// account already had it.
 pub(crate) async fn ensure_default_registered(creds: &Credentials) -> Result<bool> {
     tokio::time::timeout(REGISTER_TIMEOUT, async {
         let ssh_dir = crate::config::home_dir()
@@ -61,8 +49,6 @@ pub(crate) async fn ensure_default_registered(creds: &Credentials) -> Result<boo
     .map_err(|_| anyhow!("SSH key setup timed out. Try again."))?
 }
 
-/// The `SHA256:` fingerprint of [`DEFAULT_KEY`], or `None` while that file is
-/// missing or unreadable.
 pub(crate) async fn default_key_fingerprint() -> Option<String> {
     let body = tokio::fs::read_to_string(expand(DEFAULT_KEY)).await.ok()?;
     body.lines()
@@ -132,8 +118,6 @@ fn expand(path: &str) -> std::path::PathBuf {
     }
 }
 
-/// Name the key after its comment (`alice@laptop`), which is how the user
-/// recognizes the device in the dashboard; fall back to the hostname.
 fn device_name(line: &str) -> String {
     key_comment(line)
         .or_else(|| {
@@ -174,8 +158,6 @@ async fn add_with_creds(creds: &Credentials, path: String) -> Result<()> {
              ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519\n  orx ssh-key add {DEFAULT_KEY}"
         )
     })?;
-    // Only the first key: a file holding several would otherwise be POSTed as
-    // one blob and land in authorized_keys malformed.
     let line = body
         .lines()
         .map(str::trim)
@@ -184,21 +166,13 @@ async fn add_with_creds(creds: &Credentials, path: String) -> Result<()> {
     if line.is_empty() {
         return Err(anyhow!("{shown} is empty."));
     }
-    // A private key starts with a PEM header and would be rejected server-side
-    // anyway — catch it here so the user isn't told "invalid format" about a
-    // file they were right to treat as sensitive.
     if line.starts_with("-----BEGIN") {
-        // Don't guess the sibling path — for `key.pem` a `.pub` suffix names a
-        // file that doesn't exist, and the resulting not-found error tells the
-        // user to ssh-keygen over a key they already have.
         return Err(anyhow!(
             "{shown} is a private key — don't share it.\nRegister the matching public \
              key instead (usually the same name with .pub)."
         ));
     }
 
-    // The api has no uniqueness constraint, so without a check every repeat run
-    // adds a row and the same key lands in authorized_keys N times.
     let fp = fingerprint(line).ok_or_else(|| anyhow!("{shown} isn't an SSH public key."))?;
     if let Ok(existing) = list_ssh_keys(creds).await {
         if let Some(dup) = existing
@@ -215,11 +189,6 @@ async fn add_with_creds(creds: &Credentials, path: String) -> Result<()> {
     }
 
     let name = device_name(line);
-    // A sandbox's own token is refused here by design (it would grant every box
-    // in the org), so name that case rather than leaving the generic
-    // "token is invalid or revoked".
-    // Two causes, both 401: a server older than this command (cookie-only until
-    // the api ships), or a box's own token, which is refused by design.
     let key = create_ssh_key(creds, &name, line).await.map_err(|err| {
         if err.is::<crate::client::Unauthorized>() {
             anyhow!(

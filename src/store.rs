@@ -1,12 +1,3 @@
-//! Local run store — orx's own truth for externally-executed runs.
-//!
-//! Mirrors the opencode model: state lives in a SQLite db beside the work
-//! (`orx.db` under the data dir), and `orx up` exposes it over loopback
-//! HTTP/SSE. Run logs are plain append-only files under `run-logs/<runId>.log`
-//! so reading and appending them never contend on the db.
-//!
-//! Data dir: resolved by [`data_dir`].
-
 mod acp;
 mod costs;
 mod env;
@@ -37,29 +28,15 @@ use crate::error::{anyhow, Context, Result};
 use crate::local::model::{LocalExperiment, LocalProject};
 use crate::workspace_state::{GlobalWorkspaceState, WorkspaceState};
 
-/// An experiment a chat created, launched a run of, or asked to be woken for.
-/// Listed live first, then unarchived before archived, each newest activity first.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionExperiment {
     pub experiment: LocalExperiment,
     pub project_name: String,
-    /// Its newest live run, else its newest run; `None` until it has been run.
-    /// A forced relaunch can leave an older run live, so the newest run alone
-    /// could hide work still in flight.
     pub current_run: Option<StoredRun>,
 }
 
 pub fn data_dir() -> PathBuf {
-    // Resolution order (most to least authoritative):
-    //   1. $ORX_DATA_DIR — explicit imperative override (launch.json, tests,
-    //      the Codex sandbox pin). Stays on top so a forced path always wins.
-    //   2. persisted user choice (config_dir()/settings.json `dataDir`) — set
-    //      from the UI's Storage settings. Read fresh every call (no cache) so a
-    //      just-completed data-dir move is picked up by the next Store::open().
-    //   3. $XDG_DATA_HOME/openresearch — ambient system default *base*; an
-    //      explicit UI choice rightly beats it, so it sits below (2).
-    //   4. ~/.local/share/openresearch — hardcoded default.
     if let Some(dir) = data_dir_override() {
         return dir;
     }
@@ -76,12 +53,10 @@ pub(crate) fn open_lifecycle_lock() -> Result<fd_lock::RwLock<std::fs::File>> {
 /// The legacy `orx.lifecycle.lock` stays a hard link to this lock, so binaries that know only
 /// that path contend on the same file.
 pub(crate) fn open_lifecycle_lock_in(config_dir: &Path) -> Result<fd_lock::RwLock<std::fs::File>> {
-    // The config dir stays put while the user can move the live data directory.
     let path = lifecycle_lock_path_in(config_dir);
     let legacy = config_dir.join("orx.lifecycle.lock");
     if !path.exists() {
         drop(open_lifecycle_lock_at(&legacy)?);
-        // Keep the legacy lock if this filesystem cannot share its inode.
         if std::fs::create_dir_all(path.parent().unwrap()).is_err() {
             return open_lifecycle_lock_at(&legacy);
         }
@@ -185,8 +160,6 @@ fn data_dir_override() -> Option<PathBuf> {
     crate::config::env_path("ORX_DATA_DIR")
 }
 
-/// `$XDG_DATA_HOME/openresearch` else `~/.local/share/openresearch` — the tail
-/// of the resolution chain, shared by `data_dir()` and `default_data_dir()`.
 fn xdg_default_data_dir() -> PathBuf {
     let base = crate::config::env_path("XDG_DATA_HOME").unwrap_or_else(|| {
         crate::config::home_dir()
@@ -197,10 +170,6 @@ fn xdg_default_data_dir() -> PathBuf {
     base.join("openresearch")
 }
 
-/// The data dir ignoring any persisted user choice — where resolution would
-/// land if `settings.json` had no `dataDir`. Used by the Storage UI to show the
-/// "(default)" path and offer resetting to it. `$ORX_DATA_DIR` still wins, since
-/// it's a forced override.
 pub fn default_data_dir() -> PathBuf {
     if let Some(dir) = data_dir_override() {
         return dir;
@@ -208,22 +177,15 @@ pub fn default_data_dir() -> PathBuf {
     xdg_default_data_dir()
 }
 
-/// Where `data_dir()`'s answer came from — surfaced by the Storage settings API
-/// so the UI can explain a forced env override (read-only) vs. a user choice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DataDirSource {
-    /// `$ORX_DATA_DIR` is set — forces the path, UI field is read-only.
     Env,
-    /// Persisted user choice in `settings.json`.
     Config,
-    /// Derived from `$XDG_DATA_HOME` (no user choice).
     Xdg,
-    /// Hardcoded `~/.local/share/openresearch`.
     Default,
 }
 
-/// Classify the current `data_dir()` resolution for the Storage settings UI.
 pub fn data_dir_source() -> DataDirSource {
     if data_dir_override().is_some() {
         return DataDirSource::Env;
@@ -237,8 +199,6 @@ pub fn data_dir_source() -> DataDirSource {
     DataDirSource::Default
 }
 
-/// Binary size in IEC units, to three significant figures: `512 B`, `3.97 GiB`,
-/// `64 MiB`. The dashboard's `fmtBytes` prints the same.
 pub fn human_bytes(n: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
     let mut size = n as f64;
@@ -266,7 +226,6 @@ pub fn human_bytes(n: u64) -> String {
 }
 
 pub fn log_path(data_dir: &Path, run_id: &str) -> PathBuf {
-    // Sanitize the id so malformed local data cannot escape the log directory.
     let safe: String = run_id
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
@@ -274,8 +233,6 @@ pub fn log_path(data_dir: &Path, run_id: &str) -> PathBuf {
     data_dir.join("run-logs").join(format!("{safe}.log"))
 }
 
-/// A locally tracked run. `backend_json` stores the backend descriptor used by
-/// the detached supervisor.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoredRun {
@@ -286,20 +243,14 @@ pub struct StoredRun {
     #[serde(serialize_with = "serialize_public_backend")]
     pub backend_json: String,
     pub command: String,
-    /// Unix millis.
     pub created_at: i64,
     pub updated_at: i64,
     pub ended_at: Option<i64>,
     pub exit_code: Option<i64>,
     pub commit_sha: Option<String>,
     pub result_markdown: Option<String>,
-    /// Cancel intent polled by the detached supervisor.
     pub cancel_requested: bool,
     pub cancel_reason: Option<String>,
-    /// The `orx up` chat session that launched this run, when it was started by
-    /// an agent harness child (which exports `ORX_CHAT_SESSION_ID`). `None` for
-    /// CLI-launched runs. This records attribution; wake-ups are
-    /// separately and explicitly registered in `chat_run_wakeups`.
     pub chat_session_id: Option<String>,
 }
 
@@ -318,7 +269,6 @@ const READ_SAVED_OUTPUT: &str = ". Read any saved output with `orx logs ";
 pub const RECOVERED: &str = "recovered";
 pub const NOTIFY: &str = "notify";
 const TERMINAL_LOG_BYTES: u64 = 4 * 1024;
-/// How much of a log's end is read to find its last human lines among progress records.
 const TERMINAL_LOG_SCAN: u64 = 64 * 1024;
 const TERMINAL_LOG_LINES: usize = 40;
 
@@ -333,34 +283,25 @@ pub struct SubmittingRun<'a> {
     pub chat_session_id: Option<&'a str>,
     pub spec_digest: &'a str,
     pub launch: &'a LaunchSpec,
-    /// The rules the run checks, frozen at launch.
     pub monitor_config: Option<&'a str>,
 }
 
-/// Where and how a run launches, durable from its first transaction so recovery after a
-/// restart can find the job.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LaunchSpec {
-    /// Backend kind, e.g. `ssh_job`.
     pub kind: String,
-    /// Host alias, cluster, namespace or account, as the backend names it.
     pub target: Option<String>,
     pub options: serde_json::Value,
 }
 
-/// A run row's `(status, updated_at)` as last seen.
 pub type SeenRow = (String, i64);
 
-/// Notify-file bytes already turned into notices, with the file they came from.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct NotifyCursor {
     pub ident: orx_host_proto::FileIdent,
     pub offset: u64,
-    /// Bumped whenever the file is replaced or truncated, so offsets never collide across files.
     pub generation: u64,
 }
 
-/// Who stopped a run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum StopBy {
@@ -369,24 +310,19 @@ pub enum StopBy {
     Rule,
 }
 
-/// Who stopped a run and why, kept once with the first cancel accepted for it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StopContext {
     pub by: StopBy,
-    /// When the cancel was accepted; set by the store.
     #[serde(skip)]
     pub at: i64,
-    /// The agent's `--reason`, or what a rule saw.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    /// The rule as the run froze it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule: Option<serde_json::Value>,
 }
 
 impl StopContext {
-    /// A stop by `by`, with nothing more said.
     pub fn by(by: StopBy) -> Self {
         Self {
             by,
@@ -424,13 +360,11 @@ pub struct EngineRunState {
     pub started_at: Option<i64>,
     pub contact: Contact,
     pub cancel_unconfirmed: Option<Vec<u32>>,
-    /// What the backend last said the run is waiting for; only while submitting or starting.
     pub waiting_reason: Option<String>,
     pub spec_digest: Option<String>,
     pub submission_attempt: u32,
     pub submission_fence: Option<SubmissionFence>,
     pub cancel_accepted_at: Option<i64>,
-    /// Present on every runner-2 row.
     pub launch: Option<LaunchSpec>,
     pub notify_cursor: Option<NotifyCursor>,
 }
@@ -516,8 +450,6 @@ impl NoticeOutbox {
     }
 }
 
-/// The descriptor a run shows, without secrets. An engine run reads as the 0.2.x descriptor of
-/// what it launched: its OpenResearch box's own, else the fields its launch intent decided.
 pub fn public_backend(value: &str, launch: Option<&LaunchSpec>) -> Option<serde_json::Value> {
     let mut backend = serde_json::from_str::<serde_json::Value>(value).ok()?;
     let Some(fields) = backend.as_object_mut() else {
@@ -536,7 +468,6 @@ pub fn public_backend(value: &str, launch: Option<&LaunchSpec>) -> Option<serde_
                 }
             }
         }
-        // A box's descriptor keeps where it runs, not what was rented; the launch says that.
         if let Some(launch) = launch {
             let options = &launch.options;
             let directives = &options["directives"];
@@ -583,21 +514,13 @@ fn serialize_public_backend<S: serde::Serializer>(
     )
 }
 
-/// Run lifecycle: active states can finish once; terminal outcomes never change.
-/// Both status updates and submission upserts enforce these transitions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunStatus {
-    /// Submitted to the backend; not yet observed running.
     Starting,
-    /// The backend has confirmed the job is under way.
     Running,
-    /// Terminal: the job ran to completion with a successful exit.
     Done,
-    /// Terminal: the job errored, or was never observed as launched.
     Failed,
-    /// Terminal: cancellation was requested and honored.
     Cancelled,
-    /// Terminal: the rental ended before its execution outcome could be retrieved.
     Lost,
 }
 
@@ -613,9 +536,6 @@ impl RunStatus {
         }
     }
 
-    /// Parses the stored/wire vocabulary. `None` for anything else — callers
-    /// that only need "is this finished" should prefer [`is_terminal_status`],
-    /// which treats an unrecognized string the same as a non-terminal one.
     pub fn parse(status: &str) -> Option<Self> {
         Some(match status {
             "starting" => Self::Starting,
@@ -628,7 +548,6 @@ impl RunStatus {
         })
     }
 
-    /// A run in a terminal state is finished and will never change again.
     pub fn is_terminal(self) -> bool {
         matches!(
             self,
@@ -652,30 +571,23 @@ impl std::fmt::Display for RunStatus {
     }
 }
 
-/// What quitting `orx up` does to a pending run.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum AfterQuit {
-    /// Already finished; only its result has not reached a chat.
     Reports,
-    /// Its machine or service finishes it and keeps the outcome.
     Continues,
-    /// Runs on this machine, or only the engine stops its sandbox or collects its outcome, so the app won't quit.
     NeedsApp,
 }
 
-/// A chat with a turn in flight.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PendingAgent {
     pub project_id: String,
     pub project: Option<String>,
     pub session_id: String,
-    /// The chat a side chat branched from, which is where it opens.
     pub side_parent_id: Option<String>,
     pub harness: String,
     pub title: Option<String>,
-    /// Its kept agent goes on with the turn after a restart into an update; a quit still stops it.
     pub resumes_after_restart: bool,
 }
 
@@ -686,17 +598,12 @@ pub(crate) struct PendingRun {
     pub project: Option<String>,
     pub experiment_id: String,
     pub run_id: String,
-    /// The chat its result goes to.
     pub session_id: Option<String>,
-    /// The experiment's title, as the dashboard names it.
     pub name: String,
-    /// The backend kind, such as `modal_job`.
     pub backend: Option<String>,
     pub after_quit: AfterQuit,
 }
 
-/// Chats with a turn in flight, and runs unfinished or with a result no chat has received.
-/// A desktop window reads it from `GET /api/pending-work` of servers newer than itself.
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct PendingWork {
     pub agents: Vec<PendingAgent>,
@@ -715,9 +622,6 @@ impl PendingWork {
     }
 }
 
-/// Whether a stored run status string denotes a finished run. An unrecognized
-/// string is treated as non-terminal (the conservative choice: it keeps a run
-/// visible as active rather than silently dropping it from "in flight" views).
 pub fn is_terminal_status(status: &str) -> bool {
     RunStatus::parse(status).is_some_and(RunStatus::is_terminal)
 }
@@ -735,31 +639,25 @@ pub struct ProjectActivitySummary {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Delegation {
     pub depth: u32,
-    /// The chat that delegated to this one; `None` for a chat the user started.
     pub parent: Option<String>,
     pub may_delegate: bool,
 }
 
-/// One chat's standing request to hear from another. A paused one, which the
-/// user stopped, tells nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatSubscription {
     pub subscriber_session_id: String,
     pub target_session_id: String,
     pub paused: bool,
     pub told_prompt_id: Option<String>,
-    /// The target is working, or idle after a turn the subscriber was not told.
     pub outstanding: bool,
 }
 
-/// What a subscription tells: a finished turn, or a question its target asked.
 #[derive(Debug, Clone, Copy)]
 pub enum ToldEvent<'a> {
     Turn(&'a str),
     Prompt(&'a str),
 }
 
-/// A chat whose latest turn has ended since its subscriber was last told.
 #[derive(Debug, Clone)]
 pub struct ReadyChatSubscription {
     pub subscriber_session_id: String,
@@ -773,8 +671,6 @@ pub struct ReadyChatSubscription {
 
 const CHAT_SUBSCRIPTION_CLAIM_TTL: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// Each subscription with its target's latest turn and whether the target is
-/// idle after it: done, with nothing queued.
 const LATEST_SUBSCRIBED_TURNS: &str = "subscribed AS (
     SELECT s.subscriber_session_id, s.target_session_id, s.paused, s.told_turn_id,
            s.told_prompt_id, s.claim_token, s.claimed_at, s.created_at,
@@ -796,19 +692,11 @@ latest AS (
 
 pub(crate) const CHAT_TURN_LEASE_TTL: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// Delete turn leases not renewed within the TTL, except `held`, the claim tokens of this
-/// process's running turns: a stall or sleep leaves them stale but their turns alive.
-/// The recovery a turn cut short offers: replay a prompt the agent never saw, otherwise
-/// ask it to carry on, since replaying could repeat work.
 const RECOVERY_ACTION_SQL: &str =
     "CASE WHEN delivery_state IN ('not_sent', 'rejected') THEN 'retry' ELSE 'continue' END";
 
-/// A turn cut short that resumes on its own at the next start, or at once past startup.
 pub(crate) const QUIT_ERROR_KIND: &str = "server_quit";
 
-/// A crash or a lapsed lease may come from the turn itself, so a turn it cuts short resumes on
-/// its own only if the agent never saw its prompt, and only once: a setup that crashes orx
-/// retries a message once, not at every start.
 const RESTART_RETRY_SQL: &str =
     "delivery_state IN ('not_sent', 'rejected') AND restart_retried = 0";
 
@@ -824,7 +712,6 @@ fn expire_turn_leases(conn: &Connection, held: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// Heartbeats and claims older than this belong to an owner that is gone.
 fn expired_before(ttl: std::time::Duration) -> i64 {
     now_ms() - crate::config::paced(ttl).as_millis() as i64
 }
@@ -905,10 +792,8 @@ fn migrate_chat_spawns(tx: &rusqlite::Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
-/// Lock wait budget for opening the store and for each later SQLite statement.
 pub(crate) const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 
-/// The schema this build sets up, recorded in `store_metadata` once a store has it.
 const SCHEMA: i64 = match i64::from_str_radix(env!("ORX_STORE_SCHEMA"), 10) {
     Ok(schema) => schema,
     Err(_) => panic!("ORX_STORE_SCHEMA is not an integer"),
@@ -921,19 +806,12 @@ pub(crate) fn is_db_locked(error: &crate::error::Error) -> bool {
         == Some(rusqlite::ErrorCode::DatabaseBusy)
 }
 
-/// How long submission and project deletion wait out each other or an orphan scan before failing as busy.
 pub(crate) const RUN_ARTIFACTS_WAIT: Duration = Duration::from_secs(60);
 pub(crate) const RUN_ARTIFACTS_POLL: Duration = Duration::from_millis(250);
-/// Bounds removal time per orphan pass; classification is unbudgeted but cheap for finished runs.
 const ORPHAN_PASS_BUDGET: Duration = Duration::from_secs(5);
-/// Finished runs older than each project's newest few lose their rebuildable environments
-/// (local runs) or their remote dirs (SSH and Slurm runs).
 const FULL_RUNS_PER_PROJECT: i64 = 3;
-/// Uploads are written before the message naming them, so the sweep spares recent files.
 const CHAT_ATTACHMENT_SETTLE: Duration = Duration::from_secs(24 * 60 * 60);
-/// A harness writes its session before orx records the id, so the sweep spares recent ones.
 const NATIVE_SESSION_SETTLE: Duration = Duration::from_secs(24 * 60 * 60);
-/// Spare fresh atomic writes, which may still be between creation and rename.
 const SIGNAL_TEMP_SETTLE: Duration = Duration::from_secs(60 * 60);
 const SLIMMED_RUN_PATHS: [&[&str]; 2] = [&["repo", ".venv"], &["repo", ".cache", "uv"]];
 
@@ -941,9 +819,7 @@ const SUBMISSION_HANDLE: (&str, &str) = ("submission-handles", ".json");
 const SUPERVISOR_LOCK: (&str, &str) = ("run-logs", ".supervisor.lock");
 const CANCEL_LOCK: (&str, &str) = ("run-logs", ".cancel.lock");
 const SHARED_SSH_LOCK: (&str, &str) = ("run-logs", ".supervisor.shared-ssh.lock");
-/// The kept end of an engine run's log too large to keep whole.
 const TAIL_LOG: (&str, &str) = ("run-logs", ".tail.log");
-/// Per-run files as (data-dir root, name suffix); the supervisor lock goes last so it excludes until the end.
 const RUN_ARTIFACTS: [(&str, &str); 25] = [
     ("local-runs", ""),
     ("run-signals", ".json"),
@@ -974,9 +850,7 @@ const RUN_ARTIFACTS: [(&str, &str); 25] = [
 
 #[derive(Default)]
 pub(crate) struct OrphanPass {
-    /// The pass stopped at [`ORPHAN_PASS_BUDGET`] with artifacts left to reclaim.
     pub more: bool,
-    /// Runs whose artifacts were kept because they could not be classified or removed.
     pub kept: Vec<(String, crate::error::Error)>,
 }
 
@@ -986,23 +860,19 @@ enum OrphanFate {
     KeepWithAllSnapshots,
 }
 
-/// Remote dirs waiting for removal; `deleted` entries ignore a target's keep setting.
 pub(crate) struct RemoteCleanup {
     pub run_id: String,
     pub backend_json: String,
     pub deleted: bool,
 }
 
-/// Runs whose job ran in `<data dir>/local-runs/<id>`, from 0.2.x or the engine.
 const LOCAL_RUNS: &str = "CASE WHEN json_valid(backend_json) THEN
     json_extract(backend_json, '$.kind') IN ('local_job', 'tinker_job')
     OR json_extract(backend_json, '$.handle.type') IN ('Local', 'Tinker') END";
-/// Runs that left a run dir on an SSH or Slurm host, from 0.2.x or the engine.
 const REMOTE_RUNS: &str = "CASE WHEN json_valid(backend_json) THEN
     json_extract(backend_json, '$.kind') IN ('ssh_job', 'slurm_job')
     OR json_extract(backend_json, '$.handle.type') IN ('Ssh', 'Slurm') END";
 
-/// Removes an attachment file, and its folder once empty. Best effort: the sweep retries what is left.
 fn remove_attachment(dir: &std::path::Path, file_name: &str) {
     let _ = std::fs::remove_file(crate::local::chat::attachment_path(dir, file_name));
     if let Some((folder, _)) = file_name.split_once('/') {
@@ -1010,8 +880,6 @@ fn remove_attachment(dir: &std::path::Path, file_name: &str) {
     }
 }
 
-/// The attachment files a directory entry of the attachments dir holds, named
-/// as messages cite them: a file itself, or each file in a folder.
 fn attachment_files(entry: std::fs::DirEntry) -> Vec<(String, std::path::PathBuf)> {
     let Ok(name) = entry.file_name().into_string() else {
         return Vec::new();
@@ -1030,7 +898,6 @@ fn attachment_files(entry: std::fs::DirEntry) -> Vec<(String, std::path::PathBuf
         .collect()
 }
 
-/// `(id, status)` of runs matching `runs` past each project's newest [`FULL_RUNS_PER_PROJECT`].
 fn runs_past_newest(runs: &'static str) -> String {
     format!(
         "SELECT id, status FROM (
@@ -1060,8 +927,6 @@ fn remote_cleanup_eligibility() -> String {
     )
 }
 
-/// Queues the SSH/Slurm runs whose `column` equals `value`; deletion wins over a pending finish.
-/// An engine run's entry carries its container from the launch intent, which a deletion removes.
 fn queue_remote_cleanups(
     conn: &Connection,
     column: &'static str,
@@ -1098,15 +963,11 @@ fn validate_deleted_runs(runs: &[StoredRun]) -> Result<()> {
     Ok(())
 }
 
-/// Log collection retries after a minute, doubling to an hour, then hourly.
 const LOG_COLLECTION_RETRY_MS: i64 = 60 * 1000;
 const LOG_COLLECTION_MAX_RETRY_MS: i64 = 60 * 60 * 1000;
-/// Failures before retries reach the cap and the collection reads as failed.
 const LOG_COLLECTION_FAILED_AFTER: u32 = 7;
-/// Failed remote cleanups retry after 5 minutes, doubling up to a day.
 const REMOTE_CLEANUP_RETRY_MS: i64 = 5 * 60 * 1000;
 const REMOTE_CLEANUP_MAX_RETRY_MS: i64 = 24 * 60 * 60 * 1000;
-/// Just past the source cache's idle window, so tars a pass had to skip are removable.
 const SOURCE_SWEEP_DELAY_MS: i64 = (crate::jobs::ssh::cleanup::SOURCE_IDLE_MINUTES + 1) * 60 * 1000;
 
 fn check_reader_floor(conn: &Connection) -> Result<()> {
@@ -1137,7 +998,6 @@ pub struct Store {
 }
 
 impl Store {
-    /// The data directory this store was opened in.
     pub(crate) fn data_dir(&self) -> &Path {
         &self.data_dir
     }
@@ -1154,28 +1014,19 @@ impl Store {
         Ok(())
     }
 
-    /// Open (creating dirs/schema as needed). WAL so the supervise writers and
-    /// the serve readers never block each other.
     pub fn open() -> Result<Self> {
         Self::open_at_with_move_lock(data_dir(), data_dir_move_lock_path(), BUSY_TIMEOUT)
     }
 
-    /// Open a store rooted at an explicit directory, bypassing `data_dir()`
-    /// resolution.
     pub fn open_at(dir: PathBuf) -> Result<Self> {
         let move_lock_path = dir.join(".orx-data-dir-move.lock");
         Self::open_at_with_move_lock(dir, move_lock_path, BUSY_TIMEOUT)
     }
 
-    /// Opens the store for a command that only reads it. Where the store cannot be
-    /// written, as in a sandboxed agent, it opens read-only and applies no schema;
-    /// elsewhere it opens as `open` does, so a newer reader still finds its columns.
     pub fn open_for_reading() -> Result<Self> {
         Self::open_for_reading_within(BUSY_TIMEOUT)
     }
 
-    /// Open like `open_for_reading`, but cap SQLite's lock wait — `orx exp wait`
-    /// shrinks this to its deadline so one blocked open can't overshoot it.
     pub fn open_for_reading_within(busy_timeout: Duration) -> Result<Self> {
         let dir = data_dir();
         let db = dir.join("orx.db");
@@ -1187,7 +1038,6 @@ impl Store {
         if !exists {
             return writable();
         }
-        // SQLite opens a file it may not write read-only.
         let conn = Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
             .with_context(|| format!("Could not open {}", db.display()))?;
         if !conn.is_readonly(rusqlite::DatabaseName::Main)? {
@@ -1203,7 +1053,6 @@ impl Store {
         })
     }
 
-    /// Read the store without acquiring its WAL write lock, creating it first if it doesn't exist.
     pub(crate) fn open_read_only(dir: PathBuf) -> Result<Self> {
         let db = dir.join("orx.db");
         let exists = db
@@ -1232,7 +1081,6 @@ impl Store {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            // SQLite and its sidecars contain scoped rental capabilities.
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
         }
         crate::paths::create_dir_all(&dir.join("run-logs"))?;
@@ -1260,10 +1108,7 @@ impl Store {
             delay = (delay * 2).min(Duration::from_millis(50));
         }
         conn.busy_timeout(busy_timeout.saturating_sub(opened_at.elapsed()))?;
-        // WAL mode is crash-safe with NORMAL: commits skip per-write fsync and rely on checkpoints.
         conn.pragma_update(None, "synchronous", "NORMAL")?;
-        // Schemas only grow, so a store this build already set up needs no write lock to open,
-        // unless an older build recreated a retired table that setup folds in and drops.
         let has_metadata: bool = conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'store_metadata')",
             [],
@@ -1781,7 +1626,6 @@ impl Store {
                 preferred_reasoning_level TEXT
             );",
         )?;
-        // SQLite has no ADD COLUMN IF NOT EXISTS.
         for ddl in [
             "ALTER TABLE native_invocation_identities ADD COLUMN session_id TEXT",
             "ALTER TABLE native_invocation_identities ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0",
@@ -1920,17 +1764,14 @@ impl Store {
                  DELETE FROM chat_watch_models WHERE chat_session_id = OLD.id;
              END;",
         )?;
-        // Covers the periodic native-id scan so it never reads the large parts_json.
         schema.execute_batch(
             "CREATE INDEX IF NOT EXISTS idx_chat_messages_native_ids
              ON chat_messages(base_native_session_id, result_native_session_id, session_id);",
         )?;
-        // Lets the sidebar's awaiting-input check skip transcripts that never held a prompt card.
         schema.execute_batch(
             "CREATE INDEX IF NOT EXISTS idx_chat_messages_prompts
              ON chat_messages(session_id) WHERE instr(parts_json, '\"prompt\"') > 0;",
         )?;
-        // Keep the shown-runs projection proportional to what is live and unanswered, never to history.
         schema.execute_batch(&format!(
             "CREATE INDEX IF NOT EXISTS idx_runs_unsettled ON runs(chat_session_id, id) WHERE {UNSETTLED_RUN};
              CREATE INDEX IF NOT EXISTS idx_runs_experiment ON runs(experiment_id, created_at);
@@ -2006,19 +1847,13 @@ impl Store {
         schema.execute_batch("CREATE TRIGGER IF NOT EXISTS delete_chat_invocation_identities AFTER DELETE ON chat_sessions BEGIN DELETE FROM native_invocation_identities WHERE session_id = OLD.id; END;")?;
         schema.execute_batch("CREATE TRIGGER IF NOT EXISTS delete_acp_session AFTER DELETE ON chat_sessions BEGIN DELETE FROM acp_sessions WHERE session_id = OLD.id; END;")?;
         schema.execute_batch("CREATE TRIGGER IF NOT EXISTS delete_chat_subscriptions AFTER DELETE ON chat_sessions BEGIN DELETE FROM chat_subscriptions WHERE subscriber_session_id = OLD.id OR target_session_id = OLD.id; END;")?;
-        // A delegate that outlives its delegator, in a worktree of its own, stands as the user's.
         schema.execute_batch("CREATE TRIGGER IF NOT EXISTS delete_chat_delegates AFTER DELETE ON chat_sessions BEGIN DELETE FROM chat_delegates WHERE session_id = OLD.id OR parent_session_id = OLD.id; END;")?;
-        // Legacy tool failures cannot identify the missing dependency, so require one fresh check.
         schema.execute(
             "DELETE FROM ssh_host_tests
              WHERE reachable = 1 AND tools_found = 0 AND missing_tools = ''",
             [],
         )?;
         migrate_chat_spawns(&schema)?;
-        // Chat messages became a tree (forked turns). Legacy rows are one linear
-        // chain each; after this a NULL parent_id genuinely means "branch root".
-        // All-or-nothing, because a half-applied backfill that still bumped the
-        // marker would leave those transcripts unparented for good.
         let schema_version: i64 = schema.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if schema_version < 1 {
             schema.execute(
@@ -2037,10 +1872,6 @@ impl Store {
                  ) WHERE active_leaf_id IS NULL",
                 [],
             )?;
-            // Legacy turns never recorded where the harness stood, so hand the
-            // session's live id to its newest message: without it, switching
-            // back to a pre-upgrade branch would resume from nothing and strand
-            // that conversation's harness history.
             schema.execute(
                 "UPDATE chat_messages SET result_native_session_id = (
                      SELECT s.native_session_id FROM chat_sessions s WHERE s.id = session_id
@@ -2052,15 +1883,10 @@ impl Store {
             schema.pragma_update(None, "user_version", 1)?;
         }
         schema.execute_batch(include_str!("store/search.sql"))?;
-        // Older builds of this branch created a one-root-per-project unique
-        // index; multiple baselines are allowed, so make sure it's gone.
         schema.execute(
             "DROP INDEX IF EXISTS uidx_local_experiments_project_baseline",
             [],
         )?;
-        // Provider-owned permission ids + the independent Codex/OpenCode Plan
-        // axis. These updates are idempotent and intentionally do not touch
-        // Claude's native `plan`, Manual, or Accept edits modes.
         schema.execute(
             "UPDATE chat_sessions
              SET plan_mode = 1, permission_mode = 'ask'
@@ -2115,8 +1941,6 @@ impl Store {
                     ('manual', 'auto', 'auto-approve'))",
             [],
         )?;
-        // Seed before normalizing preferences: on the first open of an older
-        // database the latest session may itself carry a retired mode or Plan.
         schema.execute(
             "INSERT OR IGNORE INTO ui_state (
                  id, onboarding_completed, tour_completed,
@@ -2135,8 +1959,6 @@ impl Store {
              )",
             [now_ms()],
         )?;
-        // Preferred-agent state never carries Plan for command-activated
-        // harnesses: new sessions start in Build/Default until `/plan` is used.
         schema.execute(
             "UPDATE ui_state SET preferred_permission_mode = 'ask'
              WHERE preferred_harness = 'codex' AND preferred_permission_mode = 'plan'",
@@ -2211,15 +2033,10 @@ impl Store {
         })
     }
 
-    /// Short write transaction over this connection; rolls back when dropped
-    /// without `commit()`. Finish it before I/O on any other connection.
-    /// Immediate so read-then-write callers wait on `busy_timeout` instead of failing on upgrade.
     pub fn begin(&self) -> Result<rusqlite::Transaction<'_>> {
         self.begin_immediate()
     }
 
-    /// `begin` that takes the write lock up front, so a check made inside it
-    /// cannot be raced by another writer between the check and the insert.
     pub fn begin_immediate(&self) -> Result<rusqlite::Transaction<'_>> {
         Ok(rusqlite::Transaction::new_unchecked(
             &self.conn,
@@ -2227,11 +2044,6 @@ impl Store {
         )?)
     }
 
-    /// Coalesce the WAL back into the main `orx.db` file and truncate it, so a
-    /// filesystem-level copy of `orx.db` alone captures all committed data.
-    /// Best-effort — used before relocating the data dir. Errors are returned so
-    /// the caller can decide, but a busy checkpoint is non-fatal (the WAL sidecar
-    /// gets copied too when present).
     pub fn checkpoint(&self) -> Result<()> {
         self.conn
             .pragma_update(None, "wal_checkpoint", "TRUNCATE")?;
@@ -2303,7 +2115,6 @@ impl Store {
         )?)
     }
 
-    /// Records that the user dismissed openresearch.sh's announcement `id`, so it never shows again here.
     pub fn dismiss_announcement(&self, id: &str) -> Result<()> {
         self.conn.execute(
             "INSERT OR IGNORE INTO dismissed_announcements (id) VALUES (?1)",
@@ -2389,7 +2200,6 @@ impl Store {
         )? > 0)
     }
 
-    /// The literature sources a chat turned off for itself; `None` follows its project.
     pub fn chat_lit_sources(&self, id: &str) -> Result<Option<Vec<String>>> {
         let json: Option<String> = self
             .conn
@@ -2408,7 +2218,6 @@ impl Store {
         .transpose()
     }
 
-    /// Whether the chat exists to take the choice.
     pub fn set_chat_lit_sources(&self, id: &str, disabled: Option<&[String]>) -> Result<bool> {
         let json = disabled.map(serde_json::to_string).transpose()?;
         Ok(self.conn.execute(
@@ -2417,7 +2226,6 @@ impl Store {
         )? > 0)
     }
 
-    /// The project's overrides of machine settings; an unknown project reads as none.
     pub fn project_settings(&self, id: &str) -> Result<ProjectSettings> {
         let json: Option<String> = self
             .conn
@@ -2434,8 +2242,6 @@ impl Store {
         })
     }
 
-    /// Edits the project's overrides in one write transaction, so concurrent edits of
-    /// different settings keep each other's changes.
     pub fn update_project_settings(
         &self,
         id: &str,
@@ -2471,7 +2277,6 @@ impl Store {
         Ok(())
     }
 
-    /// Store one of the picker's JSON columns; `column` is always a literal.
     pub fn set_ui_json(&self, column: &'static str, value: &impl Serialize) -> Result<()> {
         self.conn.execute(
             &format!("UPDATE ui_state SET {column} = ?1 WHERE id = 1"),
@@ -2532,9 +2337,6 @@ impl Store {
              ON CONFLICT(id) DO UPDATE SET
                backend_json = excluded.backend_json,
                commit_sha = excluded.commit_sha",
-            // chat_session_id is deliberately absent from the DO UPDATE SET:
-            // run ownership is immutable, so a later status upsert never
-            // rewrites (or clears) the session that launched the run.
             params![
                 run.id,
                 run.experiment_id,
@@ -2552,7 +2354,6 @@ impl Store {
                 run.chat_session_id,
             ],
         )?;
-        // Late submission handles must survive even when their status update is stale.
         if self.update_status(&run.id, status, run.ended_at, run.exit_code)? {
             self.conn.execute(
                 "UPDATE runs SET result_markdown = ?2, updated_at = ?3 WHERE id = ?1",
@@ -2565,7 +2366,6 @@ impl Store {
         Ok(())
     }
 
-    /// Atomically apply a legal transition; false leaves the outcome untouched.
     pub fn update_status(
         &self,
         run_id: &str,
@@ -2613,7 +2413,6 @@ impl Store {
         Ok(run)
     }
 
-    /// The newest run a chat launched, so its sidebar card can still say how it ended.
     pub fn latest_chat_run(&self, session_id: &str) -> Result<Option<StoredRun>> {
         Ok(self
             .conn
@@ -2625,7 +2424,6 @@ impl Store {
             .optional()?)
     }
 
-    /// Newest first (creation time).
     pub fn list_runs(&self, limit: usize) -> Result<Vec<StoredRun>> {
         let mut stmt = self
             .conn
@@ -2634,7 +2432,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// What quitting would interrupt or leave unreported, given the chats with a turn in this process.
     pub(crate) fn pending_work(&self, working: &[String]) -> Result<PendingWork> {
         let mut statement = self.conn.prepare(
             "SELECT s.project_id, p.name, s.id, s.side_parent_session_id, s.harness, NULLIF(TRIM(s.title), '')
@@ -2656,7 +2453,6 @@ impl Store {
             })?
             .collect::<std::result::Result<_, _>>()?;
 
-        // A run under a detached supervisor is finished by it, whatever its backend.
         let mut statement = self.conn.prepare(
             "SELECT r.status, r.project_id, p.name, r.experiment_id, r.id,
                     COALESCE(r.chat_session_id, e.chat_session_id),
@@ -2705,7 +2501,6 @@ impl Store {
         Ok(PendingWork { agents, runs })
     }
 
-    /// Runs or local processes that prevent moving their working directory.
     pub fn count_active_runs(&self) -> Result<usize> {
         let mut statement = self
             .conn
@@ -2734,7 +2529,6 @@ impl Store {
         Ok(count)
     }
 
-    /// Runs the engine may act on: in flight, or terminal with a kill still pending.
     pub fn list_engine_runs(&self) -> Result<Vec<StoredRun>> {
         let mut stmt = self.conn.prepare(&format!(
             "{SELECT_RUN} WHERE status IN ('submitting', 'starting', 'running') OR contact IS NOT NULL"
@@ -2779,7 +2573,6 @@ impl Store {
         Ok(run)
     }
 
-    /// The active runs each chat launched or subscribed to.
     pub fn chat_active_runs(&self) -> Result<Vec<(String, StoredRun)>> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT * FROM (
@@ -2798,9 +2591,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// The runs each chat shows above its composer: live ones, ones with a flag no one settled, and
-    /// ended ones until a turn completes after the one that carried their terminal notice (the notice is marked delivered only after
-    /// that turn is accepted, so its time is no anchor). Costs what is live and unanswered, not history.
     pub fn chat_shown_runs(&self) -> Result<Vec<StoredChatShownRun>> {
         let mut stmt = self.conn.prepare(&shown_runs_sql())?;
         let rows = stmt.query_map([], |row| {
@@ -2862,8 +2652,6 @@ impl Store {
         Ok(RunDismissal::Dismissed)
     }
 
-    /// Record `child` as a delegate of `parent`; recording it again, as a
-    /// retried start does, changes nothing.
     pub fn record_chat_delegate(
         &self,
         child: &str,
@@ -2878,7 +2666,6 @@ impl Store {
         Ok(())
     }
 
-    /// Forget who delegated to `id`; it stands as a chat the user started.
     pub fn remove_chat_delegate(&self, id: &str) -> Result<bool> {
         Ok(self
             .conn
@@ -2886,7 +2673,6 @@ impl Store {
             == 1)
     }
 
-    /// The chats `parent` delegated to, oldest first.
     pub fn chat_delegates_of(&self, parent: &str) -> Result<Vec<String>> {
         let mut stmt = self.conn.prepare(
             "SELECT session_id FROM chat_delegates WHERE parent_session_id = ?1
@@ -2896,8 +2682,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// How many delegations deep `id` is, who delegated to it, and whether it
-    /// may delegate. A chat the user started is at depth 0 and may.
     pub fn delegation(&self, id: &str) -> Result<Delegation> {
         Ok(self.conn.query_row(
             "WITH RECURSIVE chain(id, depth) AS (
@@ -2920,9 +2704,6 @@ impl Store {
         )?)
     }
 
-    /// Subscribe `subscriber` to `target`; an existing subscription, paused
-    /// or not, stays as it is. `told_turn_id` names a turn of `target` the
-    /// subscriber already knows.
     pub fn subscribe_chat(
         &self,
         subscriber: &str,
@@ -2938,8 +2719,6 @@ impl Store {
         Ok(())
     }
 
-    /// Stop `target` telling `subscriber` anything; subscribing again keeps it
-    /// stopped.
     pub fn pause_chat_subscription(&self, subscriber: &str, target: &str) -> Result<bool> {
         Ok(self.conn.execute(
             "UPDATE chat_subscriptions SET paused = 1
@@ -2948,8 +2727,6 @@ impl Store {
         )? == 1)
     }
 
-    /// A subscription the user paused stays, so subscribing again cannot undo
-    /// the user's choice.
     pub fn unsubscribe_chat(&self, subscriber: &str, target: &str) -> Result<bool> {
         Ok(self.conn.execute(
             "DELETE FROM chat_subscriptions
@@ -2958,7 +2735,6 @@ impl Store {
         )? == 1)
     }
 
-    /// Every subscription, or one subscriber's.
     pub fn list_chat_subscriptions(
         &self,
         subscriber: Option<&str>,
@@ -2982,9 +2758,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// Subscriptions whose target is idle after a turn the subscriber has not
-    /// been told about. A delegate is still working while delegates of its own
-    /// have not answered it: a turn that ends waiting on them is not its answer.
     pub fn list_ready_chat_subscriptions(&self) -> Result<Vec<ReadyChatSubscription>> {
         let mut stmt = self.conn.prepare(&format!(
             "WITH {LATEST_SUBSCRIBED_TURNS}
@@ -3017,9 +2790,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// The answers of turns the target finished since the subscriber was last
-    /// told, before the one it is told now: a later turn started before the
-    /// subscriber was free to hear them. Oldest first.
     pub fn untold_chat_answers(&self, ready: &ReadyChatSubscription) -> Result<Vec<String>> {
         let mut stmt = self.conn.prepare(
             "SELECT e.assistant_message_id FROM chat_turns e
@@ -3046,8 +2816,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// Lease a subscription to tell `event`, unless it was told already or
-    /// another sweep holds the lease.
     pub fn claim_chat_subscription(
         &self,
         subscriber: &str,
@@ -3055,8 +2823,6 @@ impl Store {
         event: ToldEvent,
     ) -> Result<Option<String>> {
         let token = uuid::Uuid::new_v4().to_string();
-        // A turn older than the one told already would rewind the cursor and
-        // tell the newer one twice.
         let (told, id, newer) = match event {
             ToldEvent::Turn(id) => (
                 "told_turn_id",
@@ -3087,8 +2853,6 @@ impl Store {
         Ok((claimed == 1).then_some(token))
     }
 
-    /// Release a claim. `told` records the event as told; without it the
-    /// event is retried on a later sweep.
     pub fn settle_chat_subscription(
         &self,
         subscriber: &str,
@@ -3175,8 +2939,6 @@ impl Store {
             .optional()?)
     }
 
-    /// Only a server runs turns, so a server holding the engine lock knows every lease it
-    /// finds belongs to one that died.
     pub fn clear_chat_turn_leases(&self) -> Result<()> {
         self.conn.execute("DELETE FROM chat_turn_leases", [])?;
         Ok(())
@@ -3241,7 +3003,6 @@ impl Store {
         Ok(())
     }
 
-    /// First requester wins; true when this call set the cancel intent.
     pub fn request_cancel(&self, run_id: &str, reason: &str) -> Result<bool> {
         let changed = self.conn.execute(
             "UPDATE runs SET cancel_requested = 1, cancel_reason = ?2, updated_at = ?3
@@ -3259,10 +3020,6 @@ impl Store {
         Ok(())
     }
 
-    /// Update only the run's backend descriptor — for a supervisor learning
-    /// more about its job mid-flight (e.g. the openresearch box's SSH
-    /// endpoint) without clobbering status/markdown/cancel state.
-    /// The descriptor an orx 0.2 launch wrote beside the store in case SQLite refused it.
     pub fn submission_handle(&self, run_id: &str) -> Result<Option<String>> {
         match std::fs::read_to_string(self.run_artifact_path(SUBMISSION_HANDLE, run_id)) {
             Ok(json) => Ok(Some(json)),
@@ -3279,10 +3036,6 @@ impl Store {
         Ok(())
     }
 
-    // --- local projects (orx up) ---
-
-    /// Atomically install a fully-materialized demo project. The project id is
-    /// the idempotency key: a completed prior seed is left byte-for-byte intact.
     pub fn create_demo_snapshot(
         &self,
         project: &LocalProject,
@@ -3423,8 +3176,6 @@ impl Store {
         insert_local_project(&self.conn, p)
     }
 
-    /// Whether `table` has `column`: a store an older orx last wrote, opened
-    /// read-only, lacks the columns added since.
     fn has_column(&self, table: &str, column: &str) -> Result<bool> {
         Ok(self.conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
@@ -3533,7 +3284,6 @@ impl Store {
         Ok(())
     }
 
-    /// Reclaim artifacts of deleted runs, then slim finished runs past each project's newest few.
     pub(crate) fn cleanup_orphaned_run_artifacts(&self) -> Result<OrphanPass> {
         let mut lock = self.run_artifacts_lock()?;
         let _guard = match lock.try_write() {
@@ -3543,7 +3293,6 @@ impl Store {
             }
             Err(error) => return Err(error.into()),
         };
-        // Another dashboard may be copying this data directory.
         if self.data_dir_move_claimed()? {
             return Ok(OrphanPass::default());
         }
@@ -3585,7 +3334,6 @@ impl Store {
         Ok(())
     }
 
-    /// Returns whether anything was removed.
     fn slim_run(&self, id: &str) -> Result<bool> {
         let root = self.data_dir.join("local-runs");
         let mut targets = Vec::new();
@@ -3632,7 +3380,6 @@ impl Store {
             retained_runs.insert(id);
             match crate::jobs::BackendDescriptor::parse(&json) {
                 Ok(descriptor) => retained_snapshots.extend(descriptor.source_digest),
-                // An unparseable row could reference any snapshot.
                 Err(_) => retain_all_snapshots = true,
             }
         }
@@ -3700,14 +3447,12 @@ impl Store {
             let fate = match self.orphan_fate(id, deleting) {
                 Ok(fate) => fate,
                 Err(error) if deleting => return Err(error),
-                // One unreadable orphan must not stall reclaiming the rest.
                 Err(error) => {
                     pass.kept.push((id.clone(), error));
                     OrphanFate::KeepWithAllSnapshots
                 }
             };
             match fate {
-                // Deletion leaves unrelated orphans to the periodic scan.
                 OrphanFate::Reclaim if deleting || deleting_runs.is_none() => reclaimable.push(id),
                 OrphanFate::Reclaim => {}
                 OrphanFate::Keep { snapshot } => retained_snapshots.extend(snapshot),
@@ -3722,7 +3467,6 @@ impl Store {
                 Err(error) => pass.kept.push((id.clone(), error)),
             }
             remaining -= 1;
-            // Checked after a removal so every pass makes progress.
             if deleting_runs.is_none() && remaining > 0 && started.elapsed() >= ORPHAN_PASS_BUDGET {
                 pass.more = true;
                 return Ok(pass);
@@ -3741,7 +3485,6 @@ impl Store {
                     && matches!(extension, "tar" | "hf" | "zip")
                     && !retained_snapshots.contains(digest)
                 {
-                    // ZIPs are upload-only; submit holds the shared lock until the upload finishes.
                     remove_run_artifact(&entry.path())?;
                 }
             }
@@ -3749,7 +3492,6 @@ impl Store {
         Ok(pass)
     }
 
-    /// Only a run being deleted turns a live job into an error; other errors are the caller's to absorb.
     fn orphan_fate(&self, id: &str, deleting: bool) -> Result<OrphanFate> {
         let live = |reason: &str| {
             if deleting {
@@ -3765,7 +3507,6 @@ impl Store {
             match std::fs::read_to_string(self.run_artifact_path(SUBMISSION_HANDLE, id)) {
                 Ok(json) => {
                     let descriptor = crate::jobs::BackendDescriptor::parse(&json)?;
-                    // Rowless remote handles may be the only way to cancel a still-live provider job.
                     if !matches!(descriptor.kind.as_str(), "local_job" | "tinker_job") {
                         fate = OrphanFate::Keep {
                             snapshot: descriptor.source_digest,
@@ -3794,7 +3535,6 @@ impl Store {
     fn supervisor_is_held(&self, id: &str) -> Result<bool> {
         let path = self.run_artifact_path(SUPERVISOR_LOCK, id);
         match std::fs::symlink_metadata(&path) {
-            // Probing must not create lock files for runs that never had a supervisor.
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
             Err(error) => return Err(error.into()),
             Ok(_) => {}
@@ -3826,8 +3566,6 @@ impl Store {
         Ok(())
     }
 
-    /// Runs `f` holding run artifacts shared, excluding deletes and orphan scans; waits up to
-    /// [`RUN_ARTIFACTS_WAIT`].
     pub(crate) fn with_run_artifacts_shared<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
         let lock = self.run_artifacts_lock()?;
         let deadline = std::time::Instant::now() + RUN_ARTIFACTS_WAIT;
@@ -3851,7 +3589,6 @@ impl Store {
         f()
     }
 
-    /// Runs `delete` with exclusive use of run artifacts, waiting up to [`RUN_ARTIFACTS_WAIT`].
     fn while_deleting(&self, noun: &str, delete: impl FnOnce() -> Result<()>) -> Result<()> {
         let mut lock = self.run_artifacts_lock()?;
         let deadline = std::time::Instant::now() + RUN_ARTIFACTS_WAIT;
@@ -3870,7 +3607,6 @@ impl Store {
                 Err(error) => return Err(error.into()),
             }
         };
-        // A move can start while this waits; its copy must not race the removals below.
         if self.data_dir_move_claimed()? {
             return Err(anyhow!(
                 "The data directory is being moved; retry {noun} deletion afterwards."
@@ -3879,8 +3615,6 @@ impl Store {
         delete()
     }
 
-    /// Delete a childless experiment with its runs' rows and local artifacts, queueing their
-    /// remote dirs. `before_rows` runs once the checks pass, so a refusal leaves it undone.
     pub fn delete_local_experiment(
         &self,
         id: &str,
@@ -3896,7 +3630,6 @@ impl Store {
         id: &str,
         before_rows: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
-        // A concurrent delete may have won, and a new experiment may now own its branch.
         if self.get_local_experiment(id)?.is_none() {
             return Err(anyhow!("Experiment {id} not found."));
         }
@@ -3919,14 +3652,12 @@ impl Store {
                 "Cannot delete this experiment while its runs are still in flight."
             ));
         }
-        // Refuse what cleanup would, such as a supervisor still winding down, before `before_rows` acts.
         validate_deleted_runs(&runs)?;
         self.validate_run_artifact_roots()?;
         for run in &runs {
             self.orphan_fate(&run.id, true)?;
         }
         before_rows()?;
-        // Keep rows on filesystem errors so deletion can be retried with the same handles.
         self.cleanup_deleted_run_artifacts(&runs, "experiment")?;
         let tx = self.begin()?;
         queue_remote_cleanups(&tx, "experiment_id", id, true)?;
@@ -3957,7 +3688,6 @@ impl Store {
         Ok(self.signal_collection_retry_at(run_id)?.is_some())
     }
 
-    /// The experiment's run monitor settings as stored, `None` when none were set.
     pub(crate) fn run_monitor_json(&self, experiment: &str) -> Result<Option<String>> {
         Ok(self
             .conn
@@ -3988,9 +3718,6 @@ impl Store {
         }
     }
 
-    /// Rewrites the experiment's run monitor settings with `patch` under the write lock, unless
-    /// they changed since the writer read them as `expected`. Returns what is stored now, or
-    /// `None` on such a change.
     pub(crate) fn patch_run_monitor_json(
         &self,
         experiment: &str,
@@ -4050,7 +3777,6 @@ impl Store {
         Ok(())
     }
 
-    /// The run's monitor state as stored: `None` when nothing was published yet.
     pub(crate) fn run_monitor_state(&self, run_id: &str) -> Result<Option<serde_json::Value>> {
         let text: Option<String> = self
             .conn
@@ -4067,7 +3793,6 @@ impl Store {
         .transpose()
     }
 
-    /// Advances the published pointer by one revision, preserving the other monitor state.
     pub(crate) fn set_run_monitor_published(
         &self,
         run_id: &str,
@@ -4099,7 +3824,6 @@ impl Store {
         Ok(true)
     }
 
-    /// When an open signal debt is next attempted; `None` once it is settled.
     pub(crate) fn signal_collection_retry_at(&self, run_id: &str) -> Result<Option<i64>> {
         Ok(self
             .conn
@@ -4153,7 +3877,6 @@ impl Store {
         Ok(attempts >= LOG_COLLECTION_FAILED_AFTER)
     }
 
-    /// A terminal run owes final log and notify collection.
     pub(crate) fn queue_log_collection(&self, run_id: &str) -> Result<()> {
         self.conn.execute(
             "INSERT OR IGNORE INTO log_collections (run_id, next_attempt_at) VALUES (?1, ?2)",
@@ -4182,7 +3905,6 @@ impl Store {
         Ok(())
     }
 
-    /// The run's final log and notify have both been consumed.
     pub(crate) fn finish_log_collection(&self, run_id: &str) -> Result<()> {
         self.conn.execute(
             "INSERT INTO log_collections (run_id, done, collected) VALUES (?1, 1, 1)
@@ -4192,12 +3914,10 @@ impl Store {
         Ok(())
     }
 
-    /// The engine owes this finished run its kept log: local copies may stop short of the end.
     pub(crate) fn log_collection_pending(&self, run_id: &str) -> Result<bool> {
         Ok(self.log_collection(run_id)?.is_some())
     }
 
-    /// An unfinished collection: whether retries have reached their cap, and the last error.
     pub(crate) fn log_collection(&self, run_id: &str) -> Result<Option<(bool, Option<String>)>> {
         Ok(self
             .conn
@@ -4227,7 +3947,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// Makes one run's unfinished collection, or every one, due now.
     pub(crate) fn retry_log_collections_now(&self, run_id: Option<&str>) -> Result<()> {
         self.conn.execute(
             "UPDATE log_collections SET next_attempt_at = 0
@@ -4237,7 +3956,6 @@ impl Store {
         Ok(())
     }
 
-    /// Schedules the next attempt; true exactly when this failure brings retries to their cap.
     pub(crate) fn defer_log_collection(&self, run_id: &str, error: &str) -> Result<bool> {
         let attempts: u32 = self.conn.query_row(
             "UPDATE log_collections SET attempts = attempts + 1, last_error = ?2,
@@ -4255,12 +3973,10 @@ impl Store {
         Ok(attempts == LOG_COLLECTION_FAILED_AFTER)
     }
 
-    /// Queues retirement if both collections have settled. Call in the settlement transaction.
     pub(crate) fn queue_finished_remote_cleanup(&self, run_id: &str) -> Result<()> {
         queue_remote_cleanups(&self.conn, "id", run_id, false)
     }
 
-    /// Due entries; a finished run waits until newer runs push it past its project's newest few.
     pub(crate) fn due_remote_cleanups(&self, limit: usize) -> Result<Vec<RemoteCleanup>> {
         let mut statement = self.conn.prepare(&format!(
             "SELECT run_id, backend_json, deleted FROM remote_cleanups
@@ -4284,7 +4000,6 @@ impl Store {
             remote_cleanup_eligibility()), params![run_id, deleted], |row| row.get(0))?)
     }
 
-    /// `deleted` is what the pass acted on; a deletion queued meanwhile stays for the next pass.
     pub(crate) fn finish_remote_cleanup(&self, run_id: &str, deleted: bool) -> Result<()> {
         self.conn.execute(
             "DELETE FROM remote_cleanups WHERE run_id = ?1 AND deleted = ?2",
@@ -4315,7 +4030,6 @@ impl Store {
         Ok(())
     }
 
-    /// Revisits a host's source cache once its tars from this pass have gone idle.
     pub(crate) fn schedule_source_sweep(&self, host: &str, root: Option<&str>) -> Result<()> {
         self.conn.execute(
             "INSERT INTO remote_source_sweeps (host, root, due_at) VALUES (?1, ?2, ?3)
@@ -4329,7 +4043,6 @@ impl Store {
         Ok(())
     }
 
-    /// Due (host, root) source-cache sweeps; `None` is the default root.
     pub(crate) fn due_source_sweeps(&self) -> Result<Vec<(String, Option<String>)>> {
         let mut statement = self
             .conn
@@ -4362,9 +4075,6 @@ impl Store {
         )?)
     }
 
-    /// Delete a project, its rows, run artifacts and chat attachments; its artifacts folder is the caller's. GitHub repo and cache clone are kept.
-    /// Blocks up to [`RUN_ARTIFACTS_WAIT`] while a submission or orphan scan holds the artifacts lock.
-    /// `native_purge` runs under the native-deletion lock after run-artifact cleanup, just before the rows go.
     pub fn delete_local_project_with(
         &self,
         id: &str,
@@ -4384,7 +4094,6 @@ impl Store {
             .is_some()
             .then(|| self.lock_native_deletion())
             .transpose()?;
-        // Keep rows on filesystem errors so deletion can be retried with the same handles.
         self.cleanup_deleted_run_artifacts(&self.list_runs_by_project(id)?, "project")?;
         if let Some(purge) = native_purge {
             purge()?;
@@ -4432,8 +4141,6 @@ impl Store {
         Ok(())
     }
 
-    /// A scratch project becomes a project at its new folder, created as of now,
-    /// in one write so a failure leaves the record as it was.
     pub fn promote_local_project(&self, p: &LocalProject) -> Result<()> {
         let changed = self.conn.execute(
             "UPDATE local_projects SET name = ?2, repo_path = ?3, created_at = ?4, updated_at = ?5,
@@ -4454,8 +4161,6 @@ impl Store {
         Ok(())
     }
 
-    /// Bump updated_at only — records a visit for the recency sort and fires
-    /// the SSE project.updated diff.
     pub fn touch_local_project(&self, id: &str) -> Result<()> {
         self.conn.execute(
             "UPDATE local_projects SET updated_at = ?2 WHERE id = ?1",
@@ -4464,9 +4169,6 @@ impl Store {
         Ok(())
     }
 
-    /// The user's edits; `None` leaves a field as it is, `Some(None)` clears it.
-    /// Each writer names only the columns it changes, so one holding an older
-    /// read cannot revert another's write, such as a promotion's new folder.
     pub fn edit_local_project(
         &self,
         id: &str,
@@ -4501,7 +4203,6 @@ impl Store {
         project_found(id, changed)
     }
 
-    /// A project gets a new GitHub repository with syncing off until its first push lands.
     pub fn set_project_github_repository(&self, id: &str, owner: &str, repo: &str) -> Result<()> {
         let changed = self.conn.execute(
             "UPDATE local_projects SET github_owner = ?2, github_repo = ?3,
@@ -4520,10 +4221,6 @@ impl Store {
         project_found(id, changed)
     }
 
-    // --- local experiments (orx up) ---
-
-    /// A child takes a snapshot of its parent's run view, as it does of the run command; a later
-    /// edit to the parent leaves it as it was.
     pub fn create_local_experiment(&self, e: &LocalExperiment) -> Result<()> {
         self.conn.execute(
             &format!(
@@ -4622,11 +4319,6 @@ impl Store {
             .collect()
     }
 
-    /// Full-row update by id (title / description / run_command / agent_status).
-    ///
-    /// `chat_session_id` is deliberately omitted: session ownership is stamped
-    /// once at creation and is immutable thereafter. The parent changes only
-    /// through `set_experiment_parent`, so a stale row cannot undo a move.
     pub fn update_local_experiment(&self, e: &LocalExperiment) -> Result<()> {
         self.conn.execute(
             "UPDATE local_experiments SET slug = ?2, branch_name = ?3,
@@ -4669,8 +4361,6 @@ impl Store {
         tx.commit()?;
         Ok(changed)
     }
-
-    // --- chat sessions / messages ------------------------------------------
 
     pub fn create_chat_session(&self, s: &StoredChatSession) -> Result<()> {
         let acp_state = self.acp_launch_for_session(s)?;
@@ -4725,7 +4415,6 @@ impl Store {
         Ok(rows.next().transpose()?)
     }
 
-    /// The chat if the sidebar lists it: neither a side chat nor a delegate.
     pub fn get_sidebar_chat_session(&self, id: &str) -> Result<Option<StoredChatSession>> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT {CHAT_SESSION_COLS} FROM chat_sessions WHERE id = ?1 AND {TOP_LEVEL_CHATS}"
@@ -4768,8 +4457,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// Every project's sessions for the composer's `/resume` picker, capped so a
-    /// long-lived install cannot turn one dialog open into a multi-megabyte read.
     pub fn list_all_chat_sessions(&self) -> Result<Vec<StoredChatSession>> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT {CHAT_SESSION_COLS} FROM chat_sessions WHERE {TOP_LEVEL_CHATS}
@@ -4801,7 +4488,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// How many chats the sidebar's archive filter holds, however far down its paging they run.
     pub fn count_sidebar_chat_sessions(&self, archived: Option<bool>) -> Result<i64> {
         Ok(self.conn.query_row(
             &format!(
@@ -4813,9 +4499,6 @@ impl Store {
         )?)
     }
 
-    /// Top-level chats with an experiment run in flight, wherever they fall in the sidebar's paging.
-    /// Top-level chats still at work: with an experiment running, or among `live`,
-    /// the chats whose agent or delegates the server sees working.
     pub fn sidebar_chat_sessions_at_work(
         &self,
         archived: Option<bool>,
@@ -4846,8 +4529,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// The session whose worktree `id` runs in: the top of its chain of
-    /// existing side-chat parents (a delegate can delegate again), else itself.
     pub fn chat_worktree_owner(&self, id: &str) -> Result<String> {
         Ok(self.conn.query_row(
             "WITH RECURSIVE chain(id, depth) AS (
@@ -4871,9 +4552,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// Each agent and account (`profile_id`) a chat on this machine ran a turn on. Seeded
-    /// chats, such as the demo's, never ran one. An agent a chat switched away from counts as
-    /// its own install, since a switch records the agent of its earlier messages but no account.
     pub fn chat_agents_used(&self) -> Result<Vec<(String, Option<String>)>> {
         let mut stmt = self.conn.prepare(
             "SELECT harness, profile_id FROM chat_sessions AS s
@@ -4888,8 +4566,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// Project totals include archived sessions so the agent count reflects
-    /// every agent that has worked on the project, not only the visible rail.
     pub fn list_project_activity_summaries(&self) -> Result<Vec<ProjectActivitySummary>> {
         let mut stmt = self.conn.prepare(
             &format!(
@@ -4959,7 +4635,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// Hold through ownership lookup, native purge and local row deletion, across dashboard processes.
     pub fn lock_native_deletion(&self) -> Result<crate::file_lock::FileLock> {
         let path = self
             .conn
@@ -5027,9 +4702,6 @@ impl Store {
         Ok((deleting, retained))
     }
 
-    /// Records a move of `project_id`'s files before it touches any, so a start
-    /// after a crash can finish or undo it.
-    /// Returns `false`, recording nothing, when the request was cancelled or replaced.
     pub fn begin_project_move(
         &self,
         project_id: &str,
@@ -5071,7 +4743,6 @@ impl Store {
         Ok(())
     }
 
-    /// Each move still recorded, as its project id and state.
     pub fn project_moves_in_flight(&self) -> Result<Vec<(String, String)>> {
         let mut stmt = self
             .conn
@@ -5080,7 +4751,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// A new project the user asked a chat to move into once it is idle.
     pub fn set_chat_project_move(
         &self,
         session_id: &str,
@@ -5089,7 +4759,6 @@ impl Store {
         proposal: Option<&str>,
         scratch: Option<bool>,
     ) -> Result<i64> {
-        // Distinct for every request, even two in one millisecond, so the time names one request.
         use std::sync::atomic::{AtomicI64, Ordering};
         static LAST: AtomicI64 = AtomicI64::new(0);
         let requested_at = loop {
@@ -5140,8 +4809,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// Removes the waiting move, or only the one requested at `requested_at`,
-    /// returning it: whoever takes it owns it.
     pub fn take_chat_project_move(
         &self,
         session_id: &str,
@@ -5151,14 +4818,12 @@ impl Store {
             "DELETE FROM chat_project_moves WHERE session_id = ?1 AND (?2 IS NULL OR requested_at = ?2)
              RETURNING name, path, proposal_id, requested_at, scratch",
         )?;
-        // Stepped to the end, so the delete has committed before the row is returned.
         let rows = stmt
             .query_map(params![session_id, requested_at], ChatProjectMove::from_row)?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(rows.into_iter().next())
     }
 
-    /// Creates `p` and moves chats, with their transcripts, into it at once.
     pub fn create_local_project_for_chats(
         &self,
         p: &LocalProject,
@@ -5208,7 +4873,6 @@ impl Store {
         Ok(())
     }
 
-    /// Attachment file names that image parts of matching messages show; only user messages carry them.
     fn chat_attachment_names_where(
         &self,
         filter: &'static str,
@@ -5226,7 +4890,6 @@ impl Store {
         Ok(names)
     }
 
-    /// Best effort once the rows are gone; the periodic sweep retries what is left.
     fn remove_unreferenced_chat_attachments(&self, names: std::collections::HashSet<String>) {
         if names.is_empty() {
             return;
@@ -5245,12 +4908,10 @@ impl Store {
         }
     }
 
-    /// Keeps any dashboard from starting a data-dir move until dropped; `None` while a move holds or claims it.
     fn hold_off_data_dir_move(&self) -> Result<Option<crate::file_lock::FileLock>> {
         if self.data_dir_move_claimed()? {
             return Ok(None);
         }
-        // A move takes this lock exclusively before claiming its lease.
         let hold = open_lifecycle_lock_at(&self.data_dir_move_lock_path)?.into_inner();
         match hold.try_lock_shared() {
             Ok(()) => {}
@@ -5261,12 +4922,10 @@ impl Store {
         Ok((!self.data_dir_move_lease_exists()?).then_some(hold))
     }
 
-    /// Remove attachment files no message shows; returns whether the budget ran out first.
     pub(crate) fn cleanup_orphaned_chat_attachments(&self) -> Result<bool> {
         self.cleanup_orphaned_chat_attachments_within(ORPHAN_PASS_BUDGET)
     }
 
-    /// The budget starts at the first removal, so every pass makes progress; removed files leave the listing.
     fn cleanup_orphaned_chat_attachments_within(&self, budget: Duration) -> Result<bool> {
         let Some(_move_hold) = self.hold_off_data_dir_move()? else {
             return Ok(false);
@@ -5297,7 +4956,6 @@ impl Store {
                 continue;
             }
             let started = *started.get_or_insert_with(std::time::Instant::now);
-            // A file that cannot be removed is retried next pass without stalling the rest.
             remove_attachment(&dir, &name);
             if started.elapsed() >= budget {
                 return Ok(true);
@@ -5306,7 +4964,6 @@ impl Store {
         Ok(false)
     }
 
-    /// Reclaim orx-launched agent history no chat records; returns whether the budget ran out first.
     pub(crate) fn cleanup_orphaned_native_sessions(&self) -> Result<bool> {
         let Some(_move_hold) = self.hold_off_data_dir_move()? else {
             return Ok(false);
@@ -5319,7 +4976,6 @@ impl Store {
         )
     }
 
-    /// Every native id recorded by chats other than `chat_ids`.
     pub fn native_ids_outside(
         &self,
         chat_ids: &[String],
@@ -5342,15 +4998,10 @@ impl Store {
         Ok(ids)
     }
 
-    /// `None` clears it, which a fork of the session's very first turn needs:
-    /// that turn ran with no harness session to resume from. Either way the
-    /// next start resumes it whole, not at a fork point.
     pub fn set_chat_session_native_id(&self, id: &str, native_id: Option<&str>) -> Result<()> {
         self.set_chat_session_native_fork(id, native_id, None)
     }
 
-    /// Points the session at the native session its next start resumes and,
-    /// for Claude, the message within it that start branches from.
     pub fn set_chat_session_native_fork(
         &self,
         id: &str,
@@ -5412,8 +5063,6 @@ impl Store {
         Ok(())
     }
 
-    /// Deliberately leaves `updated_at` alone: paging between forks is not
-    /// activity, and would otherwise reorder the Recents list.
     pub fn set_chat_session_active_leaf(&self, id: &str, leaf_id: Option<&str>) -> Result<()> {
         self.conn.execute(
             "UPDATE chat_sessions SET active_leaf_id = ?2 WHERE id = ?1",
@@ -5442,10 +5091,6 @@ impl Store {
         Ok(())
     }
 
-    /// Persist the latest context-window usage (serialized `ContextUsage`).
-    /// Does not bump `updated_at` — usage is a passive by-product of a turn that
-    /// already bumped it, and re-ordering the session on every token report would
-    /// be noise.
     pub fn set_chat_session_context_usage(&self, id: &str, json: &str) -> Result<()> {
         self.conn.execute(
             "UPDATE chat_sessions SET context_usage_json = ?2 WHERE id = ?1",
@@ -5454,7 +5099,6 @@ impl Store {
         Ok(())
     }
 
-    /// The session bound to an agent's own chat, if one was already adopted.
     pub fn chat_session_for_native_id(&self, native_id: &str) -> Result<Option<StoredChatSession>> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT {CHAT_SESSION_COLS} FROM chat_sessions WHERE native_session_id = ?1
@@ -5474,8 +5118,6 @@ impl Store {
         Ok(())
     }
 
-    /// Cleared after a compaction: the pre-compaction total would otherwise be
-    /// inherited by the next turn and keep the meter pinned high.
     pub fn clear_chat_session_context_usage(&self, id: &str) -> Result<()> {
         self.conn.execute(
             "UPDATE chat_sessions SET context_usage_json = NULL WHERE id = ?1",
@@ -5551,8 +5193,6 @@ impl Store {
         Ok(())
     }
 
-    /// Archive/unarchive. Doesn't bump `updated_at`, so the session keeps its
-    /// place in the recency ordering when it comes back.
     pub fn set_chat_session_archived(&self, id: &str, archived: bool) -> Result<()> {
         self.conn.execute(
             "UPDATE chat_sessions SET archived = ?2 WHERE id = ?1",
@@ -5561,9 +5201,6 @@ impl Store {
         Ok(())
     }
 
-    /// Unconditional title write. `source` records who wrote it — see
-    /// [`StoredChatSession::title_source`] for the vocabulary — which is what
-    /// later lets auto-titling tell a placeholder from a title worth keeping.
     pub fn set_chat_session_title(&self, id: &str, title: &str, source: &str) -> Result<()> {
         self.conn.execute(
             "UPDATE chat_sessions SET title = ?2, title_source = ?3, updated_at = ?4 WHERE id = ?1",
@@ -5572,11 +5209,6 @@ impl Store {
         Ok(())
     }
 
-    /// Adopt a generated title only while the title is still unset or the
-    /// first-line placeholder. Atomic check-and-set: a user Rename (`'user'`)
-    /// and a legacy row (NULL source with a non-blank title) are never
-    /// overwritten, and a session that already has a `'generated'` title is
-    /// never re-titled. Returns true if a row was written.
     pub fn set_chat_session_title_if_placeholder(&self, id: &str, title: &str) -> Result<bool> {
         let n = self.conn.execute(
             "UPDATE chat_sessions SET title = ?2, title_source = 'generated', updated_at = ?3 \
@@ -5594,22 +5226,14 @@ impl Store {
         Ok(())
     }
 
-    /// Insert or replace a message's parts — assistant messages are rewritten
-    /// as their parts stream in.
     pub fn upsert_chat_message(&self, m: &StoredChatMessage) -> Result<()> {
         upsert_chat_message_with(&self.conn, m)
     }
 
-    /// Persist a message on the session's active branch and report its parent.
-    /// `m.parent_id` is derived from the session's leaf, not read. Immediate: a
-    /// torn read-leaf/append would make a permission card and its own reply
-    /// siblings, hiding one of them.
     pub fn upsert_chat_message_on_branch(&self, m: &StoredChatMessage) -> Result<Option<String>> {
         self.upsert_chat_message_with_checkpoint(m, TurnCheckpointWrite::Keep)
     }
 
-    /// [`Self::upsert_chat_message_on_branch`], committing the turn's checkpoint with it so
-    /// a resumed turn never applies output the message already shows, or misses some.
     pub fn upsert_chat_message_with_checkpoint(
         &self,
         m: &StoredChatMessage,
@@ -5620,7 +5244,6 @@ impl Store {
             rusqlite::TransactionBehavior::Immediate,
         )?;
         write_turn_checkpoint(&tx, checkpoint)?;
-        // Outer None = no such row yet; inner None = a row that is a branch root.
         let known: Option<Option<String>> = tx
             .query_row(
                 "SELECT parent_id FROM chat_messages WHERE id = ?1",
@@ -5656,8 +5279,6 @@ impl Store {
         Ok(parent)
     }
 
-    /// Reattaches each recovery card stored as a branch root, as a turn without a user message
-    /// once left it, to the message before it, since a root card hides the history above it.
     pub fn reattach_root_recovery_cards(&self) -> Result<()> {
         self.conn.execute(
             r#"UPDATE chat_messages AS m SET parent_id = (
@@ -5822,7 +5443,6 @@ impl Store {
             .optional()?)
     }
 
-    /// The turn a user message started.
     pub fn chat_turn_for_user_message(
         &self,
         session_id: &str,
@@ -5978,9 +5598,6 @@ impl Store {
         Ok(())
     }
 
-    /// Deletes a queued message consumed as a steer and records its original
-    /// submission id and request hash as a delivered steer receipt so a retry
-    /// of the original send cannot execute it a second time.
     pub fn consume_queued_steer_message(&self, id: &str) -> Result<()> {
         let tx = self.begin_immediate()?;
         tx.execute(
@@ -6138,8 +5755,6 @@ impl Store {
         Ok(())
     }
 
-    /// Claim a terminal recovery action exactly once. `Retry` reuses this row;
-    /// `Continue` records the newly-created recovery turn after admission.
     pub fn mark_chat_turn_recovered(&self, id: &str, recovered_by: &str) -> Result<bool> {
         let changed = self.conn.execute(
             "UPDATE chat_turns SET recovered_by_turn_id = ?2, recovery_action = NULL,
@@ -6234,7 +5849,6 @@ impl Store {
         Ok(())
     }
 
-    /// Fail an in-flight turn because this server is quitting, so the next start resumes it.
     pub fn fail_chat_turn_for_quit(&self, turn_id: &str) -> Result<()> {
         self.conn.execute(
             &format!(
@@ -6251,8 +5865,6 @@ impl Store {
         Ok(())
     }
 
-    /// Turns that resume on their own ([`QUIT_ERROR_KIND`]) and are still their chat's latest
-    /// and unrecovered, oldest first.
     pub fn chat_turns_to_resume(&self) -> Result<Vec<StoredChatTurn>> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT {CHAT_TURN_COLS} FROM chat_turns
@@ -6269,10 +5881,7 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// On server startup no in-flight task survives. Convert unfinished rows
-    /// into explicit, user-recoverable terminal states without replaying them.
     pub fn reconcile_unfinished_chat_turns(&self) -> Result<Vec<StoredChatTurn>> {
-        // Sub-agent usage outliving its parent turn: its native connection died with the server.
         self.finalize_usage_turns("codex-late:", "cancelled")?;
         self.reconcile_unfinished_chat_turns_inner(true, &[])
     }
@@ -6360,7 +5969,6 @@ impl Store {
         Ok(replies)
     }
 
-    /// A chat's messages created at or after `since`, oldest first.
     pub fn list_chat_messages_since(
         &self,
         session_id: &str,
@@ -6400,8 +6008,6 @@ impl Store {
         )?)
     }
 
-    /// Message ids that start with `msg_` and `hex`, at most two: enough to
-    /// tell a unique match from an ambiguous one.
     pub fn chat_message_ids_with_prefix(&self, hex: &str) -> Result<Vec<String>> {
         if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Ok(Vec::new());
@@ -6413,8 +6019,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// A single chat message by id (used to reconcile a message's persisted
-    /// state against an in-memory copy mid-turn). `None` if it doesn't exist.
     pub fn get_chat_message(&self, id: &str) -> Result<Option<StoredChatMessage>> {
         Ok(self
             .conn
@@ -6443,7 +6047,6 @@ impl Store {
             .optional()?)
     }
 
-    /// The Overleaf project a `.tex` in this project pushes to, if one is linked.
     pub fn overleaf_link(&self, project_id: &str, tex_path: &str) -> Result<Option<OverleafLink>> {
         Ok(self
             .conn
@@ -6458,10 +6061,6 @@ impl Store {
                         host: row.get(1)?,
                         head: row.get(2)?,
                         root: row.get(4)?,
-                        // A baseline that will not parse is one we cannot trust
-                        // to say who changed what; empty makes the next sync
-                        // treat every difference as a conflict rather than
-                        // guess a direction.
                         baseline: serde_json::from_str(&baseline).unwrap_or_default(),
                     })
                 },
@@ -6553,23 +6152,12 @@ impl Store {
     }
 }
 
-/// The Overleaf project one `.tex` file pushes to. Per file, not per project:
-/// a checkout can hold a paper and a rebuttal, and they are different Overleaf
-/// projects.
 #[derive(Debug, Clone)]
 pub struct OverleafLink {
     pub overleaf_project_id: String,
-    /// `www.overleaf.com`, or a Server Pro site.
     pub host: String,
-    /// Overleaf's HEAD at the last sync. A poll that sees the same sha knows
-    /// nothing moved there, and can skip the clone.
     pub head: String,
-    /// What both sides agreed on at the last sync (path to content hash) — the
-    /// only thing that gives a later difference a direction.
     pub baseline: std::collections::BTreeMap<String, String>,
-    /// The checkout the baseline was taken from. A session worktree and the hub
-    /// clone hold different copies of the same path, and an agreement made
-    /// against one says nothing about the other.
     pub root: String,
 }
 
@@ -6582,9 +6170,6 @@ impl OverleafLink {
     }
 }
 
-/// Most recent preflight result per ssh host alias (Settings → Compute → SSH).
-/// Serializes to the wire shape the UI's `SshPreflight` type expects; `host`
-/// is the row key only (the API embeds results under their host entry).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SshHostTest {
@@ -6594,12 +6179,9 @@ pub struct SshHostTest {
     pub tools_found: bool,
     pub missing_tools: Vec<String>,
     pub error: Option<String>,
-    /// Unix millis.
     pub tested_at: i64,
 }
 
-/// One chat thread with a harness. `native_session_id` is the harness's own
-/// session/rollout id (set after the first turn for CLIs that mint it lazily).
 #[derive(Debug, Clone)]
 pub struct StoredChatSession {
     pub profile_id: Option<String>,
@@ -6607,49 +6189,23 @@ pub struct StoredChatSession {
     pub project_id: String,
     pub harness: String,
     pub native_session_id: Option<String>,
-    /// Claude message within `native_session_id` the next start branches
-    /// from, as a new native session. Set by a fork switch, cleared by any
-    /// other write of the native id, the new session's first among them.
     pub native_fork_at: Option<String>,
     pub title: Option<String>,
-    /// Who wrote `title`: `"fallback"` (first-line placeholder), `"generated"`
-    /// (harness auto-title), `"user"` (explicitly chosen — a rename, or the
-    /// title a delegating agent gave, neither of which auto-titling may
-    /// overwrite). NULL on legacy rows, which the conditional setter treats as
-    /// "unknown, don't overwrite".
     pub title_source: Option<String>,
-    /// Native model id the chat is pinned to. `None`, on legacy rows or after an explicit clear,
-    /// inherits the agent's own configuration; a read never fills it in.
     pub model: Option<String>,
-    /// Codex processing tier (`"default"` or `"priority"`); None uses CLI configuration.
     pub service_tier: Option<String>,
-    /// Permission-mode wire id (`"auto"` / `"plan"` / …); None = harness default.
     pub permission_mode: Option<String>,
-    /// Independent Plan state for Codex/OpenCode. Claude keeps Plan in
-    /// `permission_mode`, matching its native permission-mode model.
     pub plan_mode: bool,
     /// Codex must send one `collaborationMode: default` after leaving Plan;
     /// persisted so a restart cannot strand the native thread in Plan.
     pub plan_reset_pending: bool,
-    /// Reasoning-level wire id (`"low"` / `"medium"` / `"high"`); None = default.
     pub reasoning_level: Option<String>,
-    /// Hidden from the default Recents list, but fully intact and resumable.
     pub archived: bool,
-    /// Serialized `ContextUsage` for the latest turn; None until first reported.
     pub context_usage_json: Option<String>,
-    /// Hidden context prepended only when a seeded transcript starts its first
-    /// real native harness session. Never serialized to the UI.
     pub bootstrap_context: Option<String>,
-    /// What the user asked the agent to keep working toward (`/goal`), carried
-    /// into every turn until they clear it.
     pub goal: Option<String>,
-    /// Tip of the branch the UI is currently showing. Forked turns make the
-    /// transcript a tree; this picks which path through it is live.
     pub active_leaf_id: Option<String>,
-    /// Chat this side chat branched from. Side chats share that chat's
-    /// worktree, stay out of history, and are deleted with it.
     pub side_parent_session_id: Option<String>,
-    /// Parent branch tip captured when this side chat was created.
     pub side_parent_leaf_id: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -6666,20 +6222,17 @@ pub struct StoredAgentSelection {
     pub reasoning_level: Option<String>,
 }
 
-/// Settings a project sets for itself; each absent one follows the machine's.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compute: Option<ComputeDefault>,
-    /// The agent new chats in the project start with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<StoredAgentSelection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disabled_lit_sources: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "SlurmDefaults::is_empty")]
     pub slurm: SlurmDefaults,
-    /// The Kubernetes namespace runs go to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub k8s_namespace: Option<String>,
     /// Fields from a newer orx, kept across this version's saves.
@@ -6687,7 +6240,6 @@ pub struct ProjectSettings {
     unknown: serde_json::Map<String, serde_json::Value>,
 }
 
-/// `#SBATCH` defaults a project sets over the machine's Slurm settings; each absent one follows them.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SlurmDefaults {
@@ -6744,16 +6296,13 @@ pub enum RunDismissal {
     Refused(&'static str),
 }
 
-/// A new project a chat waits to move into once its turn ends.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatProjectMove {
     pub name: String,
     pub path: String,
-    /// The proposal the user confirmed, as [`LocalProject::proposal`] records it.
     pub proposal: Option<String>,
     pub requested_at: i64,
-    /// Whether the chat had no project when asked; older versions leave it out.
     pub scratch: Option<bool>,
 }
 
@@ -6785,42 +6334,23 @@ pub struct StoredUiState {
     pub tour_completed: bool,
     pub preferred_agent: Option<StoredAgentSelection>,
     pub workspace: Option<GlobalWorkspaceState>,
-    /// Whether delegates may delegate in turn unless a `delegate` call says
-    /// otherwise. Off: only chats the user started delegate.
     pub nested_delegation: bool,
-    /// Whether OpenCode's free models are offered beside the user's own.
     pub opencode_free_models: bool,
-    /// The `provider/model` that reviews OpenCode's Auto requests; none means the chat's own.
     pub opencode_review_model: Option<String>,
-    /// The model families the picker lists first, by the key the picker gives each.
     pub favorite_models: Vec<String>,
-    /// Models turned off in the picker and for delegates: a canonical id, plus `:free` for its free tier.
     pub hidden_models: Vec<String>,
-    /// Agents, accounts and OpenCode providers turned off in Settings, by the keys
-    /// [`crate::local::model_routes::turned_off`] and [`crate::local::model_routes::off_providers`] read.
     pub hidden_agents: Vec<String>,
-    /// The picker's section ids in the user's order.
     pub model_section_order: Vec<String>,
     pub collapsed_model_sections: Vec<String>,
-    /// The picker's own record of models it has seen, opaque to the server.
     pub model_sightings: Option<serde_json::Value>,
     pub run_banner: RunBannerLevel,
-    /// Whether the watcher looks at runs and keeps chats' status reports; off, nothing is sent
-    /// to a model.
     pub run_watching: bool,
-    /// The ids of model feed nudges the user dismissed.
     pub seen_nudges: Vec<String>,
-    /// When this copy first opened its store, in ms; empty for a store older than the field.
     pub created_at: Option<i64>,
-    /// Whether a chat's status report opens on its own; off, only the user opens one.
     pub status_for_new_chats: bool,
-    /// The icon the user gave this machine, which the dashboards that reach it show for its chats.
     pub machine_icon: Option<serde_json::Value>,
 }
 
-/// Normalized transcript entry; `parts_json` is the wire-format parts array
-/// the UI renders (orx is the system of record for transcripts, not the
-/// harness's own storage).
 #[derive(Debug, Clone)]
 pub struct StoredChatMessage {
     pub id: String,
@@ -6829,24 +6359,13 @@ pub struct StoredChatMessage {
     pub parts_json: String,
     pub created_at: i64,
     pub completed_at: Option<i64>,
-    /// Message this one follows on its branch. NULL only for a branch root.
     pub parent_id: Option<String>,
-    /// Harness session id current *before* this turn ran. Re-sampling a turn
-    /// resumes from it, so a fork branches the harness's own history instead of
-    /// appending onto the sibling's.
     pub base_native_session_id: Option<String>,
-    /// Harness session id this turn ended at, recorded on the assistant reply.
-    /// Selecting a branch restores it, so the next message continues the branch
-    /// on screen rather than whichever fork ran most recently.
     pub result_native_session_id: Option<String>,
-    /// Claude message this turn ended at within `result_native_session_id`,
-    /// where a fork of the branch past it branches the native session.
     pub result_native_message_id: Option<String>,
-    /// The harness that owns both native session ids on this message.
     pub native_harness: Option<String>,
 }
 
-/// Where a running turn's harness can go on from, written with the transcript flush it matches.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredTurnCheckpoint {
     pub keep_id: String,
@@ -6862,7 +6381,6 @@ pub enum TurnCheckpointWrite<'a> {
         offset: u64,
         state_json: &'a str,
     },
-    /// The transcript moved past the last checkpoint without a new one.
     Clear {
         turn_id: &'a str,
     },
@@ -6897,9 +6415,6 @@ fn write_turn_checkpoint(conn: &Connection, checkpoint: TurnCheckpointWrite<'_>)
 
 fn upsert_chat_message_with(conn: &Connection, m: &StoredChatMessage) -> Result<()> {
     conn.execute(
-        // A streaming message is written many times; only its parts and a
-        // late-arriving harness session id may change, never its place in
-        // the tree.
         "INSERT INTO chat_messages
                  (id, session_id, role, parts_json, created_at, parent_id,
                   base_native_session_id, result_native_session_id, completed_at, native_harness,
@@ -7005,7 +6520,6 @@ fn row_to_chat_turn(
     })
 }
 
-/// The chats the user started or kept: neither a side chat nor a delegate.
 const TOP_LEVEL_CHATS: &str = "side_parent_session_id IS NULL
      AND id NOT IN (SELECT session_id FROM chat_delegates)";
 
@@ -7149,7 +6663,6 @@ impl Store {
         Ok(())
     }
 
-    /// Forgets every root's connection state and the auth state of a host no run uses.
     pub(crate) fn forget_engine_host(&self, alias: &str) -> Result<()> {
         self.conn
             .execute("DELETE FROM engine_hosts WHERE alias = ?1", params![alias])?;
@@ -7185,7 +6698,6 @@ impl Store {
         Ok(())
     }
 
-    /// The rules the run was launched with, as frozen then.
     pub(crate) fn run_monitor_config(&self, run_id: &str) -> Result<Option<String>> {
         Ok(self
             .conn
@@ -7264,8 +6776,6 @@ impl Store {
         Ok(())
     }
 
-    /// Runner-1 runs an old supervisor holds, with the row as the engine last saw it. Durable,
-    /// so a run that finishes while the engine is down still gets its chat result.
     pub fn legacy_watches(&self) -> Result<Vec<(String, Option<SeenRow>)>> {
         let mut stmt = self.conn.prepare(
             "SELECT run_id, seen_status, seen_updated_at FROM legacy_watches ORDER BY run_id",
@@ -7280,7 +6790,6 @@ impl Store {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    /// `None` starts watching without overwriting what was already seen.
     pub fn watch_legacy_run(&self, run_id: &str, seen: Option<(&str, i64)>) -> Result<()> {
         self.conn.execute(
             "INSERT INTO legacy_watches (run_id, seen_status, seen_updated_at) VALUES (?1, ?2, ?3)
@@ -7331,7 +6840,6 @@ impl Store {
         )? == 1)
     }
 
-    /// Release only when the launch was never sent.
     pub fn clear_submission_fence(&self, run_id: &str, attempt: u32) -> Result<bool> {
         Ok(self.conn.execute(
             "UPDATE runs SET submission_fence = NULL
@@ -7340,7 +6848,6 @@ impl Store {
         )? == 1)
     }
 
-    /// Call only after recovery proves absence and the previous submitter is gone.
     pub fn advance_submission_attempt(&self, run_id: &str, attempt: u32) -> Result<bool> {
         Ok(self.conn.execute(
             "UPDATE runs SET submission_attempt = submission_attempt + 1, submission_fence = NULL
@@ -7389,7 +6896,6 @@ impl Store {
         Ok(changed == 1)
     }
 
-    /// For a submitter subprocess of the fenced attempt, recorded before it can act.
     pub fn record_submitter(
         &self,
         run_id: &str,
@@ -7404,7 +6910,6 @@ impl Store {
         )? == 1)
     }
 
-    /// Compare-and-set on `status`; the engine decides which moves are legal.
     pub fn set_engine_phase(
         &self,
         run_id: &str,
@@ -7446,8 +6951,6 @@ impl Store {
         Ok(self.run_artifact_path(artifact, run_id))
     }
 
-    /// Ends an outage for a chat: withdraws its attention notice if it was never sent, and
-    /// returns whether one was sent (or is in flight), so a recovery notice is owed.
     pub fn settle_outage_notice(&self, run_id: &str, chat: &str) -> Result<bool> {
         let dedupe = self.outage_dedupe(run_id, chat, ATTENTION)?;
         let withdrawn = self.conn.execute(
@@ -7455,7 +6958,6 @@ impl Store {
                AND client_turn_id IS NULL",
             params![run_id, chat, dedupe],
         )?;
-        // Retired attention keeps its audit row without reserving the next outage's key.
         self.conn.execute(
             "UPDATE run_notices SET dedupe = 'retired:' || client_turn_id || ':' || dedupe
              WHERE run_id = ?1 AND chat_session_id = ?2 AND dedupe = ?3 AND retired_at IS NOT NULL",
@@ -7470,13 +6972,10 @@ impl Store {
             )?)
     }
 
-    /// `None` accepts legacy intent; a reason accepts an API cancel, including during submission.
     pub fn accept_run_cancel(&self, run_id: &str, reason: Option<&str>) -> Result<Option<i64>> {
         self.accept_run_stop(run_id, reason, None)
     }
 
-    /// [`Self::accept_run_cancel`], recording who stopped the run when this cancel is the first
-    /// accepted: a later or legacy one never replaces it.
     pub fn accept_run_stop(
         &self,
         run_id: &str,
@@ -7489,7 +6988,6 @@ impl Store {
         self.accept_run_stop_locked(run_id, reason, stop)
     }
 
-    /// [`Self::accept_run_stop`] for a caller already holding the run's cancel lock.
     pub(super) fn accept_run_stop_locked(
         &self,
         run_id: &str,
@@ -7515,8 +7013,6 @@ impl Store {
         ).optional()?)
     }
 
-    /// Records the rule counts with any Ask flags or the winning Stop under the run's
-    /// cancel lock. Returns when the rule's cancel was accepted.
     pub(crate) fn record_rules(
         &self,
         run: &StoredRun,
@@ -7578,7 +7074,6 @@ impl Store {
         Ok(accepted)
     }
 
-    /// Records the agent turn repairing the run's experiment after the run stopped.
     pub(crate) fn record_revision(&self, run_id: &str, turn: &str) -> Result<()> {
         let tx = self.begin_immediate()?;
         let now = now_ms();
@@ -7593,8 +7088,6 @@ impl Store {
         Ok(())
     }
 
-    /// Whether the agent is repairing the run's experiment after it stopped: its latest
-    /// revision's turn is still going and no run of the experiment started since.
     pub(crate) fn run_revising(&self, run: &StoredRun) -> Result<bool> {
         if run.status != "cancelled" {
             return Ok(false);
@@ -7624,7 +7117,6 @@ impl Store {
         )?)
     }
 
-    /// The turn the chat's agent is in now, if one is going.
     pub(crate) fn active_chat_turn(&self, chat: &str) -> Result<Option<String>> {
         Ok(self
             .conn
@@ -7638,8 +7130,6 @@ impl Store {
             .optional()?)
     }
 
-    /// Who stopped the run, when the cancel that stopped it said; `None` for a run no one
-    /// stopped, or one stopped before orx kept this.
     pub(crate) fn run_stop(&self, run_id: &str) -> Result<Option<StopContext>> {
         let row = self
             .conn
@@ -7705,7 +7195,6 @@ impl Store {
         )? == 1)
     }
 
-    /// Dismiss run updates for the chat that asked to stop the run and go to Done.
     pub(crate) fn dismiss_run_notices(&self, run_id: &str, chat: &str, now: i64) -> Result<()> {
         let tx = self.begin_immediate()?;
         tx.execute(
@@ -7719,7 +7208,6 @@ impl Store {
              AND delivered_at IS NULL AND client_turn_id IS NULL",
             params![run_id, chat],
         )?;
-        // An assigned batch keeps the body its retry hash was computed from, so it is retired.
         tx.execute(
             "UPDATE run_notices SET retired_at = ?3, next_delivery_at = NULL, delivery_error = NULL
              WHERE run_id = ?1 AND chat_session_id = ?2
@@ -7730,8 +7218,6 @@ impl Store {
         Ok(())
     }
 
-    /// The chat's agent read an ended run's log itself, so the result notice still waiting for
-    /// the chat would only repeat it: it counts as delivered now. One a turn already claimed stays.
     pub(crate) fn result_read_by_agent(&self, run_id: &str, chat: &str, now: i64) -> Result<bool> {
         Ok(self.conn.execute(
             "UPDATE run_notices SET delivered_at = ?3, next_delivery_at = NULL
@@ -7839,7 +7325,6 @@ impl Store {
         Ok(Some(failures + 1))
     }
 
-    /// Why the run's latest retired notice batch never reached its chat.
     pub(crate) fn run_notice_error(&self, run_id: &str) -> Result<Option<String>> {
         Ok(self
             .conn
@@ -7908,7 +7393,6 @@ impl Store {
         let client_turn_id = match assigned {
             Some(id) => id,
             None => {
-                // A released drain can resume a result batch even if it cannot see flag wakes.
                 let id = format!("{}{}", outbox.turn_prefix(), uuid::Uuid::new_v4());
                 tx.execute(
                     &format!(
@@ -7978,7 +7462,6 @@ impl Store {
         Ok(())
     }
 
-    /// Uses the accepted prompt because the terminal notice can predate collection settling.
     fn acknowledge_covered_signal_notice(&self, notice: &RunNotice, cause: &str) -> Result<bool> {
         let details = RunNotice::terminal_signal_details(&notice.run_id, cause);
         Ok(self.conn.execute(
@@ -8003,7 +7486,6 @@ impl Store {
         )? == 1)
     }
 
-    /// Run under the engine lock after legacy delivery stops and before notice production.
     pub fn migrate_run_wakeups(&self) -> Result<()> {
         let needed: bool = self.conn.query_row(
             "SELECT user_version != 2 OR EXISTS (
@@ -8078,7 +7560,6 @@ impl Store {
         Ok(())
     }
 
-    /// Recovery notices advance the outage generation, including outages begun by 0.2.x.
     pub fn outage_dedupe(&self, run_id: &str, chat: &str, kind: &str) -> Result<String> {
         let generation: i64 = self.conn.query_row(
             "SELECT COUNT(*) FROM run_notices WHERE run_id = ?1 AND chat_session_id = ?2 AND kind = ?3",
@@ -8087,8 +7568,6 @@ impl Store {
         Ok(format!("{kind}:{generation}"))
     }
 
-    /// The last `bytes` of a run's log as this machine keeps it: the newest kept range, else
-    /// the tail collected after it ended, else the live log; empty before there is any.
     pub fn recent_log(&self, run_id: &str, bytes: u64) -> Result<String> {
         use std::io::{Read, Seek, SeekFrom};
 
@@ -8133,7 +7612,6 @@ impl Store {
 
     pub(crate) fn terminal_evidence(&self, run: &StoredRun) -> Result<TerminalEvidence> {
         let log = self.recent_log(&run.id, TERMINAL_LOG_SCAN)?;
-        // Progress records are for orx; the agent reads the log a person would.
         let records = log
             .lines()
             .filter(|line| line.trim_start().starts_with("::orx::"))
@@ -8302,8 +7780,6 @@ impl Store {
     }
 }
 
-/// The line that says why a run failed, as a person scanning its log's end finds it: a Python
-/// traceback's exception line, else the last line that names an error.
 pub fn last_error(log: &str) -> Option<&str> {
     let lines: Vec<&str> = log
         .lines()
@@ -8340,12 +7816,10 @@ const SELECT_RUN: &str = "SELECT id, experiment_id, project_id, status, backend_
                                  commit_sha, result_markdown, cancel_requested,
                                  chat_session_id, cancel_reason FROM runs";
 
-/// A run whose line stays whatever was dismissed: in flight, or with processes not known gone.
 const UNSETTLED_RUN: &str = "(status NOT IN ('done', 'failed', 'cancelled', 'lost')
      OR cancel_unconfirmed IS NOT NULL
      OR CASE WHEN json_valid(contact) THEN json_extract(contact, '$.type') END = 'stopping')";
 
-/// Run `r`'s flag `f` that no one has kept going or stopped on: it waits for someone, ended or not.
 const OPEN_FLAG: &str = "(f.kind = 'flag' AND r.cancel_requested = 0
      AND NOT EXISTS (SELECT 1 FROM run_monitor_events c WHERE c.run_id = r.id AND c.kind = 'choice'
                      AND json_extract(c.body_json, '$.flagId') = json_extract(f.body_json, '$.id')
@@ -8445,7 +7919,6 @@ fn shown_runs_sql() -> String {
     )
 }
 
-/// Whether `run` is in `chat`: launched there or followed from it.
 fn followed(run: &str, chat: &str) -> String {
     format!(
         "({run}.chat_session_id = {chat}
@@ -8454,8 +7927,6 @@ fn followed(run: &str, chat: &str) -> String {
     )
 }
 
-/// Whether an ended `run` stays shown in `chat`: it is in the chat, not dismissed there, and no
-/// newer run of its experiment in the chat superseded it.
 fn kept(run: &str, chat: &str) -> String {
     format!(
         "({followed}
@@ -8470,8 +7941,6 @@ fn kept(run: &str, chat: &str) -> String {
     )
 }
 
-/// The chat turn `run` was launched in: the chat's last turn to start before it. Null for a run
-/// launched outside any turn of the chat, which is launched with no other.
 fn launched_in(chat: &str, run: &str) -> String {
     format!(
         "(SELECT MAX(t.created_at) FROM chat_turns t
@@ -8490,7 +7959,6 @@ fn project_found(id: &str, changed: usize) -> Result<()> {
     Ok(())
 }
 
-/// The one insert of a project row, so every column `PROJECT_COLS` names gets its value.
 fn insert_local_project(conn: &rusqlite::Connection, p: &LocalProject) -> Result<()> {
     conn.execute(
         &format!("INSERT INTO local_projects ({PROJECT_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"),
@@ -8511,7 +7979,6 @@ fn row_to_run(row: &rusqlite::Row<'_>) -> std::result::Result<StoredRun, rusqlit
     row_to_run_at(row, 0)
 }
 
-/// A [`SELECT_RUN`] row whose columns start at `first`.
 fn row_to_run_at(
     row: &rusqlite::Row<'_>,
     first: usize,
@@ -8582,7 +8049,6 @@ fn remove_run_artifact(path: &Path) -> Result<()> {
     }
 }
 
-/// Resolves `parts` under `root` through real directories only, so symlinks cannot redirect removal.
 fn real_path_under<'a>(
     root: &Path,
     parts: impl IntoIterator<Item = &'a str>,

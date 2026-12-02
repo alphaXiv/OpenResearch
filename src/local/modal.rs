@@ -1,7 +1,3 @@
-//! Modal Sandbox launch intents. Auth is Modal's own (MODAL_TOKEN_ID/SECRET or
-//! `~/.modal.toml`); the sandbox runs on the user's Modal account and scales to zero when the
-//! run ends.
-
 use std::collections::HashMap;
 
 use crate::compute::SourceSnapshot;
@@ -9,8 +5,6 @@ use crate::error::{anyhow, Result};
 use crate::jobs::{huggingface as hf, modal};
 use crate::store::LaunchSpec;
 
-/// Requires `--flavor <name>`: a Modal GPU (t4, l4, a10g, a100, a100-80gb, l40s, h100, h200,
-/// …) or `cpu` / `cpu-large` for CPU-only.
 pub fn launch_spec(
     args: &crate::ExpRunArgs,
     source: &SourceSnapshot,
@@ -25,7 +19,6 @@ pub fn launch_spec(
         )
     })?;
     let resources = modal::resolve_flavor(&flavor);
-    // Same default as the HF/k8s paths — no-timeout jobs are a footgun.
     let timeout_seconds = match &args.timeout {
         Some(t) => hf::parse_timeout(t)?,
         None => 4 * 3600,

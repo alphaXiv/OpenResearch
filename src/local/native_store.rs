@@ -1,5 +1,3 @@
-//! Provider-native state used by chats launched through OpenResearch.
-
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -100,7 +98,6 @@ pub fn cursor_skills_dir() -> PathBuf {
 }
 
 fn cursor_skills_dir_in(home: &Path, config: Option<PathBuf>) -> PathBuf {
-    // XDG redirects Cursor state, but is not a native skill search location.
     config
         .unwrap_or_else(|| home.join(".cursor"))
         .join("skills")
@@ -217,7 +214,6 @@ pub fn delete_opencode_sessions(
     opencode_database::delete_sessions(&[isolated, legacy], ids, retained)
 }
 
-/// Removes Claude Code, Codex and Cursor history from orx's isolated homes only, never the user's own.
 pub fn delete_isolated_sessions(
     ids: &std::collections::BTreeSet<String>,
     surviving: &std::collections::HashSet<String>,
@@ -228,7 +224,6 @@ pub fn delete_isolated_sessions(
     remove_isolated_sessions(&crate::store::data_dir().join("agents"), ids, surviving)
 }
 
-/// `surviving` holds every id other chats still record; their Codex sub-agents stay too.
 fn remove_isolated_sessions(
     agents: &Path,
     ids: &std::collections::BTreeSet<String>,
@@ -240,7 +235,6 @@ fn remove_isolated_sessions(
         .cloned()
         .collect::<std::collections::HashSet<_>>();
     let codex = agents.join("codex");
-    // Unreadable spawn edges leave sub-agents to the sweep, which skips Codex until they can be read.
     if let (Ok(spawned), Ok(kept)) = (
         codex_spawned_threads(&codex, &deleting),
         codex_spawned_threads(&codex, surviving),
@@ -285,10 +279,8 @@ const SWEEP_ORDER: [SweepTarget; 4] = [
     SweepTarget::OpenCode,
 ];
 
-/// Rotates which target a sweep pass starts with, so one slow target cannot starve the others.
 static NEXT_SWEEP_TARGET: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-/// Remove orx-launched sessions no chat records once they have settled; returns whether the budget ran out.
 pub(crate) fn sweep_isolated_sessions(
     agents: &Path,
     mut referenced: std::collections::HashSet<String>,
@@ -296,7 +288,6 @@ pub(crate) fn sweep_isolated_sessions(
     budget: std::time::Duration,
 ) -> Result<bool> {
     let deadline = std::time::Instant::now() + budget;
-    // Without the spawn edges a referenced thread's sub-agents would look orphaned.
     let codex_readable = match codex_spawned_threads(&agents.join("codex"), &referenced) {
         Ok(spawned) => {
             referenced.extend(spawned);
@@ -307,11 +298,9 @@ pub(crate) fn sweep_isolated_sessions(
     let first = NEXT_SWEEP_TARGET.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut failure = None;
     for step in 0..SWEEP_ORDER.len() {
-        // More work keeps the fast re-run; a failure is reported by a pass that finishes.
         if std::time::Instant::now() >= deadline {
             return Ok(true);
         }
-        // Each target fails on its own, so an unhealthy one never holds the others back.
         let swept = match SWEEP_ORDER[(first + step) % SWEEP_ORDER.len()] {
             SweepTarget::Home(IsolatedHome::Codex) if !codex_readable => Ok(false),
             SweepTarget::Home(home) => {
@@ -346,10 +335,8 @@ fn sweep_isolated_home(
             continue;
         }
         for path in &paths {
-            // A path that cannot be removed is retried next pass without stalling the rest.
             let _ = remove_session_path(path);
         }
-        // Checked after a removal, so a home whose walk outlasts the budget still progresses.
         if std::time::Instant::now() >= deadline {
             return Ok(true);
         }
@@ -377,7 +364,6 @@ fn sweep_opencode(
             &orphans,
             &retained,
         );
-        // A busy database is retried next pass.
         if let Err(error) = purged {
             if error
                 .downcast_ref::<opencode_database::DatabaseBusy>()
@@ -390,7 +376,6 @@ fn sweep_opencode(
     opencode_database::compact(&database)
 }
 
-/// A directory's own mtime misses writes to files already inside it, so the newest one counts.
 fn newest_modified(path: &Path) -> Option<std::time::SystemTime> {
     let metadata = std::fs::symlink_metadata(path).ok()?;
     let mut newest = metadata.modified().ok()?;
@@ -402,7 +387,6 @@ fn newest_modified(path: &Path) -> Option<std::time::SystemTime> {
     Some(newest)
 }
 
-/// A user home pointed at orx's isolated one is the user's, so it is never purged.
 fn same_home(isolated: &Path, legacy: &Path) -> bool {
     isolated == legacy
         || matches!(
@@ -411,7 +395,6 @@ fn same_home(isolated: &Path, legacy: &Path) -> bool {
         )
 }
 
-/// Session files in orx's isolated Claude Code, Codex and Cursor homes, by native id.
 fn isolated_session_files(
     agents: &Path,
 ) -> Result<std::collections::BTreeMap<String, Vec<PathBuf>>> {
@@ -430,7 +413,6 @@ fn home_session_files(
 ) -> Result<std::collections::BTreeMap<String, Vec<PathBuf>>> {
     let mut sessions = std::collections::BTreeMap::<String, Vec<PathBuf>>::new();
     let mut add = |id: Option<&str>, path: PathBuf| {
-        // Hyphenated only: Claude, Codex and Cursor ids, and nothing else in those trees.
         if let Some(id) = id.filter(|id| id.len() == 36 && uuid::Uuid::parse_str(id).is_ok()) {
             sessions.entry(id.to_string()).or_default().push(path);
         }
@@ -447,7 +429,6 @@ fn home_session_files(
                 return Ok(sessions);
             }
             for project in child_dirs(&claude.join("projects"))? {
-                // `<id>.jsonl` is the transcript; a sibling `<id>/` holds its subagents and tool results.
                 for path in child_paths(&project)? {
                     let name = name(&path);
                     add(
@@ -470,7 +451,6 @@ fn home_session_files(
             }
             for tree in ["sessions", "archived_sessions"] {
                 for path in tree_files(&codex.join(tree))? {
-                    // Rollouts are `rollout-<timestamp>-<thread id>.jsonl`.
                     let stem = name(&path)
                         .and_then(|name| name.strip_suffix(".jsonl").map(str::to_string));
                     add(
@@ -499,7 +479,6 @@ fn home_session_files(
     Ok(sessions)
 }
 
-/// The given threads plus every sub-agent Codex spawned from them, transitively.
 fn codex_spawned_threads(
     codex: &Path,
     parents: &std::collections::HashSet<String>,
@@ -524,7 +503,6 @@ fn codex_spawned_threads(
     Ok(spawned)
 }
 
-/// Entries that vanish while listing are skipped: a harness may be moving them.
 fn child_paths(root: &Path) -> Result<Vec<PathBuf>> {
     match std::fs::read_dir(root) {
         Ok(entries) => Ok(entries.flatten().map(|entry| entry.path()).collect()),
@@ -555,7 +533,6 @@ fn tree_files(root: &Path) -> Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-/// Symlinks are removed, never followed.
 fn remove_session_path(path: &Path) -> Result<()> {
     let result = match std::fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_dir() => std::fs::remove_dir_all(path),
@@ -610,9 +587,6 @@ pub fn cursor_session(native_id: &str) -> Result<Option<NativeSessionLocation>> 
     Ok(None)
 }
 
-/// Cursor CLI print-mode chats live at `chats/<workspace-md5>/<uuid>/store.db`
-/// (and ACP sessions at `acp-sessions/<uuid>/`). Walk those trees only — never
-/// `projects/`, which is the IDE's transcript dump and can be huge.
 fn cursor_session_path(root: &Path, native_id: &str) -> Result<Option<PathBuf>> {
     for tree in ["chats", "acp-sessions"] {
         if let Some(path) = named_dir_session(&root.join(tree), native_id, 3)? {
@@ -705,7 +679,6 @@ fn tree_session_path(root: &Path, native_id: &str) -> Result<Option<PathBuf>> {
     Ok(None)
 }
 
-/// Quote a path for a TOML `-c` override; JSON escaping is compatible except for DEL.
 pub fn toml_string(path: &Path) -> String {
     serde_json::to_string(&path.to_string_lossy())
         .unwrap_or_else(|_| "\"\"".to_string())
@@ -810,8 +783,6 @@ pub fn prepare_codex(store: NativeStore) -> Result<PathBuf> {
     Ok(crate::paths::canonicalize(&root).unwrap_or(root))
 }
 
-/// Links every entry of the user's Codex home but its private state, where Claude's home takes an
-/// allowlist, so paths Codex's configuration gives relative to its home still resolve.
 pub(crate) fn prepare_codex_links(root: &Path, legacy: &Path, share_auth: bool) -> Result<()> {
     std::fs::create_dir_all(root)?;
     let isolated = crate::paths::canonicalize(root)?;
@@ -826,7 +797,6 @@ pub(crate) fn prepare_codex_links(root: &Path, legacy: &Path, share_auth: bool) 
             .to_string_lossy()
             .to_ascii_lowercase();
 
-        // CODEX_HOME also holds private transcripts, runtime files and desktop state.
         let private = matches!(
             name.as_str(),
             "sessions"
@@ -959,7 +929,6 @@ fn reconcile_link(source: &Path, destination: &Path) -> Result<()> {
             remove_link(destination)?;
         }
         Ok(metadata) if metadata.is_file() && source_metadata.is_file() && marker.is_file() => {
-            // Windows' hard-link fallback is the source itself: nothing to adopt.
             if same_file::is_same_file(destination, source).unwrap_or(false) {
                 write_marker(&marker, source)?;
                 return Ok(());
@@ -993,7 +962,6 @@ fn reconcile_link(source: &Path, destination: &Path) -> Result<()> {
             if source.is_dir() {
                 copy_tree(source, destination)
             } else {
-                // Hard links cannot cross volumes; the marker reconciles a copy just the same.
                 std::fs::hard_link(source, destination)
                     .or_else(|_| std::fs::copy(source, destination).map(drop))
             }
@@ -1070,14 +1038,11 @@ fn untrusted_link(_path: &Path) -> bool {
     false
 }
 
-/// shortcut: merges the source over the copy on each launch, so deletions in the source are not
-/// mirrored; replace with a real link if Windows ever trusts user-made reparse points again.
 fn copy_tree(source: &Path, destination: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(destination)?;
     for entry in std::fs::read_dir(source)? {
         let from = entry?.path();
         let to = destination.join(from.file_name().unwrap_or_default());
-        // Links the guard refuses or that dangle are unreadable to the agent anyway.
         let Ok(new) = std::fs::metadata(&from) else {
             continue;
         };
@@ -1155,8 +1120,6 @@ pub(crate) fn create_symlink(source: &Path, destination: &Path) -> std::io::Resu
     }
 }
 
-/// `mklink /J` is the only junction maker short of reparse-point FFI. Both paths are quoted,
-/// and a Windows path cannot contain the `"` that would end its quoting.
 #[cfg(windows)]
 fn create_junction(source: &Path, destination: &Path) -> std::io::Result<()> {
     use std::os::windows::process::CommandExt;

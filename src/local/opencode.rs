@@ -1,14 +1,3 @@
-//! opencode bootstrap for `orx up` — binary discovery, per-session config +
-//! playbook written into the session's worktree, spawn + health check, and the
-//! shared `AgentHost` handle the axum server holds (`Arc<AgentHost>` in state).
-//!
-//! One opencode serve child **per chat session**, cwd = that session's private
-//! worktree (see `git::ensure_session_worktree`) so parallel agents never share
-//! a checkout. Env is inherited (that's where ANTHROPIC_API_KEY /
-//! OPENROUTER_API_KEY live — opencode auto-detects providers from env).
-//! Each server is kept (`crate::keep`): a restart hands it to the next `orx up`, which adopts it;
-//! a quit stops it.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -33,20 +22,15 @@ pub(crate) use runtime::{
     ResolvedBinary, ServerChild,
 };
 
-/// The harness id kept servers are recorded under.
 const HARNESS: &str = "opencode";
 
-/// Playbook path inside the session worktree; opencode re-reads it every turn,
-/// so rewriting the file retargets a running server without a restart.
 pub(crate) const PLAYBOOK_REL: &str = ".openresearch/agent/autoresearch-local.md";
 
-/// Image and path details the playbook sends the agent to, written beside it.
 const CHAT_FORMAT_REL: &str = ".openresearch/agent/chat-format.md";
 pub(super) const CHAT_FORMAT: &str = include_str!("../../agent-playbook/chat-format.md");
 
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(30);
 const COMPACTION_TIMEOUT: Duration = Duration::from_secs(300);
-/// How long a kept server may take to answer the server adopting it.
 const ADOPT_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(crate) struct ResolvedRuntime {
@@ -55,13 +39,8 @@ pub(crate) struct ResolvedRuntime {
     pub store: NativeStore,
 }
 
-/// Every `opencode` install, in preference order. The native installer writes
-/// `~/.opencode/bin`, which a stale npm-style `opencode` shim earlier on PATH
-/// otherwise hides.
 pub(crate) fn opencode_candidates() -> Vec<PathBuf> {
     let own = crate::config::home_dir().map(|home| home.join(".opencode").join("bin"));
-    // Resolved and de-duplicated: the native install is both on PATH and in its
-    // drop directory, and probing that one binary twice costs a 15s timeout.
     crate::local::harness::unique_bins(
         crate::local::shell_env::installs("opencode", own)
             .into_iter()
@@ -70,7 +49,6 @@ pub(crate) fn opencode_candidates() -> Vec<PathBuf> {
     )
 }
 
-/// The OpenCode inbox id a steer goes in as, so a stop or a reconnect can find it in the transcript.
 pub(crate) fn steer_inbox_id(steer_id: &str) -> String {
     format!("msg_{}", steer_id.trim_start_matches("q_").replace('-', ""))
 }
@@ -82,7 +60,6 @@ pub(crate) fn not_found() -> crate::error::Error {
     )
 }
 
-/// orx's own copy, else `opencode` on PATH, else the installer's default drop location.
 pub fn find_opencode() -> Result<PathBuf> {
     crate::local::harness::managed::installed("opencode")
         .map(|(bin, _)| bin)
@@ -90,21 +67,16 @@ pub fn find_opencode() -> Result<PathBuf> {
         .ok_or_else(not_found)
 }
 
-/// Ask the OS for a free loopback port (bind :0, read it back, release).
 pub(crate) fn free_port() -> Result<u16> {
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0))
         .map_err(|e| anyhow!("Could not pick a free port: {}", e))?;
     Ok(listener.local_addr()?.port())
 }
 
-/// Where the spawned server's stdout/stderr land (startup diagnostics).
 pub fn agent_log_path() -> PathBuf {
     store::data_dir().join("agent-opencode.log")
 }
 
-/// Chat-server config; native questions are answered through the dashboard.
-/// With orx's MCP server present, native sub-agents are off: delegation goes
-/// through orx, which can reach any model.
 fn opencode_config_json(
     model: Option<&str>,
     instructions: &str,
@@ -127,7 +99,6 @@ fn opencode_config_json(
             "external_directory": "allow",
         },
         "instructions": [instructions],
-        // A name of orx's own keeps a user's `alphaxiv` server from merging into this one.
         "mcp":{"orx_alphaxiv":{"type":"local", "command":[crate::paths::spawnable_exe()?, "alphaxiv-mcp"], "timeout":300000}},
     });
     if let Some(model) = model {
@@ -138,9 +109,6 @@ fn opencode_config_json(
         cfg["permission"][format!("orx_alphaxiv_{tool}")] = json!("ask");
     }
     if let Some(server) = mcp {
-        // Side chats and delegates share this file with their parent's
-        // worktree, so it names the env vars and each chat's serve child
-        // supplies its own values (OpenCode substitutes `{env:…}`).
         let environment: serde_json::Map<String, Value> = server
             .env
             .iter()
@@ -158,10 +126,6 @@ fn opencode_config_json(
     Ok(serde_json::to_string_pretty(&cfg)?)
 }
 
-/// The research playbook: durable project context and skill routing for `orx up`.
-/// The playbook template — a literal, GitHub-readable markdown file. Rendered
-/// by [`playbook_md`]: the leading HTML comment is stripped and `{token}`
-/// placeholders are substituted (project facts, state, skills, and the compute default).
 const SYSTEM_PROMPT: &str = include_str!("../../SYSTEM_PROMPT.md");
 
 #[derive(Default)]
@@ -265,9 +229,6 @@ pub(super) fn playbook_md(project: &LocalProject, state: &ProjectState) -> Strin
              its report\n"
         )
     });
-    // Read fresh on every playbook rewrite, which reaches a live agent only on its
-    // next respawn or thread start. `exp run` resolves the default at launch, and
-    // the agent is told to omit `--backend`, so a stale prompt still launches there.
     let compute_default = state
         .compute
         .as_ref()
@@ -321,11 +282,6 @@ pub(super) fn playbook_md(project: &LocalProject, state: &ProjectState) -> Strin
     )
 }
 
-/// Keep the files we drop into the checkout out of `git status` / accidental
-/// commits via the local-only `.git/info/exclude` (never touches tracked
-/// files or the repo's own `.gitignore`). Takes the **hub clone** path — its
-/// `.git/info/exclude` is shared by every session worktree (a worktree's own
-/// `.git` is just a pointer file). Best-effort.
 fn exclude_agent_files(hub: &Path) {
     let Ok(git_dir) = git::common_git_dir(hub) else {
         return;
@@ -363,18 +319,6 @@ fn exclude_agent_files(hub: &Path) {
         .and_then(|mut f| std::io::Write::write_all(&mut f, block.as_bytes()));
 }
 
-/// Ensure the project's hub clone and this session's private worktree exist,
-/// and write the autoresearch playbook into the worktree. Every harness
-/// adapter injects this same file (opencode via config `instructions`, Claude
-/// Code via `--append-system-prompt`, Codex via `developerInstructions` —
-/// legacy exec: first-turn context; Cursor: first-turn pointer at this file). Returns
-/// `(workdir, playbook)` — the worktree the harness runs in and the playbook
-/// path inside it.
-///
-/// `session_skills_dir` is the harness's worktree-relative native-skills dir
-/// (`.claude/skills`, `.opencode/skills`, `.agents/skills`, `.cursor/skills`); when `Some`, the
-/// modular `orx` skills are written there too, fresh alongside the playbook, so
-/// the session's own agent auto-loads them with zero drift.
 pub fn ensure_playbook(
     project: &LocalProject,
     session_id: &str,
@@ -392,36 +336,22 @@ pub fn ensure_playbook(
     let chat_format = workdir.join(CHAT_FORMAT_REL);
     std::fs::write(&chat_format, CHAT_FORMAT)
         .map_err(|e| anyhow!("Could not write {}: {}", chat_format.display(), e))?;
-    // Modular skills, written fresh beside the playbook (same freshness
-    // semantics) so this session's agent discovers them natively.
     if let Some(dir) = session_skills_dir {
         super::agent_skills::ensure_session_skills(&workdir, dir)?;
-        // Explicit uploads land beside the built-ins; discovered skills stay native.
         super::user_skills::write_into_session(&workdir, dir)?;
     }
-    // LaTeX templates the agent copies from, written fresh for the same reason —
-    // and independent of the skills dir, since no harness owns them.
     super::latex_templates::write_into_session(&workdir)?;
-    // One shared exclude covers every worktree.
     exclude_agent_files(Path::new(&project.repo_path));
-    // The playbook points the agent at the artifacts dir — make sure it exists.
     let _ = super::files::ensure_dir(project);
     Ok((workdir, playbook))
 }
 
-/// Write the opencode config + the playbook into the session's worktree
-/// (self-healing via `ensure_session_worktree` if the cache was wiped).
-/// Returns the worktree path plus, when the repo tracks its own
-/// `opencode.json` (which we must never clobber — the agent commits and
-/// pushes from this worktree), the path of our config to pass via
-/// `OPENCODE_CONFIG` instead.
 fn write_agent_files(
     project: &LocalProject,
     model: Option<&str>,
     session_id: &str,
     up_port: Option<u16>,
 ) -> Result<(PathBuf, Option<PathBuf>)> {
-    // Source of truth for the session-skills dir is the harness trait.
     use crate::local::harness::Harness;
     let skills_dir = crate::local::harness::opencode::OpenCode.session_skills_dir();
     let (repo, playbook) = ensure_playbook(project, session_id, skills_dir)?;
@@ -429,7 +359,6 @@ fn write_agent_files(
         .map(|port| crate::local::chat::delegation::mcp_server(session_id, port))
         .transpose()?;
     let config_override = if git::is_tracked(&repo, "opencode.json") {
-        // Out-of-root config: absolute instructions path (no root to anchor it).
         let path = repo
             .join(".openresearch")
             .join("agent")
@@ -451,7 +380,6 @@ fn write_agent_files(
     Ok((repo, config_override))
 }
 
-/// Wire status of one serve child for `GET /api/agent/status`.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentStatus {
@@ -466,19 +394,14 @@ pub struct AgentStatus {
     pub model: Option<String>,
 }
 
-/// What a kept server's `owner.json` records: everything [`AgentHost::ensure`] compares to
-/// reuse it, and what reaching it takes. The owner directory is owner-only.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Resident {
     project_id: String,
     model: Option<String>,
-    /// A digest of the `OPENCODE_CONFIG_CONTENT` it started with, which carries provider keys
-    /// and endpoints.
     config: Option<String>,
     native_store: NativeStore,
     alphaxiv_signed_in: bool,
-    /// [`crate::local::user_skills::fingerprint`] of the catalog the server loaded.
     #[serde(default)]
     skills: Option<u64>,
     binary: ResolvedBinary,
@@ -513,8 +436,6 @@ struct AgentChild {
     resident: Resident,
     endpoint: AgentEndpoint,
     database: native_store::opencode_database::DatabaseLease,
-    /// Held from adoption until the turn it resumes starts, so no update replaces OpenCode
-    /// under that turn in between.
     resuming: Option<tokio::sync::RwLockReadGuard<'static, ()>>,
     last_used: std::time::Instant,
 }
@@ -539,7 +460,6 @@ impl AgentChild {
     }
 }
 
-/// Whether any session on the server is working, by OpenCode's own account.
 async fn sessions_at_work(endpoint: &AgentEndpoint) -> std::result::Result<bool, ()> {
     let active: Value = endpoint
         .client
@@ -556,8 +476,6 @@ async fn sessions_at_work(endpoint: &AgentEndpoint) -> std::result::Result<bool,
     Ok(!sessions.is_empty())
 }
 
-/// Spawn `opencode serve` in the session's worktree and wait for it to come
-/// up healthy.
 #[expect(clippy::too_many_arguments)]
 async fn spawn_agent(
     project: &LocalProject,
@@ -569,8 +487,6 @@ async fn spawn_agent(
     database: native_store::opencode_database::DatabaseLease,
     skills: Option<u64>,
 ) -> Result<AgentChild> {
-    // The clone/worktree setup inside can hit the network; keep it off the
-    // async workers.
     let (repo, config_override) = {
         let (project, model) = (project.clone(), model.map(str::to_string));
         let session = session_id.to_string();
@@ -580,22 +496,15 @@ async fn spawn_agent(
         .await
         .map_err(|e| anyhow!("agent file task failed: {e}"))??
     };
-    // Best-effort: the playbook is the real guide; the shim just lets
-    // opencode's skill tool surface `orx skill` too.
     if let Err(err) = crate::commands::install_skills::install_opencode_shim().await {
         eprintln!("warning: could not install the orx opencode skill: {err}");
     }
     let mut cmd = crate::process::tokio_command(&binary.path);
     cmd.current_dir(&repo);
-    // This orx first on PATH (the agent shells out to plain `orx`), the imported
-    // shell environment, and the dashboard's Environment tab vars.
     prepare_chat_env(&mut cmd, model, session_id)?;
     let config = launch_config(&cmd);
     cmd.env("OPENCODE_DB", database.path())
         .env("OPENCODE_DISABLE_AUTOUPDATE", "1");
-    // Tag runs the agent launches (`orx exp run`) with this session so they can
-    // be explicitly subscribed to. One serve child per session; set after the
-    // synced-env loop so it isn't shadowed.
     crate::local::chat::set_chat_session_env(&mut cmd, session_id, "opencode", up_port)?;
     if let Some(port) = up_port {
         for (name, value) in crate::local::chat::delegation::mcp_server(session_id, port)?.env {
@@ -650,9 +559,6 @@ async fn spawn_agent(
     })
 }
 
-/// What a permission mode makes ask: everything that changes something in
-/// Manual, shell commands and anything outside the worktree in Auto, which orx
-/// then reviews, and nothing in Full access.
 fn asks(mode: PermissionMode) -> &'static [&'static str] {
     match mode {
         PermissionMode::Ask => &[
@@ -667,10 +573,6 @@ fn asks(mode: PermissionMode) -> &'static [&'static str] {
     }
 }
 
-/// The server's environment: its models, and what its chat's mode asks. The mode
-/// rides the inline config, not the worktree's config file, which side chats and
-/// delegates share and OpenCode reloads live; a mode switch changes the inline
-/// config, which restarts the server.
 fn prepare_chat_env(
     cmd: &mut tokio::process::Command,
     model: Option<&str>,
@@ -687,8 +589,6 @@ fn prepare_chat_env(
     crate::local::local_models::merge_permission_asks(cmd, asks(mode))
 }
 
-/// A digest of the inline config `cmd` passes, so a changed provider key restarts the server
-/// without the key being recorded.
 fn launch_config(cmd: &tokio::process::Command) -> Option<String> {
     use sha2::{Digest, Sha256};
     cmd.as_std()
@@ -777,7 +677,6 @@ async fn compact_v2(
                 .get(format!("{base}/message/{id}"))
                 .send()
                 .await?;
-            // Admission precedes the durable message projection.
             if response.status() != reqwest::StatusCode::NOT_FOUND {
                 let message: Value = response.error_for_status()?.json().await?;
                 match message.pointer("/data/status").and_then(Value::as_str) {
@@ -801,7 +700,6 @@ async fn compact_v2(
     .map_err(|_| anyhow!("OpenCode compaction timed out"))?
 }
 
-/// Why a summarize attempt did or did not compact in place.
 pub(crate) enum SummarizeOutcome {
     Compacted,
     NoServer,
@@ -809,16 +707,8 @@ pub(crate) enum SummarizeOutcome {
     ModelChanged,
 }
 
-/// The `orx up` opencode host: one serve child per chat session, keyed by the
-/// orx session id, each running in that session's worktree. Share as
-/// `Arc<AgentHost>` in axum state.
 pub struct AgentHost {
-    /// Explicit `orx up --model` default when the session has no model.
     pub(crate) model_override: Option<String>,
-    /// Serializes ensure() spawns (across all sessions — a spawn is seconds,
-    /// and one at a time keeps clone/fetch traffic sane). Never taken by
-    /// status()/endpoint_for(), and `inner` is never held across a spawn — a slow
-    /// clone or health poll must not block status reads or turn replies.
     spawn_lock: Mutex<()>,
     inner: Mutex<HashMap<String, AgentChild>>,
     up_port: std::sync::OnceLock<u16>,
@@ -839,16 +729,11 @@ impl Drop for StartupRegistration<'_> {
     }
 }
 
-/// How OpenCode settled the session's pending steers when a turn stopped.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct InterruptedSteers {
-    /// Delivered into OpenCode's transcript before the stop (record on the stopped turn & forget).
     pub read: Vec<String>,
-    /// Confirmed still sitting in OpenCode's inbox after cancel failed.
     pub retained: Vec<String>,
-    /// Could not verify delivery or cancellation because OpenCode's export or inbox was unreadable.
     pub unknown: Vec<String>,
-    /// First diagnostic error explaining why `unknown` could not be verified.
     pub unknown_reason: Option<String>,
 }
 
@@ -875,7 +760,6 @@ impl AgentHost {
         let _ = self.up_port.set(port);
     }
 
-    /// Status of every live child; reaps children that died behind our back.
     pub async fn status(&self) -> Vec<AgentStatus> {
         let mut guard = self.inner.lock().await;
         guard.retain(|_, agent| agent.alive());
@@ -888,7 +772,6 @@ impl AgentHost {
             .map(|(endpoint, _)| endpoint)
     }
 
-    /// The session's live server and its keeper, which a turn checkpoints against.
     pub(crate) async fn server_for(&self, session_id: &str) -> Option<(AgentEndpoint, KeptHandle)> {
         let mut guard = self.inner.lock().await;
         let agent = guard.get_mut(session_id)?;
@@ -901,7 +784,6 @@ impl AgentHost {
         }
     }
 
-    /// Lets go of what adoption held for a resuming turn once a turn holds it itself.
     pub(crate) async fn release_resume(&self, session_id: &str) {
         if let Some(agent) = self.inner.lock().await.get_mut(session_id) {
             agent.resuming = None;
@@ -919,11 +801,6 @@ impl AgentHost {
             .cloned()
     }
 
-    /// Stops the session's execution and cancels what waits in its inbox, a steer the
-    /// execution never read included: orx's own queue holds what runs next. Classifies
-    /// each steer in `steers` as already `read` in OpenCode's transcript, `retained` in
-    /// OpenCode's inbox (or unknown because OpenCode could not be inspected), or
-    /// omitted when confirmed absent from both and safe for orx to requeue.
     pub(crate) async fn interrupt(
         &self,
         session_id: &str,
@@ -1021,8 +898,6 @@ impl AgentHost {
             return Ok(InterruptedSteers::default());
         }
 
-        // Re-read the inbox whenever any cancel failed (or initial read failed) so we know
-        // which steers actually remain in OpenCode's inbox.
         let mut unknown_reason: Option<String> = None;
         let remaining_inbox = if any_cancel_failed {
             match read_inbox().await {
@@ -1080,7 +955,6 @@ impl AgentHost {
                 outcome.read.push(steer.clone());
                 continue;
             }
-            // A 200/204 DELETE proves OpenCode removed the steer before delivering it.
             if deleted_ids.contains(&inbox_id) {
                 continue;
             }
@@ -1125,8 +999,6 @@ impl AgentHost {
         });
     }
 
-    /// Stops servers unused past `policy` while OpenCode reports no session at work, which
-    /// includes one paused on a prompt. The next message respawns and resumes the chat.
     async fn reap_idle_at(
         &self,
         now: std::time::Instant,
@@ -1146,7 +1018,6 @@ impl AgentHost {
             .collect();
         let mut idle = Vec::new();
         for (id, used, age, endpoint) in candidates {
-            // An unanswered check keeps the server; the next tick asks again.
             let turn = store::Store::open().and_then(|store| store.chat_turn_leased(&id));
             if matches!(turn, Ok(false)) && sessions_at_work(&endpoint).await == Ok(false) {
                 idle.push((id, used, age));
@@ -1260,7 +1131,6 @@ impl AgentHost {
         }
     }
 
-    /// Ask opencode to summarize (compact) a session in place.
     pub(crate) async fn summarize(
         &self,
         session_id: &str,
@@ -1270,7 +1140,6 @@ impl AgentHost {
         let Some(endpoint) = self.endpoint_for(session_id).await else {
             return Ok(SummarizeOutcome::NoServer);
         };
-        // Native compaction can retain the model already bound to its resident process.
         let resident_model = self.resident_model(session_id).await;
         let model = self.selected_model(model).or(resident_model.as_deref());
         let Some((provider, model_id)) = model
@@ -1287,8 +1156,6 @@ impl AgentHost {
         Ok(SummarizeOutcome::Compacted)
     }
 
-    /// Spawn (or reuse) the opencode server for this session. Idempotent when
-    /// the session's server is already alive; a dead child is replaced.
     pub async fn ensure(
         &self,
         project: &LocalProject,
@@ -1372,7 +1239,6 @@ impl AgentHost {
                 }
             }
         }
-        // A binary replacement invalidates every owned child using this database.
         {
             let mut guard = self.inner.lock().await;
             let stale: Vec<String> = guard
@@ -1393,8 +1259,6 @@ impl AgentHost {
                 progress.send_replace(message.to_string());
             })
             .await?;
-        // inner released: status()/port reads keep answering while the spawn
-        // (clone/fetch + health poll) is in flight instead of hanging.
         let agent = spawn_agent(
             project,
             model,
@@ -1418,9 +1282,6 @@ impl AgentHost {
         Ok(status)
     }
 
-    /// Takes back a server a previous `orx up` kept for `adoption.session_id`: it answers again,
-    /// holds its database lease, and from here on is reused, restarted and stopped like one this
-    /// host started.
     pub(crate) async fn adopt(&self, adoption: crate::local::harness::Adoption) -> Result<()> {
         let session_id = adoption.session_id;
         let resident: Resident = serde_json::from_value(adoption.state).map_err(|error| {
@@ -1485,8 +1346,6 @@ impl AgentHost {
         Ok(())
     }
 
-    /// Kill and reap one session's child (on session delete). No-op when the
-    /// session has none.
     pub async fn kill_session(&self, session_id: &str) {
         if let Ok(mut starting) = self.starting.lock() {
             if let Some(cancel) = starting.remove(session_id) {
@@ -1500,7 +1359,6 @@ impl AgentHost {
         }
     }
 
-    /// Stops every server, except while this server hands them to the next.
     pub async fn shutdown(&self) {
         self.stopping
             .store(true, std::sync::atomic::Ordering::SeqCst);

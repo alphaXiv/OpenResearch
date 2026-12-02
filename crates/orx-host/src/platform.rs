@@ -3,7 +3,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::time::{Duration, Instant};
 
-/// How long a process may stay unreadable while it forks, execs or exits on a busy machine.
 const UNREADABLE_SETTLE: Duration = Duration::from_millis(1000);
 const BRIEF_SETTLE: Duration = Duration::from_millis(15);
 
@@ -33,6 +32,8 @@ impl Process {
 #[cfg(not(target_os = "macos"))]
 pub fn node() -> io::Result<String> {
     let mut bytes = [0u8; 256];
+    // SAFETY: `bytes` is a live buffer of exactly `bytes.len()` bytes; `gethostname` writes at
+    // most that many, and a missing NUL is handled below.
     if unsafe { libc::gethostname(bytes.as_mut_ptr().cast(), bytes.len()) } != 0 {
         return Err(io::Error::last_os_error());
     }
@@ -47,6 +48,8 @@ pub fn node() -> io::Result<String> {
         tv_sec: 5,
         tv_nsec: 0,
     };
+    // SAFETY: `uuid` is the 16-byte `uuid_t` buffer `gethostuuid` fills, and `timeout` is a live
+    // `timespec`; both outlive the call.
     if unsafe { libc::gethostuuid(uuid.as_mut_ptr(), &timeout) } != 0 {
         return Err(io::Error::last_os_error());
     }
@@ -91,7 +94,6 @@ pub struct Scan {
 }
 
 impl Scan {
-    /// A previously seen process remains owned even after it scrubs its run tag.
     pub(crate) fn include(&mut self, known: &[Survivor]) -> io::Result<()> {
         for survivor in known {
             match process(survivor.pid) {
@@ -134,8 +136,6 @@ pub(crate) struct ProcessTable {
 }
 
 impl ProcessTable {
-    /// Unreadable processes started before `born_after` are left out: they cannot carry a tag
-    /// minted after them.
     pub(crate) fn read(born_after: Option<u64>, settle: Duration) -> io::Result<Self> {
         Ok(Self::from_pids(
             pids()?,
@@ -196,7 +196,6 @@ impl ProcessTable {
         table
     }
 
-    /// Records `pid` unless it is gone; false when it could not be read.
     fn inspect(
         &mut self,
         pid: u32,
@@ -204,6 +203,7 @@ impl ProcessTable {
         process_uid: &impl Fn(u32) -> io::Result<u32>,
         environment: &impl Fn(u32) -> io::Result<Vec<u8>>,
     ) -> bool {
+        // SAFETY: `getuid` takes no arguments and always succeeds.
         let uid = unsafe { libc::getuid() };
         let mut process = match process(pid) {
             Ok(process) => process,
@@ -229,7 +229,6 @@ impl ProcessTable {
                         }
                     }
                 }
-                // Kept as an ancestor, so a child it leaves behind stays a descendant.
                 Err(error) if vanished(&error) => process.state = "X".into(),
                 Err(_) if openssh_session(pid) => {}
                 Err(_) => readable = false,
@@ -289,7 +288,6 @@ pub(crate) fn scan_brief(
     scan_within(wrapper, tag, subreaper, BRIEF_SETTLE)
 }
 
-/// `settle` bounds the wait for processes unreadable mid-fork, exec or exit.
 pub(crate) fn scan_within(
     wrapper: Option<&ProcessIdentity>,
     tag: &str,
@@ -311,13 +309,17 @@ pub(crate) fn scan_within(
 pub fn signal(process: &Process, signal: i32) -> io::Result<()> {
     #[cfg(target_os = "linux")]
     {
+        // SAFETY: pidfd_open takes a pid and flags, no pointers; it returns a new fd or -1.
         let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, process.pid, 0) } as i32;
         if fd >= 0 {
             use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+            // SAFETY: `fd` is non-negative, fresh from pidfd_open, and owned by nothing else.
             let fd = unsafe { OwnedFd::from_raw_fd(fd) };
             if self::process(process.pid)?.starttime != process.starttime {
                 return Ok(());
             }
+            // SAFETY: `fd` is an open pidfd held by the `OwnedFd`; a null `siginfo_t` pointer and
+            // zero flags are the documented defaults.
             if unsafe {
                 libc::syscall(
                     libc::SYS_pidfd_send_signal,
@@ -344,6 +346,7 @@ pub fn signal(process: &Process, signal: i32) -> io::Result<()> {
     if self::process(process.pid)?.starttime != process.starttime {
         return Ok(());
     }
+    // SAFETY: `kill` takes no pointers; pid reuse is the risk the starttime check above narrows.
     if unsafe { libc::kill(process.pid as i32, signal) } == 0 {
         Ok(())
     } else {
@@ -352,10 +355,14 @@ pub fn signal(process: &Process, signal: i32) -> io::Result<()> {
 }
 
 pub fn kernel() -> io::Result<String> {
+    // SAFETY: `utsname` is a struct of byte arrays, for which all-zero bytes are valid.
     let mut info = unsafe { std::mem::zeroed::<libc::utsname>() };
+    // SAFETY: `info` is owned by this frame and outlives the call; `uname` only writes into it.
     if unsafe { libc::uname(&mut info) } != 0 {
         return Err(io::Error::last_os_error());
     }
+    // SAFETY: a successful `uname` leaves `release` NUL-terminated within its array, and `info`
+    // outlives the borrowed `CStr`.
     Ok(unsafe { std::ffi::CStr::from_ptr(info.release.as_ptr()) }
         .to_string_lossy()
         .into_owned())
@@ -370,6 +377,7 @@ pub fn supported_kernel(release: &str) -> bool {
 
 #[cfg(target_os = "linux")]
 pub fn subreaper() -> io::Result<bool> {
+    // SAFETY: PR_SET_CHILD_SUBREAPER takes an integer flag and no pointers.
     if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } == 0 {
         return Ok(true);
     }
@@ -459,6 +467,8 @@ fn process_uid(pid: u32) -> io::Result<u32> {
     }
 
     let mut uid = 0;
+    // SAFETY: `uid` is a live `uid_t` owned by this frame; `orx_process_uid` in process_uid.c
+    // writes it only on success and keeps no pointer.
     if unsafe { orx_process_uid(pid as libc::pid_t, &mut uid) } != 0 {
         return Err(io::Error::last_os_error());
     }
@@ -492,6 +502,8 @@ pub fn subreaper() -> io::Result<bool> {
 pub fn boot_id() -> io::Result<String> {
     let mut bytes = [0u8; 128];
     let mut size = bytes.len();
+    // SAFETY: the name is a NUL-terminated C literal, `size` holds the capacity of the live
+    // `bytes` buffer, and no new value is set.
     if unsafe {
         libc::sysctlbyname(
             c"kern.bootsessionuuid".as_ptr(),
@@ -510,11 +522,14 @@ pub fn boot_id() -> io::Result<String> {
 
 #[cfg(target_os = "macos")]
 pub fn pids() -> io::Result<Vec<u32>> {
+    // SAFETY: a null buffer of size 0 asks only for the required size; nothing is written.
     let count = unsafe { libc::proc_listpids(1, 0, std::ptr::null_mut(), 0) };
     if count <= 0 {
         return Err(io::Error::last_os_error());
     }
     let mut pids = vec![0u32; count as usize / 4 + 1024];
+    // SAFETY: `pids` is a live buffer of `pids.len() * 4` bytes, the size passed, and
+    // `proc_listpids` writes no more than that.
     let bytes =
         unsafe { libc::proc_listpids(1, 0, pids.as_mut_ptr().cast(), (pids.len() * 4) as i32) };
     if bytes <= 0 || bytes as usize >= pids.len() * 4 {
@@ -527,8 +542,11 @@ pub fn pids() -> io::Result<Vec<u32>> {
 
 #[cfg(target_os = "macos")]
 pub fn process(pid: u32) -> io::Result<Process> {
+    // SAFETY: `proc_bsdinfo` is a plain C struct for which all-zero bytes are valid.
     let mut info = unsafe { std::mem::zeroed::<libc::proc_bsdinfo>() };
     let size = std::mem::size_of_val(&info) as i32;
+    // SAFETY: `info` is owned by this frame, `size` is its exact size, and PROC_PIDTBSDINFO
+    // writes at most one `proc_bsdinfo` into it.
     let result = unsafe {
         libc::proc_pidinfo(
             pid as i32,
@@ -555,6 +573,8 @@ fn environment(pid: u32) -> io::Result<Vec<u8>> {
     let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid as i32];
     let mut bytes = vec![0; 1024 * 1024];
     let mut size = bytes.len();
+    // SAFETY: `mib` holds the 3 names passed, `size` holds the capacity of the live `bytes`
+    // buffer, and no new value is set.
     if unsafe {
         libc::sysctl(
             mib.as_mut_ptr(),
@@ -569,7 +589,6 @@ fn environment(pid: u32) -> io::Result<Vec<u8>> {
         return Err(io::Error::last_os_error());
     }
     bytes.truncate(size);
-    // KERN_PROCARGS2 starts with argc, then the executable path, argv and env strings.
     let argc = i32::from_ne_bytes(
         bytes
             .get(..4)

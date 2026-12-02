@@ -79,7 +79,6 @@ export function Onboarding(props: OnboardingProps) {
   const accountQuery = useOpenResearchAccount();
   const alphaXivMe = useAlphaXivMe();
   const user = accountQuery.data?.user ?? null;
-  // An OpenResearch account without an alphaXiv connection still needs to connect it.
   const connectOnly = !!user && alphaXivMe.error instanceof AlphaXivNotConnectedError;
   const alphaXivLinked = !!user && alphaXivMe.isSuccess;
 
@@ -92,7 +91,6 @@ export function Onboarding(props: OnboardingProps) {
   const providersQuery = useQuery(getOpenCodeProvidersQuery());
   const endpointsQuery = useQuery(getLocalModelsQuery());
   const pathQuery = useQuery({ ...getProjectPathStatusQuery(), enabled: !remote });
-  /** OpenCode's install for the free models, which starts by itself while OpenCode is missing and outlives the onboarding. */
   const [freeModels, setFreeModels] = useState<{ installing: boolean; error: string | null }>({ installing: false, error: null });
   const installOutput = useRef("");
   const setupTask = useRef<Promise<Harness> | null>(null);
@@ -103,16 +101,11 @@ export function Onboarding(props: OnboardingProps) {
   const [finishing, setFinishing] = useState(false);
   const [finishError, setFinishError] = useState<string | null>(null);
   const [finishErrorDetails, setFinishErrorDetails] = useState("");
-  /** The `PickerAgent.key` of the agent added here that the first chat starts on. */
   const [pickedKey, setPickedKey] = useState<string | null>(null);
-  /** The `PickerAgent.key` of an agent just added, which the first chat starts on once it can. */
   const [pendingKey, setPendingKey] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [gitError, setGitError] = useState(false);
 
-  // Step 1 requires one agent that can start a chat now, and local Git. Failed or
-  // inconclusive detection never bypasses either gate — and a harness whose
-  // snapshot is still being filled in is inconclusive, not ready.
   const agents = pickerAgents(harnesses ?? [], providersQuery.data ?? [], endpointsQuery.data ?? []);
   const ready = agents.flatMap((agent) => {
     const selection = startingSelection(agent);
@@ -120,28 +113,23 @@ export function Onboarding(props: OnboardingProps) {
   });
   const savedHarness = preferredAgent && selectionHarness(harnesses ?? [], preferredAgent);
   const savedAgent = savedHarness && agentFor(agents, savedHarness, preferredAgent.model);
-  // The first chat starts on the agent picked while it is ready and on, else on the saved choice, else on the first agent ready.
   const picked = ready.find(({ agent }) => agent.key === pickedKey)?.selection;
   const start = picked ?? (ready.find(({ agent }) => agent === savedAgent) ?? ready.at(0))?.selection;
-  // An agent signed in while the install runs outranks the free models it was waiting for.
   const latestPicked = useRef(picked);
   latestPicked.current = picked;
   const anyAgentReady = ready.length > 0;
   const anyPending = harnesses?.some((h) => h.catalogPending) ?? false;
   const opencode = harnesses?.find((h) => h.id === "opencode" && !h.profile);
   const opencodeMissing = Boolean(opencode && (!opencode.installed || opencode.installBroken));
-  // With no agent ready, and none just added or still being checked, the first chat waits on the free models while OpenCode installs.
   const startsOnFreeModels = !start && !pendingKey && !anyPending && opencodeMissing;
   const gitReady = remote || gitVersion != null;
 
-  // Drops a slow probe whose answer a newer load has already superseded.
   const loadSeq = useRef(0);
   const load = (refresh: boolean, retryRejected = false) => {
     const seq = ++loadSeq.current;
     setChecking(true);
     setGitError(false);
     const fresh = () => seq === loadSeq.current;
-    // The agent list reports a failed agent check itself.
     void Promise.allSettled([
       refreshHarnesses(refresh, retryRejected),
       remote ? Promise.resolve() : queryClient.fetchQuery({ ...getProjectPathStatusQuery(), staleTime: refresh ? 0 : 30_000 }),
@@ -181,7 +169,6 @@ export function Onboarding(props: OnboardingProps) {
         const socket = new WebSocket(socketUrl("/api/harnesses/setup?harness=opencode&action=install&trigger=automatic"));
         socket.binaryType = "arraybuffer";
         const decoder = new TextDecoder();
-        // ConPTY waits for terminal replies even when installation runs without a visible terminal.
         const terminal = new Xterm();
         terminal.onData((data) => {
           if (socket.readyState === WebSocket.OPEN) socket.send(new TextEncoder().encode(data));
@@ -190,7 +177,6 @@ export function Onboarding(props: OnboardingProps) {
         socket.onmessage = (event) => {
           if (event.data instanceof ArrayBuffer) {
             terminal.write(new Uint8Array(event.data));
-            // Keep the latest 64 KiB so noisy installer output cannot grow without bound.
             installOutput.current = (installOutput.current + decoder.decode(event.data, { stream: true })).slice(-65536);
             return;
           }
@@ -263,7 +249,6 @@ export function Onboarding(props: OnboardingProps) {
     }
   };
 
-  // Sign-in resolves several renders after the click; finish with what is true by then.
   const latestFinish = useRef(finishOnboarding);
   latestFinish.current = finishOnboarding;
 
@@ -281,7 +266,6 @@ export function Onboarding(props: OnboardingProps) {
       setFinishing(false);
     }
   };
-  // An agent the wizard adds is ready when it closes, and an ACP agent once it has been checked.
   const onAdded = (added: AddedAgent) => setPendingKey(added.provider ? `opencode:${added.provider}` : added.profile ?? added.harness);
 
   const continueHint = checking || (!anyAgentReady && anyPending)
@@ -443,7 +427,6 @@ function selectionFor(harness: Harness, model: string): AgentSelection {
   };
 }
 
-/** What a first chat on `agent` runs: the agent's own default, else the first model the picker lists for it. */
 function startingSelection(agent: PickerAgent): AgentSelection | null {
   const offers = agentOffers(agent);
   const first = groupModelLines(offers).at(0);
@@ -451,7 +434,6 @@ function startingSelection(agent: PickerAgent): AgentSelection | null {
   return offer ? selectionFor(agent.harness, offer.model.id) : null;
 }
 
-/** What each setup step opens with, the same on every step so nothing jumps between them. */
 function StepHeader({ step, title, description }: { step: string | null; title: string; description: string }) {
   return (
     <>
@@ -501,7 +483,6 @@ function AlphaXivAccountCard({ user, avatarUrl, connectOnly, disabled, onSignedI
   const [failedAvatar, setFailedAvatar] = useState<string | null>(null);
   const initial = user && ([user.firstName, user.lastName].filter(Boolean).join(" ") || user.email).trim().charAt(0).toLocaleUpperCase();
   return (
-    // Sign-in swaps the button for the account card; the dialog returns focus here.
     <div ref={card} tabIndex={-1} className="outline-none">
       {user ? (
         <div className="flex items-center gap-4 rounded-lg border border-border bg-background px-5 py-4">

@@ -13,7 +13,6 @@ const SOURCE: Record<string, () => string> = {
   trackio: m.run_view_source_trackio,
 };
 
-/** How the run's view is built: the view itself, where its signals come from, and what an agent reads instead. */
 export function ViewSource({ monitor, projectId, live, canSayEmpty, heading }: { monitor: RunMonitor; projectId: string; live: boolean; canSayEmpty: boolean; heading: string }) {
   const { listExperimentsQuery } = useWorkspace().queries;
   const experiments = useQuery(listExperimentsQuery(projectId)).data;

@@ -1,7 +1,3 @@
-// Ported from alphaXiv's rehype-katex-healing. Models emit math that KaTeX
-// rejects (double-escaped commands, dangling escapes, unclosed braces), and
-// streaming cuts it off mid-expression. Healing renders the longest valid
-// prefix instead of an error box.
 import katex from "katex";
 
 export type KatexErrorHandling = "trim" | "escape";
@@ -114,7 +110,6 @@ function longestValidPrefix(value: string, displayMode: boolean, stabilizeTraili
       }
     }
 
-    // KaTeX reports a cursor into the string; retry with the invalid tail removed.
     const cursor = typeof validation.error.position === "number" && Number.isFinite(validation.error.position)
       ? validation.error.position
       : current.length - 1;
@@ -143,7 +138,6 @@ function asErroredText(prefix: string, remainder: string): string {
   return `\\text{${separate ? " " : ""}${escaped}}`;
 }
 
-/** Math source KaTeX can render: `"trim"` drops the unparseable tail, `"escape"` keeps it as literal text. */
 export function healKatexSource(
   value: string,
   displayMode: boolean,
@@ -191,7 +185,6 @@ function replaceMath(parent: HastNode) {
       replaceMath(child);
       return;
     }
-    // Fenced math keeps its `$$` lines in the code text.
     const code = textContent(target.source).trim().replace(/^\$\$\s*([\s\S]*?)\s*\$\$$/, "$1");
     parent.children![index] = {
       type: "element",
@@ -203,7 +196,6 @@ function replaceMath(parent: HastNode) {
   });
 }
 
-/** Replaces remark-math output with `<katex-math>` so rendering can heal per element. */
 export function rehypeKatexHealing() {
   return (tree: HastNode) => replaceMath(tree);
 }

@@ -18,7 +18,6 @@ interface FormProps {
   onOpened: (opened: OpenedSharedProject) => void;
 }
 
-/** Choose where a shared project goes, then open it; a published link shows its name first. */
 export function OpenSharedProjectForm(props: FormProps) {
   const { source, onCancel } = props;
   const { api: { getPublicProject }, workspaceKey } = useWorkspace();
@@ -82,7 +81,6 @@ function PickFolder({ source, onCancel, onOpened, name, intro = m.open_shared_bo
   </form>;
 }
 
-/** Tell the user about experiments that arrived without their code. */
 export function reportMissingBranches({ missingBranches }: OpenedSharedProject) {
   if (missingBranches.length > 0) showAlert(m.open_shared_missing({ branches: missingBranches.join(", ") }), "warning");
 }

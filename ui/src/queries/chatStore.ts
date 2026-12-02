@@ -17,7 +17,6 @@ export function createChatStore(
   const { getChatMessagesQuery, listChatSessionsQuery } = queries;
 
   let writeTail: Promise<unknown> = Promise.resolve();
-  /** Holds the next place among session writes and sends; `run` fills it, `release` gives it up. One must be called. */
   function reserve() {
     let fill!: (write: (() => Promise<unknown>) | null) => void;
     const slot = new Promise<(() => Promise<unknown>) | null>((resolve) => { fill = resolve; });
@@ -36,7 +35,6 @@ export function createChatStore(
     };
   }
 
-  /** Runs session writes and sends one at a time, so a turn starts with the settings changed before it. */
   const serialize = <T>(write: () => Promise<T>) => reserve().run(write);
 
   function dispatchChat(projectId: string, action: Action, existingOnly = false) {

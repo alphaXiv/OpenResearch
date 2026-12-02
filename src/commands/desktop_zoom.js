@@ -11,13 +11,11 @@
                 window.ipc.postMessage(data);
             }
         });
-        // Restore titlebar spacing when a new document is ready.
         document.addEventListener("DOMContentLoaded", () => {
             window.ipc.postMessage("page-zoom:sync");
         }, { once: true });
     }
     window.addEventListener("keydown", (event) => {
-        // Main-frame shortcuts belong to TanStack; macOS uses native menu accelerators.
         if (main || mac || !event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
         if (event.key.toLowerCase() === "w" && !event.shiftKey) {
             event.preventDefault();
@@ -31,7 +29,6 @@
         if (!action) return;
         event.preventDefault();
         event.stopImmediatePropagation();
-        // Sandboxed previews cannot access the main frame's IPC directly.
         if (main) window.ipc.postMessage(`page-zoom:${action}`);
         else window.top.postMessage(`page-zoom:${action}`, "*");
     }, true);

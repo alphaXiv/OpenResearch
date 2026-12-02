@@ -1,22 +1,3 @@
-//! The harness compatibility layer: one `Harness` trait that every coding-agent
-//! integration (Claude Code, Codex, OpenCode, Cursor, Antigravity) implements, plus the
-//! shared registry for dispatch and discovery.
-//!
-//! A harness can offer up to three capabilities, and no harness is required to
-//! offer all of them:
-//!
-//! * **detection** (`detect`) — is the CLI installed, is the user signed in,
-//!   which account/models. Powers `orx up`'s harness picker.
-//! * **chat** (`run_turn`) — drive one chat turn by spawning the CLI and
-//!   normalizing its native event stream into wire parts. Detection-only or
-//!   install-only harnesses leave this at its default (unsupported).
-//! * **skill install** (`skill_target` / `skill_shim`) — drop the `orx` skill
-//!   shim so the agent auto-discovers the CLI.
-//!
-//! Adding a harness is one new file with one `impl Harness` and one line
-//! in the registry; the dispatch, the ID list, the detection sweep, and the
-//! skill installer all pick it up with no further edits.
-
 pub(crate) mod acp;
 pub(crate) mod antigravity;
 pub(crate) mod claude;
@@ -61,13 +42,6 @@ pub(crate) use selection::{
     selected_model, ModelSelectionError,
 };
 
-/// A turn with NO events for this long is treated as wedged and interrupted
-/// rather than held busy forever. Known false positive: a command that is
-/// legitimately silent this long (a quiet build, a training step with
-/// buffered output) is indistinguishable from a hang — hence the generous
-/// bound; the interruption is a clear, recoverable error either way. Every
-/// adapter that reads a child's output applies it to its own event wait;
-/// OpenCode's have none.
 pub(crate) const TURN_WATCHDOG: Duration = Duration::from_secs(30 * 60);
 
 pub(crate) const ORX_MAX_RETRIES: u32 = 3;
@@ -96,8 +70,6 @@ pub(crate) fn native_recovery_context(ctx: &TurnCtx, harness: &str) -> Result<Op
     )))
 }
 
-/// Delay before retry number 1/2/3. Jitter is deterministic per turn and
-/// retry number so status rendered before sleeping always matches the sleep.
 pub(crate) fn orx_retry_delay(
     turn_id: &str,
     retry_number: u32,
@@ -121,7 +93,6 @@ pub enum TurnOutcome {
     Completed,
 }
 
-/// Attach a fixed diagnostic to a setup error without replacing its local detail.
 #[derive(Debug)]
 pub(crate) struct SetupFailure {
     pub reason: &'static str,
@@ -148,7 +119,6 @@ pub struct TurnFailure {
     pub delivery: DeliveryState,
 }
 
-/// An agent or account refused a turn because it is signed out, which no retry fixes.
 #[derive(Debug)]
 pub struct SignedOut(pub String);
 
@@ -160,7 +130,6 @@ impl std::fmt::Display for SignedOut {
 
 impl std::error::Error for SignedOut {}
 
-/// Why a turn failed, in terms of what the user does next; the chat shows each its own way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FailureCause {
@@ -173,8 +142,6 @@ pub enum FailureCause {
     Network,
 }
 
-/// What a failed turn's cause is, read from its kind, the `codexErrorInfo` Codex attaches to
-/// its message, and the agents' own wording. `None` when nothing says.
 pub(crate) fn failure_cause(kind: &str, message: &str) -> Option<FailureCause> {
     match kind {
         "claude_signed_out" => return Some(FailureCause::SignIn),
@@ -184,8 +151,6 @@ pub(crate) fn failure_cause(kind: &str, message: &str) -> Option<FailureCause> {
     }
     let text = message.to_lowercase();
     let says = |phrases: &[&str]| phrases.iter().any(|phrase| text.contains(phrase));
-    // A rejected key is fixed by replacing it; signing in again would change nothing. A
-    // provider behind OpenCode or ACP has no sign-in of the agent's own to offer.
     let api_key = says(&[
         "invalid api key",
         "incorrect api key",
@@ -289,101 +254,46 @@ impl std::error::Error for TurnFailure {}
 
 pub type TurnResult = std::result::Result<TurnOutcome, TurnFailure>;
 
-/// How an answered interactive prompt flows back into the harness. The two axes
-/// a harness can live on:
-///
-/// * **End-turn-and-resume** (Claude Code): a prompt ends the CLI turn, and the
-///   answer becomes a *new user message* that continues the native session via
-///   `--resume`. These harnesses return [`ResumeAction::SendMessage`] and
-///   `ChatHost` spawns a fresh turn with that text + mode.
-/// * **Inline over a live protocol** (OpenCode): the turn is still running,
-///   paused on a `permission.asked` / `question.asked` over the serve session;
-///   the answer is POSTed back to that live process, which unblocks it. These
-///   harnesses perform the reply themselves in `resume_from_prompt` (they own
-///   the endpoint shape, and reach their live process through the `ResumeCtx`
-///   host handle) and return [`ResumeAction::Handled`] — no new turn to spawn.
-///
-/// Keeping the decision behind the trait is what lets `ChatHost::respond` stay
-/// harness-agnostic (mark resolved, busy-check, broadcast idle) while never
-/// routing an inline-approval harness through the new-message resume path.
 pub enum ResumeAction {
-    /// Resume by sending `text` as a new user message under `mode` (Claude).
     SendMessage {
         text: String,
         mode: Option<PermissionMode>,
-        /// Independent Plan transition (Codex); `None` preserves it.
         plan_mode: Option<bool>,
     },
-    /// The harness already delivered the answer to its live process (OpenCode
-    /// inline reply). `ChatHost` leaves the still-running turn alone — the
-    /// paused process resumes and finishes its own turn.
     Handled {
-        /// Independent Plan transition applied after the inline reply succeeds
-        /// (OpenCode's native `plan_exit` question).
         plan_mode: Option<bool>,
     },
-    /// No resume — e.g. a denied permission that just closes the card.
     Nothing,
 }
 
-/// One chat's kept agent, as a starting server found it.
 #[derive(Debug, Clone)]
 pub struct Adoption {
     pub keep_id: String,
     pub session_id: String,
-    /// The owner record's `state`, as this harness wrote it.
     pub state: serde_json::Value,
-    /// The checkpoint offset of the chat's running turn, which resumes on this agent next.
-    /// Output before it was applied; output after it belongs to that turn, so nothing may
-    /// consume it first. `None` when no turn resumes: unacknowledged output is new.
     pub resume_at: Option<u64>,
-    /// Commands kept for this agent (`keep::Owner::AgentCommand`): keep id, command id, state.
     pub commands: Vec<(String, String, serde_json::Value)>,
 }
 
-/// One coding-agent integration. See the module docs for the capability model.
 #[async_trait]
-// async-trait marks its boxed futures `#[must_use]`; clippy 1.99 flags that generated code.
 #[allow(clippy::double_must_use)]
 pub trait Harness: Send + Sync {
-    /// Canonical, stable id used on the wire and in the store
-    /// (e.g. `"claude-code"`). Must be unique across the registry.
     fn id(&self) -> &str;
 
-    /// Human-readable name for UI and prompts (e.g. `"Claude Code"`).
     fn name(&self) -> &str;
 
-    // --- chat capability ---------------------------------------------------
-
-    /// Whether this harness can drive chat turns. Gates it out of the chat
-    /// picker and the create-session allowlist.
     fn supports_chat(&self) -> bool {
         false
     }
 
-    /// Detect install/auth/account/model state for the `orx up` picker.
-    /// `None` means this harness isn't a chat backend and shouldn't appear.
     async fn detect(&self) -> Option<HarnessInfo> {
         None
     }
 
-    /// The fast first pass of [`Harness::detect`]: install, auth, and
-    /// `agent_ready` only — no model-catalog or capability probes, which are
-    /// the subprocesses that stall cold `/api/harnesses` calls for seconds.
-    /// Install/auth come from filesystem and env evidence alone; one
-    /// conditional exception is a single auth child where the login may live
-    /// in an OS credential store the filesystem cannot see (Claude's
-    /// `ProbeCli`). An installed harness's answer is provisional — `detect_one`
-    /// marks it `catalog_pending` and clamps readiness — so the caller can
-    /// complete it in the background.
-    /// Default is the full detect, for harnesses whose auth *is* the catalog
-    /// probe (Antigravity) or that have nothing expensive to defer.
     async fn detect_snapshot(&self) -> Option<HarnessInfo> {
         self.detect().await
     }
 
-    /// Run one chat turn: spawn the CLI, parse its event stream, push wire
-    /// parts onto `ctx`. Default is "not a chat harness".
     async fn run_turn(&self, _ctx: &mut TurnCtx) -> TurnResult {
         Err(TurnFailure {
             kind: "unsupported",
@@ -392,22 +302,14 @@ pub trait Harness: Send + Sync {
         })
     }
 
-    /// Whether this harness can take user input into a running turn. Gates
-    /// whether a turn registers a steering sink at all; `detect` may narrow it
-    /// per installation (codex's legacy exec path can't steer).
     fn supports_steering(&self) -> bool {
         false
     }
 
-    /// Whether [`Harness::run_turn`] honors `ctx.resume`: it goes on with a turn a previous
-    /// server left running on a kept agent, from its checkpoint, without sending the prompt.
-    /// A harness that cannot is never handed a resume; its turns recover as failed instead.
     fn supports_resume(&self) -> bool {
         false
     }
 
-    /// Takes back an agent a previous server kept for this harness (`crate::keep`), before
-    /// any turn resumes on it. An error stops the kept agent and its commands.
     async fn adopt(
         &self,
         _chat: &Arc<crate::local::chat::ChatHost>,
@@ -416,30 +318,18 @@ pub trait Harness: Send + Sync {
         Err(anyhow!("{} cannot take back a kept agent", self.name()))
     }
 
-    /// Whether native compaction or the shared summarize-and-reseed path is supported.
     fn supports_compaction(&self) -> bool {
         false
     }
 
-    /// Compact the native context, or request the shared fallback with `Fallback`.
     async fn compact(&self, _ctx: &CompactCtx) -> Result<CompactOutcome> {
         Ok(CompactOutcome::Fallback)
     }
 
-    /// The permission-mode / reasoning-level vocabulary this harness supports,
-    /// for the composer toggles. Default is neither control (the UI hides both).
     fn options(&self) -> HarnessOptions {
         HarnessOptions::none()
     }
 
-    /// Generate a short (1-4 word) session title from the session's first user
-    /// message with a short-lived child: on the session model when
-    /// [`Self::one_shot_needs_model`], otherwise on the agent's cheap one-shot model.
-    /// `None` = failed; the caller keeps the first-line placeholder.
-    ///
-    /// Default: the shared title one-shot, sanitized; a harness without
-    /// `one_shot` gets none. OpenCode also adopts native session titles through
-    /// `TurnCtx::set_title` when its server provides them.
     async fn generate_title(
         &self,
         first_message: &str,
@@ -461,39 +351,26 @@ pub trait Harness: Send + Sync {
         title::sanitize_title(&raw)
     }
 
-    /// [`Self::run_one_shot`], as one of the [`ONE_SHOTS`] a restart waits for.
     async fn one_shot(&self, request: OneShot<'_>) -> Result<String> {
         ONE_SHOTS.run(self.name(), self.run_one_shot(request)).await
     }
 
-    /// Run one headless request on a throwaway child at the requested
-    /// [`OneShotQuality`] and return the model's reply verbatim. The child
-    /// cannot write or reach MCP servers (tools are disabled where the CLI
-    /// allows), and nothing is recorded in the harness's own session store.
-    /// The error says why it couldn't run or failed, in the CLI's own words where it gave any.
     async fn run_one_shot(&self, _request: OneShot<'_>) -> Result<String> {
         Err(anyhow!("{} cannot run one-shot requests", self.name()))
     }
 
-    /// Whether `one_shot` runs on `OneShot::model`; callers caching by model
-    /// should not vary the key for a harness that ignores it.
     fn one_shot_honours_model(&self) -> bool {
         true
     }
 
-    /// Whether `one_shot` fails without `OneShot::model`: the agent has no model of its own to use.
     fn one_shot_needs_model(&self) -> bool {
         false
     }
 
-    /// Whether [`Self::one_shot_without_tools`] can promise a child with no tools at all.
     fn runs_without_tools(&self) -> bool {
         false
     }
 
-    /// [`Self::one_shot`] on a child that cannot run a command, read or write a file, search the
-    /// web or reach an MCP server, with what the CLI reports the request used. A reply from a
-    /// child that started a tool anyway is an error, never an answer.
     async fn one_shot_without_tools(&self, _request: OneShot<'_>) -> Result<OneShotReply> {
         Err(anyhow!(
             "{} cannot run a request without tools",
@@ -501,20 +378,6 @@ pub trait Harness: Send + Sync {
         ))
     }
 
-    /// Decide how an answered prompt flows back, and (for inline harnesses)
-    /// deliver it. See [`ResumeAction`] for the two shapes. This runs *before*
-    /// `ChatHost::respond` marks the card resolved, so returning an `Err` (e.g.
-    /// an unanswerable selection, or a failed inline delivery) leaves the card
-    /// actionable and retryable.
-    ///
-    /// * End-turn harnesses (Claude) build a [`ResumeAction::SendMessage`] and
-    ///   let `ChatHost` spawn the follow-up turn.
-    /// * Inline harnesses (OpenCode) POST the reply to their live process here,
-    ///   reaching it through the `ctx` host handle + native session id, and
-    ///   return [`ResumeAction::Handled`].
-    ///
-    /// The default is [`ResumeAction::Nothing`] — a harness that never emits
-    /// prompts never has one to answer.
     async fn resume_from_prompt(
         &self,
         _ctx: &ResumeCtx,
@@ -524,15 +387,10 @@ pub trait Harness: Send + Sync {
         Ok(ResumeAction::Nothing)
     }
 
-    // --- skill-install capability -----------------------------------------
-
-    /// The agent's config home (`~/.claude`, `~/.codex`, `~/.config/opencode`,
-    /// `~/.cursor`). Presence of this dir is how we tell the agent is set up.
     fn config_home(&self) -> Option<PathBuf> {
         None
     }
 
-    /// Install the shim in the first native search root. Harnesses may override it.
     fn skill_target(&self) -> Option<PathBuf> {
         Some(
             self.native_skill_roots()
@@ -542,50 +400,31 @@ pub trait Harness: Send + Sync {
         )
     }
 
-    /// The shim file contents to write at `skill_target`. `None` if not
-    /// installable.
     fn skill_shim(&self) -> Option<&'static str> {
         None
     }
 
-    /// Additional `(target, contents)` shim files beyond the primary
-    /// [`skill_target`](Self::skill_target) — for a harness that must write more
-    /// than one file (Codex writes both the new `~/.agents/skills/orx/SKILL.md`
-    /// and the legacy `~/.codex/prompts/orx.md` for older versions). Each is
-    /// written and reported alongside the primary target. Default: none.
     fn extra_skill_targets(&self) -> Vec<(PathBuf, &'static str)> {
         Vec::new()
     }
 
-    /// True if the agent looks set up on this machine (its config home exists).
     fn is_installed_locally(&self) -> bool {
         self.config_home().map(|h| h.exists()).unwrap_or(false)
     }
 
-    /// Native skill search roots, in precedence order, independent of session state.
     fn native_skill_roots(&self) -> Vec<PathBuf> {
         Vec::new()
     }
 
-    /// Installed plugin skill roots, labeled with their invocation namespace.
     fn plugin_skills_dirs(&self) -> Vec<(String, PathBuf)> {
         Vec::new()
     }
 
-    // --- session-skills capability ----------------------------------------
-
-    /// The worktree-relative dir this harness discovers native `SKILL.md` skill
-    /// dirs under, for a **local `orx up` session** — `.claude/skills`,
-    /// `.opencode/skills`, `.agents/skills`, `.cursor/skills`. The modular `orx` skills are
-    /// written there (fresh every turn, beside the playbook) so the session's
-    /// own agent auto-loads them. `None` for a harness with no local chat
-    /// session that can host per-session skills.
     fn session_skills_dir(&self) -> Option<&'static str> {
         None
     }
 }
 
-// ACP approval is a client policy, including for chats whose launch was removed.
 fn permission_options(harness_id: &str) -> Option<HarnessOptions> {
     if harness_id.starts_with("acp:") {
         Some(acp::approval_options())
@@ -594,8 +433,6 @@ fn permission_options(harness_id: &str) -> Option<HarnessOptions> {
     }
 }
 
-/// Resolve a provider-owned permission id only when that harness advertises it.
-/// This is the validation boundary for stored and incoming session values.
 pub fn permission_mode_for(harness_id: &str, id: &str) -> Option<PermissionMode> {
     permission_options(harness_id)?
         .permission_modes
@@ -605,8 +442,6 @@ pub fn permission_mode_for(harness_id: &str, id: &str) -> Option<PermissionMode>
         .flatten()
 }
 
-/// The valid wire id to expose for a session. Unknown/stale values fall back to
-/// the harness default instead of leaving the composer on an impossible mode.
 pub fn effective_permission_id(harness_id: &str, stored: Option<&str>) -> Option<String> {
     let options = permission_options(harness_id)?;
     if let Some(id) = stored.filter(|id| options.permission_modes.iter().any(|c| c.id == *id)) {
@@ -615,24 +450,16 @@ pub fn effective_permission_id(harness_id: &str, stored: Option<&str>) -> Option
     options.default_permission_mode.map(str::to_string)
 }
 
-/// Validate the processing tiers ORX exposes for Codex.
 pub fn service_tier_for<'a>(harness_id: &str, id: &'a str) -> Option<&'a str> {
     (harness_id == "codex" && matches!(id, "default" | "priority")).then_some(id)
 }
 
-/// One wait in a harness's turn loop: the harness's own next event, a
-/// message the user steered into the turn meanwhile, or a held-back flush
-/// coming due.
 pub(crate) enum Waited<T> {
     Event(T),
     Steer(SteerMessage),
     Flush,
 }
 
-/// The next message the user steers into a running turn. A turn without a
-/// steering sink parks here forever, so the arm is inert on harnesses that
-/// can't steer. `recv` is cancel-safe: a steer that arrives while the event
-/// arm wins the select survives to the next iteration.
 pub(crate) async fn next_steer(steering: &mut Option<SteerReceiver>) -> SteerMessage {
     match steering {
         Some(rx) => match rx.recv().await {
@@ -660,7 +487,6 @@ pub fn permission_id_for_mode(harness_id: &str, mode: PermissionMode) -> Option<
         .map(|choice| choice.id)
 }
 
-/// Harness registration for dispatch, the session allowlist, and skills.
 pub fn registry() -> Vec<Box<dyn Harness>> {
     registry_with_acp(crate::local::acp::registered_definitions())
 }
@@ -685,8 +511,6 @@ fn registry_with_acp(definitions: Vec<crate::local::acp::Definition>) -> Vec<Box
     harnesses
 }
 
-/// The one-shots in flight. Nothing carries one to the next server, so a restart waits a moment
-/// for them to answer, then ends the rest: they are short and cheap to ask again.
 pub static ONE_SHOTS: std::sync::LazyLock<OneShots> = std::sync::LazyLock::new(OneShots::new);
 
 pub struct OneShots {
@@ -695,7 +519,6 @@ pub struct OneShots {
 }
 
 impl OneShots {
-    /// How long [`Self::finish`] waits for one-shots to answer.
     const GRACE: Duration = Duration::from_secs(5);
 
     fn new() -> Self {
@@ -728,8 +551,6 @@ impl OneShots {
         }
     }
 
-    /// For a restart: waits up to [`Self::GRACE`] for the one-shots in flight, then ends the
-    /// rest and every one asked after, and stops their children.
     pub async fn finish(&self) {
         let mut running = self.running.subscribe();
         let _ = tokio::time::timeout(Self::GRACE, running.wait_for(|running| *running == 0)).await;
@@ -738,27 +559,19 @@ impl OneShots {
     }
 }
 
-/// A single self-contained request for [`Harness::one_shot`].
 #[derive(Debug, Clone, Copy)]
 pub struct OneShot<'a> {
     pub profile: Option<&'a str>,
-    /// Replaces the harness's agent system prompt where the CLI allows it;
-    /// otherwise it is folded into the message.
     pub system: &'a str,
     pub prompt: &'a str,
     pub quality: OneShotQuality,
-    /// The model the user has picked for chat, in the harness's own id form.
-    /// Codex and OpenCode run on it (their configured default may point at a
-    /// provider with no working key); Claude keeps its per-quality alias.
     pub model: Option<&'a str>,
     pub timeout: Duration,
 }
 
-/// What [`Harness::one_shot_without_tools`] answered.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OneShotReply {
     pub text: String,
-    /// None when the CLI reported nothing.
     pub usage: Option<OneShotUsage>,
 }
 
@@ -767,12 +580,9 @@ pub struct OneShotReply {
 pub struct OneShotUsage {
     pub input_tokens: u64,
     pub output_tokens: u64,
-    /// None when the CLI does not price its requests.
     pub cost_usd: Option<f64>,
 }
 
-/// What a refused sign-in is recorded against, which changes when the user signs in again. A
-/// harness whose one-shot never reports a refused sign-in has a single revision.
 pub(crate) fn sign_in_revision(harness: &str, profile: Option<&str>) -> Result<String> {
     use crate::local::native_store::{claude_config_file, claude_home, codex_home, NativeStore};
 
@@ -843,8 +653,6 @@ fn one_shot_request_error(detail: &str) -> Error {
     }
 }
 
-/// A failed one-shot child's message from the first of `outputs` it wrote to,
-/// on one line so a dumped model catalog stays readable in the log.
 pub(crate) fn one_shot_exit_error(status: std::process::ExitStatus, outputs: &[&[u8]]) -> Error {
     outputs
         .iter()
@@ -853,7 +661,6 @@ pub(crate) fn one_shot_exit_error(status: std::process::ExitStatus, outputs: &[&
         .map_or_else(|| anyhow!("{status}"), |text| anyhow!("{text}"))
 }
 
-/// `text` with its whitespace collapsed, capped at `max_chars`.
 pub(crate) fn one_line(text: &str, max_chars: usize) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     match flat.char_indices().nth(max_chars) {
@@ -862,22 +669,16 @@ pub(crate) fn one_line(text: &str, max_chars: usize) -> String {
     }
 }
 
-/// How much model to spend on a one-shot: `Cheap` is the smallest/fastest
-/// configuration (titles), `Standard` a mid-tier model at modest effort
-/// (anything that has to read and reason about a project). Each harness maps
-/// these onto its own flags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OneShotQuality {
     Cheap,
     Standard,
 }
 
-/// The active conversation and live state, without an in-flight turn.
 pub(crate) fn compaction_snapshot(session_id: &str) -> Result<String> {
     native_recovery_snapshot(session_id, "")
 }
 
-/// What a session needs to compact, without the machinery of a live turn.
 pub struct CompactCtx {
     pub profile: Option<String>,
     pub host: Arc<crate::local::chat::ChatHost>,
@@ -893,16 +694,11 @@ pub struct CompactCtx {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum CompactOutcome {
-    /// The harness compacted its own context; the session id still resolves.
     Native,
-    /// The harness has no compaction of its own to offer for this session —
-    /// summarize and reseed instead.
     Fallback,
 }
 
-/// The chat-capable harness with this id, if any (used by chat dispatch).
 pub fn chat_harness(id: &str) -> Option<Box<dyn Harness>> {
-    // Only ACP agents are read from settings, so looking up a built-in skips that read.
     let harnesses = if id.starts_with("acp:") {
         registry()
     } else {
@@ -913,25 +709,17 @@ pub fn chat_harness(id: &str) -> Option<Box<dyn Harness>> {
         .find(|h| h.id() == id && h.supports_chat())
 }
 
-/// True when the harness's agent is a resident child of the ACP host: user ACP
-/// agents and Antigravity (`agy acp`).
 pub fn runs_on_acp_host(id: &str) -> bool {
     id.starts_with("acp:") || id == "antigravity"
 }
 
-/// How a chat's agent continues from the branch the chat moves to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BranchResume {
-    /// Claude Code forks a new session at its newest reply on the branch, or starts fresh.
     Fork,
-    /// An ACP agent starts a new session, and orx hands it the branch as context.
     Replay,
-    /// The agent resumes the native session the branch ended at.
     Rewind,
 }
 
-/// Read from the id rather than a [`Harness`], so a chat whose ACP agent was removed still
-/// changes branch.
 pub fn branch_resume(id: &str) -> BranchResume {
     if id == "claude-code" {
         BranchResume::Fork
@@ -942,8 +730,6 @@ pub fn branch_resume(id: &str) -> BranchResume {
     }
 }
 
-/// Whether the agent has to be told it left Plan: a Codex thread keeps planning until a
-/// turn carries the default collaboration mode.
 pub fn needs_plan_reset(id: &str) -> bool {
     id == "codex"
 }
@@ -960,7 +746,6 @@ pub fn session_harness(id: &str, session_id: &str) -> Option<Box<dyn Harness>> {
     chat_harness(id)
 }
 
-/// True if `id` names a chat-capable harness (create-session allowlist).
 pub fn is_chat_harness(id: &str) -> bool {
     chat_harness(id).is_some()
 }
@@ -973,8 +758,6 @@ async fn detect_one(harness: &dyn Harness, snapshot: bool) -> Option<HarnessInfo
     } else {
         harness.detect().await
     };
-    // The per-harness wall clock joins the fill's probe timings as the
-    // `"total"` row — the snapshot pass is covered by its own pass event.
     if !snapshot {
         if let Some(telemetry_id) = crate::telemetry::harness::wire_id(harness.id()) {
             detect::record_probe_timing(telemetry_id, "total", start.elapsed().as_millis() as u64);
@@ -989,14 +772,6 @@ async fn detect_one(harness: &dyn Harness, snapshot: bool) -> Option<HarnessInfo
         );
     }
     detected.map(|mut info| {
-        // A snapshot answer for an installed harness is provisional by
-        // definition: its install/auth evidence is file-based and the model
-        // catalog is a placeholder until the Full pass lands. Consumers
-        // outside onboarding (ModelPicker, ChatPanel, SettingsPage) read
-        // `agent_ready` without checking `catalog_pending`, so the
-        // pending ⇒ not-ready invariant lives here rather than at every call
-        // site — and `supports_steering` goes with it, since a steering claim
-        // is only meaningful once the CLI's readiness is verified.
         if snapshot && (info.installed || info.catalog_pending) {
             info.catalog_pending = true;
             info.agent_ready = false;
@@ -1007,9 +782,6 @@ async fn detect_one(harness: &dyn Harness, snapshot: bool) -> Option<HarnessInfo
         }
         info.options = harness.options();
         info.supports_compaction = harness.supports_compaction();
-        // The trait is the ceiling: a `detect` narrows it for an installation
-        // whose run path can't steer. A steering harness whose `detect` forgets
-        // to set it reports false and silently queues every send.
         info.supports_steering &= harness.supports_steering();
         let configured = info.configured_model.take();
         resolve_model(&mut info, configured.as_deref());
@@ -1021,12 +793,10 @@ pub async fn detect_harness(id: &str) -> Option<HarnessInfo> {
     detect_one(chat_harness(id)?.as_ref(), false).await
 }
 
-/// The snapshot pass of [`detect_harness`] (see [`Harness::detect_snapshot`]).
 pub async fn detect_harness_snapshot(id: &str) -> Option<HarnessInfo> {
     detect_one(chat_harness(id)?.as_ref(), true).await
 }
 
-/// The dashboard's detected harness catalog, in registry order.
 pub async fn detect_harnesses() -> Vec<HarnessInfo> {
     detect_all(false).await
 }
@@ -1037,12 +807,6 @@ fn catalog_harnesses() -> impl Iterator<Item = Box<dyn Harness>> {
         .filter(|h| h.supports_chat())
 }
 
-/// The full pass, yielding each harness as its own probes finish instead of
-/// in a batch. Callers that can commit entries individually unblock a ready
-/// agent on its own clock rather than the slowest sibling's — the onboarding
-/// gate is per-entry (`agentReady && !catalogPending`), so the catalog fill
-/// should not be. Items carry their catalog index so the caller can restore
-/// the order for the final payload.
 pub fn detect_harnesses_each() -> impl futures::Stream<Item = (usize, HarnessInfo)> {
     catalog_harnesses()
         .enumerate()
@@ -1051,10 +815,6 @@ pub fn detect_harnesses_each() -> impl futures::Stream<Item = (usize, HarnessInf
         .filter_map(std::future::ready)
 }
 
-/// The snapshot pass of [`detect_harnesses`]: readiness without the model
-/// catalogs, so a cold `/api/harnesses` answers in the time the *fastest*
-/// probes take instead of the slowest catalog. Entries that still owe a
-/// catalog carry `catalog_pending`.
 pub async fn detect_harnesses_snapshot() -> Vec<HarnessInfo> {
     detect_all(true).await
 }
@@ -1069,9 +829,6 @@ async fn detect_all(snapshot: bool) -> Vec<HarnessInfo> {
         .collect()
 }
 
-/// `$XDG_CONFIG_HOME`, or `~/.config` as the fallback. Mirrors `config::config_dir`
-/// — and notably stays XDG even on macOS (OpenCode uses `~/.config/opencode`, not
-/// `~/Library/Application Support`). Shared by the harnesses keyed off XDG config.
 pub(crate) fn xdg_config_home() -> PathBuf {
     // Ignore an unset *or* empty value — a set-but-empty XDG_CONFIG_HOME would
     // otherwise resolve to a relative `opencode/` path under the cwd.
@@ -1087,17 +844,6 @@ pub(crate) fn xdg_config_home() -> PathBuf {
     )
 }
 
-// --- skill shims --------------------------------------------------------------
-//
-// The shim deliberately carries no operating instructions of its own: it just
-// tells the agent to run `orx skill` to load the bundled guide. The real guidance
-// stays in the CLI's SKILL.md and is fetched fresh each session, so the
-// installed shim never drifts as that guide changes — which it does, often.
-
-/// Native `SKILL.md` shim (`skills/orx/SKILL.md`) — Claude Code, OpenCode,
-/// Cursor, and now Codex (`~/.agents/skills/orx/`) all read this same format.
-/// The frontmatter `description` drives auto-discovery and the `/orx`
-/// invocation; the body only points the agent at the bundled guide.
 pub(super) const CLAUDE_SKILL: &str = r#"---
 name: orx
 description: Drive ML research with OpenResearch's `orx` CLI. Use whenever the user works on or asks about an OpenResearch project, runs experiments or auto-research, or mentions orx or OpenResearch.
@@ -1132,12 +878,6 @@ compute or account command reports `Not logged in`, ask the user to run
 `orx login`.
 "#;
 
-/// Legacy Codex prompt (`~/.codex/prompts/orx.md`), invoked as `/orx`. Codex now
-/// reads native SKILL.md skills (`~/.agents/skills/`, gets `CLAUDE_SKILL`); this
-/// prompt is still written alongside for older codex versions that don't.
-/// Plain markdown for broad version compatibility; `$ARGUMENTS` is substituted
-/// with whatever the user types after the command (and reads fine as-is if their
-/// Codex doesn't expand it).
 pub(super) const CODEX_PROMPT: &str = r#"Drive automated ML research on OpenResearch using the `orx` CLI.
 
 Start by running `orx skill` to load the current operating manual and its

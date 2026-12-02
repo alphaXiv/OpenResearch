@@ -4,8 +4,6 @@ import { m } from "../paraglide/messages.js";
 import { getLocale } from "../paraglide/runtime.js";
 import type { ToolActivity } from "./activity";
 
-/** What a group of steps leads with, for its icon and, without a summary of its own, its line:
- * changes first, then tests, research, other chats and the web, and what was only read or looked up last. */
 export function leadActivity(activities: ToolActivity[]): ToolActivity | undefined {
   const order: Array<(activity: ToolActivity) => boolean> = [
     (activity) => activity.kind === "edit",
@@ -26,7 +24,6 @@ export function leadActivity(activities: ToolActivity[]): ToolActivity | undefin
   return visible[0] ?? activities[0];
 }
 
-/** A mixed group's line: the step it leads with, and the others it did. */
 export function mixedSummary(activities: ToolActivity[]): { summary: string; summaryMore: string[] } | undefined {
   const lead = leadActivity(activities);
   if (!lead) return undefined;
@@ -34,7 +31,6 @@ export function mixedSummary(activities: ToolActivity[]): { summary: string; sum
   return { summary: lead.label, summaryMore: labels.filter((label) => label !== lead.label) };
 }
 
-/** One line for a stretch of code work, most telling first: "Edited score.py, ran tests, and read 4 files". */
 export function codeSummary(activities: ToolActivity[]): string {
   const edited = new Map<string, string>();
   const read = new Map<string, string>();
