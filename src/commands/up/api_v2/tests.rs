@@ -296,6 +296,7 @@ impl Fixture {
         let descriptor = ServerDescriptor {
             instance: api.instance.clone(),
             token: api.token.clone(),
+            mode: None,
             pid: std::process::id(),
             starttime: crate::engine::process::identity(std::process::id())
                 .unwrap()

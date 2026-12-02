@@ -11,8 +11,29 @@ use orx_test_support::Process;
 use serde_json::{json, Value};
 use std::fs;
 use std::net::TcpListener;
+use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
+
+/// `orx` in an isolated home whose data directory is `root/data`.
+fn orx(root: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_orx"));
+    home::isolate_home(&mut command, root)
+        .env_remove("ORX_LOCAL_SESSION")
+        .env_remove("ORX_UP_PORT")
+        .env_remove("ORX_UP_AUTH_TOKEN")
+        .env_remove("SSH_AUTH_SOCK")
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env("XDG_CACHE_HOME", root.join("cache"))
+        .env("XDG_DATA_HOME", root.join("xdg-data"))
+        .env("ORX_DATA_DIR", root.join("data"))
+        .env("ORX_CACHE_DIR", root.join("cache"))
+        .env("ORX_SSH_CONFIG", root.join(".ssh/config"))
+        .env("ORX_HOST_BIN_DIR", orx_test_support::host_binaries())
+        .env("ORX_NO_UPDATE_CHECK", "1")
+        .arg("--no-telemetry");
+    command
+}
 
 #[tokio::test]
 async fn local_cancel_and_observe_survive_an_orx_up_exec_restart() {
@@ -22,24 +43,7 @@ async fn local_cancel_and_observe_survive_an_orx_up_exec_restart() {
     fs::create_dir_all(&config).unwrap();
     fs::create_dir_all(root.join(".ssh")).unwrap();
     fs::write(root.join(".ssh/config"), "").unwrap();
-    let command = || {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_orx"));
-        home::isolate_home(&mut command, &root)
-            .env_remove("ORX_LOCAL_SESSION")
-            .env_remove("ORX_UP_PORT")
-            .env_remove("ORX_UP_AUTH_TOKEN")
-            .env_remove("SSH_AUTH_SOCK")
-            .env("XDG_CONFIG_HOME", root.join("config"))
-            .env("XDG_CACHE_HOME", root.join("cache"))
-            .env("XDG_DATA_HOME", root.join("xdg-data"))
-            .env("ORX_DATA_DIR", &data)
-            .env("ORX_CACHE_DIR", root.join("cache"))
-            .env("ORX_SSH_CONFIG", root.join(".ssh/config"))
-            .env("ORX_HOST_BIN_DIR", orx_test_support::host_binaries())
-            .env("ORX_NO_UPDATE_CHECK", "1")
-            .arg("--no-telemetry");
-        command
-    };
+    let command = || orx(&root);
     let initialized = command().args(["projects", "--json"]).output().unwrap();
     assert!(initialized.status.success(), "{initialized:?}");
     let db = rusqlite::Connection::open(data.join("orx.db")).unwrap();
@@ -174,4 +178,87 @@ async fn local_cancel_and_observe_survive_an_orx_up_exec_restart() {
     drop(app);
     drop(db);
     fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn connect_takes_over_a_running_headless_server() {
+    connect_takes_over(&["--headless"]).await;
+}
+
+#[tokio::test]
+async fn connect_takes_over_a_dashboard_started_with_orx_up() {
+    connect_takes_over(&[]).await;
+}
+
+/// Stops the host `remote-host ensure` detached, which no `Process` owns, even when a test fails.
+struct Sandbox(std::path::PathBuf);
+
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        orx_test_support::stop_server(&self.0.join("data"));
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn ensured_host(output: &std::process::Output) -> Value {
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .find_map(|line| line.strip_prefix("ORX_REMOTE_HOST="))
+        .map(|json| serde_json::from_str::<Value>(json).unwrap())
+        .unwrap_or_else(|| panic!("{output:?}"))
+}
+
+async fn connect_takes_over(args: &[&str]) {
+    let sandbox =
+        Sandbox(std::env::temp_dir().join(format!("orx-handover-{}", uuid::Uuid::new_v4())));
+    let root = &sandbox.0;
+    fs::create_dir_all(root.join("config/openresearch")).unwrap();
+    fs::create_dir_all(root.join(".ssh")).unwrap();
+    fs::write(root.join(".ssh/config"), "").unwrap();
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let mut up = orx(root);
+    up.args([
+        "up",
+        "--no-browser",
+        "--no-agent",
+        "--port",
+        &port.to_string(),
+    ])
+    .args(args);
+    let mut server = Process::spawn(&mut up).unwrap();
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let hello = |port: &str| {
+        let request = client.get(format!("http://127.0.0.1:{port}/api/v2/hello?nonce=n"));
+        async move {
+            let response = request.send().await.ok()?;
+            let body: Value = response.error_for_status().ok()?.json().await.ok()?;
+            body["instance"].as_str().map(str::to_string)
+        }
+    };
+    let deadline = Instant::now() + Duration::from_secs(45);
+    let before = loop {
+        if let Some(instance) = hello(&port.to_string()).await {
+            break instance;
+        }
+        assert!(Instant::now() < deadline, "{}", server.stderr().unwrap());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+
+    let host = ensured_host(&orx(root).args(["remote-host", "ensure"]).output().unwrap());
+    let exited = server.wait(Duration::from_secs(30)).unwrap();
+    assert!(exited.status.success(), "{exited:?}");
+    let after = hello(&host["port"].to_string()).await;
+    assert!(after.is_some_and(|after| after != before), "{host}");
+
+    let again = ensured_host(&orx(root).args(["remote-host", "ensure"]).output().unwrap());
+    assert_eq!(again["instanceId"], host["instanceId"]);
 }

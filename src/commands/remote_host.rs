@@ -562,12 +562,17 @@ async fn ensure(expected_instance: Option<String>) -> Result<()> {
         LiveHost::Stopping(_) | LiveHost::Missing => {}
     }
     if expected_instance.is_some() {
-        ensure_server_lock_free(&data_dir)?;
+        // A new host would take this server's work, so offer one rather than refusing.
+        if server_to_hand_over(&data_dir)?.is_none() {
+            ensure_server_lock_free(&data_dir)?;
+        }
         return Err(anyhow!(
             "The expected OpenResearch host is no longer running. Start a new host explicitly."
         ));
     }
 
+    // Only before the spawn: a server that handed over stays published while it exits.
+    let mut before_spawn = true;
     let started = ensure_started(
         data_dir.clone(),
         START_TIMEOUT,
@@ -581,20 +586,71 @@ async fn ensure(expected_instance: Option<String>) -> Result<()> {
         ],
         move || {
             let data_dir = data_dir.clone();
+            let may_hand_over = before_spawn;
+            before_spawn = false;
             async move {
                 match live_descriptor(&data_dir).await? {
                     LiveHost::Running(descriptor) => Ok(Some(descriptor)),
                     LiveHost::Stopping(_) => {
-                        wait_for_server_lock_free(&data_dir).await?;
+                        wait_for_server_lock_free(&data_dir, || {
+                            anyhow!("Timed out waiting for the previous OpenResearch host to stop.")
+                        })
+                        .await?;
                         Ok(None)
                     }
-                    LiveHost::Missing => Ok(None),
+                    LiveHost::Missing => {
+                        if may_hand_over {
+                            hand_over(&data_dir).await?;
+                        }
+                        Ok(None)
+                    }
                 }
             }
         },
     )
     .await?;
     print_descriptor(&started)
+}
+
+/// The plain or headless `orx up` holding the engine lock. Hosts, the app and servers whose mode
+/// this version can't read are left alone: the signal would kill them or close the app's window.
+#[cfg(unix)]
+fn server_to_hand_over(data_dir: &Path) -> Result<Option<ServerDescriptor>> {
+    if !server_lock_is_held(data_dir)? {
+        return Ok(None);
+    }
+    Ok(ServerDescriptor::published(data_dir)?.filter(|server| {
+        matches!(
+            server.mode,
+            Some(ServerMode::Dashboard | ServerMode::Headless)
+        )
+    }))
+}
+
+/// Asks that server to hand its work to the host about to start, as for a restart, and waits
+/// until it lets go of the engine lock.
+#[cfg(unix)]
+async fn hand_over(data_dir: &Path) -> Result<()> {
+    let Some(server) = server_to_hand_over(data_dir)? else {
+        return Ok(());
+    };
+    let pid = server.pid;
+    if unsafe { libc::kill(pid as libc::pid_t, libc::SIGUSR2) } == -1 {
+        let error = std::io::Error::last_os_error();
+        if error.raw_os_error() != Some(libc::ESRCH) {
+            return Err(anyhow!(
+                "Could not ask OpenResearch (PID {pid}) to hand over its work: {error}"
+            ));
+        }
+    }
+    wait_for_server_lock_free(data_dir, || {
+        anyhow!(
+            "OpenResearch (PID {pid}) on {} did not hand over its work within {} seconds. Wait for it to exit, or end it with `kill -9 {pid}`, which keeps its agents, then connect again.",
+            hostname(),
+            START_TIMEOUT.as_secs()
+        )
+    })
+    .await
 }
 
 #[cfg(unix)]
@@ -763,7 +819,10 @@ fn server_lock_is_held(data_dir: &Path) -> Result<bool> {
 }
 
 #[cfg(unix)]
-async fn wait_for_server_lock_free(data_dir: &Path) -> Result<()> {
+async fn wait_for_server_lock_free(
+    data_dir: &Path,
+    timed_out: impl FnOnce() -> anyhow::Error,
+) -> Result<()> {
     tokio::time::timeout(START_TIMEOUT, async {
         loop {
             if !server_lock_is_held(data_dir)? {
@@ -773,7 +832,7 @@ async fn wait_for_server_lock_free(data_dir: &Path) -> Result<()> {
         }
     })
     .await
-    .map_err(|_| anyhow!("Timed out waiting for the previous OpenResearch host to stop."))?
+    .map_err(|_| timed_out())?
 }
 
 #[cfg(unix)]
@@ -874,10 +933,16 @@ pub(crate) fn prepare_readiness_pipe() -> Result<()> {
     Ok(())
 }
 
-#[derive(Clone, Copy)]
-enum ServerMode {
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum ServerMode {
     Persistent,
     Headless,
+    Dashboard,
+    App,
+    /// A mode from a newer version, which keeps its server.json readable here.
+    #[serde(other)]
+    Unknown,
 }
 
 enum Readiness {
@@ -1061,14 +1126,38 @@ fn ensure_server_lock_free(data_dir: &Path) -> Result<()> {
         if !is_lock_conflict(&error) {
             return lock_error(&path, error);
         }
-        let host = descriptor_path(data_dir)
-            .ok()
-            .and_then(|path| read_descriptor(&path))
-            .map(|descriptor| descriptor.hostname)
-            .unwrap_or_else(|| "the remote machine".into());
-        anyhow!(
-            "Another OpenResearch dashboard is using this database on {host}. Stop it before starting a persistent host."
-        )
+        let Some(server) = ServerDescriptor::published(data_dir).ok().flatten() else {
+            let host = descriptor_path(data_dir)
+                .ok()
+                .and_then(|path| read_descriptor(&path))
+                .map(|descriptor| descriptor.hostname)
+                .unwrap_or_else(|| "the remote machine".into());
+            return anyhow!(
+                "Another OpenResearch server is using this database on {host}. Stop it before starting a persistent host."
+            );
+        };
+        // A published server runs on this machine; host.json may name another sharing the home.
+        let host = hostname();
+        let pid = server.pid;
+        let version = server.version;
+        match server.mode {
+            Some(ServerMode::App) => anyhow!(
+                "The OpenResearch app (PID {pid}) is using this database on {host}. Quit it there and connect again."
+            ),
+            Some(ServerMode::Persistent) => anyhow!(
+                "The persistent OpenResearch host (PID {pid}) on {host} is not responding. End it with `kill -9 {pid}`, which keeps its agents, then connect again."
+            ),
+            // Only one that started after the hand-over check.
+            Some(ServerMode::Headless | ServerMode::Dashboard) => anyhow!(
+                "OpenResearch (PID {pid}) started on {host} while connecting. Connect again to take it over."
+            ),
+            Some(ServerMode::Unknown) => anyhow!(
+                "A newer OpenResearch server ({version}, PID {pid}) is using this database on {host}. Stop it with `kill {pid}` and connect again."
+            ),
+            None => anyhow!(
+                "OpenResearch {version} (PID {pid}) is using this database on {host} and is too old for Connect to take over. Stop it with `kill {pid}` and connect again."
+            ),
+        }
     })
 }
 
@@ -1667,6 +1756,65 @@ mod tests {
         assert!(error.contains("no longer running"), "{error}");
     }
 
+    /// Each server Connect must not signal is named instead, by its PID. Signalling this test
+    /// process would end it, so the refusals also prove none was asked to hand over.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_server_that_cannot_hand_over_is_named_in_the_refusal() {
+        if !crate::config::in_test_child(&[]) {
+            return;
+        }
+        let data = canonical_data_dir().unwrap();
+        let _lock = DashboardLock::acquire(&data).unwrap();
+        let pid = std::process::id();
+        let starttime = crate::engine::process::identity(pid).unwrap().starttime;
+        let fixtures: serde_json::Value = serde_json::from_str(include_str!(
+            "../../tests/contracts/server-descriptors.json"
+        ))
+        .unwrap();
+        let publish = |mut descriptor: serde_json::Value| {
+            descriptor["pid"] = pid.into();
+            descriptor["starttime"] = starttime.into();
+            crate::local::git::atomic_write_with_mode(
+                &runtime_path(&data, "server.json").unwrap(),
+                descriptor.to_string().as_bytes(),
+                Some(0o600),
+            )
+            .unwrap();
+        };
+        let with_mode = |mode: &str| {
+            let mut descriptor = fixtures["v0.2.30"].clone();
+            descriptor["version"] = env!("CARGO_PKG_VERSION").into();
+            descriptor["mode"] = mode.into();
+            descriptor
+        };
+        for (descriptor, quit_instead) in [
+            (fixtures["v0.2.30"].clone(), false),
+            (fixtures["future"].clone(), false),
+            (with_mode("persistent"), false),
+            (with_mode("app"), true),
+        ] {
+            publish(descriptor);
+            for expected in [None, Some("expected".to_string())] {
+                let error = ensure(expected).await.unwrap_err().to_string();
+                assert!(error.contains(&format!("PID {pid}")), "{error}");
+                assert_eq!(!error.contains(&format!("{pid}`")), quit_instead, "{error}");
+            }
+        }
+        // Reconnecting never takes over; it offers a new host, which would.
+        for mode in ["headless", "dashboard"] {
+            publish(with_mode(mode));
+            let error = ensure(Some("expected".into()))
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("no longer running"), "{error}");
+        }
+        std::fs::remove_file(runtime_path(&data, "server.json").unwrap()).unwrap();
+        let error = ensure(None).await.unwrap_err().to_string();
+        assert!(!error.contains("PID"), "{error}");
+    }
+
     #[tokio::test]
     async fn oversized_control_message_is_rejected() {
         let input = vec![b'x'; MAX_CONTROL_LINE + 1];
@@ -1684,6 +1832,9 @@ pub(crate) struct ServerDescriptor {
     pub version: String,
     pub proto: u32,
     pub token: String,
+    /// Absent from servers that predate it.
+    #[serde(default)]
+    pub mode: Option<ServerMode>,
 }
 
 impl ServerDescriptor {
@@ -1698,6 +1849,7 @@ impl ServerDescriptor {
                 version: String::new(),
                 proto: 2,
                 token,
+                mode: None,
             })),
             _ => Err(anyhow!(
                 "Agent server credentials are incomplete. Restart this agent session."
@@ -1776,56 +1928,62 @@ impl ServerDescriptor {
         }
     }
 
-    pub(crate) async fn live(data_dir: &Path) -> Result<Option<Self>> {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-        loop {
-            let path = runtime_path(data_dir, "server.json")?;
-            let metadata = match std::fs::symlink_metadata(&path) {
-                Ok(metadata) => metadata,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-                Err(error) => return Err(error.into()),
-            };
-            if metadata.file_type().is_symlink() || !metadata.is_file() {
-                return Err(anyhow!(
-                    "Unsafe server descriptor. Remove it and restart OpenResearch."
-                ));
-            }
-            #[cfg(unix)]
+    /// The descriptor of a server process that is still alive, unverified beyond its pid.
+    fn published(data_dir: &Path) -> Result<Option<Self>> {
+        let path = runtime_path(data_dir, "server.json")?;
+        let metadata = match std::fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        if metadata.file_type().is_symlink() || !metadata.is_file() {
+            return Err(anyhow!(
+                "Unsafe server descriptor. Remove it and restart OpenResearch."
+            ));
+        }
+        #[cfg(unix)]
+        if metadata_uid(&metadata) != effective_uid() || metadata_mode(&metadata) & 0o077 != 0 {
+            return Err(anyhow!(
+                "Unsafe server descriptor. Remove it and restart OpenResearch."
+            ));
+        }
+        let mut options = OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.custom_flags(libc::O_NOFOLLOW);
+        }
+        let mut file = options.open(&path)?;
+        #[cfg(unix)]
+        {
+            let metadata = file.metadata()?;
             if metadata_uid(&metadata) != effective_uid() || metadata_mode(&metadata) & 0o077 != 0 {
                 return Err(anyhow!(
                     "Unsafe server descriptor. Remove it and restart OpenResearch."
                 ));
             }
-            let mut options = OpenOptions::new();
-            options.read(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt as _;
-                options.custom_flags(libc::O_NOFOLLOW);
-            }
-            let mut file = options.open(&path)?;
-            #[cfg(unix)]
-            {
-                let metadata = file.metadata()?;
-                if metadata_uid(&metadata) != effective_uid()
-                    || metadata_mode(&metadata) & 0o077 != 0
-                {
-                    return Err(anyhow!(
-                        "Unsafe server descriptor. Remove it and restart OpenResearch."
-                    ));
-                }
-            }
-            let mut bytes = Vec::new();
-            std::io::Read::read_to_end(&mut std::io::Read::take(&mut file, 65537), &mut bytes)?;
-            let descriptor: Self = match serde_json::from_slice(&bytes) {
-                Ok(value) => value,
-                Err(_) => return Ok(None),
-            };
-            if crate::engine::process::identity(descriptor.pid)
-                .is_none_or(|identity| identity.starttime != descriptor.starttime)
-            {
+        }
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::Read::take(&mut file, 65537), &mut bytes)?;
+        let descriptor: Self = match serde_json::from_slice(&bytes) {
+            Ok(value) => value,
+            Err(_) => return Ok(None),
+        };
+        if crate::engine::process::identity(descriptor.pid)
+            .is_none_or(|identity| identity.starttime != descriptor.starttime)
+        {
+            return Ok(None);
+        }
+        Ok(Some(descriptor))
+    }
+
+    pub(crate) async fn live(data_dir: &Path) -> Result<Option<Self>> {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            let Some(descriptor) = Self::published(data_dir)? else {
                 return Ok(None);
-            }
+            };
             if descriptor.proto != 2 || descriptor.token.is_empty() {
                 return Err(anyhow!("The running OpenResearch server uses an unsupported discovery protocol. Restart it with this version of orx."));
             }
@@ -2122,6 +2280,7 @@ mod discovery_tests {
             version: "test".into(),
             proto: 2,
             token: "secret".into(),
+            mode: None,
         };
         descriptor.publish(&directory).unwrap();
         let app = axum::Router::new().route(
@@ -2162,6 +2321,7 @@ mod discovery_tests {
             version: "test".into(),
             proto: 2,
             token: "secret".into(),
+            mode: None,
         };
         descriptor.publish(&directory).unwrap();
         assert_eq!(ServerDescriptor::announced_successor(&directory), None);
@@ -2186,6 +2346,7 @@ mod discovery_tests {
             version: "test".into(),
             proto: 2,
             token: "secret".into(),
+            mode: None,
         };
         let app = axum::Router::new().route("/api/v2/hello", axum::routing::get(|axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>| async move {
             axum::Json(serde_json::json!({"instance":"successor", "proto":2, "proof":hello_proof("secret", "successor", &query["nonce"])}))
@@ -2227,6 +2388,7 @@ mod discovery_tests {
             version: "test".into(),
             proto: 2,
             token: "secret".into(),
+            mode: None,
         };
         descriptor.publish(&directory).unwrap();
         let calls = Arc::new(AtomicUsize::new(0));
@@ -2272,6 +2434,7 @@ mod discovery_tests {
             version: "test".into(),
             proto: 2,
             token: "private-token".into(),
+            mode: None,
         };
         let calls = Arc::new(AtomicUsize::new(0));
         let count = calls.clone();
@@ -2376,6 +2539,7 @@ mod discovery_tests {
             version: "test".into(),
             proto: 2,
             token: "private-test-token".into(),
+            mode: None,
         };
         use std::io::Write;
         let mut count = OpenOptions::new()
@@ -2414,6 +2578,7 @@ mod discovery_tests {
             version: "test".into(),
             proto: 2,
             token: "old".into(),
+            mode: None,
         };
         stale.publish(&data_dir).unwrap();
         assert!(ServerDescriptor::live(&data_dir).await.unwrap().is_none());
@@ -2464,6 +2629,7 @@ mod discovery_tests {
             version: "test".into(),
             proto: 2,
             token: "secret".into(),
+            mode: None,
         };
         descriptor.publish(&data_dir).unwrap();
         let app = axum::Router::new().route(
