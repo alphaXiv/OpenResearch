@@ -2022,6 +2022,13 @@ async fn list_skills(Query(q): Query<SkillsQ>) -> ApiResult {
                 })
             })
             .collect();
+        for s in crate::local::agent_skills::skills(crate::local::agent_skills::SkillSet::Local) {
+            skills.push(json!({
+                "name": s.name,
+                "description": s.description(),
+                "source": "builtin",
+            }));
+        }
         for s in crate::local::user_skills::list_for_harness(q.harness.as_deref()) {
             skills.push(json!({
                 "name": if project_names.contains(&s.name) { format!("{}@u", s.name) } else { s.name },
@@ -2058,6 +2065,14 @@ async fn get_skill(Path(name): Path<String>, Query(q): Query<SkillsQ>) -> ApiRes
         false
     };
     if let Some(content) = crate::local::skills::instructions(&name, false, github_enabled) {
+        return Ok(Json(json!({ "name": name, "content": content })));
+    }
+    let bundled = crate::local::agent_skills::skills(crate::local::agent_skills::SkillSet::Local)
+        .into_iter()
+        .find(|skill| skill.name == name);
+    if let Some(content) =
+        bundled.and_then(|skill| crate::local::user_skills::strip_frontmatter(skill.content))
+    {
         return Ok(Json(json!({ "name": name, "content": content })));
     }
     let skill_name = name.clone();
