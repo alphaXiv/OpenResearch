@@ -536,11 +536,17 @@ pub async fn run(args: UpArgs) -> Result<()> {
                 updates::record_attempt(false);
             }
         }
-        let _swap_settled =
+        let swap_settled =
             tokio::task::spawn_blocking(move || updates::BackendLock::acquire(backend_lock_path))
                 .await
                 .ok()
                 .flatten();
+        if swap_settled.is_none() {
+            eprintln!(
+                "orx up: could not lock the install to wait out an update in progress; \
+                 restarting anyway"
+            );
+        }
         eprintln!("orx up: restarting");
         let err = updates::relaunch();
         return Err(anyhow!("orx up: could not restart: {err}"));
