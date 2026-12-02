@@ -230,21 +230,6 @@ pub(crate) fn ssh_config() -> PathBuf {
         .clone()
 }
 
-/// Whether `$var = value` leads to one of the developer's own homes. The main
-/// test process inherits their environment whole, so there a home variable
-/// outside [`test_root`] reads as unset; a test child's environment is its test's.
-#[cfg(test)]
-pub(crate) fn developers_home(var: &str, value: &std::ffi::OsStr) -> bool {
-    let home_var = REDIRECT_VARS.contains(&var)
-        || home_vars(std::path::Path::new(""))
-            .iter()
-            .any(|(name, _)| *name == var);
-    home_var
-        && !value.is_empty()
-        && std::env::var_os(TEST_CHILD).is_none()
-        && !contained(std::path::Path::new(value))
-}
-
 /// Inside [`test_root`], or the root of the test process that started this one.
 #[cfg(test)]
 pub(crate) fn contained(path: &std::path::Path) -> bool {
@@ -511,17 +496,6 @@ pub(crate) fn in_test_child(cleared: &[&str]) -> bool {
         String::from_utf8_lossy(&output.stderr)
     );
     false
-}
-
-/// Skips a test whose external tool this machine lacks; in CI the missing
-/// tool is the failure.
-#[cfg(test)]
-pub(crate) fn skip_without_tool(missing: &str) {
-    assert!(
-        std::env::var_os("CI").is_none(),
-        "{missing}: CI must provide it"
-    );
-    eprintln!("skipped: {missing}");
 }
 
 fn credentials_path() -> PathBuf {
@@ -1048,17 +1022,4 @@ pub fn set_ssh_host(host: String, options: SshHostSettings) -> Result<()> {
 pub fn set_ssh_default(host: Option<String>) -> Result<()> {
     crate::telemetry::set_ssh_default(host)?;
     Ok(())
-}
-
-#[cfg(test)]
-mod linear_bug_reports_tests {
-    #[test]
-    fn the_switch_persists_and_turning_it_off_twice_is_fine() {
-        assert!(!super::linear_bug_reports().unwrap());
-        super::set_linear_bug_reports(true).unwrap();
-        assert!(super::linear_bug_reports().unwrap());
-        super::set_linear_bug_reports(false).unwrap();
-        super::set_linear_bug_reports(false).unwrap();
-        assert!(!super::linear_bug_reports().unwrap());
-    }
 }

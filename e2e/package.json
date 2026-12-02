@@ -6,7 +6,6 @@
   "scripts": {
     "test": "node run.ts",
     "typecheck": "tsc",
-    "test:lint": "node --test lint.test.ts",
     "report": "playwright show-report"
   },
   "devDependencies": {

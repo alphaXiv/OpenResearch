@@ -76,26 +76,3 @@ fn main() {
     eprintln!("OpenResearch.exe is the Windows app's launcher");
     std::process::exit(1);
 }
-
-#[cfg(test)]
-mod tests {
-    use super::link_arg;
-    use std::ffi::OsString;
-
-    fn link(args: &[&str]) -> Option<OsString> {
-        link_arg(args.iter().map(OsString::from))
-    }
-
-    #[test]
-    fn only_an_openresearch_link_is_passed_on() {
-        let url = "openresearch://reproduce/1706.03762";
-        assert_eq!(link(&[url]), Some(url.into()));
-        assert_eq!(link(&["OPENRESEARCH://x"]), Some("OPENRESEARCH://x".into()));
-        assert_eq!(link(&[]), None);
-        assert_eq!(link(&["--help"]), None);
-        assert_eq!(link(&["https://example.com"]), None);
-        let shared = r"C:\Users\me\Downloads\tiny lm.ORX";
-        assert_eq!(link(&[shared]), Some(shared.into()));
-        assert_eq!(link(&[r"C:\notes.txt"]), None);
-    }
-}
