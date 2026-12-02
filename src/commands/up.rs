@@ -6198,9 +6198,15 @@ pub(crate) async fn track_active(request: axum::extract::Request, next: Next) ->
     if IDLE_EXIT.load(Ordering::SeqCst) {
         return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
+    let path = request.uri().path();
+    // A remote machine's page reaches it through the workspace proxy, exempt like a local page.
+    let path = path
+        .strip_prefix("/_orx/workspaces/")
+        .and_then(|rest| rest.find('/').map(|slash| &rest[slash..]))
+        .unwrap_or(path);
     // A held approval is posted again by its tool call and finds its card, so a restart carries it over.
     if matches!(
-        request.uri().path(),
+        path,
         "/api/events" | "/api/v2/events" | "/api/v2/hello" | "/api/internal/permissions"
     ) {
         return next.run(request).await;
@@ -13898,6 +13904,35 @@ mod tests {
                 tokio::task::yield_now().await;
             }
             assert_eq!(ACTIVE.load(Ordering::SeqCst), counted, "{path} {body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_remote_machines_event_stream_does_not_hold_off_a_restart() {
+        use tower::ServiceExt;
+
+        let _guard = ACTIVE_TEST_LOCK.lock().await;
+        let app = Router::new()
+            .route(
+                "/_orx/workspaces/{id}/{*path}",
+                get(std::future::pending::<()>),
+            )
+            .layer(middleware::from_fn(track_active));
+        for (path, counted) in [
+            ("/_orx/workspaces/w1/api/events", 0),
+            ("/_orx/workspaces/w1/api/v2/events", 0),
+            ("/_orx/workspaces/w1/api/v2/chats", 1),
+        ] {
+            let request = axum::http::Request::builder()
+                .uri(path)
+                .body(axum::body::Body::empty())
+                .unwrap();
+            let mut held = Box::pin(app.clone().oneshot(request));
+            for _ in 0..10 {
+                assert!(futures::poll!(&mut held).is_pending());
+                tokio::task::yield_now().await;
+            }
+            assert_eq!(ACTIVE.load(Ordering::SeqCst), counted, "{path}");
         }
     }
 
