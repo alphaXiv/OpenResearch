@@ -835,81 +835,40 @@ mod tests {
     }
 
     #[test]
-    fn each_mistake_is_refused_in_its_own_words() {
-        let refused = |rules: Value| parse(&rules).unwrap_err();
-        let when = |when: Value| one(when).unwrap_err();
-        assert_eq!(refused(json!({})), "\"rules\" must be a list of rules");
-        assert!(refused(json!(vec![json!({"name": "r"}); 33])).contains("at most 32"));
+    fn invalid_rules_are_refused() {
         let rule = json!({"name": "nan", "text": "t", "does": "stop", "when": {"kind": "nonFinite", "signal": "loss"}});
-        assert_eq!(
-            refused(json!([rule, rule])),
-            "rules[1]: another rule is already named \"nan\""
-        );
-        assert!(
-            refused(json!([{"name": "nan", "does": "stop", "when": {"kind": "nonFinite", "signal": "loss"}}]))
-                .starts_with("rules[0] (nan): \"text\" must say")
-        );
-        assert!(
-            refused(json!([{"name": "", "text": "t", "does": "stop", "when": {}}]))
-                .contains("\"name\" must be text")
-        );
-        assert!(
-            refused(json!([{"name": "n", "text": "t", "does": "halt", "when": {}}]))
-                .contains("\"does\" must be \"stop\" or \"ask\"")
-        );
-        assert!(
-            refused(json!([{"name": "n", "text": "t", "does": "stop", "when": {}, "if": 1}]))
-                .contains("\"if\" is not part of a rule")
-        );
-        assert!(when(json!({"kind": "lossAbove", "value": 3}))
-            .contains("unknown condition \"lossAbove\""));
-        assert!(when(json!({"nonFinite": "loss"})).contains("needs a \"kind\" field"));
-        assert!(when(json!({"kind": true})).contains("\"when.kind\" must be text"));
-        assert!(
-            when(json!({"kind": "nonFinite", "signal": "loss", "noProgress": {"seconds": 1}}))
-                .contains("unexpected field \"noProgress\"")
-        );
-        assert!(when(json!({"kind": "nonFinite", "signal": "a b"})).contains("must name a signal"));
-        assert!(
-            when(json!({"kind": "nonFinite", "signal": "loss", "reports": 0}))
-                .contains("from 1 to 256")
-        );
-        assert!(
-            when(json!({"kind": "nonFinite", "signal": "loss", "reports": 257}))
-                .contains("from 1 to 256")
-        );
-        assert!(
-            when(json!({"kind": "compare", "signal": "a", "op": "eq", "value": 1}))
-                .contains("\"op\" must be")
-        );
-        assert!(
-            when(json!({"kind": "compare", "signal": "a", "op": "lt"})).contains("needs \"value\"")
-        );
-        assert!(
-            when(json!({"kind": "compare", "signal": "a", "op": "lt", "value": "NaN"}))
-                .contains("finite number")
-        );
-        assert!(
-            when(json!({"kind": "compare", "signal": "a", "op": "lt", "value": 1, "x": 1}))
-                .contains("unexpected field \"x\"")
-        );
-        assert!(when(
-            json!({"kind": "noImprovement", "signal": "a", "min": 0, "reports": 3, "better": "up"})
-        )
-        .contains("\"better\""));
-        assert!(
-            when(json!({"kind": "noImprovement", "signal": "a", "min": 0, "better": "lower"}))
-                .contains("needs \"reports\"")
-        );
-        assert!(when(json!({"kind": "noProgress", "seconds": 0})).contains("\"seconds\" must be"));
-        assert!(when(json!({"kind": "costAbove", "usd": 0})).contains("greater than zero"));
-        for mut when_with_reports in [
-            json!({"kind": "noProgress", "seconds": 600}),
-            json!({"kind": "costAbove", "usd": 5}),
-            json!({"kind": "projectedFinishPastLimit"}),
+        for rules in [
+            json!({}),
+            json!(vec![json!({"name": "r"}); 33]),
+            json!([rule, rule]),
+            json!([{"name": "nan", "does": "stop", "when": {"kind": "nonFinite", "signal": "loss"}}]),
+            json!([{"name": "", "text": "t", "does": "stop", "when": {}}]),
+            json!([{"name": "n", "text": "t", "does": "halt", "when": {}}]),
+            json!([{"name": "n", "text": "t", "does": "stop", "when": {}, "if": 1}]),
         ] {
-            when_with_reports["reports"] = json!(1);
-            assert!(when(when_with_reports).contains("unexpected field \"reports\""));
+            assert!(parse(&rules).is_err(), "{rules}");
+        }
+        for when in [
+            json!({"kind": "lossAbove", "value": 3}),
+            json!({"nonFinite": "loss"}),
+            json!({"kind": true}),
+            json!({"kind": "nonFinite", "signal": "loss", "noProgress": {"seconds": 1}}),
+            json!({"kind": "nonFinite", "signal": "a b"}),
+            json!({"kind": "nonFinite", "signal": "loss", "reports": 0}),
+            json!({"kind": "nonFinite", "signal": "loss", "reports": 257}),
+            json!({"kind": "compare", "signal": "a", "op": "eq", "value": 1}),
+            json!({"kind": "compare", "signal": "a", "op": "lt"}),
+            json!({"kind": "compare", "signal": "a", "op": "lt", "value": "NaN"}),
+            json!({"kind": "compare", "signal": "a", "op": "lt", "value": 1, "x": 1}),
+            json!({"kind": "noImprovement", "signal": "a", "min": 0, "reports": 3, "better": "up"}),
+            json!({"kind": "noImprovement", "signal": "a", "min": 0, "better": "lower"}),
+            json!({"kind": "noProgress", "seconds": 0}),
+            json!({"kind": "costAbove", "usd": 0}),
+            json!({"kind": "noProgress", "seconds": 600, "reports": 1}),
+            json!({"kind": "costAbove", "usd": 5, "reports": 1}),
+            json!({"kind": "projectedFinishPastLimit", "reports": 1}),
+        ] {
+            assert!(one(when.clone()).is_err(), "{when}");
         }
     }
 

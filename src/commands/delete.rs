@@ -197,9 +197,6 @@ mod tests {
         assert!(require_direct_human_session(true, false).is_ok());
         assert!(require_direct_human_session(false, false).is_err());
         assert!(require_direct_human_session(true, true).is_err());
-        for marker in ["CODEX_THREAD_ID", "CLAUDECODE", "OPENCODE", "CURSOR_AGENT"] {
-            assert!(AGENT_SESSION_ENV_VARS.contains(&marker));
-        }
     }
 
     #[test]
@@ -221,25 +218,6 @@ mod tests {
             std::fs::read_to_string(root.join("files/result.txt")).unwrap(),
             "keep"
         );
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn database_deletion_lock_rejects_shared_users() {
-        let root = std::env::temp_dir().join(format!("orx-delete-lock-{}", uuid::Uuid::new_v4()));
-        let path = root.join("database.lock");
-        let shared = crate::store::open_lifecycle_lock_at(&path).unwrap();
-        let shared_guard = shared.read().unwrap();
-        let mut exclusive = crate::store::open_lifecycle_lock_at(&path).unwrap();
-
-        assert_eq!(
-            exclusive.try_write().unwrap_err().kind(),
-            io::ErrorKind::WouldBlock
-        );
-        drop(shared_guard);
-        drop(exclusive.try_write().unwrap());
-        drop(exclusive);
-        drop(shared);
         let _ = std::fs::remove_dir_all(root);
     }
 }

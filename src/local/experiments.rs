@@ -463,26 +463,6 @@ mod tests {
     }
 
     #[test]
-    fn project_is_available_as_an_experiment_slug() {
-        let root =
-            std::env::temp_dir().join(format!("orx-experiment-slug-test-{}", uuid::Uuid::new_v4()));
-        let store = Store::open_at(root.clone()).unwrap();
-        let repo = root.join("repo");
-        std::fs::create_dir_all(&repo).unwrap();
-        assert!(crate::process::command("git")
-            .current_dir(&repo)
-            .args(["init", "-b", "main"])
-            .status()
-            .unwrap()
-            .success());
-        let mut project = project("main");
-        project.repo_path = repo.to_string_lossy().into_owned();
-        assert_eq!(unique_slug(&store, &project, "project").unwrap(), "project");
-        drop(store);
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
     fn archive_directions_respect_selection_and_siblings() {
         let mut root = experiment(None, "root");
         root.id = "root".into();

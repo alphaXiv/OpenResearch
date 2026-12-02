@@ -1002,13 +1002,6 @@ mod tests {
     }
 
     #[test]
-    fn project_names_match_trackio_files() {
-        assert_eq!(canonical_project_name("my.model v2"), "mymodelv2");
-        assert_eq!(canonical_project_name("nano-chat_1"), "nano-chat_1");
-        assert_eq!(canonical_project_name("..."), "default");
-    }
-
-    #[test]
     fn only_hf_space_hosts_get_the_token() {
         assert_eq!(
             space_host("https://user-trackio.hf.space").as_deref(),

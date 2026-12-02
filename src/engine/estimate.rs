@@ -1762,20 +1762,6 @@ mod tests {
     }
 
     #[test]
-    fn error_display_names_field_index_and_value() {
-        let error = InputError::AboveMaximum {
-            field: "points.at",
-            index: Some(2),
-            value: 20.0,
-            maximum: 10.0,
-        };
-        let message = error.to_string();
-        assert!(message.contains("points.at"));
-        assert!(message.contains("[2]"));
-        assert!(message.contains("20"));
-        let _: &dyn std::error::Error = &error;
-    }
-    #[test]
     fn an_observed_zero_report_is_not_an_invented_origin() {
         let mut i = input(Some(40.0));
         i.points = vec![

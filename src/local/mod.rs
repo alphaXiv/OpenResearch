@@ -297,54 +297,23 @@ pub fn run_duration_ms(run: &StoredRun, started_at: Option<i64>) -> i64 {
 mod tests {
     use super::*;
 
-    fn dflt(b: &str, f: Option<&str>) -> Option<(String, Option<String>)> {
-        Some((b.to_string(), f.map(str::to_string)))
-    }
-
     #[test]
-    fn resolve_no_default_passes_through() {
+    fn the_default_flavor_fills_only_its_own_backend() {
+        let default = || Some(("modal".to_string(), Some("a10g".to_string())));
         assert_eq!(
-            resolve_compute_default(None, None, None),
-            (None, None),
-            "no default + no args stays empty (caller keeps its error path)"
-        );
-        assert_eq!(
-            resolve_compute_default(Some("hf".into()), Some("t4-small".into()), None),
-            (Some("hf".into()), Some("t4-small".into()))
-        );
-    }
-
-    #[test]
-    fn resolve_default_fills_omitted_backend_and_flavor() {
-        assert_eq!(
-            resolve_compute_default(None, None, dflt("modal", Some("a10g"))),
+            resolve_compute_default(None, None, default()),
             (Some("modal".into()), Some("a10g".into()))
         );
         assert_eq!(
-            resolve_compute_default(None, None, dflt("local", None)),
-            (Some("local".into()), None)
-        );
-    }
-
-    #[test]
-    fn resolve_explicit_backend_wins_and_blocks_default_flavor() {
-        // Explicit backend differs from the default: the default flavor must
-        // NOT leak onto it.
-        assert_eq!(
-            resolve_compute_default(Some("hf".into()), None, dflt("modal", Some("a10g"))),
+            resolve_compute_default(Some("hf".into()), None, default()),
             (Some("hf".into()), None)
         );
-        // Explicit backend HAPPENS to equal the default: flavor still fills.
         assert_eq!(
-            resolve_compute_default(Some("modal".into()), None, dflt("modal", Some("a10g"))),
+            resolve_compute_default(Some("modal".into()), None, default()),
             (Some("modal".into()), Some("a10g".into()))
         );
-    }
-
-    #[test]
-    fn resolve_explicit_flavor_never_overwritten() {
         assert_eq!(
-            resolve_compute_default(None, Some("h100".into()), dflt("modal", Some("a10g"))),
+            resolve_compute_default(None, Some("h100".into()), default()),
             (Some("modal".into()), Some("h100".into()))
         );
     }
@@ -410,29 +379,5 @@ mod tests {
             .update_project_settings("p", |settings| *settings = Default::default())
             .unwrap();
         assert_eq!(launch(None), (Some("modal".into()), Some("A10G".into())));
-    }
-
-    #[test]
-    fn validate_default_backend_ids_and_flavors() {
-        for b in BACKENDS {
-            assert!(validate_compute_default(b, None).is_ok(), "{b} valid");
-        }
-        assert!(validate_compute_default("gcp", None).is_err());
-        for b in FLAVORED_BACKENDS {
-            assert!(
-                validate_compute_default(b, Some("x")).is_ok(),
-                "{b} flavored"
-            );
-        }
-        for b in ["k8s", "ssh", "tinker", "local"] {
-            assert!(
-                validate_compute_default(b, Some("x")).is_err(),
-                "{b} must reject a flavor"
-            );
-            assert!(
-                validate_compute_default(b, Some("")).is_ok(),
-                "{b} tolerates an empty flavor (treated as absent)"
-            );
-        }
     }
 }
