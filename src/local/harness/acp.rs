@@ -669,7 +669,8 @@ pub(crate) async fn prompt_session(ctx: &mut TurnCtx, session: &OpenSession) -> 
     }
 
     let mut approved_permissions = HashSet::new();
-    let mut watchdog = tokio::time::interval(std::time::Duration::from_secs(5));
+    let mut watchdog =
+        tokio::time::interval(crate::config::paced(std::time::Duration::from_secs(5)));
     let mut deadline = tokio::time::Instant::now() + super::TURN_WATCHDOG;
     let mut results = Vec::new();
     let loop_result: Result<Vec<Value>> = async {

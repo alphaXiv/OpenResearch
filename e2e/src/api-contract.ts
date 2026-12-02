@@ -9,9 +9,9 @@ import path from 'node:path'
 import type { Page } from '@playwright/test'
 import { FAKE_AGENT } from './orx.ts'
 
-export const CONTRACT = path.join(import.meta.dirname, '..', '..', 'tests', 'contracts', 'dashboard-api-8.json')
+const CONTRACT = path.join(import.meta.dirname, '..', '..', 'tests', 'contracts', 'dashboard-api-8.json')
 
-export type Call = { method: string; path: string; body?: unknown }
+type Call = { method: string; path: string; body?: unknown }
 
 const SANDBOX = /(?:\/private)?\/tmp\/orx-e2e-[^/"?&]+/g
 const ENCODED_SANDBOX = /(?:%2Fprivate)?%2Ftmp%2Forx-e2e-[^%&"]+/gi
@@ -20,14 +20,6 @@ const MACHINE = { '{node}': process.execPath, '{agent}': FAKE_AGENT }
 
 /** As a path appears inside a JSON string, where Windows' backslashes are escaped. */
 const inJson = (value: string) => JSON.stringify(value).slice(1, -1)
-
-/** A recorded call's JSON or query text with this machine's paths, `root` standing for its sandbox. */
-export function fill(text: string, root: string) {
-  for (const [placeholder, value] of Object.entries({ ...MACHINE, '{root}': root })) {
-    text = text.replaceAll(placeholder, inJson(value)).replaceAll(encodeURIComponent(placeholder), encodeURIComponent(value))
-  }
-  return text
-}
 
 export function recordApi(page: Page, file: string) {
   page.on('request', (request) => {

@@ -305,7 +305,10 @@ pub async fn run(args: UpArgs) -> Result<()> {
     // On Windows those spawns run at idle priority (see `demo::prewarm`) so
     // they only take cores the catalog fill's probes leave free. The data-dir
     // gate keeps it from racing a mid-flight directory move.
-    if !persistent_host {
+    let skip_demo_prewarm = cfg!(debug_assertions)
+        && std::env::var_os("ORX_SKIP_DEMO_PREWARM")
+            .is_some_and(|value| !value.is_empty() && value != "0");
+    if !persistent_host && !skip_demo_prewarm {
         let move_in_progress = state.data_dir_move_in_progress.clone();
         let gate = state.data_dir_gate.clone();
         tokio::task::spawn_blocking(move || local::demo::prewarm(move_in_progress, gate));
@@ -16573,5 +16576,206 @@ mod tests {
         assert_eq!(abs_path("~").map(|(_, p)| p), Ok(home));
         // `~otheruser` isn't expanded, so it stays relative and is rejected.
         assert!(abs_path("~otheruser/x").is_err());
+    }
+
+    #[tokio::test]
+    async fn protocol_8_dashboard_api_contract() {
+        if !crate::config::in_test_child(&[
+            "OPENRESEARCH_API_URL",
+            "GH_CONFIG_DIR",
+            "GH_HOST",
+            "GH_TOKEN",
+            "GITHUB_TOKEN",
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "NO_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "all_proxy",
+            "no_proxy",
+        ]) {
+            return;
+        }
+
+        // Route all outbound traffic (and local-model discovery) to a test-owned rejecting
+        // loopback listener so contract replay never reaches external hosts or a developer's port.
+        let reject_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let reject_addr = reject_listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = reject_listener.accept().await {
+                drop(stream);
+            }
+        });
+        let reject_url = format!("http://{reject_addr}");
+        std::env::set_var("OPENRESEARCH_API_URL", &reject_url);
+        for var in [
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "all_proxy",
+        ] {
+            std::env::set_var(var, &reject_url);
+        }
+        std::env::set_var("NO_PROXY", "127.0.0.1,localhost");
+        std::env::set_var("no_proxy", "127.0.0.1,localhost");
+
+        // Stub `gh` ahead of PATH so GitHub routes never execute the host's authenticated CLI,
+        // while keeping `git` available for project creation.
+        let root = crate::config::test_home();
+        let stub_bin = root.join("contract-bin");
+        std::fs::create_dir_all(&stub_bin).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let gh = stub_bin.join("gh");
+            std::fs::write(&gh, "#!/bin/sh\n[ \"$1\" = --version ] && echo \"gh version 2.80.0\" && exit 0\nexit 1\n").unwrap();
+            std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        #[cfg(windows)]
+        {
+            std::fs::write(
+                stub_bin.join("gh.cmd"),
+                "@echo off\r\nif \"%1\"==\"--version\" (echo gh version 2.80.0 & exit /b 0)\r\nexit /b 1\r\n",
+            )
+            .unwrap();
+        }
+        let current_path = std::env::var_os("PATH").unwrap_or_default();
+        let mut paths = vec![stub_bin];
+        paths.extend(std::env::split_paths(&current_path));
+        std::env::set_var("PATH", std::env::join_paths(paths).unwrap());
+
+        #[derive(serde::Deserialize)]
+        struct Call {
+            method: String,
+            path: String,
+            body: Option<serde_json::Value>,
+        }
+
+        let contract_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/contracts/dashboard-api-8.json");
+        let mut calls: Vec<Call> =
+            serde_json::from_str(&std::fs::read_to_string(&contract_path).unwrap()).unwrap();
+        // The last call proves a missing route is still told apart from a handler's own 404.
+        calls.push(Call {
+            method: "GET".to_string(),
+            path: "/api/no-such-route".to_string(),
+            body: None,
+        });
+
+        let node = root.join("missing-node").to_string_lossy().into_owned();
+        let agent = root.join("missing-agent").to_string_lossy().into_owned();
+        let root_str = root.to_string_lossy().into_owned();
+        let model_endpoint = format!("{reject_url}/v1");
+        let fill = |mut text: String| {
+            text = text.replace("http://127.0.0.1:1234/v1", &model_endpoint);
+            for (placeholder, value) in [
+                ("{root}", root_str.as_str()),
+                ("{node}", node.as_str()),
+                ("{agent}", agent.as_str()),
+            ] {
+                let json = serde_json::to_string(value).unwrap();
+                let in_json = &json[1..json.len() - 1];
+                let enc_placeholder = urlencoding::encode(placeholder);
+                let enc_value = urlencoding::encode(value);
+                text = text
+                    .replace(placeholder, in_json)
+                    .replace(enc_placeholder.as_ref(), enc_value.as_ref());
+            }
+            text
+        };
+
+        let is_refusal = |status: u16, text: &str| {
+            let missing_route = (status == 404 || status == 405)
+                && (text.is_empty() || text == r#"{"error":"route not found"}"#);
+            let rejection = [
+                "Failed to deserialize",
+                "Failed to parse",
+                "Failed to buffer",
+                "Expected request with",
+                "Invalid URL",
+                "Wrong number of path arguments",
+                "Cannot parse",
+            ]
+            .iter()
+            .any(|prefix| text.starts_with(prefix));
+            missing_route || rejection
+        };
+
+        let state = test_state();
+        let clock: Arc<dyn crate::engine::clock::Clock> =
+            Arc::new(crate::engine::clock::SystemClock::new());
+        let engine = Arc::new(crate::engine::Engine::new(
+            Store::open().unwrap(),
+            clock.clone(),
+        ));
+        let runtime = crate::engine::runtime::Runtime::new(
+            engine.clone(),
+            clock,
+            crate::store::data_dir(),
+            None,
+        );
+        let api = Arc::new(
+            api_v2::Api::new(
+                "contract-test".to_string(),
+                "contract-token".to_string(),
+                engine,
+                runtime,
+                launch_admission(
+                    state.project_lifecycle.clone(),
+                    state.data_dir_move_in_progress.clone(),
+                    state.stopping.clone(),
+                ),
+                state.chat.clone(),
+                crate::store::data_dir(),
+            )
+            .unwrap(),
+        );
+        api_v2::install(api).unwrap();
+        let address = serve(router(state, None, up_remote::Reach::Loopback)).await;
+        let origin = format!("http://{address}");
+        let client = crate::net::loopback_client().build().unwrap();
+
+        let mut refused = Vec::new();
+        for call in &calls {
+            // A HEAD answer has no body to tell the router's 404 from a handler's.
+            let method = if call.method == "HEAD" {
+                reqwest::Method::GET
+            } else {
+                call.method.parse().unwrap()
+            };
+            let url = format!("{origin}{}", fill(call.path.clone()));
+            let mut req = client.request(method, &url).header("origin", &origin);
+            if let Some(body) = &call.body {
+                req = req
+                    .header("content-type", "application/json")
+                    .body(fill(body.to_string()));
+            }
+            let response = req.send().await.unwrap();
+            let status = response.status().as_u16();
+            if !(400..500).contains(&status) {
+                drop(response);
+                continue;
+            }
+            let text = response.text().await.unwrap();
+            if is_refusal(status, &text) {
+                let shown = if text.is_empty() { "(no body)" } else { &text };
+                refused.push(format!("{} {}: {status} {shown}", call.method, call.path));
+            }
+        }
+
+        assert_eq!(
+            refused.len(),
+            1,
+            "routes a protocol-8 dashboard calls are gone, or refuse what it sends: {refused:#?}"
+        );
+        assert!(
+            refused[0].starts_with("GET /api/no-such-route: 404 ")
+                || refused[0].starts_with("GET /api/no-such-route: 405 "),
+            "unexpected refusal: {}",
+            refused[0]
+        );
     }
 }

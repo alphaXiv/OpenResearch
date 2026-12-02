@@ -18,6 +18,11 @@ test('flags each way of hiding a race', () => {
     `test.skip('a journey', async () => {})`,
     `test.describe.skip('journeys', () => {})`,
     `test.fixme()`,
+    `spawnSync('mkfifo', [gate])`,
+    `const script = 'new Promise((resolve) => setTimeout(resolve, 150))'`,
+    `const dir = process.env.ORX_E2E_SHOTS`,
+    `await page.screenshot({ path: '.shots/a.png' })`,
+    `await page.route('**/api/x', (route) => route.fulfill({ status: 409, json: {} }))`,
   ])
     assert.equal(flagged(source), 1, source)
 })
