@@ -5,7 +5,7 @@ import type { ChatMessage, ChatPart, ChatPrompt, Harness, PromptAnswer } from ".
 import { questionReplies } from "../src/chatRendering.ts";
 import { AccountChip, LoginSession, useSignIn } from "../src/components/AccountChip.tsx";
 import { AddAgentDialog, OpenCodeSignInDialog } from "../src/components/AddAgentDialog.tsx";
-import { Message } from "../src/components/ChatPanel.tsx";
+import { Message } from "../src/components/chat/Message.tsx";
 import { AgentList } from "../src/components/SettingsPage.tsx";
 import { Toaster } from "../src/components/ui/Toast.tsx";
 import { m } from "../src/paraglide/messages.js";

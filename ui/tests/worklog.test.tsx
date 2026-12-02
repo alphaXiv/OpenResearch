@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { act, type ComponentProps } from "react";
 import type { ChatPart, ChatToolState, TrackioMetric } from "../src/api.ts";
-import { Message } from "../src/components/ChatPanel.tsx";
+import { Message } from "../src/components/chat/Message.tsx";
 import {
   containsShellGlob,
   orxArgsMatch,

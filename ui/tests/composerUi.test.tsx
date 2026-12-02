@@ -2,7 +2,7 @@ import { EditorView } from "@codemirror/view";
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { act, useRef } from "react";
-import { Message } from "../src/components/ChatPanel.tsx";
+import { Message } from "../src/components/chat/Message.tsx";
 import { ComposerEditor, type ChipSource, type ComposerEditorHandle } from "../src/components/ComposerEditor.tsx";
 import { PlanStrip } from "../src/components/PlanStrip.tsx";
 import { useComposerFocus } from "../src/components/useComposerFocus.ts";
