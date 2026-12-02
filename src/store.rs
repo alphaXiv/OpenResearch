@@ -5256,7 +5256,28 @@ impl Store {
         tx.execute("DELETE FROM chat_sessions WHERE id = ?1", params![id])?;
         tx.commit()?;
         self.remove_unreferenced_chat_attachments(attachments);
+        self.remove_chat_shell_output(id);
         Ok(())
+    }
+
+    /// The saved output of this chat's composer `!` commands, gone with the
+    /// chat that produced it. Best effort: a file that cannot be removed is
+    /// left for the next sweep rather than failing the delete.
+    fn remove_chat_shell_output(&self, id: &str) {
+        let dir = self
+            .data_dir
+            .join(crate::local::chat::SHELL_OUTPUT_DIR)
+            .join(id);
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file() {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+        let _ = std::fs::remove_dir(&dir);
     }
 
     /// Attachment file names that image parts of matching messages show; only user messages carry them.

@@ -1829,6 +1829,34 @@ const SHELL_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 /// Bytes kept per stream while a command runs; `cap_tool_text` trims further.
 const SHELL_STREAM_BYTES: usize = 64 * 1024;
 
+/// Where a composer `!` command's full output lands when it outgrows what
+/// the turn shows. The agent reads the file itself, so nothing the child
+/// printed is lost to the in-memory cap.
+pub const SHELL_OUTPUT_DIR: &str = "chat-shell-output";
+
+/// A stream the child printed, kept in memory and, once it outgrows the cap,
+/// written whole to the data directory.
+#[derive(Clone, Default)]
+struct ShellStream {
+    /// The first `SHELL_STREAM_BYTES` bytes, read before the pipe closes.
+    kept: Arc<std::sync::Mutex<Vec<u8>>>,
+    /// Everything the child printed beyond the cap, appended as it arrives.
+    /// The cap is what the turn shows; the rest is what the file holds.
+    rest: Arc<std::sync::Mutex<Vec<u8>>>,
+}
+
+impl ShellStream {
+    /// The bytes kept in memory; the head of the stream.
+    fn kept(&self) -> std::sync::MutexGuard<'_, Vec<u8>> {
+        self.kept.lock().unwrap()
+    }
+
+    /// What the child printed past the cap, as it arrived.
+    fn rest(&self) -> std::sync::MutexGuard<'_, Vec<u8>> {
+        self.rest.lock().unwrap()
+    }
+}
+
 /// One `!` command the user ran from the composer, as the next turn hears it.
 struct ShellExchange {
     command: String,
@@ -1838,6 +1866,9 @@ struct ShellExchange {
     timed_out: bool,
     output: String,
     error: String,
+    /// The message this exchange was recorded on; the saved output's file
+    /// name is derived from it, so no field has to be stored for it.
+    message_id: String,
 }
 
 impl ShellExchange {
@@ -1881,6 +1912,7 @@ fn shell_exchange(message: &WireMessage) -> Option<ShellExchange> {
             .unwrap_or(false),
         output: state.output.clone().unwrap_or_default(),
         error: state.error.clone().unwrap_or_default(),
+        message_id: message.id.clone(),
     })
 }
 
@@ -1909,7 +1941,7 @@ fn pending_shell_exchanges(store: &Store, leaf: Option<&str>) -> Result<Vec<Shel
     Ok(exchanges)
 }
 
-fn shell_context(exchanges: &[ShellExchange]) -> Option<String> {
+fn shell_context(chat_id: &str, exchanges: &[ShellExchange]) -> Option<String> {
     if exchanges.is_empty() {
         return None;
     }
@@ -1931,16 +1963,25 @@ fn shell_context(exchanges: &[ShellExchange]) -> Option<String> {
         if !exchange.error.is_empty() {
             context.push_str(&format!("<stderr>\n{}\n</stderr>\n", exchange.error));
         }
+        // A stream longer than the cap was written whole to disk; name the
+        // file so the agent can read the end the cap cut off.
+        for stream in ["stdout", "stderr"] {
+            let Ok(path) = shell_output_path(chat_id, &exchange.message_id, stream) else {
+                continue;
+            };
+            let Ok(metadata) = std::fs::metadata(&path) else {
+                continue;
+            };
+            context.push_str(&format!("{}\n", shell_output_note(&path, metadata.len())));
+        }
     }
     context.push_str("</user-shell-commands>");
     Some(context)
 }
 
-/// What a child has printed so far, readable before its pipe closes.
-type ShellStream = Arc<std::sync::Mutex<Vec<u8>>>;
-
-/// Drain a child's pipe to the end, keeping the first `SHELL_STREAM_BYTES`.
-/// Reading on past the cap keeps a chatty child from blocking on a full pipe.
+/// Drain a child's pipe to the end, keeping the first `SHELL_STREAM_BYTES`
+/// in memory and the rest for the file the turn can point at. Reading on
+/// past the cap keeps a chatty child from blocking on a full pipe.
 async fn read_shell_stream<R: tokio::io::AsyncRead + Unpin>(pipe: Option<R>, kept: ShellStream) {
     use tokio::io::AsyncReadExt as _;
     let Some(mut pipe) = pipe else {
@@ -1951,10 +1992,72 @@ async fn read_shell_stream<R: tokio::io::AsyncRead + Unpin>(pipe: Option<R>, kep
         if n == 0 {
             break;
         }
-        let mut kept = kept.lock().unwrap();
-        let room = SHELL_STREAM_BYTES.saturating_sub(kept.len());
-        kept.extend_from_slice(&chunk[..n.min(room)]);
+        // The cap is a multiple of the chunk size, so the chunk that fills the
+        // head lands exactly on it: the room left is either a whole chunk or
+        // none, and the head and the rest never share a byte.
+        let room = {
+            let mut kept = kept.kept();
+            let room = SHELL_STREAM_BYTES.saturating_sub(kept.len());
+            kept.extend_from_slice(&chunk[..n.min(room)]);
+            room
+        };
+        // What came past the cap is kept for the file, so the end of a long
+        // log survives even when the turn only shows the head.
+        if n > room {
+            let mut rest = kept.rest();
+            rest.extend_from_slice(&chunk[..n]);
+        }
     }
+}
+
+/// Where a chat's saved shell output lives.
+pub fn shell_output_dir(chat_id: &str) -> Result<std::path::PathBuf> {
+    let dir = crate::store::data_dir()
+        .join(SHELL_OUTPUT_DIR)
+        .join(chat_id);
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| anyhow!("Could not create {}: {}", dir.display(), e))?;
+    Ok(dir)
+}
+
+/// The file a chat's shell output stream lands in.
+fn shell_output_path(chat_id: &str, message_id: &str, stream: &str) -> Result<std::path::PathBuf> {
+    let dir = shell_output_dir(chat_id)?;
+    Ok(dir.join(format!("{message_id}.{stream}")))
+}
+
+/// Write a stream's whole output to disk, so the turn can name the file.
+/// `kept` is the head the turn already shows and `rest` is what came past
+/// the cap. Returns the path written, or `None` when nothing was cut and
+/// there was no file worth keeping.
+fn save_shell_output(
+    chat_id: &str,
+    message_id: &str,
+    stream: &str,
+    kept: &[u8],
+    rest: &[u8],
+) -> Result<Option<std::path::PathBuf>> {
+    // Nothing was cut, so the turn already shows the whole stream.
+    if rest.is_empty() {
+        return Ok(None);
+    }
+    let path = shell_output_path(chat_id, message_id, stream)?;
+    let mut file = std::fs::File::create(&path)
+        .map_err(|e| anyhow!("Could not create {}: {}", path.display(), e))?;
+    std::io::Write::write_all(&mut file, kept)
+        .and_then(|_| std::io::Write::write_all(&mut file, rest))
+        .map_err(|e| anyhow!("Could not write {}: {}", path.display(), e))?;
+    Ok(Some(path))
+}
+
+/// The line the turn's context carries when a stream's whole output is on
+/// disk: where it is, and how to reach the end the cap cut off.
+fn shell_output_note(path: &std::path::Path, bytes: u64) -> String {
+    format!(
+        "The full output is at {} ({} bytes). Read its end with `tail` or search it with `grep -n`.",
+        path.display(),
+        bytes
+    )
 }
 
 /// Kill the command's whole process group: a pipeline or a backgrounded
@@ -2309,15 +2412,21 @@ fn drain_shell_stream<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
 
 /// The stream's text once the pipe closes, or whatever had arrived when the
 /// drain timeout hit (a `cmd &` grandchild can keep the pipe open for hours).
-async fn drained((mut handle, kept): (tokio::task::JoinHandle<()>, ShellStream)) -> String {
+/// What came past the cap comes back too, so the file can hold the whole
+/// stream.
+async fn drained(
+    (mut handle, stream): (tokio::task::JoinHandle<()>, ShellStream),
+) -> (String, Vec<u8>, Vec<u8>) {
     if tokio::time::timeout(SHELL_DRAIN_TIMEOUT, &mut handle)
         .await
         .is_err()
     {
         handle.abort();
     }
-    let kept = kept.lock().unwrap();
-    String::from_utf8_lossy(&kept).into_owned()
+    let head = stream.kept().clone();
+    let rest = stream.rest().clone();
+    let text = String::from_utf8_lossy(&head).into_owned();
+    (text, head, rest)
 }
 
 /// Appended to a failed bash spawn; empty where bash is expected to exist.
@@ -2922,6 +3031,9 @@ impl ChatHost {
         command: String,
         cwd: PathBuf,
     ) -> Result<WireMessage> {
+        // Minted before the command runs: the saved output's file name is
+        // derived from the message id, and the message carries the exchange.
+        let message_id = format!("msg_{}", uuid::Uuid::new_v4());
         let mut spawn = crate::process::tokio_command(crate::local::bash::program());
         spawn
             .arg("-c")
@@ -2943,44 +3055,73 @@ impl ChatHost {
         #[cfg_attr(not(unix), allow(unused_mut))]
         let mut signal: Option<i64> = None;
         let mut timed_out = false;
-        let (mut output, mut error) = match spawn.spawn() {
-            Err(error) => (
-                String::new(),
-                format!("could not start bash: {error}{BASH_HINT}"),
-            ),
-            Ok(mut child) => {
-                let pid = child.id();
-                let stdout = drain_shell_stream(child.stdout.take());
-                let stderr = drain_shell_stream(child.stderr.take());
-                let status = tokio::time::timeout(SHELL_COMMAND_TIMEOUT, child.wait()).await;
-                if status.is_err() {
-                    timed_out = true;
-                    kill_shell_group(pid);
-                    let _ = child.wait().await;
-                }
-                // A bash that exits leaving `cmd &` behind still holds the
-                // pipes; the drain timeout keeps whatever was printed by then.
-                let (out, mut err) = tokio::join!(drained(stdout), drained(stderr));
-                if let Ok(Ok(status)) = status {
-                    exit_code = status.code().map(i64::from);
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::process::ExitStatusExt as _;
-                        signal = status.signal().map(i64::from);
+        let (mut output, mut error, stdout_head, stdout_rest, stderr_head, stderr_rest) =
+            match spawn.spawn() {
+                Err(error) => (
+                    String::new(),
+                    format!("could not start bash: {error}{BASH_HINT}"),
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                ),
+                Ok(mut child) => {
+                    let pid = child.id();
+                    let stdout = drain_shell_stream(child.stdout.take());
+                    let stderr = drain_shell_stream(child.stderr.take());
+                    let status = tokio::time::timeout(SHELL_COMMAND_TIMEOUT, child.wait()).await;
+                    if status.is_err() {
+                        timed_out = true;
+                        kill_shell_group(pid);
+                        let _ = child.wait().await;
                     }
-                    if let Some(signal) = signal {
-                        err.push_str(&format!("\nkilled by signal {signal}"));
+                    // A bash that exits leaving `cmd &` behind still holds the
+                    // pipes; the drain timeout keeps whatever was printed by then.
+                    let ((out, out_head, out_rest), (mut err, err_head, err_rest)) =
+                        tokio::join!(drained(stdout), drained(stderr));
+                    if let Ok(Ok(status)) = status {
+                        exit_code = status.code().map(i64::from);
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::process::ExitStatusExt as _;
+                            signal = status.signal().map(i64::from);
+                        }
+                        if let Some(signal) = signal {
+                            err.push_str(&format!("\nkilled by signal {signal}"));
+                        }
                     }
+                    if timed_out {
+                        err.push_str(&format!(
+                            "\ntimed out after {}s",
+                            SHELL_COMMAND_TIMEOUT.as_secs()
+                        ));
+                    }
+                    (
+                        out,
+                        err.trim_start_matches('\n').to_string(),
+                        out_head,
+                        out_rest,
+                        err_head,
+                        err_rest,
+                    )
                 }
-                if timed_out {
-                    err.push_str(&format!(
-                        "\ntimed out after {}s",
-                        SHELL_COMMAND_TIMEOUT.as_secs()
-                    ));
-                }
-                (out, err.trim_start_matches('\n').to_string())
-            }
-        };
+            };
+        // The saved files are named after the message, so the turn can find
+        // them again without a stored field.
+        save_shell_output(
+            session_id,
+            &message_id,
+            "stdout",
+            &stdout_head,
+            &stdout_rest,
+        )?;
+        save_shell_output(
+            session_id,
+            &message_id,
+            "stderr",
+            &stderr_head,
+            &stderr_rest,
+        )?;
         cap_tool_text(&mut output);
         cap_tool_text(&mut error);
         let status = if exit_code == Some(0) {
@@ -3017,7 +3158,7 @@ impl ChatHost {
             store.set_chat_session_archived(session_id, false)?;
         }
         let mut message = WireMessage {
-            id: format!("msg_{}", uuid::Uuid::new_v4()),
+            id: message_id,
             role: "user".into(),
             parts: vec![part],
             created_at: now_ms(),
@@ -3047,8 +3188,8 @@ impl ChatHost {
 #[cfg(test)]
 mod shell_command_tests {
     use super::{
-        pending_shell_exchanges, shell_context, shell_exchange, with_turn_context, WireMessage,
-        WirePart, USER_SHELL_TOOL,
+        pending_shell_exchanges, read_shell_stream, shell_context, shell_exchange,
+        with_turn_context, ShellStream, WireMessage, WirePart, SHELL_STREAM_BYTES, USER_SHELL_TOOL,
     };
     use crate::store::{Store, StoredChatMessage};
     use serde_json::json;
@@ -3138,7 +3279,7 @@ mod shell_command_tests {
         assert!(commands(None).is_empty());
 
         let exchanges = pending_shell_exchanges(&store, Some("m3")).unwrap();
-        let context = shell_context(&exchanges).unwrap();
+        let context = shell_context("s1", &exchanges).unwrap();
         assert!(context.contains("<command cwd=\"/work\" status=\"exit 0\">\nls\n</command>"));
         assert!(context.contains("<stdout>\nout of ls\n</stdout>"));
         assert!(context.contains("status=\"exit 1\">\ncat missing\n</command>"));
@@ -3147,8 +3288,40 @@ mod shell_command_tests {
         let turn = with_turn_context(None, None, Some(&context), "why?".into());
         assert!(turn.starts_with("<user-shell-commands>"));
         assert!(turn.ends_with("<current-user-message>\nwhy?\n</current-user-message>"));
-        assert!(shell_context(&[]).is_none());
+        assert!(shell_context("s1", &[]).is_none());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The head the turn shows and the rest the file holds must together be
+    /// exactly what the child printed: the byte at the cap is in one of them,
+    /// never in both.
+    #[tokio::test]
+    async fn a_chunk_at_the_cap_boundary_is_not_counted_twice() {
+        // More than the cap, so the chunk that fills the head lands exactly on
+        // the boundary and the one after it is the rest.
+        let printed: Vec<u8> = (0..SHELL_STREAM_BYTES + 5000)
+            .map(|i| (i % 251) as u8)
+            .collect();
+        let stream = ShellStream::default();
+        read_shell_stream(Some(&printed[..]), stream.clone()).await;
+        let head = stream.kept().clone();
+        let rest = stream.rest().clone();
+        assert_eq!(head.len(), SHELL_STREAM_BYTES);
+        assert_eq!(rest.len(), 5000);
+        // What the file would hold is the whole stream, byte for byte.
+        let mut whole = head.clone();
+        whole.extend_from_slice(&rest);
+        assert_eq!(whole, printed);
+    }
+
+    /// A stream that fits in the cap is kept whole and nothing is left over.
+    #[tokio::test]
+    async fn a_short_stream_is_kept_whole_with_nothing_left_over() {
+        let printed = b"hello".to_vec();
+        let stream = ShellStream::default();
+        read_shell_stream(Some(&printed[..]), stream.clone()).await;
+        assert_eq!(stream.kept().clone(), printed);
+        assert!(stream.rest().is_empty());
     }
 }
 
@@ -8096,10 +8269,10 @@ impl ChatHost {
             })
         };
 
-        let shell_context = shell_context(&pending_shell_exchanges(
-            &store,
-            session.active_leaf_id.as_deref(),
-        )?);
+        let shell_context = shell_context(
+            &session.id,
+            &pending_shell_exchanges(&store, session.active_leaf_id.as_deref())?,
+        );
         // Slash-skills: the transcript keeps the `/name` the user typed; the
         // harness gets the expanded prompt. What orx writes is never a command.
         let worktree =
