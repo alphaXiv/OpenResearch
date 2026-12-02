@@ -86,7 +86,7 @@ async fn set_update_channel(Json(req): Json<SetUpdateChannelReq>) -> ApiResult {
 }
 
 async fn apply_update() -> ApiResult {
-    updates::apply_now().await?;
+    updates::apply_now(true).await?;
     Ok(Json(json!(updates::status())))
 }
 
