@@ -671,7 +671,7 @@ fn valid_click_id(text: &str) -> Option<uuid::Uuid> {
 }
 
 /// The latest click id among the `openresearch.sh/download?c=<id>` URLs quoted in `text`.
-#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+#[cfg(target_os = "macos")]
 fn latest_click_id(text: &str) -> Option<uuid::Uuid> {
     text.split('"')
         .filter_map(|quoted| url::Url::parse(quoted).ok())

@@ -2888,7 +2888,6 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "libc",
- "sha2",
  "socket2",
  "tempfile",
 ]

@@ -11,6 +11,7 @@ pub mod acp;
 pub mod agent_lifecycle;
 pub mod agent_profiles;
 pub mod agent_skills;
+pub(crate) mod agent_surface;
 pub mod bash;
 pub mod browser_cookies;
 pub mod chat;

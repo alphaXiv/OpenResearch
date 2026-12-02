@@ -204,6 +204,10 @@ enum Command {
     /// Internal: manage a persistent SSH remote host.
     #[command(name = "remote-host", hide = true)]
     RemoteHost(RemoteHostArgs),
+
+    /// Internal: writes what orx gives agents as JSON, for `scripts/agent-surface.mjs`.
+    #[command(name = "agent-surface", hide = true)]
+    AgentSurface { out: std::path::PathBuf },
 }
 
 #[derive(Args, Debug)]
@@ -1726,6 +1730,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::AntigravityGate => "antigravity-gate",
         Command::PublishBranch(_) => "publish-branch",
         Command::RemoteHost(_) => "remote-host",
+        Command::AgentSurface { .. } => "agent-surface",
     }
 }
 
@@ -1800,6 +1805,7 @@ async fn dispatch(command: Command) -> error::Result<()> {
         Command::AlphaxivMcp => unreachable!("handled before dispatch"),
         Command::PublishBranch(_) => unreachable!("handled before dispatch"),
         Command::RemoteHost(_) => unreachable!("handled before dispatch"),
+        Command::AgentSurface { out } => local::agent_surface::write(&out),
     }
 }
 
@@ -1825,5 +1831,6 @@ fn command_uses_lifecycle_lock(command: &Command) -> bool {
             | Command::AntigravityGate
             | Command::PublishBranch(_)
             | Command::RemoteHost(_)
+            | Command::AgentSurface { .. }
     )
 }
