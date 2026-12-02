@@ -893,6 +893,7 @@ impl Runtime {
         {
             eprintln!("orx up: signal collection: {error:#}");
         }
+        let mut events = self.engine.bus.subscribe();
         loop {
             let due = self.store().and_then(|store| {
                 let mut due = store.due_log_collections(10)?;
@@ -922,9 +923,23 @@ impl Runtime {
                 }
                 Err(error) => eprintln!("orx up: final collection: {error:#}"),
             }
-            tokio::select! {
-                _ = tokio::time::sleep(Duration::from_secs(30)) => {}
-                _ = self.collect_now.notified() => {}
+            let tick = tokio::time::sleep(Duration::from_secs(30));
+            tokio::pin!(tick);
+            loop {
+                tokio::select! {
+                    _ = &mut tick => break,
+                    _ = self.collect_now.notified() => break,
+                    event = events.recv() => match event {
+                        // A run that just ended owes its final collection now, not at the next tick.
+                        Ok(super::bus::RunEvent::Changed { phase, .. }) if phase.is_terminal() => break,
+                        Ok(_) => {}
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => break,
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                            (&mut tick).await;
+                            break;
+                        }
+                    },
+                }
             }
         }
     }
