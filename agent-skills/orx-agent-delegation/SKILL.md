@@ -40,9 +40,11 @@ reply, ask for the paths, line ranges, run ids and numbers behind each claim,
 and read those lines yourself before you cite them.
 
 - **Worktree.** By default a delegate works in this chat's worktree, so give
-  parallel delegates separate files. A delegate whose edits could overlap
-  yours or another's, such as a second approach, gets `worktree: "own"`: a
-  fresh worktree from the project's baseline. It is still your delegate, so it
+  parallel delegates separate files. A shared worktree is one checkout on one
+  branch, so a delegate that needs another branch, such as an ablation's or a
+  second approach's experiment branch, or whose edits could overlap yours or
+  another's, gets `worktree: "own"`: a fresh worktree from the project's
+  baseline. It is still your delegate, so it
   stays out of the sidebar. Commit first and name the commit in the task when
   it should start from your work. Its changes never merge here automatically.
 - **Independent chats.** `notify: false` starts a chat that is not your
