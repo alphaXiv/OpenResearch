@@ -4,7 +4,7 @@ import { FAKE_AGENT } from '../src/orx.ts'
 import { composer, expect, test } from '../src/test.ts'
 
 test('a first run connects an agent, creates a project and streams its first reply', async ({ page, agent, launchOrx }) => {
-  const orx = await launchOrx()
+  const orx = await launchOrx({ prewarm: true })
   await page.goto(orx.url)
 
   await test.step('onboarding connects the agent through ACP', async () => {

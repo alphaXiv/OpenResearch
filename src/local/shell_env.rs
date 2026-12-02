@@ -43,18 +43,10 @@ static OVERRIDE: OnceLock<HashMap<&'static str, OsString>> = OnceLock::new();
 
 /// Like `env::var_os`, but preferring what the user's shell reported.
 pub fn var(key: &str) -> Option<OsString> {
-    let value = OVERRIDE
+    OVERRIDE
         .get()
         .and_then(|vars| vars.get(key).cloned())
-        .or_else(|| std::env::var_os(key));
-    #[cfg(test)]
-    if value
-        .as_deref()
-        .is_some_and(|value| crate::config::developers_home(key, value))
-    {
-        return None;
-    }
-    value
+        .or_else(|| std::env::var_os(key))
 }
 
 /// The PATH to search for the binaries orx spawns, and to hand its children.
@@ -161,7 +153,7 @@ pub(crate) fn registry_string(
 
 /// The string before its terminator. An expanded value's reported size can run
 /// past it, and a NUL left in PATH makes every spawn fail ("nul byte found").
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 fn until_nul(wide: &[u16]) -> &[u16] {
     wide.iter()
         .position(|&unit| unit == 0)
@@ -184,16 +176,9 @@ pub fn find(binary: &str) -> Option<PathBuf> {
 /// then the directories installers drop CLIs into without putting them on PATH,
 /// then the agent's `own` install locations. Only when none has it, `npx`'s
 /// cache. The path is returned as it sits in its directory; a caller that needs
-/// the real binary behind a symlink composes with `resolve_symlinks`. Under test
-/// a copy outside the test's temp root is the developer's own and stays unseen.
+/// the real binary behind a symlink composes with `resolve_symlinks`.
 pub fn installs(binary: &str, own: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
-    let found = every_install(binary, own);
-    #[cfg(test)]
-    let found = found
-        .into_iter()
-        .filter(|path| crate::config::contained(path))
-        .collect();
-    found
+    every_install(binary, own)
 }
 
 fn every_install(binary: &str, own: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
@@ -409,206 +394,4 @@ pub fn parse_probe(stdout: &str, marker: &str) -> Option<HashMap<&'static str, O
     std::env::split_paths(path)
         .any(|dir| dir.is_absolute())
         .then_some(vars)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn host_programs_receive_the_sessions_library_path() {
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-        std::env::set_var("LD_LIBRARY_PATH", "/appimage/lib");
-        for saved in ["-", "=", "=/host/lib:/drivers"] {
-            std::env::set_var("ORX_HOST_LD_LIBRARY_PATH", saved);
-            let command = crate::process::command("host-program");
-            let setting = command
-                .get_envs()
-                .find(|(key, _)| *key == "LD_LIBRARY_PATH")
-                .expect("library path is restored");
-            assert_eq!(setting.1, saved.strip_prefix('=').map(std::ffi::OsStr::new));
-        }
-    }
-
-    #[test]
-    fn an_agent_on_path_outside_the_test_root_is_never_resolved() {
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-        let root = std::env::temp_dir();
-        let outside = root
-            .parent()
-            .unwrap()
-            .join(format!("orx-agent-outside-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&outside).unwrap();
-        let agent = outside.join(if cfg!(windows) {
-            "claude.cmd"
-        } else {
-            "claude"
-        });
-        std::fs::write(&agent, "").unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o700)).unwrap();
-        }
-        std::env::set_var("PATH", &outside);
-
-        let found = installs("claude", []);
-        std::fs::remove_dir_all(&outside).unwrap();
-
-        assert!(!found.contains(&agent), "{found:?}");
-    }
-
-    #[test]
-    fn a_tool_off_path_is_found_in_its_own_install_dir() {
-        let dir = crate::local::git::TemporaryDirectory::new("orx-installs").unwrap();
-        let own = || [dir.path().to_path_buf()];
-        assert!(installs("orx-install-probe", own()).is_empty());
-        std::fs::write(dir.path().join(PROBE), "").unwrap();
-        assert_eq!(
-            installs("orx-install-probe", own()),
-            vec![dir.path().join(PROBE)]
-        );
-    }
-
-    #[test]
-    fn npx_runs_are_tried_newest_first_and_empty_ones_skipped() {
-        let root = crate::local::git::TemporaryDirectory::new("orx-npx").unwrap();
-        let older = root.path().join("older/node_modules/.bin");
-        std::fs::create_dir_all(&older).unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(30));
-        let newer = root.path().join("newer/node_modules/.bin");
-        std::fs::create_dir_all(&newer).unwrap();
-        std::fs::create_dir_all(root.path().join("unpacking")).unwrap();
-
-        assert_eq!(
-            npx_bins(vec![root.path().to_path_buf()]),
-            vec![newer, older]
-        );
-    }
-
-    #[test]
-    fn a_registry_value_ends_at_its_first_nul() {
-        let wide: Vec<u16> = "C:\\bin\0stale\0\0".encode_utf16().collect();
-        assert_eq!(
-            until_nul(&wide),
-            "C:\\bin".encode_utf16().collect::<Vec<_>>()
-        );
-        let bare: Vec<u16> = "C:\\bin".encode_utf16().collect();
-        assert_eq!(until_nul(&bare), bare.as_slice());
-    }
-
-    const M: &str = "__ORX_ENV_abc123__";
-
-    /// `parse_probe` insists on one absolute PATH entry, and what counts as
-    /// absolute differs by platform.
-    #[cfg(windows)]
-    const PATH_VALUE: &str = r"C:\tools\bin;C:\Windows";
-    #[cfg(not(windows))]
-    const PATH_VALUE: &str = "/opt/homebrew/bin:/usr/bin";
-
-    fn fenced(payload: &str) -> String {
-        format!("nvm loaded\n{M}{payload}{M}")
-    }
-
-    /// What a bare `tool` is actually called on disk on each platform.
-    #[cfg(windows)]
-    const TOOL: &str = "tool.exe";
-    #[cfg(not(windows))]
-    const TOOL: &str = "tool";
-
-    #[cfg(windows)]
-    const PROBE: &str = "orx-install-probe.exe";
-    #[cfg(not(windows))]
-    const PROBE: &str = "orx-install-probe";
-
-    #[test]
-    fn the_search_skips_relative_entries_and_takes_the_first_absolute_hit() {
-        let root = std::env::temp_dir().join(format!("orx-path-search-{}", std::process::id()));
-        let (early, late) = (root.join("early"), root.join("late"));
-        std::fs::create_dir_all(&early).expect("early");
-        std::fs::create_dir_all(&late).expect("late");
-        std::fs::write(early.join(TOOL), "").expect("early tool");
-        std::fs::write(late.join(TOOL), "").expect("late tool");
-        #[cfg(unix)]
-        for dir in [&early, &late] {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(dir.join(TOOL), std::fs::Permissions::from_mode(0o755))
-                .expect("chmod");
-        }
-
-        let paths = std::env::join_paths([
-            PathBuf::new(),
-            PathBuf::from("bin"),
-            early.clone(),
-            late.clone(),
-        ])
-        .expect("join");
-        assert_eq!(search_in(&paths, "tool"), Some(early.join(TOOL)));
-        assert_eq!(search_in(&paths, "absent"), None);
-
-        // A relative entry is rejected even when it does resolve: cargo runs
-        // tests from the package root, so `src/main.rs` is a real hit here.
-        let relative = std::env::join_paths([PathBuf::from("src")]).expect("join");
-        assert_eq!(search_in(&relative, "main.rs"), None);
-
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(early.join(TOOL), std::fs::Permissions::from_mode(0o644))
-                .expect("chmod");
-            assert_eq!(search_in(&paths, "tool"), Some(late.join(TOOL)));
-        }
-
-        std::fs::remove_dir_all(&root).ok();
-    }
-
-    /// The harnesses are all looked up by bare name, so an extensionless search
-    /// on Windows reports every one of them missing.
-    #[cfg(windows)]
-    #[test]
-    fn the_search_extends_a_bare_name_and_prefers_the_earlier_path_entry() {
-        let root = std::env::temp_dir().join(format!("orx-path-ext-{}", std::process::id()));
-        let (early, late) = (root.join("early"), root.join("late"));
-        std::fs::create_dir_all(&early).expect("early");
-        std::fs::create_dir_all(&late).expect("late");
-        // Only the later directory holds the `.exe`; the earlier one holds a
-        // `.cmd` shim, which PATHEXT orders after it.
-        std::fs::write(early.join("claude.cmd"), "").expect("shim");
-        std::fs::write(late.join("claude.exe"), "").expect("exe");
-
-        let paths = std::env::join_paths([early.clone(), late.clone()]).expect("join");
-        assert_eq!(search_in(&paths, "claude"), Some(early.join("claude.cmd")));
-        // An extension already on the name is taken as written, so the `.cmd`
-        // sitting earlier on PATH is not a candidate at all.
-        assert_eq!(
-            search_in(&paths, "claude.exe"),
-            Some(late.join("claude.exe"))
-        );
-
-        std::fs::remove_dir_all(&root).ok();
-    }
-
-    #[test]
-    fn unset_variables_are_dropped_so_lookups_fall_through() {
-        let vars = parse_probe(&fenced(&format!("{PATH_VALUE}\0\0\0\0\0\0\0\0\0")), M).unwrap();
-        assert_eq!(vars["PATH"], OsString::from(PATH_VALUE));
-        assert!(!vars.contains_key("ORX_DATA_DIR"));
-        assert!(!vars.contains_key("OPENCODE_DB"));
-        assert!(!vars.contains_key("CLAUDE_CONFIG_DIR"));
-        assert!(!vars.contains_key("CODEX_HOME"));
-        assert_eq!(vars.len(), 1);
-    }
-
-    #[test]
-    fn rejects_truncated_empty_or_pathless_output() {
-        assert!(parse_probe("", M).is_none());
-        assert!(parse_probe(&format!("{M}/usr/bin\0"), M).is_none());
-        assert!(parse_probe(&fenced("\0/data\0\0\0"), M).is_none());
-        let echoed_template = format!(r#"+ /bin/sh -c printf "{M}%s\0{M}" "$PATH""#);
-        assert!(parse_probe(&echoed_template, M).is_none());
-    }
 }

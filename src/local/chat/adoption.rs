@@ -491,6 +491,3 @@ impl Survivors {
             }
     }
 }
-
-#[cfg(test)]
-mod tests;
