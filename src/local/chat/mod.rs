@@ -3285,6 +3285,19 @@ fn selected_slash_skills(
                     instructions,
                 });
             }
+        } else if let Some(skill) =
+            crate::local::agent_skills::skills(crate::local::agent_skills::SkillSet::Local)
+                .into_iter()
+                .find(|skill| skill.name == name)
+        {
+            seen.insert(name);
+            selected.push(SelectedSlashSkill::Builtin {
+                name: skill.name,
+                instructions: format!(
+                    "Use the bundled `{0}` skill: run `orx skill {0}` and follow it.",
+                    skill.name
+                ),
+            });
         } else if let Some(instructions) = crate::local::user_skills::instructions(
             &name,
             harness,

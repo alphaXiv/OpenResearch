@@ -128,14 +128,7 @@ pub fn instructions(name: &str, has_request: bool, github_enabled: bool) -> Opti
         .iter()
         .find(|skill| skill.name.eq_ignore_ascii_case(name))?;
     if skill.name == "lit-review" {
-        let after_open = skill
-            .template
-            .strip_prefix("---\n")
-            .or_else(|| skill.template.strip_prefix("---\r\n"))?;
-        let end = after_open.find("\n---")?;
-        let mut content = after_open[end + 4..]
-            .trim_start_matches(['\r', '\n'])
-            .to_string();
+        let mut content = super::user_skills::strip_frontmatter(skill.template)?.to_string();
         if !has_request {
             content.push_str("\n\nRequest context: ");
             content.push_str(skill.empty_request);

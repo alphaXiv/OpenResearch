@@ -94,10 +94,14 @@ pub async fn run(args: UpArgs) -> Result<()> {
         }
     }
     updates::await_replaced_parent();
-    let backend_lock = tokio::task::spawn_blocking(updates::BackendLock::acquire)
-        .await
-        .ok()
-        .flatten();
+    let backend_lock_path = updates::backend_lock_path();
+    let backend_lock = tokio::task::spawn_blocking({
+        let path = backend_lock_path.clone();
+        move || updates::BackendLock::acquire(path)
+    })
+    .await
+    .ok()
+    .flatten();
     if backend_lock.is_some() && updates::updated_exe_on_disk().await {
         drop(backend_lock);
         let err = updates::relaunch();
@@ -522,7 +526,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         if !state.reopen.load(Ordering::SeqCst) && !updates::updated_exe_on_disk().await {
             eprintln!("orx up: installing the update before restarting");
             let failures = updates::failure_count();
-            if let Err(err) = updates::apply_now().await {
+            if let Err(err) = updates::apply_now(false).await {
                 eprintln!("orx up: {err} Restarting on this version.");
             }
             if !updates::updated_exe_on_disk().await
@@ -531,6 +535,17 @@ pub async fn run(args: UpArgs) -> Result<()> {
             {
                 updates::record_attempt(false);
             }
+        }
+        let swap_settled =
+            tokio::task::spawn_blocking(move || updates::BackendLock::acquire(backend_lock_path))
+                .await
+                .ok()
+                .flatten();
+        if swap_settled.is_none() {
+            eprintln!(
+                "orx up: could not lock the install to wait out an update in progress; \
+                 restarting anyway"
+            );
         }
         eprintln!("orx up: restarting");
         let err = updates::relaunch();
@@ -2022,6 +2037,13 @@ async fn list_skills(Query(q): Query<SkillsQ>) -> ApiResult {
                 })
             })
             .collect();
+        for s in crate::local::agent_skills::skills(crate::local::agent_skills::SkillSet::Local) {
+            skills.push(json!({
+                "name": s.name,
+                "description": s.description(),
+                "source": "builtin",
+            }));
+        }
         for s in crate::local::user_skills::list_for_harness(q.harness.as_deref()) {
             skills.push(json!({
                 "name": if project_names.contains(&s.name) { format!("{}@u", s.name) } else { s.name },
@@ -2058,6 +2080,14 @@ async fn get_skill(Path(name): Path<String>, Query(q): Query<SkillsQ>) -> ApiRes
         false
     };
     if let Some(content) = crate::local::skills::instructions(&name, false, github_enabled) {
+        return Ok(Json(json!({ "name": name, "content": content })));
+    }
+    let bundled = crate::local::agent_skills::skills(crate::local::agent_skills::SkillSet::Local)
+        .into_iter()
+        .find(|skill| skill.name == name);
+    if let Some(content) =
+        bundled.and_then(|skill| crate::local::user_skills::strip_frontmatter(skill.content))
+    {
         return Ok(Json(json!({ "name": name, "content": content })));
     }
     let skill_name = name.clone();
@@ -7051,7 +7081,7 @@ async fn set_update_channel(Json(req): Json<SetUpdateChannelReq>) -> ApiResult {
 }
 
 async fn apply_update() -> ApiResult {
-    updates::apply_now().await?;
+    updates::apply_now(true).await?;
     Ok(Json(json!(updates::status())))
 }
 

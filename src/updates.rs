@@ -636,7 +636,6 @@ fn probe_writable(dir: &Path) -> std::io::Result<()> {
 
 pub(crate) enum Outcome {
     Done,
-    Contended,
     Deferred,
 }
 
@@ -988,10 +987,6 @@ pub fn record_attempt(succeeded: bool) {
 /// touching `failures`. Recording this as a *success* would reset the counter
 /// the real updater is about to increment — and losing that race is most likely
 /// precisely when the holder is slow because it is failing.
-pub fn record_contended() {
-    mutate_cache(|cache| cache.attempted_at = now_unix());
-}
-
 pub fn record_installed(version: &str, tag: &str) {
     mutate_cache(|cache| {
         cache.checked_at = now_unix();
@@ -1011,15 +1006,10 @@ pub fn updater_lock_path() -> PathBuf {
     crate::config::config_dir().join(format!("update-{channel}.lock"))
 }
 
+static UPDATER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 pub fn updater_running() -> bool {
-    std::fs::File::open(updater_lock_path()).is_ok_and(|file| match file.try_lock() {
-        Ok(()) => {
-            drop(crate::file_lock::FileLock::new(file));
-            false
-        }
-        Err(std::fs::TryLockError::WouldBlock) => true,
-        Err(std::fs::TryLockError::Error(_)) => false,
-    })
+    UPDATER.try_lock().is_err()
 }
 
 pub fn failure_count() -> u32 {
@@ -1028,6 +1018,7 @@ pub fn failure_count() -> u32 {
 
 pub fn record_deferred(version: &str, tag: &str) {
     mutate_cache(|cache| {
+        cache.attempted_at = now_unix();
         cache.checked_at = now_unix();
         cache.latest = version.to_string();
         cache.latest_tag = tag.to_string();
@@ -1118,6 +1109,9 @@ fn attempt_due(cache: Option<&CheckCache>) -> bool {
 }
 
 fn spawn_background_update() {
+    let Ok(in_flight) = UPDATER.try_lock() else {
+        return;
+    };
     let Ok(mut cmd) = updater_command() else {
         return;
     };
@@ -1125,6 +1119,7 @@ fn spawn_background_update() {
         .stderr(std::process::Stdio::null());
     if let Ok(mut child) = cmd.spawn() {
         tokio::spawn(async move {
+            let _in_flight = in_flight;
             let _ = child.wait().await;
         });
     }
@@ -1386,7 +1381,7 @@ pub fn deferred_update_due() -> bool {
     }) && !updater_running()
 }
 
-fn backend_lock_path() -> Option<PathBuf> {
+pub fn backend_lock_path() -> Option<PathBuf> {
     let target = match current_channel().ok()? {
         InstallChannel::AppBundle(root) | InstallChannel::AppImage(root) => root.clone(),
         _ => current_exe().ok()?,
@@ -1427,8 +1422,8 @@ pub struct BackendLock {
 }
 
 impl BackendLock {
-    pub fn acquire() -> Option<Self> {
-        let file = open_lock(backend_lock_path())?;
+    pub fn acquire(path: Option<PathBuf>) -> Option<Self> {
+        let file = open_lock(path)?;
         file.lock_shared().ok()?;
         Some(Self {
             _file: crate::file_lock::FileLock::new(file),
@@ -1450,6 +1445,121 @@ pub fn claim_install(target: &UpdateTarget) -> Option<InstallClaim> {
         }),
         Err(std::fs::TryLockError::WouldBlock) => None,
         Err(std::fs::TryLockError::Error(_)) => Some(InstallClaim { _file: None }),
+    }
+}
+
+pub(crate) fn swap_locked<T>(
+    target: &UpdateTarget,
+    step: impl FnOnce(bool) -> Result<T>,
+) -> Result<T> {
+    let path = updater_lock_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| anyhow!("Could not create {}: {e}", parent.display()))?;
+    }
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(|e| anyhow!("Could not open {}: {e}", path.display()))?;
+    file.lock()
+        .map_err(|e| anyhow!("Could not lock {}: {e}", path.display()))?;
+    let _lock = crate::file_lock::FileLock::new(file);
+
+    let claim = claim_install(target);
+    step(claim.is_none())
+}
+
+pub(crate) enum Settled {
+    Installed(Version),
+    Deferred(Version),
+    Superseded,
+}
+
+pub(crate) fn settle_stage(
+    target: &UpdateTarget,
+    staged: &Path,
+    scratch: Option<&Path>,
+    current: &Version,
+    install: impl FnOnce() -> Result<()>,
+) -> Result<Settled> {
+    let settled = swap_locked(target, |backend_running| {
+        if let Some(scratch) = scratch {
+            publish_stage(scratch, staged, current)?;
+        }
+
+        let Some((version, tag)) = staged_release(staged, current) else {
+            return Ok(Settled::Superseded);
+        };
+        if installed_at_least(current, &version, &tag) {
+            let _ = std::fs::remove_dir_all(staged);
+            return Ok(Settled::Superseded);
+        }
+        if backend_running {
+            record_deferred(&version.to_string(), &tag);
+            return Ok(Settled::Deferred(version));
+        }
+
+        install()?;
+        let _ = std::fs::remove_dir_all(staged);
+        record_installed(&version.to_string(), &tag);
+        Ok(Settled::Installed(version))
+    });
+    if let Some(scratch) = scratch {
+        let _ = std::fs::remove_dir_all(scratch);
+    }
+    settled
+}
+
+fn publish_stage(scratch: &Path, staged: &Path, current: &Version) -> Result<()> {
+    let Some((version, tag)) = staged_release(scratch, current) else {
+        return Ok(());
+    };
+    let held = staged_release(staged, current);
+    if held.is_some_and(|(held, held_tag)| !newer_release(&version, &tag, &held, &held_tag)) {
+        return Ok(());
+    }
+    let _ = std::fs::remove_dir_all(staged);
+    std::fs::rename(scratch, staged)
+        .map_err(|e| anyhow!("Could not stage the update at {}: {e}", staged.display()))
+}
+
+pub(crate) fn installed_at_least(current: &Version, version: &Version, tag: &str) -> bool {
+    let cache = read_cache().unwrap_or_default();
+    Version::parse(&cache.installed_version).is_ok_and(|installed| {
+        release_available(current, &installed, &cache.installed_tag)
+            && !newer_release(version, tag, &installed, &cache.installed_tag)
+    })
+}
+
+fn newer_release(version: &Version, tag: &str, than: &Version, than_tag: &str) -> bool {
+    let running = than_tag.starts_with("canary-").then_some(than_tag);
+    desktop_release_available(than, version, running, tag)
+}
+
+pub(crate) fn sweep_stale(dir: &Path, ours: impl Fn(&str) -> bool) {
+    const MIN_AGE: Duration = Duration::from_secs(60 * 60);
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if !ours(&entry.file_name().to_string_lossy()) {
+            continue;
+        }
+        let stale = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|m| m.elapsed().is_ok_and(|age| age >= MIN_AGE));
+        if !stale {
+            continue;
+        }
+        let path = entry.path();
+        let _ = if path.is_dir() {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
     }
 }
 
@@ -1613,14 +1723,35 @@ async fn fetch_app_manifest<T: serde::de::DeserializeOwned>(
     Ok(Some(serde_json::from_str(&res.text().await?)?))
 }
 
-pub async fn apply_now() -> Result<()> {
+pub async fn apply_now(wait_for_in_flight: bool) -> Result<()> {
     if opted_out() {
         return Err(anyhow!(
             "Updates are switched off for this install (ORX_NO_UPDATE_CHECK / \
              OPENRESEARCH_CLI_DISABLE_UPDATE)."
         ));
     }
-    let out = tokio::time::timeout(APPLY_NOW_TIMEOUT, updater_command()?.output())
+    let mut cmd = updater_command()?;
+    cmd.stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let run = async {
+        let in_flight = if wait_for_in_flight {
+            Some(UPDATER.lock().await)
+        } else {
+            UPDATER.try_lock().ok()
+        };
+        let child = cmd
+            .spawn()
+            .map_err(|e| anyhow!("Could not start the updater: {e}"))?;
+        let (done, out) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let _in_flight = in_flight;
+            let _ = done.send(child.wait_with_output().await);
+        });
+        out.await
+            .map_err(|_| anyhow!("The updater's output was lost."))?
+            .map_err(|e| anyhow!("Could not wait for the updater: {e}"))
+    };
+    let out = tokio::time::timeout(APPLY_NOW_TIMEOUT, run)
         .await
         .map_err(|_| {
             anyhow!(
@@ -1628,8 +1759,7 @@ pub async fn apply_now() -> Result<()> {
                  reopen Settings to see the result.",
                 APPLY_NOW_TIMEOUT.as_secs() / 60
             )
-        })?
-        .map_err(|e| anyhow!("Could not start the updater: {e}"))?;
+        })??;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         let detail = stderr.trim();
