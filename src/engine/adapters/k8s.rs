@@ -1,8 +1,8 @@
 use super::api::{self, Api};
-use crate::sync_ext::LockExt;
 use crate::engine::*;
 use crate::error::{anyhow, Result};
 use crate::jobs::kubernetes as k8s;
+use crate::sync_ext::LockExt;
 use async_trait::async_trait;
 use futures::future::{BoxFuture, FutureExt as _, Shared};
 use std::collections::HashMap;
@@ -356,8 +356,7 @@ fn launch_spec(run: &str) -> Result<k8s::ManifestSpec> {
 }
 
 fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock_or_recover()
+    mutex.lock_or_recover()
 }
 
 #[cfg(test)]
