@@ -40,7 +40,7 @@ async function freePort() {
  * replaces the executable. `appWindow` starts the server as the desktop window does, with the test
  * holding its stdin as the window's lease.
  */
-export async function startOrx({ agent, outside, claude, env: extra = {}, ownBuild, appWindow }: { agent: Agent; outside: Outside; claude?: string; env?: Record<string, string>; ownBuild?: boolean; appWindow?: boolean }) {
+export async function startOrx({ agent, outside, claude, env: extra = {}, ownBuild, appWindow, prewarm }: { agent: Agent; outside: Outside; claude?: string; env?: Record<string, string>; ownBuild?: boolean; appWindow?: boolean; prewarm?: boolean }) {
   // Short and outside the checkout: orx keeps Unix sockets under its data directory.
   const root = realpathSync(mkdtempSync('/tmp/orx-e2e-'))
   const home = path.join(root, 'home')
@@ -73,6 +73,7 @@ export async function startOrx({ agent, outside, claude, env: extra = {}, ownBui
     // Debug builds divide run supervision and turn-lease timers by this: a crashed turn's lease
     // lapses in 3 s instead of a minute.
     ORX_TEST_SPEEDUP: String(SPEEDUP),
+    ...(prewarm ? {} : { ORX_SKIP_DEMO_PREWARM: '1' }),
     ORX_E2E_AGENT: agent.url,
     ORX_E2E_AGENT_LOG: path.join(root, 'agent.log'),
     ...extra,
@@ -135,6 +136,8 @@ export async function startOrx({ agent, outside, claude, env: extra = {}, ownBui
     pid: () => child?.pid,
     /** Where the server keeps its settings and update state. */
     config: path.join(env.XDG_CONFIG_HOME, 'openresearch'),
+    /** Where the server keeps its store, worktrees and attachments. */
+    data: path.join(env.XDG_DATA_HOME, 'openresearch'),
     agentLog: env.ORX_E2E_AGENT_LOG,
     /** Connects the fake agent and finishes onboarding with it, as the onboarding screens do. */
     async onboard() {

@@ -101,17 +101,6 @@ impl Store {
         )? > 0)
     }
 
-    /// Every version of the chat's report, oldest first, as when it was written and its body.
-    #[cfg(test)]
-    pub(crate) fn chat_report_versions(&self, chat: &str) -> Result<Vec<(i64, String)>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT written_at, body FROM chat_report_versions WHERE chat_session_id = ?1
-             ORDER BY id",
-        )?;
-        let rows = stmt.query_map([chat], |row| Ok((row.get(0)?, row.get(1)?)))?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
-    }
-
     /// Keeps `note` for the chat's next update unless the user turned its report off, and makes an
     /// open report due now.
     pub(crate) fn chat_report_due(&self, chat: &str, note: Option<&str>, now: i64) -> Result<()> {

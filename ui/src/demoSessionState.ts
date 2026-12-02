@@ -3,7 +3,7 @@ const READ_SESSIONS_KEY = "orx:demo-read-sessions";
 export function loadReadDemoSessions(): Set<string> {
   try {
     const value: unknown = JSON.parse(sessionStorage.getItem(READ_SESSIONS_KEY) ?? "[]");
-    return new Set(Array.isArray(value) ? value.filter((id) => typeof id === "string") : []);
+    return new Set(Array.isArray(value) ? value.filter((id: unknown): id is string => typeof id === "string") : []);
   } catch {
     return new Set();
   }

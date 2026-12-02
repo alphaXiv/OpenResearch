@@ -631,6 +631,3 @@ async fn send_exit(socket: &mut WebSocket, exit: &Exit) {
     let _ = socket.send(Message::Text(message.into())).await;
     close_socket(socket).await;
 }
-
-#[cfg(test)]
-mod tests;

@@ -65,7 +65,7 @@ function isFenceStart(text: string, index: number): boolean {
 }
 
 function fencedRegionEnd(text: string, index: number): number {
-  const character = text[index]!;
+  const character = text[index];
   const openingLength = runLength(text, index, character);
   const openingLineStart = text.lastIndexOf("\n", index - 1) + 1;
   const openingLineEnd = text.indexOf("\n", index);
@@ -112,7 +112,7 @@ function mentionRegionEnd(text: string, index: number, allowUnclosed: boolean): 
   if (!/^<(?:file|run)\b/i.test(text.slice(index))) return null;
   let quote: string | null = null;
   for (let cursor = index + 1; cursor < text.length; cursor += 1) {
-    const character = text[cursor]!;
+    const character = text[cursor];
     if (quote) {
       if (character === quote && text[cursor - 1] !== "\\") quote = null;
     } else if (character === '"' || character === "'") {
@@ -153,9 +153,9 @@ export function normalizeCurrencyDollars(
   const protectedMath = new Set<number>();
 
   for (let position = 0; position < dollars.length; position += 1) {
-    const index = dollars[position]!;
+    const index = dollars[position];
     if (protectedMath.has(index)) continue;
-    const next = dollars[position + 1];
+    const next = dollars.at(position + 1);
     const amount = CURRENCY_AMOUNT.exec(text.slice(index + 1));
 
     if (!amount) {
@@ -203,8 +203,8 @@ export function normalizeCurrencyDollars(
     }
   }
   for (let index = 0; index + 1 < flowCandidates.length; index += 2) {
-    mathFlowTriples.add(flowCandidates[index]!);
-    mathFlowTriples.add(flowCandidates[index + 1]!);
+    mathFlowTriples.add(flowCandidates[index]);
+    mathFlowTriples.add(flowCandidates[index + 1]);
   }
 
   const standaloneTriples = new Set<number>();

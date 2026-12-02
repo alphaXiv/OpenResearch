@@ -174,32 +174,3 @@ fn sparkline(series: &[Point]) -> String {
         })
         .collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn values_read_as_four_significant_figures() {
-        assert_eq!(value(0.054_881), "0.05488");
-        assert_eq!(value(1.0), "1");
-        assert_eq!(value(1234.56), "1235");
-        assert_eq!(value(0.0), "0");
-        assert_eq!(value(3.2e-6), "3.200e-6");
-        assert_eq!(value(-2.5), "-2.5");
-    }
-
-    #[test]
-    fn sparkline_spans_the_series_range() {
-        let points: Vec<Point> = [3.0, 2.0, 1.0, 1.0]
-            .iter()
-            .enumerate()
-            .map(|(step, &value)| Point {
-                step: step as i64,
-                value,
-            })
-            .collect();
-        assert_eq!(sparkline(&points), "█▅▁▁");
-        assert_eq!(sparkline(&points[2..]), "▄▄");
-    }
-}

@@ -128,7 +128,7 @@ function EnvRequestForm({
                 type={variable.secret ? "password" : "text"}
                 value={value}
                 onChange={(event) => {
-                  const value = event.currentTarget.value;
+                  const { value } = event.currentTarget;
                   setValues((all) => new Map(all).set(variable.name, value));
                 }}
                 placeholder={variable.example}
@@ -224,7 +224,7 @@ function EnvRequestRecord({ variables, approved }: { variables: EnvRequestVar[];
     <div className="flex flex-col gap-1 py-1 text-base text-subtext">
       {approved === undefined ? (
         <div className="flex items-center gap-2"><KeyRound size={16} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />{m.chat_env_ended()}</div>
-      ) : approved === false ? (
+      ) : ! approved ? (
         <div className="flex items-center gap-2"><KeyRound size={16} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />{m.chat_env_declined()}</div>
       ) : lines.map((text) => (
         <div key={text} className="flex items-center gap-2"><KeyRound size={16} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />{text}</div>

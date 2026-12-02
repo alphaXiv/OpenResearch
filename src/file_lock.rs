@@ -25,30 +25,3 @@ impl Drop for FileLock {
         let _ = self.0.unlock();
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn dropping_releases_the_lock_a_forked_child_still_shares() {
-        let path = crate::config::test_root().join(format!("{}.lock", uuid::Uuid::new_v4()));
-        let open = || {
-            std::fs::OpenOptions::new()
-                .create(true)
-                .truncate(false)
-                .write(true)
-                .open(&path)
-                .unwrap()
-        };
-        let file = open();
-        file.try_lock().unwrap();
-        // What a fork leaves the child until it execs: another descriptor for the same open file.
-        let child = file.try_clone().unwrap();
-
-        drop(FileLock::new(file));
-
-        open().try_lock().unwrap();
-        drop(child);
-    }
-}

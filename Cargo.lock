@@ -2841,11 +2841,9 @@ dependencies = [
  "cc",
  "fd-lock",
  "libc",
- "orx-host",
  "orx-host-proto",
  "orx-keep",
  "orx-signals",
- "orx-test-support",
  "serde",
  "serde_json",
  "sha2",
@@ -2890,7 +2888,6 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "libc",
- "sha2",
  "socket2",
  "tempfile",
 ]

@@ -64,10 +64,11 @@ const TOKEN = /\{([^{}]+)\}/g;
 export const tokensOf = (template: string) => new Set([...template.matchAll(TOKEN)].map((match) => match[1]));
 
 /** A watcher's sentence with each token filled from the live values; `**` marks stay for the renderer. */
-export function fillSentence(template: string, bindings: Bindings, signals: Signals): string {
+export function fillSentence(template: string, bindings: Bindings, signals: Partial<Signals>): string {
   const lineCount = /^\*\*\{(count:"(?:[^"\\]|\\.)*")\}\*\* lines (?:of output|like "([\s\S]*)") so far\.$/u.exec(template);
   if (lineCount) {
-    const [, key, pattern] = lineCount;
+    const [, key] = lineCount;
+    const pattern = lineCount.at(2);
     const value = bindings[key];
     if (typeof value === "number") {
       const one = new Intl.PluralRules(getLocale()).select(value) === "one";
@@ -85,7 +86,7 @@ export function fillSentence(template: string, bindings: Bindings, signals: Sign
 
   const labels = [...tokensOf(text)].flatMap((key) => {
     const name = key.replace(/\.vs$/u, "");
-    const label = Object.hasOwn(signals, name) ? signals[name].label ?? name : "";
+    const label = Object.hasOwn(signals, name) ? signals[name]!.label ?? name : "";
     return label ? [label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")] : [];
   });
   const literalLabel = labels.length

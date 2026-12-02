@@ -10,6 +10,8 @@ Playwright worker ─┬─ browser ──────────────�
                    │                           PATH=/usr/bin:/bin:/usr/sbin:/sbin
                    ├─ agent scripts ◄── turn ── fake ACP agent (src/fake-agent.ts), which
                    │   (src/agent.ts)   holds    orx spawns as it spawns any ACP agent
+                   ├─ run scripts  ◄─── run ─── fake local run (src/fake-run.ts), which
+                   │   (src/run.ts)     holds    orx-host runs as an experiment command
                    └─ outside ◄──────────────── OPENRESEARCH_API_URL, and HTTP(S)_PROXY for
                        (src/outside.ts)          everything else, refused and recorded
 ```
@@ -38,7 +40,10 @@ Import `test`, `expect`, `send` and `composer` from `src/test.ts`.
   next prompt containing `match`: `say`, `think`, `run` (a shell command through orx's terminal),
   `hold` and `exit`. A test fails if a script went unused or a prompt matched none.
 - **Hold instead of timing.** `await agent.reached(name)` waits until the turn stops at
-  `{ hold: name }`; `agent.release(name)` lets it go on. Assert what the page shows in between.
+  `{ hold: name }`; `agent.release(name)` lets it go on. Local experiment runs use the same
+  pattern via `runs.script(steps)`, `await runs.reached(name)` and `runs.release(name)` — never
+  `mkfifo` or sleeps. Assert what the page shows in between.
+- **No uncaught browser errors.** Any `pageerror` fails the test automatically.
 - **Arrange through the API, act in the browser.** `orx.onboard()` and `orx.createProject()`
   set up what the test is not about, through the routes the dashboard calls; the journey itself
   clicks and types.
@@ -46,10 +51,12 @@ Import `test`, `expect`, `send` and `composer` from `src/test.ts`.
   `listedEgress` in `src/outside.ts` does not name. A new kind of traffic is a product decision: list it in
   [arc/storage.md](../arc/storage.md) first; a new host for a listed kind goes in `listedEgress` alone.
 
-`lint.ts` rejects the ways a spec hides a race, as alphaXiv's `no-e2e-race-hiding` does: no
-`waitForTimeout` or sleeps, no `toPass` retries, no `networkidle`, no `force: true`, no serial
-mode, no unconditional skip. Wait for state; when the product itself waits on a timer, give that
-one assertion a timeout and say which timer.
+`lint.ts` rejects the ways a spec hides a race or mocks the app, as alphaXiv's
+`no-e2e-race-hiding` does: no `waitForTimeout` or sleeps (including `setTimeout` inside inline
+payload strings), no `mkfifo`, no `route.fulfill`, no ad-hoc `.shots` / `ORX_E2E_SHOTS` captures,
+no `toPass` retries, no `networkidle`, no `force: true`, no serial mode, no unconditional skip.
+Wait for state; when the product itself waits on a timer, give that one assertion a timeout and
+say which timer.
 
 ## Why not the desktop window
 

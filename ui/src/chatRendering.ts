@@ -1,4 +1,4 @@
-import type { ChatMessage, ChatPart, ChatSession } from "./api";
+import type { ChatMessage, ChatPart } from "./api";
 import { LOCAL_ERROR_PART_ID } from "./queries/chatState.ts";
 
 export function isParentUpdate(part: ChatPart): boolean {
@@ -25,7 +25,7 @@ export function agentTranscript(messages: ChatMessage[], eventId: string): ChatP
   if (isParentUpdate(selected)) return selected;
   const threadIds = (part: ChatPart): string[] => {
     const ids = part.state?.input?.agentThreadIds;
-    return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
+    return Array.isArray(ids) ? ids.filter((id: unknown): id is string => typeof id === "string") : [];
   };
   const targets = threadIds(selected);
   if (targets.length === 0) return selected;
@@ -52,7 +52,7 @@ export function agentTranscript(messages: ChatMessage[], eventId: string): ChatP
 
 export function hasPendingInput(messages: ChatMessage[], busy: boolean): boolean {
   return messages.some((message) => message.parts.some((part) => {
-    const prompt = part.prompt;
+    const { prompt } = part;
     return part.type === "prompt" && prompt && !prompt.resolved
       && (prompt.nativeId ? busy : prompt.kind === "question");
   }));
@@ -76,7 +76,8 @@ export function questionReplies(messages: ChatMessage[]): QuestionReplies {
   for (const part of messages.flatMap((message) => message.parts)) {
     const questions = part.type === "tool" && part.state?.input?.questions;
     if (!Array.isArray(questions)) continue;
-    for (const question of questions) {
+    const items: unknown[] = questions;
+    for (const question of items) {
       if (question && typeof question === "object" && "header" in question && typeof question.header === "string"
         && "question" in question && typeof question.question === "string") {
         originalQuestions.set(`${question.header}\n\n${question.question}`, question.question);
@@ -97,7 +98,7 @@ export function questionReplies(messages: ChatMessage[]): QuestionReplies {
       continue;
     }
     for (const part of message.parts) {
-      const prompt = part.prompt;
+      const { prompt } = part;
       if (prompt?.kind === "question" && prompt.question) {
         questionById.set(part.id, originalQuestions.get(prompt.question) ?? prompt.question);
       }
@@ -130,8 +131,8 @@ export function questionsInPlace(messages: ChatMessage[]): ChatMessage[] {
     }
   }
   for (const message of messages) {
-    const [only, ...rest] = message.parts;
-    const isCard = rest.length === 0 && only?.prompt?.kind === "question" && only.id.startsWith("perm_");
+    const only = message.parts.length === 1 ? message.parts[0] : undefined;
+    const isCard = only?.prompt?.kind === "question" && only.id.startsWith("perm_");
     // One question of a batch is `perm_{toolId}_{index}`.
     const cardId = isCard ? only.id.slice("perm_".length) : "";
     const toolId = toolOwners.has(cardId) ? cardId : cardId.replace(/_\d+$/, "");
@@ -232,19 +233,6 @@ export function streamTailIsText(messages: ChatMessage[]): boolean {
   return false;
 }
 
-export function unreadAfterBusyChange(
-  current: ReadonlySet<string>, previousBusy: ReadonlySet<string>, busy: ReadonlySet<string>,
-  sessions: ChatSession[], visibleSessionId: string | null,
-): ReadonlySet<string> {
-  const finished = [...previousBusy].filter((id) => !busy.has(id)
-    && sessions.some((session) => session.id === id) && id !== visibleSessionId);
-  if (finished.length === 0 && !(visibleSessionId && current.has(visibleSessionId))) return current;
-  const next = new Set(current);
-  for (const id of finished) next.add(id);
-  if (visibleSessionId) next.delete(visibleSessionId);
-  return next;
-}
-
 function finalAnswerIndex(parts: ChatPart[], streaming: boolean): number {
   let finalIndex = parts.findIndex((part) => part.type === "text" && part.phase === "final_answer" && (streaming || partIsVisible(part)));
   if (finalIndex < 0 && !streaming && !parts.some((part) => part.phase)) {
@@ -277,7 +265,7 @@ export function groupResponseMessages(messages: ChatMessage[], previousGroups: C
     const providerChanged = message.parts.some((part) => part.tool === "provider_switch")
       || previous?.[0].parts.some((part) => part.tool === "provider_switch");
     if (message.role === "assistant" && previous?.[0].role === "assistant" && !providerChanged
-      && message.parts[0]?.id !== LOCAL_ERROR_PART_ID
+      && message.parts.at(0)?.id !== LOCAL_ERROR_PART_ID
       && finalAnswerIndex(previous[previous.length - 1].parts, false) < 0) {
       previous.push(message);
     } else {
@@ -285,7 +273,7 @@ export function groupResponseMessages(messages: ChatMessage[], previousGroups: C
     }
   }
   return groups.map((group, index) => {
-    const previous = previousGroups[index];
+    const previous = previousGroups.at(index);
     return previous?.length === group.length && group.every((message, i) => message === previous[i])
       ? previous : group;
   });
@@ -296,17 +284,18 @@ export function splitResponseParts(messages: ChatMessage[], streaming: boolean, 
   // A standalone approval would otherwise displace the answer and collapse the activity above it.
   const approvals: ChatPart[] = [];
   const responseMessages = messages.flatMap((original) => {
-    let hasApproval = false;
+    const isApproval = (part: ChatPart) => part.type === "prompt" && part.prompt?.kind === "permission";
+    const hasApproval = original.parts.some(isApproval);
     const parts = original.parts.filter((part) => {
-      if (part.type === "prompt" && part.prompt?.kind === "permission") {
-        hasApproval = true;
+      if (isApproval(part)) {
         if (partIsVisible(part)) approvals.push(part);
         return false;
       }
       if (part.type !== "tool" || !["question", "askuserquestion", "request_user_input", "request_user_input_async"].includes(part.tool?.toLowerCase() ?? "")) return true;
       const asked = part.state?.input?.questions;
       if (!Array.isArray(asked) || asked.length === 0) return true;
-      const represented = asked.every((item) => {
+      const items: unknown[] = asked;
+      const represented = items.every((item) => {
         if (!item || typeof item !== "object") return false;
         const text = "question" in item ? item.question : "title" in item ? item.title : undefined;
         return typeof text === "string" && questions.some((question) => question.prompt?.question?.split(/\n\s*\n/).includes(text));
@@ -391,7 +380,7 @@ export function transcriptMarkdown(
     return [`## ${message.role === "user" ? labels.user : labels.assistant}\n\n${text}`];
   });
   if (sections.length === 0) return null;
-  return [`# ${title}`, ...sections].join("\n\n") + "\n";
+  return `${[`# ${title}`, ...sections].join("\n\n")}\n`;
 }
 
 export function transcriptFileName(title: string): string {

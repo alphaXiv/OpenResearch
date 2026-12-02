@@ -37,7 +37,7 @@ orx create-experiment --title "Baseline"
 # Child node branched from an existing experiment.
 orx create-experiment --title "Larger batch" \
   --parent <localExperimentId> \
-  --description "Increase batch size and compare throughput and loss."
+  --description "Is training input-bound? Double the batch size and compare throughput and loss."
 
 # Explicit additional root when the project already has one.
 orx create-experiment --title "Alternative baseline" --baseline
@@ -49,8 +49,8 @@ orx create-experiment --title "Alternative baseline" --baseline
   command. Vary code or configuration on the child; keep the command fixed.
 - `--title` is what the user reads beside the node's progress among its
   siblings: short, the setting that varies first ("Depth 4 at 2e15 FLOPs").
-- `--description` should state the concrete change and measurement the node
-  owes.
+- `--description` says in two or three sentences why the node exists and the
+  change it makes (see `orx-experiment-tree`).
 - Before a baseline's first run, declare its stages, report its measures and
   set its view (`orx-experiment-runs`).
 - Commit the node's branch before launching. Runs use an immutable archive of

@@ -111,8 +111,8 @@ async function assembleDocument(
   }
   await inlineAssets(assets, signal);
 
-  // Followed in place, an outbound link turns the pane into a chromeless browser
-  // with no way back.
+  // For clicks LINK_SCRIPT can't take (a middle click, a CSP that blocks it):
+  // followed in place, an outbound link leaves the pane a browser with no way back.
   for (const anchor of doc.querySelectorAll("a[href]")) {
     const href = anchor.getAttribute("href");
     if (!href || !isExternalMarkdownTarget(href)) continue;
@@ -136,6 +136,29 @@ async function assembleDocument(
   // mode. The name alone: no generated report turns on a legacy identifier.
   return `${doc.doctype ? `<!DOCTYPE ${doc.doctype.name}>` : ""}${doc.documentElement.outerHTML}`;
 }
+
+const OPENABLE = /^(https?|mailto):/i;
+
+/** Hands link clicks to the dashboard: a popup would inherit the sandbox, and a relative link has no base. */
+const LINK_SCRIPT = `<script>
+  // Without navigator.userActivation the dashboard refuses every link, so leave them to the browser.
+  if (navigator.userActivation) window.addEventListener("click", (event) => {
+    const anchor = event.target instanceof Element ? event.target.closest("a[href]") : null;
+    if (!anchor || event.defaultPrevented || event.button !== 0 || anchor.hasAttribute("download")) return;
+    const raw = anchor.getAttribute("href");
+    if (!raw || raw.startsWith("#")) return;
+    // Absolute only under the page's own http(s) base; an SVG link's href is an object.
+    const href = /^https?:/i.test(anchor.href) ? anchor.href : raw;
+    if (/^[a-z][a-z0-9+.-]*:/i.test(href) && !${OPENABLE}.test(href)) return;
+    // A page's own \`var parent\` replaces window.parent; the browser then handles the click.
+    try {
+      // The dashboard takes links only from its focused frame, and a plot's drag layer cancels that focus.
+      window.focus();
+      window.parent.postMessage({type: "orx-html-link", href}, "*");
+      event.preventDefault();
+    } catch {}
+  });
+</script>`;
 
 /** The whole file: the loaded body, or a refetch of it when the read cap
  * truncated it — a self-contained plot easily runs past 512 KB, and half a
@@ -168,6 +191,7 @@ export function HtmlPreview({
   url,
   name,
   resolveSrc,
+  onOpenLink,
   fitContent = false,
 }: {
   html: string;
@@ -177,9 +201,11 @@ export function HtmlPreview({
   /** Names the frame for a screen reader rotoring between open tabs. */
   name: string;
   resolveSrc: (src: string) => string | null;
+  /** Opens a relative link, still as the document wrote it. */
+  onOpenLink?: (href: string) => void;
   fitContent?: boolean;
 }) {
-  const prepared = useMemo<{ page: { source: string; partial: boolean } | null }>(() => ({ page: null }), [html, truncated, url, resolveSrc, fitContent]);
+  const prepared = useMemo<{ inputs: unknown[]; page: { source: string; partial: boolean } | null }>(() => ({ inputs: [html, truncated, url, resolveSrc, fitContent], page: null }), [html, truncated, url, resolveSrc, fitContent]);
   const [page, setPage] = useState<{ source: string; partial: boolean } | null>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
@@ -188,10 +214,27 @@ export function HtmlPreview({
     choices: { id: string; label: string }[]; value: string; left: number; top: number; width: number;
   } | null>(null);
 
+  const onOpenLinkRef = useRef(onOpenLink);
+  onOpenLinkRef.current = onOpenLink;
+  useEffect(() => {
+    const follow = ({ source, data }: MessageEvent<unknown>) => {
+      if (source !== frame.current?.contentWindow || typeof data !== "object" || data === null
+        || !("type" in data) || data.type !== "orx-html-link" || !("href" in data) || typeof data.href !== "string") return;
+      // The frame's scripts can post this unprompted: a click in it both focuses it and activates this page.
+      // Older WebKit has no userActivation: refuse rather than trust the frame.
+      if (document.activeElement !== frame.current || !("userActivation" in navigator) || !navigator.userActivation.isActive) return;
+      const href = withScheme(data.href);
+      if (OPENABLE.test(href)) window.open(href, "_blank", "noopener,noreferrer");
+      else if (!isExternalMarkdownTarget(href)) onOpenLinkRef.current?.(href);
+    };
+    window.addEventListener("message", follow);
+    return () => window.removeEventListener("message", follow);
+  }, []);
+
   useEffect(() => {
     if (!fitContent) return;
-    const resize = (event: MessageEvent) => {
-      const data: unknown = event.data;
+    const resize = (event: MessageEvent<unknown>) => {
+      const { data } = event;
       if (event.source !== frame.current?.contentWindow || typeof data !== "object" || data === null) return;
       if ("type" in data && data.type === "orx-html-size" && "height" in data) {
         const nextHeight = inlineHtmlHeight(data.height);
@@ -203,7 +246,8 @@ export function HtmlPreview({
         && "top" in data && typeof data.top === "number" && Number.isFinite(data.top)
         && "width" in data && typeof data.width === "number" && Number.isFinite(data.width) && data.width > 0) {
         const choices: { id: string; label: string }[] = [];
-        for (const choice of data.choices) {
+        const candidates: unknown[] = data.choices;
+        for (const choice of candidates) {
           if (typeof choice !== "object" || choice === null || !("id" in choice) || typeof choice.id !== "string"
             || !("label" in choice) || typeof choice.label !== "string") return;
           choices.push({ id: choice.id, label: choice.label });
@@ -222,9 +266,9 @@ export function HtmlPreview({
     setPage(null);
     setHeight(360);
     setMetricPicker(null);
-    completeSource(html, truncated, url, controller.signal)
+    void completeSource(html, truncated, url, controller.signal)
       .then(async ({ text, partial }) => ({
-        source: await assembleDocument(text, resolveSrc, controller.signal) + (fitContent ? `<script>
+        source: await assembleDocument(text, resolveSrc, controller.signal) + LINK_SCRIPT + (fitContent ? `<script>
           new ResizeObserver(() => parent.postMessage({type: "orx-html-size", height: document.body.scrollHeight}, "*")).observe(document.body);
           const metricSelect = document.querySelector('#metrics');
           if (document.querySelector('#data') && document.querySelector('#chart') && metricSelect instanceof HTMLSelectElement && metricSelect.options.length > 1) {
@@ -260,7 +304,7 @@ export function HtmlPreview({
     if (!element || !iframe) return;
     const resize = () => {
       const width = element.clientWidth;
-      const height = iframe.getBoundingClientRect().height;
+      const { height } = iframe.getBoundingClientRect();
       // A hidden workspace keeps the report's last usable viewport.
       if (width > 0) iframe.style.width = `${width}px`;
       if (!fitContent && height > 0) iframe.style.height = `${height}px`;
@@ -304,9 +348,9 @@ export function HtmlPreview({
           className={`block min-h-0 w-full border-0 bg-white ${fitContent ? "shrink-0" : "flex-1"}`}
           title={m.file_viewer_html_preview({ name: ltr(name) })}
           // Never allow-same-origin: it would hand a repo's or an agent's HTML
-          // this page's origin and the unauthenticated loopback API. Popups so a
-          // report's links open (they inherit the sandbox, having no
-          // allow-popups-to-escape-sandbox), downloads so plot toolbars save.
+          // this page's origin and the unauthenticated loopback API. Popups for
+          // the links LINK_SCRIPT can't take (they inherit the sandbox),
+          // downloads so plot toolbars save.
           sandbox="allow-scripts allow-popups allow-downloads"
           referrerPolicy="no-referrer"
           srcDoc={page.source}

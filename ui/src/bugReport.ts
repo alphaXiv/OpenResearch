@@ -13,7 +13,7 @@ export const devCheckoutQuery = queryOptions({
   queryKey: ["dev-checkout"],
   queryFn: async (): Promise<DevCheckout> => {
     const res = await fetch("/__dev/commit?pr", { headers: { accept: "application/json" } });
-    const body = await res.json();
+    const body = (await res.json()) as DevCheckout & { error?: string };
     if (!res.ok) throw new Error(body.error);
     return body;
   },

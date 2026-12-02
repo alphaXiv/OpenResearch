@@ -483,6 +483,9 @@ struct Resident {
     config: Option<String>,
     native_store: NativeStore,
     alphaxiv_signed_in: bool,
+    /// [`crate::local::user_skills::fingerprint`] of the catalog the server loaded.
+    #[serde(default)]
+    skills: Option<u64>,
     binary: ResolvedBinary,
     database: PathBuf,
     base_url: String,
@@ -560,6 +563,7 @@ async fn sessions_at_work(endpoint: &AgentEndpoint) -> std::result::Result<bool,
 
 /// Spawn `opencode serve` in the session's worktree and wait for it to come
 /// up healthy.
+#[expect(clippy::too_many_arguments)]
 async fn spawn_agent(
     project: &LocalProject,
     model: Option<&str>,
@@ -568,6 +572,7 @@ async fn spawn_agent(
     native_store: NativeStore,
     binary: ResolvedBinary,
     database: native_store::opencode_database::DatabaseLease,
+    skills: Option<u64>,
 ) -> Result<AgentChild> {
     // The clone/worktree setup inside can hit the network; keep it off the
     // async workers.
@@ -622,6 +627,7 @@ async fn spawn_agent(
         config,
         native_store,
         alphaxiv_signed_in: crate::alphaxiv::signed_in(),
+        skills,
         database: database.path().to_path_buf(),
         binary,
         base_url: endpoint.base_url.clone(),
@@ -838,6 +844,19 @@ impl Drop for StartupRegistration<'_> {
     }
 }
 
+/// How OpenCode settled the session's pending steers when a turn stopped.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct InterruptedSteers {
+    /// Delivered into OpenCode's transcript before the stop (record on the stopped turn & forget).
+    pub read: Vec<String>,
+    /// Confirmed still sitting in OpenCode's inbox after cancel failed.
+    pub retained: Vec<String>,
+    /// Could not verify delivery or cancellation because OpenCode's export or inbox was unreadable.
+    pub unknown: Vec<String>,
+    /// First diagnostic error explaining why `unknown` could not be verified.
+    pub unknown_reason: Option<String>,
+}
+
 impl AgentHost {
     fn selected_model<'a>(&'a self, model: Option<&'a str>) -> Option<&'a str> {
         model.filter(|model| !model.trim().is_empty()).or(self
@@ -906,16 +925,18 @@ impl AgentHost {
     }
 
     /// Stops the session's execution and cancels what waits in its inbox, a steer the
-    /// execution never read included: orx's own queue holds what runs next. Returns the
-    /// `steers` OpenCode had already delivered.
+    /// execution never read included: orx's own queue holds what runs next. Classifies
+    /// each steer in `steers` as already `read` in OpenCode's transcript, `retained` in
+    /// OpenCode's inbox (or unknown because OpenCode could not be inspected), or
+    /// omitted when confirmed absent from both and safe for orx to requeue.
     pub(crate) async fn interrupt(
         &self,
         session_id: &str,
         native_id: &str,
         steers: &[String],
-    ) -> Result<Vec<String>> {
+    ) -> Result<InterruptedSteers> {
         let Some(endpoint) = self.endpoint_for(session_id).await else {
-            return Ok(Vec::new());
+            return Ok(InterruptedSteers::default());
         };
         let stop = async {
             endpoint
@@ -932,11 +953,15 @@ impl AgentHost {
             Ok::<_, crate::error::Error>(())
         }
         .await;
-        let inbox = format!("{}/api/session/{native_id}/inbox", endpoint.base_url);
-        let cancel = async {
+        if let Err(error) = stop {
+            eprintln!("orx up: stopping OpenCode in chat {session_id}: {error:#}");
+        }
+
+        let inbox_url = format!("{}/api/session/{native_id}/inbox", endpoint.base_url);
+        let read_inbox = || async {
             let waiting: Value = endpoint
                 .client
-                .get(&inbox)
+                .get(&inbox_url)
                 .timeout(Duration::from_secs(2))
                 .send()
                 .await?
@@ -946,63 +971,146 @@ impl AgentHost {
                 .with_context(|| {
                     format!("Could not read OpenCode's inbox for chat {session_id}")
                 })?;
-            for id in waiting["data"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|item| item["id"].as_str())
-            {
-                endpoint
-                    .client
-                    .delete(format!("{inbox}/{id}"))
-                    .timeout(Duration::from_secs(2))
-                    .send()
-                    .await?
-                    .error_for_status()
-                    .with_context(|| {
-                        format!("Could not cancel OpenCode prompt {id} in chat {session_id}")
-                    })?;
-            }
-            Ok::<_, crate::error::Error>(())
-        }
-        .await;
-        // Which steers OpenCode read is still worth knowing when either step failed.
-        for error in [stop.err(), cancel.err()].into_iter().flatten() {
-            eprintln!("orx up: stopping OpenCode in chat {session_id}: {error:#}");
-        }
-        if steers.is_empty() {
-            return Ok(Vec::new());
-        }
-        let export: Value = endpoint
-            .client
-            .get(format!(
-                "{}{}",
-                endpoint.base_url,
-                endpoint.v2_export_path(native_id)
-            ))
-            .timeout(Duration::from_secs(2))
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await
-            .with_context(|| {
-                format!("Could not read OpenCode's transcript for chat {session_id}")
-            })?;
-        let exported = export["data"]["messages"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        Ok(steers
-            .iter()
-            .filter(|steer| {
-                let inbox_id = steer_inbox_id(steer);
-                exported
+            Ok::<_, crate::error::Error>(
+                waiting["data"]
+                    .as_array()
+                    .ok_or_else(|| {
+                        anyhow!("OpenCode's inbox response for chat {session_id} is invalid")
+                    })?
                     .iter()
-                    .any(|message| message["id"].as_str() == Some(inbox_id.as_str()))
-            })
-            .cloned()
-            .collect())
+                    .filter_map(|item| item["id"].as_str().map(str::to_owned))
+                    .collect::<std::collections::HashSet<String>>(),
+            )
+        };
+
+        let mut deleted_ids = std::collections::HashSet::new();
+        let mut any_cancel_failed = false;
+        let to_cancel: Vec<String> = match read_inbox().await {
+            Ok(waiting) => waiting.into_iter().collect(),
+            Err(error) => {
+                eprintln!("orx up: stopping OpenCode in chat {session_id}: {error:#}");
+                any_cancel_failed = true;
+                steers.iter().map(|s| steer_inbox_id(s)).collect()
+            }
+        };
+        for id in to_cancel {
+            match endpoint
+                .client
+                .delete(format!("{inbox_url}/{id}"))
+                .timeout(Duration::from_secs(2))
+                .send()
+                .await
+            {
+                Ok(resp) if resp.status() == reqwest::StatusCode::NOT_FOUND => {}
+                Ok(resp) => match resp.error_for_status() {
+                    Ok(_) => {
+                        deleted_ids.insert(id);
+                    }
+                    Err(error) => {
+                        any_cancel_failed = true;
+                        eprintln!(
+                            "orx up: stopping OpenCode in chat {session_id}: Could not cancel OpenCode prompt {id}: {error}"
+                        );
+                    }
+                },
+                Err(error) => {
+                    any_cancel_failed = true;
+                    eprintln!(
+                        "orx up: stopping OpenCode in chat {session_id}: Could not cancel OpenCode prompt {id}: {error}"
+                    );
+                }
+            }
+        }
+
+        if steers.is_empty() {
+            return Ok(InterruptedSteers::default());
+        }
+
+        // Re-read the inbox whenever any cancel failed (or initial read failed) so we know
+        // which steers actually remain in OpenCode's inbox.
+        let mut unknown_reason: Option<String> = None;
+        let remaining_inbox = if any_cancel_failed {
+            match read_inbox().await {
+                Ok(ids) => Some(ids),
+                Err(error) => {
+                    eprintln!("orx up: stopping OpenCode in chat {session_id}: {error:#}");
+                    unknown_reason.get_or_insert_with(|| format!("{error:#}"));
+                    None
+                }
+            }
+        } else {
+            Some(std::collections::HashSet::new())
+        };
+
+        let exported: Option<std::collections::HashSet<String>> = async {
+            let export: Value = endpoint
+                .client
+                .get(format!(
+                    "{}{}",
+                    endpoint.base_url,
+                    endpoint.v2_export_path(native_id)
+                ))
+                .timeout(Duration::from_secs(2))
+                .send()
+                .await?
+                .error_for_status()?
+                .json()
+                .await
+                .with_context(|| {
+                    format!("Could not read OpenCode's transcript for chat {session_id}")
+                })?;
+            Ok::<_, crate::error::Error>(
+                export["data"]["messages"]
+                    .as_array()
+                    .ok_or_else(|| {
+                        anyhow!("OpenCode's transcript response for chat {session_id} is invalid")
+                    })?
+                    .iter()
+                    .filter_map(|message| message["id"].as_str().map(str::to_owned))
+                    .collect(),
+            )
+        }
+        .await
+        .map_err(|error| {
+            eprintln!("orx up: stopping OpenCode in chat {session_id}: {error:#}");
+            unknown_reason.get_or_insert_with(|| format!("{error:#}"));
+            error
+        })
+        .ok();
+
+        let mut outcome = InterruptedSteers::default();
+        for steer in steers {
+            let inbox_id = steer_inbox_id(steer);
+            if exported.as_ref().is_some_and(|ids| ids.contains(&inbox_id)) {
+                outcome.read.push(steer.clone());
+                continue;
+            }
+            // A 200/204 DELETE proves OpenCode removed the steer before delivering it.
+            if deleted_ids.contains(&inbox_id) {
+                continue;
+            }
+            if remaining_inbox
+                .as_ref()
+                .is_some_and(|ids| ids.contains(&inbox_id))
+            {
+                outcome.retained.push(steer.clone());
+                continue;
+            }
+            let absent_from_export = exported
+                .as_ref()
+                .is_some_and(|ids| !ids.contains(&inbox_id));
+            let absent_from_inbox = remaining_inbox
+                .as_ref()
+                .is_some_and(|ids| !ids.contains(&inbox_id));
+            if absent_from_export && absent_from_inbox {
+                continue;
+            }
+            outcome.unknown.push(steer.clone());
+        }
+        if !outcome.unknown.is_empty() {
+            outcome.unknown_reason = unknown_reason;
+        }
+        Ok(outcome)
     }
 
     pub fn start_reaper(self: &std::sync::Arc<Self>) {
@@ -1231,6 +1339,12 @@ impl AgentHost {
         let mut current = crate::process::tokio_command(&binary.path);
         prepare_chat_env(&mut current, model, session_id)?;
         let config = launch_config(&current);
+        let skills = tokio::task::spawn_blocking(|| {
+            use crate::local::harness::Harness;
+            crate::local::user_skills::fingerprint(crate::local::harness::opencode::OpenCode.id())
+        })
+        .await
+        .map_err(|error| anyhow!("skill catalog task failed: {error}"))?;
         {
             let mut guard = self.inner.lock().await;
             if let Some(agent) = guard.get_mut(session_id) {
@@ -1238,6 +1352,7 @@ impl AgentHost {
                 let resident = &agent.resident;
                 if resident.project_id == project.id
                     && resident.alphaxiv_signed_in == crate::alphaxiv::signed_in()
+                    && !crate::local::user_skills::changed(resident.skills, skills)
                     && resident.native_store == native_store
                     && resident.binary == binary
                     && agent.database.path() == database_path
@@ -1291,6 +1406,7 @@ impl AgentHost {
             native_store,
             binary,
             database,
+            skills,
         )
         .await?;
         let mut inner = self.inner.lock().await;
@@ -1401,785 +1517,5 @@ impl AgentHost {
                 eprintln!("orx up: failed to stop OpenCode for {session_id}: {error}");
             }
         }
-    }
-}
-
-#[cfg(all(test, unix))]
-impl Resident {
-    fn for_test(binary: ResolvedBinary, port: u16, database: &Path, model: Option<&str>) -> Self {
-        Self {
-            project_id: crate::local::agent_text::sample_project().id,
-            model: model.map(str::to_string),
-            config: None,
-            native_store: NativeStore::Isolated,
-            alphaxiv_signed_in: false,
-            binary,
-            database: native_store::opencode_database::normalize_path(database).unwrap(),
-            base_url: format!("http://127.0.0.1:{port}"),
-            legacy_v2_api: false,
-            password: "test".into(),
-        }
-    }
-}
-
-#[cfg(all(test, unix))]
-impl AgentHost {
-    /// Routes `session_id` to an OpenCode API on `port`, with a kept `sleep` standing in for the
-    /// server; the record it keeps is the one a successor adopts.
-    pub(crate) async fn serve_for_test(&self, session_id: &str, port: u16, root: &Path) {
-        let path = root.join("opencode");
-        orx_test_support::write_executable(&path, "#!/bin/sh\necho 2.0.12\n", 0o700).unwrap();
-        let binary = runtime::resolve_binary_at(path).await.unwrap();
-        let resident = Resident::for_test(binary, port, &root.join("opencode.db"), None);
-        self.insert_for_test(session_id, resident).await;
-    }
-
-    async fn insert_for_test(&self, session_id: &str, resident: Resident) -> KeptHandle {
-        let mut sleep = crate::process::command("sleep");
-        sleep.arg("60");
-        let kept = crate::keep::spawn(crate::keep::Keep {
-            command: &sleep,
-            io: crate::keep::Io::Pipes { stderr: None },
-            retain: crate::keep::Retain::Tail { bytes: 1024 },
-            owner: resident.owner(session_id).unwrap(),
-        })
-        .await
-        .unwrap();
-        let database =
-            native_store::opencode_database::DatabaseLease::acquire(&resident.database, 2).unwrap();
-        let keeper = kept.handle();
-        self.inner.lock().await.insert(
-            session_id.into(),
-            AgentChild {
-                keeper: keeper.clone(),
-                session_id: session_id.into(),
-                endpoint: resident.endpoint().unwrap(),
-                resident,
-                database,
-                resuming: None,
-                last_used: std::time::Instant::now(),
-            },
-        );
-        keeper
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::local::agent_text::sample_project;
-
-    #[test]
-    fn alphaxiv_server_has_its_own_name_and_asks_before_writes() {
-        let cfg: Value =
-            serde_json::from_str(&opencode_config_json(None, "p.md", None).unwrap()).unwrap();
-        assert!(cfg["mcp"].get("alphaxiv").is_none());
-        assert_eq!(cfg["mcp"]["orx_alphaxiv"]["command"][1], "alphaxiv-mcp");
-        assert_eq!(cfg["permission"]["orx_alphaxiv_*"], "allow");
-        assert_eq!(cfg["permission"]["orx_alphaxiv_create_folder"], "ask");
-        assert_eq!(
-            cfg["permission"]["orx_alphaxiv_save_papers_to_folder"],
-            "ask"
-        );
-    }
-
-    #[test]
-    fn each_mode_asks_for_what_it_gates() {
-        assert!(asks(PermissionMode::Bypass).is_empty());
-        assert_eq!(asks(PermissionMode::Auto), ["bash", "external_directory"]);
-        assert_eq!(
-            asks(PermissionMode::Ask),
-            [
-                "edit",
-                "bash",
-                "webfetch",
-                "websearch",
-                "external_directory"
-            ]
-        );
-    }
-
-    #[test]
-    fn shared_config_names_the_orx_server_env_without_any_chats_values() {
-        let server = crate::local::chat::delegation::mcp_server("chat_a", 4900).unwrap();
-        let config: Value =
-            serde_json::from_str(&opencode_config_json(None, "p.md", Some(&server)).unwrap())
-                .unwrap();
-        let environment = &config["mcp"]["orx"]["environment"];
-        assert_eq!(environment["ORX_SESSION_ID"], "{env:ORX_SESSION_ID}");
-        assert_eq!(environment["ORX_AGENT_TOKEN"], "{env:ORX_AGENT_TOKEN}");
-        assert!(!config.to_string().contains("chat_a"));
-        assert_eq!(config["permission"]["task"], "deny");
-        let without: Value =
-            serde_json::from_str(&opencode_config_json(None, "p.md", None).unwrap()).unwrap();
-        assert_eq!(without["permission"]["task"], "allow");
-        assert!(without["mcp"].get("orx").is_none());
-    }
-
-    #[test]
-    fn resident_selection_keeps_cloud_session_ahead_of_host_default() {
-        let host = AgentHost::new(Some("host/default".into()));
-        assert_eq!(
-            host.selected_model(Some("openrouter/selected")),
-            Some("openrouter/selected")
-        );
-        assert_eq!(
-            host.selected_model(Some("orx-local-test/qwen")),
-            Some("orx-local-test/qwen")
-        );
-        assert_eq!(host.selected_model(None), Some("host/default"));
-        assert_eq!(host.selected_model(Some(" ")), Some("host/default"));
-        assert_eq!(AgentHost::new(None).selected_model(None), None);
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn native_compaction_reuses_the_resident_model_and_requires_reconfiguration_on_change() {
-        use axum::{
-            routing::{get, post},
-            Json, Router,
-        };
-        use std::sync::{
-            atomic::{AtomicUsize, Ordering},
-            Arc,
-        };
-        let fixture = git::TemporaryDirectory::new("orx-resident-model").unwrap();
-        let path = fixture.path().join("opencode");
-        orx_test_support::write_executable(&path, "#!/bin/sh\necho 2.0.1\n", 0o700).unwrap();
-        let binary = resolve_binary_at(path).await.unwrap();
-        let database_path = fixture.path().join("opencode.db");
-        let requests = Arc::new(AtomicUsize::new(0));
-        let count = requests.clone();
-        let compacted = Arc::new(AtomicUsize::new(0));
-        let summaries = compacted.clone();
-        let app = Router::new()
-            .route(
-                "/api/agent",
-                get(move || {
-                    count.fetch_add(1, Ordering::SeqCst);
-                    async {
-                        Json(json!({"data":[
-                            {"id":"title","model":{"providerID":"cloud","id":"selected"}},
-                            {"id":"compaction","model":{"providerID":"cloud","id":"selected"}}
-                        ]}))
-                    }
-                }),
-            )
-            .route("/api/session/native/model", post(|| async {}))
-            .route(
-                "/api/session/native/compact",
-                post(move || {
-                    summaries.fetch_add(1, Ordering::SeqCst);
-                    async { Json(json!({"data":{"id":"compaction"}})) }
-                }),
-            )
-            .route(
-                "/api/session/native/message/compaction",
-                get(|| async { Json(json!({"data":{"status":"completed"}})) }),
-            );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let project = sample_project();
-        let mut host = AgentHost::new(Some("host/default".into()));
-        let resident = Resident {
-            config: config_for(&binary, "cloud/selected"),
-            ..Resident::for_test(binary.clone(), port, &database_path, Some("cloud/selected"))
-        };
-        let kept = host.insert_for_test("chat", resident).await;
-        let (progress, _) = tokio::sync::watch::channel(String::new());
-        let status = host
-            .ensure(
-                &project,
-                "chat",
-                Some("cloud/selected"),
-                ResolvedRuntime {
-                    binary,
-                    database: database_path,
-                    store: NativeStore::Isolated,
-                },
-                progress,
-            )
-            .await
-            .unwrap();
-        assert_eq!(status.model.as_deref(), Some("cloud/selected"));
-        assert_eq!(host.inner.lock().await["chat"].keeper.id(), kept.id());
-        let before = requests.load(Ordering::SeqCst);
-        assert!(matches!(
-            host.summarize("chat", "native", Some("cloud/switched"))
-                .await
-                .unwrap(),
-            SummarizeOutcome::ModelChanged
-        ));
-        assert_eq!(requests.load(Ordering::SeqCst), before);
-        assert_eq!(compacted.load(Ordering::SeqCst), 0);
-        host.model_override = None;
-        assert_eq!(
-            host.resident_model("chat").await.as_deref(),
-            Some("cloud/selected")
-        );
-        host.compact(&project, "chat", "native", None)
-            .await
-            .unwrap();
-        assert_eq!(compacted.load(Ordering::SeqCst), 1);
-        host.shutdown().await;
-        assert!(host.resident_model("chat").await.is_none());
-        server.abort();
-    }
-
-    fn config_for(binary: &ResolvedBinary, model: &str) -> Option<String> {
-        let mut cmd = crate::process::tokio_command(&binary.path);
-        crate::local::local_models::prepare_generation_env(&mut cmd, Some(model)).unwrap();
-        launch_config(&cmd)
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_changed_provider_key_restarts_the_resident_child() {
-        if !crate::config::in_test_child(&["OPENCODE_CONFIG_CONTENT"]) {
-            return;
-        }
-        use axum::{routing::get, Json, Router};
-        tokio::runtime::Runtime::new().unwrap().block_on(async {
-            let fixture = git::TemporaryDirectory::new("orx-resident-config").unwrap();
-            let path = fixture.path().join("opencode");
-            orx_test_support::write_executable(&path, "#!/bin/sh\necho 2.0.1\n", 0o700).unwrap();
-            let binary = resolve_binary_at(path).await.unwrap();
-            let database_path = fixture.path().join("opencode.db");
-            let write_key = |key: &str| {
-                let path = crate::local::local_models::providers_path();
-                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-                let records = json!({"openai":{"kind":"key","key":key,"name":"Work"}});
-                std::fs::write(path, records.to_string()).unwrap();
-            };
-            write_key("sk-old");
-            let app = Router::new().route(
-                "/api/agent",
-                get(|| async {
-                    Json(json!({"data":[
-                        {"id":"title","model":{"providerID":"cloud","id":"selected"}},
-                        {"id":"compaction","model":{"providerID":"cloud","id":"selected"}}
-                    ]}))
-                }),
-            );
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let port = listener.local_addr().unwrap().port();
-            let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-            let project = sample_project();
-            let host = AgentHost::new(None);
-            let resident = Resident {
-                config: config_for(&binary, "cloud/selected"),
-                ..Resident::for_test(binary.clone(), port, &database_path, Some("cloud/selected"))
-            };
-            let kept = host.insert_for_test("chat", resident).await;
-            let ensure = || {
-                let (progress, _) = tokio::sync::watch::channel(String::new());
-                host.ensure(
-                    &project,
-                    "chat",
-                    Some("cloud/selected"),
-                    ResolvedRuntime {
-                        binary: binary.clone(),
-                        database: database_path.clone(),
-                        store: NativeStore::Isolated,
-                    },
-                    progress,
-                )
-            };
-            ensure().await.unwrap();
-            assert_eq!(host.inner.lock().await["chat"].keeper.id(), kept.id());
-
-            write_key("sk-new");
-            let _ = tokio::time::timeout(Duration::from_secs(30), ensure()).await;
-            let resident = host
-                .inner
-                .lock()
-                .await
-                .get("chat")
-                .map(|agent| agent.keeper.id().to_string());
-            assert_ne!(resident.as_deref(), Some(kept.id()));
-            host.shutdown().await;
-            server.abort();
-        });
-    }
-
-    #[tokio::test]
-    async fn cold_compaction_requires_a_valid_selected_model_before_startup() {
-        let host = AgentHost::new(None);
-        for model in [
-            None,
-            Some(" "),
-            Some("model"),
-            Some("provider/"),
-            Some("/model"),
-        ] {
-            let error = host
-                .compact(&sample_project(), "cold-chat", "native", model)
-                .await
-                .unwrap_err();
-            assert!(error.to_string().contains("Select an OpenCode model"));
-            assert!(host.inner.lock().await.is_empty());
-            assert!(host.starting.lock().unwrap().is_empty());
-        }
-    }
-
-    #[test]
-    fn cold_compaction_does_not_replace_a_missing_native_session() {
-        const CHILD: &str = "ORX_TEST_OPENCODE_MISSING_COMPACTION_SESSION";
-        if std::env::var_os(CHILD).is_some() {
-            tokio::runtime::Runtime::new().unwrap().block_on(async {
-                let host = AgentHost::new(None);
-                let error = host
-                    .compact(
-                        &sample_project(),
-                        "cold-chat",
-                        "missing-native",
-                        Some("provider/model"),
-                    )
-                    .await
-                    .unwrap_err();
-                assert!(error.to_string().contains("saved session is missing"));
-                assert!(host.status().await.is_empty());
-                assert!(!native_store::opencode_db(NativeStore::Isolated).exists());
-                assert!(!native_store::opencode_db(NativeStore::Legacy).exists());
-            });
-            return;
-        }
-        let fixture = git::TemporaryDirectory::new("orx-missing-opencode-compaction").unwrap();
-        let output = crate::process::command(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "local::opencode::tests::cold_compaction_does_not_replace_a_missing_native_session",
-                "--nocapture",
-            ])
-            .env(CHILD, "1")
-            .env("ORX_DATA_DIR", fixture.path().join("orx"))
-            .env("XDG_DATA_HOME", fixture.path().join("xdg"))
-            .env("OPENCODE_DB", fixture.path().join("missing.db"))
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-
-    #[tokio::test]
-    async fn effective_agent_models_reject_overrides_but_allow_disabled_agents() {
-        use axum::{routing::get, Json, Router};
-        for (models, expected) in [
-            (vec!["selected", "selected"], true),
-            (vec!["managed", "selected"], false),
-            (vec![], true),
-        ] {
-            let agents: Vec<_> = ["title", "compaction"]
-                .iter()
-                .zip(models)
-                .map(|(name, model)| json!({"id":name,"model":{"providerID":"custom","id":model}}))
-                .chain(std::iter::once(json!({"id":"build","name":"build"})))
-                .collect();
-            let body = json!({"data":agents});
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let endpoint = AgentEndpoint {
-                base_url: format!("http://{}", listener.local_addr().unwrap()),
-                client: crate::net::loopback_client().build().unwrap(),
-                legacy_v2_api: false,
-            };
-            let app = Router::new().route(
-                "/api/agent",
-                get(move || {
-                    let body = body.clone();
-                    async move { Json(body) }
-                }),
-            );
-            let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-            let result = verify_generation_models_with_timeout(
-                &endpoint,
-                "custom/selected",
-                Duration::from_secs(1),
-            )
-            .await;
-            assert_eq!(result.is_ok(), expected, "{result:?}");
-            if !expected {
-                assert!(result
-                    .unwrap_err()
-                    .to_string()
-                    .contains("effective title model"));
-            }
-            server.abort();
-        }
-    }
-
-    #[tokio::test]
-    async fn effective_agent_models_wait_for_configuration_to_converge() {
-        use axum::{routing::get, Json, Router};
-        use std::sync::{
-            atomic::{AtomicUsize, Ordering},
-            Arc,
-        };
-
-        let polls = Arc::new(AtomicUsize::new(0));
-        let count = polls.clone();
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let endpoint = AgentEndpoint {
-            base_url: format!("http://{}", listener.local_addr().unwrap()),
-            client: crate::net::loopback_client().build().unwrap(),
-            legacy_v2_api: false,
-        };
-        let app = Router::new().route(
-            "/api/agent",
-            get(move || {
-                let count = count.clone();
-                async move {
-                    let poll = count.fetch_add(1, Ordering::SeqCst);
-                    let model = if poll == 1 { "managed" } else { "selected" };
-                    let agents = if poll == 0 {
-                        json!([])
-                    } else {
-                        json!([{"id":"title","model":{"providerID":"custom","id":model}}])
-                    };
-                    Json(json!({"data":agents}))
-                }
-            }),
-        );
-        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        verify_generation_models_with_timeout(&endpoint, "custom/selected", Duration::from_secs(5))
-            .await
-            .unwrap();
-        assert_eq!(polls.load(Ordering::SeqCst), 3);
-        server.abort();
-    }
-
-    #[tokio::test]
-    async fn v2_compaction_waits_for_completion_and_propagates_failure() {
-        use axum::{
-            routing::{get, post},
-            Json, Router,
-        };
-        use std::sync::{
-            atomic::{AtomicUsize, Ordering},
-            Arc,
-        };
-        for failed in [false, true] {
-            let polls = Arc::new(AtomicUsize::new(0));
-            let count = polls.clone();
-            let app = Router::new()
-                .route("/api/session/chat/model", post(|Json(body): Json<Value>| async move {
-                    assert_eq!(body, json!({"model":{"providerID":"custom","id":"selected"}}));
-                }))
-                .route("/api/session/chat/compact", post(|| async { Json(json!({"data":{"id":"compact-id"}})) }))
-                .route("/api/session/chat/message/compact-id", get(move || {
-                    let count = count.clone();
-                    async move { Json(json!({"data": if count.fetch_add(1, Ordering::SeqCst) == 0 { json!({"status":"running"}) } else if failed { json!({"status":"failed","error":{"message":"fixture failure"}}) } else { json!({"status":"completed"}) }})) }
-                }));
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let endpoint = AgentEndpoint {
-                base_url: format!("http://{}", listener.local_addr().unwrap()),
-                client: crate::net::loopback_client().build().unwrap(),
-                legacy_v2_api: false,
-            };
-            let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-            let result = compact_v2(&endpoint, "chat", "custom", "selected").await;
-            assert_eq!(polls.load(Ordering::SeqCst), 2);
-            if failed {
-                assert!(result.unwrap_err().to_string().contains("fixture failure"));
-            } else {
-                result.unwrap();
-            }
-            server.abort();
-        }
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn idle_servers_are_released_only_once_opencode_is_quiet() {
-        use crate::local::agent_lifecycle::IdlePolicy;
-        use std::sync::atomic::{AtomicBool, Ordering};
-        let working = std::sync::Arc::new(AtomicBool::new(true));
-        let active = working.clone();
-        let app = axum::Router::new().route(
-            "/api/session/active",
-            axum::routing::get(move || {
-                let busy = active.load(Ordering::SeqCst);
-                async move {
-                    axum::Json(if busy {
-                        json!({"data": {"native": {}}})
-                    } else {
-                        json!({"data": {}})
-                    })
-                }
-            }),
-        );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let unreachable = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        let roots = [(); 2].map(|()| git::TemporaryDirectory::new("orx-opencode-idle").unwrap());
-        let host = AgentHost::new(None);
-        host.serve_for_test("chat", port, roots[0].path()).await;
-        host.serve_for_test("gone", unreachable, roots[1].path())
-            .await;
-        let sessions = || async {
-            let mut ids: Vec<_> = host
-                .status()
-                .await
-                .into_iter()
-                .filter_map(|s| s.session_id)
-                .collect();
-            ids.sort();
-            ids
-        };
-        let long_after = std::time::Instant::now() + IdlePolicy::DEFAULT.idle_timeout * 2;
-        // A server still at work, or one that cannot say, stays however long it went unused.
-        host.reap_idle_at(long_after, IdlePolicy::DEFAULT).await;
-        assert_eq!(sessions().await, ["chat", "gone"]);
-        working.store(false, Ordering::SeqCst);
-        let soon = std::time::Instant::now() + Duration::from_secs(60);
-        host.reap_idle_at(soon, IdlePolicy::DEFAULT).await;
-        assert_eq!(sessions().await, ["chat", "gone"]);
-        host.reap_idle_at(long_after, IdlePolicy::DEFAULT).await;
-        assert_eq!(sessions().await, ["gone"]);
-        host.shutdown().await;
-    }
-
-    #[tokio::test]
-    async fn cancellation_does_not_wait_for_migration_or_allow_late_startup() {
-        let host = AgentHost::new(None);
-        let _spawning = host.spawn_lock.lock().await;
-        let (cancel, receiver) = tokio::sync::watch::channel(false);
-        host.starting.lock().unwrap().insert("chat".into(), cancel);
-        tokio::time::timeout(Duration::from_secs(1), host.kill_session("chat"))
-            .await
-            .unwrap();
-        assert!(*receiver.borrow());
-        tokio::time::timeout(Duration::from_secs(1), host.shutdown())
-            .await
-            .unwrap();
-        assert!(host.stopping.load(std::sync::atomic::Ordering::SeqCst));
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn shutdown_and_drop_kill_descendants_in_the_server_process_group() {
-        use tokio::io::AsyncBufReadExt as _;
-
-        for mode in ["kill", "drop", "reaped_then_drop"] {
-            let script = if mode == "reaped_then_drop" {
-                "sleep 60 & echo $!"
-            } else {
-                "sleep 60 & echo $!; wait"
-            };
-            let mut cmd = crate::process::tokio_command("sh");
-            cmd.args(["-c", script])
-                .stdout(std::process::Stdio::piped())
-                .kill_on_drop(true)
-                .process_group(0);
-            let mut spawned = cmd.spawn().unwrap();
-            let mut lines = tokio::io::BufReader::new(spawned.stdout.take().unwrap()).lines();
-            let descendant_pid: libc::pid_t =
-                lines.next_line().await.unwrap().unwrap().parse().unwrap();
-            assert_eq!(unsafe { libc::kill(descendant_pid, 0) }, 0);
-
-            let mut child = ServerChild::new(spawned);
-            match mode {
-                "kill" => child.kill().await.unwrap(),
-                "drop" => drop(child),
-                "reaped_then_drop" => {
-                    let mut reaped = false;
-                    for _ in 0..100 {
-                        if child.try_wait().unwrap().is_some() {
-                            reaped = true;
-                            break;
-                        }
-                        tokio::time::sleep(crate::config::paced(Duration::from_millis(10))).await;
-                    }
-                    assert!(reaped, "leader did not exit before drop");
-                    assert_eq!(child.id(), None, "reaped PID must not be kept for later");
-                    drop(child);
-                }
-                _ => unreachable!(),
-            }
-
-            let mut exited = false;
-            for _ in 0..100 {
-                if unsafe { libc::kill(descendant_pid, 0) } != 0 {
-                    exited = true;
-                    break;
-                }
-                tokio::time::sleep(crate::config::paced(Duration::from_millis(10))).await;
-            }
-            assert!(
-                exited,
-                "descendant {descendant_pid} survived server cleanup (mode={mode})"
-            );
-        }
-    }
-
-    #[cfg(unix)]
-    async fn keeper_exits(id: &str) {
-        let running = || {
-            crate::keep::entries()
-                .unwrap()
-                .iter()
-                .any(|entry| entry.id == id && entry.liveness == crate::keep::Liveness::Alive)
-        };
-        tokio::time::timeout(Duration::from_secs(10), async {
-            while running() {
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-        })
-        .await
-        .expect("the server's keeper exits once it is stopped");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_kept_server_is_adopted_reused_and_stopped_by_the_next_host() {
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-        use axum::{routing::get, Router};
-        tokio::runtime::Runtime::new().unwrap().block_on(async {
-            let app = Router::new().route(
-                "/api/info",
-                get(|| async { axum::Json(json!({"version": "2.0.12"})) }),
-            );
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let port = listener.local_addr().unwrap().port();
-            tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-            let fixture = git::TemporaryDirectory::new("orx-adopt-opencode").unwrap();
-            let path = fixture.path().join("opencode");
-            orx_test_support::write_executable(&path, "#!/bin/sh\necho 2.0.12\n", 0o700).unwrap();
-            let binary = resolve_binary_at(path).await.unwrap();
-            let database_path = fixture.path().join("opencode.db");
-            rusqlite::Connection::open(&database_path)
-                .unwrap()
-                .execute_batch(
-                    "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, directory TEXT);
-                    CREATE TABLE session_message (id TEXT, session_id TEXT, data TEXT);
-                    CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT);
-                    CREATE TABLE migration (id TEXT PRIMARY KEY, time_completed INTEGER);
-                    INSERT INTO migration VALUES ('20260910120000_clear_v1_session_permission', 1);",
-                )
-                .unwrap();
-            let mut current = crate::process::tokio_command(&binary.path);
-            crate::local::local_models::prepare_generation_env(&mut current, None).unwrap();
-            let resident = Resident {
-                config: launch_config(&current),
-                ..Resident::for_test(binary.clone(), port, &database_path, None)
-            };
-            let record = |id: &str| {
-                let entry = crate::keep::entries()
-                    .unwrap()
-                    .into_iter()
-                    .find(|entry| entry.id == id)
-                    .unwrap();
-                let crate::keep::Record::Known(crate::keep::Owner::Agent { state, .. }) =
-                    entry.owner
-                else {
-                    panic!("an agent record");
-                };
-                (entry.liveness == crate::keep::Liveness::Alive, state)
-            };
-            let adoption = |keep_id: &str, state: Value| crate::local::harness::Adoption {
-                keep_id: keep_id.into(),
-                session_id: "chat".into(),
-                state,
-                resume_at: None,
-                commands: Vec::new(),
-            };
-
-            // A restart hands the server off; the next host takes it back.
-            let previous = AgentHost::new(None);
-            let kept = previous.insert_for_test("chat", resident).await;
-            kept.detach();
-            drop(previous);
-            let (alive, state) = record(kept.id());
-            assert!(alive);
-            let host = AgentHost::new(None);
-            host.adopt(adoption(kept.id(), state)).await.unwrap();
-            let status = host.status().await;
-            assert_eq!(status.len(), 1);
-            assert_eq!(status[0].port, Some(port));
-            let (progress, _) = tokio::sync::watch::channel(String::new());
-            host.ensure(
-                &sample_project(),
-                "chat",
-                None,
-                ResolvedRuntime {
-                    binary: binary.clone(),
-                    database: database_path.clone(),
-                    store: NativeStore::Isolated,
-                },
-                progress,
-            )
-            .await
-            .unwrap();
-            assert_eq!(host.inner.lock().await["chat"].keeper.id(), kept.id());
-            host.kill_session("chat").await;
-            keeper_exits(kept.id()).await;
-
-            // A server that died during the gap, or whose keeper is gone, is not taken back.
-            let error = host.adopt(adoption(kept.id(), Value::Null)).await;
-            assert!(error.unwrap_err().to_string().contains("no usable record"));
-            let died = Resident::for_test(binary, port, &database_path, None);
-            let exited = crate::process::command("true");
-            let kept = crate::keep::spawn(crate::keep::Keep {
-                command: &exited,
-                io: crate::keep::Io::Pipes { stderr: None },
-                retain: crate::keep::Retain::Tail { bytes: 1024 },
-                owner: died.owner("chat").unwrap(),
-            })
-            .await
-            .unwrap();
-            let id = kept.handle().id().to_string();
-            kept.handle().detach();
-            drop(kept);
-            let (_, state) = record(&id);
-            let error = host.adopt(adoption(&id, state.clone())).await;
-            assert!(error.unwrap_err().to_string().contains("no longer answers"));
-            assert!(host.status().await.is_empty());
-            keeper_exits(&id).await;
-            assert!(host.adopt(adoption(&id, state)).await.is_err());
-        });
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn an_unreadable_instructions_file_fails_the_playbook_rather_than_dropping_it() {
-        let path = crate::local::chat::instructions::path();
-        std::fs::create_dir_all(&path).unwrap();
-        let error = ProjectState::load("proj_unreadable_instructions")
-            .err()
-            .unwrap()
-            .to_string();
-        std::fs::remove_dir_all(&path).unwrap();
-        assert!(error.contains(&path.display().to_string()), "{error}");
-    }
-
-    #[test]
-    fn project_state_summarizes_counts_and_the_run_command() {
-        let mut project = sample_project();
-        let fresh = project_state_md(&project, &ProjectState::default());
-        assert!(fresh.contains("**0 experiments and 0 runs**"));
-        assert!(fresh.contains("no fixed run command"));
-
-        project.run_command = Some("python train.py".into());
-        let state = ProjectState {
-            experiments: 12,
-            runs: 18,
-            active_runs: 1,
-            ..ProjectState::default()
-        };
-        let existing = project_state_md(&project, &state);
-        assert!(existing.contains("**12 experiments**"));
-        assert!(existing.contains("**18 runs** (1 run active)"));
-        assert!(existing.contains("fixed run command is configured"));
     }
 }

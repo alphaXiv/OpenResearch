@@ -1,5 +1,5 @@
 import { m } from "../paraglide/messages.js";
-import { type DialogContentProps } from "../dialog";
+import type { DialogContentProps } from "../dialog";
 import { X } from "lucide-react";
 import { BrandMark } from "./Wordmark";
 import { Button, DialogContent, DialogTitle, IconButton, Spinner } from "./ui";

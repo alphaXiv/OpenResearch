@@ -76,6 +76,12 @@ export function localDay(day: string) {
   return new Date(year, month - 1, date);
 }
 
+/** Whether `day` (`YYYY-MM-DD`) is over where the user is. */
+export function dayPassed(day: string, now = Date.now()) {
+  const last = localDay(day);
+  return now >= new Date(last.getFullYear(), last.getMonth(), last.getDate() + 1).getTime();
+}
+
 /** How long a model stays new after its release. */
 export const NEW_FOR = 7 * 24 * 60 * 60 * 1000;
 

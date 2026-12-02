@@ -30,7 +30,7 @@ export function ProjectTerminal({ projectId, sessionId, terminalId, active, onRe
 
   const session = useTerminalSession(wrapRef, JSON.stringify([projectId, sessionId, terminalId, generation]), (wrap) => {
     const mounted = mountTerminal(wrap, false, true, "app");
-    const { terminal, dispose } = mounted;
+    const { terminal } = mounted;
     setEnded(null);
     setReconnecting(false);
     const url = socketUrl(`/api/projects/${encodeURIComponent(projectId)}/terminal`);
@@ -115,7 +115,7 @@ export function ProjectTerminal({ projectId, sessionId, terminalId, active, onRe
       }
       input.dispose();
       resize.dispose();
-      dispose();
+      mounted.dispose();
     } };
   });
 
@@ -127,7 +127,7 @@ export function ProjectTerminal({ projectId, sessionId, terminalId, active, onRe
       session.current?.mounted.terminal.focus();
     });
     return () => cancelAnimationFrame(frame);
-  }, [active, ended, generation]);
+  }, [active, ended, generation, session]);
 
   const status = ended?.message ?? (reconnecting ? m.workspace_terminal_reconnecting() : "");
   return (

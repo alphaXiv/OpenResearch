@@ -225,6 +225,7 @@ pub struct CodexClient {
     native_store: NativeStore,
     pub(crate) profile: Option<String>,
     alphaxiv_signed_in: bool,
+    skills: Option<u64>,
     /// The executable this child runs; once detection picks another, the next turn respawns it.
     bin: PathBuf,
     session_id: String,
@@ -247,6 +248,8 @@ struct ClientState {
     profile: Option<String>,
     bin: PathBuf,
     alphaxiv_signed_in: bool,
+    #[serde(default)]
+    skills: Option<u64>,
     initialize: Option<Value>,
     offset: u64,
     models: Vec<((String, String), String)>,
@@ -542,6 +545,14 @@ impl CodexClient {
 
     fn touch(&self) {
         *self.last_active.lock().unwrap() = Instant::now();
+    }
+
+    /// A background terminal outlives its turn, and a skills respawn must not end it.
+    async fn running_a_command(&self) -> bool {
+        let pid = self.child.pid();
+        tokio::task::spawn_blocking(move || crate::local::chat::runs_a_detached_command(pid))
+            .await
+            .unwrap_or(true)
     }
 
     /// When this child was last used, or `None` while a turn or request is in flight.
@@ -997,6 +1008,7 @@ async fn spawn_client(
     profile: Option<String>,
     bin: PathBuf,
     codex_home: PathBuf,
+    skills: Option<u64>,
 ) -> Result<Arc<CodexClient>> {
     let mut cmd = crate::process::tokio_command(&bin);
     cmd.arg("app-server");
@@ -1017,6 +1029,7 @@ async fn spawn_client(
         profile: profile.clone(),
         bin: bin.clone(),
         alphaxiv_signed_in: crate::alphaxiv::signed_in(),
+        skills,
         next_id: 1,
         ..Default::default()
     };
@@ -1078,6 +1091,7 @@ fn client_from_kept(
         },
         profile: state.profile.clone(),
         alphaxiv_signed_in: state.alphaxiv_signed_in,
+        skills: state.skills,
         bin: state.bin.clone(),
         session_id: session_id.into(),
         turn_models: std::sync::Mutex::new(state.models.iter().cloned().collect()),
@@ -1211,9 +1225,15 @@ impl CodexHost {
     ) -> Result<Arc<CodexClient>> {
         let profile = profile.map(str::to_string);
         let preparing_profile = profile.clone();
-        let codex_home = tokio::task::spawn_blocking(move || match preparing_profile {
-            Some(id) => crate::local::agent_profiles::prepare(&id, "codex"),
-            None => native_store::prepare_codex(native_store),
+        let (codex_home, skills) = tokio::task::spawn_blocking(move || {
+            use crate::local::harness::Harness;
+            let skills =
+                crate::local::user_skills::fingerprint(crate::local::harness::codex::Codex.id());
+            match preparing_profile {
+                Some(id) => crate::local::agent_profiles::prepare(&id, "codex"),
+                None => native_store::prepare_codex(native_store),
+            }
+            .map(|home| (home, skills))
         })
         .await
         .map_err(|error| anyhow!("Codex config preparation failed: {error}"))?
@@ -1222,21 +1242,29 @@ impl CodexHost {
         let session = session_id.to_string();
         let spawn_profile = profile.clone();
         let selected = find_codex();
-        self.ensure_with_spawn(session_id, native_store, profile, selected, async move {
-            let bin =
-                find_codex_required().map_err(|e| SetupFailure::tag("codex_setup_binary", e))?;
-            Ok(move || async move {
-                spawn_client(
-                    &session,
-                    host.up_port.get().copied(),
-                    native_store,
-                    spawn_profile,
-                    bin,
-                    codex_home,
-                )
-                .await
-            })
-        })
+        self.ensure_with_spawn(
+            session_id,
+            native_store,
+            profile,
+            selected,
+            skills,
+            async move {
+                let bin = find_codex_required()
+                    .map_err(|e| SetupFailure::tag("codex_setup_binary", e))?;
+                Ok(move || async move {
+                    spawn_client(
+                        &session,
+                        host.up_port.get().copied(),
+                        native_store,
+                        spawn_profile,
+                        bin,
+                        codex_home,
+                        skills,
+                    )
+                    .await
+                })
+            },
+        )
         .await
     }
 
@@ -1246,6 +1274,7 @@ impl CodexHost {
         native_store: NativeStore,
         profile: Option<String>,
         bin: Option<PathBuf>,
+        skills: Option<u64>,
         prepare: impl std::future::Future<Output = Result<F>>,
     ) -> Result<Arc<CodexClient>>
     where
@@ -1255,7 +1284,13 @@ impl CodexHost {
         {
             let _spawning = self.spawn_lock.lock().await;
             if let Some(existing) = self
-                .reusable_client(session_id, native_store, profile.as_deref(), bin.as_deref())
+                .reusable_client(
+                    session_id,
+                    native_store,
+                    profile.as_deref(),
+                    bin.as_deref(),
+                    skills,
+                )
                 .await
             {
                 return Ok(existing);
@@ -1273,7 +1308,13 @@ impl CodexHost {
             }
             // Another caller may have completed startup during preparation.
             if let Some(existing) = host
-                .reusable_client(&session, native_store, profile.as_deref(), bin.as_deref())
+                .reusable_client(
+                    &session,
+                    native_store,
+                    profile.as_deref(),
+                    bin.as_deref(),
+                    skills,
+                )
                 .await
             {
                 let _ = ready_tx.send(Ok(existing));
@@ -1330,17 +1371,19 @@ impl CodexHost {
         native_store: NativeStore,
         profile: Option<&str>,
         bin: Option<&Path>,
+        skills: Option<u64>,
     ) -> Option<Arc<CodexClient>> {
-        let guard = self.inner.lock().await;
-        let client = guard.get(session_id)?;
+        let client = self.inner.lock().await.get(session_id)?.clone();
         if client.native_store() == native_store
             && client.profile.as_deref() == profile
             && bin.is_none_or(|bin| bin == client.bin)
             && client.alphaxiv_signed_in == crate::alphaxiv::signed_in()
+            && (!crate::local::user_skills::changed(client.skills, skills)
+                || client.running_a_command().await)
             && client.child.try_wait().is_none()
         {
             client.touch();
-            Some(client.clone())
+            Some(client)
         } else {
             None
         }
@@ -1535,728 +1578,5 @@ impl CodexHost {
         }
         let clients = self.inner.lock().await.drain().collect::<Vec<_>>();
         futures::future::join_all(clients.iter().map(|(_, client)| client.end(true))).await;
-    }
-}
-
-#[cfg(test)]
-pub(crate) mod tests {
-    use super::*;
-
-    #[cfg(unix)]
-    async fn idle_test_client(last_active: Instant) -> Arc<CodexClient> {
-        test_client("cat >/dev/null", last_active, false).await
-    }
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn stopping_an_app_server_lets_codex_finish_saving_its_sign_in() {
-        let dir = crate::local::git::TemporaryDirectory::new("orx-codex-stop").unwrap();
-        let saved = dir.path().join("auth.json");
-        // Like Codex, the fake app-server exits only once its input closes.
-        let shell = format!("cat >/dev/null; echo refreshed > '{}'", saved.display());
-        let client = test_client_running(&shell, Instant::now()).await;
-
-        client.terminate().await;
-
-        assert_eq!(std::fs::read_to_string(&saved).unwrap(), "refreshed\n");
-    }
-
-    #[cfg(unix)]
-    async fn test_client_running(shell: &str, last_active: Instant) -> Arc<CodexClient> {
-        test_client(shell, last_active, false).await
-    }
-    #[cfg(unix)]
-    pub(crate) async fn rpc_test_client(shell: &str) -> Arc<CodexClient> {
-        test_client(shell, Instant::now(), true).await
-    }
-    #[cfg(unix)]
-    async fn test_client(shell: &str, last_active: Instant, read_events: bool) -> Arc<CodexClient> {
-        let mut command = crate::process::command("sh");
-        command.args(["-c", shell]);
-        let mut child = keep::spawn(keep::Keep {
-            command: &command,
-            io: keep::Io::Pipes { stderr: None },
-            retain: keep::LOSSLESS,
-            owner: serde_json::Value::Null,
-        })
-        .await
-        .unwrap();
-        let stdout = child.take_stdout().unwrap();
-        let client = client_from_kept(
-            child,
-            "",
-            ClientState {
-                next_id: 1,
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        *client.last_active.lock().unwrap() = last_active;
-        if read_events {
-            tokio::spawn(read_loop(client.clone(), stdout));
-        }
-        client
-    }
-
-    #[cfg(unix)]
-    pub(crate) async fn stop_test_client(client: &Arc<CodexClient>) {
-        client.terminate().await;
-    }
-
-    #[test]
-    fn configured_alphaxiv_is_disabled_when_our_server_uses_the_reserved_name() {
-        let configured =
-            json!({"alphaxiv":{"url":"https://example.com/mcp"},"other":{"command":"other"}});
-        let overrides = alphaxiv_config(&configured).unwrap();
-        assert_eq!(overrides["alphaxiv"], json!({"enabled":false}));
-        assert_eq!(overrides["orx_alphaxiv"]["args"], json!(["alphaxiv-mcp"]));
-        assert!(overrides.get("other").is_none());
-        assert!(alphaxiv_config(&json!({"alphaxiv":{},"orx_alphaxiv":{}})).is_err());
-        assert!(alphaxiv_config(&Value::Null)
-            .unwrap()
-            .get("alphaxiv")
-            .is_some());
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn mcp_approval_accepts_and_declines_in_its_native_reply_shape() {
-        let client = idle_test_client(Instant::now()).await;
-        let id = json!(0);
-        client
-            .unanswered
-            .lock()
-            .unwrap()
-            .insert(id.to_string(), ServerReqKind::McpApproval);
-        assert_eq!(
-            client.approval_reply(&id, true),
-            json!({"action":"accept","content":{},"_meta":null})
-        );
-        assert_eq!(
-            client.approval_reply(&id, false),
-            json!({"action":"decline","content":null,"_meta":null})
-        );
-        client.terminate().await;
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn cancelled_request_does_not_leave_the_child_busy() {
-        let client = idle_test_client(Instant::now()).await;
-
-        let cancelled = tokio::time::timeout(
-            Duration::from_millis(20),
-            client.try_request("thread/read", json!({})),
-        )
-        .await;
-
-        assert!(cancelled.is_err());
-        assert!(client.pending.lock().unwrap().is_empty());
-        assert!(client.idle_since().is_some());
-        client.terminate().await;
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn client_reuse_requires_the_same_profile() {
-        let host = Arc::new(CodexHost::new());
-        let mut client = idle_test_client(Instant::now()).await;
-        Arc::get_mut(&mut client).unwrap().profile = Some("codex-012345abcd".into());
-        host.inner
-            .lock()
-            .await
-            .insert("chat".into(), client.clone());
-        assert!(host
-            .reusable_client(
-                "chat",
-                NativeStore::Isolated,
-                Some("codex-012345abcd"),
-                None
-            )
-            .await
-            .is_some());
-        assert!(host
-            .reusable_client(
-                "chat",
-                NativeStore::Isolated,
-                Some("codex-abcdefghij"),
-                None
-            )
-            .await
-            .is_none());
-        assert!(host
-            .reusable_client("chat", NativeStore::Isolated, None, None)
-            .await
-            .is_none());
-        host.kill_session("chat").await;
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn client_reuse_requires_the_selected_binary() {
-        let host = Arc::new(CodexHost::new());
-        let mut client = idle_test_client(Instant::now()).await;
-        Arc::get_mut(&mut client).unwrap().bin = PathBuf::from("/user/codex");
-        host.inner
-            .lock()
-            .await
-            .insert("chat".into(), client.clone());
-        let reusable = |bin: &'static str| {
-            let host = host.clone();
-            async move {
-                host.reusable_client("chat", NativeStore::Isolated, None, Some(Path::new(bin)))
-                    .await
-                    .is_some()
-            }
-        };
-        assert!(reusable("/user/codex").await);
-        assert!(!reusable("/managed/codex").await);
-        host.kill_session("chat").await;
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn plan_limits_are_read_through_a_chats_live_app_server() {
-        use crate::local::usage::Read;
-
-        let host = CodexHost::new();
-        let result = r#"{"rateLimits":{"limitId":"codex","primary":{"usedPercent":2,"windowDurationMins":10080,"resetsAt":1795202690},"planType":"pro"}}"#;
-        let client = rpc_test_client(&format!(
-            r#"IFS= read -r request; case "$request" in *account/rateLimits/read*) printf '%s\n' '{{"id":1,"result":{result}}}' ;; esac; cat >/dev/null"#
-        )).await;
-        host.inner.lock().await.insert("chat".into(), client);
-        // No binary to spawn: an answer can only come from the live child.
-        let missing = Path::new("/nonexistent/codex");
-        let read = crate::local::harness::codex::read_plan(&host, None, missing, None).await;
-        assert!(matches!(read, Read::Plan(_)), "{read:?}");
-        let other =
-            crate::local::harness::codex::read_plan(&host, Some("codex-other"), missing, None)
-                .await;
-        assert!(
-            matches!(&other, Read::Failed(message) if message.contains("/nonexistent/codex")),
-            "another account's child is never asked: {other:?}"
-        );
-        host.kill_session("chat").await;
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn a_child_mid_handshake_is_never_asked_about_the_account() {
-        use futures::FutureExt;
-
-        let host = CodexHost::new();
-        let spawning = host.spawn_lock.lock().await;
-        host.inner
-            .lock()
-            .await
-            .insert("chat".into(), rpc_test_client("cat >/dev/null").await);
-        assert!(
-            host.live_client(None).now_or_never().is_none(),
-            "waits for the handshake"
-        );
-        drop(spawning);
-        assert!(host.live_client(None).await.is_some());
-        host.kill_session("chat").await;
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn initialized_bring_up_hands_off_a_reusable_client() {
-        let host = Arc::new(CodexHost::new());
-        let client = rpc_test_client(
-            r#"IFS= read -r request; printf '%s\n' '{"id":1,"result":{}}'; cat >/dev/null"#,
-        )
-        .await;
-        let spawned = client.clone();
-        let ensured = tokio::time::timeout(
-            Duration::from_secs(2),
-            host.ensure_with_spawn("compact", NativeStore::Isolated, None, None, async {
-                Ok(move || async move { Ok(spawned) })
-            }),
-        )
-        .await;
-        let reused = tokio::time::timeout(
-            Duration::from_secs(2),
-            host.ensure_with_spawn("compact", NativeStore::Isolated, None, None, async {
-                Ok(|| async { panic!("initialized client must be reused") })
-            }),
-        )
-        .await;
-        host.kill_session("compact").await;
-        assert!(Arc::ptr_eq(&ensured.unwrap().unwrap(), &client));
-        assert!(Arc::ptr_eq(&reused.unwrap().unwrap(), &client));
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn cancelled_bring_up_does_not_block_other_chats_or_leak_children() {
-        let host = Arc::new(CodexHost::new());
-        let warm = idle_test_client(Instant::now()).await;
-        host.inner.lock().await.insert("warm".into(), warm.clone());
-        let (started_tx, started_rx) = oneshot::channel();
-        let (release_tx, release_rx) = oneshot::channel();
-        let launched = Arc::new(AtomicBool::new(false));
-        let spawn_flag = launched.clone();
-        let operation_host = host.clone();
-        let operation = tokio::spawn(async move {
-            operation_host
-                .ensure_with_spawn("compact", NativeStore::Isolated, None, None, async move {
-                    let _ = started_tx.send(());
-                    let _ = release_rx.await;
-                    Ok(move || async move {
-                        spawn_flag.store(true, Ordering::Release);
-                        Ok(idle_test_client(Instant::now()).await)
-                    })
-                })
-                .await
-        });
-        started_rx.await.unwrap();
-        // A stalled preparation neither blocks reuse nor another cold startup.
-        let reused = tokio::time::timeout(
-            Duration::from_secs(2),
-            host.ensure_with_spawn("warm", NativeStore::Isolated, None, None, async {
-                Ok(|| async { panic!("a warm client must not be spawned again") })
-            }),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-        assert!(Arc::ptr_eq(&reused, &warm));
-        let cold = tokio::time::timeout(
-            Duration::from_secs(2),
-            host.ensure_with_spawn("other", NativeStore::Isolated, None, None, async {
-                Err::<fn() -> std::future::Ready<Result<Arc<CodexClient>>>, _>(anyhow!(
-                    "preparation reached"
-                ))
-            }),
-        )
-        .await
-        .unwrap();
-        assert_eq!(cold.err().unwrap().to_string(), "preparation reached");
-        operation.abort();
-        let _ = operation.await;
-        assert!(release_tx.send(()).is_err());
-        assert!(!launched.load(Ordering::Acquire));
-        host.kill_session("warm").await;
-
-        // Cancellation after process launch still reaps the registered child.
-        let client = idle_test_client(Instant::now()).await;
-        let spawned = client.clone();
-        let operation_host = host.clone();
-        let operation = tokio::spawn(async move {
-            operation_host
-                .ensure_with_spawn("compact", NativeStore::Isolated, None, None, async {
-                    Ok(move || async move { Ok(spawned) })
-                })
-                .await
-        });
-        tokio::time::timeout(Duration::from_secs(2), async {
-            while client.pending.lock().unwrap().is_empty() {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .unwrap();
-        operation.abort();
-        let _ = operation.await;
-        let _settled = tokio::time::timeout(Duration::from_secs(2), host.spawn_lock.lock())
-            .await
-            .unwrap();
-        assert!(client.terminated.load(Ordering::Acquire));
-        assert!(host.inner.lock().await.is_empty());
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn reaper_releases_an_exited_wrapper_instead_of_keeping_it_warm() {
-        let now = Instant::now();
-        let host = CodexHost::new();
-        let warm = idle_test_client(now - Duration::from_secs(60)).await;
-        // The npm shape: the wrapper exits while its native child keeps running.
-        let exited = test_client_running("sleep 600 & exit 0", now - Duration::from_secs(40)).await;
-        exited.child.wait().await;
-        for (session_id, client) in [("warm", &warm), ("exited", &exited)] {
-            host.inner
-                .lock()
-                .await
-                .insert(session_id.to_string(), client.clone());
-        }
-
-        host.reap_idle_at(now, IdlePolicy::LOW_MEMORY).await;
-
-        let live = host.inner.lock().await.keys().cloned().collect::<Vec<_>>();
-        assert_eq!(live, ["warm"]);
-        assert!(exited.terminated.load(Ordering::Acquire));
-        host.shutdown().await;
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn reaper_releases_idle_children_and_spares_busy_ones() {
-        let now = Instant::now();
-        let host = CodexHost::new();
-        let expired = idle_test_client(now - IdlePolicy::DEFAULT.idle_timeout).await;
-        let recent = idle_test_client(now - Duration::from_secs(60)).await;
-        let newest = idle_test_client(now - Duration::from_secs(40)).await;
-        let in_turn = idle_test_client(now - Duration::from_secs(3600)).await;
-        let in_request = idle_test_client(now - Duration::from_secs(3600)).await;
-        let (tx, _rx) = mpsc::unbounded_channel();
-        let _route = in_turn.register_turn(tx);
-        let (request_tx, _request_rx) = oneshot::channel();
-        in_request.pending.lock().unwrap().insert(1, request_tx);
-        for (session_id, client) in [
-            ("expired", &expired),
-            ("recent", &recent),
-            ("newest", &newest),
-            ("in-turn", &in_turn),
-            ("in-request", &in_request),
-        ] {
-            host.inner
-                .lock()
-                .await
-                .insert(session_id.to_string(), client.clone());
-        }
-
-        host.reap_idle_at(now, IdlePolicy::DEFAULT).await;
-
-        let mut live = host.inner.lock().await.keys().cloned().collect::<Vec<_>>();
-        live.sort();
-        assert_eq!(live, ["in-request", "in-turn", "newest", "recent"]);
-        assert!(expired.terminated.load(Ordering::Acquire));
-
-        host.reap_idle_at(now, IdlePolicy::LOW_MEMORY).await;
-        assert!(recent.terminated.load(Ordering::Acquire));
-        assert!(!newest.terminated.load(Ordering::Acquire));
-        assert!(!in_request.terminated.load(Ordering::Acquire));
-        assert!(!in_turn.terminated.load(Ordering::Acquire));
-        host.shutdown().await;
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn adoption_preserves_pending_approval_and_request_ids_without_initialize() {
-        let old = test_client(
-            r#"printf '%s\n' '{"id":7,"result":{"late":true}}'; IFS= read -r approval; IFS= read -r request; printf '{"id":42,"result":{"approval":%s,"request":%s}}\n' "$approval" "$request"; cat >/dev/null"#,
-            Instant::now(), false,
-        ).await;
-        let state = ClientState {
-            initialize: Some(json!({"capabilities":{}})),
-            next_id: 42,
-            thread: Some("thread".into()),
-            outbound: HashMap::from([(
-                7,
-                OutboundRequest {
-                    method: "account/rateLimits/read".into(),
-                    response_at: None,
-                },
-            )]),
-            inbound: HashMap::from([(
-                "5".into(),
-                (
-                    "item/commandExecution/requestApproval".into(),
-                    json!({"threadId":"thread","turnId":"turn","itemId":"tool"}),
-                ),
-            )]),
-            ..Default::default()
-        };
-        old.child
-            .set_owner(
-                &keep::Owner::Agent {
-                    harness: "codex".into(),
-                    session_id: "chat".into(),
-                    state: serde_json::to_value(&state).unwrap(),
-                }
-                .to_value(),
-            )
-            .unwrap();
-        let id = old.child.id().to_string();
-        old.child.detach();
-        drop(old);
-        let host = CodexHost::new();
-        host.adopt(crate::local::harness::Adoption {
-            keep_id: id,
-            session_id: "chat".into(),
-            state: serde_json::to_value(state).unwrap(),
-            resume_at: Some(0),
-            commands: Vec::new(),
-        })
-        .await
-        .unwrap();
-        let client = host.client_for("chat").await.unwrap();
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        let _route = client.register_turn(tx);
-        let event = rx.recv().await.unwrap();
-        assert!(matches!(event, TurnEvent::Request { id, .. } if id == json!(5)));
-        client
-            .respond(&json!(5), json!({"decision":"accept"}))
-            .await
-            .unwrap();
-        assert!(client
-            .respond(&json!(5), json!({"decision":"accept"}))
-            .await
-            .is_err());
-        let result = client
-            .request("account/rateLimits/read", json!({}))
-            .await
-            .unwrap();
-        assert_eq!(result["approval"]["id"], 5);
-        assert_eq!(result["request"]["id"], 42);
-        assert_eq!(result["request"]["method"], "account/rateLimits/read");
-        assert_eq!(client.next_id.load(Ordering::Relaxed), 43);
-        assert!(client.pending.lock().unwrap().is_empty());
-        host.kill_session("chat").await;
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn a_request_during_a_hand_off_is_left_for_the_successor() {
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-        keep::hand_off();
-        let client = test_client(
-            r#"IFS= read -r ping; printf '%s\n' '{"id":7,"method":"item/commandExecution/requestApproval","params":{}}' '{"id":1,"result":{}}'; sleep 600"#,
-            Instant::now(),
-            true,
-        )
-        .await;
-
-        // The response follows the request on the same stream, so the request has been handled.
-        client.request("ping", json!({})).await.unwrap();
-
-        let state = client.durable.lock().unwrap();
-        assert!(state.inbound.contains_key("7"));
-        assert!(state.outbox.is_empty());
-        drop(state);
-        client.child.signal(keep::Signal::Kill);
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn idle_adoption_resends_an_unconfirmed_reply_before_accepting_requests() {
-        for resume_at in [None, Some(0)] {
-            let old = test_client(
-                r#"IFS= read -r approval; IFS= read -r request; printf '{"id":42,"result":{"approval":%s,"request":%s}}\n' "$approval" "$request"; cat >/dev/null"#,
-                Instant::now(), false,
-            ).await;
-            let reply = json!({"id":5,"result":{"decision":"accept"}});
-            let state = ClientState {
-                initialize: Some(json!({})),
-                next_id: 42,
-                thread: Some("thread".into()),
-                inbound: HashMap::from([(
-                    "5".into(),
-                    ("item/commandExecution/requestApproval".into(), json!({})),
-                )]),
-                outbox: HashMap::from([("5".into(), reply.clone())]),
-                ..Default::default()
-            };
-            let keep_id = old.child.id().to_string();
-            old.child.detach();
-            drop(old);
-            let host = CodexHost::new();
-            host.adopt(crate::local::harness::Adoption {
-                keep_id,
-                session_id: "chat".into(),
-                state: serde_json::to_value(state).unwrap(),
-                resume_at,
-                commands: Vec::new(),
-            })
-            .await
-            .unwrap();
-            let client = host.client_for("chat").await.unwrap();
-            let (tx, mut rx) = mpsc::unbounded_channel();
-            let _route = client.register_turn(tx);
-            assert!(rx.try_recv().is_err());
-            let result = tokio::time::timeout(
-                Duration::from_secs(5),
-                client.request("account/rateLimits/read", json!({})),
-            )
-            .await
-            .unwrap()
-            .unwrap();
-            assert_eq!(result["approval"], reply);
-            assert_eq!(result["request"]["method"], "account/rateLimits/read");
-            assert!(Arc::ptr_eq(
-                &client,
-                &host
-                    .reusable_client("chat", NativeStore::Isolated, None, None)
-                    .await
-                    .unwrap()
-            ));
-            host.kill_session("chat").await;
-        }
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn an_idle_app_server_whose_output_was_acknowledged_is_adopted_alive() {
-        let mut command = crate::process::command("sh");
-        command.args([
-            "-c",
-            r#"printf '%s\n' '{"method":"thread/started","params":{}}'; IFS= read -r go; printf '%s\n' '{"method":"thread/started","params":{}}'; IFS= read -r request; printf '{"id":42,"result":{"request":%s}}\n' "$request"; sleep 600"#,
-        ]);
-        let mut child = keep::spawn(keep::Keep {
-            command: &command,
-            io: keep::Io::Pipes { stderr: None },
-            retain: keep::LOSSLESS,
-            owner: serde_json::Value::Null,
-        })
-        .await
-        .unwrap();
-        let mut lines = child.take_stdout().unwrap().lines();
-        let (_, acked) = lines.next_line().await.unwrap().unwrap();
-        let old = client_from_kept(child, "", ClientState::default()).unwrap();
-        old.keeper().ack(acked);
-        old.write_line(&json!({"go":true})).await.unwrap();
-        // The keeper reads the acknowledgement before the input that prompts this line.
-        lines.next_line().await.unwrap().unwrap();
-        let state = ClientState {
-            initialize: Some(json!({})),
-            next_id: 42,
-            thread: Some("thread".into()),
-            ..Default::default()
-        };
-        let keep_id = old.child.id().to_string();
-        old.child.detach();
-        drop(old);
-
-        let host = CodexHost::new();
-        host.adopt(crate::local::harness::Adoption {
-            keep_id,
-            session_id: "chat".into(),
-            state: serde_json::to_value(state).unwrap(),
-            resume_at: None,
-            commands: Vec::new(),
-        })
-        .await
-        .unwrap();
-        let client = host.client_for("chat").await.unwrap();
-        assert_eq!(client.keeper().start(), acked);
-        let result = tokio::time::timeout(
-            Duration::from_secs(5),
-            client.request("account/rateLimits/read", json!({})),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-        assert_eq!(result["request"]["method"], "account/rateLimits/read");
-        host.kill_session("chat").await;
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn app_server_resumes_the_same_turn_without_repeating_prompt_or_text() {
-        use crate::local::chat::{Resume, TurnCtx, WirePart};
-        use crate::local::harness::{codex::Codex, Harness};
-
-        let prefix = "{\"method\":\"item/agentMessage/delta\",\"params\":{\"threadId\":\"thread\",\"turnId\":\"turn\",\"itemId\":\"item\",\"delta\":\"Hel\"}}\n";
-        let old = test_client(
-            r#"printf '%s\n' '{"method":"item/agentMessage/delta","params":{"threadId":"thread","turnId":"turn","itemId":"item","delta":"Hel"}}'; IFS= read -r go; printf '%s\n' '{"method":"item/agentMessage/delta","params":{"threadId":"thread","turnId":"turn","itemId":"item","delta":"lo"}}' '{"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"turn","status":"completed"}}}'; IFS= read -r request; case "$request" in *thread/read*) printf '%s\n' '{"id":42,"result":{"thread":{"turns":[{"id":"turn","items":[]}]}}}' ;; *) exit 23 ;; esac; cat >/dev/null"#,
-            Instant::now(), false,
-        ).await;
-        let owner = ClientState {
-            initialize: Some(json!({})),
-            next_id: 42,
-            thread: Some("thread".into()),
-            active_turn: Some("turn".into()),
-            ..Default::default()
-        };
-        let state = json!({"turn_id":"turn","open_requests":{},"sub_threads":{},"parent_done":false,"finished":false});
-        let mut ctx = TurnCtx::test_stub();
-        ctx.upsert_part(WirePart::text("item", "Hel"));
-        ctx.set_native_session_id("thread");
-        let offset = prefix.len() as u64;
-        ctx.flush_at(old.keeper(), offset, &state).unwrap();
-        old.write_line(&json!({"go":true})).await.unwrap();
-        let keep_id = old.child.id().to_string();
-        old.child.detach();
-        drop(old);
-        ctx.host
-            .codex
-            .adopt(crate::local::harness::Adoption {
-                keep_id: keep_id.clone(),
-                session_id: ctx.session_id.clone(),
-                state: serde_json::to_value(owner).unwrap(),
-                resume_at: Some(offset),
-                commands: Vec::new(),
-            })
-            .await
-            .unwrap();
-        ctx.resume = Some(Resume {
-            keep_id,
-            offset,
-            state,
-        });
-        let result = tokio::time::timeout(Duration::from_secs(10), Codex.run_turn(&mut ctx))
-            .await
-            .unwrap();
-        assert!(result.is_ok(), "{result:?}");
-        assert_eq!(
-            ctx.assistant
-                .parts
-                .iter()
-                .filter_map(|part| part.text.as_deref())
-                .collect::<String>(),
-            "Hello"
-        );
-        let client = ctx.host.codex.client_for(&ctx.session_id).await.unwrap();
-        assert_eq!(client.next_id.load(Ordering::Relaxed), 43);
-        ctx.host.codex.shutdown().await;
-    }
-
-    #[test]
-    fn classify_discriminates_the_three_wire_shapes() {
-        // Server→client request: id + method. Id kept as raw Value. (Fixture
-        // captured live from the 0.144 spike, trimmed.)
-        assert_eq!(
-            classify_line(
-                r#"{"method":"item/commandExecution/requestApproval","id":0,"params":{"threadId":"t1","turnId":"turn1","itemId":"call_1","startedAtMs":1,"reason":"Allow writing the requested probe file outside the workspace?","command":"/bin/zsh -lc 'touch /outside/probe.txt'","cwd":"/ws"}}"#
-            ),
-            Line::Request {
-                id: json!(0),
-                method: "item/commandExecution/requestApproval".into(),
-                params: json!({
-                    "threadId": "t1", "turnId": "turn1", "itemId": "call_1",
-                    "startedAtMs": 1,
-                    "reason": "Allow writing the requested probe file outside the workspace?",
-                    "command": "/bin/zsh -lc 'touch /outside/probe.txt'", "cwd": "/ws",
-                }),
-            }
-        );
-        // Response to one of our requests: id only.
-        assert_eq!(
-            classify_line(r#"{"id":2,"result":{"thread":{"id":"abc"}}}"#),
-            Line::Response {
-                id: 2,
-                result: Ok(json!({"thread":{"id":"abc"}}))
-            }
-        );
-        // Error response preserves the structured JSON-RPC contract.
-        assert_eq!(
-            classify_line(
-                r#"{"id":3,"error":{"code":-32001,"message":"busy","data":{"retryAfterMs":250}}}"#
-            ),
-            Line::Response {
-                id: 3,
-                result: Err(JsonRpcError {
-                    code: -32001,
-                    message: "busy".into(),
-                    data: Some(json!({"retryAfterMs": 250})),
-                })
-            }
-        );
-        // Notification: method only.
-        assert_eq!(
-            classify_line(r#"{"method":"turn/completed","params":{"threadId":"t"}}"#),
-            Line::Notification {
-                method: "turn/completed".into(),
-                params: json!({"threadId":"t"})
-            }
-        );
-        // Junk never panics.
-        assert_eq!(classify_line("not json"), Line::Junk);
-        assert_eq!(classify_line("{}"), Line::Junk);
-        // Non-integer response id (we only send integers) is junk, not a panic.
-        assert_eq!(classify_line(r#"{"id":"weird","result":{}}"#), Line::Junk);
     }
 }

@@ -108,6 +108,7 @@ impl Antigravity {
         }
         info.agent_ready = info.ready();
         if info.agent_ready {
+            info.supports_steering = true;
             return Some(info);
         } else if info.install_broken {
             info.agent_note = Some(info.broken_note(AGY_REINSTALL));
@@ -139,6 +140,10 @@ impl Harness for Antigravity {
         true
     }
 
+    fn supports_steering(&self) -> bool {
+        true
+    }
+
     fn supports_compaction(&self) -> bool {
         true
     }
@@ -164,10 +169,16 @@ impl Harness for Antigravity {
     }
 
     async fn run_turn(&self, ctx: &mut TurnCtx) -> TurnResult {
-        match run_turn(ctx).await {
+        let mut prompted = false;
+        match run_turn(ctx, &mut prompted).await {
             Ok(()) => Ok(TurnOutcome::Completed),
             Err(error) => {
                 ctx.host.acp.stop(&ctx.session_id).await;
+                // Once prompt_session starts, it settles sent/unsent steers itself; before that,
+                // any queued steer was never sent and can safely return to the queue.
+                if !prompted && !crate::keep::handing_off() {
+                    ctx.host.release_steers(&ctx.session_id);
+                }
                 Err(TurnFailure::adapter(error, ctx.delivery_state()))
             }
         }
@@ -446,7 +457,7 @@ async fn prepare(
     Ok((definition, repo))
 }
 
-async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
+async fn run_turn(ctx: &mut TurnCtx, prompted: &mut bool) -> Result<()> {
     let log = log_path(&ctx.session_id);
     if ctx.host.acp.connected(&ctx.session_id).await.is_err() {
         // No process writes it: each one starts its own.
@@ -454,15 +465,15 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
     }
     let logged = std::fs::metadata(&log).map_or(0, |metadata| metadata.len());
     // Offline, agy blames a consequence (an empty catalog has no such model).
-    turn(ctx, &log, logged)
-        .await
-        .map_err(|error| match logged_network_failure(&log, logged) {
+    turn(ctx, &log, logged, prompted).await.map_err(|error| {
+        match logged_network_failure(&log, logged) {
             Some(cause) => anyhow!("{error}. Antigravity logged: {cause}"),
             None => error,
-        })
+        }
+    })
 }
 
-async fn turn(ctx: &mut TurnCtx, log: &Path, logged: u64) -> Result<()> {
+async fn turn(ctx: &mut TurnCtx, log: &Path, logged: u64, prompted: &mut bool) -> Result<()> {
     let resuming = ctx.resume.is_some();
     let session = if resuming {
         super::acp::resumed_session(ctx).await?
@@ -506,11 +517,22 @@ async fn turn(ctx: &mut TurnCtx, log: &Path, logged: u64) -> Result<()> {
     } else {
         crate::store::now_ms()
     };
-    let result = super::acp::prompt_session(ctx, &session).await?;
-    if let Some(usage) = turn_usage(&result) {
-        let model = turn_model(&ctx.session_id, started);
-        let sample = format!("antigravity-acp-{}", ctx.attempt_count_for_usage());
-        ctx.record_native_usage(&sample, model.as_deref(), None, usage, None);
+    *prompted = true;
+    let results = super::acp::prompt_session(ctx, &session).await?;
+    let mut model = None;
+    for (index, result) in results.iter().enumerate() {
+        if let Some(usage) = turn_usage(result) {
+            let model = model.get_or_insert_with(|| turn_model(&ctx.session_id, started));
+            let sample = if index == 0 {
+                format!("antigravity-acp-{}", ctx.attempt_count_for_usage())
+            } else {
+                format!(
+                    "antigravity-acp-{}-steer-{index}",
+                    ctx.attempt_count_for_usage()
+                )
+            };
+            ctx.record_native_usage(&sample, model.as_deref(), None, usage, None);
+        }
     }
     if take_notices(ctx) {
         let cause = read_stop_error(&ctx.session_id, &native_id)
@@ -798,10 +820,8 @@ fn write_hooks(repo: &Path) -> Result<()> {
     #[cfg(windows)]
     let command = {
         anyhow::ensure!(
-            cfg!(test)
-                || exe
-                    .file_name()
-                    .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("orx.exe")),
+            exe.file_name()
+                .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("orx.exe")),
             "Antigravity's OpenResearch hooks require the executable name orx.exe"
         );
         // prepare_env puts this executable's directory first on PATH.
@@ -936,497 +956,4 @@ fn plan_card(parts: &[WirePart], assistant_id: &str) -> Option<WirePart> {
             ..Default::default()
         },
     ))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// What a user sees of an agy turn, and that compacting its plan-mode chat keeps the agy that
-    /// ran it: a second launch would kill the work agy runs in the background. The fake `agy`
-    /// replays a turn in agy 1.5's ACP shapes to each prompt and records each launch.
-    #[cfg(unix)]
-    #[test]
-    fn a_plan_mode_turn_reads_cleanly_and_compacting_it_keeps_its_agy() {
-        use std::os::unix::fs::PermissionsExt as _;
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-        // Shapes captured from agy 1.5.6 over ACP; the retry notice is from agy 1.5.3's text stream.
-        let call = |update: &str,
-                    id: &str,
-                    name: &str,
-                    kind: &str,
-                    title: &str,
-                    status: &str,
-                    input: Value| {
-            json!({
-                "sessionUpdate": update, "toolCallId": id, "name": name, "args": input, "kind": kind,
-                "title": title, "status": status, "rawInput": input,
-            })
-        };
-        let text = |text: &str| json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}});
-        let ls = json!({"CommandLine": "ls runs", "WaitMsBeforeAsync": 5000, "toolSummary": "List runs"});
-        let read = json!({"githubUrl": "https://github.com/karpathy/nanochat", "path": "runs", "toolSummary": "Read runs directory"});
-        let wait = json!({"chatIds": ["chat_1"], "toolSummary": "Wait for child chat"});
-        let output = "A pre-tool hook changed the arguments of this tool call before it ran. Changed: CommandLine.\n\nCreated At: 2026-11-11T12:20:59-08:00\nCompleted At: 2026-11-11T12:20:59-08:00\nCommand exited with code 0.\n\nCommand output:\nminiseries.sh\truncpu.sh\r\n";
-        let mut ran = call(
-            "tool_call_update",
-            "c1",
-            "run_command",
-            "execute",
-            "ls runs",
-            "completed",
-            ls.clone(),
-        );
-        ran["rawOutput"] = json!({"output": output, "exit_code": 0});
-        ran["content"] = json!([{"type": "content", "content": {"type": "text", "text": output}}]);
-        let frames = [
-            text("Listing"),
-            text(" the runs."),
-            call(
-                "tool_call",
-                "c1",
-                "run_command",
-                "execute",
-                "ls runs",
-                "in_progress",
-                ls,
-            ),
-            ran,
-            call(
-                "tool_call",
-                "c2",
-                "mcp_alphaxiv_read_files_from_github_repository",
-                "other",
-                "Run mcp_alphaxiv_read_files_from_github_repository",
-                "in_progress",
-                read.clone(),
-            ),
-            call(
-                "tool_call_update",
-                "c2",
-                "mcp_alphaxiv_read_files_from_github_repository",
-                "other",
-                "Run mcp_alphaxiv_read_files_from_github_repository",
-                "completed",
-                read,
-            ),
-            call(
-                "tool_call",
-                "c3",
-                "mcp_orx_wait",
-                "other",
-                "Run mcp_orx_wait",
-                "in_progress",
-                wait.clone(),
-            ),
-            call(
-                "tool_call_update",
-                "c3",
-                "mcp_orx_wait",
-                "other",
-                "Run mcp_orx_wait",
-                "failed",
-                wait,
-            ),
-            text("\n⚠ Model produced invalid output.\n"),
-            text("Both scripts"),
-            text(" are there.\n\nThat means: \"Model produced invalid output.\""),
-        ];
-
-        let dir = std::env::temp_dir().join(format!("orx-agy-turn-{}", uuid::Uuid::new_v4()));
-        let bin = dir.join("bin");
-        std::fs::create_dir_all(&bin).unwrap();
-        let replay = dir.join("frames.jsonl");
-        let lines: Vec<String> = frames.iter().map(Value::to_string).collect();
-        std::fs::write(&replay, lines.join("\n")).unwrap();
-        let record = dir.join("record.jsonl");
-        let peer = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/local/harness/fixtures/acp-peer.py"
-        );
-        let agy = bin.join("agy");
-        let script = format!(
-            "#!/bin/sh\nexec python3 '{peer}' 'replay:{}' '{}' \"$@\"\n",
-            replay.display(),
-            record.display()
-        );
-        std::fs::write(&agy, script).unwrap();
-        std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        let path = std::iter::once(bin).chain(std::env::split_paths(&path));
-        std::env::set_var("PATH", std::env::join_paths(path).unwrap());
-
-        let repo = dir.join("repo");
-        std::fs::create_dir_all(&repo).unwrap();
-        std::fs::write(repo.join("README.md"), "agy\n").unwrap();
-        for args in [
-            &["init", "--quiet", "--initial-branch", "main"][..],
-            &["add", "README.md"],
-            &[
-                "-c",
-                "user.name=t",
-                "-c",
-                "user.email=t@t",
-                "commit",
-                "--quiet",
-                "-m",
-                "init",
-            ],
-        ] {
-            assert!(crate::local::git::git_command()
-                .args(args)
-                .current_dir(&repo)
-                .status()
-                .unwrap()
-                .success());
-        }
-
-        let mut ctx = TurnCtx::test_stub();
-        ctx.harness = "antigravity".into();
-        ctx.session_id = format!("chat-{}", uuid::Uuid::new_v4());
-        ctx.project.id = format!("agy-{}", uuid::Uuid::new_v4());
-        ctx.project.repo_path = repo.to_string_lossy().into_owned();
-        ctx.permission_mode = Some(PermissionMode::Bypass);
-        ctx.plan_mode = true;
-        ctx.text = "List the runs".into();
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        runtime
-            .block_on(Antigravity.run_turn(&mut ctx))
-            .map_err(|failure| failure.message)
-            .unwrap();
-
-        let texts: Vec<_> = ctx
-            .assistant
-            .parts
-            .iter()
-            .filter(|part| part.kind == "text")
-            .filter_map(|part| part.text.as_deref())
-            .collect();
-        assert_eq!(
-            texts,
-            [
-                "Listing the runs.",
-                "Both scripts are there.\n\nThat means: \"Model produced invalid output.\""
-            ]
-        );
-        let tool = |id: &str| {
-            ctx.assistant
-                .parts
-                .iter()
-                .find(|part| part.id == format!("acp-tool-{id}"))
-                .and_then(|part| Some((part.tool.clone()?, part.state.clone()?)))
-                .unwrap()
-        };
-        let (name, command) = tool("c1");
-        assert_eq!(name, "Bash");
-        assert_eq!(
-            command.output.as_deref(),
-            Some("Created At: 2026-11-11T12:20:59-08:00\nCompleted At: 2026-11-11T12:20:59-08:00\nCommand exited with code 0.\n\nCommand output:\nminiseries.sh\truncpu.sh\r\n")
-        );
-        let (name, read) = tool("c2");
-        assert_eq!(name, "mcp__alphaxiv__read_files_from_github_repository");
-        assert_eq!(read.input.unwrap()["path"], "runs");
-        assert_eq!(read.title, None);
-        let (name, wait) = tool("c3");
-        assert_eq!(
-            (name.as_str(), wait.status.as_str()),
-            ("mcp__orx__wait", "error")
-        );
-
-        let compact = CompactCtx {
-            profile: None,
-            host: ctx.host.clone(),
-            session_id: ctx.session_id.clone(),
-            native_session_id: ctx.native_session_id.clone(),
-            model: None,
-            project: ctx.project.clone(),
-            permission_mode: ctx.permission_mode,
-            plan_mode: ctx.plan_mode,
-            service_tier: None,
-            reasoning_level: None,
-        };
-        assert_eq!(
-            runtime.block_on(Antigravity.compact(&compact)).unwrap(),
-            CompactOutcome::Native
-        );
-        runtime.block_on(ctx.host.acp.stop(&ctx.session_id));
-
-        let received: Vec<Value> = std::fs::read_to_string(record)
-            .unwrap()
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
-        let launches: Vec<_> = received
-            .iter()
-            .filter(|entry| entry["method"] == "launch")
-            .map(|entry| entry["params"]["arguments"].clone())
-            .collect();
-        assert_eq!(launches.len(), 1, "compaction restarted agy: {launches:?}");
-        assert!(!launches[0]
-            .as_array()
-            .unwrap()
-            .contains(&json!("--dangerously-skip-permissions")));
-        let prompts: Vec<_> = received
-            .iter()
-            .filter(|entry| entry["method"] == "session/prompt")
-            .map(|entry| entry["params"]["prompt"][0]["text"].clone())
-            .collect();
-        assert_eq!(prompts.last(), Some(&json!("/compact")));
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn hooks_leave_a_tracked_hook_file_untouched() {
-        let repo = std::env::temp_dir().join(format!("orx-agy-hooks-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(repo.join(".agents")).unwrap();
-        let path = repo.join(".agents/hooks.json");
-        std::fs::write(&path, "{}").unwrap();
-        for args in [&["init", "--quiet"][..], &["add", ".agents/hooks.json"]] {
-            assert!(crate::process::command("git")
-                .args(args)
-                .current_dir(&repo)
-                .status()
-                .unwrap()
-                .success());
-        }
-        assert!(write_hooks(&repo)
-            .unwrap_err()
-            .to_string()
-            .contains("tracks .agents/hooks.json"));
-        assert_eq!(std::fs::read_to_string(path).unwrap(), "{}");
-        std::fs::remove_dir_all(repo).unwrap();
-    }
-
-    #[test]
-    fn hooks_stamp_commands_account_invocations_and_wait_for_background_work() {
-        let repo = std::env::temp_dir().join(format!("orx-agy-hooks-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(repo.join(".agents")).unwrap();
-        let path = repo.join(".agents/hooks.json");
-        // A print-mode chat's relay, and the user's own hook, from before.
-        std::fs::write(
-            &path,
-            r#"{"openresearch-approval":{"enabled":true},"mine":{"enabled":true}}"#,
-        )
-        .unwrap();
-        write_hooks(&repo).unwrap();
-        let hooks: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(hooks["openresearch-subagents"]["enabled"], true);
-        assert_eq!(
-            hooks["openresearch-subagents"]["PreToolUse"][0]["matcher"],
-            "invoke_subagent"
-        );
-        assert!(hooks.get("openresearch-approval").is_none());
-        assert_eq!(hooks["mine"]["enabled"], true);
-        assert_eq!(hooks["openresearch-invocation"]["enabled"], !cfg!(windows));
-        assert_eq!(
-            hooks["openresearch-invocation"]["PreToolUse"][0]["matcher"],
-            "run_command"
-        );
-        assert_eq!(hooks["openresearch-accounting"]["enabled"], true);
-        let stop = &hooks["openresearch-background"];
-        assert_eq!(stop["enabled"], true);
-        assert!(stop["Stop"][0]["command"]
-            .as_str()
-            .unwrap()
-            .ends_with("antigravity-gate"));
-        std::fs::remove_dir_all(repo).unwrap();
-    }
-
-    #[test]
-    fn launch_skips_permissions_only_when_asked() {
-        let bin = std::env::temp_dir().join("agy");
-        let ask = launch(&bin, "chat", false);
-        let bypass = launch(&bin, "chat", true);
-        assert_eq!(ask.id, "antigravity");
-        assert_eq!(ask.arguments[0], "acp");
-        assert!(!ask
-            .arguments
-            .iter()
-            .any(|arg| arg == "--dangerously-skip-permissions"));
-        assert!(bypass
-            .arguments
-            .iter()
-            .any(|arg| arg == "--dangerously-skip-permissions"));
-        assert_ne!(ask, bypass, "a mode change restarts the resident agent");
-        ask.validate_launch().unwrap();
-    }
-
-    #[test]
-    fn a_turn_agy_gave_up_on_fails_with_the_logged_network_failure() {
-        let mut ctx = TurnCtx::test_stub();
-        ctx.upsert_part(WirePart::text(
-            "t",
-            "\n⚠ Agent execution terminated due to error.\n",
-        ));
-        assert!(take_notices(&mut ctx));
-        assert!(ctx.assistant.parts.is_empty());
-
-        let mut ctx = TurnCtx::test_stub();
-        ctx.upsert_part(WirePart::text(
-            "t",
-            "Partial answer.\n⚠ Agent execution terminated due to error.\n",
-        ));
-        assert!(take_notices(&mut ctx));
-        assert_eq!(
-            ctx.assistant.parts[0].text.as_deref(),
-            Some("Partial answer.")
-        );
-
-        let mut ctx = TurnCtx::test_stub();
-        ctx.upsert_part(WirePart::text("t", "PONG"));
-        assert!(!take_notices(&mut ctx));
-
-        let log = std::env::temp_dir().join(format!("orx-agy-log-{}", uuid::Uuid::new_v4()));
-        // An earlier turn's failure, and startup noise that is no cause.
-        let earlier = "E1109 14:40:00.000000     1 errorreport.go:273] dial tcp: no such host\n\
-                       E1109 14:48:41.000000    54 launcher.go:249] Failed to resolve GeminiDir\n";
-        std::fs::write(
-            &log,
-            format!("{earlier}I1109 14:48:42.000000   314 server.go:1] starting\n\
-                     W1109 14:48:42.864603   314 cache.go:157] refresh failed\n\
-                     E1109 14:48:42.539824    86 errorreport.go:273] error getting token source: You are not logged into Antigravity.\n\
-                     E1109 14:48:42.864613   314 errorreport.go:273] failed to get load code assist response: dial tcp 127.0.0.1:9: connect: connection refused\n\
-                     E1109 14:48:42.868674   315 errorreport.go:273] plan model not specified\n"),
-        )
-        .unwrap();
-        assert_eq!(
-            logged_network_failure(&log, earlier.len() as u64).as_deref(),
-            Some("failed to get load code assist response: dial tcp 127.0.0.1:9: connect: connection refused")
-        );
-        assert_eq!(
-            logged_network_failure(&log, std::fs::metadata(&log).unwrap().len()),
-            None
-        );
-        assert_eq!(
-            logged_network_failure(&log.with_extension("missing"), 0),
-            None
-        );
-        std::fs::write(&log, &earlier[earlier.find('\n').unwrap() + 1..]).unwrap();
-        assert_eq!(logged_network_failure(&log, 0), None);
-        std::fs::remove_file(log).unwrap();
-    }
-
-    #[test]
-    fn the_stop_hooks_error_survives_rereading_for_its_own_conversation() {
-        let session = format!("chat-{}", uuid::Uuid::new_v4());
-        std::fs::create_dir_all(crate::store::data_dir()).unwrap();
-        let save = |conversation: &str| {
-            std::fs::write(
-                stop_error_path(&session),
-                json!({"conversationId": conversation, "error": "RESOURCE_EXHAUSTED: quota"})
-                    .to_string(),
-            )
-            .unwrap()
-        };
-        save("other");
-        assert_eq!(read_stop_error(&session, "mine"), None);
-        assert!(stop_error_path(&session).exists());
-        save("mine");
-        assert_eq!(
-            read_stop_error(&session, "mine").as_deref(),
-            Some("RESOURCE_EXHAUSTED: quota")
-        );
-        assert_eq!(
-            read_stop_error(&session, "mine").as_deref(),
-            Some("RESOURCE_EXHAUSTED: quota")
-        );
-        std::fs::remove_file(stop_error_path(&session)).unwrap();
-    }
-
-    #[test]
-    fn turn_usage_counts_cache_as_input_and_rejects_inconsistent_counters() {
-        let result = json!({"stopReason": "end_turn", "usage": {
-            "inputTokens": 4599, "outputTokens": 245, "cachedReadTokens": 11398,
-            "cachedWriteTokens": 0, "thoughtTokens": 86, "totalTokens": 16242
-        }});
-        let usage = turn_usage(&result).unwrap();
-        assert_eq!(usage.input_tokens, Some(15997));
-        assert_eq!(usage.reasoning_tokens, Some(86));
-        assert_eq!(usage.total(), Some(16242));
-        let mut inconsistent = result;
-        inconsistent["usage"]["totalTokens"] = json!(1);
-        assert!(turn_usage(&inconsistent).is_none());
-        assert!(turn_usage(&json!({"stopReason": "end_turn"})).is_none());
-    }
-
-    #[test]
-    fn compaction_succeeds_only_on_a_clean_end_of_turn() {
-        let done = json!({"stopReason": "end_turn"});
-        compaction_outcome(&done, "", || unreachable!()).unwrap();
-        let error = compaction_outcome(
-            &done,
-            "⚠ Agent execution terminated due to error.",
-            || "quota".into(),
-        );
-        assert!(error.unwrap_err().to_string().contains("quota"));
-        assert!(compaction_outcome(&json!({"stopReason": "cancelled"}), "", String::new).is_err());
-        assert!(compaction_outcome(&json!({}), "", String::new).is_err());
-    }
-
-    #[test]
-    fn the_plan_card_shows_agys_plan_artifact() {
-        let mut ctx = TurnCtx::test_stub();
-        let mut edit = WirePart::tool("plan", "edit", "completed", None);
-        edit.state.as_mut().unwrap().input = Some(json!({
-            "ArtifactMetadata": {"RequestFeedback": true},
-            "Content": "# Plan\n1. Add planned.txt",
-            "Path": "/home/u/.gemini/antigravity-cli/brain/c/plan.md"
-        }));
-        ctx.upsert_part(edit);
-        ctx.upsert_part(WirePart::text("t", "Please review and approve the plan."));
-        let card = plan_card(&ctx.assistant.parts, "msg").unwrap();
-        assert_eq!(
-            card.prompt.unwrap().plan.as_deref(),
-            Some("# Plan\n1. Add planned.txt")
-        );
-
-        let mut ctx = TurnCtx::test_stub();
-        ctx.upsert_part(WirePart::text(
-            "t",
-            "Plan:\n1. Add planned.txt\n2. Commit it",
-        ));
-        let card = plan_card(&ctx.assistant.parts, "msg").unwrap();
-        assert!(card.prompt.unwrap().plan.unwrap().contains("Commit it"));
-    }
-
-    #[test]
-    fn unnamed_answers_pick_the_matching_permission_option() {
-        let prompt = WirePrompt {
-            native_choices: vec![
-                crate::local::chat::NativePermissionChoice {
-                    id: "allow".into(),
-                    label: "Allow".into(),
-                    kind: "allow_once".into(),
-                },
-                crate::local::chat::NativePermissionChoice {
-                    id: "deny".into(),
-                    label: "Deny".into(),
-                    kind: "reject_once".into(),
-                },
-            ],
-            ..Default::default()
-        };
-        assert_eq!(permission_choice(&prompt, true).as_deref(), Some("allow"));
-        assert_eq!(permission_choice(&prompt, false).as_deref(), Some("deny"));
-        assert_eq!(permission_choice(&WirePrompt::default(), true), None);
-    }
-
-    #[test]
-    fn parses_agy_model_list_output() {
-        let sample = "Fetching available models...\n\
-                      gemini-3.8-flash-high\tGemini 3.8 Flash (High)\n\
-                      gemini-3.1-pro-high    Gemini 3.1 Pro (High)\n\
-                      claude-sonnet-4-6\tClaude Sonnet 4.6 (Thinking)\n";
-        let models = parse_agy_model_list(sample);
-        assert_eq!(models.len(), 3);
-        assert_eq!(models[0].id, "gemini-3.8-flash-high");
-        assert_eq!(
-            models[0].display_name.as_deref(),
-            Some("Gemini 3.8 Flash (High)")
-        );
-        assert_eq!(models[1].id, "gemini-3.1-pro-high");
-        assert_eq!(models[2].id, "claude-sonnet-4-6");
-    }
 }

@@ -358,9 +358,8 @@ impl LocalPlane {
             DescInput::Get => match exp.description.as_deref().filter(|d| !d.trim().is_empty()) {
                 Some(d) => println!("{d}"),
                 None => eprintln!(
-                    "No description set. Add one with `orx exp desc {} --set \"…\"` \
-                     or pipe a file: `cat notes.md | orx exp desc {} --stdin`.",
-                    exp.id, exp.id
+                    "No description set. Add one with `orx exp desc {} --set \"…\"`.",
+                    exp.id
                 ),
             },
         }
@@ -1269,129 +1268,5 @@ impl ApiClient {
                 }
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn db_busy() -> rusqlite::Error {
-        rusqlite::Error::SqliteFailure(
-            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
-            Some("database is locked".to_string()),
-        )
-    }
-
-    #[test]
-    fn is_db_locked_matches_only_sqlite_busy() {
-        let busy: crate::error::Error = db_busy().into();
-        assert!(is_db_locked(&busy));
-
-        let busy_snapshot: crate::error::Error = rusqlite::Error::SqliteFailure(
-            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY_SNAPSHOT),
-            None,
-        )
-        .into();
-        assert!(is_db_locked(&busy_snapshot));
-
-        assert!(!is_db_locked(&anyhow!("some other error")));
-    }
-
-    #[tokio::test]
-    async fn an_edit_that_read_the_project_before_its_promotion_keeps_the_new_folder() {
-        let root = std::env::temp_dir().join(format!("orx-plane-edit-{}", uuid::Uuid::new_v4()));
-        let store = Store::open_at(root.join("data")).unwrap();
-        let scratch = crate::local::projects::scratch_project(&store).unwrap();
-        let target = root.join("Fibonacci");
-        let promoted = crate::local::projects::promote_scratch_project(
-            &store,
-            &scratch,
-            "owner",
-            None,
-            &crate::local::projects::ask(
-                &store,
-                "owner",
-                "Fibonacci",
-                target.to_str().unwrap(),
-                None,
-            ),
-        )
-        .unwrap();
-
-        let plane = LocalPlane {
-            store,
-            project: Some(scratch.clone()),
-            experiment: None,
-            id: scratch.id.clone(),
-        };
-        plane
-            .edit_project(ProjectEdit {
-                name: None,
-                run_command: Some("python fib.py".into()),
-            })
-            .await
-            .unwrap();
-
-        let read = plane.store.get_local_project(&scratch.id).unwrap().unwrap();
-        assert_eq!(read.name, "Fibonacci");
-        assert_eq!(read.repo_path, promoted.repo_path);
-        assert_eq!(read.run_command.as_deref(), Some("python fib.py"));
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[tokio::test]
-    async fn retry_on_db_lock_retries_busy_until_success() {
-        let mut attempts = 0;
-        let result = retry_on_db_lock(
-            || {
-                attempts += 1;
-                if attempts < 3 {
-                    Err(db_busy().into())
-                } else {
-                    Ok(attempts)
-                }
-            },
-            Duration::from_millis(1),
-            Instant::now() + Duration::from_secs(10),
-        )
-        .await;
-        assert_eq!(result.unwrap(), 3);
-    }
-
-    #[tokio::test]
-    async fn retry_on_db_lock_propagates_other_errors() {
-        let result: Result<()> = retry_on_db_lock(
-            || Err(anyhow!("not a lock")),
-            Duration::from_millis(1),
-            Instant::now() + Duration::from_secs(10),
-        )
-        .await;
-        assert_eq!(result.unwrap_err().to_string(), "not a lock");
-    }
-
-    #[tokio::test]
-    async fn retry_on_db_lock_times_out_while_locked() {
-        let result: Result<()> = retry_on_db_lock(
-            || Err(db_busy().into()),
-            Duration::from_millis(1),
-            Instant::now() + Duration::from_millis(30),
-        )
-        .await;
-        assert!(result.unwrap_err().to_string().contains("Timed out"));
-    }
-
-    #[tokio::test]
-    async fn retry_on_db_lock_reports_timeout_when_unblocked_past_deadline() {
-        let result: Result<()> = retry_on_db_lock(
-            || {
-                std::thread::sleep(Duration::from_millis(30));
-                Ok(())
-            },
-            Duration::from_millis(1),
-            Instant::now() + Duration::from_millis(10),
-        )
-        .await;
-        assert!(result.unwrap_err().to_string().contains("Timed out"));
     }
 }

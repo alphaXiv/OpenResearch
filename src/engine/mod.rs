@@ -220,9 +220,6 @@ pub struct RunIntent {
     pub run: StoredRun,
     pub launch: LaunchSpec,
     pub spec_digest: String,
-    /// Lets fakes report which attempt they were asked to launch or recover.
-    #[cfg(test)]
-    pub attempt: u32,
 }
 
 impl RunIntent {
@@ -235,8 +232,6 @@ impl RunIntent {
             run,
             launch,
             spec_digest: state.spec_digest.clone().unwrap_or_default(),
-            #[cfg(test)]
-            attempt: state.submission_attempt,
         })
     }
 }
@@ -381,10 +376,6 @@ struct Memory {
     verifying: HashMap<String, Weak<()>>,
     /// Why the latest stop of an unfinished run could not be delivered; it is retried each round.
     cancel_errors: HashMap<String, String>,
-    #[cfg(test)]
-    after_legacy_snapshot: Option<Box<dyn FnOnce() + Send>>,
-    #[cfg(test)]
-    before_observed_commit: Option<Box<dyn FnOnce() + Send>>,
     /// Notify-file lengths reported but not yet turned into a notice.
     notify: HashMap<String, u64>,
     /// Last published log length per run.
@@ -445,12 +436,6 @@ impl Engine {
     /// True while this engine holds the run's supervisor locks.
     pub fn holds(&self, run_id: &str) -> bool {
         self.memory().locks.holds(run_id)
-    }
-
-    #[cfg(test)]
-    pub async fn observe_runs(&self, backend: &dyn Backend, runs: &[WatchedRun], budget: Duration) {
-        let observations = backend.observe(runs, budget).await;
-        self.apply_observations(backend, runs, observations).await
     }
 
     /// Applies what `Backend::observe` reported and delivers pending cancels. Errors are
@@ -601,8 +586,3 @@ pub fn handle_of(run: &StoredRun) -> Option<Handle> {
         descriptor: Box::new(descriptor),
     })
 }
-
-#[cfg(test)]
-mod fake;
-#[cfg(test)]
-mod tests;

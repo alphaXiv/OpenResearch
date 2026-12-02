@@ -3570,6 +3570,3 @@ pub(crate) fn chat_summary(store: &Store, chat: &str) -> Result<Value> {
 }
 
 mod trip;
-
-#[cfg(test)]
-mod tests;

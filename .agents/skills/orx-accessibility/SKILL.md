@@ -9,7 +9,6 @@ description: Make the OpenResearch app work by keyboard and assistive technology
 
 Assert on roles, names, states, focus and live regions. Never turn VoiceOver, Narrator, NVDA or Orca on in the user's session or ask the user what they heard; a listening pass happens in a VM, when the user asks for one.
 
-- **In unit tests,** mount with `render` or `renderApp` from `ui/tests/render.mjs` and find things by what a screen reader exposes: ``find(`button[aria-label="${m.key()}"]`)``, `[role=dialog]`, `[aria-expanded=true]`. `find` matches text content, so an icon button is found by its label. After `press("Escape")`, assert where `document.activeElement` is.
 - **In `e2e/`,** use Playwright's `getByRole`, as the specs in `e2e/tests/` do.
 - **Accessibility must not cost performance.** The transcript mounts only its visible window, so it is an ARIA feed (`role="feed"`, `aria-setsize`, `aria-posinset`, `aria-busy`; `ui/src/components/ChatPanel.tsx`) rather than every message in the DOM. A long list follows the same pattern.
 

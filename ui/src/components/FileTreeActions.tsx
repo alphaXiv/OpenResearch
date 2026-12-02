@@ -16,7 +16,8 @@ import { Input, MenuItem, showAlert } from "./ui";
 import { useFileManagerLabel } from "./useFileManagerLabel";
 
 export function copyFilePath(root: string, path: string) {
-  const clipboard = navigator.clipboard;
+  const browser: Partial<Navigator> = navigator;
+  const { clipboard } = browser;
   if (!clipboard) {
     showAlert(m.file_tree_clipboard_unavailable(), "error");
     return;

@@ -154,7 +154,7 @@ export function QuestionDock({
   const [heightLimit, setHeightLimit] = useState(Number.POSITIVE_INFINITY);
   /** Until resized, the question takes what is left of 80% of the window once the options and the answer field have theirs. */
   const [questionMax, setQuestionMax] = useState(Number.POSITIVE_INFINITY);
-  const prompt = part.prompt;
+  const { prompt } = part;
   const options = prompt?.options ?? [];
   const questionId = elementId(`question-${part.id}`);
 
@@ -182,7 +182,7 @@ export function QuestionDock({
     if (!hotkeys || disabled) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
-      const target = event.target;
+      const { target } = event;
       if (!(target instanceof HTMLElement) || target.isContentEditable || target.matches("input, textarea, select")) return;
       if (target !== document.body && !root.current?.closest(".chat-pane")?.contains(target)) return;
       const option = /^[1-9]$/.test(event.key) ? latest.current.options[Number(event.key) - 1] : undefined;

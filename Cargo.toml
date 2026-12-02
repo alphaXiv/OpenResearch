@@ -226,22 +226,6 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
-# Large-page tests need native JSON and SSH proxy throughput.
-[profile.test.package.orx-host]
-opt-level = 3
-
-[profile.test.package.orx-host-proto]
-opt-level = 3
-
-[profile.test.package.serde_json]
-opt-level = 3
-
-[profile.test.package.sha2]
-opt-level = 3
-
-[profile.test.package.orx-test-support]
-opt-level = 3
-
 [profile.host]
 inherits = "release"
 opt-level = "z"

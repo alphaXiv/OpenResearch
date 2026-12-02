@@ -44,7 +44,7 @@ export function extractHeredocs(script: string): { text: string; bodies: string[
     const marker = /(?:^|[^<])<<(-?)\s*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([A-Za-z_][^\s;&|<>()'"]*))/.exec(code);
     if (!marker) continue;
     const [, stripTabs] = marker;
-    const delimiter = marker[2] ?? marker[3] ?? marker[4];
+    const delimiter = marker.at(2) ?? marker.at(3) ?? marker[4];
     // Unterminated, `<<` was a shift or text, not a here-document.
     const end = lines.findIndex((candidate, at) =>
       at > index && (stripTabs ? candidate.replace(/^\t+/, "") : candidate).trimEnd() === delimiter);
@@ -72,7 +72,7 @@ export function withVariables(command: string): string {
     const match = assignment.exec(result);
     if (!match) break;
     const [, name] = match;
-    const value = match[2] ?? match[3] ?? match[4] ?? "";
+    const value = match.at(2) ?? match.at(3) ?? match.at(4) ?? "";
     const end = match.index + match[0].length;
     from = end;
     const reference = `\\$(?:\\{${name}\\}|${name}(?![A-Za-z0-9_]))`;
@@ -293,7 +293,7 @@ export function shellInvocation(command: string): ShellInvocation | null {
   for (;;) {
     while (["do", "then", "else", "elif", "if", "while", "until", "!", "{", "}"].includes(words[index])) index++;
     while (/^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(words[index] ?? "")) index++;
-    const word = words[index];
+    const word = words.at(index);
     if (word === undefined) return null;
     const name = executableName(word);
     const wrapper = WRAPPERS.get(name);
@@ -311,7 +311,7 @@ export function shellInvocation(command: string): ShellInvocation | null {
       }
       if (wrapper.skipsOne) index++;
       // `env` alone prints the environment; it wraps nothing.
-      if (words[index] === undefined) return { name, path: word, args: words.slice(start + 1) };
+      if (words.at(index) === undefined) return { name, path: word, args: words.slice(start + 1) };
       continue;
     }
     if (name === "uv" && words[index + 1] === "run") {
@@ -338,7 +338,7 @@ export function shellInvocation(command: string): ShellInvocation | null {
     }
     break;
   }
-  const path = words[index];
+  const path = words.at(index);
   if (path === undefined) return null;
   return { name: executableName(path), path, args: words.slice(index + 1) };
 }
