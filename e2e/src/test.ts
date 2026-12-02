@@ -1,8 +1,3 @@
-/**
- * Fixtures every spec imports instead of `@playwright/test`'s. A worker owns one onboarded
- * `orx up` that its tests share, each in a project of its own; `launchOrx` gives a test a server
- * of its own when it needs onboarding or a restart. @module
- */
 import { readFileSync, rmSync, statSync } from 'node:fs'
 import { test as base, expect, type Page } from '@playwright/test'
 import { startAgentScripts, type Agent } from './agent.ts'
@@ -14,7 +9,6 @@ export { expect }
 
 export const composer = (page: Page) => page.getByRole('textbox', { name: /^(Describe |Ask a follow-up)/ })
 
-/** Types a chat message and sends it with Enter, as a user does. */
 export async function send(page: Page, text: string) {
   await composer(page).click()
   await composer(page).fill(text)
@@ -78,12 +72,6 @@ export const test = base.extend<{ launchOrx: (options?: { ownBuild?: boolean; ap
 
   project: async ({ orx }, use, info) => use(await orx.createProject(`e2e-${info.testId.slice(-8)}-${info.repeatEachIndex}`)),
 
-  /**
-   * Attaches what the browser, the worker's server, the agent and the outside saw during the test.
-   * Fails a passing test that left a script unplayed, sent the agent an unscripted prompt, threw
-   * an uncaught page error in any page or context, or sent anything off the machine that
-   * `listedEgress` does not name.
-   */
   page: async ({ page, context, browser, agent, runs, outside, orx }, use, info) => {
     const offsets = { log: size(orx.log), agent: size(orx.agentLog), outside: outside.requests.length }
     const browserLog: string[] = []

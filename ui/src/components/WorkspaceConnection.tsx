@@ -30,7 +30,6 @@ export function remoteConnection(status: RemoteSessionStatus) {
 const canUpdate = (session: RemoteSessionInfo) =>
   session.updateAvailable && (session.status === "connected" || session.status === "needsUpdate");
 
-/** Holds the check's width on every row so statuses line up. */
 function Selected() {
   return (
     <span className="flex size-3.5 shrink-0">
@@ -55,7 +54,6 @@ function SessionStatus({ status }: { status: RemoteSessionStatus }) {
   );
 }
 
-/** The workspace's machine as the status strip shows it: `current` is null for this computer, `live` whether its event stream is up. */
 export function useMachineState(runtime: RuntimeInfo) {
   const machines = useMachines();
   const { onConnectionChange, isConnected } = useWorkspace().events;
@@ -70,7 +68,6 @@ export function WorkspaceConnection({
   corner = false,
 }: {
   runtime: RuntimeInfo;
-  /** On error screens, fixed in the window's corner; otherwise the status strip's segment, which grows into its free space. */
   corner?: boolean;
 }) {
   const { portalContainer } = useContext(WorkspaceDomContext);
@@ -82,7 +79,6 @@ export function WorkspaceConnection({
   const label = runtime.kind === "local" ? m.projects_local() : runtime.session.host;
   const { current, live } = useMachineState(runtime);
   const machine = runtime.kind === "ssh" ? autoDir(label) : label;
-  // In the strip, a machine that can't be reached is the offline notice: the cloud and its name in amber.
   const offline = !corner && (current?.state === "disconnected" || !live);
   const session = runtime.kind === "ssh"
     ? machines.sessions.find((entry) => entry.id === runtime.session.id) ?? runtime.session
@@ -95,7 +91,6 @@ export function WorkspaceConnection({
   const triggerName = status
     ? m.remote_machine_switcher_status({ machine, status })
     : m.remote_machine_switcher({ machine });
-  // Bottom row of the status strip, in the window's corner (app.css, --strip-corner).
   const triggerShape = corner ? "gap-1.5 rounded-none px-2.5 py-1.5" : "h-9 flex-1 gap-2.5 rounded-md rounded-es-(--strip-corner) px-2";
   const triggerTone = corner
     ? current
@@ -156,7 +151,6 @@ export function WorkspaceConnection({
                 align="start"
                 sideOffset={6}
                 collisionPadding={8}
-                // Above the z-100 SSH repair overlay, which keeps this switcher reachable.
                 className="z-110"
               >
                 <Menu.Popup

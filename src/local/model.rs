@@ -1,7 +1,3 @@
-//! Wire-friendly local-mode entities — the same camelCase shapes the `orx up`
-//! HTTP API serves. Row conversions live here beside the structs; the SQL
-//! (matching column order) lives in `store.rs`.
-
 use serde::Serialize;
 
 #[derive(Debug, Clone, Serialize)]
@@ -13,19 +9,12 @@ pub struct LocalProject {
     pub github_owner: String,
     pub github_repo: String,
     pub github_sync_enabled: bool,
-    /// Fork point for baseline roots and the clone's default checkout — not
-    /// where any experiment lives (legacy roots predating per-baseline
-    /// branches may still ride it).
     pub baseline_branch: String,
-    /// Local repository path.
     pub repo_path: String,
     pub run_command: Option<String>,
-    /// arXiv or alphaXiv paper id the project starts from (versionless, e.g. `2401.12345`).
     pub paper_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<serde_json::Value>,
-    /// The tool call id of the agent proposal the user created it from; `""` when
-    /// made without one, `None` when not known, as from an older orx or dashboard.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proposal: Option<String>,
     pub created_at: i64,
@@ -41,13 +30,10 @@ impl LocalProject {
         !self.github_owner.trim().is_empty() && !self.github_repo.trim().is_empty()
     }
 
-    /// A chat without a project yet: orx keeps its repository until the user
-    /// names the project and gives it a folder of its own.
     pub fn is_scratch(&self) -> bool {
         std::path::Path::new(&self.repo_path).starts_with(super::projects::scratch_root())
     }
 
-    /// A scratch project nobody has named: it has no icon or title of its own and goes with its last chat.
     pub fn is_unnamed_scratch(&self) -> bool {
         self.is_scratch() && self.name == super::projects::UNNAMED_SCRATCH
     }
@@ -61,7 +47,6 @@ impl LocalProject {
         })
     }
 
-    /// Column order must match `store::PROJECT_COLS`.
     pub(crate) fn from_row(row: &rusqlite::Row<'_>) -> std::result::Result<Self, rusqlite::Error> {
         Ok(Self {
             id: row.get(0)?,
@@ -97,10 +82,8 @@ impl LocalProject {
 pub struct LocalExperiment {
     pub id: String,
     pub project_id: String,
-    /// NULL = baseline/root.
     pub parent_experiment_id: Option<String>,
     pub slug: String,
-    /// `orx/<slug>` (legacy baselines ride the project's baseline branch).
     pub branch_name: String,
     pub title: Option<String>,
     pub description: Option<String>,
@@ -108,14 +91,11 @@ pub struct LocalExperiment {
     pub agent_status: String,
     pub created_at: i64,
     pub updated_at: i64,
-    /// Chat session that created this experiment. NULL for dashboard-created,
-    /// legacy and out-of-session rows. Immutable once stamped.
     pub chat_session_id: Option<String>,
     pub archived: bool,
 }
 
 impl LocalExperiment {
-    /// Column order must match `store::EXPERIMENT_COLS`.
     pub(crate) fn from_row(row: &rusqlite::Row<'_>) -> std::result::Result<Self, rusqlite::Error> {
         Ok(Self {
             id: row.get(0)?,
@@ -134,7 +114,6 @@ impl LocalExperiment {
         })
     }
 
-    /// Display name: title when set, slug otherwise.
     pub fn display_name(&self) -> &str {
         match self.title.as_deref() {
             Some(t) if !t.trim().is_empty() => t,

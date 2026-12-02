@@ -21,7 +21,6 @@ import { Sentence } from "./Sentence";
 import { useRunMonitors } from "./useRunMonitor";
 import { Watch } from "./Watch";
 
-/** The agent of the chat that launched the run, else of the chat that created its experiment, by name; null when neither is known. */
 function useChatAgent(run: Run, experimentChat: string | null | undefined): string | null {
   const chat = run.chatSessionId ?? experimentChat;
   const sessions = useQuery({ ...useWorkspace().queries.listChatSessionsQuery(run.projectId), enabled: Boolean(chat) }).data;
@@ -29,10 +28,6 @@ function useChatAgent(run: Run, experimentChat: string | null | undefined): stri
   return session ? harnessLabel(session.harness, session.harnessName) : null;
 }
 
-/**
- * A run in full: the sentence, stages, bar and captions, then every block
- * of the view in the agent's order. A failed run can say why even without a monitor.
- */
 export function RunPage({ run, name, chatSessionId, now }: { run: Run; name: string; chatSessionId?: string | null; now: number }) {
   const agent = useChatAgent(run, chatSessionId);
   const [monitor] = useRunMonitors([run], () => true);
@@ -102,14 +97,9 @@ export function RunPage({ run, name, chatSessionId, now }: { run: Run; name: str
   );
 }
 
-/**
- * The experiment page's Watch section, from the monitor its `RunPage` keeps current, once that has
- * said how the run is watched.
- */
 export function WatchSection({ run, chatSessionId, now, className }: { run: Run; chatSessionId?: string | null; now: number; className: string }) {
   const agent = useChatAgent(run, chatSessionId);
   const { getRunMonitorQuery } = useWorkspace().queries;
-  // Only what the watch says: the section redraws when a look lands, not with every new point.
   const monitor = useQuery({ ...getRunMonitorQuery(run.id), enabled: false, select: (data) => ({ watch: data.watch, view: data.view, flags: data.flags }) }).data;
   const quiet = monitor?.watch.state === "none" && monitor.watch.looks.length === 0 && !monitor.flags.length;
   if (!monitor || quiet) return null;

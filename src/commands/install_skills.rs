@@ -1,18 +1,3 @@
-//! `orx install-skills` — drop a thin "skill" shim into the local coding agents
-//! (Claude Code, Codex, OpenCode, Cursor, Antigravity) so they auto-discover how to drive
-//! `orx`.
-//!
-//! The shim, its target path, and each agent's config home all live on the
-//! `Harness` trait (`src/local/harness/`), so this command is just the CLI
-//! surface over the registry: it selects which installable harnesses to write
-//! and reports what it wrote. Adding a fourth installable agent needs no change
-//! here.
-//!
-//! Detection is by config-home presence (`Harness::is_installed_locally`).
-//! After `orx login`, the install is *offered* interactively (see
-//! `offer_install_after_login`) — what gets written where is listed up front,
-//! and nothing is written without a yes.
-
 use std::path::{Path, PathBuf};
 
 use tokio::fs;
@@ -20,7 +5,6 @@ use tokio::fs;
 use crate::error::{anyhow, Result};
 use crate::local::harness::{registry, Harness};
 
-/// Every harness that ships an installable skill shim, in registry order.
 fn installable() -> Vec<Box<dyn Harness>> {
     registry()
         .into_iter()
@@ -28,10 +12,6 @@ fn installable() -> Vec<Box<dyn Harness>> {
         .collect()
 }
 
-/// Write (or overwrite) one harness's shim files, creating parent dirs as
-/// needed. Overwriting is intentional: re-running keeps the shim current. A
-/// harness may write more than one file (Codex: the native skill + a legacy
-/// prompt); the primary target is returned first, extras after.
 async fn write_shim(harness: &dyn Harness) -> Result<Vec<PathBuf>> {
     let primary = harness
         .skill_target()
@@ -50,8 +30,6 @@ async fn write_shim(harness: &dyn Harness) -> Result<Vec<PathBuf>> {
     Ok(written)
 }
 
-/// Non-interactive OpenCode install, for the `orx up` agent bootstrap: the
-/// spawned opencode discovers `orx` via its skill tool.
 pub(crate) async fn install_opencode_shim() -> Result<Vec<PathBuf>> {
     let harness = registry()
         .into_iter()
@@ -78,8 +56,6 @@ pub async fn run(args: crate::InstallSkillsArgs) -> Result<()> {
             selected
         }
         None => {
-            // Auto-detect agents already set up. If none are, install to all
-            // anyway so the shim is waiting whenever the user installs one.
             let present: Vec<&dyn Harness> = all
                 .iter()
                 .map(Box::as_ref)
@@ -115,17 +91,10 @@ pub async fn run(args: crate::InstallSkillsArgs) -> Result<()> {
     Ok(())
 }
 
-/// The agent's **global** skills directory — where a native `SKILL.md` skill
-/// dir per module goes. Derived from the primary shim target
-/// (`<skills-dir>/orx/SKILL.md`), so it tracks each harness's real layout
-/// (`~/.claude/skills`, `~/.agents/skills` for Codex, `$XDG/opencode/skills`,
-/// `~/.cursor/skills`).
 fn global_skills_dir(harness: &dyn Harness) -> Option<PathBuf> {
     Some(harness.skill_target()?.parent()?.parent()?.to_path_buf())
 }
 
-/// Write the full set of modular `orx` skills into the harness's global skills
-/// dir (`--full`). Overwrites in place; returns the `SKILL.md` paths written.
 async fn write_full_skills(harness: &dyn Harness) -> Result<Vec<PathBuf>> {
     use crate::local::agent_skills::SkillSet;
 
@@ -171,8 +140,6 @@ async fn write_skill_set(
     Ok(written)
 }
 
-/// The CLI `--agent` alias for a harness. The chat id (`claude-code`) differs
-/// from the historical CLI word (`claude`), so accept both.
 fn matches_agent(harness: &dyn Harness, name: &str) -> bool {
     match harness.id() {
         "claude-code" => name == "claude" || name == "claude-code",
@@ -181,7 +148,6 @@ fn matches_agent(harness: &dyn Harness, name: &str) -> bool {
     }
 }
 
-/// A path with the home directory shortened to `~`, for prompt readability.
 fn tilde(path: &Path) -> String {
     let s = path.to_string_lossy();
     match crate::config::home_dir() {
@@ -193,8 +159,6 @@ fn tilde(path: &Path) -> String {
     }
 }
 
-/// The consent prompt's body: one line per detected agent target file (a
-/// harness with more than one — Codex — gets one line per file).
 fn describe_targets(harnesses: &[&dyn Harness]) -> String {
     let width = harnesses.iter().map(|h| h.name().len()).max().unwrap_or(0);
     harnesses
@@ -211,11 +175,6 @@ fn describe_targets(harnesses: &[&dyn Harness]) -> String {
         .join("\n")
 }
 
-/// Offer (never force) the skill install after `orx login`. Transparent and
-/// consensual: lists exactly what would be written where before asking, writes
-/// nothing without a yes, and never fails the login over it. Skips entirely
-/// when stdin/stderr isn't a terminal (CI, agents, pipes) or no agent is set up
-/// on this machine.
 pub async fn offer_install_after_login() {
     use std::io::IsTerminal;
 

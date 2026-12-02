@@ -6,7 +6,6 @@
 use std::path::{Component, Prefix};
 use std::path::{Path, PathBuf};
 
-/// `std::fs::canonicalize`, minus the Windows verbatim prefix.
 pub fn canonicalize<P: AsRef<Path>>(path: P) -> std::io::Result<PathBuf> {
     std::fs::canonicalize(path).map(plain)
 }
@@ -36,17 +35,13 @@ fn undeleted(exe: PathBuf) -> PathBuf {
         .unwrap_or(exe)
 }
 
-/// Whether the canonical `path` is inside the Linux AppImage mounted at `appdir`
-/// (its runtime's `APPDIR`, which every program the app starts inherits).
 pub fn in_appimage_mount(path: &Path, appdir: Option<&std::ffi::OsStr>) -> bool {
     let Some(appdir) = appdir.map(Path::new) else {
         return false;
     };
-    // An empty or root APPDIR would claim every path on the machine.
     if !appdir.is_absolute() || appdir.parent().is_none() {
         return false;
     }
-    // The runtime mounts under a temp dir that may be a symlink.
     let appdir = canonicalize(appdir).unwrap_or_else(|_| appdir.to_path_buf());
     path.starts_with(appdir)
 }
@@ -56,7 +51,6 @@ fn plain(path: PathBuf) -> PathBuf {
     path
 }
 
-/// Matched on the parsed prefix: a non-UTF-8 path has no `to_str` and would stay verbatim.
 #[cfg(windows)]
 fn plain(path: PathBuf) -> PathBuf {
     let mut components = path.components();
@@ -65,7 +59,6 @@ fn plain(path: PathBuf) -> PathBuf {
     };
     let head = match prefix.kind() {
         Prefix::VerbatimDisk(drive) => std::ffi::OsString::from(format!("{}:\\", drive as char)),
-        // `\\?\UNC\server\share` is an encoding of `\\server\share`.
         Prefix::VerbatimUNC(server, share) => {
             let mut head = std::ffi::OsString::from(r"\\");
             head.push(server);
@@ -74,7 +67,6 @@ fn plain(path: PathBuf) -> PathBuf {
             head.push(r"\");
             head
         }
-        // A device path is itself, not an encoding of anything shorter.
         _ => return path,
     };
     let mut out = PathBuf::from(head);

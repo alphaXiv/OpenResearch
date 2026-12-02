@@ -1,7 +1,3 @@
-//! The `bash` that runs orx's generated scripts. On Windows PATH's is usually the WSL
-//! launcher, which cannot see the run dir, so this one is found via `git`.
-
-/// Preserve direct CMD invocations without changing other native commands.
 pub fn local_run_command(command: &str) -> std::borrow::Cow<'_, str> {
     #[cfg(windows)]
     {
@@ -29,7 +25,6 @@ pub fn local_run_command(command: &str) -> std::borrow::Cow<'_, str> {
             || executable.eq_ignore_ascii_case("cmd.exe")
             || matches!(executable, "$COMSPEC" | "${COMSPEC}")
         {
-            // CMD switches and command text are not POSIX paths for MSYS to convert.
             let leading = &command[..command.len() - head.len()];
             return format!("{leading}MSYS2_ARG_CONV_EXCL='*' {head}").into();
         }
@@ -40,7 +35,6 @@ pub fn local_run_command(command: &str) -> std::borrow::Cow<'_, str> {
 #[cfg(windows)]
 use std::path::{Path, PathBuf};
 
-/// The bash program to spawn.
 #[cfg(not(windows))]
 pub fn program() -> std::ffi::OsString {
     "bash".into()
@@ -54,14 +48,12 @@ pub fn program() -> std::ffi::OsString {
         .unwrap_or_else(|| r"C:\Program Files\Git\bin\bash.exe".into())
 }
 
-/// Git for Windows' bash, else any on PATH that is not the WSL launcher.
 #[cfg(windows)]
 fn usable_bash() -> Option<PathBuf> {
     git_bash()
         .or_else(|| crate::local::shell_env::find("bash").filter(|bash| !is_wsl_launcher(bash)))
 }
 
-/// Warn at startup rather than fail at the first run's first command.
 #[cfg(windows)]
 pub fn missing_toolchain() -> Option<&'static str> {
     usable_bash().is_none().then_some(
@@ -80,8 +72,6 @@ fn git_root() -> Option<PathBuf> {
     install_root(&crate::local::shell_env::find("git")?)
 }
 
-/// `<git>\cmd\git.exe` is what the installer puts on PATH, so the install root
-/// is two levels up. A shim (Scoop's, say) lives elsewhere, so ask git itself.
 #[cfg(windows)]
 fn install_root(git: &Path) -> Option<PathBuf> {
     use std::os::windows::process::CommandExt;
@@ -89,7 +79,6 @@ fn install_root(git: &Path) -> Option<PathBuf> {
     if root.join("usr").is_dir() {
         return Some(root.to_path_buf());
     }
-    // `<root>/mingw64/libexec/git-core`
     let out = crate::process::command(git)
         .arg("--exec-path")
         .stdin(std::process::Stdio::null())
@@ -102,7 +91,6 @@ fn install_root(git: &Path) -> Option<PathBuf> {
     Some(exec_path.ancestors().nth(3)?.to_path_buf())
 }
 
-/// The bash shipped alongside `git`.
 #[cfg(windows)]
 fn git_bash() -> Option<PathBuf> {
     let root = git_root()?;
@@ -111,8 +99,6 @@ fn git_bash() -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
-/// `base` behind Git for Windows' coreutils, which its installer leaves off PATH.
-/// Only for the bash we spawn, so MSYS `find`/`sort` never shadow Windows' own.
 #[cfg(windows)]
 pub fn path_with_toolchain(base: Option<std::ffi::OsString>) -> Option<std::ffi::OsString> {
     let root = git_root()?;
@@ -156,8 +142,6 @@ pub fn bash_path(path: &std::path::Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-/// `C:\Windows\System32\bash.exe` is WSL's entry point, not a shell for this
-/// filesystem.
 #[cfg(windows)]
 fn is_wsl_launcher(bash: &Path) -> bool {
     bash.parent().is_some_and(|dir| {

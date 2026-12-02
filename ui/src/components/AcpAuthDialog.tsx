@@ -27,8 +27,6 @@ export function AcpAuthDialog({ cancel, isDisabled, ...props }: DialogContentPro
   </DialogContent>;
 }
 
-/** Signs an ACP agent in, by key or its own command. Without `close` it sits inside
- * another flow, which owns leaving; with `formId` that flow's button submits the key. */
 export function AcpAuth({ harness, remote = false, onReady, close, disabled = false, formId }: AuthProps & { close?: () => void; disabled?: boolean; formId?: string }) {
   const workspace = useWorkspace();
   const { getEnvVarsQuery, refreshHarnesses } = workspace.queries;

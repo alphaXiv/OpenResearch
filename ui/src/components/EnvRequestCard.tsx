@@ -18,7 +18,6 @@ const SCOPE_LABELS = {
   global: { inline: m.chat_env_all_projects, menu: m.chat_env_save_for_all_projects },
 };
 
-/** The card an agent's `request_env` call shows: one field per variable, saved straight to the environment. */
 export function EnvRequestCard({
   part,
   done,
@@ -211,7 +210,6 @@ function EnvRequestForm({
   );
 }
 
-/** What an answered env card leaves in the transcript. */
 function EnvRequestRecord({ variables, approved }: { variables: EnvRequestVar[]; approved?: boolean }) {
   const line = (variable: EnvRequestVar) => {
     const name = ltr(variable.name);

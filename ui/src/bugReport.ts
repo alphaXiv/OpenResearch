@@ -2,11 +2,9 @@ import { queryOptions } from "@tanstack/react-query";
 
 import type { LocalMachine, RuntimeInfo, UpdateStatus } from "./api";
 
-/** Canary and dev builds on this machine; stable releases never offer Report a bug. */
 export const bugReportsOffered = (runtime: RuntimeInfo, status: UpdateStatus | null | undefined) =>
   runtime.kind === "local" && (runtime.buildChannel === "development" || (status?.build.startsWith("canary-") ?? false));
 
-/** The dev server's checkout, where it forked from main, and its pull request, from `ui/vite.config.ts`. */
 export type DevCheckout = { commit: string; base: string | null; pr: string | null };
 
 export const devCheckoutQuery = queryOptions({
@@ -20,10 +18,8 @@ export const devCheckoutQuery = queryOptions({
   staleTime: 60_000,
 });
 
-/** `copied`, or why the window could not copy one; `error` is null when nothing tried. */
 export type Screenshot = { copied: true } | { copied: false; error: string | null };
 
-/** Asks the desktop window for a screenshot on the clipboard; undefined when it never answers, as an older window won't. */
 export function copyScreenshot(ipc: NonNullable<Window["ipc"]>): Promise<Screenshot | undefined> {
   return new Promise((resolve) => {
     const answered = (event: Event) => {
@@ -42,7 +38,6 @@ export function copyScreenshot(ipc: NonNullable<Window["ipc"]>): Promise<Screens
   });
 }
 
-/** A new issue: a bare draft in Linear's app for the team, the template on GitHub for everyone else. Written for the team, so English. */
 export function bugReportUrl({ linear, version, screenshot, machine, checkout }: {
   linear: boolean;
   version: string;

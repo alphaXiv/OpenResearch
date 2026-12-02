@@ -195,7 +195,6 @@ async fn kimi_keyring(definition: &Definition, context: &Context) -> Status {
     command.args(["-c", "import json,keyring,sys; from kimi_cli.auth.oauth import KEYRING_SERVICE; raw=keyring.get_password(KEYRING_SERVICE,sys.argv[1]); print(json.dumps(json.loads(raw) if raw else {}))"]);
     command.arg(key).stdin(std::process::Stdio::null());
     crate::local::chat::prepare_env(&mut command);
-    // Credentials stay in memory; only the resulting readiness status reaches the API.
     match detect_spawn_output_timed(command, Duration::from_secs(10)).await {
         Some(Ok(output)) if output.status.success() => serde_json::from_slice(&output.stdout)
             .map(|token| config_auth::oauth_status(&token))

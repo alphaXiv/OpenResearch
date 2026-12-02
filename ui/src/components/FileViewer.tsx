@@ -6,12 +6,6 @@ import { mutSaveProjectFile, type LoadedFile } from "../queries/files";
 
 import { m } from "../paraglide/messages.js";
 import { fmtBytes, ltr } from "../i18n";
-// Mirror of openresearch.sh's AgentFileView: one file from the project —
-// a branch's committed copy when the tab carries a ref, else the chat
-// session's worktree, else the hub clone, else the project's artifacts, with
-// an artifacts tab falling back the other way when only the checkout has it —
-// refractor-highlighted, opened as a right-pane tab from chat tool rows or
-// the code browser.
 
 import {
   Check,
@@ -68,8 +62,6 @@ export interface FileScrollPosition {
   left: number;
 }
 
-/** An install command with a one-click copy — the point of showing it is that
- * the user runs it in a terminal. */
 function CopyableCommand({ command }: { command: string }) {
   const [state, setState] = useState<"idle" | "copied" | "select">("idle");
   const codeRef = useRef<HTMLElement>(null);
@@ -80,9 +72,6 @@ function CopyableCommand({ command }: { command: string }) {
       setState("copied");
       setTimeout(() => setState("idle"), 1500);
     } catch {
-      // Blocked (permissions, an unfocused document, an old browser). Select
-      // the text so the user can still take it — silently doing nothing on a
-      // button whose whole job is copying is the one unacceptable outcome.
       const node = codeRef.current;
       if (node) {
         const range = document.createRange();
@@ -121,7 +110,6 @@ function CopyableCommand({ command }: { command: string }) {
   );
 }
 
-/** Busy/error state for a detached OS file action; failures surface as a tooltip. */
 function useOsFileAction(run: () => Promise<unknown>) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -164,22 +152,11 @@ export function FileViewer({
 }: {
   projectId: string;
   path: string;
-  /** Which backend serves this file. "artifacts" reads the project's durable
-   * output directory; "abs" reads an absolute path off disk (a file outside
-   * the checkout and artifacts); else the repo/worktree checkout. */
   source?: "repo" | "artifacts" | "abs";
-  /** Chat session whose worktree holds the file (absent → hub clone). An
-   * "artifacts" tab carries it only for the checkout fallback; "abs" never. */
   sessionId?: string;
-  /** Branch whose committed copy to show — overrides the live checkout.
-   * (Named gitRef because `ref` is reserved on React components.) */
   gitRef?: string;
-  /** 1-based line to scroll to and highlight once the source renders. */
   line?: number;
-  /** The git branch this file's contents came from (experiment branch, or the
-   * baseline) — shown in the header so a code tab always names its branch. */
   branchLabel?: string;
-  /** Open a linked file as another tab (rendered-markdown links). */
   onOpenFile?: (
     path: string,
     sessionId: string | undefined,
@@ -190,10 +167,7 @@ export function FileViewer({
   onScrollPositionChange?: (position: FileScrollPosition) => void;
   lineScrollRequest?: number;
   onLineScrollRequestHandled?: () => void;
-  /** Typing in the editor — the commitment that takes a preview tab out of
-   * preview mode. */
   onEdit?: () => void;
-  /** Selected artifact metadata changes only when this path changes. */
   artifactVersion?: string | null;
   artifactEntries?: ArtifactEntry[];
   bufferSession: FileBufferSession;
@@ -221,14 +195,9 @@ export function FileViewer({
   const [nonce, setNonce] = useState(0);
   const isArtifacts = source === "artifacts";
   const isAbsolute = source === "abs";
-  // Markdown renders by default; the header toggle shows the raw source.
   const isMarkdown = isMarkdownFile(path);
-  // .tex behaves like markdown — rendered by default, source behind the toggle —
-  // and adds the real compiler on top.
   const isLatex = isLatexFile(path);
-  // .html likewise, and its scripts run — see HtmlPreview.
   const isHtml = isHtmlFile(path);
-  // .csv/.tsv render as a sortable table, source behind the same toggle.
   const isCsv = isCsvFile(path);
   const rendersByDefault = isMarkdown || isHtml || isCsv;
   const [activated, setActivated] = useState(false);
@@ -237,8 +206,6 @@ export function FileViewer({
     setActivated(true);
     onRestoreActivated?.();
   };
-  // Live edit buffer for the code file. It IS the view for editable files (no
-  // edit mode); it tracks the loaded content and diverges as the user types.
   useSyncExternalStore(bufferSession.subscribe, bufferSession.getRevision);
   const editState = bufferSession.getSnapshot();
   const updateEditState = bufferSession.set;
@@ -254,22 +221,16 @@ export function FileViewer({
   const [mediaToolbarSlot, setMediaToolbarSlot] = useState<HTMLDivElement | null>(null);
   const scrollPositionRef = useRef(scrollPosition);
   const data = loaded?.file ?? null;
-  // A cited `artifacts/…` file can answer from either name in the checkout, so
-  // writes, the editor, and raw bytes must target the path that answered.
   const filePath = editState && isDirtyFileBuffer(editState)
     ? editState.path
     : loaded?.source === "checkout" ? loaded.file.path : path;
-  // This file's parent dir: the artifact report folder for image resolution,
-  // and the anchor for a relative link inside an abs file.
   const parentFolder = filePath.split("/").slice(0, -1).join("/");
-  // An artifacts tab that fell back must render as the checkout, not the store.
   const artifactsMode = loaded?.source === "artifact";
   const resolveMarkdownFilePath = useCallback(
     (target: string) =>
       resolveMarkdownTarget(parentFolder, target, isAbsolute)?.path ?? null,
     [isAbsolute, parentFolder],
   );
-  /** Raw bytes of a file in whichever store answered for this tab. */
   const rawFileUrl = useCallback(
     (target: string) =>
       isAbsolute
@@ -288,7 +249,6 @@ export function FileViewer({
     },
     [isAbsolute, parentFolder, rawFileUrl],
   );
-  /** A Markdown image; an embedded HTML document's assets resolve from that document's folder. */
   const resolveImageCandidates = useCallback(
     (src: string): ImageCandidate[] => {
       const url = resolveAssetSrc(src);
@@ -305,7 +265,6 @@ export function FileViewer({
     },
     [isAbsolute, parentFolder, rawFileUrl, resolveAssetSrc],
   );
-  // Stable so Md's memo holds; callers pass a fresh `onOpenFile` each render.
   const onOpenFileRef = useRef(onOpenFile);
   onOpenFileRef.current = onOpenFile;
   const openMarkdownFile = useCallback(
@@ -328,11 +287,7 @@ export function FileViewer({
   const mediaKind = mediaPreviewKind(data?.presentation);
   const viaArtifacts = loaded?.source === "artifact" && !isArtifacts;
   const viaCheckout = isArtifacts && loaded?.source === "checkout";
-  // A file that exists in the live checkout on disk (not a committed branch tree
-  // or an artifact) — the only source the write/open endpoints can resolve.
   const onDisk = !gitRef && loaded?.source === "checkout" && data != null && !data.notFound;
-  // A session read that fell back to the clone isn't the worktree it names: the
-  // write and compile endpoints both refuse it, so nothing may act on it.
   const viaPrunedWorktree =
     sessionId != null && loaded?.source === "checkout" && loaded.file.root === "clone";
   const editableText =
@@ -353,8 +308,6 @@ export function FileViewer({
   const draft = editState?.draft ?? normalizedFileContent(data?.content ?? "");
   const baseline = editState?.baseline ?? normalizedFileContent(data?.content ?? "");
   const dirty = editable && editState !== null && isDirtyFileBuffer(editState);
-  // A reopened file shows its cached copy (or clean buffer) until the refetch
-  // lands and reseeds it; jumping before then spends the request on stale lines.
   const staleBuffer = editState !== null && !hasDraft
     && typeof data?.version === "string" && editState.version !== data.version;
   const settledLineScrollRequest = fileQuery.isFetching || staleBuffer ? undefined : lineScrollRequest;
@@ -399,8 +352,6 @@ export function FileViewer({
     }
   };
 
-  // A .tex the compiler and the sync can both reach: the live checkout, which
-  // is the same condition that makes the file editable in the first place.
   const liveTex = isLatex && onDisk && !viaPrunedWorktree;
   const latex = useLatexCompile({
     projectId,
@@ -413,8 +364,6 @@ export function FileViewer({
     source: editable ? draft : (data?.content ?? ""),
   });
 
-  // Not gated on a local engine: a machine with no TeX install can still send
-  // the paper, and Overleaf compiles it there.
   const overleaf = useOverleafSync({
     projectId,
     filePath,
@@ -424,8 +373,6 @@ export function FileViewer({
     onManualAction: activate,
     savedSource: baseline,
     dirty,
-    // A pull rewrote the file underneath this view; refetch so the editor shows
-    // what is now on disk rather than the copy it loaded.
     onPulled: useCallback(
       (paths: string[]) => {
         if (paths.includes(filePath)) setNonce((n) => n + 1);
@@ -434,7 +381,6 @@ export function FileViewer({
     ),
   });
 
-  // A .tex shows its compiled PDF or its source — nothing in between.
   const showingPdf = isLatex && latex.showPdf && latex.compiled != null;
   const showingUnsafeDraft = unsafeRemoteEdit && hasDraft;
   const showingEditor = (editable || showingUnsafeDraft) &&
@@ -477,8 +423,6 @@ export function FileViewer({
     { target: rootRef },
   );
 
-  // `#toolbar=0` asks the browser's PDF viewer to drop its own chrome, so the
-  // pane shows the document and this view's header owns the controls.
   const compiledPdfUrl = latex.compiled
     ? `${projectFileUrl(projectId, latex.compiled.path, { sessionId })}&v=${latex.compiled.version}`
     : null;
@@ -491,22 +435,16 @@ export function FileViewer({
     ? (latex.compiled.path.split("/").pop() ?? latex.compiled.path)
     : null;
 
-  // The compiler reads the file on disk, so anything that triggers a compile
-  // flushes the buffer first. A failed save must not compile: the PDF would be
-  // of the previous content while `stale` compared against the new draft.
   const compileFromDisk = async () => {
     if (dirty && !(await save())) return;
     if (isLatex && latex.engine) latex.compile();
   };
-  // Blur and ⌘S only rebuild when there was an edit to save.
   const saveAndCompile = async () => {
     if (!dirty) return;
     if (autoRun) await compileFromDisk();
     else await save();
   };
 
-  // Hand the file to the OS, which opens it in the user's default app for the
-  // type (their editor for source files) — no picker.
   const openEditor = useOsFileAction(() =>
     openFileInEditor(projectId, filePath, { sessionId }),
   );
@@ -542,7 +480,6 @@ export function FileViewer({
     return () => window.clearInterval(timer);
   }, [error, gitRef, reload]);
 
-  // filePath is `path` in every store but the checkout, so this covers all four.
   const rawUrl = `${rawFileUrl(filePath)}&v=${encodeURIComponent(diskVersion ?? artifactVersion ?? "")}&reload=${nonce}`;
 
   useEffect(() => {
@@ -568,8 +505,6 @@ export function FileViewer({
       }
       else if (!conflict && current.conflict) updateEditState({ ...current, conflict: null });
     }
-    // Reseeding only a lagging clean buffer lets this rerun on editState (a clean
-    // revert after a conflict) without looping.
     const behind = !current || (!isDirtyFileBuffer(current)
       && (current.version !== next.file.version || current.path !== next.file.path));
     if (behind && next.source === "checkout" &&
@@ -870,7 +805,6 @@ export function FileViewer({
         ) : data === null ? (
           <div className="file-view-note py-2.5 px-4 text-sm text-muted">{m.file_viewer_loading()}</div>
         ) : showingEditor ? (
-          // Editable files open straight into the editor — click and type.
           <CodeEditor
             value={draft}
             onChange={(next) => {

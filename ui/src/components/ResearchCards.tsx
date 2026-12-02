@@ -15,7 +15,6 @@ import { fileNameOf } from "../download";
 import { LitSourceLogo, paperUrl, type LitSource } from "./LitSourceLogo";
 import { StatusBadge } from "./StatusBadge";
 
-/** The message for `count` in the reader's language: its `_one` or `_other` key. */
 export function pluralMessage<T>(count: number, one: (params: T) => string, other: (params: T) => string) {
   return new Intl.PluralRules(getLocale()).select(count) === "one" ? one : other;
 }
@@ -25,13 +24,10 @@ const fmtYear = (year: number) => new Intl.NumberFormat(getLocale(), { useGroupi
 export interface ShelfPaper {
   source: LitSource;
   id: string;
-  /** What `orx paper` printed, whose header names an OpenAlex, bioRxiv or PubMed paper. */
   output?: string;
-  /** The calls that read it, which chat search jumps to. */
   partIds?: string[];
 }
 
-/** Anchors for the tool calls a card stands for, so chat search can scroll to each. */
 function PartAnchors({ ids = [] }: { ids?: string[] }) {
   return ids.map((id) => <span key={id} className="absolute inset-x-0 top-0" data-part-id={id} />);
 }
@@ -46,7 +42,6 @@ function byline(authors: string[]): string {
 function PaperCard({ paper, discovered, note, oneLine = false }: {
   paper: ShelfPaper;
   discovered?: PaperMeta;
-  /** Said after the byline, such as the pages the answer cites. */
   note?: string;
   oneLine?: boolean;
 }) {
@@ -79,7 +74,6 @@ function PaperCard({ paper, discovered, note, oneLine = false }: {
   );
 }
 
-/** The papers a turn read, as cards that open each paper on its source. */
 export function PaperShelf({ papers, discovered }: { papers: ShelfPaper[]; discovered: Map<string, PaperMeta> }) {
   return (
     <div className="paper-shelf mt-0.5 mb-2 ms-7 grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-1.5">
@@ -109,8 +103,6 @@ function Sparkline({ metric }: { metric: TrackioMetric }) {
   );
 }
 
-/** The papers an answer links, below it: the pages it cites, or that this
- * turn never read the paper. */
 export function SourceStrip({ papers, discovered }: { papers: CitedPaper[]; discovered: Map<string, PaperMeta> }) {
   const pages = (paper: CitedPaper) => paper.pages.length > 0
     ? m.chat_sources_pages({ pages: [...paper.pages].sort((a, b) => a - b).map((page) => fmtNumber(page)).join(", ") })
@@ -133,8 +125,6 @@ export function SourceStrip({ papers, discovered }: { papers: CitedPaper[]; disc
   );
 }
 
-/** A run the turn launched, waited on or read, with its status and, once it
- * logs to Trackio, its headline metric. */
 export function RunCard({ runId, label, pending, partIds, onOpenRun }: {
   runId: string;
   label: string;
@@ -207,7 +197,6 @@ export function RunCard({ runId, label, pending, partIds, onOpenRun }: {
   );
 }
 
-/** A report the turn wrote to the artifacts directory. */
 export function ReportCard({ path, title, lines, partIds, onOpen }: {
   path: string;
   title: string;
@@ -237,7 +226,6 @@ export function ReportCard({ path, title, lines, partIds, onOpen }: {
   );
 }
 
-/** Figures the turn made, closed by default because the answer usually shows them. */
 export function FigureReveal({ figures, src, onOpen, expansionState, expansionKey }: {
   figures: string[];
   src: (path: string) => string;

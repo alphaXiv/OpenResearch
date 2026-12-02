@@ -225,7 +225,6 @@ pub(super) fn minimax_login(context: &Context) -> Status {
         }
         return Status::Unknown;
     }
-    // Older managed-login layouts are opaque; their presence never proves readiness.
     if ["auth", "cli-auth"]
         .iter()
         .any(|name| has_login_file(&directory.join(name)))

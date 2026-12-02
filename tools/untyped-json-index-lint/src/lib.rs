@@ -54,7 +54,6 @@ impl<'tcx> LateLintPass<'tcx> for UntypedJsonIndex {
         {
             return;
         }
-        // A place that is written, assigned or borrowed mutably resolves to `IndexMut`.
         let written = typeck
             .type_dependent_def_id(expr.hir_id)
             .and_then(|method| cx.tcx.trait_of_assoc(method))

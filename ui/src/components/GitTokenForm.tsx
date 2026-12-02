@@ -2,8 +2,6 @@ import { m } from "../paraglide/messages.js";
 import { useState } from "react";
 import { Button } from "./ui";
 
-/** Paste a secret with a link to where it comes from — an Overleaf Git token
- * by default, or whatever `createLabel` names. */
 export function TokenForm<T>({
   save,
   onSaved,

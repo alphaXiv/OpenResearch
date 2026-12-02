@@ -1,10 +1,7 @@
-//! Settings a project or chat sets for itself; each one it leaves unset follows the level above.
-
 use super::*;
 use crate::local::agent_profiles::present;
 use crate::store::{ComputeDefault, SlurmDefaults};
 
-/// A change to some of a project's settings; `null` returns one to the machine's.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ProjectSettingsEdit {
@@ -14,7 +11,6 @@ pub(super) struct ProjectSettingsEdit {
     agent: Option<Option<StoredAgentSelectionReq>>,
     #[serde(default, deserialize_with = "present")]
     disabled_lit_sources: Option<Option<Vec<String>>>,
-    /// Replaces all three; an empty one follows the machine's.
     #[serde(default)]
     slurm: Option<SlurmDefaults>,
     #[serde(default, deserialize_with = "present")]
@@ -100,7 +96,6 @@ pub(super) async fn update_project_settings(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ChatLitSources {
-    /// `null` returns the chat to its project's sources.
     disabled_lit_sources: Option<Vec<String>>,
 }
 
@@ -158,7 +153,6 @@ fn slurm_defaults(defaults: SlurmDefaults) -> Result<SlurmDefaults> {
     })
 }
 
-/// A Kubernetes namespace is a DNS label: lowercase letters, digits and `-`, at most 63.
 fn k8s_namespace(namespace: String) -> Result<String> {
     let label = namespace.len() <= 63
         && namespace

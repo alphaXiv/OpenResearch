@@ -1,8 +1,3 @@
-//! Vendor releases and agent runtimes that orx keeps in its cache.
-//! The user's own install runs whenever it is at least as new; a copy here
-//! stands in when that install is missing or cannot update itself. This module
-//! fetches and places copies; `orx up`'s harness setup decides when.
-
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -26,8 +21,6 @@ pub(crate) fn harnesses() -> impl Iterator<Item = &'static str> {
     )
 }
 
-/// The agent `harness` installs as its runtime, which comes and goes with it. Node.js stays
-/// when an agent goes: it also runs agents the user installed.
 pub(crate) fn runtime(harness: &str) -> Option<&'static str> {
     (harness == "pi-acp").then_some("pi")
 }
@@ -36,11 +29,8 @@ const CLAUDE_RELEASES: &str = "https://downloads.claude.ai/claude-code-releases"
 const CODEX_CHANNEL: &str = "https://releases.openai.com/codex/channels/latest";
 const NPM_REGISTRY: &str = "https://registry.npmjs.org";
 
-/// Chats and compactions hold it shared; replacing OpenCode's binary takes it
-/// exclusively, so a new copy never retires a server that is mid-turn.
 pub(crate) static OPENCODE_IN_USE: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
 
-/// The host a harness's releases come from, as the install dialog names it.
 pub(crate) fn source(harness: &str) -> Option<&'static str> {
     match key(harness).as_str() {
         "claude-code" => Some("downloads.claude.ai"),
@@ -53,19 +43,16 @@ pub(crate) fn source(harness: &str) -> Option<&'static str> {
     }
 }
 
-/// Not in the data directory: every copy can be downloaded again.
 fn root() -> PathBuf {
     crate::local::git::cache_root().join("managed-agents")
 }
 
-/// Hold across install decisions and removal so dashboards cannot race shared runtime cleanup.
 pub(crate) fn lock_installations() -> Result<crate::file_lock::FileLock> {
     try_lock_installations()?.ok_or_else(|| {
         anyhow!("Another agent install or removal is in progress. Try again when it finishes.")
     })
 }
 
-/// [`lock_installations`], or `None` while another install or removal holds it.
 pub(crate) fn try_lock_installations() -> Result<Option<crate::file_lock::FileLock>> {
     let root = crate::config::config_dir();
     std::fs::create_dir_all(&root)
@@ -97,7 +84,6 @@ fn executable(harness: &str, release: &Path) -> PathBuf {
     }
 }
 
-/// The newest copy on disk: its executable and version.
 pub(crate) fn installed(harness: &str) -> Option<(PathBuf, semver::Version)> {
     let harness = key(harness);
     let harness = harness.as_str();
@@ -107,7 +93,6 @@ pub(crate) fn installed(harness: &str) -> Option<(PathBuf, semver::Version)> {
         .flatten()
         .filter_map(|entry| {
             let version = semver::Version::parse(entry.file_name().to_str()?).ok()?;
-            // OpenCode 1 copies predate holding OpenCode to major 2.
             if harness == "opencode" && version.major != 2 {
                 return None;
             }
@@ -117,7 +102,6 @@ pub(crate) fn installed(harness: &str) -> Option<(PathBuf, semver::Version)> {
         .max_by(|a, b| a.1.cmp(&b.1))
 }
 
-/// The version of `bin` when it is one of orx's copies, read from its release directory.
 pub(crate) fn version_of(bin: &Path) -> Option<semver::Version> {
     let root = root();
     let canonical = crate::paths::canonicalize(&root).ok();
@@ -133,7 +117,6 @@ pub(crate) fn version_of(bin: &Path) -> Option<semver::Version> {
     (source(harness).is_some() && relative == expected.strip_prefix(&root).ok()?).then_some(version)
 }
 
-/// The first token of a `--version` line that reads as a version, `v` prefix allowed.
 pub(crate) fn parse(line: &str) -> Option<semver::Version> {
     line.split_whitespace()
         .find_map(|token| catalog_version(token.rsplit('/').next()?))
@@ -161,7 +144,6 @@ fn catalog_version(token: &str) -> Option<semver::Version> {
         })
 }
 
-/// The user's own working install and its version, leaving orx's copies out.
 pub(crate) async fn user_install(harness: &str) -> Option<(PathBuf, semver::Version)> {
     let harness = key(harness);
     if harness == "opencode" {
@@ -174,10 +156,8 @@ pub(crate) async fn user_install(harness: &str) -> Option<(PathBuf, semver::Vers
     }
 }
 
-/// An install of the user's that is there but fails to run, which only orx's copy can stand in for.
 pub(crate) async fn user_install_broken(harness: &str) -> bool {
     let harness = key(harness);
-    // OpenCode's lookup does not tell a broken install from a missing one.
     harness != "opencode"
         && matches!(
             user_probe(&harness).await,
@@ -198,7 +178,6 @@ async fn user_probe(harness: &str) -> Option<(PathBuf, super::detect::BinProbe)>
     super::detect::select_working_from(candidates, None, None).await
 }
 
-/// A release built for this computer.
 pub(crate) struct Release {
     pub(crate) version: semver::Version,
     url: String,
@@ -208,7 +187,6 @@ pub(crate) struct Release {
 
 #[derive(Clone)]
 enum Format {
-    /// The zstd-compressed executable, with the SHA-256 of the executable itself.
     Zstd(String),
     TarGz,
     Zip,
@@ -216,7 +194,6 @@ enum Format {
     Npm,
 }
 
-/// The newest release for this computer.
 pub(crate) async fn latest(harness: &str) -> Result<Release> {
     let client = client()?;
     let harness = key(harness);
@@ -245,8 +222,6 @@ pub(crate) async fn latest(harness: &str) -> Result<Release> {
     }
 }
 
-/// OpenCode 2's npm packages, where GitHub's API would refuse a shared network
-/// past 60 lookups an hour.
 async fn opencode_release(
     client: &reqwest::Client,
     registry: &str,
@@ -286,7 +261,6 @@ async fn opencode_release(
     })
 }
 
-/// Claude Code's own updater follows `autoUpdatesChannel`, so the copy follows it too.
 async fn claude_release(client: &reqwest::Client, platform: &str) -> Result<Release> {
     let settings =
         crate::local::native_store::claude_home(crate::local::native_store::NativeStore::Legacy)
@@ -333,7 +307,6 @@ async fn claude_release(client: &reqwest::Client, platform: &str) -> Result<Rele
     })
 }
 
-/// An asset of a GitHub-shaped release, with the SHA-256 its publisher lists.
 fn published_asset(
     release: &Value,
     name: &str,
@@ -362,7 +335,6 @@ fn published_asset(
     })
 }
 
-/// The release for this computer: a Claude Code or OpenCode platform key, else a file name.
 fn asset(harness: &str) -> Option<String> {
     let os = std::env::consts::OS;
     let arch = match std::env::consts::ARCH {
@@ -390,7 +362,6 @@ fn asset(harness: &str) -> Option<String> {
             let libc = if os == "linux" && musl() { "-musl" } else { "" };
             Some(format!("{os}-{arch}{libc}"))
         }
-        // Codex's Linux builds are static musl binaries that run on glibc too.
         "codex" => {
             let system = match os {
                 "macos" => "apple-darwin",
@@ -422,7 +393,6 @@ fn asset(harness: &str) -> Option<String> {
     }
 }
 
-/// OpenCode's default x64 builds need AVX2.
 fn avx2() -> bool {
     #[cfg(target_arch = "x86_64")]
     return std::is_x86_feature_detected!("avx2");
@@ -430,9 +400,6 @@ fn avx2() -> bool {
     false
 }
 
-/// Download, check and unpack `release` beside any other copies, keeping the
-/// previous one for processes still running it. Returns the new executable.
-/// `progress` hears the bytes downloaded so far and the total, when known.
 pub(crate) async fn install(
     harness: &str,
     release: &Release,
@@ -507,8 +474,6 @@ pub(crate) async fn install(
     .await;
     let _ = tokio::fs::remove_dir_all(&staging).await;
     result?;
-    // A process may still run the previous copy of this major; another major
-    // speaks another protocol and goes.
     let mut kept_previous = false;
     for (version, path) in copies(harness).await {
         let previous =
@@ -521,8 +486,6 @@ pub(crate) async fn install(
     Ok(executable(harness, &target))
 }
 
-/// Delete every copy, once the user's own install is current. One a running
-/// process holds open on Windows stays until a later pass.
 pub(crate) async fn remove_all(harness: &str) {
     for (_, path) in copies(harness).await {
         let _ = tokio::fs::remove_dir_all(path).await;
@@ -579,7 +542,6 @@ async fn uninstall_at(root: &Path, harness: &str) -> Result<()> {
     Ok(())
 }
 
-/// Release directories on disk, newest first.
 async fn copies(harness: &str) -> Vec<(semver::Version, PathBuf)> {
     let mut releases = Vec::new();
     let Ok(mut entries) = tokio::fs::read_dir(root().join(harness)).await else {
@@ -598,11 +560,8 @@ async fn copies(harness: &str) -> Vec<(semver::Version, PathBuf)> {
     releases
 }
 
-/// Held by an install for its whole run, inside its staging folder.
 const STAGING_LOCK: &str = "install.lock";
 
-/// Remove the staging folders interrupted installs left behind. A folder whose lock nobody holds
-/// is abandoned; one without a lock is an older orx's, perhaps still installing, so it gets an hour.
 fn sweep_staging(parent: &Path) {
     let Ok(entries) = std::fs::read_dir(parent) else {
         return;
@@ -744,10 +703,8 @@ fn unpack(harness: &str, format: &Format, archive: &Path, into: &Path) -> Result
     Ok(())
 }
 
-/// Runs the unpacked executable, which must name the version it was downloaded as.
 pub(crate) async fn verify(harness: &str, bin: &Path, version: &semver::Version) -> Result<()> {
     let reported = if harness == "opencode" {
-        // OpenCode writes state on any run, so it answers in a scratch home.
         crate::local::opencode::resolve_binary_at(bin.to_path_buf())
             .await?
             .version
@@ -796,7 +753,6 @@ async fn place(unpacked: &Path, target: &Path) -> Result<()> {
     loop {
         match tokio::fs::rename(unpacked, target).await {
             Ok(()) => return Ok(()),
-            // Another orx process finished the same release first.
             Err(_) if target.is_dir() => return Ok(()),
             Err(_) if attempt < 4 => {
                 attempt += 1;
@@ -828,7 +784,6 @@ fn client() -> Result<reqwest::Client> {
     crate::net::remote_client()
         .user_agent(crate::local::github::UA)
         .connect_timeout(Duration::from_secs(20))
-        // Per read, not total: a slow link must still finish a 170 MB download.
         .read_timeout(Duration::from_secs(60))
         .build()
         .context("Could not create an HTTP client")

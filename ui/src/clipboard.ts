@@ -1,7 +1,6 @@
 import { m } from "./paraglide/messages.js";
 import { showAlert } from "./components/ui/Toast";
 
-/** Resolves whether the text was copied; a failure is shown here. */
 export async function writeClipboard(text: string) {
   try {
     const { clipboard } = navigator as Partial<Navigator>;
@@ -21,7 +20,6 @@ export async function copyToClipboard(text: string) {
 async function pngOf(image: HTMLImageElement): Promise<Blob> {
   await image.decode().catch(() => { throw new Error(m.image_copy_not_loaded()); });
   const canvas = document.createElement("canvas");
-  // An SVG with only a viewBox has no natural size; it copies at its drawn size.
   canvas.width = image.naturalWidth || image.width;
   canvas.height = image.naturalHeight || image.height;
   if (!canvas.width || !canvas.height) throw new Error(m.image_copy_not_loaded());
@@ -41,7 +39,6 @@ export async function copyImageToClipboard(image: HTMLImageElement) {
     showAlert(m.file_tree_clipboard_unavailable(), "error");
     return;
   }
-  // The browser may report a failed pending blob as its own error, so keep ours; the write reports the failure.
   let cause: string | undefined;
   const png = pngOf(image).catch((error: unknown) => {
     cause = error instanceof Error ? error.message : String(error);

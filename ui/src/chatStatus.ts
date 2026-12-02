@@ -2,7 +2,6 @@ import type { ChatActiveRun, ChatSession } from "./api";
 import { isUsageLimitError } from "./chatRendering";
 import { runActive } from "./runDisplay";
 
-/** What a chat is doing, as the inbox sidebar shows it. `since` is when the state began. */
 export type ChatStatus =
   | { kind: "input" }
   | { kind: "queued"; since: number; runs: number }
@@ -13,11 +12,9 @@ export type ChatStatus =
   | { kind: "failed"; error: string | null }
   | { kind: "done"; since: number };
 
-/** Whether a status belongs in the inbox's Working section; a chat waiting on the user stays in the inbox. */
 export const chatStatusWorking = (status: ChatStatus) =>
   status.kind === "queued" || status.kind === "running" || status.kind === "working" || status.kind === "background";
 
-/** A running experiment outranks the agent's own work: it is what the chat waits on. Ended `runs` count for nothing. */
 export function chatStatus(session: ChatSession, busy: boolean, waiting: boolean, runs: readonly ChatActiveRun[]): ChatStatus {
   if (waiting) return { kind: "input" };
 

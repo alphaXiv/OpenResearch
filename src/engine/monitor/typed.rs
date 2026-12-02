@@ -1,16 +1,11 @@
-//! The JSON the monitor reads, as types: each key is spelled once, here, and a field holds what
-//! `Value::as_str` and its kin gave. A key that is missing, or holds another type, is `None`.
-
 use serde::de::{DeserializeOwned, Deserializer};
 use serde::Deserialize;
 use serde_json::{Map, Number, Value};
 
-/// `value` as `T`. Anything but an object has no fields.
 pub(super) fn read<T: DeserializeOwned + Default>(value: &Value) -> T {
     if !value.is_object() {
         return T::default();
     }
-    // Every field is lenient, so an object always reads.
     T::deserialize(value).unwrap_or_default()
 }
 
@@ -18,7 +13,6 @@ fn lax<'de, D: Deserializer<'de>, T: DeserializeOwned>(field: D) -> Result<Optio
     Ok(serde_json::from_value(Value::deserialize(field)?).ok())
 }
 
-/// A field that is there, `null` included.
 fn raw<'de, D: Deserializer<'de>>(field: D) -> Result<Option<Value>, D::Error> {
     Value::deserialize(field).map(Some)
 }
@@ -40,7 +34,6 @@ where
     Ok(items.iter().flatten().map(read).collect())
 }
 
-/// A run's collection status, as `cached_status` gives it.
 #[derive(Clone, Default, PartialEq, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(super) struct Status {
@@ -50,7 +43,6 @@ pub(super) struct Status {
     pub(super) reason: Option<String>,
     #[serde(deserialize_with = "lax")]
     pub(super) last_collected_at: Option<i64>,
-    /// The host's clock and the laptop's at one moment.
     #[serde(deserialize_with = "lax")]
     pub(super) clock: Option<(i64, i64)>,
     #[serde(deserialize_with = "nested")]
@@ -64,12 +56,10 @@ pub(super) struct Status {
 pub(super) struct Sample {
     #[serde(deserialize_with = "lax")]
     pub(super) at: Option<i64>,
-    /// The generation and `rev` of the checkpoint the sample was folded into.
     #[serde(deserialize_with = "lax")]
     pub(super) checkpoint: Option<Vec<Value>>,
 }
 
-/// A run's backend as `public_backend` shows it.
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(super) struct Backend {
@@ -79,7 +69,6 @@ pub(super) struct Backend {
     pub(super) kind: Option<String>,
 }
 
-/// A flag, stored or as a summary carries it.
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(super) struct Flag {
@@ -92,14 +81,12 @@ pub(super) struct Flag {
     pub(super) handback: Value,
 }
 
-/// What a watcher's look of a run was based on.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub(super) struct LookBasis {
     pub(super) bindings: Value,
 }
 
-/// A compiled view.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub(super) struct View {
@@ -130,7 +117,6 @@ impl View {
     }
 }
 
-/// How a view declares one signal.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub(super) struct Spec {
@@ -148,7 +134,6 @@ pub(super) struct Spec {
     pub(super) label: Option<String>,
     #[serde(deserialize_with = "lax")]
     pub(super) unit: Option<String>,
-    /// The word for each raw value.
     pub(super) labels: Value,
     #[serde(rename = "as", deserialize_with = "lax")]
     pub(super) shown_as: Option<String>,
@@ -166,7 +151,6 @@ impl Spec {
     }
 }
 
-/// One block of a view.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub(super) struct Block {
@@ -195,7 +179,6 @@ pub(super) struct Block {
 }
 
 impl Block {
-    /// The table the block draws its rows from.
     pub(super) fn rows(&self) -> Option<&str> {
         let table = self.table.as_ref().and_then(Value::as_str);
         let from = self.from.as_ref().and_then(Value::as_str);
@@ -222,7 +205,6 @@ pub(super) struct Series {
     pub(super) y: Option<String>,
 }
 
-/// Where a run's view comes from.
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(super) struct ViewFrom {
@@ -230,7 +212,6 @@ pub(super) struct ViewFrom {
     pub(super) is_default: Option<bool>,
 }
 
-/// One signal beside its parent's.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub(super) struct Compared {
@@ -246,7 +227,6 @@ pub(super) struct Compared {
     pub(super) good: Option<bool>,
 }
 
-/// What the watcher said of a run.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub(super) struct Watch {
@@ -264,21 +244,18 @@ pub(super) struct Sentence {
     pub(super) setup: Option<bool>,
 }
 
-/// An experiment's run monitor settings.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub(super) struct Settings {
     pub(super) brief: Value,
 }
 
-/// A run's stored monitor state.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub(super) struct MonitorState {
     pub(super) published: Value,
 }
 
-/// The pointer `Published::json` stores.
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(super) struct StoredPublished {
@@ -293,7 +270,6 @@ pub(super) struct StoredPublished {
     pub(super) hash: Option<String>,
 }
 
-/// What is read back of a summary.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub(super) struct Summary {
@@ -309,8 +285,6 @@ pub(super) struct Summary {
     pub(super) whole: Value,
 }
 
-/// The parts of a monitor's body read back from it. Borrowed: its rows and its parent's series
-/// are too large to copy.
 pub(super) struct Body<'a> {
     pub(super) view: &'a Value,
     pub(super) parent: &'a Value,
@@ -349,7 +323,6 @@ pub(super) struct Availability {
     pub(super) state: Option<String>,
 }
 
-/// The parent's run in a monitor's body.
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(super) struct Parent {
@@ -357,7 +330,6 @@ pub(super) struct Parent {
     pub(super) run_id: Option<String>,
 }
 
-/// The stage a summary says the run is in.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub(super) struct Stage {
@@ -371,7 +343,6 @@ pub(super) struct Stage {
     pub(super) of: Option<f64>,
 }
 
-/// One stage of a plan as the monitor lists it.
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(super) struct PlanStage {
@@ -406,7 +377,6 @@ pub(super) struct Estimate {
     pub(super) past_limit_ms: Option<i64>,
     #[serde(deserialize_with = "lax")]
     pub(super) floor: Option<bool>,
-    /// The stages no earlier run timed.
     #[serde(deserialize_with = "lax")]
     pub(super) untimed: Option<Vec<Value>>,
 }
@@ -438,7 +408,6 @@ pub(super) struct Cost {
     pub(super) projected: Option<f64>,
 }
 
-/// Where a plan counts work the run reports only as rows.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub(super) struct Disagrees {
@@ -452,7 +421,6 @@ pub(super) struct Disagrees {
     pub(super) table: Option<String>,
 }
 
-/// The rule that stopped a run.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub(super) struct StopRule {

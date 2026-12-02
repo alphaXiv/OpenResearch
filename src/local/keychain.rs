@@ -1,14 +1,9 @@
-//! Answers to an SSH host's password and passphrase prompts, kept in the OS
-//! credential store (macOS Keychain, Windows Credential Manager, the Secret
-//! Service through `secret-tool` elsewhere), one item per host alias.
-
 use std::collections::BTreeMap;
 
 use crate::error::{anyhow, Result};
 
 const SERVICE: &str = "OpenResearch SSH";
 
-/// Prompt text, or `passphrase <key path>`, to the answer that passed it.
 pub(crate) type Answers = BTreeMap<String, String>;
 
 pub(crate) fn load(alias: &str) -> Result<Answers> {
@@ -19,7 +14,6 @@ pub(crate) fn load(alias: &str) -> Result<Answers> {
     }
 }
 
-/// Replaces what is saved for `alias`; no answers removes the item.
 pub(crate) fn save(alias: &str, answers: &Answers) -> Result<()> {
     if answers.is_empty() {
         return platform::delete(alias);
@@ -80,7 +74,10 @@ mod platform {
     pub(super) fn read(alias: &str) -> Result<Option<Vec<u8>>> {
         let target = target(alias);
         let mut credential: *mut CREDENTIALW = std::ptr::null_mut();
+        // SAFETY: `target` is NUL-terminated and `credential` is a writable out-pointer, both
+        // outliving the call.
         if unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut credential) } == 0 {
+            // SAFETY: GetLastError only reads this thread's last-error value.
             let error = unsafe { GetLastError() };
             if error == ERROR_NOT_FOUND {
                 return Ok(None);
@@ -90,14 +87,21 @@ mod platform {
                 std::io::Error::from_raw_os_error(error as i32)
             ));
         }
+        // SAFETY: a successful CredReadW points `credential` at a record it allocated, whose
+        // blob holds CredentialBlobSize bytes; an empty blob may be null, so it is not sliced.
         let secret = unsafe {
             let credential = &*credential;
-            std::slice::from_raw_parts(
-                credential.CredentialBlob,
-                credential.CredentialBlobSize as usize,
-            )
-            .to_vec()
+            if credential.CredentialBlobSize == 0 {
+                Vec::new()
+            } else {
+                std::slice::from_raw_parts(
+                    credential.CredentialBlob,
+                    credential.CredentialBlobSize as usize,
+                )
+                .to_vec()
+            }
         };
+        // SAFETY: `credential` came from CredReadW, is freed once, and `secret` no longer borrows it.
         unsafe { CredFree(credential.cast()) };
         Ok(Some(secret))
     }
@@ -113,6 +117,8 @@ mod platform {
             Persist: CRED_PERSIST_LOCAL_MACHINE,
             ..Default::default()
         };
+        // SAFETY: `credential` points into `target` (NUL-terminated) and `secret`, both alive for
+        // the call; CredWriteW copies what it keeps.
         if unsafe { CredWriteW(&credential, 0) } == 0 {
             return Err(anyhow!(
                 "Could not save {alias}'s SSH password in Credential Manager: {}",
@@ -124,7 +130,9 @@ mod platform {
 
     pub(super) fn delete(alias: &str) -> Result<()> {
         let target = target(alias);
+        // SAFETY: `target` is NUL-terminated and outlives the call.
         if unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) } == 0 {
+            // SAFETY: GetLastError only reads this thread's last-error value.
             let error = unsafe { GetLastError() };
             if error != ERROR_NOT_FOUND {
                 return Err(anyhow!(
@@ -139,8 +147,6 @@ mod platform {
 
 #[cfg(all(not(target_os = "macos"), not(windows)))]
 mod platform {
-    //! `secret-tool` (libsecret) reads the secret from stdin, so it never
-    //! reaches a command line.
     use super::*;
     use std::io::Write as _;
     use std::process::Stdio;

@@ -56,14 +56,11 @@ impl Host {
         if session.alive() {
             return Ok(Some(session.clone()));
         }
-        // Teardown persists backoff before it signals completion.
         session.stop_and_wait().await?;
         Ok(None)
     }
 }
 
-/// An orx 0.2 `orx supervise` that predates shared SSH holds only the first lock; the engine
-/// and newer supervisors hold both.
 fn supervisor_without_shared_ssh(store: &crate::store::Store, run_id: &str) -> Result<bool> {
     let [supervisor, shared] = store.supervisor_lock_paths(run_id)?;
     let held = |path: std::path::PathBuf| -> Result<bool> {
@@ -120,6 +117,7 @@ fn private_directory(path: &Path) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        // SAFETY: geteuid takes no arguments, cannot fail and touches no memory.
         if metadata.uid() != unsafe { libc::geteuid() } {
             return Err(anyhow!("SSH service directory has a different owner"));
         }
@@ -155,7 +153,6 @@ fn protect_directory(path: &Path) -> bool {
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
     let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-    // Sized for the longest SID, 68 bytes: a TOKEN_USER with its SID, and an ACL with one ACE.
     let mut user = [0u64; 16];
     let mut acl = [0u32; 32];
     let mut token = null_mut();
@@ -317,7 +314,6 @@ async fn ensure() -> Result<Endpoint> {
         }
     }
     let executable = crate::paths::spawnable_exe()?;
-    // Cargo nests unit-test binaries at a varying depth below the profile directory holding `orx`.
     let mut command = crate::process::command(executable);
     command
         .arg("ssh-service")
@@ -367,8 +363,6 @@ pub(crate) async fn reset_existing_backoff(target: &SshTarget) -> Result<()> {
     Ok(())
 }
 
-/// Opens a stream to a login the service holds for the engine: after `hold_start` or
-/// `hold_attach`, it carries that login's orx-host traffic.
 #[cfg(windows)]
 pub(crate) async fn hold(operation: Value) -> Result<(TcpStream, Value)> {
     open(&ensure().await?, None, operation).await
@@ -524,7 +518,6 @@ impl Broker {
                     _ => None,
                 };
                 if let Some(legacy_target) = legacy_target {
-                    // An obsolete alias must not prevent other hosts from connecting.
                     let Ok(legacy) = state::resolve(&legacy_target.for_run(&run.id)).await else {
                         continue;
                     };
@@ -821,7 +814,6 @@ pub(crate) async fn run() -> Result<()> {
             if request.token != broker.endpoint.token || request.version != VERSION {
                 return;
             }
-            // A held login's stream lasts as long as its server, so it must not count as busy.
             if request.operation["op"]
                 .as_str()
                 .is_some_and(|op| op.starts_with("hold_"))

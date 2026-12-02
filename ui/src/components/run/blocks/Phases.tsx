@@ -6,7 +6,6 @@ import { TONE_BG, type RunModel } from "../../../runMonitor/model";
 import type { Phase } from "../../../runMonitor/types";
 import { cn } from "../../ui/cn";
 
-/** A run's stages, with how long each took or is expected to; a declared plan's skipped and unplanned stages say so. */
 export function Phases({ model, phases, current, progress, setupNames, className }: { model: RunModel; phases: Phase[]; current: number | null; progress?: string; setupNames?: string[]; className?: string }) {
   return (
     <ol className={cn("m-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0 text-xs", className)}>

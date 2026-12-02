@@ -10,7 +10,6 @@ import type { QueryKey } from "@tanstack/react-query";
 import { artifactFamilies, streamsSidebarRows } from "./invalidation";
 import { applySidebarCards, editSidebarLists } from "./chat";
 
-/** The cached monitor with `event` applied, or null when the event can't be applied to it and the run must be read again. */
 export function applyMonitorEvent(cached: RunMonitor, event: RunMonitorEvent): RunMonitor | null {
   if (event.reset || event.generation !== cached.generation) return null;
   if (event.rev <= cached.rev) return cached;
@@ -80,7 +79,6 @@ export function QueryEvents() {
     };
   }, [invalidateFamilies, scope]);
   useEffect(() => () => sessionExperiments.dispose(), [sessionExperiments]);
-  // Events are not replayed after a gap, so a turn that ended while the stream was down shows only in the lists read after it.
   useEffect(() => {
     const busyByList = new Map<string, Set<string>>();
     return queryClient.getQueryCache().subscribe((event) => {
@@ -113,7 +111,6 @@ export function QueryEvents() {
     },
     onRunMonitor(event) {
       if (!isCurrentScope(scope)) return;
-      // A look newer than its chat's summary may have written a new one, which rides on the shown runs.
       const looked = event.watch?.looks.filter((look) => look.said !== "error" && look.said !== "interrupted").at(-1)?.id;
       const shown = queryClient.getQueryData(listChatShownRunsQuery().queryKey)?.runs.find((item) => item.run.id === event.runId);
       if (looked !== undefined && shown && Number(looked) > Number(shown.watch?.lookId ?? 0)) {
@@ -171,7 +168,6 @@ export function QueryEvents() {
     let activityTimer: ReturnType<typeof setTimeout> | undefined;
     let sidebarTimer: ReturnType<typeof setTimeout> | undefined;
     const promptStates = new Map<string, string>();
-    // A server that streams sidebar cards keeps the sidebar's lists current itself.
     const chatLists = () => streamsSidebarRows(queryClient, scope) ? ["listChatSessions"] : ["listSidebarChatSessions", "listChatSessions"];
     const refreshSidebar = () => {
       sidebarTimer ??= setTimeout(() => {
@@ -210,7 +206,6 @@ export function QueryEvents() {
         queryClient.setQueryData(queryKey, (report) => report === undefined ? undefined : event.report);
       }
       if (event.type === "session" && !deletedSessionIds.has(event.session.id)) {
-        // A chat that moved into another project leaves its old project's list.
         for (const [key, rows] of queryClient.getQueriesData<ChatSession[]>({ queryKey: [...scope, "listChatSessions"] })) {
           if (key[3] !== event.session.projectId && rows?.some((row) => row.id === event.session.id)) {
             queryClient.setQueryData(key, rows.filter((row) => row.id !== event.session.id));
@@ -235,7 +230,6 @@ export function QueryEvents() {
     });
     const offAuth = onHarnessAuth(({ harness }) => {
       if (!isCurrentScope(scope)) return;
-      // Re-probe only the harness whose sign-in changed; a full sweep waits on the slowest CLI.
       void (harness === "*" ? refreshHarnesses(true) : refreshHarness(harness)).catch(() => {});
     });
     // The catalog fill already ran server-side; a plain read serves the

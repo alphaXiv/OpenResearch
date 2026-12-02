@@ -1,5 +1,3 @@
-//! Local CLI operations shared by project, experiment, run, and log commands.
-
 use crate::error::{anyhow, Result};
 use crate::store::{Store, StoredRun};
 
@@ -30,7 +28,6 @@ pub struct Run {
     pub updated_display: String,
     pub result_markdown: Option<String>,
     pub cancel_reason: Option<String>,
-    /// For a failed run that recorded no message, the line in its log that says why.
     #[serde(default)]
     pub log_error: Option<String>,
     #[serde(default)]
@@ -73,7 +70,6 @@ impl Run {
             .as_deref()
             .is_none_or(|text| text.trim().is_empty());
         if run.status == "failed" && silent {
-            // A log that cannot be read leaves the reason pointing at `orx logs`, which says why.
             run.log_error = store
                 .recent_log(&stored.id, 64 * 1024)
                 .ok()
@@ -117,7 +113,6 @@ impl Run {
         ))
     }
 
-    /// Ended before it ran a command: nothing started it and nothing exited.
     pub fn never_started(&self) -> bool {
         self.status == "failed" && self.started_at.is_none() && self.exit_code.is_none()
     }
@@ -165,7 +160,6 @@ impl Run {
         self.status.as_str().into()
     }
 
-    /// The command that moves an unfinished run on when waiting alone won't.
     pub fn next_step(&self) -> Option<String> {
         use crate::store::Contact;
         if crate::engine::Phase::parse(&self.status).is_some_and(crate::engine::Phase::is_terminal)
@@ -226,9 +220,6 @@ impl Run {
     }
 }
 
-/// A run's recorded failure in the user's words: a provider refusal or provisioning failure orx knows
-/// becomes what happened and what to do; any other provider answer is its own message, without the
-/// HTTP request and JSON around it; everything else is kept as written.
 pub(crate) fn reason_words(text: &str) -> String {
     static WRAPPED: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"(?s)^Request to \S+ failed \(\d{3}[^)]*\): (.+)$").unwrap()

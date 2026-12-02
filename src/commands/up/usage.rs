@@ -4,7 +4,6 @@ use super::*;
 use crate::local::harness::codex::{AccountError, ResetOutcome};
 use crate::local::usage::{ChatSpend, Reader, Sweep, UsageReport, PLANS};
 
-/// How long a sweep waits for the harness list's first full check.
 const SIGN_IN_CHECK: Duration = Duration::from_secs(120);
 
 #[derive(Deserialize)]
@@ -12,14 +11,10 @@ pub(super) struct UsageQuery {
     chat: Option<String>,
 }
 
-/// The cached report at once. A stale re-read of the plans goes on in the
-/// background, and its end emits `usage.changed`.
 pub(super) async fn usage(state: State<AppState>, query: Query<UsageQuery>) -> ApiResult {
     report(state, query, false).await
 }
 
-/// [`usage`], re-reading every plan however fresh: each read starts an agent
-/// that reaches its provider with the user's sign-in.
 pub(super) async fn refresh(state: State<AppState>, query: Query<UsageQuery>) -> ApiResult {
     report(state, query, true).await
 }
@@ -71,8 +66,6 @@ async fn read_plans(state: AppState, force: bool, sweep: Sweep<'static>) {
     state.chat.emit_event("usage.changed", json!({}));
 }
 
-/// The machine's Claude Code and Codex accounts, once detection has checked
-/// their sign-ins: a provisional list can't yet tell an API key from a plan.
 async fn readers(state: &AppState) -> Vec<Reader> {
     let mut events = state.chat.subscribe();
     let deadline = tokio::time::Instant::now() + SIGN_IN_CHECK;
@@ -116,13 +109,9 @@ async fn readers(state: &AppState) -> Vec<Reader> {
 pub(super) struct ResetRequest {
     profile: Option<String>,
     credit_id: Option<String>,
-    /// The client's key for one confirmed click, sent again when it retries.
     attempt: String,
 }
 
-/// Spends one of a Codex account's resets, then re-reads that account's plan
-/// and emits `usage.changed`, whatever the answer: a reset that timed out may
-/// still have happened.
 pub(super) async fn reset(
     State(state): State<AppState>,
     Json(request): Json<ResetRequest>,
@@ -173,7 +162,6 @@ pub(super) async fn reset(
             format!("{message} Try again; it won't use a second reset."),
         ),
     })?;
-    // Each of these leaves the account with its limits refilled.
     if matches!(
         outcome,
         ResetOutcome::Reset | ResetOutcome::NothingToReset | ResetOutcome::AlreadyRedeemed

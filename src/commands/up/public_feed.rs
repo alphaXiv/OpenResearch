@@ -12,14 +12,10 @@ use crate::error::{anyhow, Context, Result};
 const FIRST_RETRY: Duration = Duration::from_secs(60);
 
 pub(super) struct PublicFeed {
-    /// The API path it is served at.
     pub(super) path: &'static str,
-    /// Its file in the cache directory.
     pub(super) file: &'static str,
-    /// What it is, for errors: "a model feed".
     pub(super) what: &'static str,
     pub(super) every: Duration,
-    /// Cached when the server has no such feed; None makes that a failed fetch.
     pub(super) absent: Option<&'static str>,
 }
 
@@ -28,7 +24,6 @@ impl PublicFeed {
         crate::local::git::cache_root().join(self.file)
     }
 
-    /// The cached feed, or the empty one before the first fetch lands.
     pub(super) fn read<T: DeserializeOwned + Default>(&self) -> Result<T> {
         let path = self.cache_path();
         let body = match std::fs::read_to_string(&path) {
@@ -40,7 +35,6 @@ impl PublicFeed {
             .map_err(|error| anyhow!("{} is not {}: {error}", path.display(), self.what))
     }
 
-    /// Fetches the feed and caches it once it parses as `T`.
     pub(super) async fn refresh<T: DeserializeOwned>(&self) -> Result<()> {
         let api = crate::config::openresearch_api_url().await;
         let body = match crate::client::public_feed(&api, self.path).await? {
@@ -61,8 +55,6 @@ impl PublicFeed {
             .with_context(|| format!("Could not write {}", path.display()))
     }
 
-    /// Fetches the feed at start, then every `every`. A failed fetch keeps the cached feed and is
-    /// retried sooner, backing off to the usual interval. `changed` runs when a fetch changes the cache.
     pub(super) fn spawn_refresh<T, F, Fut>(&'static self, mut changed: F)
     where
         T: DeserializeOwned,

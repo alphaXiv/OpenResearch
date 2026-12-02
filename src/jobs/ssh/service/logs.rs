@@ -142,7 +142,6 @@ fn persist(
         .truncate(false)
         .write(true)
         .open(&path)?;
-    // Discard bytes written before a crash whose cursor was never committed.
     file.set_len(cursor.bytes)?;
     file.seek(SeekFrom::Start(cursor.bytes))?;
     file.write_all(&bytes)?;

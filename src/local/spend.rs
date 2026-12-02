@@ -1,6 +1,3 @@
-//! What OpenResearch's chats and runs spent: agent cost per day, and compute
-//! cost from what the provider billed, else from the price each run was quoted.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
@@ -10,28 +7,17 @@ use crate::jobs::modal;
 use crate::local::usage::{AgentSpend, BackendSpend, ChatCompute, PlanUsage, UsageReport};
 use crate::store::{BilledRun, Cost, Store};
 
-/// Backends that bill for running time and have a price to read. The user's own machines and
-/// clusters cost nothing orx can see; Vercel and Tinker have no per-run price.
 pub(crate) const BILLED: [&str; 3] = ["openresearch_job", "hf_job", "modal_job"];
 
-/// Billed backends whose price is a list price, still readable after a run ends; a box's price
-/// went with the box.
 pub(crate) const LIST_PRICED: [&str; 2] = ["hf_job", "modal_job"];
 
 const HOUR: i64 = 3_600_000;
-/// How long after an hour ends Modal's report is read for it, since it can lag.
 const BILL_SETTLE: i64 = HOUR;
-/// The longest span Modal's hourly report covers.
 const REPORT_SPAN: i64 = 7 * 24 * HOUR;
-/// Runs that ended longer ago keep their estimate, since a sandbox runs at most a day.
 const BILL_WINDOW: i64 = REPORT_SPAN - 24 * HOUR;
 
-/// The currency of a row with nothing priced in it: every price source orx reads is in dollars.
 const UNPRICED_CURRENCY: &str = "USD";
 
-/// The seven days up to `now`'s and what was spent in them; the plans and the chat are the
-/// caller's to fill. Agent spend leaves out accounts on one of `plans`, whose cost is only
-/// what the tokens would have cost at API prices, and is empty while `plans` are unknown.
 pub fn seven_days(store: &Store, now: i64, plans: Option<&[PlanUsage]>) -> Result<UsageReport> {
     let mut days = Vec::new();
     let mut midnights = Vec::new();
@@ -140,7 +126,6 @@ pub fn seven_days(store: &Store, now: i64, plans: Option<&[PlanUsage]>) -> Resul
     })
 }
 
-/// The runs `chat_id` launched on backends that bill, over their whole running time.
 pub fn chat_compute(store: &Store, chat_id: &str, now: i64) -> Result<Option<ChatCompute>> {
     let runs = store.billed_runs(&BILLED, i64::MIN, Some(chat_id))?;
     if runs.is_empty() {
@@ -160,7 +145,6 @@ pub fn chat_compute(store: &Store, chat_id: &str, now: i64) -> Result<Option<Cha
             _ => unpriced += 1,
         }
     }
-    // The contract carries one currency; runs priced in another are left out of the sum.
     let largest = spent.into_iter().max_by_key(|(_, micros)| *micros);
     Ok(Some(ChatCompute {
         runs: runs.len() as u32,
@@ -171,16 +155,12 @@ pub fn chat_compute(store: &Store, chat_id: &str, now: i64) -> Result<Option<Cha
     }))
 }
 
-/// From the payload's start to its end, or to now while it runs; None before it starts, and for
-/// a run first seen after it finished, whose running time is unknown.
 fn running_time(run: &BilledRun, now: i64) -> Option<(i64, i64)> {
     let start = run.started_at?;
     let end = if run.finished { run.ended_at? } else { now };
     Some((start, end.max(start)))
 }
 
-/// The part of `micros`, spent evenly over `[start, end)`, that falls in `[from, to)`; all of it
-/// at `start` when the run took no time orx saw.
 fn share(micros: u64, (start, end): (i64, i64), (from, to): (i64, i64)) -> u64 {
     if start == end {
         return if (from..to).contains(&start) {
@@ -194,9 +174,6 @@ fn share(micros: u64, (start, end): (i64, i64), (from, to): (i64, i64)) -> u64 {
     ((u128::from(micros) * overlap + span / 2) / span) as u64
 }
 
-/// Reads what Modal billed each finished run that had an app of its own, once Modal has
-/// settled its last hour. A run whose app the report doesn't name, as when the token now reaches
-/// another workspace, keeps its estimate.
 pub(crate) async fn read_modal_bills(data_dir: &Path, now: i64) -> Result<()> {
     let settled = (now - BILL_SETTLE).div_euclid(HOUR) * HOUR;
     let runs: Vec<_> = Store::open_at(data_dir.to_path_buf())?
@@ -222,7 +199,6 @@ pub(crate) async fn read_modal_bills(data_dir: &Path, now: i64) -> Result<()> {
     Ok(())
 }
 
-/// Reads Modal's bills while `orx up` runs; a plan without billing reports keeps estimates.
 pub(crate) async fn keep_modal_bills(data_dir: std::path::PathBuf) {
     loop {
         let wait = match read_modal_bills(&data_dir, crate::store::now_ms()).await {
@@ -236,7 +212,6 @@ pub(crate) async fn keep_modal_bills(data_dir: std::path::PathBuf) {
     }
 }
 
-/// What `millis` of running time costs at `quote`, in micros.
 pub(crate) fn cost(quote: &crate::store::Quote, millis: i64) -> u64 {
     let micros = u128::from(quote.amount_micros) * millis.max(0) as u128;
     let per = u128::from(quote.per.millis());

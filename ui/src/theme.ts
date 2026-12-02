@@ -12,7 +12,6 @@ function readStoredPreference(): ThemePreference {
       return stored;
     }
   } catch {
-    // localStorage may be unavailable (private mode, etc.); fall back to system.
   }
   return "system";
 }
@@ -37,7 +36,6 @@ export function setThemePreference(next: ThemePreference): void {
   try {
     localStorage.setItem(STORAGE_KEY, next);
   } catch {
-    // Non-fatal: the in-memory preference still applies for this session.
   }
   applyResolvedTheme();
   for (const listener of listeners) listener();
@@ -47,16 +45,12 @@ export function getThemePreference(): ThemePreference {
   return preference;
 }
 
-// Keep "system" mode in sync when the OS theme flips while the app is open,
-// regardless of which view is mounted.
 window
   .matchMedia("(prefers-color-scheme: dark)")
   .addEventListener("change", () => {
     if (preference === "system") applyResolvedTheme();
   });
 
-// The inline script in index.html sets the initial data-theme before paint;
-// re-assert it here in case that script was blocked.
 applyResolvedTheme();
 
 function subscribe(listener: () => void): () => void {
@@ -83,7 +77,6 @@ function readColoredMarkdown(): boolean {
 let coloredMarkdown = readColoredMarkdown();
 document.documentElement.dataset.coloredMarkdown = coloredMarkdown ? "on" : "off";
 
-/** Whether chat markdown colors bold, italic, and bold-italic; off until turned on. */
 export function useColoredMarkdown(): [boolean, (next: boolean) => void] {
   const value = useSyncExternalStore(
     subscribe,
@@ -95,7 +88,6 @@ export function useColoredMarkdown(): [boolean, (next: boolean) => void] {
     try {
       localStorage.setItem(COLORED_MARKDOWN_KEY, next ? "on" : "off");
     } catch {
-      // Non-fatal: the in-memory preference still applies for this session.
     }
     document.documentElement.dataset.coloredMarkdown = next ? "on" : "off";
     for (const listener of listeners) listener();
@@ -103,7 +95,6 @@ export function useColoredMarkdown(): [boolean, (next: boolean) => void] {
   return [value, set];
 }
 
-/** The theme actually showing, including "system" resolved against the OS. */
 export function useResolvedTheme(): "light" | "dark" {
   return useSyncExternalStore(
     subscribeResolved,
@@ -112,7 +103,6 @@ export function useResolvedTheme(): "light" | "dark" {
   );
 }
 
-/** Current theme preference, reflected on <html data-theme> and persisted. */
 export function useThemePreference(): [
   ThemePreference,
   (next: ThemePreference) => void,

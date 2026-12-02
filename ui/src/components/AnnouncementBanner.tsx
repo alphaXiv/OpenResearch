@@ -7,10 +7,8 @@ import { useWorkspace } from "../workspace";
 
 import { ButtonLink, IconButton, Tooltip } from "./ui";
 
-/** The announcements reported shown since the app loaded: the banner mounts again on each page. */
 const reportedShown = new Set<string>();
 
-/** openresearch.sh's banner to every orx user. Dismissing it, or opening its link, hides it on this machine for good. */
 export function AnnouncementBanner({ hasSidebar = false }: { hasSidebar?: boolean }) {
   const workspace = useWorkspace();
   const { api, queryClient } = workspace;
@@ -18,7 +16,6 @@ export function AnnouncementBanner({ hasSidebar = false }: { hasSidebar?: boolea
   const { data } = useQuery(query);
   const dismiss = useMutation({
     mutationFn: ({ id }: { id: string; action: "clicked" | "dismissed" }) => api.dismissAnnouncement(id),
-    // A refetch already on its way would otherwise bring the banner back.
     onMutate: () => queryClient.cancelQueries({ queryKey: query.queryKey }),
     onSuccess: async (_, { id, action }) => {
       if (action === "dismissed") api.captureUiEvent({ name: "announcement", announcement: id, action });

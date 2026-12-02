@@ -12,7 +12,6 @@ pub struct Rental {
     pub api_url: String,
     pub sandbox_id: String,
     pub token: String,
-    /// Fields a newer orx wrote, kept so an older supervisor's rewrite doesn't drop them.
     #[serde(flatten)]
     pub unknown: serde_json::Map<String, serde_json::Value>,
 }

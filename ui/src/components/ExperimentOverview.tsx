@@ -96,7 +96,6 @@ export function ExperimentOverview({
   const overview = useRef<HTMLDivElement>(null);
   const trackio = useTrackioRuns(experiment.projectId, hasLiveRun).data;
   const sessions = useQuery(listChatSessionsQuery(experiment.projectId)).data;
-  // The experiment outlives its chat; the file route 404s a deleted session.
   const chatDeleted = sessions?.every((session) => session.id !== experiment.chatSessionId);
   const chatSessionId = chatDeleted ? null : experiment.chatSessionId;
   const openFile: OpenFile = (path, line, exp, ref, intent) => onOpenFile(path, chatSessionId, line, exp, ref, intent);
