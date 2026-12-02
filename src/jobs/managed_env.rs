@@ -1,5 +1,3 @@
-//! orx-managed Python venvs for backends driven through a Python SDK (Hugging Face, Modal).
-
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::OnceLock;
@@ -7,15 +5,11 @@ use std::sync::OnceLock;
 use crate::error::{anyhow, Result};
 
 pub struct ManagedEnv {
-    /// Directory name under `<config>/envs`.
     pub name: &'static str,
-    /// Backend name used in progress and error messages.
     pub label: &'static str,
     pub min_python: (u32, u32),
     pub requirement: &'static str,
-    /// Python snippet that exits 0 only when the installed SDK has what orx calls.
     pub ready_check: &'static str,
-    /// Names a user-owned interpreter that replaces the managed env.
     pub override_var: Option<&'static str>,
 }
 
@@ -28,7 +22,6 @@ impl ManagedEnv {
         python_in(&self.dir())
     }
 
-    /// The user's interpreter: `orx up`'s own environment, then Settings → Environment.
     pub fn override_python(&self) -> Option<String> {
         let var = self.override_var?;
         std::env::var(var)
@@ -37,7 +30,6 @@ impl ManagedEnv {
             .or_else(|| crate::config::synced_env_var(var))
     }
 
-    /// The interpreter a launcher runs with, resolved without side effects.
     pub fn interpreter(&self) -> String {
         if let Some(python) = self.override_python() {
             return python;
@@ -49,7 +41,6 @@ impl ManagedEnv {
         "python3".to_string()
     }
 
-    /// A caller whose shell sets the override expects it used, but `orx up` resolves its own.
     pub fn require_caller_override(
         &self,
         caller_overrides: &std::collections::BTreeMap<String, String>,
@@ -89,13 +80,11 @@ impl ManagedEnv {
             .unwrap_or(false)
     }
 
-    /// Returns the env's interpreter, (re)building the env when it is missing or stale.
     pub async fn ensure(&self) -> Result<PathBuf> {
         self.ensure_in(self.dir()).await
     }
 
     async fn ensure_in(&self, env_dir: PathBuf) -> Result<PathBuf> {
-        // One lock for every env: installs are rare, so serializing them is cheaper than keying.
         static INSTALL_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
         let _install = INSTALL_LOCK
             .get_or_init(|| tokio::sync::Mutex::new(()))
@@ -107,7 +96,6 @@ impl ManagedEnv {
             return Ok(python);
         }
         let base = base_python(self.min_python, self.label).await?;
-        // An unusable env may be pinned to an interpreter too old to upgrade, so rebuild it.
         if env_dir.exists() {
             std::fs::remove_dir_all(&env_dir)?;
         }
@@ -150,8 +138,6 @@ impl ManagedEnv {
         Ok(python)
     }
 
-    /// Builds the venv with `base`, falling back to uv when `base` lacks ensurepip (Debian
-    /// without `python3-venv`). Returns whether the venv has pip.
     async fn create_venv(&self, base: &str, env_dir: &Path) -> Result<bool> {
         let venv = crate::process::tokio_command(base)
             .args(["-m", "venv"])
@@ -220,7 +206,6 @@ fn parse_python_version(text: &str) -> Option<(u32, u32)> {
     Some((major.parse().ok()?, minor.parse().ok()?))
 }
 
-/// Versioned names catch a newer Python hidden behind an old `python3` (Xcode CLT ships 3.9).
 pub async fn base_python(min_python: (u32, u32), label: &str) -> Result<&'static str> {
     let mut too_old = None;
     for candidate in [
@@ -262,8 +247,6 @@ pub async fn base_python(min_python: (u32, u32), label: &str) -> Result<&'static
     })
 }
 
-/// Serializes installs across orx processes so one can't delete another's in-progress env.
-/// Best-effort, like the settings lock: a filesystem without locks shouldn't block launches.
 async fn lock_env(env_dir: &Path) -> Option<crate::file_lock::FileLock> {
     let lock_path = env_dir.with_extension("lock");
     std::fs::create_dir_all(lock_path.parent()?).ok()?;

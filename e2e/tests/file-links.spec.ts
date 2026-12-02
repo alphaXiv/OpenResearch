@@ -95,7 +95,6 @@ test('links in an HTML artifact open its files and outside pages', async ({ page
   await test.step('an outside link opens in a tab of its own', async () => {
     const tab = page.context().waitForEvent('page')
     await figure.getByRole('link', { name: 'site' }).click()
-    // A popup that inherited the sandbox would have the opaque origin "null".
     await expect(await tab).toHaveTitle(outside)
   })
   site.close()

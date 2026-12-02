@@ -10,12 +10,6 @@ import { runActive, runApiProvider } from "../runDisplay";
 import { mountTerminal } from "./terminal";
 import { Button, IconButton, StatusIndicator } from "./ui";
 
-/**
- * One run's log, one window at a time. Logs that fit in a window load whole
- * and then follow `run.log` deltas, as before paging. Larger logs open on
- * their last window; the bar above pages by byte offset, reading pages this
- * computer did not keep from the run's host. A `seek` opens it at a position instead, once; `onSeekTaken` hands it back.
- */
 export function LogTerminal({ run, seek = null, onSeekTaken }: {
   run: Pick<Run, "id" | "status" | "contact" | "host" | "backend">;
   seek?: LogSeek | null;
@@ -31,7 +25,6 @@ export function LogTerminal({ run, seek = null, onSeekTaken }: {
   const [editing, setEditing] = useState(false);
   const runId = run.id;
 
-  // Counts the page host's returns to live; a failed read records the count it started under.
   const pageHost = hostForRun(useEngineHosts(), { host: view.unavailable?.host ?? run.host, backend: run.backend });
   const hostLive = pageHost?.status === "live";
   const hostEpoch = useRef(0);
@@ -86,7 +79,6 @@ export function LogTerminal({ run, seek = null, onSeekTaken }: {
 
   const contactLost = run.contact !== null;
   const { len, kept, span, following, loading, unavailable, error, replaced } = view;
-  // A log opened at a position shows the bar too, so its start and its live end stay a click away.
   const paged = len !== null && (len > LOG_WINDOW || !following);
   const live = runActive(run.status);
 
@@ -102,7 +94,6 @@ export function LogTerminal({ run, seek = null, onSeekTaken }: {
   const provider = runApiProvider(run);
   const authMessage = provider === "k8s_job" ? m.run_notice_cluster_auth() : provider ? m.run_notice_provider_auth() : null;
   const unavailableHost = ltr(unavailable?.host ?? run.host ?? m.run_notice_the_host());
-  // Failures cover only an empty view; a live view keeps its output and retries on the next delta.
   const empty = span.end === span.start;
   const overlay = !empty
     ? null

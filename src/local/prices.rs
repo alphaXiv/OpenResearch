@@ -1,6 +1,3 @@
-//! Model prices from models.dev, for agents that report tokens but no cost. `orx up` keeps the
-//! raw list in the cache directory, at most a day old; a failed fetch keeps the last good copy.
-
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -25,7 +22,6 @@ struct Provider {
     models: HashMap<String, Model>,
 }
 
-/// Kept as JSON so one malformed price rejects that model, not the list.
 #[derive(Deserialize)]
 struct Model {
     #[serde(default)]
@@ -36,7 +32,6 @@ struct Model {
 
 pub(crate) struct PriceList {
     providers: HashMap<String, Provider>,
-    /// Model id → the providers whose own model it is, from every entry's `canonical_model_id`.
     makers: HashMap<String, HashSet<String>>,
 }
 
@@ -59,14 +54,11 @@ impl PriceList {
         Ok(Self { providers, makers })
     }
 
-    /// The list's price for exactly this model: the reporting provider's when it names one,
-    /// else the model maker's own.
     fn rates(&self, harness: &str, model: &str, provider: Option<&str>) -> Option<&Value> {
         let entry = |provider: &str, model: &str| {
             let cost = &self.providers.get(provider)?.models.get(model)?.cost;
             cost.is_object().then_some(cost)
         };
-        // Claude Code calls Anthropic's own API `firstParty`.
         let provider = provider.filter(|p| !(harness == "claude-code" && *p == "firstParty"));
         if let Some(provider) = provider {
             return entry(provider, model);
@@ -91,9 +83,6 @@ impl PriceList {
         }
     }
 
-    /// What `usage` costs at the list's price, in USD; a cache counter the model has no price
-    /// for is billed as input. Only `usage` known to be `one_request` can tell a request past a
-    /// context tier, which is priced at that tier; a sum of several takes the base price.
     pub(crate) fn price(
         &self,
         harness: &str,
@@ -136,7 +125,6 @@ impl PriceList {
             + output as f64 * rate("output")?
             + cache_read as f64 * rate("cache_read").unwrap_or(input_rate)
             + cache_write as f64 * rate("cache_write").unwrap_or(input_rate);
-        // Rates are dollars per million tokens, so tokens × rate is millionths of a dollar.
         Some(Cost {
             micros: micros.round() as u64,
             currency: "USD".into(),
@@ -144,7 +132,6 @@ impl PriceList {
     }
 }
 
-/// The last good list on disk, parsed once per change of the file.
 pub(crate) fn current() -> Option<Arc<PriceList>> {
     static LOADED: Mutex<Option<(SystemTime, Arc<PriceList>)>> = Mutex::new(None);
     let path = path();
@@ -184,7 +171,6 @@ pub(crate) fn current() -> Option<Arc<PriceList>> {
     }
 }
 
-/// Replaces the list at `path` with `url`'s, only once it parses.
 async fn fetch(http: &reqwest::Client, url: &str, path: &Path) -> Result<()> {
     let response = http.get(url).send().await?;
     let status = response.status();
@@ -208,10 +194,8 @@ fn stale(path: &Path) -> bool {
         .is_none_or(|age| age >= MAX_AGE)
 }
 
-/// Set by the integration tests' launched `orx up`, which must not reach models.dev.
 const OFF: &str = "ORX_NO_MODEL_PRICES";
 
-/// For `orx up`'s life: fetches the list when it is missing or a day old, checking hourly.
 pub async fn keep_fresh() {
     if std::env::var_os(OFF).is_some() {
         return;

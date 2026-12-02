@@ -1,6 +1,3 @@
-//! §7 `notify` notices: new bytes of a run's `$ORX_NOTIFY_FILE`, at most one per run per
-//! 10 minutes. Bytes coalesce inside the window; final collection bypasses it.
-
 use std::time::Duration;
 
 use super::bus::RunEvent;
@@ -9,7 +6,6 @@ use crate::error::{anyhow, Result};
 use crate::store::{NotifyCursor, NOTIFY};
 
 const NOTIFY_INTERVAL: Duration = Duration::from_secs(10 * 60);
-/// A notice carries at most this tail of the new bytes; the file itself keeps the rest.
 const NOTIFY_BYTES: u64 = 4 * 1024;
 
 impl Engine {
@@ -19,7 +15,6 @@ impl Engine {
         Ok(last.is_none_or(|last| self.clock.wall_ms() - last >= interval))
     }
 
-    /// Runs with reported notify bytes whose rate window is open.
     pub fn notify_due(&self) -> Result<Vec<String>> {
         let pending: Vec<String> = self.memory().notify.keys().cloned().collect();
         let mut due = Vec::new();
@@ -31,8 +26,6 @@ impl Engine {
         Ok(due)
     }
 
-    /// Turns the bytes past the run's notify cursor into one notice per subscribed chat, then
-    /// advances the cursor in the same transaction.
     pub async fn deliver_notify(&self, backend: &dyn Backend, run_id: &str) -> Result<bool> {
         self.read_notify(backend, run_id, false).await
     }
@@ -100,7 +93,6 @@ impl Engine {
             end,
         };
 
-        // A file now shorter than the cursor was truncated or replaced, whatever its identity.
         let old = state.notify_cursor;
         let continued = old.as_ref().filter(|cursor| cursor.offset <= len);
         let mut offset = continued.map_or(0, |cursor| cursor.offset);
@@ -173,8 +165,6 @@ impl Engine {
         }
         {
             let mut memory = self.memory();
-            // The length this read started from is consumed even if the file has since shrunk;
-            // a newer report stays pending.
             if memory
                 .notify
                 .get(run_id)

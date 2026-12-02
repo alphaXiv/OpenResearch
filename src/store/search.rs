@@ -129,7 +129,6 @@ pub(crate) struct SearchHit {
 }
 
 impl Store {
-    /// Reindex one bounded batch; the committed cursor survives a dashboard restart.
     pub(crate) fn backfill_chat_search(&self) -> Result<bool> {
         let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
         let through: Option<i64> = tx
@@ -308,7 +307,6 @@ impl Store {
                 has_more |= extra.len() == batch_size;
                 if !extra.is_empty() {
                     candidates.extend(extra);
-                    // Descending by rowid; put unindexed=true first so dedup keeps the text check.
                     candidates
                         .sort_by(|a, b| b.0.rowid.cmp(&a.0.rowid).then_with(|| b.2.cmp(&a.2)));
                     candidates.dedup_by_key(|item| item.0.rowid);

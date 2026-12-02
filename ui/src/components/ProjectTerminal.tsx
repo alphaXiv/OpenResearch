@@ -6,20 +6,16 @@ import { Button } from "./ui";
 import { isRecord } from "../workspaceState";
 import { mountTerminal } from "./terminal";
 
-/** A lost connection says so only once reconnecting takes longer than a quick restart. */
 const RECONNECTING_AFTER_MS = 1000;
 const RECONNECT_DELAYS_MS = [250, 500, 1000, 2000, 5000];
 
 type Ended = { message: string; action: "restart" | "show" };
 
-/** An interactive shell in the project's checkout (the session worktree when one exists). It
- * lives on the server under `terminalId`, so a reload or a server restart returns to it. */
 export function ProjectTerminal({ projectId, sessionId, terminalId, active, onRestart }: {
   projectId: string;
   sessionId: string | null;
   terminalId: string;
   active: boolean;
-  /** Replaces this tab's shell with a new one. */
   onRestart: () => void;
 }) {
   const { socketUrl } = useWorkspace();
@@ -68,7 +64,6 @@ export function ProjectTerminal({ projectId, sessionId, terminalId, active, onRe
         clearTimeout(quiet);
         quiet = undefined;
         setReconnecting(false);
-        // The server replays the shell's scrollback from the start of what it kept.
         terminal.reset();
         current.send(JSON.stringify({ type: "resize", cols: terminal.cols, rows: terminal.rows }));
       };
@@ -121,7 +116,6 @@ export function ProjectTerminal({ projectId, sessionId, terminalId, active, onRe
 
   useEffect(() => {
     if (!active || ended !== null) return;
-    // A terminal mounted while hidden measured a zero-size cell; refit once visible.
     const frame = requestAnimationFrame(() => {
       session.current?.mounted.fit();
       session.current?.mounted.terminal.focus();

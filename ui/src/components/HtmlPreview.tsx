@@ -7,7 +7,6 @@ import { Spinner } from "./ui";
 import { OptionPicker } from "./ModelPicker";
 import { inlineHtmlHeight } from "../htmlPreviewSizing";
 
-/** What WebKit refuses to play once the desktop app disables media. */
 const MEDIA_MARKUP = /<(video|audio)\b|\bnew Audio\b|createElement\(\s*["'`](video|audio)\b|AudioContext|MediaSource/i;
 
 /** Elements whose relative URLs name a project file, each with the response
@@ -24,10 +23,8 @@ const INLINABLE: { selector: string; attribute: string; typePrefixes: string[] }
   { selector: 'link[rel~="stylesheet"][href]', attribute: "href", typePrefixes: ["text/css"] },
   { selector: "script[src]", attribute: "src", typePrefixes: ["text/javascript"] },
 ];
-/** Total inlined bytes, and how many files are worth fetching at all. */
 const MAX_INLINE_BYTES = 4_000_000;
 const MAX_INLINE_FILES = 200;
-/** Ceiling for the refetch of a body the read cap truncated. */
 const MAX_DOCUMENT_BYTES = 16_000_000;
 
 const asDataUrl = (blob: Blob) =>
@@ -38,7 +35,6 @@ const asDataUrl = (blob: Blob) =>
     reader.readAsDataURL(blob);
   });
 
-/** `//cdn/x.js` carries no scheme, and the frame's base has none to lend it. */
 const withScheme = (value: string) => (value.startsWith("//") ? `https:${value}` : value);
 
 type Asset = { element: Element; attribute: string; url: string; typePrefixes: string[] };
@@ -50,9 +46,6 @@ type Asset = { element: Element; attribute: string; url: string; typePrefixes: s
  * by whichever response lands first. */
 async function inlineAssets(assets: Asset[], signal: AbortSignal) {
   let budget = MAX_INLINE_BYTES;
-  // Keyed by URL, `null` for one that didn't land, so a file costs one attempt
-  // however many times the document names it. Past the cap the rest still get
-  // whatever is already inlined.
   const inlined = new Map<string, string | null>();
   for (const { element, attribute, url, typePrefixes } of assets) {
     if (inlined.has(url)) {
@@ -83,9 +76,6 @@ async function inlineAssets(assets: Asset[], signal: AbortSignal) {
   }
 }
 
-/** The document as the frame should receive it. Resolves what it can reach —
- * the elements in `INLINABLE` only, so `srcset`, CSS `url()` and an inlined
- * stylesheet's own references stay unresolved — and defuses the rest. */
 async function assembleDocument(
   html: string,
   resolveSrc: (src: string) => string | null,
@@ -93,8 +83,6 @@ async function assembleDocument(
 ): Promise<string> {
   const doc = new DOMParser().parseFromString(html, "text/html");
 
-  // One pass over the document so the budget really does spend in document
-  // order: grouping by rule would starve the stylesheet behind the figures.
   const assets: Asset[] = [];
   for (const element of doc.querySelectorAll(INLINABLE.map((rule) => rule.selector).join(", "))) {
     for (const { selector, attribute, typePrefixes } of INLINABLE) {
@@ -103,16 +91,12 @@ async function assembleDocument(
       if (!value) continue;
       const url = isExternalMarkdownTarget(value) ? value : resolveSrc(value);
       if (!url) continue;
-      // Unchanged means external (a CDN script, an https image): the frame
-      // fetches that for itself.
       if (url === value) element.setAttribute(attribute, withScheme(value));
       else assets.push({ element, attribute, url, typePrefixes });
     }
   }
   await inlineAssets(assets, signal);
 
-  // For clicks LINK_SCRIPT can't take (a middle click, a CSP that blocks it):
-  // followed in place, an outbound link leaves the pane a browser with no way back.
   for (const anchor of doc.querySelectorAll("a[href]")) {
     const href = anchor.getAttribute("href");
     if (!href || !isExternalMarkdownTarget(href)) continue;
@@ -139,7 +123,6 @@ async function assembleDocument(
 
 const OPENABLE = /^(https?|mailto):/i;
 
-/** Hands link clicks to the dashboard: a popup would inherit the sandbox, and a relative link has no base. */
 const LINK_SCRIPT = `<script>
   // Without navigator.userActivation the dashboard refuses every link, so leave them to the browser.
   if (navigator.userActivation) window.addEventListener("click", (event) => {
@@ -160,9 +143,6 @@ const LINK_SCRIPT = `<script>
   });
 </script>`;
 
-/** The whole file: the loaded body, or a refetch of it when the read cap
- * truncated it — a self-contained plot easily runs past 512 KB, and half a
- * document renders as a page that just stops. */
 async function completeSource(
   html: string,
   truncated: boolean,
@@ -175,16 +155,11 @@ async function completeSource(
     headers: { Range: `bytes=0-${MAX_DOCUMENT_BYTES - 1}` },
   }).catch(() => null);
   const body = response?.ok ? await response.text().catch(() => null) : null;
-  // Nothing else serves this file, so a failed refetch still shows the capped
-  // body — labelled, rather than passing off a page that stops as the whole one.
   if (body === null) return { text: html, partial: true };
   const total = Number(response?.headers.get("content-range")?.split("/").pop());
   return { text: body, partial: Number.isFinite(total) && total > MAX_DOCUMENT_BYTES };
 }
 
-/** An HTML file rendered as the page it is, in a frame with no access to the
- * dashboard: its scripts run in an opaque origin, so a generated report can
- * draw itself without reaching the API, this page, or the browser's storage. */
 export function HtmlPreview({
   html,
   truncated,
@@ -196,12 +171,9 @@ export function HtmlPreview({
 }: {
   html: string;
   truncated: boolean;
-  /** Raw bytes of this file, for the refetch a truncated body needs. */
   url: string;
-  /** Names the frame for a screen reader rotoring between open tabs. */
   name: string;
   resolveSrc: (src: string) => string | null;
-  /** Opens a relative link, still as the document wrote it. */
   onOpenLink?: (href: string) => void;
   fitContent?: boolean;
 }) {
@@ -305,7 +277,6 @@ export function HtmlPreview({
     const resize = () => {
       const width = element.clientWidth;
       const { height } = iframe.getBoundingClientRect();
-      // A hidden workspace keeps the report's last usable viewport.
       if (width > 0) iframe.style.width = `${width}px`;
       if (!fitContent && height > 0) iframe.style.height = `${height}px`;
     };
@@ -343,8 +314,6 @@ export function HtmlPreview({
         <iframe
           ref={frame}
           style={fitContent ? { height } : undefined}
-          // White-backed: an unstyled document assumes the browser default, and
-          // the pane's dark ground would leave its black text unreadable.
           className={`block min-h-0 w-full border-0 bg-white ${fitContent ? "shrink-0" : "flex-1"}`}
           title={m.file_viewer_html_preview({ name: ltr(name) })}
           // Never allow-same-origin: it would hand a repo's or an agent's HTML

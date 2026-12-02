@@ -1,5 +1,3 @@
-//! Native folder selection for the loopback dashboard.
-
 use std::path::PathBuf;
 
 use crate::error::{anyhow, Result};

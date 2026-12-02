@@ -5,7 +5,6 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-/// A run's log is written once at its run-unique path, so its inode names one generation.
 fn open(path: &Path) -> io::Result<Option<(File, LogInfo)>> {
     let file = match File::open(path) {
         Ok(file) => file,
@@ -52,7 +51,6 @@ fn open(path: &Path) -> io::Result<Option<(File, LogInfo)>> {
     Ok(Some((file, info)))
 }
 
-/// `anchor`, when given, must be the 64 bytes just before `range.start`.
 pub fn read(
     path: &Path,
     ident: Option<&FileIdent>,

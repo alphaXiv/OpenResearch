@@ -1,11 +1,8 @@
-//! Lists a project's runs as a table, newest first.
-
 use crate::error::Result;
 use crate::output::{format_duration, print_table};
 use crate::plane::resolve_project;
 use crate::store::Store;
 
-/// Lists a project's runs as a table, newest first.
 pub async fn run(args: crate::RunsArgs) -> Result<()> {
     let store = Store::open_for_reading()?;
     let plane = resolve_project(store, args.project_id.as_deref())?;
@@ -25,8 +22,6 @@ pub async fn run(args: crate::RunsArgs) -> Result<()> {
         return Ok(());
     }
 
-    // Collect why each failed run failed, to print under the table — the reason
-    // (provider error on spin-up failures) doesn't fit a fixed-width column.
     let failures: Vec<(String, String)> = filtered
         .iter()
         .filter_map(|r| r.failure_detail().map(|d| (r.id.clone(), d)))

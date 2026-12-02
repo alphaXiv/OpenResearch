@@ -2,9 +2,7 @@
 
 interface Window {
   __ORX_MEDIA_DISABLED__?: boolean;
-  /** wry's channel to the desktop app; absent in a browser. */
   ipc?: { postMessage(message: string): void };
-  /** public/update-overlay.js, which index.html loads before the app. */
   orxUpdateOverlay?: {
     begin(record: { from: string; to: string; title: string; body: string }): void;
     pending(): { from: string; to: string; title: string; body: string } | null;

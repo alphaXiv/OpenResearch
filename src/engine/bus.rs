@@ -19,12 +19,9 @@ pub enum RunEvent {
         contact: Contact,
         cancelling: bool,
     },
-    /// New undelivered notices for these chats.
     Notices {
         chats: Vec<String>,
     },
-    /// The run's flags changed outside its monitor: a turn carrying one was accepted, or orx
-    /// followed one up.
     FlagReview {
         run_id: String,
     },
@@ -33,14 +30,12 @@ pub enum RunEvent {
         file: super::LogFile,
         len: u64,
     },
-    /// A run's monitor published a new `rev`: the `run.monitor` event as the page reads it.
     Monitor {
         run_id: String,
         event: std::sync::Arc<serde_json::Value>,
     },
 }
 
-/// Events published after their transaction commits. A lagged subscriber resyncs from the store.
 pub struct Bus(broadcast::Sender<RunEvent>);
 
 impl Bus {
@@ -53,7 +48,6 @@ impl Bus {
     }
 
     pub fn publish(&self, event: RunEvent) {
-        // No subscribers is fine: every event is already durable in the store.
         let _ = self.0.send(event);
     }
 }

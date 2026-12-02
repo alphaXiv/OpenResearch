@@ -21,11 +21,8 @@ type RunState = Pick<Run, "status"> & Partial<Pick<Run, "contact" | "cancelling"
 export interface RunDisplay {
   status: RunDisplayStatus;
   stopping?: { count: number; host: string };
-  /** Why the run hasn't started, in the backend's words. */
   waiting?: string;
-  /** The status is what was last seen, not live knowledge. */
   stale: boolean;
-  /** When contact was lost, for the "when last seen" tooltip. */
   since: number | null;
 }
 
@@ -78,7 +75,6 @@ export function runAbandoned(run: Pick<Run, "status"> & Partial<Pick<Run, "lostR
   return run.status === "lost" && run.lostReason === "abandoned";
 }
 
-/** The run's result text, except an abandoned run's: its notice already says so. */
 export function runResult(run: Pick<Run, "status" | "resultMarkdown"> & Partial<Pick<Run, "lostReason">>): string | null {
   return runAbandoned(run) ? null : run.resultMarkdown || null;
 }
@@ -97,7 +93,6 @@ export function runDisplay(run: RunState): RunDisplay {
   }
   if (!runActive(run.status)) {
     const stopped = run.status === "cancelled" && (run.monitor?.tone === "revising" ? "revising" : run.outcome && run.outcome.by !== "user" ? "auto_stopped" : null);
-    // A finished run whose flag no one settled is a result to check before it counts as done.
     const flagged = run.status === "done" && run.monitor?.flag ? "flagged_ended" : null;
     return { status: runAbandoned(run) ? "abandoned" : stopped || flagged || run.status, stale: contact !== null, since };
   }
@@ -112,7 +107,6 @@ export function runDisplay(run: RunState): RunDisplay {
   return { status, stale: true, since };
 }
 
-/** What the run detail strip says about a run, or null when there is nothing to add. */
 type CollectionFields = Partial<Pick<Run, "logCollection" | "logCollectionError" | "noticeError">>;
 
 export function runNotice(run: Pick<Run, "status" | "backend"> & Partial<Pick<Run, "contact" | "cancelling" | "lostReason" | "host" | "cancelUnconfirmed" | "cancelError">> & CollectionFields): RunNotice | null {
@@ -154,7 +148,6 @@ export function runNotice(run: Pick<Run, "status" | "backend"> & Partial<Pick<Ru
   return { kind: contact.type, host, since: contact.since, cause: contact.cause };
 }
 
-/** The run a notice is about: the newest one with something to say, since a forced relaunch can leave an older run live. */
 export function noticeRun<R extends Parameters<typeof runNotice>[0] & Pick<Run, "createdAt">>(runs: R[]): R | null {
   const newestFirst = [...runs].sort((a, b) => b.createdAt - a.createdAt);
   return newestFirst.find((run) => runNotice(run) !== null) ?? null;
@@ -168,17 +161,14 @@ export function runApiProvider(run: Pick<Run, "backend">): string | null {
   return typeof kind === "string" && ["hf_job", "ray_job", "vercel_job", "modal_job", "k8s_job"].includes(kind) ? kind : null;
 }
 
-/** The host whose Connect this run is waiting on, if any. */
 export function runConnectHost(run: Pick<Run, "host"> & Partial<Pick<Run, "contact" | "backend">>): string | null {
   return run.contact?.type === "needs_auth" && !runApiProvider(run) ? run.host : null;
 }
 
-/** Stop is offered until a cancel is pending; the status badge carries it from then on. */
 export function runStoppable(run: RunState): boolean {
   return runActive(run.status) && !runCancelling(run);
 }
 
-/** Abandon is the way out for an active run whose outcome we cannot observe or whose stop keeps failing. */
 export function runAbandonable(run: Pick<Run, "status"> & Partial<Pick<Run, "contact" | "cancelError">>): boolean {
   return runActive(run.status) && (Boolean(run.contact) || Boolean(run.cancelError));
 }

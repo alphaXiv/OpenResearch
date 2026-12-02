@@ -5,9 +5,7 @@ if (!process.env.ORX_E2E_BINARY) throw new Error('Run the suite with node e2e/ru
 export default defineConfig({
   testDir: './tests',
   fullyParallel: true,
-  // Each worker runs its own orx up and agents beside the browser.
   workers: 4,
-  // A test that passes only on retry is a race; fix it instead.
   retries: 0,
   forbidOnly: !!process.env.CI,
   timeout: 60_000,

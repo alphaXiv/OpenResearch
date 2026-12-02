@@ -1,9 +1,5 @@
-//! A vendor sign-in's terminal output, read for the page the user must open
-//! and for a pasted code the CLI turned down.
-
 use serde::Deserialize;
 
-/// Bounds what is kept of the output while the page has not appeared.
 const HISTORY_LIMIT: usize = 65_536;
 const URL_CHARS: &str = "-._~:/?#[]@!$&'()*+,;=%";
 
@@ -11,21 +7,16 @@ pub(in crate::commands::up) struct SignInPage {
     hosts: &'static [&'static str],
     history: String,
     url_sent: bool,
-    /// The page sent asks for a one-time code the CLI prints, as a device sign-in does.
     device: bool,
     user_code_sent: bool,
     code_sent: bool,
     failure: Option<String>,
 }
 
-/// What one chunk of output revealed.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(in crate::commands::up) struct SignInUpdate {
-    /// The page to open, the first time all of it has been printed.
     pub url: Option<String>,
-    /// The one-time code a device sign-in's page asks for, the first time it is printed.
     pub user_code: Option<String>,
-    /// The CLI refused the pasted code, in words for the user.
     pub failure: Option<String>,
 }
 
@@ -36,7 +27,6 @@ enum ClientMessage {
 }
 
 impl SignInPage {
-    /// Hosts a sign-in page may live on, so only the vendor's own page is offered.
     pub(in crate::commands::up) fn for_login(harness: &str) -> Option<Self> {
         let hosts: &'static [&'static str] = match harness {
             "claude-code" => &["claude.ai", "claude.com", "anthropic.com"],
@@ -87,14 +77,12 @@ impl SignInPage {
         update
     }
 
-    /// The code to type for a client message, or `None` for any other message.
     pub(in crate::commands::up) fn code(&mut self, text: &str) -> Option<String> {
         let ClientMessage::Code { code } = serde_json::from_str(text).ok()?;
         let code = code.trim();
         if code.is_empty() || code.len() > 4096 || code.chars().any(char::is_control) {
             return None;
         }
-        // Lines printed before this code can't be its rejection.
         self.history.clear();
         self.code_sent = true;
         Some(code.to_string())
@@ -111,7 +99,6 @@ impl SignInPage {
         })
     }
 
-    /// An OSC 8 hyperlink carries the whole URL however the text around it wraps.
     fn link(&self) -> Option<String> {
         let mut rest = self.history.as_str();
         while let Some(at) = rest.find("\x1b]8;") {
@@ -126,8 +113,6 @@ impl SignInPage {
         None
     }
 
-    /// A URL printed as text. A line as wide as the terminal may have been wrapped
-    /// onto the next, so the URL is joined until a line that can't continue it.
     fn plain_url(&self, cols: usize) -> Option<String> {
         let text = screen_text(&self.history, false);
         let wrapped = |line: &str| {
@@ -146,7 +131,6 @@ impl SignInPage {
             }
             let mut url = text[at..end].to_string();
             if !text[end..].starts_with('\n') {
-                // Something follows on the same line, or the line is still printing.
                 return (end < text.len()).then_some(url);
             }
             let line_start = text[..at].rfind('\n').map_or(0, |start| start + 1);
@@ -166,7 +150,6 @@ impl SignInPage {
     }
 }
 
-/// A device sign-in's one-time code, such as `ABCD-12345`, printed as a word of its own.
 fn device_code(text: &str) -> Option<String> {
     let end = text.rfind(char::is_whitespace)?;
     text[..end]
@@ -188,9 +171,6 @@ fn url_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || URL_CHARS.contains(c)
 }
 
-/// What a terminal shows of `raw`: carriage returns dropped and a cursor move
-/// (how Ink spaces words) read as a space. Other escape sequences are dropped, or
-/// with `split` end the line, as a redraw puts what follows elsewhere.
 fn screen_text(raw: &str, split: bool) -> String {
     let mut text = String::with_capacity(raw.len());
     let mut chars = raw.chars().peekable();
@@ -232,7 +212,6 @@ fn screen_text(raw: &str, split: bool) -> String {
     text
 }
 
-/// How Claude Code says it turned a pasted code down, once the line is complete.
 fn rejected_code(lines: &str) -> Option<String> {
     let complete = &lines[..lines.rfind('\n')?];
     let reason = complete.lines().find_map(|line| {

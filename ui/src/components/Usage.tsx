@@ -18,7 +18,6 @@ import { Button, showAlert, Tooltip } from "./ui";
 import { cn } from "./ui/cn";
 import { errorText } from "../errorText";
 
-/** A window at or under this much left is low: amber, and its "left" rides on the composer's trigger. */
 export const LOW_PERCENT = 20;
 const CRITICAL_PERCENT = 5;
 
@@ -35,7 +34,6 @@ export function leftTone(percent: number) {
 export const fmtPercent = (percent: number) =>
   new Intl.NumberFormat(getLocale(), { style: "percent", maximumFractionDigits: 0 }).format(Math.floor(percent) / 100);
 
-/** An amount in millionths of `currency`, in the user's locale; never "$0.00" for something that cost a little. */
 export function fmtMoney(micros: number, currency: string): string {
   const value = micros / 1_000_000;
   const format = (amount: number) => {
@@ -48,10 +46,8 @@ export function fmtMoney(micros: number, currency: string): string {
   return value > 0 && value < 0.01 ? m.usage_less_than({ amount: format(0.01) }) : format(value);
 }
 
-/** Compute's amounts are a rate times running time, never the provider's bill. */
 export const fmtEstimate = (micros: number, currency: string) => m.usage_approx({ amount: fmtMoney(micros, currency) });
 
-/** "5-hour", "Weekly", "Fable weekly": named by the window's length, never by the plan. */
 export function windowLabel(window: PlanWindow): string {
   const { minutes, model } = window;
   const length = minutes === null ? null
@@ -63,7 +59,6 @@ export function windowLabel(window: PlanWindow): string {
   return length ? m.usage_window_model({ model, window: length.toLocaleLowerCase(getLocale()) }) : model;
 }
 
-/** A time today, a weekday within the week, else a date. */
 function fmtReset(ms: number): string {
   const days = (ms - Date.now()) / 86_400_000;
   const sameDay = new Date(ms).toDateString() === new Date().toDateString();
@@ -74,7 +69,6 @@ function fmtReset(ms: number): string {
 const fmtResetFull = (ms: number) =>
   new Intl.DateTimeFormat(getLocale(), { weekday: "long", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(ms);
 
-/** The Settings → Agents entry a plan belongs to: its agent and, for an account OpenResearch keeps, that profile. */
 export function usePlanAgent() {
   const { data: harnesses = [] } = useQuery(useWorkspace().queries.getHarnessesQuery());
   return (plan: Pick<PlanUsage, "harness" | "profile">): Harness | undefined =>
@@ -85,14 +79,11 @@ export function planName(plan: PlanUsage, agent: Harness | undefined): string {
   return plan.plan ?? (agent ? harnessDisplayName(agent) : harnessLabel(plan.harness));
 }
 
-/** The plan's mark as the model picker draws it: the agent's logo, or a profile's own glyph, emoji or image on its colour. */
 export function PlanMark({ plan, agent, size }: { plan: PlanUsage; agent: Harness | undefined; size: "ring" | "xs" }) {
   const mark = agent ? harnessMark(agent) : { icon: BRAND_ICON, brand: (px: number) => <HarnessLogo harness={plan.harness} size={px} /> };
-  // Not bare (`outline={false}`): a bare logo grows 4px, past the ring's inner edge.
   return <AgentIconTile icon={mark.icon} brand={mark.brand} size={size} />;
 }
 
-/** One line on what the latest read of `plan` says about itself, for a ring's tooltip. */
 export function planSummary(plan: PlanUsage, agent: Harness | undefined): string {
   const low = lowestWindow(plan);
   const name = planName(plan, agent);
@@ -101,7 +92,6 @@ export function planSummary(plan: PlanUsage, agent: Harness | undefined): string
   return parts.join(" · ");
 }
 
-/** Opens the agent's own update for an `unsupported` plan; null where this machine can't run it from here. */
 export function useUpdateAgent(remote: boolean) {
   const workspace = useWorkspace();
   const { getHarnessesQuery, getHarnessSetupCommandsQuery } = workspace.queries;
@@ -120,13 +110,10 @@ export function useUpdateAgent(remote: boolean) {
   };
 }
 
-/** A plan row's way forward, read as a link that keeps its 24px target. */
 const ROW_ACTION = "-ms-1.5 h-6 px-1.5 text-xs font-normal text-text underline underline-offset-2";
 
-/** The columns `PlanRows` fill: label, bar, what's left, reset. Plans sharing one grid line their bars up. */
 export const PLAN_GRID = "grid grid-cols-[max-content_minmax(2.5rem,1fr)_auto_auto] items-center gap-x-2.5 gap-y-1.5";
 
-/** A plan's heading and a row per window, as children of `PLAN_GRID`. */
 export function PlanRows({ plan, agent, first, onUpdate }: {
   plan: PlanUsage;
   agent: Harness | undefined;
@@ -168,7 +155,6 @@ export function PlanRows({ plan, agent, first, onUpdate }: {
   </>;
 }
 
-/** The listed credit that expires first, which is the one to spend. */
 function soonestCredit(resets: PlanResets): ResetCredit | undefined {
   const expiry = (credit: ResetCredit) => credit.expiresAt ? Date.parse(credit.expiresAt) : Infinity;
   return [...resets.credits ?? []].sort((a, b) => expiry(a) - expiry(b))[0];
@@ -176,11 +162,9 @@ function soonestCredit(resets: PlanResets): ResetCredit | undefined {
 
 const fmtDate = (ms: number) => new Intl.DateTimeFormat(getLocale(), { month: "short", day: "numeric" }).format(ms);
 
-/** Spends the plan's soonest reset after a dialog that confirms against its lowest window. */
 export function useSpendReset(plan: PlanUsage, resets: PlanResets) {
   const workspace = useWorkspace();
   const credit = soonestCredit(resets);
-  // A press in the dialog closes the popover around the button, so every outcome is said in the dialog or a toast.
   return () => {
     const low = lowestWindow(plan);
     // One key per attempt, sent again when a failed attempt is retried, so it never spends two resets.
@@ -206,7 +190,6 @@ export function useSpendReset(plan: PlanUsage, resets: PlanResets) {
   };
 }
 
-/** A plan's resets and Use…, which confirms against the plan's lowest window before spending one. */
 function ResetRow({ plan, resets }: { plan: PlanUsage; resets: PlanResets }) {
   const credit = soonestCredit(resets);
   const name = resets.available === 1 && credit?.title
@@ -247,7 +230,6 @@ function DetailRow({ label, dimmed, children }: { label: string; dimmed: boolean
   </>;
 }
 
-/** A track and an arc filling `percent` of it clockwise from the top; without `percent`, a dotted track. */
 export function Ring({ size, r, width, percent, stroke, className }: {
   size: number;
   r: number;
@@ -265,7 +247,6 @@ export function Ring({ size, r, width, percent, stroke, className }: {
   </svg>;
 }
 
-/** The gauge: usage before there is a ring to show. */
 export function UsageGauge() {
   return <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" className="shrink-0" aria-hidden="true">
     <path d="M2.5 11.5a5.5 5.5 0 1 1 11 0" />

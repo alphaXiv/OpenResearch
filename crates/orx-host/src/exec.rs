@@ -5,7 +5,6 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// A `timeout` too long for an `Instant`, such as `Duration::MAX`, never expires.
 pub fn run(
     command: &mut Command,
     input: &[u8],
@@ -152,7 +151,6 @@ pub fn run(
         }
         Ok(result)
     })();
-    // WNOWAIT keeps the session leader reserved until the final group signal.
     unsafe {
         libc::kill(-(pid as i32), libc::SIGKILL);
     }
@@ -162,7 +160,6 @@ pub fn run(
             break status;
         }
         if Instant::now() >= reap_deadline {
-            // A driver can leave SIGKILL pending in uninterruptible sleep.
             std::thread::spawn(move || {
                 let _ = child.wait();
             });

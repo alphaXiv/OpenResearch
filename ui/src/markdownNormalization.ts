@@ -143,7 +143,6 @@ function looksLikeNumberLedMath(content: string, amountLength: number): boolean 
   return /^[A-Za-z][A-Za-z0-9]*$/.test(remainder);
 }
 
-/** Escape legacy currency markers without mutating stored transcript content. */
 export function normalizeCurrencyDollars(
   text: string,
   { predictMath = false }: NormalizationOptions = {},
@@ -230,7 +229,6 @@ export function normalizeCurrencyDollars(
   return normalized;
 }
 
-/** The prose between opaque regions `source[start, end)`, normalized. */
 function normalizeProse(source: string, start: number, end: number, options: NormalizationOptions): string {
   const startsLine = start === 0 || source[start - 1] === "\n";
   const endsLine = end === source.length || source[end] === "\n";
@@ -241,8 +239,6 @@ function normalizeProse(source: string, start: number, end: number, options: Nor
         .map((source) => `<${source}>`)
         .join(" "))
     .replace(/\\\[([\s\S]+?)\\\]/g, (_, inner: string) => `$$${inner}$$`)
-    // `$$x$$` alone on its line is display math; remark-math only treats `$$` on its own lines as a block.
-    // A match touching either end of the fragment shares its line with an opaque region, so it is not alone.
     .replace(/^([ \t]*)\$\$([^\n$]+?)\$\$[ \t]*$/gm, (match, indent: string, inner: string, offset: number) =>
       (offset === 0 && !startsLine) || (offset + match.length === end - start && !endsLine)
         ? match
@@ -257,7 +253,6 @@ function normalizeProse(source: string, start: number, end: number, options: Nor
   return normalizeCurrencyDollars(normalizedMath, options);
 }
 
-/** Normalize citations, math, and legacy currency while leaving code and mention tags opaque. */
 export function normalizeMarkdownForRendering(
   text: string,
   options: NormalizationOptions = {},

@@ -1,5 +1,3 @@
-//! Move legacy repository storage once, using existing paths rather than a migration marker.
-
 use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -21,7 +19,6 @@ pub async fn prepare() -> Result<()> {
         let mappings = mappings(&source, &target);
         let mut lock = crate::store::open_lifecycle_lock()?;
         let needed = {
-            // ponytail: O(repository metadata) for marker-free recovery; reuse startup inventory if this grows.
             let _guard = lock.read()?;
             mappings.iter().any(|(from, _)| from.exists())
                 || !scan(&target, &mappings, &cloud_only)?.is_empty()
@@ -248,7 +245,6 @@ fn cloud_only(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.st_flags() & SF_DATALESS != 0)
 }
 
-// shortcut: other platforms have no stat-visible placeholder flag; add one if Windows cloud folders hang.
 #[cfg(not(target_os = "macos"))]
 fn cloud_only(_: &Path) -> bool {
     false
@@ -261,7 +257,6 @@ fn config_may_need_repair(repo: &Path, mappings: &[(PathBuf, PathBuf)]) -> std::
         Err(error) if error.kind() == std::io::ErrorKind::InvalidData => return Ok(true),
         Err(error) => return Err(error),
     };
-    // Let Git interpret includes and escapes rather than duplicating its config parser.
     if config.contains('\\') || config.to_ascii_lowercase().contains("[include") {
         return Ok(true);
     }
@@ -279,7 +274,6 @@ fn references(data: &Path, mappings: &[(PathBuf, PathBuf)]) -> Result<References
     scan(data, mappings, &|_| false)
 }
 
-/// The per-command check skips cloud-only files of unrelated repositories; migration reads them.
 fn scan(
     data: &Path,
     mappings: &[(PathBuf, PathBuf)],
@@ -334,7 +328,6 @@ fn scan(
     {
         result.opencode.push(changes);
     }
-    // Registrations also find moved worktrees whose project/database was deleted.
     let mut discovered = Vec::new();
     let external = |repo: &Path| {
         !mappings
@@ -342,7 +335,6 @@ fn scan(
             .any(|(from, to)| repo.starts_with(from) || repo.starts_with(to))
     };
     for repo in &repos {
-        // Hydrating an unrelated repository would block every command; it is rechecked once downloaded.
         if external(repo) && skip(&repo.join(".git/config")) {
             continue;
         }
@@ -448,7 +440,6 @@ fn scan(
 pub(crate) fn repair_paths(data: &Path, mappings: &[(PathBuf, PathBuf)]) -> Result<()> {
     let refs = references(data, mappings)?;
     for (repo, worktree, admin) in &refs.worktrees {
-        // A copied worktree still points to a valid old repo; steer repair to the verified copy.
         git::atomic_write(
             &worktree.join(".git"),
             format!("gitdir: {}\n", admin.display()).as_bytes(),

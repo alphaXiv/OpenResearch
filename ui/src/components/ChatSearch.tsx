@@ -76,7 +76,6 @@ export const ChatSearch = memo(({ projectId, sessionId, projects, assistantLabel
     if (target instanceof HTMLElement && target.isConnected) target.focus({ preventScroll: true });
   }, []);
 
-  // Enter pressed while results catch up with typing opens the first one when it arrives.
   const queuedOpen = useRef(false);
   const settling = waiting || Boolean(query) && results.isPending;
   const open = (index: number) => {

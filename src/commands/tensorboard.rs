@@ -1,5 +1,3 @@
-//! `orx tensorboard <runId>`: the command that opens a run's TensorBoard logs.
-
 use crate::engine::handle::Handle;
 use crate::error::{anyhow, Result};
 use crate::jobs::ssh::sh_quote;
@@ -18,7 +16,6 @@ pub async fn run(args: crate::TensorboardArgs) -> Result<()> {
     Ok(())
 }
 
-/// Where the run's `tensorboard/` directory is: its host (`None` for this machine) and run dir.
 fn run_dir(run: &StoredRun, launch: Option<&LaunchSpec>) -> Result<(Option<String>, String)> {
     let containerized = launch.is_some_and(|launch| !launch.options["container"].is_null());
     let engine_dir = |root: &str| {

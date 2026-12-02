@@ -57,7 +57,6 @@ pub(crate) fn spawn(command: &mut Command, dir: &Path) -> Result<Child> {
         let _ = child.wait();
         return Err(error);
     }
-    // Bash keeps the inherited handle open so a separate supervisor can reopen the job.
     Ok(child)
 }
 

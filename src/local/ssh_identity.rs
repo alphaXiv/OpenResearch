@@ -1,12 +1,3 @@
-//! Does *this* machine hold a private key the boxes will accept?
-//!
-//! Boxes authorize the public keys registered on the account, but `orx` never
-//! passes an identity — it shells out to `ssh`, which offers whatever the agent
-//! holds and the user's SSH config names. So a box can be online, trusting a key
-//! the user registered from another laptop, and every connection still dies with
-//! `Permission denied (publickey)`. Comparing the registered public keys against
-//! the locally-available ones catches that before a box is ever billed.
-
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -15,11 +6,6 @@ use std::time::Duration;
 use crate::client::{list_ssh_keys, SshKey};
 use crate::config::Credentials;
 
-/// A public key reduced to the two fields that identify it: `type` + base64
-/// blob. The trailing comment is user-editable and differs between the copy on
-/// disk and the copy registered on the account, so it can't take part. Also
-/// rejects the `environment="…" ssh-ed25519 …` form `sync-keys.ts` writes into
-/// authorized_keys — the api must return unprefixed lines for matching to work.
 pub fn fingerprint(line: &str) -> Option<String> {
     let mut parts = line.split_whitespace();
     let key_type = parts.next()?;
@@ -33,7 +19,6 @@ pub fn fingerprint(line: &str) -> Option<String> {
     Some(format!("{key_type} {blob}"))
 }
 
-/// The `SHA256:…` form `ssh-keygen -l` prints, which is how people recognize a key.
 pub fn sha256_fingerprint(line: &str) -> Option<String> {
     use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
     use base64::Engine as _;
@@ -45,7 +30,6 @@ pub fn sha256_fingerprint(line: &str) -> Option<String> {
     Some(format!("SHA256:{}", STANDARD_NO_PAD.encode(digest)))
 }
 
-/// The trailing comment of a public key line, used to name the device.
 pub fn key_comment(line: &str) -> Option<String> {
     let rest = line
         .split_whitespace()
@@ -59,18 +43,12 @@ pub fn key_comment(line: &str) -> Option<String> {
 pub struct LocalKey {
     pub fingerprint: String,
     pub line: String,
-    /// `None` when no `.pub` sits beside it: an agent-only key, or a configured identity file ssh
-    /// reads without a passphrase.
     pub path: Option<PathBuf>,
-    /// Whether the SSH agent holds it, so ssh signs with it without a prompt. `None` when the
-    /// agent couldn't be asked.
     pub agent: Option<bool>,
 }
 
-/// What the account/machine comparison found.
 #[derive(Debug, Clone)]
 pub enum KeyStatus {
-    /// `matched` holds this computer's keys that are registered on the account.
     Matched {
         matched: Vec<LocalKey>,
     },
@@ -86,10 +64,6 @@ pub enum KeyStatus {
     },
 }
 
-/// A key present as a `.pub` with no loaded private half can still
-/// authenticate (ssh reads the private file directly), so both sources count.
-/// Each copy of a key on disk is its own entry, so a usable copy isn't hidden
-/// behind a passphrase-protected one.
 pub async fn local_keys() -> Vec<LocalKey> {
     let mut seen = HashSet::new();
     let mut keys = Vec::new();
@@ -109,8 +83,6 @@ pub async fn local_keys() -> Vec<LocalKey> {
         }
     };
 
-    // On-disk keys first, so a key the agent also holds keeps the `.pub` path
-    // `preferred_local` needs.
     if let Some(dir) = crate::config::home_dir().map(|h| h.join(".ssh")) {
         if let Ok(mut entries) = tokio::fs::read_dir(&dir).await {
             while let Ok(Some(entry)) = entries.next_entry().await {
@@ -145,8 +117,6 @@ pub async fn local_keys() -> Vec<LocalKey> {
             .output(),
     )
     .await;
-    // Exit 1 is an agent holding no keys. With no SSH_AUTH_SOCK, ssh fails to reach the same
-    // default agent `ssh-add` did; with one set, another failure may be passing.
     let held = match listed {
         Ok(Ok(out)) if out.status.success() => {
             Some(String::from_utf8_lossy(&out.stdout).into_owned())
@@ -189,13 +159,8 @@ pub async fn local_keys() -> Vec<LocalKey> {
     keys
 }
 
-/// This check only ever produces advice, so it must never outlast the thing
-/// it's advising about — the shared http client has no timeout of its own.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Compare the account's registered keys against what this machine can offer.
-/// Best-effort by construction: every failure path yields [`KeyStatus::Unknown`]
-/// so a launch is never blocked by our inability to check.
 pub async fn check(creds: &Credentials) -> KeyStatus {
     match tokio::time::timeout(CHECK_TIMEOUT, list_ssh_keys(creds)).await {
         Ok(Ok(k)) => compare(&k.ssh_keys, local_keys().await),
@@ -208,9 +173,6 @@ pub async fn check(creds: &Credentials) -> KeyStatus {
     }
 }
 
-/// Whether this machine can offer the private half of `public_key`. The one
-/// place the match rule lives, so `orx ssh-key list` and the preflight can't
-/// disagree about which key is here.
 pub fn is_local(local: &[LocalKey], public_key: &str) -> bool {
     fingerprint(public_key).is_some_and(|fp| local.iter().any(|k| k.fingerprint == fp))
 }
@@ -236,8 +198,6 @@ fn compare(registered: &[SshKey], local: Vec<LocalKey>) -> KeyStatus {
         return KeyStatus::Matched { matched };
     }
 
-    // A key we couldn't parse might be the one that works, so "none of yours are
-    // here" would be a guess — and it drives a prompt to register a redundant key.
     if unreadable {
         return KeyStatus::Unknown {
             reason: "a registered key is in an unrecognized format".to_string(),
@@ -250,8 +210,6 @@ fn compare(registered: &[SshKey], local: Vec<LocalKey>) -> KeyStatus {
     }
 }
 
-/// The key `orx ssh-key add` would register by default: prefer a modern ed25519
-/// on disk, else any on-disk key (an agent-only key has no `.pub` to read).
 pub fn preferred_local(local: &[LocalKey]) -> Option<&LocalKey> {
     local
         .iter()
@@ -259,7 +217,6 @@ pub fn preferred_local(local: &[LocalKey]) -> Option<&LocalKey> {
         .or_else(|| local.iter().find(|k| k.path.is_some()))
 }
 
-/// What's wrong, for the launch preflight.
 pub fn diagnosis(registered: &[String]) -> String {
     if registered.is_empty() {
         return "No SSH key is registered on your account.".to_string();
@@ -270,9 +227,7 @@ pub fn diagnosis(registered: &[String]) -> String {
     )
 }
 
-/// How to fix it, for the launch preflight.
 pub fn remediation(registered: &[String], local: &[LocalKey]) -> String {
-    // A lone action doesn't need a header and a bullet to introduce it.
     if let (Some(key), true) = (preferred_local(local), registered.is_empty()) {
         let pub_path = key.path.as_deref().map(tilde).unwrap_or_default();
         return format!("Register this computer:  orx ssh-key add {pub_path}\n");
@@ -288,8 +243,6 @@ pub fn remediation(registered: &[String], local: &[LocalKey]) -> String {
                 out.push_str("  • Or load a registered key: ssh-add <its private key>\n");
             }
         }
-        // Nothing on disk to register. With keys already on the account, loading
-        // one is likelier to be the fix than generating yet another.
         None if !registered.is_empty() => out.push_str(
             "  • Load a registered key:    ssh-add <its private key>\n  • Or make a new one:        ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519\n                              orx ssh-key add ~/.ssh/id_ed25519.pub\n",
         ),
@@ -300,8 +253,6 @@ pub fn remediation(registered: &[String], local: &[LocalKey]) -> String {
     out
 }
 
-/// `~/…` for a path under the home dir, so a command stays copy-pasteable
-/// without overflowing the line.
 pub fn tilde(path: &std::path::Path) -> String {
     crate::config::home_dir()
         .and_then(|home| path.strip_prefix(&home).ok())
@@ -309,10 +260,6 @@ pub fn tilde(path: &std::path::Path) -> String {
         .unwrap_or_else(|| path.display().to_string())
 }
 
-/// The private key files ssh offers an `orx-box-*` host under the user's SSH config, as
-/// `ssh -G` resolves them, and whether they are all it offers. They aren't when ssh can't say, or
-/// when what it offers depends on the box (`%h`, `%r`, a `Match` on its host or user, …) or comes
-/// from an agent or token `ssh-add` doesn't reach.
 pub async fn offered_identities() -> (Vec<PathBuf>, bool) {
     let Some(home) = crate::config::home_dir() else {
         return (Vec::new(), false);
@@ -340,8 +287,6 @@ pub async fn offered_identities() -> (Vec<PathBuf>, bool) {
         return (Vec::new(), false);
     }
 
-    // The placeholder has no real host or user, so a `Match` on either (or a command that may
-    // read them) decides nothing about the box.
     let stderr = String::from_utf8_lossy(&output.stderr);
     let mut checked = stderr.lines().filter_map(|line| {
         let (_, rest) = line.split_once("checking match for '")?;
@@ -392,7 +337,6 @@ pub async fn offered_identities() -> (Vec<PathBuf>, bool) {
     (files, complete)
 }
 
-/// The public half of `private` when ssh can read it without a passphrase.
 async fn unlocked_public_key(private: &std::path::Path) -> Option<String> {
     let output = probe_private_key(private).await?;
     output
@@ -416,9 +360,6 @@ async fn probe_private_key(private: &std::path::Path) -> Option<std::process::Ou
     .ok()
 }
 
-/// A private key file from `matched` when ssh, which never prompts for orx, can use none of
-/// them: none is in the agent and each file needs a passphrase. `None` when one is usable or a
-/// check fails.
 pub async fn locked(matched: &[LocalKey]) -> Option<PathBuf> {
     let mut locked = None;
     for key in matched {
@@ -435,7 +376,6 @@ pub async fn locked(matched: &[LocalKey]) -> Option<PathBuf> {
     locked
 }
 
-/// How to let ssh use the passphrase-protected `private` key without a prompt.
 pub fn unlock_hint(private: &std::path::Path) -> String {
     if cfg!(windows) {
         format!(
@@ -455,7 +395,6 @@ pub fn unlock_hint(private: &std::path::Path) -> String {
     }
 }
 
-/// Why box `sandbox_id` refused this computer's SSH key, and the fix, on one line.
 pub async fn explain_refusal(creds: &Credentials, sandbox_id: &str) -> String {
     let cause = match check(creds).await {
         KeyStatus::Matched { matched } => match locked(&matched).await {

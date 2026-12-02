@@ -67,7 +67,6 @@ fn descriptor(handle: &Handle) -> Result<&BackendDescriptor> {
     }
 }
 
-/// The box as OpenResearch reports it; `None` once it is deleted.
 async fn lookup(descriptor: &BackendDescriptor) -> Result<Option<crate::client::Sandbox>> {
     let (org, id) = descriptor.openresearch_ref()?;
     let creds = crate::config::load_credentials()
@@ -89,7 +88,6 @@ async fn lookup(descriptor: &BackendDescriptor) -> Result<Option<crate::client::
         .map_err(|_| anyhow!("OpenResearch did not answer about box {id} within 15 s"))?
 }
 
-/// The box's hourly price, as OpenResearch quoted it.
 fn box_quote(sandbox: &crate::client::Sandbox) -> Result<Quote> {
     let dollars = sandbox
         .price_per_hour
@@ -108,7 +106,6 @@ async fn rental_deleted(descriptor: &BackendDescriptor) -> bool {
     matches!(lookup(descriptor).await, Ok(None))
 }
 
-/// What OpenResearch says went wrong with a box that is `failed`, `offline` or `dead`.
 fn box_failure(sandbox: &crate::client::Sandbox) -> Option<String> {
     match sandbox.status.as_str() {
         "failed" => Some(format!(
@@ -133,8 +130,6 @@ fn box_failure(sandbox: &crate::client::Sandbox) -> Option<String> {
     }
 }
 
-/// The rental is gone: what the laptop kept is the whole log. Partial ranges become kept files
-/// and the last range ends the log.
 fn kept_page(
     directory: &Path,
     run: &str,
@@ -192,17 +187,13 @@ pub struct OpenResearch {
     bootstrap: tokio::sync::Mutex<Option<crate::jobs::rental::Heartbeat>>,
 }
 
-/// The lease reserves the wait `orx-host`'s `COLLECTION_GRACE` gives the laptop after the payload.
 const COLLECTION_GRACE: Duration = Duration::from_secs(15 * 60);
 const MAX_ACTIVE_SECONDS: u64 = 7 * 24 * 3600;
 
 const REJECTED_KEY_GRACE_MS: i64 = 15 * 60 * 1000;
 
 enum Refusal {
-    /// The engine launches only over a live connection, so a run that never reached its box
-    /// never started.
     Unreached,
-    /// A box reachable during this run has rejected its key for the grace period.
     Expired,
 }
 
@@ -233,7 +224,6 @@ fn refusal(
         .then_some(Refusal::Expired)
 }
 
-/// An engine launch whose box was never live during the run, so its payload never started.
 fn unreached(run: &StoredRun, host: &crate::engine::transport::HostState) -> bool {
     matches!(handle_of(run), Some(Handle::OpenResearch { .. }))
         && host.last_live_ms.is_none_or(|live| live < run.created_at)
@@ -352,7 +342,6 @@ impl OpenResearch {
                 || sandbox.ssh_port.is_none()
                 || sandbox.ssh_username.is_none()
             {
-                // Ends on release proof; a timer alone never makes a run terminal.
                 if age >= crate::engine::runtime::PREPARATION_BUDGET {
                     self.release(&descriptor).await?;
                     return failed(format!(
@@ -410,7 +399,6 @@ impl OpenResearch {
                             detail: "Legacy process gone without a receipt".into(),
                         }
                     } else {
-                        // Adoption means the 0.2 supervisor that would start the payload is gone.
                         Observation::Unreconciled {
                             detail: format!(
                                 "orx 0.2 stopped before starting this run on its box. Run `orx exp abandon {}` to release the box.",
@@ -505,8 +493,6 @@ impl OpenResearch {
         Ok(super::ssh::observations(watched.id.clone(), &summary))
     }
 
-    /// Ends a run whose box keeps refusing its SSH key: at once when the run never reached the
-    /// box, else by Cancel after the grace.
     async fn end_rejected_key(
         &self,
         run: &StoredRun,
@@ -579,8 +565,6 @@ impl OpenResearch {
         Ok(true)
     }
 
-    /// Why a run that never reached its box ended, with what OpenResearch says went wrong with
-    /// the box, if anything.
     async fn unreached_reason(
         &self,
         descriptor: &BackendDescriptor,
@@ -606,9 +590,6 @@ impl OpenResearch {
         })
     }
 
-    /// Ends a run whose box can't be inspected once OpenResearch has deleted the box or reports
-    /// it failed or dead, with why its signals stop there. `None` while the box may still be
-    /// alive.
     async fn ended(&self, watched: &WatchedRun) -> Result<Option<(Observation, String)>> {
         let descriptor = descriptor(&watched.handle)?;
         let (run, _) = self.engine.load(&watched.id)?;
@@ -618,7 +599,6 @@ impl OpenResearch {
             .map(|transport| transport.ssh.conn.state().borrow().clone())
             .filter(|host| unreached(&run, host));
 
-        // An offline box may come back, unless nothing was ever launched on it.
         let failure = match lookup(descriptor).await? {
             None => None,
             Some(sandbox)
@@ -708,7 +688,6 @@ impl Backend for OpenResearch {
                 super::api::interrupted(error)
             }
         })?;
-        // A box released before its first observation can no longer be asked its price.
         if let Ok(quote) = box_quote(&created.sandbox) {
             if let Err(error) = self.engine.store().record_run_price(&intent.run.id, &quote) {
                 eprintln!(

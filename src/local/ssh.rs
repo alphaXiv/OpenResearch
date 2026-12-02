@@ -1,11 +1,6 @@
-//! SSH launch intents: the run executes as a detached process on one of your own boxes.
-//! `--host` names an `~/.ssh/config` host alias (there's no hardware scheduler on a plain
-//! server).
-
 use crate::error::Result;
 use crate::store::LaunchSpec;
 
-/// The saved container is resolved by the engine over its own connection to the host.
 pub fn launch_spec(args: &crate::ExpRunArgs, command: &str) -> Result<LaunchSpec> {
     let settings = crate::config::ssh_settings()?;
     let (host, options) = crate::jobs::ssh::resolve_options(args, &settings)?;

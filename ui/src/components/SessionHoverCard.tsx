@@ -47,20 +47,14 @@ const ICON_TONES: Partial<Record<RunDisplayStatus, string>> = {
   revising: "text-accent-purple",
 };
 
-/**
- * A run the chat's composer shows, as its strip draws it: where it stands, its number, its live chart and its bar.
- * Among several, under a summary that says when the first is done, it keeps to its count, its number and its bar.
- */
 function RunPeek({ model, monitor, alone }: { model: RunModel; monitor: StripMonitor; alone: boolean }) {
   const data = monitor && monitor.status !== "loading" ? monitor.data : null;
   const chart = useMemo(() => alone ? liveChart(model.live, data) : undefined, [alone, data, model.live]);
   const drawn = useMemo(() => data && chart ? seriesOf(data, chart).filter((line) => !line.ghost).map((line) => autoDir(line.label)).join(" · ") : "", [data, chart]);
   const { stage } = model.sentence;
-  // The stage's words leave the headline out, so it gets a line of its own unless the run's sentence already says it.
   const headline = model.headline?.known && (stage || !model.headline.inSentence) ? model.headline : null;
   const stale = model.stale && [model.stale.why, model.stale.age].filter(Boolean).join(" · ");
   const failed = monitor?.status === "error" ? monitor : null;
-  // What the strip says when the run's view is old or could not be read, so the card never passes it off as current.
   const health = (stale || failed) && (
     <div className="mt-0.5 flex min-w-0 items-center gap-2 text-ink-subtext">
       <span className="min-w-0 truncate">{stale || m.run_monitor_load_failed()}</span>
@@ -162,7 +156,6 @@ function ExperimentRow({ row, peek, sessionProjectId, tabbable, onFocus, onOpen 
 
 export function SessionHoverCard({ session, runs, motion, modelName, harnessLogo, anchor, cardId, cardRef, container, onOpenExperiment, onReturnToRow, onContinue }: {
   session: ChatSession;
-  /** The chat's runs its composer shows, each drawn under its experiment. */
   runs: readonly ShownRun[];
   motion: "enter" | "warm" | "leave";
   modelName: string | null;
@@ -183,7 +176,6 @@ export function SessionHoverCard({ session, runs, motion, modelName, harnessLogo
   const { data, isPending, error } = useQuery(getSessionExperimentsQuery(session.id));
   const [focusedId, setFocusedId] = useState<string>();
   const [now, setNow] = useState(Date.now);
-  // An experiment shows one run: one waiting on a flag, else one still going, else its newest.
   const latest = useMemo(() => {
     const rank = (item: ShownRun) => [item.run.monitor?.flag ? 1 : 0, runActive(item.run.status) ? 1 : 0, item.run.createdAt];
     const outranks = (a: ShownRun, b: ShownRun) => {
@@ -209,7 +201,6 @@ export function SessionHoverCard({ session, runs, motion, modelName, harnessLogo
       nextRetryMs: host?.status === "backoff" ? host.nextRetryMs : null,
     });
   });
-  // Several runs read as the composer's summary does: one sentence over them all, and no chart for each.
   const titles = latest.map((item) => item.experimentName ?? item.experimentSlug ?? item.run.experimentId);
   const summary = latest.length > 1 ? summarize(models, shortLabels(titles), latest[0].watch, now) : null;
   useEffect(() => {
@@ -244,7 +235,6 @@ export function SessionHoverCard({ session, runs, motion, modelName, harnessLogo
     }
   }
   const title = session.title?.trim() || m.chat_untitled();
-  /** Where the card slides from and back to: a few pixels toward its row. */
   const offset = { right: "-4px 0", left: "4px 0", above: "0 4px", below: "0 -4px" }[side];
   const experiments = isPending || error || data.length > 0;
   const tabbableId = data?.some(({ experiment }) => experiment.id === focusedId) ? focusedId : data?.at(0)?.experiment.id;

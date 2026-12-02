@@ -1,19 +1,3 @@
-//! SSH backend — run an experiment as a detached process on your own box.
-//!
-//! No scheduler: the target is a plain server you can `ssh` into. Everything
-//! shells out to the `ssh` binary (like the k8s backend shells out to
-//! `kubectl`), so auth is your `~/.ssh/config` + agent/keys — orx never reads a
-//! key. A detached local service shares one persistent helper channel per target.
-//! Unix attaches only to an authenticated master; Windows keeps the explicitly
-//! authenticated ssh process alive. Background user-host work never logs in.
-//!
-//! A run from orx 0.2 lives in a remote run directory `<root>/runs/<run_id>/` (root defaults to
-//! `~/.orx`) holding:
-//!   run.sh      the launcher (exported env + snapshot-and-run payload)
-//!   log         merged stdout/stderr
-//!   pid         the detached process-group leader
-//!   exit_code   written when the payload finishes
-
 pub(crate) mod cleanup;
 mod container;
 pub(crate) mod hosts;
@@ -37,7 +21,6 @@ use crate::error::{anyhow, Result};
 const ROUTE_FIELDS: &str = "hostname|user|port|controlpath|proxyjump|proxycommand|identityfile|certificatefile|identityagent|identitiesonly|pubkeyauthentication|passwordauthentication|kbdinteractiveauthentication|preferredauthentications|gssapiauthentication|hostbasedauthentication|hostkeyalias|stricthostkeychecking|userknownhostsfile|globalknownhostsfile|hostkeyalgorithms|pubkeyacceptedalgorithms|proxyusefdpass|bindaddress|bindinterface";
 
 fn route_configuration(output: &str) -> String {
-    // Match final can repeat unrelated list settings such as SendEnv.
     output
         .lines()
         .filter(|line| {
@@ -104,8 +87,6 @@ pub fn validate_host_options(options: &crate::config::SshHostSettings) -> Result
     Ok(())
 }
 
-/// A configured remote storage root: absolute and free of shell metacharacters,
-/// so it stays one path however a remote shell or batch script reads it.
 pub fn validate_remote_root(root: &str) -> Result<()> {
     let components = root.strip_prefix('/').map(|rest| rest.split('/'));
     let valid = components.is_some_and(|mut components| {
@@ -124,7 +105,6 @@ pub fn validate_remote_root(root: &str) -> Result<()> {
     Ok(())
 }
 
-/// A run's remote dir: under the configured root, or `$HOME`-relative by default.
 pub fn remote_run_dir(root: Option<&str>, run_id: &str) -> String {
     match root {
         Some(root) => format!("{root}/runs/{run_id}"),
@@ -139,7 +119,6 @@ fn remote_source_dir(root: Option<&str>) -> String {
     }
 }
 
-/// One shell word for a remote path; relative paths resolve against `$HOME`.
 pub(crate) fn shell_path(path: &str) -> String {
     if path.starts_with('/') {
         sh_quote(path)
@@ -172,16 +151,11 @@ pub fn resolve_options(
     Ok((host, options))
 }
 
-/// An ssh endpoint. The classic ssh backend connects by `~/.ssh/config` alias
-/// (`SshTarget::alias`); backends that learn an endpoint at runtime (an
-/// OpenResearch box on a provider-assigned host:port) pass an explicit
-/// `user@host` plus the options no config file knows about.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SshTarget {
     #[serde(skip)]
     pub(crate) transport:
         Option<std::sync::Arc<crate::engine::adapters::openresearch::LegacyTransport>>,
-    /// What goes after `--`: an alias, or `user@host`.
     pub dest: String,
     #[serde(default)]
     pub managed_generation: Option<String>,
@@ -189,25 +163,13 @@ pub struct SshTarget {
     pub auth_agent: Option<String>,
     #[serde(default)]
     pub run_id: Option<String>,
-    /// Extra ssh args before `--` (e.g. `["-p", "2222", "-o", …]`).
     pub extra_opts: Vec<String>,
 }
 
-/// How to treat the remote's SSH host key for a `host_port` target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostKeyPolicy {
-    /// `~/.ssh/config` + the user's own `known_hosts` decide everything — impose
-    /// nothing. For a user-typed hostname they may already have pinned.
     UserConfig,
-    /// `StrictHostKeyChecking=accept-new` against the user's real `known_hosts`:
-    /// genuine trust-on-first-use — the first connection is accepted and
-    /// recorded, and a later key change is caught. For a freshly-seen box
-    /// identified by a raw IP (nothing to have pinned yet).
     AcceptNew,
-    /// `StrictHostKeyChecking=no` + `UserKnownHostsFile=/dev/null`: accept any
-    /// key every time, persist nothing. ONLY for machine-provisioned boxes whose
-    /// proxy `host:port` pairs are recycled by the provider, where a real pin
-    /// would just produce spurious mismatches (see `openresearch_ssh_target`).
     Ephemeral,
 }
 
@@ -217,7 +179,6 @@ impl SshTarget {
         self
     }
 
-    /// A bare alias — `~/.ssh/config` alone decides the endpoint.
     pub fn alias(host: &str) -> Self {
         Self {
             dest: host.to_string(),
@@ -230,11 +191,6 @@ impl SshTarget {
         }
     }
 
-    /// `dest` (an alias or `user@host`) on an explicit `port`, with an explicit
-    /// host-key `policy`. Centralizes the `-p`/`-o` opt vector that both the
-    /// `--remote` CLI and the openresearch backend need, so the host-key
-    /// rationale lives in one place ([`HostKeyPolicy`]) instead of drifting
-    /// across call sites.
     pub fn host_port(dest: String, port: u16, policy: HostKeyPolicy) -> Self {
         let mut extra_opts = vec!["-p".into(), port.to_string()];
         match policy {
@@ -283,8 +239,6 @@ fn control_path(target: &SshTarget) -> PathBuf {
             .map(|connection| control_dir().join(connection.publication.socket_name))
             .unwrap_or_else(|| control_dir().join("%C"));
     }
-    // A 16-hex hash leaves room for ssh's temporary bind suffix. It folds in
-    // the extra opts so different ports never share a control socket.
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     target.dest.hash(&mut h);
@@ -293,8 +247,6 @@ fn control_path(target: &SshTarget) -> PathBuf {
     control_dir().join(format!("{:016x}", h.finish()))
 }
 
-/// Shared ssh options: setup may prompt, background work never does; on unix one shared
-/// socket lets a single login cover both.
 fn ssh_opts(target: &SshTarget, batch: bool) -> Vec<String> {
     #[cfg(unix)]
     if target.extra_opts.is_empty() {
@@ -377,8 +329,6 @@ fn multiplexing_opts(_target: &SshTarget) -> Vec<String> {
     ]
 }
 
-/// Arguments for a long-lived local forward, riding the same authenticated
-/// ControlMaster as settings and background jobs where the platform has one.
 pub(crate) fn forward_args(
     target: &SshTarget,
     forward: &str,
@@ -406,7 +356,6 @@ pub(crate) struct InteractiveConnection {
     _lock: crate::file_lock::FileLock,
 }
 
-/// Retires unusable Unix masters and holds their lock through the interactive login.
 pub(crate) async fn prepare_interactive_connection(
     target: &SshTarget,
     persist: Option<u64>,
@@ -518,7 +467,6 @@ async fn master_accepts_sessions(
     let mut command = crate::process::tokio_command("ssh");
     command
         .env("ORX_SSH_PROBE", "1")
-        // Refused mux sessions can fall back to a new transport; this probe must not.
         .args([
             "-oBatchMode=yes",
             "-oControlMaster=no",
@@ -571,10 +519,6 @@ pub(crate) async fn setup_connection_sharing(target: &SshTarget) -> Option<Strin
     None
 }
 
-/// Run a command on `target` over ssh, feeding `stdin` if given, returning stdout.
-/// A non-zero exit is an error carrying stderr (the ssh/remote failure reason).
-/// Shared with the slurm backend, which drives a cluster's login node the same
-/// way, and the openresearch backend, which drives a provisioned box.
 pub(crate) async fn ssh_run(
     target: &SshTarget,
     remote_cmd: &str,
@@ -631,7 +575,7 @@ pub(crate) async fn direct_run_bytes(
         use tokio::io::AsyncWriteExt as _;
         if let Some(mut pipe) = child.stdin.take() {
             let _ = pipe.write_all(input).await;
-            drop(pipe); // EOF
+            drop(pipe);
         }
     }
     let out = child
@@ -654,7 +598,6 @@ pub(crate) async fn direct_run_bytes(
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// Single-quote a value for safe embedding in the remote bash script.
 pub(crate) fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
@@ -704,7 +647,6 @@ host_group_alive() {
 }
 "#;
 
-/// Per-host readiness for the Settings UI: can we reach it and execute snapshots?
 pub struct SshPreflight {
     pub reachable: bool,
     pub tools_found: bool,

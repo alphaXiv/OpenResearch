@@ -14,7 +14,6 @@ use tokio::task::JoinHandle;
 
 pub(super) struct Session {
     child: Option<Child>,
-    /// The SSH service's key for the login it holds for this session.
     #[cfg(windows)]
     held: Option<String>,
     pub(super) input: Box<dyn AsyncWrite + Send + Unpin>,
@@ -256,8 +255,6 @@ fn prefix(route: &str) -> Result<String> {
     Ok(format!("Authenticated to {hostname} ("))
 }
 
-/// Keeps the last 16 KiB of `ssh -v` output, and latches once a line starts with `prefix`,
-/// which may since have left that tail.
 pub(crate) fn read_stderr(
     mut stderr: impl AsyncRead + Send + Unpin + 'static,
     prefix: String,
@@ -385,7 +382,6 @@ async fn held(operation: serde_json::Value, key: String) -> Result<Session> {
     Ok(session)
 }
 
-/// Logs in inside the SSH service, which keeps the login across `orx up` restarts.
 #[cfg(windows)]
 pub(super) async fn hold(config: &Config, route: &str, askpass: &Askpass) -> Result<Session> {
     let command = session_command(config, false, route, Some(askpass))?;
@@ -417,7 +413,6 @@ pub(super) async fn hold(config: &Config, route: &str, askpass: &Askpass) -> Res
     held(operation, key).await
 }
 
-/// Attaches to the login the SSH service holds for this root, if it is still alive.
 #[cfg(windows)]
 pub(super) async fn attach(config: &Config, route: &str) -> Result<Session> {
     let key = held_key(config, route);
@@ -640,7 +635,6 @@ impl Session {
         if ready != "ORX1 ready\n" {
             bail!("Invalid bootstrap response: {ready:?}");
         }
-        // The service relays a held login in whole frames once its unframed bootstrap is over.
         #[cfg(windows)]
         if let Some(key) = self.held.clone() {
             let operation = serde_json::json!({"op": "hold_attach", "key": key});
@@ -656,8 +650,6 @@ impl Session {
         Ok(())
     }
 
-    /// Checks that a held login's orx-host speaks this build's control protocol. An older
-    /// binary that does keeps serving, and wrapping new runs, until the login ends.
     #[cfg(windows)]
     pub async fn resume(&mut self) -> Result<()> {
         self.hello()
@@ -666,14 +658,12 @@ impl Session {
         Ok(())
     }
 
-    /// Returns orx-host's OS, architecture and binary hash.
     async fn hello(&mut self) -> Result<(String, String, String)> {
         let hello = Request::Hello {
             proto: PROTOCOL_VERSION,
         };
         write(&mut self.input, &Message { id: 0, body: hello }).await?;
         loop {
-            // A resumed login may first deliver replies meant for a server that went away.
             match read(self.output.as_mut().unwrap()).await? {
                 Message {
                     id: 0,
@@ -764,7 +754,6 @@ pub(super) async fn read(reader: &mut (impl AsyncRead + Unpin)) -> Result<Messag
     orx_host_proto::read_frame(&mut bytes.as_slice())?.ok_or_else(|| anyhow!("orx-host EOF"))
 }
 
-/// The stderr lines that say what went wrong, without ssh's routine notices.
 fn diagnostics(stderr: &str) -> impl Iterator<Item = &str> {
     stderr.lines().map(str::trim).filter(|line| {
         !line.is_empty()
@@ -775,7 +764,6 @@ fn diagnostics(stderr: &str) -> impl Iterator<Item = &str> {
                 "Killed by signal ",
                 "Warning: Permanently added ",
                 "Pseudo-terminal will not be allocated",
-                // OpenSSH's post-quantum key exchange notice.
                 "** ",
             ]
             .iter()
@@ -786,7 +774,6 @@ fn diagnostics(stderr: &str) -> impl Iterator<Item = &str> {
 pub(super) struct Failure {
     pub cause: String,
     pub breaker: bool,
-    /// The host refused the bootstrap itself, which no retry fixes.
     pub unsupported: bool,
 }
 
