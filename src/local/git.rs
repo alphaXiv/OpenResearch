@@ -1349,12 +1349,17 @@ pub fn session_in_project_checkout(
         && lost_worktree_head(Path::new(&project.repo_path), &dir)?.is_none())
 }
 
-/// Left in a restored worktree until a turn tells the chat where it was checked out.
-const RESTORED_MARKER: &str = ".openresearch/restored";
+/// Left beside a restored worktree until a turn tells the chat where it was checked out.
+/// Beside the worktree, never inside it, so nothing a commit checks out can redirect the write.
+fn restored_marker(dir: &Path) -> PathBuf {
+    let mut name = dir.as_os_str().to_owned();
+    name.push(".restored");
+    PathBuf::from(name)
+}
 
 /// Where a restored worktree was checked out, once: the first turn to ask tells the chat.
 pub fn take_worktree_restore(dir: &Path) -> Option<String> {
-    let marker = dir.join(RESTORED_MARKER);
+    let marker = restored_marker(dir);
     let head = std::fs::read_to_string(&marker).ok()?;
     if let Err(error) = std::fs::remove_file(&marker) {
         eprintln!("orx: could not remove {}: {error}", marker.display());
@@ -1419,9 +1424,12 @@ fn create_worktree(repo: &Path, dir: &Path, start_ref: &str) -> Result<bool> {
         return open_present(dir).map(|()| true);
     }
     let parent = dir.parent().unwrap_or(dir);
-    // Create the parent first so git and lost_worktree_head resolve symlinks to the registered path.
-    std::fs::create_dir_all(parent)
-        .map_err(|e| anyhow!("Could not create {}: {}", parent.display(), e))?;
+    // Create the parent first so git resolves symlinks to the path lost_worktree_head reads back.
+    match std::fs::create_dir_all(parent) {
+        Err(e) if e.kind() == std::io::ErrorKind::StorageFull => return Ok(false),
+        Err(e) => return Err(anyhow!("Could not create {}: {}", parent.display(), e)),
+        Ok(()) => {}
+    }
     let target = dir.to_string_lossy();
     // Git refuses a folder with files in it and removes what a failed `add` made.
     let added = git(
@@ -1489,17 +1497,17 @@ fn open_worktree(repo: &Path, dir: &Path) -> Result<bool> {
     if dir.join(".git").exists() {
         return open_present(dir).map(|()| true);
     }
-    // Create the parent first so git and lost_worktree_head resolve symlinks to the registered path.
-    if let Some(parent) = dir.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| anyhow!("Could not create {}: {}", parent.display(), e))?;
-    }
     // An empty dir left at the path would make git refuse to treat the worktree as missing;
     // one with files fails to go and is moved aside below.
     let _ = std::fs::remove_dir(dir);
     let Some(head) = lost_worktree_head(repo, dir)? else {
         return Ok(false);
     };
+    // Recreated so git resolves symlinks in it to the path it recorded.
+    if let Some(parent) = dir.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| anyhow!("Could not create {}: {}", parent.display(), e))?;
+    }
     // An agent that recreates its vanished worktree leaves files there that block `worktree add`.
     let stamp = crate::store::now_ms().to_string();
     let stray = set_aside_stray_dir(dir, &stamp)?;
@@ -1509,12 +1517,7 @@ fn open_worktree(repo: &Path, dir: &Path) -> Result<bool> {
     }
     restored?;
     eprintln!("orx: restored missing worktree {} at {head}", dir.display());
-    let marker = dir.join(RESTORED_MARKER);
-    if let Err(error) = marker
-        .parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::write(&marker, &head))
-    {
+    if let Err(error) = std::fs::write(restored_marker(dir), &head) {
         eprintln!(
             "orx: could not record the restore of {}: {error}",
             dir.display()
@@ -1594,11 +1597,11 @@ fn settle_stray_dir(dir: &Path, stray: &Path, stamp: &str, restored: bool) {
 /// What a still-registered worktree at `dir` had checked out: its branch, else its commit.
 /// None when Git has no record of it.
 fn lost_worktree_head(repo: &Path, dir: &Path) -> Result<Option<String>> {
-    let canonical_dir = dir
-        .parent()
-        .and_then(|parent| crate::paths::canonicalize(parent).ok())
-        .zip(dir.file_name())
-        .map(|(parent, name)| parent.join(name));
+    // Resolved through its nearest existing ancestor, so looking needs no folder created.
+    let canonical_dir = dir.ancestors().skip(1).find_map(|ancestor| {
+        let rest = dir.strip_prefix(ancestor).ok()?;
+        Some(crate::paths::canonicalize(ancestor).ok()?.join(rest))
+    });
     let list = git(Some(repo), &["worktree", "list", "--porcelain"])?;
     Ok(list.split("\n\n").find_map(|entry| {
         let mut path = None;
@@ -1632,6 +1635,7 @@ pub fn remove_session_worktree(project: &crate::local::model::LocalProject, sess
 
 fn remove_session_worktree_at(repo_path: &Path, dir: &Path) {
     let _ = std::fs::remove_dir_all(dir);
+    let _ = std::fs::remove_file(restored_marker(dir));
     // Once the dir is gone, `worktree remove` drops only this registration (unlike prune).
     if is_repository(repo_path) {
         let _ = git(
@@ -3177,11 +3181,36 @@ mod tests {
     #[test]
     fn a_folder_git_never_recorded_runs_in_the_project_checkout() {
         let hub = temp_repo();
-        let dir = hub.with_extension("session");
+        let parent = hub.with_extension("worktrees");
+        let dir = parent.join("session");
 
         assert!(!open_worktree(&hub, &dir).unwrap());
-        assert!(!dir.exists());
+        assert!(!parent.exists(), "deciding needs no folder created");
         let _ = std::fs::remove_dir_all(&hub);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_restore_never_writes_through_a_link_the_commit_holds() {
+        let hub = temp_repo();
+        let dir = hub.with_extension("session");
+        let target = hub.with_extension("target");
+        std::fs::write(&target, "keep\n").unwrap();
+        assert!(create_worktree(&hub, &dir, "main").unwrap());
+        run(&dir, &["switch", "-q", "-c", "exp/link"]);
+        std::fs::create_dir_all(dir.join(".openresearch")).unwrap();
+        std::os::unix::fs::symlink(&target, dir.join(".openresearch/restored")).unwrap();
+        run(&dir, &["add", "-f", ".openresearch/restored"]);
+        run(&dir, &["commit", "-q", "-m", "link"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        assert!(open_worktree(&hub, &dir).unwrap());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep\n");
+        assert_eq!(take_worktree_restore(&dir).as_deref(), Some("exp/link"));
+        for path in [&dir, &hub] {
+            let _ = std::fs::remove_dir_all(path);
+        }
+        let _ = std::fs::remove_file(&target);
     }
 
     #[test]
