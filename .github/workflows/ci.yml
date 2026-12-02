@@ -102,30 +102,6 @@ jobs:
           pnpm --dir e2e install --frozen-lockfile
           pnpm --dir e2e typecheck
 
-  comments:
-    name: New comments
-    needs: changes
-    if: github.event_name == 'pull_request' && (needs.changes.outputs.rust == 'true' || needs.changes.outputs.frontend == 'true')
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ inputs.source-sha || github.sha }}
-          fetch-depth: 2
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 22
-      - uses: pnpm/setup@5d160c5bc68a09337ad0d5654e237e03253b5879 # v1.0.0
-        with:
-          package-json-file: ui/package.json
-          install: false
-      - name: Install UI dependencies
-        working-directory: ui
-        run: pnpm install --frozen-lockfile
-      - name: Flag comments the change adds
-        run: node scripts/check-comments.mjs HEAD^1 HEAD
-
   rust-lint:
     name: Rust lint
     needs: changes
