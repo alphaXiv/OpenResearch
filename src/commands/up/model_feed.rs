@@ -4,7 +4,6 @@
 //! reads it from `/api/model-feed`.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 use std::time::Duration;
 
 use axum::Json;
@@ -12,11 +11,9 @@ use serde::de::{DeserializeOwned, Deserializer};
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
 
+use super::public_feed::PublicFeed;
 use super::ApiError;
-use crate::error::{anyhow, Context, Result};
-
-const REFRESH: Duration = Duration::from_secs(6 * 60 * 60);
-const FIRST_RETRY: Duration = Duration::from_secs(60);
+use crate::error::{anyhow, Result};
 
 /// What orx reads of the feed. Its fields only grow, so unknown ones are ignored, and an item
 /// holding a value this orx doesn't know is dropped, never the whole feed.
@@ -125,7 +122,7 @@ struct ModelRelease {
 /// A calendar day, `YYYY-MM-DD`, so days order as strings.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String")]
-struct Day(String);
+pub(super) struct Day(String);
 
 impl TryFrom<String> for Day {
     type Error = String;
@@ -199,29 +196,15 @@ fn known_items<'de, D: Deserializer<'de>, T: DeserializeOwned>(
         .collect())
 }
 
-fn known_item<'de, D: Deserializer<'de>, T: DeserializeOwned>(
+pub(super) fn known_item<'de, D: Deserializer<'de>, T: DeserializeOwned>(
     item: D,
 ) -> std::result::Result<Option<T>, D::Error> {
     Ok(Option::<Value>::deserialize(item)?.and_then(|item| serde_json::from_value(item).ok()))
 }
 
-/// The cached feed, or the empty one before the first fetch lands.
-fn read_cache() -> Result<ModelFeed> {
-    let path = cache_path();
-    let body = match std::fs::read_to_string(&path) {
-        Ok(body) => body,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(ModelFeed::default())
-        }
-        Err(error) => return Err(anyhow!("Could not read {}: {error}", path.display())),
-    };
-    serde_json::from_str(&body)
-        .map_err(|error| anyhow!("{} is not a model feed: {error}", path.display()))
-}
-
 /// The cached feed where losing it costs nothing: the next fetch rewrites an unreadable cache.
 fn cached() -> Option<ModelFeed> {
-    read_cache().ok()
+    FEED.read::<ModelFeed>().ok()
 }
 
 /// The endpoints OpenCode is given as providers: none while free models are off.
@@ -240,7 +223,7 @@ pub(crate) fn ensure_offered(model: &str) -> Result<()> {
     else {
         return Ok(());
     };
-    let feed = read_cache()?;
+    let feed = FEED.read::<ModelFeed>()?;
     let listed = feed
         .endpoints
         .iter()
@@ -350,57 +333,26 @@ fn unlisted_release(models: &[Value], release: &str) -> Option<(usize, Value)> {
     Some((sibling, model))
 }
 
-fn cache_path() -> PathBuf {
-    crate::local::git::cache_root().join("model-feed.json")
-}
+pub(super) static FEED: PublicFeed = PublicFeed {
+    path: "/models/feed",
+    file: "model-feed.json",
+    what: "a model feed",
+    every: Duration::from_secs(6 * 60 * 60),
+    absent: None,
+};
 
-/// Fetches the feed at start, then every six hours. A failed fetch keeps the cached feed and is
-/// retried sooner, backing off to the usual interval. A new feed re-reads the agents' models, since
-/// the releases it dates can add one to Claude Code's, and re-detects OpenCode, whose providers
-/// include its endpoints.
+/// Keeps the feed current. A new feed re-reads the agents' models, since the releases it dates can add
+/// one to Claude Code's, and re-detects OpenCode, whose providers include its endpoints.
 pub(super) fn spawn_refresh(state: super::AppState) {
-    tokio::spawn(async move {
-        let mut retry = FIRST_RETRY;
-        loop {
-            let before = std::fs::read(cache_path()).ok();
-            let wait = match refresh().await {
-                Ok(()) => {
-                    if std::fs::read(cache_path()).ok() != before {
-                        super::recheck_opencode(&state).await;
-                    }
-                    retry = FIRST_RETRY;
-                    REFRESH
-                }
-                Err(error) => {
-                    eprintln!("orx up: could not refresh the model feed: {error:#}");
-                    let wait = retry;
-                    retry = (retry * 2).min(REFRESH);
-                    wait
-                }
-            };
-            tokio::time::sleep(crate::config::paced(wait)).await;
-        }
+    FEED.spawn_refresh::<ModelFeed, _, _>(move || {
+        let state = state.clone();
+        async move { super::recheck_opencode(&state).await }
     });
-}
-
-/// Caches the feed byte for byte, so an orx updated later reads the fields this one ignores.
-async fn refresh() -> Result<()> {
-    let api = crate::config::openresearch_api_url().await;
-    let body = crate::client::model_feed(&api).await?;
-    serde_json::from_str::<ModelFeed>(&body)
-        .with_context(|| format!("{api}/models/feed did not answer with a model feed"))?;
-
-    let cache = crate::local::git::cache_root();
-    std::fs::create_dir_all(&cache)
-        .with_context(|| format!("Could not create {}", cache.display()))?;
-    let path = cache_path();
-    crate::local::git::atomic_write_with_mode(&path, body.as_bytes(), None)
-        .with_context(|| format!("Could not write {}", path.display()))
 }
 
 /// The cached feed, or the empty one before the first fetch lands.
 pub(super) async fn model_feed() -> std::result::Result<Json<ModelFeed>, ApiError> {
-    Ok(Json(read_cache()?))
+    Ok(Json(FEED.read::<ModelFeed>()?))
 }
 
 #[cfg(test)]
@@ -414,6 +366,14 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    fn cache_path() -> std::path::PathBuf {
+        FEED.cache_path()
+    }
+
+    async fn refresh() -> Result<()> {
+        FEED.refresh::<ModelFeed>().await
+    }
 
     #[test]
     fn reads_every_feed_openresearch_serves() {

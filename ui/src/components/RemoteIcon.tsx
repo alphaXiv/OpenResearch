@@ -8,7 +8,7 @@ import { useMachines } from "../machineSelection";
 import { m } from "../paraglide/messages.js";
 import { mutUpdateRemote, mutUpdateUiState } from "../queries/settings";
 import type { Workspace } from "../workspace";
-import { AgentIconTile, IconPicker, IconPickerButton, TILE_SIZES } from "./AgentIcon";
+import { AgentIconTile, IconPicker, IconPickerButton, type TILE_SIZES } from "./AgentIcon";
 import { initialsMark } from "./ProjectIcon";
 import { Button } from "./ui";
 import { usable } from "../RemoteRuntime";
@@ -49,7 +49,7 @@ export function MachineIconButton({ workspace, owner, session, size, fallback }:
   const uiState = useQuery({ ...workspace.queries.getUiStateQuery(), refetchOnMount: "always" }).data;
   const save = useMutate(mutUpdateUiState);
   const update = useMutate(mutUpdateRemote);
-  const host = session.host;
+  const { host } = session;
   const tile = <MachineIcon workspace={workspace} host={host} size={size} fallback={fallback} />;
   return (
     <IconPickerButton tile={tile} compact disabled={!uiState}>

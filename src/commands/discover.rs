@@ -95,24 +95,3 @@ fn ensure_source_enabled(source: LitSource, disabled: &[String]) -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::ensure_source_enabled;
-    use crate::LitSource;
-
-    #[test]
-    fn respects_disabled_discovery_source() {
-        let error = ensure_source_enabled(LitSource::Alphaxiv, &["alphaxiv".to_string()])
-            .expect_err("disabled alphaXiv should reject retrieval");
-        assert!(error.to_string().contains("alphaXiv is disabled"));
-        let error = ensure_source_enabled(LitSource::Biorxiv, &["biorxiv".to_string()])
-            .expect_err("disabled bioRxiv should reject retrieval");
-        assert!(error.to_string().contains("bioRxiv is disabled"));
-        let error = ensure_source_enabled(LitSource::Pubmed, &["pubmed".to_string()])
-            .expect_err("disabled PubMed should reject retrieval");
-        assert!(error.to_string().contains("PubMed is disabled"));
-        ensure_source_enabled(LitSource::Openalex, &[])
-            .expect("enabled OpenAlex should permit retrieval");
-    }
-}

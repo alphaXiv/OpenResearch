@@ -56,7 +56,7 @@ function RemoteHostDialog({
 
   const machines = useMachines();
   const { dialogs } = useWorkspace();
-  const owner = machines.owner;
+  const { owner } = machines;
   const { getSshSettingsQuery, listRemoteHostsQuery, listRemoteSessionsQuery } = owner.queries;
 
   const hostsQuery = useQuery(listRemoteHostsQuery(), owner.queryClient);

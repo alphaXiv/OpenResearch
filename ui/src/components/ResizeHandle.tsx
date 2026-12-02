@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { m } from "../paraglide/messages.js";
 
 const KEYBOARD_STEP = 24;
@@ -25,8 +25,10 @@ export function ResizeHandle({
 }) {
   /** The height the box last measured or was resized to, reported to assistive technology. */
   const [measured, setMeasured] = useState<number | null>(null);
+  const measureNow = useRef(measure);
+  measureNow.current = measure;
   useLayoutEffect(() => {
-    if (height === null) setMeasured(measure());
+    if (height === null) setMeasured(measureNow.current());
   }, [height]);
   const resizeBy = (start: number, delta: number) => {
     const next = Math.round(Math.min(Math.max(start + delta, min), max));

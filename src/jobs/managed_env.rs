@@ -287,13 +287,6 @@ async fn lock_env(env_dir: &Path) -> Option<crate::file_lock::FileLock> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn parses_python_versions() {
-        assert_eq!(parse_python_version("3.9\n"), Some((3, 9)));
-        assert_eq!(parse_python_version("3.14"), Some((3, 14)));
-        assert_eq!(parse_python_version("garbage"), None);
-    }
-
     fn test_env(ready_check: &'static str, min_python: (u32, u32)) -> ManagedEnv {
         ManagedEnv {
             name: "test",

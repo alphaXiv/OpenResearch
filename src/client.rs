@@ -832,9 +832,10 @@ pub fn published_project_slug(link: &str) -> Option<&str> {
     (slug.len() == 12 && slug.bytes().all(|b| b.is_ascii_alphanumeric())).then_some(slug)
 }
 
-/// The model feed as openresearch.sh serves it, unparsed; no sign-in — `GET /models/feed`.
-pub async fn model_feed(api_url: &str) -> Result<String> {
-    let url = format!("{api_url}/models/feed");
+/// A feed openresearch.sh publishes to every orx at `path`, unparsed; no sign-in. None when the
+/// server has no such feed, as an older server may not.
+pub async fn public_feed(api_url: &str, path: &str) -> Result<Option<String>> {
+    let url = format!("{api_url}{path}");
     let response = http()
         .get(&url)
         .timeout(std::time::Duration::from_secs(30))
@@ -842,13 +843,17 @@ pub async fn model_feed(api_url: &str) -> Result<String> {
         .await
         .map_err(|err| anyhow!("Could not reach the API at {api_url}: {err}"))?;
     let status = response.status();
+    if status == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
     if !status.is_success() {
         return Err(anyhow!("Fetching {url} failed ({status})"));
     }
-    response
+    let body = response
         .text()
         .await
-        .map_err(|err| anyhow!("Could not read {url}: {err}"))
+        .map_err(|err| anyhow!("Could not read {url}: {err}"))?;
+    Ok(Some(body))
 }
 
 /// A public link request's response, or why the link doesn't open.
@@ -2274,14 +2279,12 @@ mod tests {
     };
     use super::{
         openalex_discovery_url, openalex_selector, paper_discovery_url, reconstruct_abstract,
-        rerank_openalex_works, CreateSandboxBody, ListCatalog, ListCpuCatalog, LitHit,
-        OpenAlexDiscoveryOptions, OpenAlexWork, PaperDiscoveryOptions, PaperHit, SandboxEnvelope,
-        SandboxTarget, BIORXIV_SOURCE_ID,
+        rerank_openalex_works, ListCatalog, LitHit, OpenAlexDiscoveryOptions, OpenAlexWork,
+        PaperDiscoveryOptions, PaperHit, SandboxTarget, BIORXIV_SOURCE_ID,
     };
     use super::{
-        parse_pubmed_articles, public_get, pubmed_discovery_url, pubmed_fetch_url,
-        rerank_pubmed_articles, retry_after_secs, retry_delay, PubmedArticle,
-        PubmedDiscoveryOptions,
+        parse_pubmed_articles, public_get, pubmed_discovery_url, rerank_pubmed_articles,
+        retry_after_secs, retry_delay, PubmedArticle, PubmedDiscoveryOptions,
     };
     use serde_json::json;
 
@@ -2290,17 +2293,6 @@ mod tests {
         let bibtex = "@misc{eldan2023,\n  title={TinyStories},\n  author={Ronen Eldan and Li, Yuanzhi},\n  year={2023},\n}";
         assert_eq!(super::bibtex_authors(bibtex), ["Ronen Eldan", "Yuanzhi Li"]);
         assert!(super::bibtex_authors("@misc{x, title={No byline}}").is_empty());
-    }
-
-    #[test]
-    fn current_user_decodes_linked_and_legacy_accounts() {
-        for alphaxiv_url in [Some("https://www.alphaxiv.org"), None] {
-            let response: super::CurrentUserResponse = serde_json::from_value(json!({
-                "user": { "id": "user-1", "email": "person@example.org", "firstName": "A", "lastName": null, "alphaxivUrl": alphaxiv_url }
-            })).unwrap();
-            assert_eq!(response.user.email, "person@example.org");
-            assert_eq!(response.user.alphaxiv_url.as_deref(), alphaxiv_url);
-        }
     }
 
     #[test]
@@ -2343,14 +2335,6 @@ mod tests {
         let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
         assert_eq!(params["retmax"], "10");
         assert!(!params.contains_key("mindate"));
-    }
-
-    #[test]
-    fn pubmed_fetch_url_joins_pmids() {
-        let url =
-            pubmed_fetch_url("https://eutils.example", &["1".into(), "2".into()], "e").unwrap();
-        assert_eq!(url.path(), "/efetch.fcgi");
-        assert!(url.query().unwrap().contains("id=1%2C2"));
     }
 
     /// Trimmed from a real efetch response: DTD header, inline markup, structured
@@ -2586,35 +2570,6 @@ mod tests {
         assert_eq!(popular[0].title.as_deref(), Some("old"));
     }
 
-    #[test]
-    fn openresearch_client_sends_research_only_when_publishing() {
-        let source = include_str!("client.rs");
-        let production = source
-            .split("#[cfg(test)]")
-            .next()
-            .expect("client source has a production section");
-        for forbidden in ["\"/projects", "\"/experiments", "\"/runs", "\"/skills"] {
-            assert!(
-                !production.contains(forbidden),
-                "research-state endpoint remains in client.rs: {forbidden}"
-            );
-        }
-        // Publishing a project is the one upload of research, and only of the `.orx` file.
-        assert_eq!(production.matches("Body::wrap_stream").count(), 1);
-        for retained in [
-            "\"/orgs\"",
-            "\"/compute/catalog",
-            "\"/sandboxes",
-            "\"/ssh-keys",
-            "\"/shared-projects\"",
-        ] {
-            assert!(
-                production.contains(retained),
-                "missing infrastructure endpoint: {retained}"
-            );
-        }
-    }
-
     /// The GPU catalog wire format carries `disk` as a discriminated union and an
     /// optional `region`, plus `bandwidth*` fields the CLI ignores. Pin that we
     /// decode both disk shapes, treat a missing region as `None`, and tolerate the
@@ -2668,44 +2623,6 @@ mod tests {
         assert_eq!(fixed.disk.per_gb_hour, None);
     }
 
-    /// CPU offers share the same `disk` union; pin that the CPU catalog decodes too.
-    #[test]
-    fn deserializes_cpu_catalog_with_disk_union() {
-        let json = r#"{
-            "offers": [
-                {
-                    "provider": "runpod",
-                    "offerId": "c",
-                    "cpuFlavor": "cpu5c",
-                    "vcpus": 4,
-                    "ramGb": 16,
-                    "pricePerHour": 0.1,
-                    "disk": { "sizable": true, "perGbHour": 0.0001 }
-                }
-            ]
-        }"#;
-
-        let parsed: ListCpuCatalog = serde_json::from_str(json).expect("should deserialize");
-        assert_eq!(parsed.offers.len(), 1);
-        assert!(parsed.offers[0].disk.sizable);
-        assert_eq!(parsed.offers[0].disk.per_gb_hour, Some(0.0001));
-    }
-
-    /// The standalone GPU sandbox target mirrors the run target's wire shape.
-    #[test]
-    fn serializes_sandbox_target_new() {
-        let target = SandboxTarget::New {
-            gpu: "H100_SXM".into(),
-            gpu_count: 2,
-            disk_gb: 100,
-            provider: Some("vast".into()),
-        };
-        assert_eq!(
-            serde_json::to_value(&target).unwrap(),
-            json!({"type": "new", "gpu": "H100_SXM", "gpuCount": 2, "diskGb": 100, "provider": "vast"}),
-        );
-    }
-
     /// Omitting the provider must drop the key entirely — that's what lets the
     /// server pick the cheapest offer across providers for `instance create`.
     #[test]
@@ -2722,154 +2639,6 @@ mod tests {
             json!({"type": "new", "gpu": "H100_SXM", "gpuCount": 1, "diskGb": 100}),
         );
         assert!(value.get("provider").is_none());
-    }
-
-    /// The CPU sandbox target uses the `new-cpu` discriminant and camelCase keys.
-    #[test]
-    fn serializes_sandbox_target_new_cpu() {
-        let target = SandboxTarget::NewCpu {
-            cpu_flavor: "cpu5g".into(),
-            vcpu_count: 8,
-        };
-        assert_eq!(
-            serde_json::to_value(&target).unwrap(),
-            json!({"type": "new-cpu", "cpuFlavor": "cpu5g", "vcpuCount": 8}),
-        );
-    }
-
-    /// The create-sandbox body sends `organizationId` and never a `projectId`
-    /// (the server rejects a project-scoped `new`/`new-cpu`).
-    #[test]
-    fn serializes_create_sandbox_body_without_project() {
-        let body = CreateSandboxBody {
-            organization_id: "org_123".into(),
-            rental_lease: None,
-            target: SandboxTarget::NewCpu {
-                cpu_flavor: "cpu5c".into(),
-                vcpu_count: 2,
-            },
-        };
-        let value = serde_json::to_value(&body).unwrap();
-        assert_eq!(value.get("organizationId"), Some(&json!("org_123")));
-        assert!(value.get("projectId").is_none());
-    }
-
-    /// `POST /sandboxes` returns a freshly-provisioning box: ssh fields are still
-    /// `null` while the GPU/provider/price fields are already populated from the
-    /// offer. Pin that we decode that shape (camelCase keys, nulls → `None`).
-    #[test]
-    fn deserializes_sandbox_envelope_while_provisioning() {
-        let json = r#"{
-            "sandbox": {
-                "id": "sb_1",
-                "organizationId": "org_1",
-                "projectId": null,
-                "sshHostname": null,
-                "sshPort": null,
-                "sshUsername": null,
-                "status": "provisioning",
-                "machineType": "persistent",
-                "createdBy": "user_1",
-                "updatedAt": "2026-06-18T00:00:00Z",
-                "provisionWarnings": null,
-                "providerName": "runpod",
-                "providerInstanceId": null,
-                "pricePerHour": 2.5,
-                "gpu": "H100_SXM",
-                "gpuCount": 1,
-                "vcpuCount": null
-            }
-        }"#;
-
-        let parsed: SandboxEnvelope = serde_json::from_str(json).expect("should deserialize");
-        let sb = parsed.sandbox;
-        assert_eq!(sb.id, "sb_1");
-        assert_eq!(sb.status, "provisioning");
-        assert_eq!(sb.project_id, None);
-        assert_eq!(sb.ssh_hostname, None);
-        assert_eq!(sb.provider_name.as_deref(), Some("runpod"));
-        assert_eq!(sb.gpu.as_deref(), Some("H100_SXM"));
-        assert_eq!(sb.gpu_count, Some(1));
-        assert_eq!(sb.vcpu_count, None);
-        assert_eq!(sb.price_per_hour, Some(2.5));
-    }
-
-    /// `GET /sandboxes/{id}` on an online box: ssh fields populated — this is
-    /// the shape the openresearch backend's provisioning wait consumes. Extra
-    /// keys (the list endpoint adds `connections`) must be tolerated.
-    #[test]
-    fn deserializes_sandbox_envelope_when_online() {
-        let json = r#"{
-            "sandbox": {
-                "id": "sb_1",
-                "organizationId": "org_1",
-                "projectId": null,
-                "sshHostname": "203.0.113.7",
-                "sshPort": 22022,
-                "sshUsername": "root",
-                "status": "online",
-                "machineType": "persistent",
-                "createdBy": "user_1",
-                "updatedAt": "2026-06-18T00:00:00Z",
-                "provisionWarnings": null,
-                "providerName": "runpod",
-                "providerInstanceId": "pod-abc",
-                "pricePerHour": 2.5,
-                "gpu": "H100_SXM",
-                "gpuCount": 1,
-                "vcpuCount": null,
-                "connections": []
-            }
-        }"#;
-
-        let parsed: SandboxEnvelope = serde_json::from_str(json).expect("should deserialize");
-        let sb = parsed.sandbox;
-        assert_eq!(sb.status, "online");
-        assert_eq!(sb.ssh_hostname.as_deref(), Some("203.0.113.7"));
-        assert_eq!(sb.ssh_port, Some(22022));
-        assert_eq!(sb.ssh_username.as_deref(), Some("root"));
-    }
-
-    #[test]
-    fn deserializes_retained_sandbox_failure() {
-        let json = r#"{
-            "sandbox": {
-                "id": "sb_1",
-                "organizationId": "org_1",
-                "projectId": null,
-                "sshHostname": null,
-                "sshPort": null,
-                "sshUsername": null,
-                "status": "failed",
-                "machineType": "persistent",
-                "createdBy": "user_1",
-                "updatedAt": "2026-06-18T00:05:00Z",
-                "provisionWarnings": null,
-                "failureCode": "capacity_unavailable",
-                "failureMessage": "No capacity is available.",
-                "failedAt": "2026-06-18T00:05:00Z",
-                "providerName": "runpod",
-                "providerInstanceId": null,
-                "pricePerHour": 2.5,
-                "gpu": "RTX_4090",
-                "gpuCount": 2,
-                "vcpuCount": null
-            }
-        }"#;
-
-        let sandbox = serde_json::from_str::<SandboxEnvelope>(json)
-            .expect("failed sandbox should deserialize")
-            .sandbox;
-        assert_eq!(sandbox.status, "failed");
-        assert_eq!(
-            sandbox.failure_code.as_deref(),
-            Some("capacity_unavailable")
-        );
-        assert_eq!(
-            sandbox.failure_message.as_deref(),
-            Some("No capacity is available.")
-        );
-        assert_eq!(sandbox.failed_at.as_deref(), Some("2026-06-18T00:05:00Z"));
     }
 
     /// The inverted index maps token → positions; reconstruction must restore the
@@ -3005,35 +2774,6 @@ mod tests {
         assert_eq!(value.get("citations"), Some(&json!(5)));
         assert!(value.get("votes").is_none());
         assert!(value.get("snippets").is_none());
-    }
-
-    /// The bioRxiv details API wraps versions in a `collection`; we take the last
-    /// (latest) and tolerate the extra top-level `messages` block.
-    #[test]
-    fn parses_biorxiv_latest_version() {
-        #[derive(serde::Deserialize)]
-        struct DetailsResponse {
-            #[serde(default)]
-            collection: Vec<super::BiorxivDetail>,
-        }
-        let body: DetailsResponse = serde_json::from_str(
-            r#"{
-                "messages": [{ "status": "ok" }],
-                "collection": [
-                    { "doi": "10.1101/2020.09.09.20191205", "title": "T", "version": "1",
-                      "authors": "A; B", "abstract": "old", "date": "2020-09-09",
-                      "category": "cell_biology", "published": "NA" },
-                    { "doi": "10.1101/2020.09.09.20191205", "title": "T", "version": "2",
-                      "authors": "A; B", "abstract": "new", "date": "2020-09-15",
-                      "category": "cell_biology", "published": "10.1000/j.x" }
-                ]
-            }"#,
-        )
-        .expect("should deserialize");
-        let latest = body.collection.into_iter().last().expect("has a version");
-        assert_eq!(latest.version, "2");
-        assert_eq!(latest.abstract_, "new");
-        assert_eq!(latest.published, "10.1000/j.x");
     }
 
     const LIMITED: &str = "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";

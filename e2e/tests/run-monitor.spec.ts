@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { writeFile } from 'node:fs/promises'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import type { Locator, Page, TestInfo } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import type { Agent } from '../src/agent.ts'
 import type { Orx, Project } from '../src/orx.ts'
 import { expect as baseExpect, composer, send, test } from '../src/test.ts'
@@ -100,14 +100,13 @@ async function contrast(region: Locator): Promise<string[]> {
   })
 }
 
-async function themes(page: Page, banner: Locator, info: TestInfo, name: string) {
+async function themes(page: Page, banner: Locator, name: string) {
   for (const scheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: scheme })
     await expect(page.locator('html')).toHaveAttribute('data-theme', scheme)
     // Colors ease between themes; measure where they settle.
     await expect.poll(() => banner.evaluate((root) => root.getAnimations({ subtree: true }).filter((a) => a instanceof CSSTransition).length)).toBe(0)
     expect(await contrast(banner), `${name} in ${scheme}`).toEqual([])
-    await info.attach(`${name}-${scheme}`, { body: await banner.screenshot(), contentType: 'image/png' })
   }
   await page.emulateMedia({ colorScheme: 'light' })
 }
@@ -272,7 +271,7 @@ test('Stop asks before cancelling a running experiment', async ({ page, project,
   expect(cancellations).toHaveLength(1)
 })
 
-test('planned finalization keeps completed training from claiming zero time left', async ({ page, project, agent, orx }, info) => {
+test('planned finalization keeps completed training from claiming zero time left', async ({ page, project, agent, orx }) => {
   test.slow()
   const run = payload(orx, 'finalization', ['validation', 'checkpoint', 'save'], `
 console.log('::orx:: {"plan":[{"phase":"train","of":2,"unit":"steps"},{"phase":"train-finalize","of":2,"unit":"tasks"}]}')
@@ -297,7 +296,7 @@ console.log('::orx:: {"step":2}')
     await expect(banner).toContainText('tasks')
     await expect(banner).not.toContainText(said('0s left'))
     console.log('Finalization line:', await banner.innerText())
-    await themes(page, banner, info, 'finalization-unknown-duration')
+    await themes(page, banner, 'finalization-unknown-duration')
     await run.open('checkpoint')
     await run.open('save')
     await agent.reached(hold)
@@ -321,7 +320,7 @@ console.log('::orx:: {"step":2}')
     await expect(banner).toContainText(/\d+[smh][⁦-⁩]* left|No progress for/)
     await expect(banner).not.toContainText(/0s[⁦-⁩]* left/)
     console.log('Finalization with prior:', await banner.innerText())
-    await themes(page, banner, info, 'finalization-with-prior')
+    await themes(page, banner, 'finalization-with-prior')
     await run.open('save')
     await agent.reached(repeated)
     await expect(banner).toContainText('Done in')
@@ -338,7 +337,7 @@ console.log('::orx:: {"step":2}')
   }
 })
 
-test('a declared run shows its step, a growing bar, time left and its curve, through a restart to done', async ({ page, agent, launchOrx }, info) => {
+test('a declared run shows its step, a growing bar, time left and its curve, through a restart to done', async ({ page, agent, launchOrx }) => {
   // Two theme passes and the run itself outlast the default budget on a busy machine.
   test.slow()
   const orx = await launchOrx()
@@ -390,7 +389,7 @@ for (let step = 1; step <= total; step++) {
     await expect(banner).toContainText(/\d+s⁩? left/)
     await expect(banner).not.toContainText('At least')
     await expect(chart).toHaveAccessibleName(said('loss 0.1'))
-    await themes(page, banner, info, 'strip-running')
+    await themes(page, banner, 'strip-running')
   })
 
   await test.step('the run goes on while orx up is down; the open page catches up with each step once', async () => {
@@ -410,10 +409,10 @@ for (let step = 1; step <= total; step++) {
     const { monitor, x } = await steps(page, orx, runId)
     expect(x).toEqual(Array.from({ length: 40 }, (_, i) => i + 1))
     expect(monitor.series.loss[9]).toEqual([10, null])
-    await themes(page, banner, info, 'strip-done')
+    await themes(page, banner, 'strip-done')
     await banner.getByRole('button', { name: 'Show less', exact: true }).click()
     await expect(banner).toContainText('Done in')
-    await themes(page, banner, info, 'line-done')
+    await themes(page, banner, 'line-done')
     await banner.getByRole('button', { name: 'Show more', exact: true }).click()
     // The status card links to the run page, which draws the whole curve with axes.
     await openRunPage(page, banner, /Declared/)
@@ -476,7 +475,7 @@ console.log('::orx:: {"step":20,"t":100}')
   }
 })
 
-test('a bare step count ends setup on the strip, card and run page', async ({ page, project, agent, orx }, info) => {
+test('a bare step count ends setup on the strip, card and run page', async ({ page, project, agent, orx }) => {
   const run = payload(orx, `bare-count-${project.id}`, ['count', 'finish'], `
 console.log('::orx:: {"of":100}')
 gate('count')
@@ -494,16 +493,10 @@ gate('finish')
     await expect(status).toContainText('Running')
     await expect(status).not.toContainText('Setup')
 
-    await page.setViewportSize({ width: 1440, height: 900 })
-    await page.emulateMedia({ colorScheme: 'dark' })
-    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
     await status.hover()
     const card = page.getByRole('dialog', { name: 'Bare-count' })
     await expect(card.locator('[aria-current="step"]')).toContainText(count)
     await expect(card).not.toContainText('Setup')
-    const screenshot = info.outputPath('bare-count-card-dark-1440.png')
-    await page.screenshot({ path: screenshot, animations: 'disabled' })
-    await info.attach('bare-count-card-dark-1440', { path: screenshot, contentType: 'image/png' })
 
     await card.getByRole('link', { name: 'Bare-count' }).click()
     await expect(latestRun(page)).toContainText(count)
@@ -542,7 +535,7 @@ process.stdout.write('\\n')`)
   await expect(page.getByText('The bar finished.', { exact: true })).toBeVisible()
 })
 
-test('a stage with no total reads as steps and counts the time it has run', async ({ page, project, agent, orx }, info) => {
+test('a stage with no total reads as steps and counts the time it has run', async ({ page, project, agent, orx }) => {
   // Two theme passes and the run itself outlast the default budget on a busy machine.
   test.slow()
   const run = payload(orx, `open-${project.id}`, ['some'], `
@@ -561,18 +554,18 @@ for (let step = 1; step <= 30; step++) {
   await expect(banner).not.toContainText('No estimate')
   await expect(banner.getByRole('progressbar')).not.toHaveAttribute('aria-valuenow')
   await expect(page.getByText('This run deliberately has no total.', { exact: true })).toBeVisible()
-  await themes(page, banner, info, 'strip-open')
+  await themes(page, banner, 'strip-open')
   await run.open('some')
   await agent.reached(hold)
   await expect(banner).toContainText('Done in')
   await expect(banner).not.toContainText('At step')
   await expect(banner.getByRole('button', { name: 'Show less', exact: true })).toBeVisible()
-  await themes(page, banner, info, 'strip-open-done')
+  await themes(page, banner, 'strip-open-done')
   agent.release(hold)
   await expect(page.getByText('The open run finished.', { exact: true })).toBeVisible()
 })
 
-test('a bar per epoch draws one stage of unknown length, never the finished bars as full', async ({ page, project, agent, orx }, info) => {
+test('a bar per epoch draws one stage of unknown length, never the finished bars as full', async ({ page, project, agent, orx }) => {
   // Two theme passes and the run itself outlast the default budget on a busy machine.
   test.slow()
   const run = payload(orx, `epochs-${project.id}`, ['first', 'third'], `
@@ -597,7 +590,7 @@ for (let epoch = 1; epoch <= 5; epoch++) {
   await expect(banner).not.toContainText('0s left')
   await expect(bar).not.toHaveAttribute('aria-valuenow')
   await expect(bar.locator('> span')).toHaveCount(1)
-  await themes(page, banner, info, 'row-epochs-full')
+  await themes(page, banner, 'row-epochs-full')
   await run.open('first')
   await expect(banner).toContainText(said('Step 3 of 6'))
   await expect(banner).toContainText('elapsed')
@@ -605,13 +598,13 @@ for (let epoch = 1; epoch <= 5; epoch++) {
   await expect(bar).not.toHaveAttribute('aria-valuenow')
   await expect(bar.locator('> span')).toHaveCount(1)
   await expect(bar.locator('i')).toHaveCount(1)
-  await themes(page, banner, info, 'strip-epochs')
+  await themes(page, banner, 'strip-epochs')
   await run.open('third')
   await agent.reached(hold)
   await expect(banner).toContainText('Done in')
   await expect(banner).not.toContainText('At step')
   await expect(bar).toHaveCount(0)
-  await themes(page, banner, info, 'line-epochs-done')
+  await themes(page, banner, 'line-epochs-done')
   agent.release(hold)
   await expect(page.getByText('The epochs finished.', { exact: true })).toBeVisible()
 })
@@ -622,7 +615,7 @@ const column = (table: Locator, name: string) => table.evaluate((root, name) => 
   return Array.from(root.querySelectorAll<HTMLTableRowElement>('tbody tr:not([aria-hidden])')).map((row) => row.cells[index]?.textContent?.replace(/[⁦-⁩]/g, ''))
 }, name)
 
-test("a run that prints a metric and rows shows its chart and its table together, and follows them live to the end", async ({ page, project, agent, orx }, info) => {
+test("a run that prints a metric and rows shows its chart and its table together, and follows them live to the end", async ({ page, project, agent, orx }) => {
   const run = payload(orx, `rounds-${project.id}`, ['third'], `
 const total = 8
 const started = performance.now()
@@ -657,7 +650,7 @@ for (let round = 1; round <= total; round++) {
     // A row's columns live in its table, never as stats beside it.
     await expect(latest.getByRole('term').filter({ hasText: /^(round|win|elo|name)$/ })).toHaveCount(0)
     await expect(latest.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '38')
-    await themes(page, latest.getByRole('group', { name: 'rounds' }), info, 'page-rounds')
+    await themes(page, latest.getByRole('group', { name: 'rounds' }), 'page-rounds')
   })
 
   await test.step('the page follows the run to its end', async () => {
@@ -666,13 +659,13 @@ for (let round = 1; round <= total; round++) {
     await expect(latest).toContainText('Done in')
     await expect.poll(() => column(latest.getByRole('table'), 'name')).toEqual(Array.from({ length: 8 }, (_, i) => `round ${8 - i}`))
     await expect(latest.getByRole('progressbar')).toHaveCount(0)
-    await themes(page, latest.getByRole('group', { name: 'rounds' }), info, 'page-rounds-done')
+    await themes(page, latest.getByRole('group', { name: 'rounds' }), 'page-rounds-done')
     agent.release(hold)
     await expect(page.getByText('The rounds finished.', { exact: true })).toBeVisible()
   })
 })
 
-test("every row of a page's table holds still under the reader while rows arrive fast and slide past the cap", async ({ page, project, agent, orx }, info) => {
+test("every row of a page's table holds still under the reader while rows arrive fast and slide past the cap", async ({ page, project, agent, orx }) => {
   const run = payload(orx, `items-${project.id}`, ['live'], `
 const note = 'a free-text note long enough to wrap across its column in a narrow pane '.repeat(2)
 const row = (i) => '::orx:: ' + JSON.stringify({ step: i, t: i / 100, row: 'items', m: { item: i, name: 'item ' + i, note: i % 7 ? 'ok' : note, score: (i % 13) / 13 } }) + '\\n'
@@ -732,7 +725,7 @@ for (let i = 2001; i <= 2060; i++) {
     }
     expect(await under()).toEqual(reading)
     await expect(control).toHaveText(said('60 new rows'))
-    await themes(page, latest.getByRole('group', { name: 'items' }), info, 'page-items-held')
+    await themes(page, latest.getByRole('group', { name: 'items' }), 'page-items-held')
   })
 
   await test.step('the count returns to the newest rows', async () => {
@@ -756,7 +749,7 @@ for (const line of lines) {
   for (const [name, text] of Object.entries(stops)) if (line.includes(text)) gate(name)
 }`)
 
-test('an uninstrumented run shows what it printed, then shows the bars its log has', async ({ page, project, agent, orx }, info) => {
+test('an uninstrumented run shows what it printed, then shows the bars its log has', async ({ page, project, agent, orx }) => {
   // Two theme passes and the run itself outlast the default budget on a busy machine.
   test.slow()
   const run = replay(orx, `nanochat-${project.id}`, { setup: 'Starting merge loop', tokenizer: '(18202/32503 merges)', training: 'step 00010/01617' })
@@ -771,7 +764,7 @@ test('an uninstrumented run shows what it printed, then shows the bars its log h
     await expect(banner).toContainText('elapsed')
     await expect(banner).not.toContainText('No estimate')
     await expect(banner).not.toContainText('Running on')
-    await themes(page, banner, info, 'line-before-tokenizer')
+    await themes(page, banner, 'line-before-tokenizer')
   })
 
   await test.step('the tokenizer bar behind its logging prefix is found', async () => {
@@ -779,7 +772,7 @@ test('an uninstrumented run shows what it printed, then shows the bars its log h
     await expect(banner).toContainText(/18,202\W+of\W+32,503\W+merges/)
     await expect(banner).not.toContainText('Setup')
     await expect(banner).not.toContainText('left')
-    await themes(page, banner, info, 'strip-tokenizer')
+    await themes(page, banner, 'strip-tokenizer')
   })
 
   await test.step('training steps are a second bar, so the whole run has no progress to claim', async () => {
@@ -788,7 +781,7 @@ test('an uninstrumented run shows what it printed, then shows the bars its log h
     await expect(progress).not.toHaveAttribute('aria-valuenow', /.+/)
     await expect(banner).toContainText('elapsed')
     await expect(banner).not.toContainText('Setup')
-    await themes(page, banner, info, 'strip-training')
+    await themes(page, banner, 'strip-training')
   })
 
   await test.step('the run ends', async () => {
@@ -800,7 +793,7 @@ test('an uninstrumented run shows what it printed, then shows the bars its log h
   })
 })
 
-test('a plain run shows elapsed time without inventing a stage', async ({ page, project, agent, orx }, info) => {
+test('a plain run shows elapsed time without inventing a stage', async ({ page, project, agent, orx }) => {
   test.slow()
   const run = payload(orx, `plain-${project.id}`, ['done'], `
 console.log('Finished checking the rowan sample')
@@ -819,11 +812,11 @@ gate('done')
   const card = page.getByRole('dialog', { name: 'Plain' })
   for (const width of [1440, 420]) {
     await page.setViewportSize({ width, height: 860 })
-    await themes(page, banner, info, `plain-line-${width}`)
+    await themes(page, banner, `plain-line-${width}`)
     await status.hover()
     await expect(card).toContainText(elapsed)
     await expect(card.getByRole('list')).toHaveCount(0)
-    await themes(page, card, info, `plain-card-${width}`)
+    await themes(page, card, `plain-card-${width}`)
     await page.mouse.move(0, 0)
     await expect(card).toBeHidden()
   }
@@ -835,13 +828,13 @@ gate('done')
   await expect(details.getByRole('list')).toHaveCount(0)
   for (const width of [420, 1440]) {
     await page.setViewportSize({ width, height: 860 })
-    await themes(page, details, info, `plain-page-${width}`)
+    await themes(page, details, `plain-page-${width}`)
   }
 
   const watch = page.locator('section', { has: page.getByRole('heading', { name: 'Watch', exact: true }) })
   await expect(watch).toContainText("This chat's agent has no watching model")
   await expect(watch.getByRole('button', { name: 'Look now' })).toHaveCount(0)
-  await themes(page, watch, info, 'watch-no-model')
+  await themes(page, watch, 'watch-no-model')
 
   await run.open('done')
   await agent.reached(hold)
@@ -850,7 +843,7 @@ gate('done')
   await expect(page.getByText('The plain run finished.', { exact: true })).toBeVisible()
 })
 
-test('several runs share one summary over an open card each, whose rows name what sets each apart', async ({ page, agent, launchOrx }, info) => {
+test('several runs share one summary over an open card each, whose rows name what sets each apart', async ({ page, agent, launchOrx }) => {
   // Four runs, three theme passes and each run's result turn outlast the default budget on a busy machine.
   test.slow()
   const orx = await launchOrx()
@@ -895,7 +888,7 @@ for (let step = 1; step <= ${total}; step++) {
       await expect(rows.nth(index)).toContainText(said(label))
       await expect(rows.nth(index).getByRole('img', { name: /^val_bpb / })).toBeVisible()
     }
-    await themes(page, banner, info, 'summary-rows')
+    await themes(page, banner, 'summary-rows')
 
     const shown = await (await page.request.get(`${orx.url}/api/chat/shown-runs`)).json()
     const finishes = await Promise.all(shown.map(async ({ run }: { run: { id: string } }) => {
@@ -963,7 +956,7 @@ for (let step = 1; step <= ${total}; step++) {
     await expect(rows).toHaveCount(0)
     await expect(banner.getByRole('progressbar')).toHaveCount(3)
     await expect(summary).toBeFocused()
-    await themes(page, banner, info, 'summary-folded')
+    await themes(page, banner, 'summary-folded')
     await summary.click()
     await expect(rows).toHaveCount(3)
   })
@@ -985,7 +978,7 @@ for (let step = 1; step <= ${total}; step++) {
     await expect(rows.nth(1).getByRole('button', { name: 'Show more', exact: true })).toBeFocused()
     await expect(rows.nth(1).getByRole('img', { name: /^val_bpb / })).toHaveCount(0)
     await expect(rows.nth(0).getByRole('img', { name: /^val_bpb / })).toBeVisible()
-    await themes(page, banner, info, 'summary-row-folded')
+    await themes(page, banner, 'summary-row-folded')
     await summary.click()
     await summary.click()
     await expect(rows.nth(1).getByRole('button', { name: 'Show more', exact: true })).toBeVisible()
@@ -1012,7 +1005,7 @@ for (let step = 1; step <= ${total}; step++) {
   })
 })
 
-test('a rule stops a run on its third NaN, and the agent repairing it reads Revising until its turn ends', async ({ page, project, agent, orx }, info) => {
+test('a rule stops a run on its third NaN, and the agent repairing it reads Revising until its turn ends', async ({ page, project, agent, orx }) => {
   // Three theme passes and the run itself outlast the default budget on a busy machine.
   test.slow()
   const run = payload(orx, `ruled-${project.id}`, ['nan'], `
@@ -1065,7 +1058,7 @@ for (let step = 1; step <= 400; step++) {
     }
     expect(stop).toMatch(/\b\d+ reports\b/)
     expect(stop).toMatch(/\bstep 10 to \d+\b/)
-    await themes(page, banner, info, 'strip-auto-stopped')
+    await themes(page, banner, 'strip-auto-stopped')
   })
 
   await test.step('the agent marks the run it is repairing, which reads Revising until its turn ends', async () => {
@@ -1073,7 +1066,7 @@ for (let step = 1; step <= 400; step++) {
     await agent.reached(repairing)
     await expect(banner).toContainText('Revising')
     await expect(banner.getByRole('button', { name: 'Dismiss', exact: true })).toHaveCount(0)
-    await themes(page, banner, info, 'strip-revising')
+    await themes(page, banner, 'strip-revising')
     agent.release(repairing)
     await expect(page.getByText('Added warm-up; relaunching next.', { exact: true })).toBeVisible()
     await expect.poll(async () => {
@@ -1120,7 +1113,7 @@ for (let step = 1; step <= 40; step++) {
 const settle = (exp: string, run: string, choice: string, reason: string) =>
   `f=$(orx exp status ${exp} --run ${run} --json | ${process.execPath} -e 'const status = JSON.parse(require("node:fs").readFileSync(0, "utf8")); console.log(status.flags.findLast((flag) => !["kept", "stopped"].includes(flag.state)).id)') && orx exp flag ${run} --flag "$f" --${choice} --reason '${reason}'`
 
-test('an error flags the run and wakes its agent once, which confirms it and keeps the run going', async ({ page, project, agent, orx }, info) => {
+test('an error flags the run and wakes its agent once, which confirms it and keeps the run going', async ({ page, project, agent, orx }) => {
   test.slow()
   await page.request.post(`${orx.url}/api/settings/ui-state`, { headers: { origin: orx.url }, data: { runBanner: 'strip' } })
   const run = erring(orx, `flagged-${project.id}`, [['err', 6, 'RuntimeError: CUDA error: device-side assert triggered']])
@@ -1171,12 +1164,12 @@ test('an error flags the run and wakes its agent once, which confirms it and kee
     await expect.poll(async () => (await watch.innerText()).replace(/[⁦-⁩]/g, ''))
       .toMatch(/A new kind of error in the log: RuntimeError\.\s+E2E Agent chose to keep going\. One bad batch on a warm GPU; the loss kept falling\./)
     await keep(page, watch, 'journal-settled')
-    await themes(page, watch, info, 'journal-settled')
+    await themes(page, watch, 'journal-settled')
     agent.release(result)
   })
 })
 
-test('an unsettled flag gets one reminder then closes when both reviews leave it open', async ({ page, project, agent, orx }, info) => {
+test('an unsettled flag gets one reminder then closes when both reviews leave it open', async ({ page, project, agent, orx }) => {
   test.slow()
   await page.request.post(`${orx.url}/api/settings/ui-state`, {
     headers: { origin: orx.url }, data: { runBanner: 'strip' },
@@ -1195,6 +1188,7 @@ test('an unsettled flag gets one reminder then closes when both reviews leave it
   agent.script('finished with status', [{ say: 'Training finished.' }])
 
   async function capture(name: string) {
+    if (!process.env.ORX_E2E_SHOTS) return
     for (const width of [1440, 420]) {
       await page.setViewportSize({ width, height: 900 })
       await keep(page, banner, `s9-${name}-${width}`)
@@ -1243,7 +1237,7 @@ test('an unsettled flag gets one reminder then closes when both reviews leave it
   await expect(page.getByText('Training finished.', { exact: true })).toBeVisible()
 })
 
-test('a flag the agent hands back opens the strip with its evidence and waits: Keep going settles it, Ask sends it to the agent', async ({ page, project, agent, orx }, info) => {
+test('a flag the agent hands back opens the strip with its evidence and waits: Keep going settles it, Ask sends it to the agent', async ({ page, project, agent, orx }) => {
   test.slow()
   await page.request.post(`${orx.url}/api/settings/ui-state`, { headers: { origin: orx.url }, data: { runBanner: 'strip' } })
   const run = erring(orx, `handback-${project.id}`, [
@@ -1266,12 +1260,14 @@ test('a flag the agent hands back opens the strip with its evidence and waits: K
     for (const name of [/^Stop run$/, /^Keep going$/, /^Ask /]) await expect(banner.getByRole('button', { name })).toBeVisible()
     await expect(banner).toContainText('The run keeps going until you choose.')
     await expect(page.getByRole('img', { name: 'A run needs your attention' })).toBeVisible()
-    await themes(page, banner, info, 'strip-handed-back-flag')
-    for (const width of [1440, 420]) {
-      await page.setViewportSize({ width, height: 900 })
-      await keep(page, banner, `s9-handed-back-${width}`)
+    await themes(page, banner, 'strip-handed-back-flag')
+    if (process.env.ORX_E2E_SHOTS) {
+      for (const width of [1440, 420]) {
+        await page.setViewportSize({ width, height: 900 })
+        await keep(page, banner, `s9-handed-back-${width}`)
+      }
+      await page.setViewportSize({ width: 1440, height: 900 })
     }
-    await page.setViewportSize({ width: 1440, height: 900 })
     await keep(page, page.locator('.session-row', { has: page.getByRole('img', { name: 'A run needs your attention' }) }), 'sidebar-amber', 90)
   })
 
@@ -1346,7 +1342,7 @@ test('a flag the agent hands back opens the strip with its evidence and waits: K
     agent.release(waking)
     await agent.reached(asked)
     await expect(row).toContainText('is reading the evidence')
-    await themes(page, banner, info, 'strip-asked')
+    await themes(page, banner, 'strip-asked')
     await keep(page, banner, 'flag-asked')
     agent.release(asked)
     await expect(page.getByText('Shard 3 is corrupt, so I stopped the run. Shall I rebuild the shard and relaunch?', { exact: true })).toBeVisible()

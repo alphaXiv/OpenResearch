@@ -5,6 +5,7 @@ import { markLiveUpdate } from "./live";
 
 import { inputSummaryChanged } from "./chatState";
 import { useEffect, useMemo } from "react";
+import type { QueryKey } from "@tanstack/react-query";
 
 import { artifactFamilies, streamsSidebarRows } from "./invalidation";
 import { applySidebarCards, editSidebarLists } from "./chat";
@@ -22,7 +23,10 @@ export function applyMonitorEvent(cached: RunMonitor, event: RunMonitorEvent): R
   const series = { ...cached.series };
   for (const [name, points] of appends) series[name] = [...(series[name] ?? []), ...points];
   const rows = { ...cached.rows };
-  for (const [name, left] of rowDrops) if (rows[name]) rows[name] = rows[name].slice(left);
+  for (const [name, left] of rowDrops) {
+    const table = rows[name] as RunMonitor["rows"][string] | undefined;
+    if (table) rows[name] = table.slice(left);
+  }
   for (const [name, added] of rowAppends) rows[name] = [...(rows[name] ?? []), ...added];
   return { ...body, view: cached.view, parent: cached.parent, series, rows };
 }
@@ -74,13 +78,13 @@ export function QueryEvents() {
       },
       dispose() { clearTimeout(timer); timer = undefined; },
     };
-  }, [scope[1]]);
+  }, [invalidateFamilies, scope]);
   useEffect(() => () => sessionExperiments.dispose(), [sessionExperiments]);
   // Events are not replayed after a gap, so a turn that ended while the stream was down shows only in the lists read after it.
   useEffect(() => {
     const busyByList = new Map<string, Set<string>>();
     return queryClient.getQueryCache().subscribe((event) => {
-      const key = event.query.queryKey;
+      const key = event.query.queryKey as QueryKey;
       if (event.type !== "updated" || !isCurrentScope(key) || key[2] !== "listSidebarChatSessions") return;
       const data = event.query.state.data as { pages: { sessions: ChatSession[] }[] } | undefined;
       const sessions = data?.pages.flatMap((page) => page.sessions) ?? [];
@@ -88,7 +92,7 @@ export function QueryEvents() {
       for (const session of sessions) if (!session.busy && wasBusy?.has(session.id)) unread.finished(session.id);
       busyByList.set(event.query.queryHash, new Set(sessions.filter((session) => session.busy).map((session) => session.id)));
     });
-  }, [scope[1]]);
+  }, [isCurrentScope, queryClient, unread]);
   useOrxEventStream({
     onRun(run) {
       if (!isCurrentScope(scope)) return;
@@ -244,6 +248,6 @@ export function QueryEvents() {
       queryClient.setQueryData(getUpdateStatusQuery().queryKey, status);
     });
     return () => { clearTimeout(activityTimer); clearTimeout(sidebarTimer); offActivity(); offMove(); offChat(); offAuth(); offCatalog(); offUpdate(); };
-  }, [scope[1]]);
+  }, [scope, getChatReportQuery, listChatSessionsQuery, refreshHarnesses, onProjectActivityEvent, getHarnessesQuery, refreshHarness, getUpdateStatusQuery, invalidateFamilies, deletedSessionIds, dispatchChat, unread, removeSession, isCurrentScope, queryClient, onHarnessAuth, onDataDirMove, onUpdateStatus, onHarnessCatalog, listChatShownRunsQuery, onChatEvent]);
   return null;
 }

@@ -95,7 +95,7 @@ export function markdownTargetUrl(url: string, target: MarkdownTarget): string {
 export function splitLineSuffix(target: string): { path: string; line?: number } {
   const match = /^(.+?)(?::(\d+)(?:[:-]\d+)?|#L(\d+)(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)$/.exec(target);
   if (!match) return { path: target };
-  const line = Number(match[2] ?? match[3]);
+  const line = Number(match.at(2) ?? match[3]);
   return line > 0 ? { path: match[1], line } : { path: match[1] };
 }
 
@@ -169,7 +169,7 @@ interface HastNode {
   tagName?: string;
   value?: string;
   children?: HastNode[];
-  properties?: Record<string, unknown>;
+  properties?: Record<string, string | number | boolean | (string | number)[] | null | undefined>;
 }
 
 /** Remote images become links to them, or their text inside a link, so rendering Markdown never fetches from the network. */

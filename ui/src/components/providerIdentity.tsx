@@ -151,7 +151,7 @@ const GENERATED_COLORS: AgentIconColor[] = ["blue", "teal", "green", "amber", "o
 /** A glyph and colour for a provider no logo knows, the same each time for the same provider. */
 function generatedMark(id: string, hints: string): { brand: Logo; color: AgentIconColor } {
   const Glyph = GLYPHS.find(([pattern]) => pattern.test(hints))?.[1] ?? Bot;
-  const hash = [...id].reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) >>> 0, 7);
+  const hash = Array.from(id).reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) >>> 0, 7);
   return { brand: (size) => <Glyph size={size} aria-hidden="true" />, color: GENERATED_COLORS[hash % GENERATED_COLORS.length] };
 }
 

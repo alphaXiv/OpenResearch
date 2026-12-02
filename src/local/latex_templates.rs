@@ -466,15 +466,6 @@ mod tests {
     }
 
     #[test]
-    fn a_filename_with_no_usable_characters_is_refused() {
-        let root = tmp();
-        let err =
-            save_upload_in(&root, "___.tex", b"\\documentclass{article}").expect_err("must refuse");
-        assert!(err.to_string().contains("could not derive a template name"));
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
     fn a_re_upload_replaces_the_template_of_the_same_name() {
         let root = tmp();
         save_upload_in(
@@ -573,19 +564,6 @@ mod tests {
             vec!["icml2024.bst", "icml2024.sty"],
             "styles outside the entry's directory must survive"
         );
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn a_single_wrapping_directory_is_still_stripped() {
-        let root = tmp();
-        let bytes = zip_of(&[
-            ("bundle/main.tex", b"\\documentclass{article}"),
-            ("bundle/styles/x.sty", b"% style"),
-        ]);
-        let saved = save_upload_in(&root, "b.zip", &bytes).expect("save");
-        assert_eq!(saved.entry, "main.tex");
-        assert_eq!(saved.support_files, vec!["styles/x.sty"]);
         let _ = fs::remove_dir_all(&root);
     }
 

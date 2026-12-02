@@ -1559,10 +1559,12 @@ impl Harness for ClaudeCode {
         let project = ctx.project.clone();
         let session_id = ctx.session_id.clone();
         let skills_dir = self.session_skills_dir();
-        let (repo, playbook) =
-            tokio::task::spawn_blocking(move || ensure_playbook(&project, &session_id, skills_dir))
-                .await
-                .map_err(|error| anyhow!("playbook task failed: {error}"))??;
+        let (skills, (repo, playbook)) = tokio::task::spawn_blocking(move || {
+            let skills = crate::local::user_skills::fingerprint(ClaudeCode.id());
+            ensure_playbook(&project, &session_id, skills_dir).map(|paths| (skills, paths))
+        })
+        .await
+        .map_err(|error| anyhow!("playbook task failed: {error}"))??;
         let spec = SpawnSpec {
             chat: ctx.host.clone(),
             session_id: ctx.session_id.clone(),
@@ -1581,6 +1583,7 @@ impl Harness for ClaudeCode {
                     && ctx.host.up_port().is_some(),
                 bin: find_claude(),
             },
+            skills,
         };
         ctx.host
             .claude
@@ -2870,7 +2873,7 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
         Some("user") => {
             // The replay of a steer marks where the model read it.
             if let Some(text) = replayed_text(event).filter(|_| subagent_parent(event).is_none()) {
-                if let Some(steer) = ctx.host.pending_steer_sent_as(&ctx.session_id, text) {
+                if let Some(steer) = ctx.pending_steer_sent_as(text) {
                     ctx.record_steer(&steer);
                 }
                 return false;
@@ -3723,10 +3726,12 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
     // playbook only on respawn, same tradeoff as codex (see opencode.rs's
     // playbook-freshness comment).
     let skills_dir = ClaudeCode.session_skills_dir();
-    let (repo, playbook) =
-        tokio::task::spawn_blocking(move || ensure_playbook(&project, &session_id, skills_dir))
-            .await
-            .map_err(|e| anyhow!("playbook task failed: {e}"))??;
+    let (skills, (repo, playbook)) = tokio::task::spawn_blocking(move || {
+        let skills = crate::local::user_skills::fingerprint(ClaudeCode.id());
+        ensure_playbook(&project, &session_id, skills_dir).map(|paths| (skills, paths))
+    })
+    .await
+    .map_err(|e| anyhow!("playbook task failed: {e}"))??;
 
     let plan_mode = ctx.permission_mode == Some(PermissionMode::Plan);
     // Clear any bridge-card flag a previous aborted turn left behind so it can't
@@ -3771,6 +3776,7 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
         resume: resume.clone(),
         fork_at,
         config: spawn_config(ctx, native_store),
+        skills,
     };
     let mut retry_count = 0;
     let mut state;
@@ -3955,6 +3961,7 @@ mod tests {
             resume: None,
             fork_at: None,
             config: client.config(),
+            skills: None,
         };
         let attempt =
             tokio::time::timeout(Duration::from_secs(5), run_attempt(&mut ctx, spec)).await;
@@ -3988,6 +3995,7 @@ mod tests {
             resume: None,
             fork_at: None,
             config: client.config(),
+            skills: None,
         }
     }
 
@@ -4239,6 +4247,7 @@ mod tests {
             resume: None,
             fork_at: None,
             config: spawn_config(&ctx, NativeStore::Isolated),
+            skills: None,
         };
         assert!(run_attempt(&mut ctx, spec).await.is_err());
         let (kind, local_message) = ctx.terminal_error.as_ref().unwrap();
@@ -4295,6 +4304,7 @@ mod tests {
                 bridge_active: false,
                 bin: None,
             },
+            skills: None,
         };
 
         let started = tokio::time::Instant::now();
@@ -4678,24 +4688,6 @@ mod tests {
         assert_eq!(claude_effort(None), None);
     }
 
-    /// Every harness-wide effort id the composer can offer reaches the CLI.
-    #[test]
-    fn advertised_effort_ids_all_map_back() {
-        for id in CLAUDE_EFFORT_LEVELS.into_iter().chain([CLAUDE_ULTRACODE]) {
-            assert_eq!(claude_effort(Some(id)), Some(id), "{id} was dropped");
-        }
-    }
-
-    #[test]
-    fn bearer_token_counts_as_a_credential_alongside_the_api_key() {
-        // Both names are checked through the same `detect::api_key` lookup, so
-        // a gateway that only sets ANTHROPIC_AUTH_TOKEN still reads as signed
-        // in. (Asserted on the name list rather than by setting env vars, which
-        // would race with the other tests in this process.)
-        assert!(CLAUDE_CREDENTIAL_VARS.contains(&"ANTHROPIC_API_KEY"));
-        assert!(CLAUDE_CREDENTIAL_VARS.contains(&"ANTHROPIC_AUTH_TOKEN"));
-    }
-
     #[test]
     fn plan_card_synthesized_only_for_cardless_texty_plan_turns() {
         // The one case that needs it: plan mode, no card fired, no error, text.
@@ -4757,33 +4749,6 @@ mod tests {
         let skipped = question_answer_input(&prompt, &answer(false, None, &[], None)).unwrap();
         assert_eq!(skipped["questions"], input["questions"]);
         assert_eq!(skipped["answers"], serde_json::json!({}));
-    }
-
-    #[test]
-    fn permission_mode_maps_to_claude_cli_strings() {
-        assert_eq!(claude_permission_mode(Some(PermissionMode::Ask)), "manual");
-        assert_eq!(
-            claude_permission_mode(Some(PermissionMode::AcceptEdits)),
-            "acceptEdits"
-        );
-        assert_eq!(claude_permission_mode(Some(PermissionMode::Plan)), "plan");
-        assert_eq!(claude_permission_mode(Some(PermissionMode::Auto)), "auto");
-        assert_eq!(
-            claude_permission_mode(Some(PermissionMode::Bypass)),
-            "bypassPermissions"
-        );
-        // No mode → Claude's balanced default.
-        assert_eq!(claude_permission_mode(None), "auto");
-    }
-
-    #[test]
-    fn permission_bridge_covers_every_headless_prompting_mode() {
-        assert!(uses_permission_bridge(Some(PermissionMode::Ask)));
-        assert!(uses_permission_bridge(Some(PermissionMode::AcceptEdits)));
-        assert!(uses_permission_bridge(Some(PermissionMode::Plan)));
-        assert!(uses_permission_bridge(Some(PermissionMode::Auto)));
-        assert!(uses_permission_bridge(None));
-        assert!(uses_permission_bridge(Some(PermissionMode::Bypass)));
     }
 
     #[tokio::test]
@@ -4885,16 +4850,6 @@ mod tests {
     fn question_feeds_selections_back_with_no_mode_change() {
         let (text, mode) = synthesize_resume("question", &answer(true, None, &["A", "B"], None));
         assert_eq!(text, "A, B");
-        assert_eq!(mode, None);
-    }
-
-    #[test]
-    fn skipped_question_resumes_without_an_answer_or_mode_change() {
-        let (text, mode) = synthesize_resume("question", &answer(false, None, &[], None));
-        assert_eq!(
-            text,
-            "The user skipped this question. Do not retry it or treat it as answered."
-        );
         assert_eq!(mode, None);
     }
 

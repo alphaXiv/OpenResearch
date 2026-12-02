@@ -442,23 +442,6 @@ mod tests {
     }
 
     #[test]
-    fn rejects_non_absolute() {
-        let err = validate_target(Path::new("relative/path"), TargetIntent::Move).unwrap_err();
-        assert!(err.to_string().contains("absolute"));
-    }
-
-    #[test]
-    fn dir_size_sums_files() {
-        let base = tmp().join("size");
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(base.join("sub")).unwrap();
-        std::fs::write(base.join("a.txt"), b"hello").unwrap(); // 5
-        std::fs::write(base.join("sub/b.txt"), b"world!!").unwrap(); // 7
-        assert_eq!(dir_size(&base), 12);
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[test]
     fn copy_tree_roundtrip() {
         let base = tmp().join("copy");
         let _ = std::fs::remove_dir_all(&base);

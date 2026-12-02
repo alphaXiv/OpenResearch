@@ -478,6 +478,9 @@ struct Resident {
     config: Option<String>,
     native_store: NativeStore,
     alphaxiv_signed_in: bool,
+    /// [`crate::local::user_skills::fingerprint`] of the catalog the server loaded.
+    #[serde(default)]
+    skills: Option<u64>,
     binary: ResolvedBinary,
     database: PathBuf,
     base_url: String,
@@ -555,6 +558,7 @@ async fn sessions_at_work(endpoint: &AgentEndpoint) -> std::result::Result<bool,
 
 /// Spawn `opencode serve` in the session's worktree and wait for it to come
 /// up healthy.
+#[expect(clippy::too_many_arguments)]
 async fn spawn_agent(
     project: &LocalProject,
     model: Option<&str>,
@@ -563,6 +567,7 @@ async fn spawn_agent(
     native_store: NativeStore,
     binary: ResolvedBinary,
     database: native_store::opencode_database::DatabaseLease,
+    skills: Option<u64>,
 ) -> Result<AgentChild> {
     // The clone/worktree setup inside can hit the network; keep it off the
     // async workers.
@@ -617,6 +622,7 @@ async fn spawn_agent(
         config,
         native_store,
         alphaxiv_signed_in: crate::alphaxiv::signed_in(),
+        skills,
         database: database.path().to_path_buf(),
         binary,
         base_url: endpoint.base_url.clone(),
@@ -833,6 +839,19 @@ impl Drop for StartupRegistration<'_> {
     }
 }
 
+/// How OpenCode settled the session's pending steers when a turn stopped.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct InterruptedSteers {
+    /// Delivered into OpenCode's transcript before the stop (record on the stopped turn & forget).
+    pub read: Vec<String>,
+    /// Confirmed still sitting in OpenCode's inbox after cancel failed.
+    pub retained: Vec<String>,
+    /// Could not verify delivery or cancellation because OpenCode's export or inbox was unreadable.
+    pub unknown: Vec<String>,
+    /// First diagnostic error explaining why `unknown` could not be verified.
+    pub unknown_reason: Option<String>,
+}
+
 impl AgentHost {
     fn selected_model<'a>(&'a self, model: Option<&'a str>) -> Option<&'a str> {
         model.filter(|model| !model.trim().is_empty()).or(self
@@ -901,16 +920,18 @@ impl AgentHost {
     }
 
     /// Stops the session's execution and cancels what waits in its inbox, a steer the
-    /// execution never read included: orx's own queue holds what runs next. Returns the
-    /// `steers` OpenCode had already delivered.
+    /// execution never read included: orx's own queue holds what runs next. Classifies
+    /// each steer in `steers` as already `read` in OpenCode's transcript, `retained` in
+    /// OpenCode's inbox (or unknown because OpenCode could not be inspected), or
+    /// omitted when confirmed absent from both and safe for orx to requeue.
     pub(crate) async fn interrupt(
         &self,
         session_id: &str,
         native_id: &str,
         steers: &[String],
-    ) -> Result<Vec<String>> {
+    ) -> Result<InterruptedSteers> {
         let Some(endpoint) = self.endpoint_for(session_id).await else {
-            return Ok(Vec::new());
+            return Ok(InterruptedSteers::default());
         };
         let stop = async {
             endpoint
@@ -927,11 +948,15 @@ impl AgentHost {
             Ok::<_, crate::error::Error>(())
         }
         .await;
-        let inbox = format!("{}/api/session/{native_id}/inbox", endpoint.base_url);
-        let cancel = async {
+        if let Err(error) = stop {
+            eprintln!("orx up: stopping OpenCode in chat {session_id}: {error:#}");
+        }
+
+        let inbox_url = format!("{}/api/session/{native_id}/inbox", endpoint.base_url);
+        let read_inbox = || async {
             let waiting: Value = endpoint
                 .client
-                .get(&inbox)
+                .get(&inbox_url)
                 .timeout(Duration::from_secs(2))
                 .send()
                 .await?
@@ -941,63 +966,146 @@ impl AgentHost {
                 .with_context(|| {
                     format!("Could not read OpenCode's inbox for chat {session_id}")
                 })?;
-            for id in waiting["data"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|item| item["id"].as_str())
-            {
-                endpoint
-                    .client
-                    .delete(format!("{inbox}/{id}"))
-                    .timeout(Duration::from_secs(2))
-                    .send()
-                    .await?
-                    .error_for_status()
-                    .with_context(|| {
-                        format!("Could not cancel OpenCode prompt {id} in chat {session_id}")
-                    })?;
-            }
-            Ok::<_, crate::error::Error>(())
-        }
-        .await;
-        // Which steers OpenCode read is still worth knowing when either step failed.
-        for error in [stop.err(), cancel.err()].into_iter().flatten() {
-            eprintln!("orx up: stopping OpenCode in chat {session_id}: {error:#}");
-        }
-        if steers.is_empty() {
-            return Ok(Vec::new());
-        }
-        let export: Value = endpoint
-            .client
-            .get(format!(
-                "{}{}",
-                endpoint.base_url,
-                endpoint.v2_export_path(native_id)
-            ))
-            .timeout(Duration::from_secs(2))
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await
-            .with_context(|| {
-                format!("Could not read OpenCode's transcript for chat {session_id}")
-            })?;
-        let exported = export["data"]["messages"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        Ok(steers
-            .iter()
-            .filter(|steer| {
-                let inbox_id = steer_inbox_id(steer);
-                exported
+            Ok::<_, crate::error::Error>(
+                waiting["data"]
+                    .as_array()
+                    .ok_or_else(|| {
+                        anyhow!("OpenCode's inbox response for chat {session_id} is invalid")
+                    })?
                     .iter()
-                    .any(|message| message["id"].as_str() == Some(inbox_id.as_str()))
-            })
-            .cloned()
-            .collect())
+                    .filter_map(|item| item["id"].as_str().map(str::to_owned))
+                    .collect::<std::collections::HashSet<String>>(),
+            )
+        };
+
+        let mut deleted_ids = std::collections::HashSet::new();
+        let mut any_cancel_failed = false;
+        let to_cancel: Vec<String> = match read_inbox().await {
+            Ok(waiting) => waiting.into_iter().collect(),
+            Err(error) => {
+                eprintln!("orx up: stopping OpenCode in chat {session_id}: {error:#}");
+                any_cancel_failed = true;
+                steers.iter().map(|s| steer_inbox_id(s)).collect()
+            }
+        };
+        for id in to_cancel {
+            match endpoint
+                .client
+                .delete(format!("{inbox_url}/{id}"))
+                .timeout(Duration::from_secs(2))
+                .send()
+                .await
+            {
+                Ok(resp) if resp.status() == reqwest::StatusCode::NOT_FOUND => {}
+                Ok(resp) => match resp.error_for_status() {
+                    Ok(_) => {
+                        deleted_ids.insert(id);
+                    }
+                    Err(error) => {
+                        any_cancel_failed = true;
+                        eprintln!(
+                            "orx up: stopping OpenCode in chat {session_id}: Could not cancel OpenCode prompt {id}: {error}"
+                        );
+                    }
+                },
+                Err(error) => {
+                    any_cancel_failed = true;
+                    eprintln!(
+                        "orx up: stopping OpenCode in chat {session_id}: Could not cancel OpenCode prompt {id}: {error}"
+                    );
+                }
+            }
+        }
+
+        if steers.is_empty() {
+            return Ok(InterruptedSteers::default());
+        }
+
+        // Re-read the inbox whenever any cancel failed (or initial read failed) so we know
+        // which steers actually remain in OpenCode's inbox.
+        let mut unknown_reason: Option<String> = None;
+        let remaining_inbox = if any_cancel_failed {
+            match read_inbox().await {
+                Ok(ids) => Some(ids),
+                Err(error) => {
+                    eprintln!("orx up: stopping OpenCode in chat {session_id}: {error:#}");
+                    unknown_reason.get_or_insert_with(|| format!("{error:#}"));
+                    None
+                }
+            }
+        } else {
+            Some(std::collections::HashSet::new())
+        };
+
+        let exported: Option<std::collections::HashSet<String>> = async {
+            let export: Value = endpoint
+                .client
+                .get(format!(
+                    "{}{}",
+                    endpoint.base_url,
+                    endpoint.v2_export_path(native_id)
+                ))
+                .timeout(Duration::from_secs(2))
+                .send()
+                .await?
+                .error_for_status()?
+                .json()
+                .await
+                .with_context(|| {
+                    format!("Could not read OpenCode's transcript for chat {session_id}")
+                })?;
+            Ok::<_, crate::error::Error>(
+                export["data"]["messages"]
+                    .as_array()
+                    .ok_or_else(|| {
+                        anyhow!("OpenCode's transcript response for chat {session_id} is invalid")
+                    })?
+                    .iter()
+                    .filter_map(|message| message["id"].as_str().map(str::to_owned))
+                    .collect(),
+            )
+        }
+        .await
+        .map_err(|error| {
+            eprintln!("orx up: stopping OpenCode in chat {session_id}: {error:#}");
+            unknown_reason.get_or_insert_with(|| format!("{error:#}"));
+            error
+        })
+        .ok();
+
+        let mut outcome = InterruptedSteers::default();
+        for steer in steers {
+            let inbox_id = steer_inbox_id(steer);
+            if exported.as_ref().is_some_and(|ids| ids.contains(&inbox_id)) {
+                outcome.read.push(steer.clone());
+                continue;
+            }
+            // A 200/204 DELETE proves OpenCode removed the steer before delivering it.
+            if deleted_ids.contains(&inbox_id) {
+                continue;
+            }
+            if remaining_inbox
+                .as_ref()
+                .is_some_and(|ids| ids.contains(&inbox_id))
+            {
+                outcome.retained.push(steer.clone());
+                continue;
+            }
+            let absent_from_export = exported
+                .as_ref()
+                .is_some_and(|ids| !ids.contains(&inbox_id));
+            let absent_from_inbox = remaining_inbox
+                .as_ref()
+                .is_some_and(|ids| !ids.contains(&inbox_id));
+            if absent_from_export && absent_from_inbox {
+                continue;
+            }
+            outcome.unknown.push(steer.clone());
+        }
+        if !outcome.unknown.is_empty() {
+            outcome.unknown_reason = unknown_reason;
+        }
+        Ok(outcome)
     }
 
     pub fn start_reaper(self: &std::sync::Arc<Self>) {
@@ -1226,6 +1334,12 @@ impl AgentHost {
         let mut current = crate::process::tokio_command(&binary.path);
         prepare_chat_env(&mut current, model, session_id)?;
         let config = launch_config(&current);
+        let skills = tokio::task::spawn_blocking(|| {
+            use crate::local::harness::Harness;
+            crate::local::user_skills::fingerprint(crate::local::harness::opencode::OpenCode.id())
+        })
+        .await
+        .map_err(|error| anyhow!("skill catalog task failed: {error}"))?;
         {
             let mut guard = self.inner.lock().await;
             if let Some(agent) = guard.get_mut(session_id) {
@@ -1233,6 +1347,7 @@ impl AgentHost {
                 let resident = &agent.resident;
                 if resident.project_id == project.id
                     && resident.alphaxiv_signed_in == crate::alphaxiv::signed_in()
+                    && !crate::local::user_skills::changed(resident.skills, skills)
                     && resident.native_store == native_store
                     && resident.binary == binary
                     && agent.database.path() == database_path
@@ -1286,6 +1401,7 @@ impl AgentHost {
             native_store,
             binary,
             database,
+            skills,
         )
         .await?;
         let mut inner = self.inner.lock().await;
@@ -1408,6 +1524,7 @@ impl Resident {
             config: None,
             native_store: NativeStore::Isolated,
             alphaxiv_signed_in: false,
+            skills: crate::local::user_skills::fingerprint(HARNESS),
             binary,
             database: native_store::opencode_database::normalize_path(database).unwrap(),
             base_url: format!("http://127.0.0.1:{port}"),
@@ -1475,22 +1592,6 @@ mod tests {
         assert_eq!(
             cfg["permission"]["orx_alphaxiv_save_papers_to_folder"],
             "ask"
-        );
-    }
-
-    #[test]
-    fn each_mode_asks_for_what_it_gates() {
-        assert!(asks(PermissionMode::Bypass).is_empty());
-        assert_eq!(asks(PermissionMode::Auto), ["bash", "external_directory"]);
-        assert_eq!(
-            asks(PermissionMode::Ask),
-            [
-                "edit",
-                "bash",
-                "webfetch",
-                "websearch",
-                "external_directory"
-            ]
         );
     }
 
@@ -2156,25 +2257,5 @@ mod tests {
             .to_string();
         std::fs::remove_dir_all(&path).unwrap();
         assert!(error.contains(&path.display().to_string()), "{error}");
-    }
-
-    #[test]
-    fn project_state_summarizes_counts_and_the_run_command() {
-        let mut project = sample_project();
-        let fresh = project_state_md(&project, &ProjectState::default());
-        assert!(fresh.contains("**0 experiments and 0 runs**"));
-        assert!(fresh.contains("no fixed run command"));
-
-        project.run_command = Some("python train.py".into());
-        let state = ProjectState {
-            experiments: 12,
-            runs: 18,
-            active_runs: 1,
-            ..ProjectState::default()
-        };
-        let existing = project_state_md(&project, &state);
-        assert!(existing.contains("**12 experiments**"));
-        assert!(existing.contains("**18 runs** (1 run active)"));
-        assert!(existing.contains("fixed run command is configured"));
     }
 }

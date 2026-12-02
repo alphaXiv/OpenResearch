@@ -239,9 +239,11 @@ export function ModelList({
   };
 
   // A new search starts at the top, and so does the list it leaves.
+  const spyLatest = useRef(spy);
+  spyLatest.current = spy;
   useLayoutEffect(() => {
     if (listRef.current) listRef.current.scrollTop = 0;
-    spy();
+    spyLatest.current();
   }, [filter]);
 
   // A star adds its row to Favorites above, or takes it away: the row stays under the pointer.
@@ -276,7 +278,7 @@ export function ModelList({
   };
 
   const toggle = (id: string, open = !isOpen(id)) => {
-    if (id === OLDER) return setOlderOpen(open);
+    if (id === OLDER) { setOlderOpen(open); return; }
     const next = new Set(collapsed);
     if (open) next.delete(id);
     else next.add(id);
@@ -437,7 +439,7 @@ function ModelRow({ line, agents, selected, entry, onLeave, currentAgent, select
   onPick: (line: PickerLine, agent: PickerAgent) => void;
   onToggleFavorite: (family: string, event: MouseEvent<HTMLElement>) => void;
 }) {
-  const free = line.offers[0].model.free;
+  const { free } = line.offers[0].model;
   const name = lineName(line);
   const spoken = free ? `${name}, ${m.model_picker_free()}` : name;
   const auto = autoAgent(line, agents, currentAgent);
@@ -445,7 +447,7 @@ function ModelRow({ line, agents, selected, entry, onLeave, currentAgent, select
   const along = (event: KeyboardEvent<HTMLElement>) => {
     const step = inlineStep(event);
     if (!step) return;
-    const stops = [...event.currentTarget.closest("[data-row]")!.querySelectorAll<HTMLElement>("[data-nav], [data-agent]")];
+    const stops: (HTMLElement | undefined)[] = [...event.currentTarget.closest("[data-row]")!.querySelectorAll<HTMLElement>("[data-nav], [data-agent]")];
     const next = stops[stops.indexOf(event.currentTarget) + step];
     if (!next && !(step < 0 && onLeave(event.currentTarget))) return;
     event.preventDefault();

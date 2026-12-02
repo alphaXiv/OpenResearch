@@ -178,7 +178,7 @@ export function StatusReport({ sessionId, onOpenFile, onOpenRunPage, onOpenSetti
   const rest = lineEnd < 0 ? "" : body.slice(lineEnd + 1).trim();
   const written = report.body !== null;
   const needs = report.writing ? null : report.needsModel;
-  const version = report.version;
+  const { version } = report;
   const folded = written && !expanded && !needs;
   const renderedHeight = height === null ? undefined : Math.min(Math.max(height, MIN_HEIGHT), heightLimit);
   // By value: the rollback after a refusal restores an equal copy, not the same object.

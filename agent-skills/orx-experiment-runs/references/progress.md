@@ -16,7 +16,9 @@ process reports and each row counts once per process.
 
 `orx_run.py` flushes a non-finite measure at once, says on stderr when orx will
 ignore something it printed (a boolean, a list, a name like `val/loss`), and
-never marks a run finished. Resume from a checkpoint with
+never marks a run finished. It never raises into the training: a call it can't
+honour (a bad plan, a measure JSON can't hold, a name it doesn't have) is said
+once on stderr and dropped. Resume from a checkpoint with
 `progress(total=5000, start=3000)`.
 
 ## Stages run by a shell script

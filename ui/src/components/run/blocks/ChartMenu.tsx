@@ -3,7 +3,7 @@ import { Check } from "lucide-react";
 import { useContext, useId, useRef, useState, type ReactElement, type RefObject } from "react";
 import { autoDir, fmtNumber } from "../../../i18n";
 import { m } from "../../../paraglide/messages.js";
-import type { ChartBlock, ChartEdit, RunMonitor, ViewBlock } from "../../../runMonitor/types";
+import type { ChartBlock, ChartEdit, RunMonitor, Signals, ViewBlock } from "../../../runMonitor/types";
 import { useWorkspace } from "../../../workspace";
 import { WorkspaceDomContext } from "../../../WorkspaceDom";
 import { cn } from "../../ui/cn";
@@ -132,13 +132,14 @@ export function ChartMenu({ monitor, block, limits, trigger, anchor, onOpen }: {
             })}
             <ContextMenu.Separator className={MENU_SEPARATOR} />
             {smoothable ? block.chart.map((signal) => {
-              const weight = monitor.view.signals[signal]?.smooth ?? 0;
+              const { signals }: { signals: Partial<Signals> } = monitor.view;
+              const weight = signals[signal]?.smooth ?? 0;
               const options = levels.some(({ value }) => value === weight)
                 ? levels
                 : [...levels, { value: weight, label: m.run_chart_smoothing_custom({ weight: fmtNumber(weight) }) }];
               return <Choices
                 key={signal}
-                label={block.chart.length > 1 ? m.run_chart_smoothing_signal({ signal: autoDir(monitor.view.signals[signal]?.label ?? signal) }) : m.run_chart_smoothing()}
+                label={block.chart.length > 1 ? m.run_chart_smoothing_signal({ signal: autoDir(signals[signal]?.label ?? signal) }) : m.run_chart_smoothing()}
                 value={weight}
                 options={options}
                 busy={busy}

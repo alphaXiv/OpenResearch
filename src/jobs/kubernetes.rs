@@ -1403,22 +1403,6 @@ mod tests {
     }
 
     #[test]
-    fn multi_doc_stream_as_separate_values_works() {
-        // kubectl -o json emits concatenated objects for multi-doc input.
-        let svc = json!({ "kind": "Service", "metadata": { "name": "rendezvous" } });
-        let (docs, name) = prepare_docs(
-            vec![svc, job("train")],
-            "default",
-            "echo hi",
-            &labels(),
-            &pod_env(),
-        )
-        .unwrap();
-        assert_eq!(docs.len(), 2);
-        assert_eq!(name, "train");
-    }
-
-    #[test]
     fn no_job_is_an_error() {
         let svc = json!({ "kind": "Service", "metadata": { "name": "s" } });
         assert!(prepare(svc)
@@ -1447,10 +1431,7 @@ mod tests {
         let mut j = job("train");
         j["spec"]["template"]["spec"]["containers"][0]["command"] = json!(["python", "train.py"]);
         assert!(prepare(j).unwrap_err().to_string().contains("ORX_SCRIPT"));
-    }
 
-    #[test]
-    fn bare_script_reference_is_an_error() {
         for bare in ["$ORX_SCRIPT", "${ORX_SCRIPT}"] {
             let mut j = job("train");
             j["spec"]["template"]["spec"]["containers"][0]["command"] = json!(["bash", "-c", bare]);

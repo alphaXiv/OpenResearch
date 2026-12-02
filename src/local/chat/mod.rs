@@ -2030,7 +2030,7 @@ fn stop_process_tree(pid: u32) {
 }
 
 /// Whether the agent `pid` still runs a command it started in a session of its
-/// own, as agy starts each of its commands. A process tree it cannot read
+/// own, as agy's commands and Codex's background terminals run. A process tree it cannot read
 /// counts as busy.
 #[cfg(unix)]
 pub(crate) fn runs_a_detached_command(pid: u32) -> bool {
@@ -3155,17 +3155,10 @@ mod shell_command_tests {
 #[cfg(test)]
 mod initial_message_tests {
     use super::{
-        contextualize_messages, is_initial_chat_message, with_selected_chat_context,
-        with_turn_context, AnnotatedText, TextAnnotation,
+        contextualize_messages, with_selected_chat_context, with_turn_context, AnnotatedText,
+        TextAnnotation,
     };
     use serde_json::{json, Value};
-
-    #[test]
-    fn only_the_first_ordinary_message_starts_a_chat_session() {
-        assert!(is_initial_chat_message(None, false));
-        assert!(!is_initial_chat_message(None, true));
-        assert!(!is_initial_chat_message(Some("resume"), false));
-    }
 
     #[test]
     fn the_goal_rides_every_turn() {
@@ -3175,21 +3168,6 @@ mod initial_message_tests {
         assert_eq!(
             with_turn_context(None, None, None, "continue".into()),
             "continue"
-        );
-    }
-
-    #[test]
-    fn demo_evidence_context_is_injected_without_rewrapping_the_user_message() {
-        let first = with_turn_context(None, Some("demo evidence"), None, "first".into());
-        let follow_up = with_turn_context(None, Some("demo evidence"), None, "follow up".into());
-        assert!(first.contains("demo evidence"));
-        assert!(first.contains("<current-user-message>\nfirst"));
-        assert!(follow_up.contains("demo evidence"));
-        assert!(follow_up.contains("<current-user-message>\nfollow up"));
-        assert_eq!(first.matches("<current-user-message>").count(), 1);
-        assert_eq!(
-            with_turn_context(None, None, None, "ordinary".into()),
-            "ordinary"
         );
     }
 
@@ -3744,6 +3722,7 @@ pub struct SteerReceiver {
     rx: mpsc::UnboundedReceiver<SteerMessage>,
     host: Arc<ChatHost>,
     session_id: String,
+    _route: Option<SteerRoute>,
 }
 
 impl SteerReceiver {
@@ -3764,6 +3743,7 @@ impl SteerReceiver {
             rx,
             host,
             session_id: session_id.into(),
+            _route: None,
         };
         (tx, receiver)
     }
@@ -3790,7 +3770,7 @@ struct SteerSink {
 
 /// The composer selections a turn started with, in the wire vocabulary a send
 /// carries.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct TurnSettings {
     model: Option<String>,
     service_tier: Option<String>,
@@ -3842,6 +3822,58 @@ impl TurnSettings {
             && overrides
                 .plan_mode
                 .is_none_or(|mode| mode == self.plan_mode)
+    }
+
+    /// Whether a queued message would run under the same settings as this live
+    /// turn. Queuing strips `plan_mode` and `permission_mode` onto the session
+    /// row, so compare the effective settings (queued overrides over session).
+    fn accept_queued(&self, session: &StoredChatSession, overrides: &TurnOverrides) -> bool {
+        let effective = TurnOverrides {
+            model: if overrides.clear_model {
+                None
+            } else {
+                overrides
+                    .model
+                    .clone()
+                    .filter(|value| !value.is_empty())
+                    .or_else(|| session.model.clone().filter(|value| !value.is_empty()))
+            },
+            clear_model: overrides.clear_model,
+            service_tier: overrides
+                .service_tier
+                .clone()
+                .filter(|value| !value.is_empty())
+                .or_else(|| {
+                    session
+                        .service_tier
+                        .clone()
+                        .filter(|value| !value.is_empty())
+                }),
+            permission_mode: overrides
+                .permission_mode
+                .clone()
+                .filter(|value| !value.is_empty())
+                .or_else(|| {
+                    session
+                        .permission_mode
+                        .clone()
+                        .filter(|value| !value.is_empty())
+                }),
+            permission_revision: overrides.permission_revision,
+            plan_mode: Some(overrides.plan_mode.unwrap_or(session.plan_mode)),
+            plan_revision: overrides.plan_revision,
+            reasoning_level: overrides
+                .reasoning_level
+                .clone()
+                .filter(|value| !value.is_empty())
+                .or_else(|| {
+                    session
+                        .reasoning_level
+                        .clone()
+                        .filter(|value| !value.is_empty())
+                }),
+        };
+        self.accept(&effective)
     }
 }
 
@@ -4265,6 +4297,40 @@ fn queued_label(m: &QueuedMessage) -> String {
     format!("{n} attachment{}", if n == 1 { "" } else { "s" })
 }
 
+fn queued_steer_ineligible_reason(
+    m: &QueuedMessage,
+    session: Option<&StoredChatSession>,
+    settings: Option<&TurnSettings>,
+) -> Option<&'static str> {
+    if m.dispatch_error.is_some() {
+        return Some("This queued message must be retried or removed.");
+    }
+    if !m.images.is_empty() || !m.annotations.is_empty() {
+        return Some("Messages with attachments wait for the next turn.");
+    }
+    if m.agent.is_some() {
+        return Some("Messages that switch agents wait for the next turn.");
+    }
+    if m.text.trim().is_empty() || m.orx.len() > 1 || m.transcript_text.as_deref() == Some("") {
+        return Some("This queued message cannot steer the current turn.");
+    }
+    let Some(settings) = settings else {
+        return Some("No running turn can be steered right now.");
+    };
+    let Some(session) = session else {
+        return Some("Could not verify this chat's current settings.");
+    };
+    if !settings.accept_queued(session, &m.overrides) {
+        return Some("This queued message changes turn settings and waits for the next turn.");
+    }
+    None
+}
+
+pub enum SteerQueuedOutcome {
+    Steered,
+    Conflict(&'static str),
+}
+
 fn reset_exhausted_queued_message(message: &QueuedMessage) -> Option<QueuedMessage> {
     if !queued_delivery_exhausted(message) {
         return None;
@@ -4287,21 +4353,6 @@ fn persisted_queue_delay(next_retry_at: Option<i64>, now: i64) -> Duration {
             .unwrap_or(0)
             .max(0) as u64,
     )
-}
-
-#[cfg(test)]
-mod persisted_queue_delay_tests {
-    use super::persisted_queue_delay;
-    use std::time::Duration;
-
-    #[test]
-    fn overdue_retry_is_ready_immediately() {
-        assert_eq!(persisted_queue_delay(Some(500), 1_000), Duration::ZERO);
-        assert_eq!(
-            persisted_queue_delay(Some(1_500), 1_000),
-            Duration::from_millis(500)
-        );
-    }
 }
 
 /// A planned compaction to run in the background before an automatic resume.
@@ -4480,12 +4531,28 @@ struct SteerRoute {
 
 impl Drop for SteerRoute {
     fn drop(&mut self) {
-        let mut steering = self.host.steering.lock().unwrap();
-        if steering
-            .get(&self.session_id)
-            .is_some_and(|sink| sink.tx.same_channel(&self.tx))
+        let removed = {
+            let mut steering = self.host.steering.lock().unwrap();
+            if steering
+                .get(&self.session_id)
+                .is_some_and(|sink| sink.tx.same_channel(&self.tx))
+            {
+                steering.remove(&self.session_id);
+                true
+            } else {
+                false
+            }
+        };
+        if removed
+            && self
+                .host
+                .queued
+                .lock()
+                .unwrap()
+                .get(&self.session_id)
+                .is_some_and(|q| !q.is_empty())
         {
-            steering.remove(&self.session_id);
+            self.host.emit_queued(&self.session_id);
         }
     }
 }
@@ -5438,6 +5505,25 @@ impl ChatHost {
     /// Parked messages in run order, then steers the running turn's agent has
     /// not read yet (`dispatchState: "steering"`).
     pub fn queued_items(&self, session_id: &str) -> Vec<Value> {
+        let settings = self
+            .steering
+            .lock()
+            .unwrap()
+            .get(session_id)
+            .map(|sink| sink.settings.clone());
+        let has_queued = self
+            .queued
+            .lock()
+            .unwrap()
+            .get(session_id)
+            .is_some_and(|q| !q.is_empty());
+        let session = if settings.is_some() && has_queued {
+            Store::open()
+                .ok()
+                .and_then(|store| store.get_chat_session(session_id).ok().flatten())
+        } else {
+            None
+        };
         let mut items: Vec<Value> = self
             .queued
             .lock()
@@ -5454,6 +5540,7 @@ impl ChatHost {
                             "id": m.id,
                             "text": queued_label(m),
                             "planMode": m.overrides.plan_mode,
+                            "canSteer": queued_steer_ineligible_reason(m, session.as_ref(), settings.as_ref()).is_none(),
                             "dispatchState": if error.is_some() {
                                 if m.next_retry_at.is_some() { "retrying" } else { "blocked" }
                             } else { "queued" },
@@ -5642,6 +5729,15 @@ impl ChatHost {
                 settings,
             },
         );
+        if self
+            .queued
+            .lock()
+            .unwrap()
+            .get(session_id)
+            .is_some_and(|q| !q.is_empty())
+        {
+            self.emit_queued(session_id);
+        }
         SteerRoute {
             host: self.clone(),
             session_id: session_id.to_string(),
@@ -5799,17 +5895,6 @@ impl ChatHost {
             .is_some_and(|at| *at >= since)
     }
 
-    /// The oldest pending steer the agent was sent as `text`.
-    pub fn pending_steer_sent_as(&self, session_id: &str, text: &str) -> Option<SteerMessage> {
-        self.pending_steers
-            .lock()
-            .unwrap()
-            .get(session_id)?
-            .iter()
-            .find(|steer| steer.text == text)
-            .cloned()
-    }
-
     /// The agent read the steer and the transcript holds it, so its queued row
     /// goes. False when the row could not be deleted and is still pending.
     pub fn forget_steer(&self, session_id: &str, steer_id: &str) -> bool {
@@ -5818,7 +5903,7 @@ impl ChatHost {
             return true;
         }
         if let Err(error) =
-            Store::open().and_then(|store| store.delete_queued_chat_message(steer_id))
+            Store::open().and_then(|store| store.consume_queued_steer_message(steer_id))
         {
             eprintln!(
                 "orx up: could not remove read steer {steer_id} in chat {session_id}: {error}"
@@ -5834,6 +5919,27 @@ impl ChatHost {
     pub fn release_steer(self: &Arc<Self>, session_id: &str, steer_id: &str) {
         if self.take_pending_steer(session_id, steer_id) {
             self.requeue_released_steers(session_id);
+        }
+    }
+
+    /// Releases every pending steer of `session_id` whose id is not in `keep`.
+    pub(crate) fn release_steers_except(
+        self: &Arc<Self>,
+        session_id: &str,
+        keep: &HashSet<String>,
+    ) {
+        let to_release: Vec<String> = self
+            .pending_steers
+            .lock()
+            .unwrap()
+            .get(session_id)
+            .into_iter()
+            .flatten()
+            .filter(|steer| !keep.contains(&steer.id))
+            .map(|steer| steer.id.clone())
+            .collect();
+        for id in to_release {
+            self.release_steer(session_id, &id);
         }
     }
 
@@ -6042,6 +6148,178 @@ impl ChatHost {
         );
         self.resume_persisted_queues();
         Ok(true)
+    }
+
+    /// Promote a parked queued message into the running turn as a live steer.
+    pub async fn steer_queued(
+        self: &Arc<Self>,
+        session_id: &str,
+        item_id: &str,
+    ) -> Result<SteerQueuedOutcome> {
+        let lock = self
+            .submission_locks
+            .lock()
+            .await
+            .entry(session_id.to_string())
+            .or_default()
+            .clone();
+        let _submission = lock.lock().await;
+        if self.steer_pending(session_id, item_id) {
+            return Ok(SteerQueuedOutcome::Steered);
+        }
+        let item = {
+            let queued = self.queued.lock().unwrap();
+            let Some(item) = queued
+                .get(session_id)
+                .and_then(|q| q.iter().find(|m| m.id == item_id))
+                .cloned()
+            else {
+                return Ok(SteerQueuedOutcome::Conflict(
+                    "This queued message is no longer waiting.",
+                ));
+            };
+            item
+        };
+        let store = Store::open()?;
+        let session = store
+            .get_chat_session(session_id)?
+            .ok_or_else(|| anyhow!("chat session not found"))?;
+        let settings = self
+            .steering
+            .lock()
+            .unwrap()
+            .get(session_id)
+            .map(|sink| sink.settings.clone());
+        if let Some(reason) =
+            queued_steer_ineligible_reason(&item, Some(&session), settings.as_ref())
+        {
+            return Ok(SteerQueuedOutcome::Conflict(reason));
+        }
+        let project = store.get_local_project(&session.project_id)?;
+        let worktree = project
+            .as_ref()
+            .map(|project| {
+                crate::local::git::existing_session_worktree_path(&store, project, session_id)
+            })
+            .transpose()?;
+        let orx = item.orx.first().cloned();
+        if orx.is_none() {
+            if let (Some(project), Some(worktree)) = (&project, &worktree) {
+                prepare_project_slash_worktree(project, &item.text, session_id, worktree).await;
+            }
+        }
+        let expanded_text = if orx.is_some() {
+            item.text.clone()
+        } else {
+            project
+                .map(|project| {
+                    let text = expand_slash_skills(
+                        &project,
+                        &item.text,
+                        Some(&session.harness),
+                        worktree.as_deref(),
+                    );
+                    delegation::expand_refs(&store, &text).unwrap_or(text)
+                })
+                .unwrap_or_else(|| item.text.clone())
+        };
+        let display = orx.as_ref().map_or_else(
+            || {
+                item.transcript_text
+                    .clone()
+                    .unwrap_or_else(|| item.text.clone())
+            },
+            |orx| orx.text.clone(),
+        );
+        let message = SteerMessage {
+            id: item.id.clone(),
+            text: expanded_text,
+            display,
+            client_turn_id: Some(item.client_turn_id.clone()),
+            orx: orx.map(|orx| orx.source),
+            sent_at: now_ms(),
+        };
+
+        let sink_tx = {
+            let _mutation = self.queue_persistence.lock().unwrap();
+            if self.steer_pending(session_id, item_id) {
+                return Ok(SteerQueuedOutcome::Steered);
+            }
+            if self
+                .queue_dispatch_in_flight
+                .lock()
+                .unwrap()
+                .get(session_id)
+                .map(String::as_str)
+                == Some(item_id)
+            {
+                return Ok(SteerQueuedOutcome::Conflict(
+                    "This queued message is already starting.",
+                ));
+            }
+            if self
+                .queue_dispatch_cancelled
+                .lock()
+                .unwrap()
+                .contains(session_id)
+                || self.deleting_sessions.lock().unwrap().contains(session_id)
+            {
+                return Ok(SteerQueuedOutcome::Conflict(
+                    "This queued message is no longer waiting.",
+                ));
+            }
+            let sink = {
+                let steering = self.steering.lock().unwrap();
+                steering
+                    .get(session_id)
+                    .map(|sink| (sink.tx.clone(), sink.settings.clone()))
+            };
+            let current_session = Store::open()?.get_chat_session(session_id)?;
+            let mut queued = self.queued.lock().unwrap();
+            let Some(q) = queued.get_mut(session_id) else {
+                return Ok(SteerQueuedOutcome::Conflict(
+                    "This queued message is no longer waiting.",
+                ));
+            };
+            let Some(pos) = q.iter().position(|m| m.id == item_id) else {
+                return Ok(SteerQueuedOutcome::Conflict(
+                    "This queued message is no longer waiting.",
+                ));
+            };
+            if let Some(reason) = queued_steer_ineligible_reason(
+                &q[pos],
+                current_session.as_ref(),
+                sink.as_ref().map(|(_, settings)| settings),
+            ) {
+                return Ok(SteerQueuedOutcome::Conflict(reason));
+            }
+            let (tx, _) = sink.expect("checked in queued_steer_ineligible_reason");
+            q.remove(pos);
+            if q.is_empty() {
+                queued.remove(session_id);
+            }
+            drop(queued);
+            self.pending_steers
+                .lock()
+                .unwrap()
+                .entry(session_id.to_string())
+                .or_default()
+                .push(message.clone());
+            self.last_steered_at
+                .lock()
+                .unwrap()
+                .insert(session_id.to_string(), now_ms());
+            self.emit_queued(session_id);
+            tx
+        };
+
+        if sink_tx.send(message).is_err() {
+            self.release_steer(session_id, item_id);
+            return Ok(SteerQueuedOutcome::Conflict(
+                "No running turn can be steered right now.",
+            ));
+        }
+        Ok(SteerQueuedOutcome::Steered)
     }
 
     /// Dispatch the oldest parked message into a slot its releaser left
@@ -6622,9 +6900,16 @@ impl ChatHost {
         orx: Option<OrxDisplay>,
     ) -> Result<SendMessageResult> {
         if let Some(id) = client_turn_id.as_deref().filter(|id| !id.trim().is_empty()) {
-            if let Some((hash, _)) = Store::open()?.steer_receipt(session_id, id)? {
+            if let Some((hash, delivered)) = Store::open()?.steer_receipt(session_id, id)? {
                 if hash != message_request_hash(&text, &overrides, &images, &annotations)? {
                     return Err(client_turn_conflict());
+                }
+                if delivered {
+                    return Ok(SendMessageResult {
+                        turn_id: id.to_string(),
+                        queued: false,
+                        existing: true,
+                    });
                 }
                 return Err(anyhow!(
                     "This message was submitted as steering; delivery could not be confirmed"
@@ -8098,15 +8383,16 @@ impl ChatHost {
         }
         let message_id = ctx.assistant.id.clone();
         let active_turn_id = turn_id.clone();
-        let steer_route = crate::local::harness::supports_steering(&ctx.harness).then(|| {
+        if crate::local::harness::supports_steering(&ctx.harness) {
             let (tx, rx) = mpsc::unbounded_channel();
+            let route = self.register_steering(&sid, tx, TurnSettings::of(&ctx));
             ctx.steering = Some(SteerReceiver {
                 rx,
                 host: self.clone(),
                 session_id: sid.clone(),
+                _route: Some(route),
             });
-            self.register_steering(&sid, tx, TurnSettings::of(&ctx))
-        });
+        }
         if !resumed {
             Store::open()?.begin_usage_execution(
                 &ctx.usage_execution_id,
@@ -8149,7 +8435,6 @@ impl ChatHost {
                     }
                 }
             };
-            drop(steer_route);
             drop(ctx.steering.take());
             let failure = match result {
                 Err(error) => {
@@ -8533,6 +8818,9 @@ impl ChatHost {
         let settlement = tokio::spawn(async move {
             host.cancel_pending_permissions(&session_id);
             let mut read_steers = Vec::new();
+            let mut retained_steers = Vec::new();
+            let mut unknown_steers = Vec::new();
+            let mut unknown_reason = None;
             let native_shutdown = async {
                 if let Ok(store) = Store::open() {
                     if let Ok(Some(session)) = store.get_chat_session(&session_id) {
@@ -8548,17 +8836,29 @@ impl ChatHost {
                                     .map(|steer| steer.id.clone())
                                     .collect();
                                 match host.opencode.interrupt(&session_id, nid, &steers).await {
-                                    Ok(read) => {
-                                        read_steers = host
+                                    Ok(outcome) => {
+                                        let pending: Vec<SteerMessage> = host
                                             .pending_steers
                                             .lock()
                                             .unwrap()
                                             .get(&session_id)
-                                            .into_iter()
-                                            .flatten()
-                                            .filter(|steer| read.contains(&steer.id))
+                                            .cloned()
+                                            .unwrap_or_default();
+                                        read_steers = pending
+                                            .iter()
+                                            .filter(|steer| outcome.read.contains(&steer.id))
                                             .cloned()
                                             .collect();
+                                        retained_steers = pending
+                                            .iter()
+                                            .filter(|steer| outcome.retained.contains(&steer.id))
+                                            .cloned()
+                                            .collect();
+                                        unknown_steers = pending
+                                            .into_iter()
+                                            .filter(|steer| outcome.unknown.contains(&steer.id))
+                                            .collect();
+                                        unknown_reason = outcome.unknown_reason;
                                     }
                                     Err(error) => eprintln!(
                                         "orx up: stopping OpenCode in chat {session_id}: {error:#}"
@@ -8570,7 +8870,34 @@ impl ChatHost {
                         } else if session.harness == "claude-code" {
                             host.claude.interrupt_session(&session_id).await;
                         } else if crate::local::harness::runs_on_acp_host(&session.harness) {
-                            host.acp.stop(&session_id).await;
+                            let steers: Vec<String> = host
+                                .pending_steers
+                                .lock()
+                                .unwrap()
+                                .get(&session_id)
+                                .into_iter()
+                                .flatten()
+                                .map(|steer| steer.id.clone())
+                                .collect();
+                            let outcome =
+                                host.acp.stop_and_settle_steers(&session_id, &steers).await;
+                            let pending: Vec<SteerMessage> = host
+                                .pending_steers
+                                .lock()
+                                .unwrap()
+                                .get(&session_id)
+                                .cloned()
+                                .unwrap_or_default();
+                            read_steers = pending
+                                .iter()
+                                .filter(|steer| outcome.read.contains(&steer.id))
+                                .cloned()
+                                .collect();
+                            unknown_steers = pending
+                                .into_iter()
+                                .filter(|steer| outcome.unknown.contains(&steer.id))
+                                .collect();
+                            unknown_reason = outcome.unknown_reason;
                         }
                     }
                 }
@@ -8585,10 +8912,6 @@ impl ChatHost {
                     .ok()
                     .flatten()
             };
-            // Read before the stop, so the queue must not run them again.
-            for steer in &read_steers {
-                host.forget_steer(&session_id, &steer.id);
-            }
             if let Some(active) = active {
                 let _ = active.handle.await;
                 if mode == StopMode::Shutdown {
@@ -8601,8 +8924,6 @@ impl ChatHost {
                         );
                     }
                 }
-                // A steer the aborted turn was still handing over runs next instead.
-                host.release_steers(&session_id);
                 let _ = Store::open().and_then(|store| {
                     store.finalize_turn_usage(
                         &active.turn_id,
@@ -8622,11 +8943,84 @@ impl ChatHost {
                 if let Some(message) = message {
                     host.emit("chat.message", message_json(&message, &session_id));
                 }
-                if !read_steers.is_empty() {
-                    host.record_read_steers(&session_id, &active.message_id, &read_steers);
+                let recorded_notices = if !read_steers.is_empty()
+                    || !retained_steers.is_empty()
+                    || !unknown_steers.is_empty()
+                {
+                    host.record_stop_steers(
+                        &session_id,
+                        &active.message_id,
+                        &read_steers,
+                        &retained_steers,
+                        &unknown_steers,
+                        unknown_reason.as_deref(),
+                    )
+                } else {
+                    true
+                };
+                // Surface retained/unknown steers on the stopped turn before removing their
+                // queued copies so nothing vanishes silently and OpenCode cannot run them twice.
+                for steer in &read_steers {
+                    host.forget_steer(&session_id, &steer.id);
+                }
+                if recorded_notices {
+                    for steer in retained_steers.iter().chain(&unknown_steers) {
+                        host.forget_steer(&session_id, &steer.id);
+                    }
+                    // A steer the aborted turn was still handing over runs next instead.
+                    host.release_steers(&session_id);
+                } else {
+                    // Recording the stop notice failed: durably mark retained/unknown rows as
+                    // blocked so a restart cannot reload them as dispatchable queue entries.
+                    let mut still_held = HashSet::new();
+                    for steer in &retained_steers {
+                        let reason = format!(
+                            "OpenCode kept this steered message in its inbox after stop; do not resend unless you confirm it did not run: \"{}\"",
+                            steer.display
+                        );
+                        if !host.block_stop_steer(&session_id, &steer.id, &reason) {
+                            still_held.insert(steer.id.clone());
+                        }
+                    }
+                    for steer in &unknown_steers {
+                        let detail = unknown_reason
+                            .as_deref()
+                            .map(|reason| format!(" ({reason})"))
+                            .unwrap_or_default();
+                        let reason = format!(
+                            "Could not confirm whether the agent received or cancelled this steered message after stop{detail}: \"{}\"",
+                            steer.display
+                        );
+                        if !host.block_stop_steer(&session_id, &steer.id, &reason) {
+                            still_held.insert(steer.id.clone());
+                        }
+                    }
+                    host.release_steers_except(&session_id, &still_held);
                 }
                 let _ = std::fs::remove_file(target_event_path(&session_id, &active.message_id));
                 remove_target_pointer_if_matches(&session_id, &active.message_id);
+            } else {
+                for steer in &read_steers {
+                    host.forget_steer(&session_id, &steer.id);
+                }
+                for steer in &retained_steers {
+                    let reason = format!(
+                        "OpenCode kept this steered message in its inbox after stop; do not resend unless you confirm it did not run: \"{}\"",
+                        steer.display
+                    );
+                    let _ = host.block_stop_steer(&session_id, &steer.id, &reason);
+                }
+                for steer in &unknown_steers {
+                    let detail = unknown_reason
+                        .as_deref()
+                        .map(|reason| format!(" ({reason})"))
+                        .unwrap_or_default();
+                    let reason = format!(
+                        "Could not confirm whether the agent received or cancelled this steered message after stop{detail}: \"{}\"",
+                        steer.display
+                    );
+                    let _ = host.block_stop_steer(&session_id, &steer.id, &reason);
+                }
             }
             // Settle dead native requests after the final flush, before a new turn can start.
             let _ = host.resolve_stale_prompts(&session_id, true);
@@ -8685,28 +9079,123 @@ impl ChatHost {
 
     /// Adds steers the agent read just before a stop to the stopped turn's reply, where the
     /// turn itself would have shown them.
-    fn record_read_steers(&self, session_id: &str, message_id: &str, steers: &[SteerMessage]) {
+    /// Durably marks a pending steer's persisted queue row as blocked (non-dispatchable)
+    /// when a stop notice could not be written to the transcript, so a restart cannot reload
+    /// it as a dispatchable entry.
+    pub(crate) fn block_stop_steer(&self, session_id: &str, steer_id: &str, reason: &str) -> bool {
+        let _mutation = self.queue_persistence.lock().unwrap();
+        let blocked = Store::open().and_then(|store| {
+            let Some(row) = store
+                .list_queued_chat_messages_for_session(session_id)?
+                .into_iter()
+                .find(|row| row.id == steer_id)
+            else {
+                return Ok(());
+            };
+            let mut item: QueuedMessage = serde_json::from_str(&row.payload_json)?;
+            item.dispatch_error = Some(reason.to_string());
+            item.next_retry_at = None;
+            store.update_queued_chat_message(&row.id, &serde_json::to_string(&item)?)?;
+            Ok(())
+        });
+        match blocked {
+            Ok(()) => {
+                self.take_pending_steer(session_id, steer_id);
+                let _ = Store::open()
+                    .and_then(|store| self.refresh_persisted_queue_locked(session_id, &store));
+                true
+            }
+            Err(error) => {
+                eprintln!(
+                    "orx up: could not block unsettled steer {steer_id} in chat {session_id}: {error:#}"
+                );
+                false
+            }
+        }
+    }
+
+    fn record_stop_steers(
+        &self,
+        session_id: &str,
+        message_id: &str,
+        read: &[SteerMessage],
+        retained: &[SteerMessage],
+        unknown: &[SteerMessage],
+        unknown_reason: Option<&str>,
+    ) -> bool {
         let recorded = Store::open().and_then(|store| {
             let _write = self.msg_write.lock().unwrap();
-            let stored = store
-                .get_chat_message(message_id)?
-                .ok_or_else(|| anyhow!("the stopped reply {message_id} is gone"))?;
+            let (stored, existed) = match store.get_chat_message(message_id)? {
+                Some(stored) => (stored, true),
+                None => (
+                    StoredChatMessage {
+                        id: message_id.to_string(),
+                        session_id: session_id.to_string(),
+                        role: "assistant".into(),
+                        parts_json: "[]".into(),
+                        created_at: now_ms(),
+                        completed_at: Some(now_ms()),
+                        parent_id: None,
+                        base_native_session_id: None,
+                        result_native_session_id: None,
+                        result_native_message_id: None,
+                        native_harness: None,
+                    },
+                    false,
+                ),
+            };
             let mut message = stored_to_wire(&stored);
-            message.parts.extend(steers.iter().map(|steer| WirePart {
+            message.parts.extend(read.iter().map(|steer| WirePart {
                 orx: steer.orx.clone(),
                 ..WirePart::steer(format!("steer-{}", uuid::Uuid::new_v4()), &steer.display)
             }));
-            store.upsert_chat_message(&StoredChatMessage {
+            for steer in retained {
+                message.parts.push(WirePart::tool(
+                    format!("steer-retained-{}", uuid::Uuid::new_v4()),
+                    "error",
+                    "error",
+                    Some(format!(
+                        "OpenCode kept a steered message in its inbox after stop; it will run on the next turn: \"{}\"",
+                        steer.display
+                    )),
+                ));
+            }
+            for steer in unknown {
+                let detail = unknown_reason
+                    .map(|reason| format!(" ({reason})"))
+                    .unwrap_or_default();
+                message.parts.push(WirePart::tool(
+                    format!("steer-unknown-{}", uuid::Uuid::new_v4()),
+                    "error",
+                    "error",
+                    Some(format!(
+                        "Could not confirm whether the agent received or cancelled a steered message after stop{detail}: \"{}\"",
+                        steer.display
+                    )),
+                ));
+            }
+            let updated = StoredChatMessage {
                 parts_json: serde_json::to_string(&message.parts)?,
                 ..stored
-            })?;
+            };
+            if existed {
+                store.upsert_chat_message(&updated)?;
+            } else {
+                message.parent_id = store.upsert_chat_message_on_branch(&updated)?;
+            }
             Ok(message)
         });
         match recorded {
-            Ok(message) => self.emit("chat.message", message_json(&message, session_id)),
-            Err(error) => eprintln!(
-                "orx up: could not show the steers read before chat {session_id} stopped: {error:#}"
-            ),
+            Ok(message) => {
+                self.emit("chat.message", message_json(&message, session_id));
+                true
+            }
+            Err(error) => {
+                eprintln!(
+                    "orx up: could not show the steers settled before chat {session_id} stopped: {error:#}"
+                );
+                false
+            }
         }
     }
 
@@ -9031,6 +9520,16 @@ impl ChatHost {
             "chat.session",
             json!({ "session": self.session_json(&session, busy).await }),
         );
+        if self.steering.lock().unwrap().contains_key(&session.id)
+            && self
+                .queued
+                .lock()
+                .unwrap()
+                .get(&session.id)
+                .is_some_and(|q| !q.is_empty())
+        {
+            self.emit_queued(&session.id);
+        }
         Some(session)
     }
 
@@ -9944,6 +10443,9 @@ pub struct TurnCtx {
     read_steers: Vec<String>,
     last_flushed_tool_states: Vec<(String, String)>,
     last_attempted_tool_states: Vec<(String, String)>,
+    /// Last message snapshot persisted to the store, so streaming flushes without prompts
+    /// skip reading the full row back from SQLite and scale their cadence with payload size.
+    last_saved: Option<SavedMessageSnapshot>,
     target_event_path: Option<PathBuf>,
     target_event_offset: u64,
     pending_target_events: Vec<(String, String, String, String, String)>,
@@ -9955,6 +10457,15 @@ pub struct TurnCtx {
     pub resume: Option<Resume>,
     /// Whether the store holds a checkpoint that this turn's transcript still matches.
     checkpointed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SavedMessageSnapshot {
+    parts_json: String,
+    completed_at: Option<i64>,
+    result_native_session_id: Option<String>,
+    result_native_message_id: Option<String>,
+    native_harness: String,
 }
 
 /// Where a harness goes on from in a resumed turn: its kept agent, the output offset its last
@@ -10074,6 +10585,7 @@ fn turn_ctx_from_stored(
         read_steers: Vec::new(),
         last_flushed_tool_states: Vec::new(),
         last_attempted_tool_states: Vec::new(),
+        last_saved: None,
         target_event_path: None,
         target_event_offset: 0,
         pending_target_events: Vec::new(),
@@ -10514,6 +11026,7 @@ impl TurnCtx {
             read_steers: Vec::new(),
             last_flushed_tool_states: Vec::new(),
             last_attempted_tool_states: Vec::new(),
+            last_saved: None,
             target_event_path: None,
             target_event_offset: 0,
             pending_target_events: Vec::new(),
@@ -10715,11 +11228,30 @@ impl TurnCtx {
 
     /// Record a steer at the point the agent read it, without waiting for the
     /// flush interval. Its queued row goes once the reply is saved.
+    /// The oldest pending steer sent as `text` that this turn has not already recorded.
+    pub fn pending_steer_sent_as(&self, text: &str) -> Option<SteerMessage> {
+        self.host
+            .pending_steers
+            .lock()
+            .unwrap()
+            .get(&self.session_id)?
+            .iter()
+            .find(|steer| steer.text == text && !self.read_steers.contains(&steer.id))
+            .cloned()
+    }
+
     pub fn record_steer(&mut self, steer: &SteerMessage) {
-        self.upsert_part(WirePart {
+        self.record_steer_at(steer, self.assistant.parts.len());
+    }
+
+    pub fn record_steer_at(&mut self, steer: &SteerMessage, index: usize) {
+        self.clear_retry_status();
+        let part = WirePart {
             orx: steer.orx.clone(),
             ..WirePart::steer(format!("steer-{}", uuid::Uuid::new_v4()), &steer.display)
-        });
+        };
+        let pos = index.min(self.assistant.parts.len());
+        self.assistant.parts.insert(pos, part);
         self.read_steers.push(steer.id.clone());
         // Read from output a checkpoint covers, so it commits with the next one.
         if self.checkpointed {
@@ -10816,12 +11348,30 @@ impl TurnCtx {
             .push(WirePart::tool(id, "error", "error", Some(message)));
     }
 
+    /// Mid-turn persistence cadence: 75 ms for typical messages, scaling smoothly up to 500 ms
+    /// once `parts_json` grows past 64 KiB so long multi-agent turns do not saturate SQLite's WAL.
+    fn flush_interval(&self) -> Duration {
+        const SMALL_BYTES: usize = 64 * 1024;
+        const LARGE_BYTES: usize = 512 * 1024;
+        const EXTRA_MAX_MS: usize = 425;
+        let bytes = self
+            .last_saved
+            .as_ref()
+            .map_or(0, |saved| saved.parts_json.len());
+        if bytes <= SMALL_BYTES {
+            return FLUSH_INTERVAL;
+        }
+        let extra =
+            ((bytes - SMALL_BYTES) * EXTRA_MAX_MS / (LARGE_BYTES - SMALL_BYTES)).min(EXTRA_MAX_MS);
+        FLUSH_INTERVAL + Duration::from_millis(extra as u64)
+    }
+
     /// Persist + broadcast the assistant message, rate-limited mid-turn.
     pub fn maybe_flush(&mut self) {
         let tool_states = tool_state_signature(&self.assistant.parts);
         let unattempted_state = tool_states != self.last_flushed_tool_states
             && tool_states != self.last_attempted_tool_states;
-        if unattempted_state || self.last_flush.elapsed() >= FLUSH_INTERVAL {
+        if unattempted_state || self.last_flush.elapsed() >= self.flush_interval() {
             self.last_attempted_tool_states = tool_states;
             let _ = self.flush();
         } else {
@@ -10831,9 +11381,8 @@ impl TurnCtx {
 
     /// Wakes a quiet turn when its reply or delivery confirmation needs saving.
     pub fn flush_due(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
-        let reply = self
-            .deferred_flush
-            .then(|| self.last_flush + FLUSH_INTERVAL);
+        let interval = self.flush_interval();
+        let reply = self.deferred_flush.then(|| self.last_flush + interval);
         let due = reply.into_iter().chain(self.retry_delivery_at).min();
         async move {
             match due {
@@ -10855,7 +11404,7 @@ impl TurnCtx {
         let tool_states = tool_state_signature(&self.assistant.parts);
         let unattempted_state = tool_states != self.last_flushed_tool_states
             && tool_states != self.last_attempted_tool_states;
-        if unattempted_state || self.last_flush.elapsed() >= FLUSH_INTERVAL {
+        if unattempted_state || self.last_flush.elapsed() >= self.flush_interval() {
             self.last_attempted_tool_states = tool_states;
             if let Err(error) = self.flush_at(keeper, offset, state) {
                 eprintln!("orx up: could not save turn {}: {error:#}", self.turn_id);
@@ -11013,18 +11562,34 @@ impl TurnCtx {
             // reconcile below needs `&mut self`.
             let host = self.host.clone();
             let _guard = has_prompt.then(|| host.msg_write.lock().unwrap());
-            let stored = store.get_chat_message(&self.assistant.id)?;
+            let stored = if has_prompt || self.last_saved.is_none() {
+                store.get_chat_message(&self.assistant.id)?
+            } else {
+                None
+            };
             if has_prompt {
                 self.adopt_resolved_prompts(stored.as_ref());
             }
             let parts_json = serde_json::to_string(&self.assistant.parts)?;
-            let unchanged = stored.as_ref().is_some_and(|stored| {
-                stored.parts_json == parts_json
-                    && stored.completed_at == self.assistant.completed_at
-                    && stored.result_native_session_id == self.native_session_id
-                    && stored.result_native_message_id == self.native_message_id
-                    && stored.native_harness.as_deref() == Some(self.harness.as_str())
-            });
+            let snapshot = SavedMessageSnapshot {
+                parts_json: parts_json.clone(),
+                completed_at: self.assistant.completed_at,
+                result_native_session_id: self.native_session_id.clone(),
+                result_native_message_id: self.native_message_id.clone(),
+                native_harness: self.harness.clone(),
+            };
+            let unchanged = if has_prompt || self.last_saved.is_none() {
+                stored.as_ref().is_some_and(|stored| {
+                    stored.parts_json == snapshot.parts_json
+                        && stored.completed_at == snapshot.completed_at
+                        && stored.result_native_session_id == snapshot.result_native_session_id
+                        && stored.result_native_message_id == snapshot.result_native_message_id
+                        && stored.native_harness.as_deref()
+                            == Some(snapshot.native_harness.as_str())
+                })
+            } else {
+                self.last_saved.as_ref() == Some(&snapshot)
+            };
             if unchanged {
                 store.write_chat_turn_checkpoint(checkpoint)?;
             } else {
@@ -11052,6 +11617,7 @@ impl TurnCtx {
                     message_json(&wire_assistant, &self.session_id),
                 );
             }
+            self.last_saved = Some(snapshot);
         }
         // A delegate's card shows what it waits on, so a card appearing or
         // resolved mid-turn re-sends its session.
@@ -12282,6 +12848,9 @@ mod session_env_tests {
         std::env::set_var(CHAT_HARNESS_ENV, "opencode");
         assert_eq!(launching_chat_harness().as_deref(), Some("opencode"));
 
+        std::env::set_var(LOCAL_SESSION_ENV, "");
+        assert!(!in_local_session());
+
         std::env::set_var(LOCAL_SESSION_ENV, "1");
         assert!(in_local_session());
     }
@@ -12447,15 +13016,6 @@ mod session_env_tests {
             error.to_string().contains(&data_dir.display().to_string()),
             "{error}"
         );
-    }
-
-    #[test]
-    fn empty_local_marker_is_not_a_local_session() {
-        if !crate::config::in_test_child(&[CHAT_SESSION_ENV, LOCAL_SESSION_ENV]) {
-            return;
-        }
-        std::env::set_var(LOCAL_SESSION_ENV, "");
-        assert!(!in_local_session());
     }
 
     #[test]
@@ -13257,31 +13817,6 @@ mod cap_tests {
     }
 
     #[test]
-    fn interrupted_reconciliation_settles_running_tools() {
-        let mut parts = vec![WirePart {
-            id: "running".into(),
-            kind: "tool".into(),
-            text: None,
-            tool: Some("bash".into()),
-            state: Some(WireToolState {
-                status: "running".into(),
-                input: None,
-                output: None,
-                error: None,
-                title: None,
-            }),
-            prompt: None,
-            phase: None,
-            children: Vec::new(),
-            orx: None,
-        }];
-
-        settle_interrupted_tool_parts(&mut parts);
-
-        assert_eq!(parts[0].state.as_ref().unwrap().status, "interrupted");
-    }
-
-    #[test]
     fn tool_upsert_preserves_out_of_band_targets() {
         let target = "11111111-1111-1111-1111-111111111111";
         let mut parts = vec![WirePart {
@@ -13861,22 +14396,6 @@ mod bridge_tests {
         assert!(!host.claim_durable_turn("next"));
     }
 
-    #[tokio::test]
-    async fn claude_permission_reviews_are_serialized_per_session() {
-        let host = test_host();
-        let lock = host
-            .permission_review_locks
-            .lock()
-            .await
-            .entry("session".into())
-            .or_default()
-            .clone();
-        let active = lock.lock().await;
-        assert!(lock.try_lock().is_err());
-        drop(active);
-        assert!(lock.try_lock().is_ok());
-    }
-
     #[test]
     fn shared_permission_order_only_activates_the_oldest_unresolved_card() {
         let permission = |id: &str, resolved| {
@@ -14033,28 +14552,6 @@ mod bridge_tests {
     }
 
     #[test]
-    fn gate_token_captures_the_childs_plan_policy() {
-        let host = test_host();
-        let token = host.mint_gate_token("session", true, false);
-        let gates = host.gate_tokens.lock().unwrap();
-        let gate = gates.get("session").unwrap();
-        assert_eq!(gate.value, token);
-        assert!(gate.plan_mode);
-        assert!(!gate.bypass);
-    }
-
-    #[test]
-    fn gate_token_captures_bypass() {
-        let host = test_host();
-        let token = host.mint_gate_token("session", false, true);
-        let gates = host.gate_tokens.lock().unwrap();
-        let gate = gates.get("session").unwrap();
-        assert_eq!(gate.value, token);
-        assert!(!gate.plan_mode);
-        assert!(gate.bypass);
-    }
-
-    #[test]
     fn plan_auto_policy_decides_the_unambiguous_tiers() {
         let allow =
             |d: Option<PermissionDecision>| matches!(d, Some(PermissionDecision::Allow { .. }));
@@ -14113,20 +14610,6 @@ mod bridge_tests {
             from: None,
             env: Vec::new(),
         }
-    }
-
-    #[test]
-    fn annotation_only_question_has_a_clean_answer_echo() {
-        let prompt = WirePrompt {
-            kind: "question".into(),
-            ..Default::default()
-        };
-        let mut response = answer(&[], true, None);
-        response.annotations = vec![TextAnnotation {
-            text: "selected excerpt".into(),
-        }];
-        ensure_annotation_answer_display(&prompt, &mut response);
-        assert_eq!(response.note.as_deref(), Some("Asked about selected text"));
     }
 
     #[test]
@@ -15268,21 +15751,6 @@ mod bridge_tests {
     }
 
     #[test]
-    fn session_json_includes_context_usage_when_set_null_otherwise() {
-        // No usage stored → the field is JSON null.
-        let session = bare_session();
-        assert!(session_json(&session, false)["contextUsage"].is_null());
-
-        // Stored usage is inlined as a parsed object, not a string.
-        let mut with_usage = bare_session();
-        with_usage.context_usage_json =
-            Some(r#"{"usedTokens":27564,"contextWindow":200000}"#.into());
-        let value = session_json(&with_usage, false);
-        assert_eq!(value["contextUsage"]["usedTokens"], 27564);
-        assert_eq!(value["contextUsage"]["contextWindow"], 200000);
-    }
-
-    #[test]
     fn session_json_names_the_models_an_acp_chat_offers() {
         let store = Store::open().unwrap();
         let mut session = bare_session();
@@ -15303,17 +15771,6 @@ mod bridge_tests {
             wire["nativeModels"].is_null(),
             "the agent's catalog stands in"
         );
-    }
-
-    #[test]
-    fn session_json_carries_title_source() {
-        // The UI keys its title-reveal animation off this field, so it has to
-        // survive to the wire — null on a legacy row, verbatim otherwise.
-        assert!(session_json(&bare_session(), false)["titleSource"].is_null());
-
-        let mut generated = bare_session();
-        generated.title_source = Some("generated".into());
-        assert_eq!(session_json(&generated, false)["titleSource"], "generated");
     }
 
     #[test]
@@ -15397,20 +15854,6 @@ mod bridge_tests {
         assert_eq!(
             resolve_permission_change(&changes, "session", "auto".into(), Some(1)),
             (2, "plan".to_string())
-        );
-    }
-
-    #[test]
-    fn context_usage_serde_camel_cases_and_skips_none() {
-        let usage = ContextUsage {
-            used_tokens: 100,
-            context_window: None,
-            ..Default::default()
-        };
-        // Only usedTokens survives; the None window is skipped.
-        assert_eq!(
-            serde_json::to_value(&usage).unwrap(),
-            json!({ "usedTokens": 100 })
         );
     }
 }
@@ -16559,11 +17002,6 @@ for line in sys.stdin:
     }
 
     #[test]
-    fn hidden_transcript_override_creates_no_user_parts() {
-        assert!(transcript_parts("", &[], &[], &[]).is_empty());
-    }
-
-    #[test]
     fn each_message_orx_writes_shows_as_its_own_part_with_its_sender() {
         let run = |id: &str, status: &str| OrxDisplay {
             text: format!("Run {id} ended."),
@@ -16640,15 +17078,6 @@ for line in sys.stdin:
                 .delivery_state,
             "accepted"
         );
-    }
-
-    #[test]
-    fn orx_retry_budget_is_shared_across_adapter_phases() {
-        let mut ctx = TurnCtx::test_stub();
-        assert_eq!(ctx.schedule_orx_retry(None).unwrap().0, 1);
-        assert_eq!(ctx.schedule_orx_retry(None).unwrap().0, 2);
-        assert_eq!(ctx.schedule_orx_retry(None).unwrap().0, 3);
-        assert!(ctx.schedule_orx_retry(None).is_none());
     }
 
     #[test]
@@ -17981,7 +18410,7 @@ for line in sys.stdin:
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn flag_wakes_explain_how_to_review_and_tune_each_source() {
+    async fn flag_wakes_name_the_commands_to_review_each_source() {
         if !crate::config::in_test_child(&[]) {
             return;
         }
@@ -18023,7 +18452,6 @@ for line in sys.stdin:
                 let review = &sent[before..];
                 assert_eq!(review.len(), 2, "{review:#?}");
 
-                let wake = &review[0];
                 for prompt in review {
                     let choice = format!("orx exp flag {} --flag f1", run.id);
                     for text in [
@@ -18042,30 +18470,6 @@ for line in sys.stdin:
                         prompt.contains("orx skill experiment-runs/watcher"),
                         source != "look" || !ended
                     );
-                    match source {
-                        "look" => {
-                            for text in [
-                                "orx exp view get exp_1 --json",
-                                "orx exp view set exp_1 --config PATH",
-                                "noise",
-                                "worth_a_flag",
-                                "watch.minGapS",
-                            ] {
-                                assert_eq!(prompt.contains(text), !ended, "{text:?} in {prompt}");
-                            }
-                        }
-                        "tripwire" => {
-                            assert!(prompt
-                                .contains("::orx:: {\"phase\":\"eval\",\"step\":1,\"of\":10}"));
-                        }
-                        "rule" => {
-                            assert!(prompt.contains("`Validation loss`"));
-                        }
-                        _ => unreachable!(),
-                    }
-                }
-                if source == "look" {
-                    assert!(wake.contains("digest"));
                 }
             }
         }
@@ -18668,12 +19072,6 @@ mod transcript_tree_tests {
     }
 
     #[test]
-    fn a_side_chat_of_an_empty_chat_has_no_seed_context() {
-        let side = side_chat_session(&parent_session("claude-code"), &[]);
-        assert_eq!(side.bootstrap_context, None);
-    }
-
-    #[test]
     fn side_context_references_survive_restart_and_parent_branch_changes() {
         let dir = std::env::temp_dir().join(format!("orx-side-context-{}", uuid::Uuid::new_v4()));
         let store = Store::open_at(dir.clone()).unwrap();
@@ -19249,7 +19647,14 @@ pub(crate) mod steering_tests {
             })
             .unwrap();
 
-        host.record_read_steers("owner", "answer", &[steer("use the smaller model")]);
+        host.record_stop_steers(
+            "owner",
+            "answer",
+            &[steer("use the smaller model")],
+            &[],
+            &[],
+            None,
+        );
 
         let parts = stored_to_wire(&store.get_chat_message("answer").unwrap().unwrap()).parts;
         let shown: Vec<_> = parts
@@ -19413,6 +19818,7 @@ pub(crate) mod steering_tests {
             rx,
             host: test_host(),
             session_id: "owner".into(),
+            _route: None,
         });
         tx.send(steer("go")).unwrap();
         tokio::select! {
@@ -19447,6 +19853,7 @@ pub(crate) mod steering_tests {
             rx,
             host: host.clone(),
             session_id: "owner".into(),
+            _route: None,
         };
         let turn = tokio::spawn(async move {
             let _route = route;

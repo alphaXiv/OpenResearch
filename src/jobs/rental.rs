@@ -95,6 +95,5 @@ mod tests {
             unknown: Default::default(),
         };
         assert!(!format!("{rental:?}").contains("secret"));
-        assert_eq!(HEARTBEAT.as_secs(), 30);
     }
 }

@@ -109,7 +109,7 @@ export function mountTerminal(
   };
   wrap.addEventListener("scroll", onPanelScroll);
   const trimEmptyRows = () => {
-    const element = terminal.element;
+    const { element } = terminal;
     const screen = element?.querySelector(".xterm-screen");
     const viewport = element?.querySelector(".xterm-viewport");
     if (!element || !(screen instanceof HTMLElement) || !(viewport instanceof HTMLElement)) return;

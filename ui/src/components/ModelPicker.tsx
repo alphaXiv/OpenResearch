@@ -41,6 +41,7 @@ import {
   type OpenCodeProvider,
   type OptionChoice,
   type AgentSelection,
+  type UiState,
 } from "../api";
 import type { NativeOption } from "../acp";
 import { HarnessLogo, LABS, ModelGlyph, ModelMark } from "./HarnessLogo";
@@ -49,7 +50,7 @@ import { Button, IconButton, MENU_LABEL, MENU_POPUP, MENU_SEPARATOR, MenuItem, S
 import { cn } from "./ui/cn";
 
 import { harnessDisplayName, harnessKey, selectionHarness } from "../modelSelection";
-import { defaultOffer, localDay, newLines, VARIANT_EFFORTS, variantOffer } from "../modelLines";
+import { dayPassed, defaultOffer, localDay, newLines, VARIANT_EFFORTS, variantOffer } from "../modelLines";
 import { AgentIconTile } from "./AgentIcon";
 import { feedLine, lineLab, lineName, lineSection, ModelList, offerOn, type PickedFrom, type PickerLine } from "./ModelList";
 import { harnessMark, listedSignedOut, pickerLines, type PickerAgent } from "./pickerAgents";
@@ -119,7 +120,7 @@ const PILL =
   "composer-pill inline-flex h-7 min-w-0 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-subtext whitespace-nowrap transition-[background,color] duration-150 ease-standard hover:bg-hover-muted hover:text-text data-[popup-open]:bg-hover-muted data-[popup-open]:text-text";
 
 /** Effort tiers fill more of a 3×3 grid; ids the grid does not know stay empty. */
-const EFFORT_DOTS: Record<string, { dots: number[]; tone: string }> = {
+const EFFORT_DOTS: Partial<Record<string, { dots: number[]; tone: string }>> = {
   minimal: { dots: [4], tone: "text-muted" },
   low: { dots: [4], tone: "text-accent-green" },
   medium: { dots: [3, 4, 5], tone: "text-accent-amber" },
@@ -434,7 +435,8 @@ export function ModelPicker({
     if (!callout || !seenNudges) return;
     calledOut.add(workspace);
     reportCallout(callout, expand ? "opened" : "dismissed");
-    const collapsed = uiState?.collapsedModelSections ?? EMPTY_IDS;
+    const saved: Partial<Pick<UiState, "collapsedModelSections">> = uiState;
+    const collapsed = saved.collapsedModelSections ?? EMPTY_IDS;
     const section = lineSection(callout.line);
     mutUpdateUiState.run(workspace, {
       seenNudges: [...seenNudges, callout.id].slice(-20),
@@ -446,11 +448,13 @@ export function ModelPicker({
     workspace.api.captureUiEvent({ name: "model_callout", kind, action, model: offer.model.id, harness: offer.tile.harness.id });
   };
   const showing = callout && menu === null ? callout : undefined;
-  useEffect(() => {
+  const reportShown = useRef(() => {});
+  reportShown.current = () => {
     if (!showing || shownCallouts.has(showing.id)) return;
     shownCallouts.add(showing.id);
     reportCallout(showing, "shown");
-  }, [showing?.id]);
+  };
+  useEffect(() => { reportShown.current(); }, [showing?.id]);
 
   // Moving from the button to the callout crosses a gap, so leaving either waits before dismissing.
   const calloutHover = { onMouseEnter: () => clearTimeout(leaving.current), onMouseLeave: () => { leaving.current = window.setTimeout(dismissCallout, 200); } };
@@ -475,11 +479,13 @@ export function ModelPicker({
     return row || searchRef.current;
   };
 
+  const dismissLatest = useRef(dismissCallout);
+  dismissLatest.current = dismissCallout;
   useEffect(() => {
     if (openRequest === handledOpenRequest.current) return;
     handledOpenRequest.current = openRequest;
     if (disabled) return;
-    dismissCallout();
+    dismissLatest.current();
     openModels();
   }, [openRequest, disabled]);
 
@@ -598,7 +604,7 @@ export function ModelPicker({
     const list = event.currentTarget.querySelector(".model-menu-list");
     const top = list ? list.getBoundingClientRect().top + parseFloat(getComputedStyle(list).scrollPaddingTop) : 0;
     const shown = active === searchRef.current && event.key === "ArrowDown" ? items.find((item) => item !== active && item.getBoundingClientRect().top >= top) : undefined;
-    (shown ?? items[(index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length])?.focus();
+    (shown ?? items[(index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]).focus();
   };
 
   return (
@@ -1083,7 +1089,7 @@ export function OptionPicker({
       : undefined;
   const rest = pinned ? choices.filter((c) => c.id !== pinned.id) : choices;
   const visible = rest.filter((c) => `${c.label} ${c.id}`.toLowerCase().includes(filter.toLowerCase()));
-  const label = current?.label ?? placeholder ?? choices[0]?.label ?? "";
+  const label = current?.label ?? placeholder ?? choices.at(0)?.label ?? "";
 
   const activateTrigger = () => {
     openedByHover.current = false;
@@ -1300,10 +1306,11 @@ const NO_RELEASES: Record<string, string> = {};
 const shortDay = (day: Date) => new Intl.DateTimeFormat(getLocale(), { month: "short", day: "numeric" }).format(day);
 
 /** What the nudge says under its model's name; nothing once its free days are over, or for a kind this version doesn't know. */
-function nudgeMessage({ kind, until, message }: ModelNudge) {
+function nudgeMessage({ kind: known, until, message }: ModelNudge) {
+  const kind: string = known;
   if (kind !== "new" && kind !== "trial") return undefined;
+  if (until && dayPassed(until)) return undefined;
   const last = until ? localDay(until) : undefined;
-  if (last && Date.now() >= new Date(last.getFullYear(), last.getMonth(), last.getDate() + 1).getTime()) return undefined;
   if (message) return message;
   if (kind === "new") return m.model_picker_nudge_new();
   if (!last) return m.model_picker_nudge_trial();
@@ -1320,7 +1327,7 @@ function releaseText(line: PickerLine, day: string) {
   return m.model_picker_released_this_week({ lab });
 }
 
-const EFFORT_NAMES: Record<string, () => string> = {
+const EFFORT_NAMES: Partial<Record<string, () => string>> = {
   none: m.model_picker_effort_none,
   minimal: m.model_picker_effort_minimal,
   low: m.model_picker_effort_low,

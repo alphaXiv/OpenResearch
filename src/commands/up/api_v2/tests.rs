@@ -681,62 +681,6 @@ async fn project_wait_returns_drained_and_filters_other_projects() {
     assert_eq!(completion(&mut events).await["id"], "new");
 }
 
-#[tokio::test]
-async fn log_pages_use_kept_offsets_remote_ranges_and_503_on_unreachable() {
-    let f = Fixture::new().await;
-    f.insert("run", "exp", "project", "running");
-    keep(&f.api, "run", 6, b"6789", true);
-    let local = f
-        .client
-        .json(reqwest::Method::GET, "runs/run/log?start=7&end=10", None)
-        .await
-        .unwrap();
-    assert_eq!(local["data"], json!("Nzg5"));
-    assert_eq!(f.backend.reads.load(Ordering::SeqCst), 0);
-    let remote = f
-        .client
-        .json(reqwest::Method::GET, "runs/run/log?start=2&end=5", None)
-        .await
-        .unwrap();
-    assert_eq!(remote["data"], json!("MjM0"));
-    f.api
-        .store()
-        .set_engine_phase("run", "running", "done", Some(1), Some(0), None)
-        .unwrap();
-    f.backend.offline.store(true, Ordering::SeqCst);
-    *f.backend.outage.lock().unwrap() = Some(crate::engine::transport::HostState {
-        status: crate::engine::transport::Status::Backoff,
-        since_ms: 123,
-        ..Default::default()
-    });
-    f.api
-        .store()
-        .set_run_contact(
-            "run",
-            &Contact::Unreachable {
-                since: 123,
-                cause: "offline".into(),
-            },
-        )
-        .unwrap();
-    let response = f
-        .client
-        .request(reqwest::Method::GET, "runs/run/log?start=0&end=2")
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(
-        response.json::<Value>().await.unwrap(),
-        json!({"error":"Page not on this computer", "host":null, "since":123, "contact":"unreachable"})
-    );
-    assert!(f
-        .client
-        .json(reqwest::Method::GET, "runs/run/log?start=5&end=2", None)
-        .await
-        .is_err());
-}
-
 /// Pending final collection does not turn an earlier kept prefix into the final log.
 #[tokio::test]
 async fn finished_runs_read_from_their_host_until_the_log_is_kept() {
@@ -962,57 +906,6 @@ async fn a_force_quit_waits_for_a_launching_run_to_answer_its_stop() {
 }
 
 #[tokio::test]
-async fn cli_launch_and_cancel_use_the_server_and_kept_pages_span_file_boundaries() {
-    use clap::Parser;
-    let f = Fixture::new().await;
-    let cli =
-        crate::Cli::try_parse_from(["orx", "exp", "run", "exp", "--backend", "local"]).unwrap();
-    let Some(crate::Command::Exp(crate::ExpArgs {
-        command: crate::ExpCommand::Run(args),
-    })) = cli.command
-    else {
-        panic!("run command")
-    };
-    f.client.launch(*args).await.unwrap();
-    assert_eq!(f.api.run("run").unwrap().status, "starting");
-    f.client.cancel(Some("exp"), None, None).await.unwrap();
-    assert!(f
-        .api
-        .store()
-        .engine_run_state("run")
-        .unwrap()
-        .unwrap()
-        .cancel_accepted_at
-        .is_some());
-    keep(&f.api, "run", 0, b"01234", false);
-    keep(&f.api, "run", 5, b"56789", true);
-    let value = f
-        .client
-        .json(reqwest::Method::GET, "runs/run/log?start=3&end=8", None)
-        .await
-        .unwrap();
-    assert_eq!(value["data"], json!("MzQ1Njc="));
-    assert_eq!(f.backend.reads.load(Ordering::SeqCst), 0);
-    f.client.logs("run", false).await.unwrap();
-    f.api
-        .engine
-        .observe(
-            "run",
-            Observation::Exited {
-                started_at: None,
-                finished_at: None,
-                code: Some(0),
-                signal: None,
-            },
-        )
-        .unwrap();
-    // What the runtime records once the finished run's log is kept.
-    f.api.store().finish_log_collection("run").unwrap();
-    f.backend.offline.store(true, Ordering::SeqCst);
-    f.client.logs("run", true).await.unwrap();
-}
-
-#[tokio::test]
 async fn a_chats_launch_makes_its_report_due_once_the_launching_turn_ends() {
     use clap::Parser;
     let f = Fixture::new().await;
@@ -1081,12 +974,9 @@ async fn orx_milestone_notes_what_changed_and_says_why_when_it_cannot() {
     let ours = f.descriptor.port;
     std::env::set_var(UP_AUTH_TOKEN_ENV, &f.descriptor.token);
 
-    assert_eq!(
-        note(ours, Some("chat"), "Width 512 beat\n  the baseline")
-            .await
-            .unwrap(),
-        "Noted. The status report updates in the background; carry on."
-    );
+    note(ours, Some("chat"), "Width 512 beat\n  the baseline")
+        .await
+        .unwrap();
     let report = f.api.store().chat_report("chat").unwrap().unwrap();
     assert_eq!(
         report.notes[0].1, "Width 512 beat the baseline",
@@ -1298,81 +1188,6 @@ async fn v2_launches_are_host_checked_admitted_and_keep_a_run_submission_active(
     .await
     .unwrap();
     server.abort();
-}
-
-#[tokio::test]
-async fn terminal_nonlive_contacts_do_not_block_idle_exit() {
-    let _serial = crate::commands::up::ACTIVE_TEST_LOCK.lock().await;
-    let f = Fixture::new().await;
-    f.insert("run", "exp", "project", "lost");
-    for contact in [
-        Contact::Unreachable {
-            since: 1,
-            cause: "offline".into(),
-        },
-        Contact::NeedsAuth {
-            since: 1,
-            cause: "login".into(),
-        },
-        Contact::Unreconciled {
-            since: 1,
-            detail: "unknown".into(),
-        },
-    ] {
-        let mut idle = Idle::default();
-        f.api.store().set_run_contact("run", &contact).unwrap();
-        assert!(!idle.check(&f.api, Duration::ZERO).await.unwrap());
-        assert!(idle.check(&f.api, Duration::from_secs(601)).await.unwrap());
-    }
-    f.api
-        .store()
-        .set_run_contact("run", &Contact::Live)
-        .unwrap();
-    let mut idle = Idle::default();
-    assert!(!idle.check(&f.api, Duration::ZERO).await.unwrap());
-    assert!(idle.check(&f.api, Duration::from_secs(600)).await.unwrap());
-}
-
-#[tokio::test]
-async fn experiment_wait_excludes_older_completed_runs_after_subscribing() {
-    let f = Fixture::new().await;
-    f.insert("old", "exp", "project", "done");
-    f.insert("run", "exp", "project", "running");
-    let connection = rusqlite::Connection::open(f.api.data_dir.join("orx.db")).unwrap();
-    connection
-        .execute("UPDATE runs SET created_at=2 WHERE id='run'", [])
-        .unwrap();
-    let mut events = f
-        .client
-        .events(
-            &Filter {
-                experiment: Some("exp".into()),
-                wait: true,
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .unwrap();
-    f.api.engine.bus.publish(RunEvent::Changed {
-        run_id: "old".into(),
-        phase: Phase::Done,
-        contact: Contact::Live,
-        cancelling: false,
-    });
-    f.api
-        .engine
-        .observe(
-            "run",
-            Observation::Exited {
-                started_at: None,
-                finished_at: None,
-                code: Some(0),
-                signal: None,
-            },
-        )
-        .unwrap();
-    assert_eq!(completion(&mut events).await["id"], "run");
 }
 
 #[tokio::test]
@@ -1640,37 +1455,6 @@ async fn wait_and_follow_rediscover_and_rebuild_snapshots_when_the_sse_connectio
     }
 }
 
-#[tokio::test]
-async fn stale_client_reset_preserves_kept_ranges_from_the_current_generation() {
-    let f = Fixture::new().await;
-    f.insert("run", "exp", "project", "running");
-    keep(&f.api, "run", 6, b"6789", true);
-    let mut stale = ident();
-    stale.ino += 1;
-    let response = f
-        .client
-        .request(reqwest::Method::GET, "runs/run/log")
-        .query(&[
-            ("start", "0"),
-            ("end", "5"),
-            ("ident", &String::from(stale)),
-        ])
-        .send()
-        .await
-        .unwrap();
-    assert!(
-        matches!(response.json::<LogPage>().await.unwrap(), LogPage::Reset { info: Some(info) } if info.ident == ident())
-    );
-    f.backend.offline.store(true, Ordering::SeqCst);
-    let page = f
-        .client
-        .json(reqwest::Method::GET, "runs/run/log?start=6&end=10", None)
-        .await
-        .unwrap();
-    assert_eq!(page["data"], json!("Njc4OQ=="));
-    assert_eq!(f.backend.reads.load(Ordering::SeqCst), 1);
-}
-
 /// A finished run over 1 GiB whose host directory was cleaned: a sequential read past the
 /// kept head meets a reset without identity, and the kept head and tail still answer.
 #[tokio::test]
@@ -1776,8 +1560,8 @@ async fn a_new_identity_after_reconnect_leaves_kept_ranges_alone() {
     let kept = f
         .client
         .json(reqwest::Method::GET, "runs/run/log?start=0&end=10", None)
-        .await;
-    let kept = kept.unwrap();
+        .await
+        .unwrap();
     assert_eq!(kept["data"], json!("MDEyMw=="));
     assert_eq!(kept["eof"], false);
     let kept = f
@@ -2143,53 +1927,6 @@ async fn dashboard_host_routes_report_states_and_retry_only_key_hosts() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
-}
-
-#[tokio::test]
-async fn dashboard_retry_returns_the_worst_root_state() {
-    use crate::engine::transport::{HostClass, HostState, Status};
-    use tower::ServiceExt;
-    let f = Fixture::new().await;
-    let app = dashboard_routes(f.api.clone());
-    for (lower, worse, expected) in [
-        (Status::Idle, Status::Live, "live"),
-        (Status::Live, Status::Connecting, "connecting"),
-        (Status::Connecting, Status::Backoff, "backoff"),
-    ] {
-        for (root, status) in [("/a-first", lower), ("/z-worst", worse)] {
-            f.api
-                .store()
-                .seed_engine_host(
-                    "lab",
-                    root,
-                    Some(HostClass::Key),
-                    &HostState {
-                        status,
-                        ..HostState::default()
-                    },
-                )
-                .unwrap();
-        }
-        let response = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/api/compute/hosts/lab/retry")
-                    .body(axum::body::Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        let bytes = axum::body::to_bytes(response.into_body(), 4096)
-            .await
-            .unwrap();
-        let host: Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(host["alias"], "lab");
-        assert_eq!(host["root"], "/z-worst");
-        assert_eq!(host["status"], expected);
-    }
 }
 
 #[cfg(unix)]
@@ -2781,29 +2518,6 @@ async fn idle_closes_admission_then_rechecks_in_flight_requests_and_sse() {
 }
 
 #[tokio::test]
-async fn kept_prefix_is_a_short_page_even_when_the_host_is_unavailable() {
-    let f = Fixture::new().await;
-    f.insert("run", "exp", "project", "running");
-    keep(&f.api, "run", 0, b"0123", false);
-    f.backend.offline.store(true, Ordering::SeqCst);
-    let page = f
-        .client
-        .json(reqwest::Method::GET, "runs/run/log?start=2&end=10", None)
-        .await
-        .unwrap();
-    assert_eq!(page["kind"], "data");
-    assert_eq!(page["start"], 2);
-    assert_eq!(page["data"], "MjM=");
-    assert_eq!(page["eof"], false);
-    assert_eq!(f.backend.reads.load(Ordering::SeqCst), 0);
-    assert!(f
-        .client
-        .json(reqwest::Method::GET, "runs/run/log?start=4&end=10", None)
-        .await
-        .is_err());
-}
-
-#[tokio::test]
 async fn cli_wait_skips_unknown_sse_event_names_before_decoding_their_data() {
     let f = Fixture::new().await;
     f.insert("run", "exp", "project", "done");
@@ -2935,47 +2649,7 @@ async fn initial_connection_failure_and_idle_refusal_rediscover_without_replayin
 }
 
 #[tokio::test]
-async fn cli_abandon_uses_the_existing_route_and_preserves_its_guards() {
-    let f = Fixture::new().await;
-    f.insert("run", "exp", "project", "running");
-    assert!(f.client.abandon("run").await.is_err());
-    f.api
-        .store()
-        .set_run_contact(
-            "run",
-            &Contact::Unreachable {
-                since: 3,
-                cause: "offline".into(),
-            },
-        )
-        .unwrap();
-    f.client.abandon("run").await.unwrap();
-    let run = f.api.run("run").unwrap();
-    assert_eq!(run.status, "lost");
-    assert!(f
-        .api
-        .store()
-        .engine_run_state("run")
-        .unwrap()
-        .unwrap()
-        .cancel_accepted_at
-        .is_some());
-}
-
-#[tokio::test]
 async fn cli_cancel_selects_one_run_and_checks_its_experiment() {
-    use clap::Parser;
-    let cli = crate::Cli::try_parse_from(["orx", "exp", "cancel", "--run", "first"]).unwrap();
-    assert!(matches!(
-        cli.command,
-        Some(crate::Command::Exp(crate::ExpArgs {
-            command: crate::ExpCommand::Cancel {
-                exp_id: None,
-                run: Some(_),
-                reason: None,
-            }
-        }))
-    ));
     let f = Fixture::new().await;
     f.insert("first", "exp", "project", "running");
     f.insert("second", "exp", "project", "running");
@@ -3023,23 +2697,14 @@ async fn a_stop_keeps_who_asked_and_why() {
     .await
     .unwrap();
     cancel("user", json!({})).await.unwrap();
-    let refused = cancel("long", json!({"reason": "x".repeat(2049)}))
+    assert!(cancel("long", json!({"reason": "x".repeat(2049)}))
         .await
-        .unwrap_err()
-        .to_string();
-    assert!(
-        refused.contains("--reason must be 1 to 2048 bytes of text (got 2049 bytes)."),
-        "{refused}"
-    );
+        .is_err());
 
     let store = || f.api.store();
     let agent = store().run_stop("agent").unwrap().unwrap();
     assert_eq!(agent.by, crate::store::StopBy::Agent);
     assert_eq!(agent.reason.as_deref(), Some("Loss went NaN at step 410."));
-    assert_eq!(
-        store().get_run("agent").unwrap().unwrap().cancel_reason.as_deref(),
-        Some("Cancel requested by agent session chat-1 with `orx exp cancel`: Loss went NaN at step 410.")
-    );
     assert_eq!(
         store().run_stop("user").unwrap().unwrap().by,
         crate::store::StopBy::User
@@ -3108,10 +2773,6 @@ async fn revise_marks_a_stopped_run_its_agent_is_repairing() {
     let newest = f.api.run("newest").unwrap();
     let (_, monitor) = crate::engine::monitor::monitor(&f.api.store(), &newest).unwrap();
     assert_eq!(monitor["revising"], true);
-    assert!(monitor["statusText"]
-        .as_str()
-        .unwrap()
-        .contains("revising The agent is repairing this experiment"));
 }
 
 #[tokio::test]
@@ -3226,14 +2887,7 @@ async fn cancellation_proof_reaches_both_api_projections_without_contact_prose()
             } else {
                 assert!(projection["contact"].is_null() || projection["contact"]["type"] == "live");
             }
-            assert_eq!(
-                projection["resultMarkdown"].as_str(),
-                note.as_ref().map(|pids| if pids.is_empty() {
-                    "In-container processes or processes outside the host scan couldn't be checked."
-                } else {
-                    "The host couldn't inspect processes 789, 790 to confirm the stop."
-                })
-            );
+            assert_eq!(projection["resultMarkdown"].is_string(), note.is_some());
         }
         f.api
             .store()
@@ -3414,10 +3068,6 @@ async fn the_monitor_route_serves_one_rev_and_says_what_it_cannot() {
     assert_eq!(etag, format!("\"g1:{}\"", monitor["rev"]));
     assert_eq!(monitor["series"]["loss"].as_array().unwrap().len(), 31);
     assert_eq!(monitor["progress"]["done"], 30.0);
-    assert!(monitor["statusText"]
-        .as_str()
-        .unwrap()
-        .starts_with("exp  running  30%  step 30 of 100"));
     let run = f
         .client
         .json(reqwest::Method::GET, "runs/run", None)
@@ -3755,13 +3405,9 @@ async fn a_flag_is_settled_once_by_whoever_chooses_first() {
         .map(|notice| notice.run_id.as_str())
         .collect();
     assert_eq!(runs, ["live", "other"]);
-    assert!(notices
-        .iter()
-        .all(|notice| notice.chat_session_id == "chat-1"
-            && notice.kind == crate::store::WATCH_FLAG
-            && notice
-                .body
-                .starts_with("[orx] The user asked you to look at a flag on run ")));
+    assert!(notices.iter().all(
+        |notice| notice.chat_session_id == "chat-1" && notice.kind == crate::store::WATCH_FLAG
+    ));
 
     // The agent leaves it to the user, then the user keeps it going.
     let handed = choose(

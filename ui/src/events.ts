@@ -356,129 +356,129 @@ export function createEvents(client: WorkspaceClient) {
           emitProjectActivityEvent();
         });
         es.addEventListener("run.updated", (e) => {
-          const d = parse<{ run: Run }>(e as MessageEvent);
+          const d = parse<{ run: Run }>(e);
           if (d?.run) {
             emitProjectActivityEvent();
             ref.current.onRun(d.run);
           }
         });
         es.addEventListener("run.monitor", (e) => {
-          const d = parse<RunMonitorEvent>(e as MessageEvent);
+          const d = parse<RunMonitorEvent>(e);
           if (d?.runId) ref.current.onRunMonitor?.(d);
         });
         es.addEventListener("experiment.updated", (e) => {
-          const d = parse<{ experiment: Experiment }>(e as MessageEvent);
+          const d = parse<{ experiment: Experiment }>(e);
           if (d?.experiment) {
             emitProjectActivityEvent();
             ref.current.onExperiment?.(d.experiment);
           }
         });
         es.addEventListener("project.updated", (e) => {
-          const d = parse<{ project: Project }>(e as MessageEvent);
+          const d = parse<{ project: Project }>(e);
           if (d?.project) {
             emitProjectActivityEvent();
             ref.current.onProject?.(d.project);
           }
         });
         es.addEventListener("files.updated", (e) => {
-          const d = parse<{ projectId: string }>(e as MessageEvent);
+          const d = parse<{ projectId: string }>(e);
           if (d?.projectId) ref.current.onArtifacts?.(d.projectId);
         });
         es.addEventListener("run.log", (e) => {
-          const d = parse<RunLogEvent>(e as MessageEvent);
+          const d = parse<RunLogEvent>(e);
           if (d?.runId) {
             emitRunLog(d);
             emitEntity.onRunLog(d);
           }
         });
         es.addEventListener("host.updated", (e) => {
-          const host = parse<EngineHost>(e as MessageEvent);
+          const host = parse<EngineHost>(e);
           if (host?.alias) hostListeners.forEach((fn) => fn(host));
         });
         es.addEventListener("chat.runs", () => emitChat({ type: "runsChanged" }));
         es.addEventListener("chat.session", (e) => {
-          const d = parse<{ session: ChatSession }>(e as MessageEvent);
+          const d = parse<{ session: ChatSession }>(e);
           if (d?.session) {
             emitProjectActivityEvent();
             emitChat({ type: "session", session: d.session });
           }
         });
         es.addEventListener("chat.sidebar", (e) => {
-          const d = parse<{ cards: SidebarCard[]; totals: SidebarChatTotals }>(e as MessageEvent);
+          const d = parse<{ cards: SidebarCard[]; totals?: SidebarChatTotals }>(e);
           if (Array.isArray(d?.cards) && d.totals) emitChat({ type: "sidebar", cards: d.cards, totals: d.totals });
         });
         es.addEventListener("chat.session.deleted", (e) => {
-          const d = parse<{ sessionId: string }>(e as MessageEvent);
+          const d = parse<{ sessionId: string }>(e);
           if (d?.sessionId) {
             emitProjectActivityEvent();
             emitChat({ type: "sessionDeleted", sessionId: d.sessionId });
           }
         });
         es.addEventListener("chat.message", (e) => {
-          const d = parse<{ sessionId: string; message: ChatMessage }>(e as MessageEvent);
+          const d = parse<{ sessionId: string; message: ChatMessage }>(e);
           if (d?.message) {
             emitProjectActivityEvent();
             emitChat({ type: "message", sessionId: d.sessionId, message: d.message });
           }
         });
         es.addEventListener("chat.busy", (e) => {
-          const d = parse<{ sessionId: string; busy: boolean }>(e as MessageEvent);
+          const d = parse<{ sessionId: string; busy: boolean }>(e);
           if (d?.sessionId) {
             emitProjectActivityEvent();
             emitChat({ type: "busy", sessionId: d.sessionId, busy: d.busy });
           }
         });
         es.addEventListener("chat.background", (e) => {
-          const d = parse<{ sessionId: string }>(e as MessageEvent);
+          const d = parse<{ sessionId: string }>(e);
           if (d?.sessionId) emitChat({ type: "background", sessionId: d.sessionId });
         });
         es.addEventListener("chat.usage", (e) => {
-          const d = parse<{ sessionId: string; usage: ContextUsage | null }>(e as MessageEvent);
+          const d = parse<{ sessionId: string; usage?: ContextUsage | null }>(e);
           if (d?.sessionId && d.usage !== undefined) emitChat({ type: "usage", sessionId: d.sessionId, usage: d.usage });
         });
         es.addEventListener("chat.queued", (e) => {
-          const d = parse<{ sessionId: string; items: QueuedMessage[] }>(e as MessageEvent);
+          const d = parse<{ sessionId: string; items?: QueuedMessage[] }>(e);
           if (d?.sessionId) emitChat({ type: "queued", sessionId: d.sessionId, items: d.items ?? [] });
         });
         es.addEventListener("chat.branch", (e) => {
-          const d = parse<{ sessionId: string; activeLeafId: string | null }>(e as MessageEvent);
+          const d = parse<{ sessionId: string; activeLeafId: string | null }>(e);
           if (d?.sessionId)
             emitChat({ type: "branch", sessionId: d.sessionId, activeLeafId: d.activeLeafId ?? null });
         });
         es.addEventListener("chat.report", (e) => {
-          const d = parse<{ sessionId: string; report: ChatReport | null }>(e as MessageEvent);
+          const d = parse<{ sessionId: string; report?: ChatReport | null }>(e);
           if (d?.sessionId && d.report !== undefined) emitChat({ type: "report", sessionId: d.sessionId, report: d.report });
         });
         es.addEventListener("harness.auth", (e) => {
-          const d = parse<HarnessAuthEvent>(e as MessageEvent);
+          const d = parse<HarnessAuthEvent>(e);
           if (d?.harness && d.authState) emitHarnessAuth(d);
         });
         es.addEventListener("harness.catalog", () => emitHarnessCatalog());
         es.addEventListener("usage.changed", () => ref.current.onUsageChanged?.());
         es.addEventListener("datadir.move.progress", (e) => {
           const d = parse<{ phase: string; copiedBytes: number; totalBytes: number }>(
-            e as MessageEvent,
+            e,
           );
           if (d) emitDataDirMove({ type: "progress", ...d });
         });
         es.addEventListener("datadir.move.done", (e) => {
-          const d = parse<{ path: string; oldPathLeft?: string }>(e as MessageEvent);
+          const d = parse<{ path: string; oldPathLeft?: string }>(e);
           if (d) emitDataDirMove({ type: "done", path: d.path, oldPathLeft: d.oldPathLeft });
         });
         es.addEventListener("datadir.move.error", (e) => {
-          const d = parse<{ error: string }>(e as MessageEvent);
+          const d = parse<{ error: string }>(e);
           if (d) emitDataDirMove({ type: "error", error: d.error });
         });
         es.addEventListener("update.status", (e) => {
-          const d = parse<UpdateStatus>(e as MessageEvent);
+          const d = parse<UpdateStatus>(e);
           if (d) emitUpdateStatus(d);
         });
         es.addEventListener("overleaf.live", (e) => {
-          const d = parse<{ key: string; status: OverleafLiveStatus }>(e as MessageEvent);
+          const d = parse<{ key: string; status?: OverleafLiveStatus }>(e);
           if (d?.key && d.status) emitOverleaf({ type: "live", key: d.key, status: d.status });
         });
         es.addEventListener("overleaf.pulled", (e) => {
-          const d = parse<{ key: string; paths: string[] }>(e as MessageEvent);
+          const d = parse<{ key: string; paths: string[] }>(e);
           if (d?.key && Array.isArray(d.paths)) emitOverleaf({ type: "pulled", key: d.key, paths: d.paths });
         });
       };

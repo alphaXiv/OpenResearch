@@ -74,17 +74,7 @@ for (let step = 1; step <= 20; step++) {
     const child = banner.getByRole('group', { name: 'Child', exact: true })
     await expect(child).toContainText(/Training loss/, { timeout: 90_000 })
     await expect(child.locator('svg path[stroke-dasharray]')).toHaveCount(1)
-    const shots = path.resolve(import.meta.dirname, '../../.shots/k1')
-    mkdirSync(shots, { recursive: true })
     await expect(page.locator('.right-pane')).toHaveCount(0)
-    for (const width of [1440, 420]) {
-      await page.setViewportSize({ width, height: 1000 })
-      for (const colorScheme of ['light', 'dark'] as const) {
-        await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' })
-        await expect(page.locator('html')).toHaveAttribute('data-theme', colorScheme)
-        await page.screenshot({ path: path.join(shots, `parent-${colorScheme}-${width}.png`) })
-      }
-    }
     const shown = await (await page.request.get(`${orx.url}/api/chat/shown-runs`)).json()
     const childId = shown.find((entry: { experimentName: string }) => entry.experimentName === 'Child').run.experimentId
     agent.script('Hide the parent curve.', [
@@ -196,7 +186,6 @@ for (let step = 1; step <= 20; step++) {
     await banner.getByRole('button', { name: /Eval/ }).hover()
     await page.getByRole('dialog').getByRole('link', { name: /Eval/ }).click()
     await expect(latest.getByRole('heading', { name: /^\W?Training loss\W?$/ })).toBeVisible()
-    await info.attach('before', { body: await page.screenshot(), contentType: 'image/png' })
   })
 
   const runId = await test.step('mid-run, a new view and patterns redraw both, reading what the log already said', async () => {
@@ -251,22 +240,9 @@ for (let step = 1; step <= 20; step++) {
     expect(compact).toContain('8 points: step 1 = 0.51')
     expect(compact).not.toContain('Stats:')
     expect(runPage).toContain('Stats: Eval accuracy')
-    const shots = path.resolve(import.meta.dirname, '../../.shots/k2')
-    mkdirSync(shots, { recursive: true })
-    writeFileSync(path.join(shots, 'view-show.txt'), after)
-    for (const width of [1440, 420]) {
-      await page.setViewportSize({ width, height: 1000 })
-      if (width === 420) {
-        await page.getByTitle(/^Close tab/).click()
-        await expect(banner).toBeVisible()
-      }
-      for (const colorScheme of ['light', 'dark'] as const) {
-        await page.emulateMedia({ colorScheme })
-        await expect(page.locator('html')).toHaveAttribute('data-theme', colorScheme)
-        await expect.poll(() => banner.evaluate((root) => root.getAnimations({ subtree: true }).filter((a) => a instanceof CSSTransition).length)).toBe(0)
-        await page.screenshot({ path: path.join(shots, `card-${colorScheme}-${width}.png`) })
-      }
-    }
+    await page.setViewportSize({ width: 420, height: 1000 })
+    await page.getByTitle(/^Close tab/).click()
+    await expect(banner).toBeVisible()
     expect(after).toContain('Stats: Eval accuracy (acc) = 0.58; Training loss (loss) = 0.250')
     expect(after).toContain('8 matches')
     await info.attach('view-show-before', { body: before, contentType: 'text/plain' })
@@ -278,7 +254,6 @@ for (let step = 1; step <= 20; step++) {
     const seen = await page.evaluate(() => (window as unknown as { seen: Record<string, number> }).seen)
     const delays = Object.fromEntries(Object.entries(seen).map(([name, at]) => [name, at - setAt]))
     info.annotations.push({ type: 'shown after the view was set (ms)', description: JSON.stringify(delays) })
-    await info.attach('after', { body: await page.screenshot(), contentType: 'image/png' })
     return runId
   })
 
@@ -307,7 +282,6 @@ for (let step = 1; step <= 20; step++) {
     await expect(latest.getByRole('paragraph').filter({ hasText: /no saved log to read again/ })).toBeVisible()
     await expect(latest.getByRole('img', { name: 'Eval accuracy 0.70' })).toBeVisible()
     expect(readFileSync(path.join(dir, 'clear-patterns.txt'), 'utf8')).toContain('finished runs with saved logs')
-    await info.attach('replay-unavailable', { body: await page.screenshot(), contentType: 'image/png' })
   })
 })
 
@@ -438,52 +412,34 @@ readFileSync(${JSON.stringify(gate)})
   await send(page, 'Launch timed floor.')
   await expect(banner).toContainText(/prepare-model.*started/)
   await expect(banner).not.toContainText('window_pattern')
-  const shots = path.resolve(import.meta.dirname, '../../.shots/r3')
-  mkdirSync(shots, { recursive: true })
   await expect(page.locator('.right-pane')).toHaveCount(0)
-  await page.getByText('Timed floor launched.', { exact: true }).click()
-  await page.keyboard.press('Escape')
-  for (const width of [1440, 420]) {
-    await page.setViewportSize({ width, height: 1000 })
-    for (const colorScheme of ['light', 'dark'] as const) {
-      await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' })
-      await expect(page.locator('html')).toHaveAttribute('data-theme', colorScheme)
-      await page.screenshot({ path: path.join(shots, `setup-${colorScheme}-${width}.png`) })
-    }
-  }
   await writeFile(ready, 'go\n')
   const stageTime = /of [⁦-⁩]*training-a-very-long-stage-name[⁦-⁩]* left/
   await expect(banner).toContainText(stageTime)
   await expect(banner.getByRole('img', { name: /^loss / })).toBeVisible()
   for (const width of [1440, 420]) {
     await page.setViewportSize({ width, height: 1000 })
-    for (const colorScheme of ['light', 'dark'] as const) {
-      await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' })
-      await expect(page.locator('html')).toHaveAttribute('data-theme', colorScheme)
-      await page.getByText('Timed floor launched.', { exact: true }).click()
-      const count = banner.locator('button span.tabular-nums').filter({ hasText: /^[⁦-⁩]*Step.*93.*800[⁦-⁩]*$/ })
-      await expect(count).toBeVisible()
-      expect(await count.evaluate((node) => {
-        const countBox = node.getBoundingClientRect()
-        const rowBox = node.closest('button')!.getBoundingClientRect()
-        return countBox.left >= rowBox.left && countBox.right <= rowBox.right
-      })).toBe(true)
-      await page.screenshot({ path: path.join(shots, `floor-${colorScheme}-${width}.png`) })
-      await banner.getByRole('button', { name: /Timed floor/, exact: false }).first().click()
-      const card = page.getByRole('dialog')
-      await expect(card).toContainText(stageTime)
-      await expect(card).toContainText(/sweep.*not timed/)
-      await expect(card).not.toContainText('Whole run:')
-      await expect(card).toBeInViewport({ ratio: 1 })
-      await expect.poll(async () => {
-        const popup = await card.boundingBox()
-        const row = await banner.boundingBox()
-        return popup !== null && row !== null && popup.y + popup.height <= row.y
-      }).toBe(true)
-      await page.screenshot({ path: path.join(shots, `floor-card-${colorScheme}-${width}.png`) })
-      await page.keyboard.press('Escape')
-      await expect(card).not.toBeVisible()
-    }
+    await page.getByText('Timed floor launched.', { exact: true }).click()
+    const count = banner.locator('button span.tabular-nums').filter({ hasText: /^[⁦-⁩]*Step.*93.*800[⁦-⁩]*$/ })
+    await expect(count).toBeVisible()
+    expect(await count.evaluate((node) => {
+      const countBox = node.getBoundingClientRect()
+      const rowBox = node.closest('button')!.getBoundingClientRect()
+      return countBox.left >= rowBox.left && countBox.right <= rowBox.right
+    })).toBe(true)
+    await banner.getByRole('button', { name: /Timed floor/, exact: false }).first().click()
+    const card = page.getByRole('dialog')
+    await expect(card).toContainText(stageTime)
+    await expect(card).toContainText(/sweep.*not timed/)
+    await expect(card).not.toContainText('Whole run:')
+    await expect(card).toBeInViewport({ ratio: 1 })
+    await expect.poll(async () => {
+      const popup = await card.boundingBox()
+      const row = await banner.boundingBox()
+      return popup !== null && row !== null && popup.y + popup.height <= row.y
+    }).toBe(true)
+    await page.keyboard.press('Escape')
+    await expect(card).not.toBeVisible()
   }
   await page.setViewportSize({ width: 1440, height: 1000 })
   // Left where the 420px layout put it, the pointer would rest on a sidebar chat and open its card over the banner.
@@ -495,15 +451,6 @@ readFileSync(${JSON.stringify(gate)})
   const estimate = latest.getByText(stageTime)
   await expect(latest).toContainText(/sweep.*not timed/)
   await expect(estimate).toBeVisible()
-  for (const width of [420, 1440]) {
-    await page.setViewportSize({ width, height: 1000 })
-    for (const colorScheme of ['light', 'dark'] as const) {
-      await page.emulateMedia({ colorScheme })
-      await expect(page.locator('html')).toHaveAttribute('data-theme', colorScheme)
-      await estimate.scrollIntoViewIfNeeded()
-      await page.screenshot({ path: path.join(shots, `floor-page-${colorScheme}-${width}.png`) })
-    }
-  }
   await writeFile(gate, 'go\n')
   await agent.reached(hold)
   agent.release(hold)

@@ -1,5 +1,5 @@
 import { WindowMenu } from "./WindowMenu";
-import { useEffect, useSyncExternalStore, type MouseEvent } from "react";
+import { useEffect, useRef, useSyncExternalStore, type MouseEvent } from "react";
 import { m } from "../paraglide/messages.js";
 
 // ChromeMinimize, ChromeMaximize, ChromeRestore, ChromeClose: shared by Segoe Fluent
@@ -47,7 +47,9 @@ export function WindowControls() {
   );
   const labels = { minimize: m.window_minimize(), maximize: m.window_maximize(), restore: m.window_restore(), close: m.window_close() };
   // The update overlay covers these and draws its own, which the next page's draws too before it loads.
-  useEffect(() => window.orxUpdateOverlay?.captions(labels), [labels.minimize, labels.maximize, labels.restore, labels.close]);
+  const labelsRef = useRef(labels);
+  labelsRef.current = labels;
+  useEffect(() => window.orxUpdateOverlay?.captions(labelsRef.current), [labels.minimize, labels.maximize, labels.restore, labels.close]);
   return (
     <div className="native-window-controls fixed inset-x-0 top-0 z-300 h-0 pointer-events-none [&_button]:pointer-events-auto [&_.fixed]:pointer-events-auto">
       <WindowMenu />
