@@ -115,6 +115,7 @@ import {
   FileText,
   FlaskConical,
   FolderPlus,
+  FolderSync,
   Plus,
   SquarePen,
   CircleCheck,
@@ -257,6 +258,7 @@ import { PlanStrip } from "./PlanStrip";
 import { useComposerFocus } from "./useComposerFocus";
 import { RunBanner } from "./run/RunBanner";
 import { BackgroundTaskBanner } from "./BackgroundTaskBanner";
+import { ProjectCheckoutBanner } from "./ProjectCheckoutBanner";
 import { StatusReport } from "./StatusReport";
 import { LimitBanner } from "./LimitBanner";
 import { cardSentence, runModel, sessionLeadRun, sessionRunMark } from "../runMonitor/model";
@@ -2002,6 +2004,17 @@ function SwitchNotice({ part }: { part: ChatPart }) {
   );
 }
 
+function WorktreeRestoredNotice({ part }: { part: ChatPart }) {
+  const input = part.state?.input ?? {};
+  const head = inputString(input, "head") ?? "";
+  return (
+    <div role="status" data-worktree-restored className="flex items-start gap-2 py-2 text-sm text-subtext">
+      <FolderSync size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+      <span className="min-w-0 wrap-anywhere">{m.chat_worktree_restored({ head: ltr(head) })}</span>
+    </div>
+  );
+}
+
 function ForkControls({
   text,
   createdAt,
@@ -2307,6 +2320,9 @@ export const Message = memo(({
   const answerRef = messageRef(response.answerMessageId ?? message.id);
   return (
     <div className="msg-assistant group/turn text-base leading-relaxed text-text min-w-0">
+      {responseTurns.map(({ message: turn, worktreeRestore }) => worktreeRestore && (
+        <WorktreeRestoredNotice key={`${turn.id}-restore`} part={worktreeRestore} />
+      ))}
       {turns.length > 0 && <AssistantTurn messages={turns} response={response} options={{
         replies,
         expansionState,
@@ -5831,7 +5847,7 @@ export function ChatPanel({
   const launchingMessage = launching?.message;
   const launchMessages = useMemo(() => launchingMessage ? [launchingMessage] : null, [launchingMessage]);
   const firstTurnStarting = launching !== null || (busy && allMessages.length === 1);
-  const statusLine = firstTurnStarting ? (activeSession?.sideParentSessionId || sideParentSessionId ? m.chat_starting() : m.chat_setting_up_worktree())
+  const statusLine = firstTurnStarting ? (activeSession?.sideParentSessionId || sideParentSessionId || activeSession?.projectCheckout ? m.chat_starting() : m.chat_setting_up_worktree())
     : busy && !awaitingInput && !hasPendingTailTool && !hasStreamingText ? m.chat_thinking() : null;
   const statusLineRef = useRef<HTMLDivElement>(null);
   const sentTail = () => {
@@ -7834,6 +7850,7 @@ export function ChatPanel({
               </ChatLinksContext>
             </ChatImageScope>
           )}
+          {activeSession?.projectCheckout && <ProjectCheckoutBanner />}
           {!busy && activeId && <BackgroundTaskBanner sessionId={activeId} background={activeSession?.background} />}
           {/* Inside the composer so the composer's popovers (mode/model pickers,
             z 50 within this stacking context) layer above the strip — as a

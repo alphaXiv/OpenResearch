@@ -2884,5 +2884,8 @@
   "chat_instructions_approve": "मंज़ूर करें",
   "chat_instructions_decline": "अस्वीकार करें",
   "chat_instructions_approved": "निर्देशों में बदलाव मंज़ूर किया",
-  "chat_instructions_declined": "निर्देशों में बदलाव अस्वीकार किया"
+  "chat_instructions_declined": "निर्देशों में बदलाव अस्वीकार किया",
+  "chat_no_worktree_title": "इस चैट का कोई worktree नहीं है",
+  "chat_no_worktree_body": "यह चैट शुरू होते समय worktree के लिए डिस्क में जगह नहीं थी, इसलिए इसके बदलाव सीधे प्रोजेक्ट के फ़ोल्डर में होते हैं, जो आपका अपना checkout हो सकता है। इस चैट से डिस्क में जगह खाली करें, फिर प्रयोगों के लिए नई चैट शुरू करें।",
+  "chat_worktree_restored": "इस चैट का worktree {head} पर बहाल किया गया। जो बदलाव कभी commit नहीं हुए थे, वे खो गए।"
 }

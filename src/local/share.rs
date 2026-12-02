@@ -764,6 +764,7 @@ fn import_staged(
         .as_deref()
         .map(|from| (json_text(from), json_text(&artifacts.to_string_lossy())));
 
+    let mut chats = Vec::new();
     for shared_chat in &manifest.chats {
         let harness = if known(&shared_chat.harness) {
             &shared_chat.harness
@@ -783,6 +784,7 @@ fn import_staged(
             continue;
         };
         store.create_chat_session(&session)?;
+        chats.push(session.id.clone());
         for message in &messages {
             store.upsert_chat_message(message)?;
         }
@@ -848,8 +850,16 @@ fn import_staged(
         &manifest,
         &run_ids,
         &mut placed,
-    );
+    )
+    .and_then(|()| {
+        chats
+            .iter()
+            .try_for_each(|id| git::create_session_worktree(&project, id))
+    });
     if let Err(error) = files {
+        for id in &chats {
+            git::remove_session_worktree(&project, id);
+        }
         for path in &placed {
             let _ = std::fs::remove_file(path);
         }

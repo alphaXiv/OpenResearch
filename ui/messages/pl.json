@@ -2884,5 +2884,8 @@
   "chat_instructions_approve": "Zatwierdź",
   "chat_instructions_decline": "Odrzuć",
   "chat_instructions_approved": "Zatwierdzono zmianę instrukcji",
-  "chat_instructions_declined": "Odrzucono zmianę instrukcji"
+  "chat_instructions_declined": "Odrzucono zmianę instrukcji",
+  "chat_no_worktree_title": "Ten czat nie ma worktree",
+  "chat_no_worktree_body": "Gdy ten czat się zaczynał, na dysku nie było miejsca na worktree, więc jego zmiany trafiają prosto do folderu projektu, który może być Twoją własną kopią roboczą. Użyj tego czatu, aby zwolnić miejsce na dysku, a potem zacznij nowy czat do eksperymentów.",
+  "chat_worktree_restored": "Przywrócono worktree tego czatu na {head}. Zmiany, które nie zostały zatwierdzone, przepadły."
 }

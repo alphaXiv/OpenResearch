@@ -182,14 +182,20 @@ export function withoutDuplicateTurnError(parts: ChatPart[], turnStatus: ChatPar
     && last.state?.error && last.state.error === turnStatus.state?.error ? parts.slice(0, -1) : parts;
 }
 
+export function isWorktreeRestorePart(part: ChatPart): boolean {
+  return part.type === "tool" && part.tool === "worktree_restored";
+}
+
 export function splitResponseTurn(message: ChatMessage) {
   const usageLimit = message.parts.find((part) => part.type === "tool" && isUsageLimitPart(part));
   const turnStatus = message.parts.find(isTurnStatusPart) ?? usageLimit;
-  const turnParts = message.parts.filter((part) => part !== turnStatus && !(usageLimit && isUsageLimitPart(part)));
+  const worktreeRestore = message.parts.find(isWorktreeRestorePart);
+  const turnParts = message.parts.filter((part) => part !== turnStatus && part !== worktreeRestore && !(usageLimit && isUsageLimitPart(part)));
   const regularParts = withoutDuplicateTurnError(turnParts, turnStatus);
   return {
     message: { ...message, parts: regularParts },
     turnStatus,
+    worktreeRestore,
     usageLimit,
     temporaryApiError: regularParts.length < turnParts.length && turnParts.at(-1)?.tool === "api_error",
   };

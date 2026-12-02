@@ -1246,20 +1246,59 @@ pub fn import_native_chat(
     // One immediate transaction: a half-written import owns the native id,
     // which would hide the chat from the picker with no way to adopt it again,
     // and the ownership check above has to hold until the row is in.
-    let tx = store.begin_immediate()?;
-    if let Some(existing) = store.chat_session_for_native_id(native_id)? {
+    crate::local::git::create_session_worktree(&project, &session.id)?;
+    let inserted = (|| -> Result<Option<StoredChatSession>> {
+        let tx = store.begin_immediate()?;
+        if let Some(existing) = store.chat_session_for_native_id(native_id)? {
+            return Ok(Some(existing));
+        }
+        store.create_chat_session(&session)?;
+        for row in &rows {
+            store.upsert_chat_message(row)?;
+        }
+        store.set_chat_session_active_leaf(&session.id, Some(&leaf))?;
+        tx.commit()?;
+        Ok(None)
+    })();
+    if !matches!(inserted, Ok(None)) {
+        crate::local::git::remove_session_worktree(&project, &session.id);
+    }
+    if let Some(existing) = inserted? {
         return Ok(existing);
     }
-    store.create_chat_session(&session)?;
-    for row in &rows {
-        store.upsert_chat_message(row)?;
-    }
-    store.set_chat_session_active_leaf(&session.id, Some(&leaf))?;
-    tx.commit()?;
     store
         .get_chat_session(&session.id)?
         .ok_or_else(|| anyhow!("chat session is gone"))
 }
+
+async fn tell_worktree_restore(ctx: &mut TurnCtx) {
+    let (project, session_id) = (ctx.project.clone(), ctx.session_id.clone());
+    let restore = tokio::task::spawn_blocking(move || {
+        let dir =
+            crate::local::git::ensure_session_worktree(&Store::open()?, &project, &session_id)?;
+        Ok::<_, crate::error::Error>(crate::local::git::take_worktree_restore(&dir))
+    })
+    .await;
+    match restore {
+        Ok(Ok(Some(head))) => {
+            let mut part = WirePart::tool(
+                "worktree-restored",
+                WORKTREE_RESTORED_TOOL,
+                "completed",
+                None,
+            );
+            if let Some(state) = part.state.as_mut() {
+                state.input = Some(json!({ "head": head }));
+            }
+            ctx.upsert_part(part);
+        }
+        Ok(Ok(None)) => {}
+        Ok(Err(error)) => eprintln!("orx up: chat {}'s worktree: {error}", ctx.session_id),
+        Err(error) => eprintln!("orx up: chat {}'s worktree check: {error}", ctx.session_id),
+    }
+}
+
+const WORKTREE_RESTORED_TOOL: &str = "worktree_restored";
 
 pub fn session_json(s: &StoredChatSession, busy: bool) -> Value {
     session_json_with(Store::open().ok().as_ref(), s, busy)
@@ -1309,6 +1348,12 @@ pub fn session_json_with(store: Option<&Store>, s: &StoredChatSession, busy: boo
                 "requestedAt": waiting.requested_at,
             })
         });
+    let project_checkout = store.and_then(|store| {
+        let project = store.get_local_project(&s.project_id).ok().flatten()?;
+        crate::local::git::session_in_project_checkout(store, &project, &s.id)
+            .map_err(|error| eprintln!("orx up: checkout of {}: {error}", s.id))
+            .ok()
+    });
     let limit_timer_stopped = store.and_then(|store| {
         store
             .chat_limit_timer_stopped(&s.id)
@@ -1345,6 +1390,7 @@ pub fn session_json_with(store: Option<&Store>, s: &StoredChatSession, busy: boo
         "delegate": delegate,
         "goal": s.goal,
         "limitTimerStopped": limit_timer_stopped,
+        "projectCheckout": project_checkout,
     })
 }
 
@@ -3225,30 +3271,23 @@ fn slash_skill_name(token: &str) -> Option<String> {
     Some(name.to_ascii_lowercase())
 }
 
-async fn prepare_project_slash_worktree(
+async fn agent_folder(
     project: &LocalProject,
-    text: &str,
     session_id: &str,
-    worktree: &std::path::Path,
-) {
-    let has_project_skill = text
-        .split_whitespace()
-        .filter_map(slash_skill_name)
-        .any(|name| {
-            matches!(
-                crate::local::user_skills::parse_selection(&name),
-                Some((_, crate::local::user_skills::SkillSelection::Project))
-            )
-        });
-    if !has_project_skill || worktree.exists() {
-        return;
-    }
-    let project = project.clone();
-    let session_id = session_id.to_string();
-    let _ = tokio::task::spawn_blocking(move || {
-        crate::local::git::ensure_session_worktree(&Store::open()?, &project, &session_id)
-    })
-    .await;
+    worktree: PathBuf,
+) -> Result<PathBuf> {
+    let resolved = {
+        let (project, session_id) = (project.clone(), session_id.to_string());
+        tokio::task::spawn_blocking(move || {
+            crate::local::git::ensure_session_worktree(&Store::open()?, &project, &session_id)
+        })
+        .await
+        .map_err(|error| anyhow!("worktree task failed: {error}"))?
+    };
+    Ok(resolved.unwrap_or_else(|error| {
+        eprintln!("orx up: chat {session_id}'s folder: {error}");
+        worktree
+    }))
 }
 
 fn selected_slash_skills(
@@ -5090,18 +5129,15 @@ impl ChatHost {
             return Ok(SteerQueuedOutcome::Conflict(reason));
         }
         let project = store.get_local_project(&session.project_id)?;
-        let worktree = project
-            .as_ref()
-            .map(|project| {
-                crate::local::git::existing_session_worktree_path(&store, project, session_id)
-            })
-            .transpose()?;
-        let orx = item.orx.first().cloned();
-        if orx.is_none() {
-            if let (Some(project), Some(worktree)) = (&project, &worktree) {
-                prepare_project_slash_worktree(project, &item.text, session_id, worktree).await;
+        let worktree = match &project {
+            Some(project) => {
+                let worktree =
+                    crate::local::git::existing_session_worktree_path(&store, project, session_id)?;
+                Some(agent_folder(project, session_id, worktree).await?)
             }
-        }
+            None => None,
+        };
+        let orx = item.orx.first().cloned();
         let expanded_text = if orx.is_some() {
             item.text.clone()
         } else {
@@ -5677,17 +5713,15 @@ impl ChatHost {
                     .get_chat_session(session_id)?
                     .ok_or_else(|| anyhow!("chat session not found"))?;
                 let project = store.get_local_project(&session.project_id)?;
-                let worktree = project
-                    .as_ref()
-                    .map(|project| {
-                        crate::local::git::existing_session_worktree_path(
+                let worktree = match &project {
+                    Some(project) => {
+                        let worktree = crate::local::git::existing_session_worktree_path(
                             &store, project, session_id,
-                        )
-                    })
-                    .transpose()?;
-                if let (Some(project), Some(worktree)) = (&project, &worktree) {
-                    prepare_project_slash_worktree(project, &text, session_id, worktree).await;
-                }
+                        )?;
+                        Some(agent_folder(project, session_id, worktree).await?)
+                    }
+                    None => None,
+                };
                 let message = SteerMessage {
                     id: new_queued_id(),
                     text: project
@@ -6909,14 +6943,12 @@ impl ChatHost {
             &store,
             session.active_leaf_id.as_deref(),
         )?);
-        let worktree =
-            crate::local::git::existing_session_worktree_path(&store, &project, &session.id)?;
-        if prepared_input.is_none() && orx.is_empty() {
-            for message in &messages {
-                prepare_project_slash_worktree(&project, &message.text, &session.id, &worktree)
-                    .await;
-            }
-        }
+        let worktree = agent_folder(
+            &project,
+            &session.id,
+            crate::local::git::existing_session_worktree_path(&store, &project, &session.id)?,
+        )
+        .await?;
         let message_ref = user_msg
             .as_ref()
             .filter(|_| {
@@ -7212,6 +7244,7 @@ impl ChatHost {
                     None,
                 )
             });
+            tell_worktree_restore(&mut ctx).await;
             let profile = ctx
                 .profile
                 .as_deref()

@@ -2884,5 +2884,8 @@
   "chat_instructions_approve": "Onayla",
   "chat_instructions_decline": "Reddet",
   "chat_instructions_approved": "Talimat değişikliği onaylandı",
-  "chat_instructions_declined": "Talimat değişikliği reddedildi"
+  "chat_instructions_declined": "Talimat değişikliği reddedildi",
+  "chat_no_worktree_title": "Bu sohbetin worktree'si yok",
+  "chat_no_worktree_body": "Bu sohbet başladığında worktree için diskte yer yoktu, bu yüzden değişiklikleri doğrudan projenin klasörüne gidiyor; bu klasör kendi çalışma kopyanız olabilir. Bu sohbetle disk alanı açın, ardından deneyler için yeni bir sohbet başlatın.",
+  "chat_worktree_restored": "Bu sohbetin worktree'si {head} üzerinde geri yüklendi. Commit edilmemiş değişiklikler kayboldu."
 }

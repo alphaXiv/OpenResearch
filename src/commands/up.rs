@@ -10601,9 +10601,28 @@ async fn create_chat_session(
         created_at: now_ms(),
         updated_at: now_ms(),
     };
-    store.create_chat_session(&session)?;
-    if let Some(disabled) = &disabled_lit_sources {
-        store.set_chat_lit_sources(&session.id, Some(disabled))?;
+    let project = store
+        .get_local_project(&session.project_id)?
+        .ok_or_else(|| not_found("project"))?;
+    let created = {
+        let (project, id) = (project.clone(), session.id.clone());
+        tokio::task::spawn_blocking(move || local::git::create_session_worktree(&project, &id))
+            .await
+            .map_err(|e| ApiError::from(anyhow!("worktree task failed: {e}")))?
+    };
+    created?;
+    let stored = (|| -> crate::error::Result<()> {
+        let transaction = store.begin_immediate()?;
+        store.create_chat_session(&session)?;
+        if let Some(disabled) = &disabled_lit_sources {
+            store.set_chat_lit_sources(&session.id, Some(disabled))?;
+        }
+        transaction.commit()?;
+        Ok(())
+    })();
+    if let Err(error) = stored {
+        local::git::remove_session_worktree(&project, &session.id);
+        return Err(error.into());
     }
     state.chat.emit_session(Some(session.clone())).await;
     Ok(Json(

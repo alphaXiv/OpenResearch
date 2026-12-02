@@ -2884,5 +2884,8 @@
   "chat_instructions_approve": "موافقة",
   "chat_instructions_decline": "رفض",
   "chat_instructions_approved": "تمت الموافقة على تغيير تعليماتك",
-  "chat_instructions_declined": "تم رفض تغيير تعليماتك"
+  "chat_instructions_declined": "تم رفض تغيير تعليماتك",
+  "chat_no_worktree_title": "هذه المحادثة بلا worktree",
+  "chat_no_worktree_body": "لم تكن هناك مساحة على القرص لإنشاء worktree عند بدء هذه المحادثة، لذا تُطبَّق تغييراتها مباشرةً في مجلد المشروع، وقد يكون نسختك العاملة. استخدم هذه المحادثة لتحرير مساحة على القرص، ثم ابدأ محادثة جديدة للتجارب.",
+  "chat_worktree_restored": "تمت استعادة worktree هذه المحادثة على {head}. فُقدت التغييرات التي لم تُودَع قط."
 }

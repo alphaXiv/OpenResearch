@@ -1536,6 +1536,7 @@ export interface ChatSession {
   planMode: boolean;
   goal?: string | null;
   limitTimerStopped?: boolean | null;
+  projectCheckout?: boolean | null;
   reasoningLevel: string | null;
   archived: boolean;
   sideParentSessionId?: string | null;

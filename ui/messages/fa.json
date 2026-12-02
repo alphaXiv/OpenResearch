@@ -2884,5 +2884,8 @@
   "chat_instructions_approve": "تأیید",
   "chat_instructions_decline": "رد",
   "chat_instructions_approved": "تغییر دستورالعمل‌ها تأیید شد",
-  "chat_instructions_declined": "تغییر دستورالعمل‌ها رد شد"
+  "chat_instructions_declined": "تغییر دستورالعمل‌ها رد شد",
+  "chat_no_worktree_title": "این گفتگو worktree ندارد",
+  "chat_no_worktree_body": "هنگام شروع این گفتگو فضای دیسک برای یک worktree وجود نداشت، بنابراین تغییراتش مستقیماً در پوشهٔ پروژه اعمال می‌شود که ممکن است نسخهٔ کاری خود شما باشد. با این گفتگو فضای دیسک را آزاد کنید، سپس برای آزمایش‌ها گفتگوی تازه‌ای شروع کنید.",
+  "chat_worktree_restored": "worktree این گفتگو روی {head} بازیابی شد. تغییراتی که هرگز commit نشده بودند از دست رفته‌اند."
 }

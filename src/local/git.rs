@@ -1250,126 +1250,231 @@ pub(crate) fn restore_local_repository(
     result
 }
 
+pub fn create_session_worktree(
+    project: &crate::local::model::LocalProject,
+    session_id: &str,
+) -> Result<()> {
+    let start_ref =
+        super::demo::session_start_ref(&project.github_owner, &project.github_repo, session_id)
+            .unwrap_or(&project.baseline_branch);
+    let created = create_worktree(
+        Path::new(&project.repo_path),
+        &session_worktree_path(&project.id, session_id),
+        start_ref,
+    )
+    .map_err(|error| anyhow!("Could not create this chat's worktree: {error}"))?;
+    if !created {
+        eprintln!(
+            "orx: no disk space for chat {session_id}'s worktree; it runs in {}",
+            project.repo_path
+        );
+    }
+    Ok(())
+}
+
 pub fn ensure_session_worktree(
     store: &crate::store::Store,
     project: &crate::local::model::LocalProject,
     session_id: &str,
 ) -> Result<PathBuf> {
-    let repo_path = Path::new(&project.repo_path);
-    if !is_repository(repo_path) {
-        return Err(anyhow!("{} is not a Git repository", repo_path.display()));
-    }
-    let owner = store.chat_worktree_owner(session_id)?;
-    let dir = owner_worktree_path(project, &owner);
-    let start_ref =
-        super::demo::session_start_ref(&project.github_owner, &project.github_repo, &owner)
-            .unwrap_or(&project.baseline_branch);
-    git(Some(repo_path), &["rev-parse", "--verify", start_ref])?;
-    ensure_worktree_from(repo_path, dir, start_ref, true)
+    let repo = Path::new(&project.repo_path);
+    let dir = owner_worktree_path(project, &store.chat_worktree_owner(session_id)?);
+    Ok(if open_worktree(repo, &dir)? {
+        dir
+    } else {
+        repo.to_path_buf()
+    })
 }
 
-pub(crate) fn ensure_session_worktree_in(
-    repo: &Path,
-    dir: &Path,
-    owner: &str,
-    repo_name: &str,
-    baseline_branch: &str,
+pub fn session_in_project_checkout(
+    store: &crate::store::Store,
+    project: &crate::local::model::LocalProject,
     session_id: &str,
-) -> Result<PathBuf> {
-    let start_ref =
-        super::demo::session_start_ref(owner, repo_name, session_id).unwrap_or(baseline_branch);
-    ensure_worktree_from(repo, dir.to_path_buf(), start_ref, true)
+) -> Result<bool> {
+    let dir = existing_session_worktree_path(store, project, session_id)?;
+    Ok(!dir.join(".git").exists()
+        && lost_worktree_head(Path::new(&project.repo_path), &dir)?.is_none())
+}
+
+fn restored_marker(dir: &Path) -> PathBuf {
+    let mut name = dir.as_os_str().to_owned();
+    name.push(".restored");
+    PathBuf::from(name)
+}
+
+pub fn take_worktree_restore(dir: &Path) -> Option<String> {
+    let marker = restored_marker(dir);
+    let head = std::fs::read_to_string(&marker).ok()?;
+    if let Err(error) = std::fs::remove_file(&marker) {
+        eprintln!("orx: could not remove {}: {error}", marker.display());
+    }
+    Some(head)
 }
 
 pub fn ensure_worktree_at(repo: &Path, dir: &Path, start_ref: &str) -> Result<PathBuf> {
-    if dir.join(".git").exists() && git(Some(dir), &["rev-parse", "--is-inside-work-tree"]).is_ok()
-    {
-        let expected = git(Some(repo), &["rev-parse", start_ref])?;
-        let actual = git(Some(dir), &["rev-parse", "HEAD"])?;
-        let status = git(Some(dir), &["status", "--porcelain"])?;
-        if actual != expected || !status.is_empty() {
+    if !dir.join(".git").exists() {
+        forget_vanished_worktree(repo, dir);
+        if !create_worktree(repo, dir, start_ref)? {
             return Err(anyhow!(
-                "The seeded nanochat worktree at {} is not clean at the expected experiment commit; move it aside and retry onboarding.",
+                "There is no space left on the disk for the worktree at {}. Free some space and try again.",
                 dir.display()
             ));
         }
     }
-    ensure_worktree_from(repo, dir.to_path_buf(), start_ref, false)
-}
-
-fn ensure_worktree_from(
-    repo: &Path,
-    dir: PathBuf,
-    start_ref: &str,
-    restore_lost: bool,
-) -> Result<PathBuf> {
-    static WORKTREE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _guard = WORKTREE_LOCK
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    let has_git = dir
-        .join(".git")
-        .try_exists()
-        .map_err(|e| anyhow!("Could not inspect worktree {}: {}", dir.display(), e))?;
-    if has_git {
-        if git(Some(&dir), &["rev-parse", "--is-inside-work-tree"]).is_ok() {
-            return Ok(dir);
-        }
+    let expected = git(Some(repo), &["rev-parse", start_ref])?;
+    let actual = git(Some(dir), &["rev-parse", "HEAD"])?;
+    let status = git(Some(dir), &["status", "--porcelain"])?;
+    if actual != expected || !status.is_empty() {
         return Err(anyhow!(
-            "Cannot open worktree {}. Its files have been preserved; repair its Git links before retrying.",
+            "The seeded nanochat worktree at {} is not clean at the expected experiment commit; move it aside and retry onboarding.",
             dir.display()
         ));
     }
-    if let Some(parent) = dir.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| anyhow!("Could not create {}: {}", parent.display(), e))?;
-    }
-    let _ = std::fs::remove_dir(&dir);
-    let lost = if restore_lost {
-        lost_worktree_head(repo, &dir)
-    } else {
-        None
-    };
-    let stamp = crate::store::now_ms().to_string();
-    let stray = if restore_lost {
-        set_aside_stray_dir(&dir, &stamp)?
-    } else {
-        None
-    };
-    // Clears a stale registration (prune would also erase other vanished sessions' checkouts).
-    // `remove --force` deletes a live checkout, so it only runs once the dir is confirmed gone.
+    Ok(dir.to_path_buf())
+}
+
+fn forget_vanished_worktree(repo: &Path, dir: &Path) {
     if matches!(dir.try_exists(), Ok(false)) {
         let _ = git(
             Some(repo),
             &["worktree", "remove", "--force", &dir.to_string_lossy()],
         );
     }
-    let added = add_worktree(repo, &dir, lost.as_deref(), start_ref);
-    if let Some(stray) = stray {
-        settle_stray_dir(&dir, &stray, &stamp, added.is_ok());
-    }
-    added.map(|()| dir)
 }
 
-fn add_worktree(repo: &Path, dir: &Path, lost: Option<&str>, start_ref: &str) -> Result<()> {
+fn folder_lock(dir: &Path) -> std::sync::MutexGuard<'static, ()> {
+    use std::hash::{Hash, Hasher};
+    static LOCKS: [std::sync::Mutex<()>; 32] = [const { std::sync::Mutex::new(()) }; 32];
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    dir.hash(&mut hasher);
+    LOCKS[hasher.finish() as usize % LOCKS.len()]
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn create_worktree(repo: &Path, dir: &Path, start_ref: &str) -> Result<bool> {
+    let _guard = folder_lock(dir);
+    if dir.join(".git").exists() {
+        return open_present(dir).map(|()| true);
+    }
+    let parent = dir.parent().unwrap_or(dir);
+    match std::fs::create_dir_all(parent) {
+        Err(e) if e.kind() == std::io::ErrorKind::StorageFull => return Ok(false),
+        Err(e) => return Err(anyhow!("Could not create {}: {}", parent.display(), e)),
+        Ok(()) => {}
+    }
     let target = dir.to_string_lossy();
-    if let Some(head) = lost {
-        match git(Some(repo), &["worktree", "add", &target, head]) {
-            Ok(_) => {
-                eprintln!("orx: restored missing worktree {} at {head}", dir.display());
-                return Ok(());
-            }
-            Err(err) => eprintln!(
-                "orx: could not restore missing worktree {} at {head}: {err}",
-                dir.display()
-            ),
+    let added = git(
+        Some(repo),
+        &[
+            "worktree",
+            "add",
+            "--no-checkout",
+            "--detach",
+            &target,
+            start_ref,
+        ],
+    );
+    if let Err(error) = added {
+        return if out_of_space(&error, parent) {
+            Ok(false)
+        } else {
+            Err(error)
+        };
+    }
+    let Err(error) = git(Some(dir), &["reset", "--hard", "--quiet"]) else {
+        return Ok(true);
+    };
+    let full = out_of_space(&error, dir);
+    let rolled_back = std::fs::remove_dir_all(dir)
+        .map_err(anyhow::Error::from)
+        .and_then(|()| git(Some(repo), &["worktree", "remove", "--force", &target]));
+    if let Err(rollback) = rolled_back {
+        return Err(anyhow!(
+            "{error}\nCould not remove the unfinished worktree at {}: {rollback}. Remove it with `git worktree remove {}` in {}.",
+            dir.display(),
+            dir.display(),
+            repo.display()
+        ));
+    }
+    if full {
+        Ok(false)
+    } else {
+        Err(error)
+    }
+}
+
+fn out_of_space(error: &anyhow::Error, dir: &Path) -> bool {
+    if error.to_string().contains("No space left on device") {
+        return true;
+    }
+    let probe = dir.join(format!(".orx-space-{}", uuid::Uuid::new_v4()));
+    let written = std::fs::write(&probe, [0u8; 64 * 1024]);
+    if let Err(error) = std::fs::remove_file(&probe) {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            eprintln!("orx: could not remove {}: {error}", probe.display());
         }
     }
+    matches!(written, Err(e) if e.kind() == std::io::ErrorKind::StorageFull)
+}
+
+fn open_worktree(repo: &Path, dir: &Path) -> Result<bool> {
+    let _guard = folder_lock(dir);
+    if dir.join(".git").exists() {
+        return open_present(dir).map(|()| true);
+    }
+    let _ = std::fs::remove_dir(dir);
+    let Some(head) = lost_worktree_head(repo, dir)? else {
+        return Ok(false);
+    };
+    if let Some(parent) = dir.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| anyhow!("Could not create {}: {}", parent.display(), e))?;
+    }
+    let stamp = crate::store::now_ms().to_string();
+    let stray = set_aside_stray_dir(dir, &stamp)?;
+    let restored = restore_worktree(repo, dir, &head);
+    if let Some(stray) = stray {
+        settle_stray_dir(dir, &stray, &stamp, restored.is_ok());
+    }
+    restored?;
+    eprintln!("orx: restored missing worktree {} at {head}", dir.display());
+    if let Err(error) = std::fs::write(restored_marker(dir), &head) {
+        eprintln!(
+            "orx: could not record the restore of {}: {error}",
+            dir.display()
+        );
+    }
+    Ok(true)
+}
+
+fn open_present(dir: &Path) -> Result<()> {
+    git(Some(dir), &["rev-parse", "--is-inside-work-tree"])
+        .map(drop)
+        .map_err(|_| {
+            anyhow!(
+                "Cannot open worktree {}. Its files have been preserved; repair its Git links before retrying.",
+                dir.display()
+            )
+        })
+}
+
+fn restore_worktree(repo: &Path, dir: &Path, head: &str) -> Result<()> {
+    let target = dir.to_string_lossy();
     git(
         Some(repo),
-        &["worktree", "add", "--detach", &target, start_ref],
+        &["worktree", "add", "--force", "--no-checkout", &target, head],
     )?;
-    Ok(())
+    let Err(error) = git(Some(dir), &["reset", "--hard", "--quiet"]) else {
+        return Ok(());
+    };
+    std::fs::remove_dir_all(dir).map_err(|removal| {
+        anyhow!(
+            "{error}\nCould not remove the unfinished worktree at {}: {removal}. Remove the folder, then send the message again.",
+            dir.display()
+        )
+    })?;
+    Err(error)
 }
 
 fn set_aside_stray_dir(dir: &Path, stamp: &str) -> Result<Option<PathBuf>> {
@@ -1407,14 +1512,13 @@ fn settle_stray_dir(dir: &Path, stray: &Path, stamp: &str, restored: bool) {
     }
 }
 
-fn lost_worktree_head(repo: &Path, dir: &Path) -> Option<String> {
-    let canonical_dir = dir
-        .parent()
-        .and_then(|parent| crate::paths::canonicalize(parent).ok())
-        .zip(dir.file_name())
-        .map(|(parent, name)| parent.join(name));
-    let list = git(Some(repo), &["worktree", "list", "--porcelain"]).ok()?;
-    list.split("\n\n").find_map(|entry| {
+fn lost_worktree_head(repo: &Path, dir: &Path) -> Result<Option<String>> {
+    let canonical_dir = dir.ancestors().skip(1).find_map(|ancestor| {
+        let rest = dir.strip_prefix(ancestor).ok()?;
+        Some(crate::paths::canonicalize(ancestor).ok()?.join(rest))
+    });
+    let list = git(Some(repo), &["worktree", "list", "--porcelain"])?;
+    Ok(list.split("\n\n").find_map(|entry| {
         let mut path = None;
         let mut sha = None;
         let mut branch = None;
@@ -1432,7 +1536,7 @@ fn lost_worktree_head(repo: &Path, dir: &Path) -> Option<String> {
             return None;
         }
         branch.or(sha).map(str::to_string)
-    })
+    }))
 }
 
 pub fn remove_session_worktree(project: &crate::local::model::LocalProject, session_id: &str) {
@@ -1443,6 +1547,7 @@ pub fn remove_session_worktree(project: &crate::local::model::LocalProject, sess
 
 fn remove_session_worktree_at(repo_path: &Path, dir: &Path) {
     let _ = std::fs::remove_dir_all(dir);
+    let _ = std::fs::remove_file(restored_marker(dir));
     if is_repository(repo_path) {
         let _ = git(
             Some(repo_path),
