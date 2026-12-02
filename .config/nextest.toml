@@ -14,7 +14,7 @@ filter = '''
 binary(cli) |
 test(gigabyte_random_pages_survive_reconnects) |
 test(one_shot_) |
-test(store::tests::engine_) |
+test(/^store::\w+::tests::engine_/) |
 test(local::overleaf::tests::)
 '''
 priority = 100

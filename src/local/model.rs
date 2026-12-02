@@ -1,6 +1,6 @@
 //! Wire-friendly local-mode entities — the same camelCase shapes the `orx up`
 //! HTTP API serves. Row conversions live here beside the structs; the SQL
-//! (matching column order) lives in `store.rs`.
+//! (matching column order) lives in `store/projects.rs`.
 
 use serde::Serialize;
 
@@ -61,7 +61,7 @@ impl LocalProject {
         })
     }
 
-    /// Column order must match `store::PROJECT_COLS`.
+    /// Column order must match `store::projects::PROJECT_COLS`.
     pub(crate) fn from_row(row: &rusqlite::Row<'_>) -> std::result::Result<Self, rusqlite::Error> {
         Ok(Self {
             id: row.get(0)?,
@@ -115,7 +115,7 @@ pub struct LocalExperiment {
 }
 
 impl LocalExperiment {
-    /// Column order must match `store::EXPERIMENT_COLS`.
+    /// Column order must match `store::projects::EXPERIMENT_COLS`.
     pub(crate) fn from_row(row: &rusqlite::Row<'_>) -> std::result::Result<Self, rusqlite::Error> {
         Ok(Self {
             id: row.get(0)?,

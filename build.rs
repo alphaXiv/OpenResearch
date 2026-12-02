@@ -69,13 +69,19 @@ fn main() {
     fingerprint_store_schema();
 }
 
-/// Sets `ORX_STORE_SCHEMA` to a digest of the sources that define the store's schema, so a
-/// build opening a store it already set up can skip the setup.
+/// Sets `ORX_STORE_SCHEMA` to a digest of every store source, any of which may hold setup code,
+/// so a build opening a store it already set up can skip the setup.
 fn fingerprint_store_schema() {
+    println!("cargo:rerun-if-changed=src/store.rs");
+    println!("cargo:rerun-if-changed=src/store");
+    let mut paths = vec![std::path::PathBuf::from("src/store.rs")];
+    collect_files(std::path::Path::new("src/store"), &mut paths);
+    paths.sort();
     let mut digest = Sha256::new();
-    for path in ["src/store.rs", "src/store/search.sql"] {
-        println!("cargo:rerun-if-changed={path}");
-        digest.update(std::fs::read(path).unwrap_or_else(|error| panic!("read {path}: {error}")));
+    for path in paths {
+        digest.update(
+            std::fs::read(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display())),
+        );
     }
     let digest = digest.finalize();
     let fingerprint = i64::from_le_bytes(digest[..8].try_into().unwrap());
@@ -131,9 +137,11 @@ fn embed_agent_skills() {
 }
 
 fn collect_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-    for entry in std::fs::read_dir(dir).expect("read skill directory") {
+    let entries =
+        std::fs::read_dir(dir).unwrap_or_else(|error| panic!("read {}: {error}", dir.display()));
+    for entry in entries {
         let path = entry.unwrap().path();
-        // Hidden files and Python's bytecode cache are left on disk, never shipped.
+        // Hidden files and Python's bytecode cache are neither shipped nor fingerprinted.
         let name = path.file_name().unwrap().to_string_lossy();
         if name.starts_with('.') || name == "__pycache__" {
             continue;
