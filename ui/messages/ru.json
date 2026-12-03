@@ -2911,7 +2911,7 @@
   "swarm_setup_compute": "Вычисления",
   "swarm_setup_agent_spend": "Лимит расходов на агентов",
   "swarm_setup_compute_spend": "Лимит расходов на вычисления",
-  "swarm_spend_agents_hint": "Учитывает агентов, которые платят за токены через ключ API или облачного провайдера. Подписки не учитываются.",
+  "swarm_spend_agents_hint": "Учитывает расходы агентов на токены. Агенты, вошедшие по подписке, не учитываются.",
   "swarm_spend_compute_hint": "Учитывает запуски на бэкендах с оплатой за использование, например Modal или Hugging Face Jobs.",
   "swarm_spend_checking": "Проверка…",
   "swarm_setup_time": "Лимит времени",

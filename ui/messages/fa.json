@@ -2911,7 +2911,7 @@
   "swarm_setup_compute": "محاسبات",
   "swarm_setup_agent_spend": "سقف هزینهٔ عامل‌ها",
   "swarm_setup_compute_spend": "سقف هزینهٔ محاسبات",
-  "swarm_spend_agents_hint": "عامل‌هایی را می‌شمارد که با کلید API یا ارائه‌دهندهٔ ابری به‌ازای هر توکن هزینه می‌پردازند. اشتراک‌ها شمرده نمی‌شوند.",
+  "swarm_spend_agents_hint": "هزینهٔ توکن‌های عامل‌ها را می‌شمارد. عامل‌هایی که با اشتراک وارد شده‌اند شمرده نمی‌شوند.",
   "swarm_spend_compute_hint": "اجراها را روی سرویس‌هایی می‌شمارد که براساس مصرف هزینه می‌گیرند، مانند Modal یا Hugging Face Jobs.",
   "swarm_spend_checking": "در حال بررسی…",
   "swarm_setup_time": "محدودیت زمان",

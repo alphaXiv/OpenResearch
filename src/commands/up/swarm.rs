@@ -254,12 +254,12 @@ async fn build_swarm_detail(state: &AppState, swarm: &StoredSwarm) -> crate::err
     }
 
     let now = now_ms();
-    let metered = swarm::metered_accounts(&state.chat).await;
-    let spend = swarm::swarm_spend(&store, swarm, metered.as_ref(), now)?;
-    let agents_billed = match &metered {
-        Some(metered) => members
+    let subscriptions = swarm::subscription_accounts(&state.chat).await;
+    let spend = swarm::swarm_spend(&store, swarm, subscriptions.as_ref(), now)?;
+    let agents_billed = match &subscriptions {
+        Some(subscriptions) => members
             .iter()
-            .any(|member| metered.contains(&swarm::provider_of(member))),
+            .any(|member| !subscriptions.contains(&swarm::provider_of(member))),
         None => swarm.config.spend_limit_usd.is_some(),
     };
     let compute_billed = swarm

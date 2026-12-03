@@ -27,6 +27,7 @@ impl Per {
 }
 
 pub(crate) struct BilledRun {
+    pub id: String,
     pub backend: String,
     pub finished: bool,
     pub started_at: Option<i64>,
@@ -133,8 +134,8 @@ impl Store {
         chat: Option<&str>,
     ) -> Result<Vec<BilledRun>> {
         let mut statement = self.conn.prepare(
-            "SELECT kind, status, started_at, COALESCE(ended_at, updated_at), price_json, billed_json FROM (
-                 SELECT COALESCE(json_extract(launch_spec, '$.kind'),
+            "SELECT id, kind, status, started_at, COALESCE(ended_at, updated_at), price_json, billed_json FROM (
+                 SELECT id, COALESCE(json_extract(launch_spec, '$.kind'),
                                  json_extract(backend_json, '$.handle.descriptor.kind'),
                                  json_extract(backend_json, '$.kind')) AS kind,
                         status, started_at, ended_at, updated_at, price_json, billed_json,
@@ -150,18 +151,20 @@ impl Store {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
-                    row.get::<_, Option<i64>>(2)?,
+                    row.get::<_, String>(2)?,
                     row.get::<_, Option<i64>>(3)?,
-                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, Option<i64>>(4)?,
                     row.get::<_, Option<String>>(5)?,
+                    row.get::<_, Option<String>>(6)?,
                 ))
             },
         )?;
         let mut runs = Vec::new();
         for row in rows {
-            let (backend, status, started_at, ended_at, price, billed) = row?;
+            let (id, backend, status, started_at, ended_at, price, billed) = row?;
             let finished = crate::local::is_terminal(&status);
             runs.push(BilledRun {
+                id,
                 backend,
                 finished,
                 started_at,

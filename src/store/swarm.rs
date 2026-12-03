@@ -1000,14 +1000,23 @@ impl Store {
         let mut statement = self.conn.prepare(
             "SELECT s.harness, CASE WHEN c.harness = s.harness THEN c.profile_id END,
                     s.cost_currency, SUM(s.cost_micros)
-             FROM chat_turns t
-             JOIN chat_usage_executions u ON u.turn_id = t.id
-             JOIN chat_usage_samples s ON s.execution_id = u.execution_id
-             JOIN chat_sessions c ON c.id = t.session_id
-             WHERE t.session_id = ?1 AND t.created_at >= ?2 AND s.cost_micros IS NOT NULL
+             FROM (
+                 SELECT s.harness, s.cost_currency, s.cost_micros FROM chat_turns t
+                 JOIN chat_usage_executions u ON u.turn_id = t.id
+                 JOIN chat_usage_samples s ON s.execution_id = u.execution_id
+                 WHERE t.session_id = ?1 AND t.created_at >= ?2
+                 UNION ALL
+                 SELECT s.harness, s.cost_currency, s.cost_micros FROM chat_usage_executions u
+                 JOIN chat_usage_samples s ON s.execution_id = u.execution_id
+                 WHERE u.turn_id >= ?3 AND u.turn_id < ?4 AND s.recorded_at >= ?2
+             ) s
+             JOIN chat_sessions c ON c.id = ?1
+             WHERE s.cost_micros IS NOT NULL
              GROUP BY 1, 2, 3",
         )?;
-        let rows = statement.query_map(params![session_id, since], |row| {
+        let late = format!("codex-late:{session_id}:");
+        let after_late = format!("codex-late:{session_id};");
+        let rows = statement.query_map(params![session_id, since, late, after_late], |row| {
             Ok((
                 SwarmProvider {
                     harness: row.get(0)?,

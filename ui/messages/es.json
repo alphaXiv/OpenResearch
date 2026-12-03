@@ -2911,7 +2911,7 @@
   "swarm_setup_compute": "Cómputo",
   "swarm_setup_agent_spend": "Límite de gasto de agentes",
   "swarm_setup_compute_spend": "Límite de gasto de cómputo",
-  "swarm_spend_agents_hint": "Cuenta los agentes que pagan por token con una clave de API o un proveedor en la nube. Las suscripciones no cuentan.",
+  "swarm_spend_agents_hint": "Cuenta lo que los agentes gastan en tokens. Los agentes que usan una suscripción no cuentan.",
   "swarm_spend_compute_hint": "Cuenta las ejecuciones en backends que cobran por uso, como Modal o Hugging Face Jobs.",
   "swarm_spend_checking": "Comprobando…",
   "swarm_setup_time": "Límite de tiempo",

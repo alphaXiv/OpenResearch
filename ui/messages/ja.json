@@ -2911,7 +2911,7 @@
   "swarm_setup_compute": "コンピュート",
   "swarm_setup_agent_spend": "エージェントの費用上限",
   "swarm_setup_compute_spend": "コンピュートの費用上限",
-  "swarm_spend_agents_hint": "API キーやクラウドプロバイダー経由でトークン単位で支払うエージェントを対象にします。サブスクリプションは含みません。",
+  "swarm_spend_agents_hint": "エージェントがトークンに使う費用を対象にします。サブスクリプションでサインインしたエージェントは含みません。",
   "swarm_spend_compute_hint": "Modal や Hugging Face Jobs など、使用量に応じて課金されるバックエンドでの実行を対象にします。",
   "swarm_spend_checking": "確認中…",
   "swarm_setup_time": "時間上限",

@@ -72,8 +72,8 @@ primary metric, baseline, and guardrails), `kickoffNotes` (baseline commit,
 evaluation command/protocol, suggested disjoint starting lanes, and ruled-out
 dead ends), `agents`, `computeBackend`, `maxConcurrentRuns`, `timeLimitMinutes`,
 `spendLimitUsd`, `computeSpendLimitUsd`, `autoPostRuns`, and `assignReviewers`.
-`spendLimitUsd` caps agents that pay per token (API key or cloud provider);
-subscription accounts don't count toward it. `computeSpendLimitUsd` caps runs on
+`spendLimitUsd` caps what agents spend on tokens; agents signed in with a
+subscription don't count toward it. `computeSpendLimitUsd` caps runs on
 metered backends (Modal, Hugging Face Jobs, OpenResearch Cloud). Pass `null` for
 no limit.
 

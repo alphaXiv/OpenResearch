@@ -2911,7 +2911,7 @@
   "swarm_setup_compute": "컴퓨트",
   "swarm_setup_agent_spend": "에이전트 비용 한도",
   "swarm_setup_compute_spend": "컴퓨트 비용 한도",
-  "swarm_spend_agents_hint": "API 키나 클라우드 제공업체로 토큰당 비용을 내는 에이전트를 셉니다. 구독은 포함되지 않습니다.",
+  "swarm_spend_agents_hint": "에이전트가 토큰에 쓰는 비용을 셉니다. 구독으로 로그인한 에이전트는 포함되지 않습니다.",
   "swarm_spend_compute_hint": "Modal이나 Hugging Face Jobs처럼 사용량에 따라 요금을 매기는 백엔드의 실행을 셉니다.",
   "swarm_spend_checking": "확인 중…",
   "swarm_setup_time": "시간 한도",

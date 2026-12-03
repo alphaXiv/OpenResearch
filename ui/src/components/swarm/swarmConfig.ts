@@ -267,10 +267,7 @@ export function computeBilled(kind: string): boolean {
 }
 
 export function agentsBilled(harnesses: Harness[], agents: SwarmAgentEntry[]): boolean {
-  return agents.some((entry) => {
-    const method = selectionHarness(harnesses, entry.selection)?.authMethod;
-    return method === "apiKey" || method === "thirdParty";
-  });
+  return agents.some((entry) => selectionHarness(harnesses, entry.selection)?.authMethod !== "oauth");
 }
 
 export function recommendedSwarmAgents(maxConcurrentRuns: number): number {

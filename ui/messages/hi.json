@@ -2911,7 +2911,7 @@
   "swarm_setup_compute": "कंप्यूट",
   "swarm_setup_agent_spend": "एजेंट खर्च सीमा",
   "swarm_setup_compute_spend": "कंप्यूट खर्च सीमा",
-  "swarm_spend_agents_hint": "उन एजेंटों को गिनता है जो API कुंजी या क्लाउड प्रदाता से प्रति टोकन भुगतान करते हैं। सदस्यताएँ नहीं गिनी जातीं।",
+  "swarm_spend_agents_hint": "एजेंटों का टोकन पर खर्च गिनता है। सदस्यता से साइन इन किए गए एजेंट नहीं गिने जाते।",
   "swarm_spend_compute_hint": "उन बैकएंड पर चलाए गए रन गिनता है जो उपयोग के हिसाब से शुल्क लेते हैं, जैसे Modal या Hugging Face Jobs।",
   "swarm_spend_checking": "जाँच हो रही है…",
   "swarm_setup_time": "समय सीमा",

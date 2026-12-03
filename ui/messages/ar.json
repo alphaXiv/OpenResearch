@@ -2911,7 +2911,7 @@
   "swarm_setup_compute": "الحوسبة",
   "swarm_setup_agent_spend": "حد إنفاق الوكلاء",
   "swarm_setup_compute_spend": "حد إنفاق الحوسبة",
-  "swarm_spend_agents_hint": "يحتسب الوكلاء الذين يدفعون لكل رمز عبر مفتاح API أو مزوّد سحابي. لا تُحتسب الاشتراكات.",
+  "swarm_spend_agents_hint": "يحتسب ما ينفقه الوكلاء على الرموز. لا يُحتسب الوكلاء المسجَّلون باشتراك.",
   "swarm_spend_compute_hint": "يحتسب التشغيلات على الخوادم التي تفرض رسومًا حسب الاستخدام، مثل Modal أو Hugging Face Jobs.",
   "swarm_spend_checking": "جارٍ التحقق…",
   "swarm_setup_time": "حد الوقت",

@@ -2911,7 +2911,7 @@
   "swarm_setup_compute": "Hesaplama",
   "swarm_setup_agent_spend": "Ajan harcama sınırı",
   "swarm_setup_compute_spend": "Hesaplama harcama sınırı",
-  "swarm_spend_agents_hint": "API anahtarı veya bulut sağlayıcısı üzerinden token başına ödeme yapan ajanları sayar. Abonelikler sayılmaz.",
+  "swarm_spend_agents_hint": "Ajanların token harcamasını sayar. Abonelikle oturum açmış ajanlar sayılmaz.",
   "swarm_spend_compute_hint": "Modal veya Hugging Face Jobs gibi kullanıma göre ücret alan arka uçlardaki çalıştırmaları sayar.",
   "swarm_spend_checking": "Denetleniyor…",
   "swarm_setup_time": "Süre sınırı",
