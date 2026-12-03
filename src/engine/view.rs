@@ -511,7 +511,10 @@ impl Parser<'_> {
         };
         let attributes = self.attributes(node, &allowed)?;
         let mut block = Map::new();
-        let children: Vec<roxmltree::Node> = node.children().filter(|n| n.is_element()).collect();
+        let children: Vec<roxmltree::Node> = node
+            .children()
+            .filter(roxmltree::Node::is_element)
+            .collect();
         if kind != "chart" {
             if let Some(child) = children.first() {
                 return Err(self.problem(
@@ -542,7 +545,7 @@ impl Parser<'_> {
             "text" => {
                 let content: String = node
                     .children()
-                    .filter(|child| child.is_text())
+                    .filter(roxmltree::Node::is_text)
                     .filter_map(|child| child.text())
                     .collect();
                 let text = content.trim();
@@ -752,7 +755,7 @@ impl Parser<'_> {
                         ),
                     ));
                 }
-                if let Some(inner) = child.children().find(|n| n.is_element()) {
+                if let Some(inner) = child.children().find(roxmltree::Node::is_element) {
                     return Err(
                         self.problem(inner, "<series> holds nothing; write it as <series … />")
                     );
@@ -888,7 +891,7 @@ pub(crate) fn compile(markup: &str) -> Result<Compiled, Problem> {
         references: Vec::new(),
     };
     for node in document.descendants() {
-        let depth = node.ancestors().filter(|n| n.is_element()).count();
+        let depth = node.ancestors().filter(roxmltree::Node::is_element).count();
         if node.is_pi() {
             return Err(parser.problem(node, "processing instructions are not allowed in a view"));
         }
@@ -924,14 +927,14 @@ pub(crate) fn compile(markup: &str) -> Result<Compiled, Problem> {
     let top: Vec<roxmltree::Node> = document
         .root_element()
         .children()
-        .filter(|n| n.is_element())
+        .filter(roxmltree::Node::is_element)
         .collect();
     let mut signals = Map::new();
     let mut view = None;
     for node in &top {
         match node.tag_name().name() {
             "signal" => {
-                if let Some(child) = node.children().find(|n| n.is_element()) {
+                if let Some(child) = node.children().find(roxmltree::Node::is_element) {
                     return Err(
                         parser.problem(child, "<signal> holds nothing; write it as <signal … />")
                     );
@@ -975,7 +978,10 @@ pub(crate) fn compile(markup: &str) -> Result<Compiled, Problem> {
     for (i, name) in headline.iter().enumerate() {
         parser.refer(view, format!("headline[{i}]"), Kind::Signal, name);
     }
-    let blocks: Vec<roxmltree::Node> = view.children().filter(|n| n.is_element()).collect();
+    let blocks: Vec<roxmltree::Node> = view
+        .children()
+        .filter(roxmltree::Node::is_element)
+        .collect();
     if blocks.len() > MAX_BLOCKS {
         return Err(parser.problem(
             blocks[MAX_BLOCKS],
@@ -1349,7 +1355,7 @@ pub(crate) fn edit_chart(markup: &str, block: usize, edit: ChartEdit) -> Result<
         .ok_or_else(unreadable)?;
     let chart = view
         .children()
-        .filter(|node| node.is_element())
+        .filter(roxmltree::Node::is_element)
         .nth(block)
         .filter(|node| node.has_tag_name("chart"))
         .ok_or_else(|| {

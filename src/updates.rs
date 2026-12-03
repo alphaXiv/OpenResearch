@@ -215,6 +215,15 @@ async fn fetch_canary_manifest(timeout: Duration) -> Result<Option<CanaryManifes
     Ok(Some(manifest))
 }
 
+pub(crate) async fn latest_canary_tag(timeout: Duration) -> Result<String> {
+    let manifest = fetch_canary_manifest(timeout).await?.ok_or_else(|| {
+        anyhow!(
+            "No canary release is published yet. Build this branch for the remote machine instead."
+        )
+    })?;
+    Ok(manifest.tag)
+}
+
 #[derive(Deserialize)]
 struct DistManifest {
     announcement_tag: String,
@@ -236,7 +245,7 @@ fn parse_manifest(body: &str) -> Result<LatestRelease> {
         .releases
         .iter()
         .find(|r| r.app_name == APP_NAME)
-        .ok_or_else(|| anyhow!("Release manifest has no entry for {}", APP_NAME))?;
+        .ok_or_else(|| anyhow!("Release manifest has no entry for {APP_NAME}"))?;
     let version = Version::parse(&release.app_version)
         .map_err(|e| anyhow!("Could not parse version {:?}: {}", release.app_version, e))?;
     Ok(LatestRelease {
@@ -249,20 +258,14 @@ fn parse_manifest(body: &str) -> Result<LatestRelease> {
 }
 
 pub async fn fetch_latest(timeout: Duration) -> Result<LatestRelease> {
-    let url = format!("{}/releases/latest/download/dist-manifest.json", REPO_URL);
+    let url = format!("{REPO_URL}/releases/latest/download/dist-manifest.json");
     let res = http()
         .get(&url)
         .header("user-agent", UA)
         .timeout(timeout)
         .send()
         .await
-        .map_err(|e| {
-            anyhow!(
-                "Could not fetch the release manifest from {}: {}",
-                REPO_URL,
-                e
-            )
-        })?;
+        .map_err(|e| anyhow!("Could not fetch the release manifest from {REPO_URL}: {e}"))?;
     let status = res.status();
     if !status.is_success() {
         let reason = status.canonical_reason().unwrap_or("");
@@ -284,7 +287,7 @@ pub async fn fetch_release_asset(tag: &str, asset: &str, timeout: Duration) -> R
         .timeout(timeout)
         .send()
         .await
-        .map_err(|e| anyhow!("Could not download {}: {}", url, e))?;
+        .map_err(|e| anyhow!("Could not download {url}: {e}"))?;
     let status = res.status();
     if !status.is_success() {
         let reason = status.canonical_reason().unwrap_or("");
@@ -360,8 +363,7 @@ pub fn receipt_path() -> PathBuf {
             .unwrap_or_else(|| PathBuf::from("."))
             .join(".config")
     });
-    base.join(APP_NAME)
-        .join(format!("{}-receipt.json", APP_NAME))
+    base.join(APP_NAME).join(format!("{APP_NAME}-receipt.json"))
 }
 
 pub fn load_receipt() -> Result<Option<Receipt>> {
@@ -606,7 +608,7 @@ pub fn record_receipt_version(version: &str) -> Result<()> {
 
 fn current_exe() -> Result<PathBuf> {
     crate::paths::canonicalize(std::env::current_exe()?)
-        .map_err(|e| anyhow!("Could not resolve the running executable: {}", e))
+        .map_err(|e| anyhow!("Could not resolve the running executable: {e}"))
 }
 
 pub fn current_channel() -> Result<&'static InstallChannel> {
@@ -622,7 +624,7 @@ pub fn auto_update_eligible() -> bool {
     !opted_out()
         && crate::config::auto_update_enabled()
         && current_channel()
-            .map(|channel| channel.self_updates())
+            .map(InstallChannel::self_updates)
             .unwrap_or(false)
 }
 
@@ -1335,7 +1337,7 @@ pub async fn updated_exe_on_disk() -> bool {
     let Ok(exe) = crate::paths::spawnable_exe() else {
         return false;
     };
-    if current_channel().is_ok_and(|channel| channel.has_release_channels()) {
+    if current_channel().is_ok_and(InstallChannel::has_release_channels) {
         let Ok(out) = crate::process::tokio_command(exe)
             .args(["--no-telemetry", "version", "--build-id"])
             .output()
@@ -1748,7 +1750,7 @@ pub async fn apply_now(wait_for_in_flight: bool) -> Result<()> {
         };
         let child = cmd
             .spawn()
-            .map_err(|e| anyhow!("Could not start the updater: {}", e))?;
+            .map_err(|e| anyhow!("Could not start the updater: {e}"))?;
         let (done, out) = tokio::sync::oneshot::channel();
         tokio::spawn(async move {
             let _in_flight = in_flight;
@@ -1756,7 +1758,7 @@ pub async fn apply_now(wait_for_in_flight: bool) -> Result<()> {
         });
         out.await
             .map_err(|_| anyhow!("The updater's output was lost."))?
-            .map_err(|e| anyhow!("Could not wait for the updater: {}", e))
+            .map_err(|e| anyhow!("Could not wait for the updater: {e}"))
     };
     let out = tokio::time::timeout(APPLY_NOW_TIMEOUT, run)
         .await
@@ -1867,7 +1869,7 @@ pub(crate) fn is_outdated(current: &Version, latest: &Version) -> bool {
 }
 
 pub(crate) fn release_available(current: &Version, latest: &Version, tag: &str) -> bool {
-    if current_channel().is_ok_and(|channel| channel.has_release_channels()) {
+    if current_channel().is_ok_and(InstallChannel::has_release_channels) {
         desktop_release_available(current, latest, option_env!("ORX_DESKTOP_CANARY_TAG"), tag)
     } else {
         is_outdated(current, latest)

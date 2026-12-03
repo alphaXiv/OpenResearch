@@ -313,7 +313,7 @@ async fn status(exp_id: &str, scheduler: bool, run_id: Option<&str>, json: bool)
                 writeln!(out, "  {detail}")?;
             }
             if let Some(sha) = &run.commit_sha {
-                writeln!(out, "  commit:   {}", sha)?;
+                writeln!(out, "  commit:   {sha}")?;
             }
         }
         None => writeln!(out, "  last run: — (never run)")?,

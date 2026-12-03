@@ -1792,16 +1792,10 @@ impl ClaudeHost {
         if keep::handing_off() {
             return;
         }
-        let clients = self
-            .inner
-            .lock()
-            .await
-            .drain()
-            .map(|(_, client)| client)
-            .collect::<Vec<_>>();
+        let clients = std::mem::take(&mut *self.inner.lock().await);
         futures::future::join_all(
             clients
-                .into_iter()
+                .into_values()
                 .map(|client| stop_client_at(client, "shutdown", Instant::now(), true)),
         )
         .await;

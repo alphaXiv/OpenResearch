@@ -873,9 +873,9 @@ function ClaudeDatacenterWarning({ host, ip, confirm, cancel }: DialogContentPro
   </DialogContent>;
 }
 
-function StepBar({ labels, current, disabled, onStep }: { labels: string[]; current: number; disabled: boolean; onStep: (index: number) => void }) {
+export function StepBar({ labels, current, disabled, onStep }: { labels: string[]; current: number; disabled: boolean; onStep: (index: number) => void }) {
   return (
-    <ol className="m-0 mt-4 grid list-none grid-cols-3 gap-1 rounded-xl border border-border bg-surface p-1">
+    <ol className="m-0 mt-4 grid list-none auto-cols-fr grid-flow-col gap-1 rounded-xl border border-border bg-surface p-1">
       {labels.map((label, index) => {
         const done = index < current;
         return (

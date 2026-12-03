@@ -211,6 +211,13 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, events:
     refetchInterval: 5 * 60_000,
   });
 
+  const getRemoteStopPreviewQuery = () => queryOptions({
+    queryKey: workspaceKey("getRemoteStopPreview"),
+    queryFn: () => api.getRemoteStopPreview(),
+    retry: false,
+    gcTime: 0,
+  });
+
   const getPendingWorkQuery = () => queryOptions({
     queryKey: workspaceKey("getPendingWork"),
     queryFn: ({ signal }) => api.getPendingWork(signal),
@@ -403,6 +410,7 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, events:
     listRemoteSessionsQuery,
     getUpdateStatusQuery,
     getUsageQuery,
+    getRemoteStopPreviewQuery,
     getPendingWorkQuery,
     getBuildNotesQuery,
     getLitSourcesQuery,
@@ -867,7 +875,10 @@ export const mutAddComputeHost = mutations.define({
   id: "settings/ssh-host-add",
   async mutate(ws: Workspace, command: string) {
     const host = await ws.api.addComputeHost(command);
-    await ws.queryClient.invalidateQueries(ws.queries.getSshSettingsQuery());
+    await Promise.all([
+      ws.queryClient.invalidateQueries(ws.queries.getSshSettingsQuery()),
+      ws.queryClient.invalidateQueries({ queryKey: ws.queries.getComputeSettingsQuery().queryKey.slice(0, -1) }),
+    ]);
     return host;
   },
   optimistic: () => {},
@@ -880,7 +891,10 @@ export const mutRemoveComputeHost = mutations.define({
   id: "settings/ssh-host-remove",
   async mutate(ws: Workspace, host: string) {
     await ws.api.removeComputeHost(host);
-    await ws.queryClient.invalidateQueries(ws.queries.getSshSettingsQuery());
+    await Promise.all([
+      ws.queryClient.invalidateQueries(ws.queries.getSshSettingsQuery()),
+      ws.queryClient.invalidateQueries({ queryKey: ws.queries.getComputeSettingsQuery().queryKey.slice(0, -1) }),
+    ]);
   },
   optimistic: () => {},
   key: ({ args: [ws, host] }) => [ws.identity, "ssh-host", host],
@@ -898,6 +912,23 @@ export const mutAddRemoteHost = mutations.define({
   },
   optimistic: () => {},
   describe: "add the remote",
+  describeResult: null,
+  refetchOnSuccess: false,
+});
+
+export const mutUpdateRemoteHost = mutations.define({
+  id: "remote/host-update",
+  async mutate(ws: Workspace, host: string, command: string) {
+    const result = await ws.api.updateRemoteHost(host, command);
+    await Promise.all([
+      ws.queryClient.invalidateQueries(ws.queries.listRemoteHostsQuery()),
+      result.changed ? ws.queryClient.invalidateQueries(ws.queries.listRemoteSessionsQuery()) : Promise.resolve(),
+    ]);
+    return result;
+  },
+  optimistic: () => {},
+  key: ({ args: [ws, host] }) => [ws.identity, "remote-host", host],
+  describe: "update the remote",
   describeResult: null,
   refetchOnSuccess: false,
 });

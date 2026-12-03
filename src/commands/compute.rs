@@ -89,9 +89,9 @@ async fn catalog(args: CatalogArgs, json: bool) -> Result<()> {
 
 fn fmt_disk(disk: &Disk) -> String {
     let value = if disk.sizable {
-        disk.per_gb_hour.map(|r| format!("${:.4}/GB·hr", r))
+        disk.per_gb_hour.map(|r| format!("${r:.4}/GB·hr"))
     } else {
-        disk.included_gb.map(|gb| format!("{:.0}GB incl", gb))
+        disk.included_gb.map(|gb| format!("{gb:.0}GB incl"))
     };
     value.unwrap_or_else(|| "—".to_string())
 }

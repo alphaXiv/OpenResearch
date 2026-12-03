@@ -114,6 +114,9 @@ enum Command {
     /// Print the instructions every OpenResearch agent follows, or propose new ones from a chat.
     Instructions(InstructionsArgs),
 
+    /// Interact with the active OpenResearch swarm board from an agent chat.
+    Swarm(SwarmArgs),
+
     /// Install the OpenResearch skill into local coding agents (Claude Code, Codex, OpenCode, Cursor, Antigravity).
     #[command(name = "install-skills")]
     InstallSkills(InstallSkillsArgs),
@@ -1013,6 +1016,44 @@ pub enum InstructionsCommand {
 }
 
 #[derive(Args, Debug)]
+pub struct SwarmArgs {
+    #[command(subcommand)]
+    pub command: SwarmCommand,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum SwarmCommand {
+    /// Read posts from the swarm board (defaults to posts after your last read).
+    Read {
+        #[arg(long)]
+        after: Option<i64>,
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    /// Post a message to the swarm board.
+    Post {
+        /// Optional structured signal for the Director (`breakthrough`, `blocker`, or `director`).
+        #[arg(long)]
+        signal: Option<String>,
+        #[arg(required = true, num_args = 1..)]
+        body: Vec<String>,
+    },
+    /// Reply to a specific post id on the swarm board.
+    Reply {
+        post_id: i64,
+        #[arg(required = true, num_args = 1..)]
+        body: Vec<String>,
+    },
+    /// Set your one-line status on the swarm roster.
+    Status {
+        #[arg(required = true, num_args = 1..)]
+        status: Vec<String>,
+    },
+    /// Show all swarm members and their current state.
+    Who,
+}
+
+#[derive(Args, Debug)]
 pub struct InstallSkillsArgs {
     /// Which agent(s) to install into: `claude`, `codex`, `opencode`, `cursor`,
     /// `antigravity`, or `all`. Defaults to every agent already set up on this machine.
@@ -1347,7 +1388,7 @@ async fn run_cli() {
             let commands = command
                 .get_subcommands()
                 .filter(|command| !command.is_hide_set())
-                .map(|command| command.get_name())
+                .map(clap::Command::get_name)
                 .collect::<Vec<_>>()
                 .join(", ");
             let hint = format!("Available commands: {commands}. Run `{path} --help` for usage.");
@@ -1458,7 +1499,7 @@ async fn run_cli() {
     session.finish(result.is_ok()).await;
 
     if let Err(err) = result {
-        eprintln!("{}", err);
+        eprintln!("{err}");
         show_error_dialog(&err.to_string());
         // sysexits' EX_TEMPFAIL: the app's sign-in dialog says to try again in a moment.
         let code = if err.is::<client::AlphaXivUnavailable>() {
@@ -1632,6 +1673,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Skills(_) => "skills",
         Command::Templates(_) => "templates",
         Command::Instructions(_) => "instructions",
+        Command::Swarm(_) => "swarm",
         Command::InstallSkills(_) => "install-skills",
         Command::Discover(_) => "discover",
         Command::Paper(_) => "paper",
@@ -1664,7 +1706,7 @@ async fn dispatch(command: Command) -> error::Result<()> {
     let lifecycle_lock = uses_lock.then(store::open_lifecycle_lock).transpose()?;
     let _lifecycle_guard = lifecycle_lock
         .as_ref()
-        .map(|lock| lock.read())
+        .map(fd_lock::RwLock::read)
         .transpose()?;
 
     match command {
@@ -1697,6 +1739,7 @@ async fn dispatch(command: Command) -> error::Result<()> {
         Command::Skills(args) => commands::library::skills(args),
         Command::Templates(args) => commands::library::templates(args),
         Command::Instructions(args) => commands::instructions::run(args).await,
+        Command::Swarm(args) => commands::swarm::run(args).await,
         Command::InstallSkills(args) => commands::install_skills::run(args).await,
         Command::Discover(args) => commands::discover::run(args).await,
         Command::Paper(args) => commands::paper::run(args).await,
@@ -1750,6 +1793,7 @@ fn command_uses_lifecycle_lock(command: &Command) -> bool {
             | Command::Agents(_)
             | Command::InstallSkills(_)
             | Command::Instructions(_)
+            | Command::Swarm(_)
             | Command::Discover(_)
             | Command::Paper(_)
             | Command::Version(_)

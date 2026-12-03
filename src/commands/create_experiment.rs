@@ -10,7 +10,7 @@ pub async fn run(mut args: crate::CreateExperimentArgs) -> Result<()> {
     let title = match args.title.take() {
         Some(t) => t,
         None => {
-            eprintln!("{}", USAGE);
+            eprintln!("{USAGE}");
             std::process::exit(1);
         }
     };

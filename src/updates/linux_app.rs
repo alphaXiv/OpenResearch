@@ -136,15 +136,14 @@ pub async fn update(
         .filter(|(manifest, latest)| super::release_available(current, latest, &manifest.tag))
     else {
         if !background {
-            println!("OpenResearch {} is up to date.", current);
+            println!("OpenResearch {current} is up to date.");
         }
         return Ok(Outcome::Done);
     };
 
     if dry_run {
         println!(
-            "OpenResearch {} → {} is available. Re-run without --dry-run to update.",
-            current, latest
+            "OpenResearch {current} → {latest} is available. Re-run without --dry-run to update."
         );
         return Ok(Outcome::Done);
     }
@@ -164,7 +163,7 @@ pub async fn update(
             )
         })?;
         if !background {
-            eprintln!("Updating OpenResearch {} → {} ...", current, latest);
+            eprintln!("Updating OpenResearch {current} → {latest} ...");
         }
 
         let bytes =

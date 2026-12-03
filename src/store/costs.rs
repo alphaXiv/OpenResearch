@@ -27,7 +27,9 @@ impl Per {
 }
 
 pub(crate) struct BilledRun {
+    pub id: String,
     pub backend: String,
+    pub created_at: i64,
     pub finished: bool,
     pub started_at: Option<i64>,
     pub ended_at: Option<i64>,
@@ -133,8 +135,8 @@ impl Store {
         chat: Option<&str>,
     ) -> Result<Vec<BilledRun>> {
         let mut statement = self.conn.prepare(
-            "SELECT kind, status, started_at, COALESCE(ended_at, updated_at), price_json, billed_json FROM (
-                 SELECT COALESCE(json_extract(launch_spec, '$.kind'),
+            "SELECT id, kind, created_at, status, started_at, COALESCE(ended_at, updated_at), price_json, billed_json FROM (
+                 SELECT id, created_at, COALESCE(json_extract(launch_spec, '$.kind'),
                                  json_extract(backend_json, '$.handle.descriptor.kind'),
                                  json_extract(backend_json, '$.kind')) AS kind,
                         status, started_at, ended_at, updated_at, price_json, billed_json,
@@ -150,19 +152,23 @@ impl Store {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
-                    row.get::<_, Option<i64>>(2)?,
-                    row.get::<_, Option<i64>>(3)?,
-                    row.get::<_, Option<String>>(4)?,
-                    row.get::<_, Option<String>>(5)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, Option<i64>>(4)?,
+                    row.get::<_, Option<i64>>(5)?,
+                    row.get::<_, Option<String>>(6)?,
+                    row.get::<_, Option<String>>(7)?,
                 ))
             },
         )?;
         let mut runs = Vec::new();
         for row in rows {
-            let (backend, status, started_at, ended_at, price, billed) = row?;
+            let (id, backend, created_at, status, started_at, ended_at, price, billed) = row?;
             let finished = crate::local::is_terminal(&status);
             runs.push(BilledRun {
+                id,
                 backend,
+                created_at,
                 finished,
                 started_at,
                 ended_at: ended_at.filter(|_| finished),

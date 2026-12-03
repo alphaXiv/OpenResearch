@@ -944,7 +944,7 @@ fn dest_matches_source(src: &Path, src_tally: Tally, dest: &Path) -> bool {
         if source {
             entries.retain(|entry| entry.file_type().is_ok_and(|kind| !kind.is_symlink()));
         }
-        entries.sort_by_key(|entry| entry.file_name());
+        entries.sort_by_key(std::fs::DirEntry::file_name);
         Some(entries)
     };
     let (Some(from), Some(to)) = (entries(from, true), entries(to, false)) else {

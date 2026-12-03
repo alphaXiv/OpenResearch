@@ -78,9 +78,8 @@ pub fn parse_mem(mem: &str) -> Result<String> {
     let ok_suffix = matches!(suffix, "" | "K" | "M" | "G" | "T");
     if digits.is_empty() || digits.trim_start_matches('0').is_empty() || !ok_suffix {
         return Err(anyhow!(
-            "Unreadable memory request {:?}. Use a positive size in Slurm's own syntax: \
-             64G, 4000M, or a bare number for megabytes.",
-            mem
+            "Unreadable memory request {mem:?}. Use a positive size in Slurm's own syntax: \
+             64G, 4000M, or a bare number for megabytes."
         ));
     }
     Ok(format!("{digits}{suffix}"))

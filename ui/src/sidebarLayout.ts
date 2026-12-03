@@ -16,15 +16,15 @@ export interface SidebarMachine {
 }
 
 export type SidebarRow =
-  | { kind: "project"; project: Project; collapsed: boolean; busy: boolean }
-  | { kind: "chat"; project: Project; session: ChatSession }
+  | { kind: "project"; machine?: SidebarMachine | null; project: Project; collapsed: boolean; busy: boolean }
+  | { kind: "chat"; machine?: SidebarMachine | null; project: Project; session: ChatSession }
   | { kind: "section"; section: RailSection; collapsed: boolean; count: number }
-  | { kind: "inbox"; section: "inbox" | "working"; machine: SidebarMachine | null; project: Project; session: ChatSession; run: ShownRun | null }
+  | { kind: "inbox"; section: "inbox" | "working"; machine: SidebarMachine | null; project: Project; session: ChatSession; run: ShownRun | null; swarm?: boolean }
   | { kind: "done"; machine: SidebarMachine | null; project: Project; session: ChatSession }
-  | { kind: "machine"; machine: SidebarMachine }
+  | { kind: "machine"; machine: SidebarMachine; error: string }
   | { kind: "spacer"; height: number }
-  | { kind: "more"; project: Project }
-  | { kind: "status"; project: Project; pending: boolean; error: boolean; retry: () => void; empty?: string };
+  | { kind: "more"; machine?: SidebarMachine | null; project: Project }
+  | { kind: "status"; machine?: SidebarMachine | null; project: Project; pending: boolean; error: boolean; retry: () => void; empty?: string };
 
 export const UNNAMED_GROUP = "unnamed";
 export const sidebarGroup = (project: Project) => project.unnamed ? UNNAMED_GROUP : project.id;
@@ -32,7 +32,7 @@ export const sidebarGroup = (project: Project) => project.unnamed ? UNNAMED_GROU
 export const DONE_PREVIEW_HEIGHT = 32 * 5.5;
 
 export const sidebarRowHeight = (row: SidebarRow) =>
-  row.kind === "spacer" ? row.height : row.kind === "project" ? 36 : row.kind === "inbox" ? (row.run ? 70 : 50)
+  row.kind === "spacer" ? row.height : row.kind === "project" ? 36 : row.kind === "inbox" ? (row.run || row.swarm ? 70 : 50)
     : row.kind === "section" || row.kind === "done" ? 32 : 34;
 
 export function fitSidebarRows(rows: SidebarRow[], height: number, activeId: string | null): SidebarRow[] {

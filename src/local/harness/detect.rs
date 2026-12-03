@@ -358,7 +358,7 @@ pub(super) async fn select_working(
 pub(super) fn remember_selected(key: &'static str, path: &Path) {
     selected_bins()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(key, path.to_path_buf());
 }
 
@@ -373,7 +373,7 @@ pub(super) fn selected_bin(key: &str, candidates: Vec<PathBuf>) -> Option<PathBu
 pub(super) fn remembered_bin(key: &str) -> Option<PathBuf> {
     selected_bins()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .get(key)
         .cloned()
         .filter(|path| path.exists())
@@ -534,7 +534,7 @@ where
     F::Output: Send + 'static,
 {
     let fut = timed_probe(harness, probe, fut);
-    match DETECT_TIMINGS.try_with(|sink| sink.clone()) {
+    match DETECT_TIMINGS.try_with(std::clone::Clone::clone) {
         Ok(sink) => tokio::spawn(DETECT_TIMINGS.scope(sink, fut)),
         Err(_) => tokio::spawn(fut),
     }
@@ -549,7 +549,7 @@ pub(crate) struct ProbeTiming {
 const MAX_PROBE_TIMINGS: usize = 64;
 
 pub(crate) fn record_probe_timing(harness: &'static str, probe: &'static str, ms: u64) {
-    let Ok(sink) = DETECT_TIMINGS.try_with(|sink| sink.clone()) else {
+    let Ok(sink) = DETECT_TIMINGS.try_with(std::clone::Clone::clone) else {
         return;
     };
     let Ok(mut timings) = sink.lock() else {
@@ -573,7 +573,7 @@ impl ProbeTimingGuard {
             harness,
             probe,
             start: std::time::Instant::now(),
-            sink: DETECT_TIMINGS.try_with(|sink| sink.clone()).ok(),
+            sink: DETECT_TIMINGS.try_with(std::clone::Clone::clone).ok(),
         }
     }
 }

@@ -252,7 +252,7 @@ async fn find(dashboard: &ApiClient, key: &str) -> Result<Value> {
 }
 
 pub(crate) async fn label(dashboard: &ApiClient, key: &str, edit: Value) -> Result<Value> {
-    if edit.as_object().is_some_and(|edit| edit.is_empty()) {
+    if edit.as_object().is_some_and(serde_json::Map::is_empty) {
         bail!("Pass --name, --logo, --emoji, --clear-name or --clear-logo.");
     }
     let path = format!("agents/{}", urlencoding::encode(key));

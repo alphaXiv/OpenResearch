@@ -961,7 +961,7 @@ pub struct JobState {
 pub async fn inspect_job(sandbox_name: &str, process_id: &str) -> Result<Option<JobState>> {
     let out = launcher_capture(&["status", sandbox_name, process_id], None, None).await?;
     let v: Value = serde_json::from_slice(&out)
-        .map_err(|e| anyhow!("Unreadable vercel sandbox status output: {}", e))?;
+        .map_err(|e| anyhow!("Unreadable vercel sandbox status output: {e}"))?;
     if v["missing"] == true {
         return Ok(None);
     }
@@ -982,7 +982,7 @@ pub async fn inspect_job(sandbox_name: &str, process_id: &str) -> Result<Option<
 pub async fn cancel_job(sandbox_name: &str) -> Result<bool> {
     let out = launcher_capture(&["cancel", sandbox_name], None, None).await?;
     let v: Value = serde_json::from_slice(&out)
-        .map_err(|e| anyhow!("Unreadable vercel sandbox cancel output: {}", e))?;
+        .map_err(|e| anyhow!("Unreadable vercel sandbox cancel output: {e}"))?;
     Ok(v["missing"] != true)
 }
 
@@ -1021,8 +1021,7 @@ pub async fn stream_logs(
             Err(_) => break,
             Ok(Err(e)) => {
                 return Err(anyhow!(
-                    "Could not read the Vercel Sandbox log launcher output: {}",
-                    e
+                    "Could not read the Vercel Sandbox log launcher output: {e}"
                 ))
             }
             Ok(Ok(None)) => {

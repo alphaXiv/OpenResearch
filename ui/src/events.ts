@@ -18,6 +18,7 @@ import type {
   UpdateStatus,
 } from "./api";
 import type { RunMonitorEvent } from "./runMonitor/types";
+import type { SettingsSection } from "./workspaceState";
 
 export interface RunLogEvent {
   generation?: string;
@@ -41,6 +42,7 @@ export type ChatEvent =
   | { type: "queued"; sessionId: string; items: QueuedMessage[] }
   | { type: "branch"; sessionId: string; activeLeafId: string | null }
   | { type: "report"; sessionId: string; report: ChatReport | null }
+  | { type: "swarmUpdated"; swarmId: string; sessionId: string; projectId: string; status: string }
   | { type: "reconnected" };
 
 type ChatListener = (ev: ChatEvent) => void;
@@ -109,26 +111,28 @@ export function createEvents(client: WorkspaceClient) {
     };
   }
 
-  let computeViewPending = false;
-  const computeViewListeners = new Set<() => void>();
+  let settingsViewPending: SettingsSection | null = null;
+  const settingsViewListeners = new Set<() => void>();
 
-  function requestComputeView() {
-    computeViewPending = true;
-    computeViewListeners.forEach((fn) => fn());
+  function requestSettingsView(section: SettingsSection) {
+    settingsViewPending = section;
+    settingsViewListeners.forEach((fn) => fn());
   }
 
-  function takeComputeView(): boolean {
-    const pending = computeViewPending;
-    computeViewPending = false;
+  function takeSettingsView(): SettingsSection | null {
+    const pending = settingsViewPending;
+    settingsViewPending = null;
     return pending;
   }
 
-  function onComputeViewRequest(fn: () => void): () => void {
-    computeViewListeners.add(fn);
+  function onSettingsViewRequest(fn: () => void): () => void {
+    settingsViewListeners.add(fn);
     return () => {
-      computeViewListeners.delete(fn);
+      settingsViewListeners.delete(fn);
     };
   }
+
+  const requestComputeView = () => requestSettingsView("compute");
 
   const hostListeners = new Set<HostListener>();
 
@@ -416,6 +420,13 @@ export function createEvents(client: WorkspaceClient) {
           const d = parse<{ sessionId: string; report?: ChatReport | null }>(e);
           if (d?.sessionId && d.report !== undefined) emitChat({ type: "report", sessionId: d.sessionId, report: d.report });
         });
+        es.addEventListener("swarm.updated", (e) => {
+          const d = parse<{ swarmId: string; sessionId: string; projectId: string; status: string }>(e);
+          if (d?.swarmId) {
+            emitProjectActivityEvent();
+            emitChat({ type: "swarmUpdated", ...d });
+          }
+        });
         es.addEventListener("harness.auth", (e) => {
           const d = parse<HarnessAuthEvent>(e);
           if (d?.harness && d.authState) emitHarnessAuth(d);
@@ -484,8 +495,9 @@ export function createEvents(client: WorkspaceClient) {
     takeHostConnect,
     onHostConnectRequest,
     requestComputeView,
-    takeComputeView,
-    onComputeViewRequest,
+    requestSettingsView,
+    takeSettingsView,
+    onSettingsViewRequest,
     onEngineHost,
     onRunLog,
     onChatEvent,

@@ -41,10 +41,10 @@ export interface GlobalWorkspace {
   experimentsView: "tree" | "table";
 }
 
-export const settingsTabs = ["settings", "agents", "compute", "integrations", "openresearch", "instances", "environment", "storage", "project"] as const;
+export const settingsTabs = ["general", "appearance", "settings", "agents", "compute", "integrations", "openresearch", "instances", "environment", "storage", "project"] as const;
 export type SettingsSection = typeof settingsTabs[number];
 /** Sections earlier versions linked to and saved as the last location. */
-const renamedSettingsSections: Record<string, SettingsSection | undefined> = { harnesses: "agents", projects: "integrations" };
+const renamedSettingsSections: Record<string, SettingsSection | undefined> = { harnesses: "agents", projects: "integrations", settings: "general" };
 export const isSettingsSection = (value: unknown): value is SettingsSection =>
   settingsTabs.some((tab) => tab === value);
 

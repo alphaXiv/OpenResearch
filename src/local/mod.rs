@@ -47,6 +47,7 @@ pub mod ssh;
 pub mod ssh_identity;
 pub mod starter;
 pub mod storage;
+pub mod swarm;
 pub mod trackio;
 pub mod usage;
 pub mod user_skills;

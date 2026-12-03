@@ -1,7 +1,7 @@
 use serde_json::json;
 
 use crate::error::Result;
-use crate::output::{format_duration, table};
+use crate::output::{format_duration, print_table};
 use crate::plane::local_plane::ApiClient;
 use crate::plane::Run;
 
@@ -65,19 +65,16 @@ pub async fn run(args: crate::RunsArgs) -> Result<()> {
         })
         .collect();
 
-    print!(
-        "{}",
-        table(
-            &[
-                "ID",
-                "STATUS",
-                "EXPERIMENT",
-                "COMMIT",
-                "DURATION",
-                "UPDATED",
-            ],
-            &table_rows,
-        )
+    print_table(
+        &[
+            "ID",
+            "STATUS",
+            "EXPERIMENT",
+            "COMMIT",
+            "DURATION",
+            "UPDATED",
+        ],
+        &table_rows,
     );
 
     for run in &runs {
