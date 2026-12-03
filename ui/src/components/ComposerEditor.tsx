@@ -334,6 +334,35 @@ const markdownSource = markdown({
   extensions: { remove: ["HTMLBlock", "HTMLTag"] },
 });
 
+class InlinePlaceholderWidget extends WidgetType {
+  readonly text: string;
+
+  constructor(text: string) {
+    super();
+    this.text = text;
+  }
+
+  override eq(other: InlinePlaceholderWidget) {
+    return other.text === this.text;
+  }
+
+  override toDOM() {
+    const span = document.createElement("span");
+    span.className = "pointer-events-none select-none text-muted";
+    span.setAttribute("aria-hidden", "true");
+    span.textContent = this.text;
+    return span;
+  }
+}
+
+function inlinePlaceholderExtension(text?: string): Extension {
+  if (!text) return [];
+  const widget = Decoration.widget({ widget: new InlinePlaceholderWidget(text), side: 1 });
+  return EditorView.decorations.compute(["doc"], (state) =>
+    state.doc.length > 0 ? Decoration.set([widget.range(state.doc.length)]) : Decoration.none,
+  );
+}
+
 function readOnlyExtension(readOnly: boolean): Extension {
   return readOnly ? [EditorState.readOnly.of(true), EditorState.changeFilter.of(() => false)] : [];
 }
@@ -381,6 +410,7 @@ export function ComposerEditor({
   onFiles,
   onPaste,
   placeholder,
+  inlinePlaceholder,
   plain,
   readOnly,
   chipSource,
@@ -397,6 +427,7 @@ export function ComposerEditor({
   onFiles: (transfer: DataTransfer) => void;
   onPaste: (event: ClipboardEvent) => void;
   placeholder: string;
+  inlinePlaceholder?: string;
   plain: boolean;
   readOnly: boolean;
   chipSource: ChipSource;
@@ -407,9 +438,15 @@ export function ComposerEditor({
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
-  const latest = useRef({ onChange, onKeyDown, onSubmit, onFiles, onPaste, chipSource, plain, readOnly, placeholder, describedBy });
-  latest.current = { onChange, onKeyDown, onSubmit, onFiles, onPaste, chipSource, plain, readOnly, placeholder, describedBy };
-  const [compartments] = useState(() => ({ mode: new Compartment(), readOnly: new Compartment(), placeholder: new Compartment(), aria: new Compartment() }));
+  const latest = useRef({ onChange, onKeyDown, onSubmit, onFiles, onPaste, chipSource, plain, readOnly, placeholder, inlinePlaceholder, describedBy });
+  latest.current = { onChange, onKeyDown, onSubmit, onFiles, onPaste, chipSource, plain, readOnly, placeholder, inlinePlaceholder, describedBy };
+  const [compartments] = useState(() => ({
+    mode: new Compartment(),
+    readOnly: new Compartment(),
+    placeholder: new Compartment(),
+    inlinePlaceholder: new Compartment(),
+    aria: new Compartment(),
+  }));
   const [hovered, setHovered] = useState<HTMLElement | null>(null);
   const [viewing, setViewing] = useState<ComposerAttachment | null>(null);
   const previewId = useId();
@@ -420,7 +457,7 @@ export function ComposerEditor({
   const closeTimer = useRef<number | null>(null);
 
   const ariaAttributes = () => ({
-    "aria-label": latest.current.placeholder,
+    "aria-label": latest.current.inlinePlaceholder ?? latest.current.placeholder,
     ...(latest.current.describedBy ? { "aria-describedby": latest.current.describedBy } : {}),
     spellcheck: "true",
     writingsuggestions: "false",
@@ -476,6 +513,7 @@ export function ComposerEditor({
         EditorView.lineWrapping,
         EditorView.perLineTextDirection.of(true),
         compartments.placeholder.of(placeholderText(latest.current.placeholder)),
+        compartments.inlinePlaceholder.of(inlinePlaceholderExtension(latest.current.inlinePlaceholder)),
         compartments.aria.of(EditorView.contentAttributes.of(ariaAttributes())),
         EditorView.updateListener.of((update) => {
           if (update.docChanged || update.geometryChanged) {
@@ -532,10 +570,11 @@ export function ComposerEditor({
     viewRef.current?.dispatch({
       effects: [
         compartments.placeholder.reconfigure(placeholderText(placeholder)),
+        compartments.inlinePlaceholder.reconfigure(inlinePlaceholderExtension(inlinePlaceholder)),
         compartments.aria.reconfigure(EditorView.contentAttributes.of(ariaAttributes())),
       ],
     });
-  }, [placeholder, describedBy, compartments]);
+  }, [placeholder, inlinePlaceholder, describedBy, compartments]);
 
   useEffect(() => {
     viewRef.current?.dispatch({ effects: refreshChips.of(null) });

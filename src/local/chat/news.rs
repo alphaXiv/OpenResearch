@@ -174,6 +174,7 @@ fn source(kind: OrxKind, from: Option<&str>, status: Option<&str>) -> OrxSource 
         kind,
         from: from.map(str::to_string),
         status: status.map(str::to_string),
+        post_ids: Vec::new(),
     }
 }
 

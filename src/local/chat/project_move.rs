@@ -162,6 +162,7 @@ impl ChatHost {
                     kind: OrxKind::Message,
                     from: None,
                     status: None,
+                    post_ids: Vec::new(),
                 },
             };
             if let Err(error) = self

@@ -6,6 +6,7 @@ pub struct Skill {
 }
 
 const LIT_REVIEW_TEMPLATE: &str = include_str!("../../agent-skills/orx-lit-review/SKILL.md");
+const SWARM_TEMPLATE: &str = include_str!("../../agent-skills/orx-swarm/SKILL.md");
 
 const REPRODUCE_PAPER_TEMPLATE: &str = r#"Reproduce a research paper claim by claim on the user's compute.
 
@@ -121,13 +122,19 @@ pub const CATALOG: &[Skill] = &[
         template: WRITE_PAPER_TEMPLATE,
         empty_request: "(none given — infer the scope from this project: read the experiment tree and the runs that have finished, and write the paper about the work that is actually there. Ask the user only if the project has no results worth writing up.)",
     },
+    Skill {
+        name: "swarm",
+        description: "Plan and propose a multi-agent Research Swarm",
+        template: SWARM_TEMPLATE,
+        empty_request: "(none given — inspect this project's baseline, configured compute, and available models, then propose a tailored Research Swarm with `propose_swarm` or ask one brief clarifying question if the research goal is unclear)",
+    },
 ];
 
 pub fn instructions(name: &str, has_request: bool, github_enabled: bool) -> Option<String> {
     let skill = CATALOG
         .iter()
         .find(|skill| skill.name.eq_ignore_ascii_case(name))?;
-    if skill.name == "lit-review" {
+    if matches!(skill.name, "lit-review" | "swarm") {
         let mut content = super::user_skills::strip_frontmatter(skill.template)?.to_string();
         if !has_request {
             content.push_str("\n\nRequest context: ");
