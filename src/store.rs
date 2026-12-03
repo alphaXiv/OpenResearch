@@ -1,8 +1,3 @@
-#![expect(
-    clippy::unwrap_used,
-    reason = "ORX-872: not yet cleaned; remove when this file is migrated"
-)]
-
 mod acp;
 mod costs;
 mod env;
@@ -67,7 +62,10 @@ pub(crate) fn open_lifecycle_lock_in(config_dir: &Path) -> Result<fd_lock::RwLoc
     let legacy = config_dir.join("orx.lifecycle.lock");
     if !path.exists() {
         drop(open_lifecycle_lock_at(&legacy)?);
-        if std::fs::create_dir_all(path.parent().unwrap()).is_err() {
+        if path
+            .parent()
+            .is_some_and(|parent| std::fs::create_dir_all(parent).is_err())
+        {
             return open_lifecycle_lock_at(&legacy);
         }
         match std::fs::hard_link(&legacy, &path) {
@@ -6629,12 +6627,14 @@ impl Store {
         let rows = query.query_map([], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?;
-        rows.map(|row| {
+        let mut hosts = Vec::new();
+        for row in rows {
             let (alias, root) = row?;
-            let state = self.engine_host(&alias, &root)?.unwrap();
-            Ok((alias, root, state))
-        })
-        .collect()
+            if let Some(state) = self.engine_host(&alias, &root)? {
+                hosts.push((alias, root, state));
+            }
+        }
+        Ok(hosts)
     }
 
     pub(crate) fn engine_root(

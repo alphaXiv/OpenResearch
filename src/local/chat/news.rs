@@ -1,9 +1,3 @@
-#![deny(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    reason = "ORX-872: keeps the parent module's #![expect] off this clean file"
-)]
-
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;

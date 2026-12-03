@@ -16,11 +16,6 @@
 //! dist-workspace.toml sets `install-path = "CARGO_HOME"`), so `orx update`
 //! refuses to touch the binary unless the receipt matches it.
 
-#![expect(
-    clippy::expect_used,
-    reason = "ORX-872: not yet cleaned; remove when this file is migrated"
-)]
-
 use std::collections::HashMap;
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -127,13 +122,38 @@ pub fn desktop_app_download_url() -> String {
     format!("{REPO_URL}/releases/latest/download/{asset}")
 }
 
-pub fn current_version() -> Version {
-    Version::parse(env!("CARGO_PKG_VERSION")).expect("CARGO_PKG_VERSION is valid semver")
+const fn version_part(digits: &str) -> u64 {
+    let bytes = digits.as_bytes();
+    let mut value = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        assert!(bytes[i].is_ascii_digit(), "Cargo version parts are numbers");
+        value = value * 10 + (bytes[i] - b'0') as u64;
+        i += 1;
+    }
+    value
 }
 
-fn http() -> &'static reqwest::Client {
+const _: () = assert!(
+    env!("CARGO_PKG_VERSION_PRE").is_empty(),
+    "current_version() has no pre-release part"
+);
+
+pub fn current_version() -> Version {
+    Version::new(
+        version_part(env!("CARGO_PKG_VERSION_MAJOR")),
+        version_part(env!("CARGO_PKG_VERSION_MINOR")),
+        version_part(env!("CARGO_PKG_VERSION_PATCH")),
+    )
+}
+
+fn http() -> reqwest::Result<&'static reqwest::Client> {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| crate::net::remote_client().build().expect("http client"))
+    if let Some(client) = CLIENT.get() {
+        return Ok(client);
+    }
+    let client = crate::net::remote_client().build()?;
+    Ok(CLIENT.get_or_init(|| client))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -192,7 +212,7 @@ pub(crate) struct ReleaseAsset {
 }
 
 async fn fetch_canary_manifest(timeout: Duration) -> Result<Option<CanaryManifest>> {
-    let response = http()
+    let response = http()?
         .get(format!(
             "{REPO_URL}/releases/download/canary/desktop-canary-v2.json"
         ))
@@ -264,7 +284,7 @@ fn parse_manifest(body: &str) -> Result<LatestRelease> {
 
 pub async fn fetch_latest(timeout: Duration) -> Result<LatestRelease> {
     let url = format!("{REPO_URL}/releases/latest/download/dist-manifest.json");
-    let res = http()
+    let res = http()?
         .get(&url)
         .header("user-agent", UA)
         .timeout(timeout)
@@ -286,7 +306,7 @@ pub async fn fetch_latest(timeout: Duration) -> Result<LatestRelease> {
 
 pub async fn fetch_release_asset(tag: &str, asset: &str, timeout: Duration) -> Result<Vec<u8>> {
     let url = release_asset_url(tag, asset);
-    let res = http()
+    let res = http()?
         .get(&url)
         .header("user-agent", UA)
         .timeout(timeout)
@@ -324,7 +344,7 @@ pub(crate) async fn published_sha256(url: &str) -> Result<Option<String>> {
     let unreachable = |error: reqwest::Error| {
         anyhow!("Can't check {url} from this computer: {error}. Check this computer's internet connection, then try again.")
     };
-    let response = http()
+    let response = http()?
         .get(&url)
         .header("user-agent", UA)
         .timeout(Duration::from_secs(30))
@@ -859,7 +879,7 @@ async fn fetch_changes(tag: &str, timeout: Duration) -> Result<Option<Changes>> 
             .filter(|manifest| manifest.tag == tag)
             .and_then(|manifest| manifest.changes));
     }
-    let res = http()
+    let res = http()?
         .get(format!(
             "{REPO_URL}/releases/download/{tag}/dist-manifest.json"
         ))
@@ -1668,7 +1688,7 @@ async fn release_is_compatible(tag: &str, ancestors: &[String], timeout: Duratio
         }
         let stable_tag = format!("v{}", current_version());
         let url = format!("{REPO_URL}/releases/download/{stable_tag}/desktop-ancestry.json");
-        let response = http()
+        let response = http()?
             .get(url)
             .header("user-agent", UA)
             .timeout(timeout)
@@ -1684,7 +1704,7 @@ async fn release_is_compatible(tag: &str, ancestors: &[String], timeout: Duratio
         return Ok(false);
     };
     let url = format!("{REPO_URL}/releases/download/{tag}/desktop-ancestry.json");
-    let response = http()
+    let response = http()?
         .get(url)
         .header("user-agent", UA)
         .timeout(timeout)
@@ -1716,7 +1736,7 @@ async fn fetch_app_manifest<T: serde::de::DeserializeOwned>(
     timeout: Duration,
 ) -> Result<Option<T>> {
     let url = format!("{REPO_URL}/releases/latest/download/{asset}");
-    let res = http()
+    let res = http()?
         .get(&url)
         .header("user-agent", UA)
         .timeout(timeout)

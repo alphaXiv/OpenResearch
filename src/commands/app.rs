@@ -1,18 +1,3 @@
-#![cfg_attr(
-    any(all(target_os = "linux", desktop_app), target_os = "macos"),
-    expect(
-        clippy::expect_used,
-        reason = "ORX-872: not yet cleaned; remove when this file is migrated"
-    )
-)]
-#![cfg_attr(
-    target_os = "macos",
-    expect(
-        clippy::unwrap_used,
-        reason = "ORX-872: not yet cleaned; remove when this file is migrated"
-    )
-)]
-
 #[cfg(all(desktop_app, target_os = "linux"))]
 pub mod media;
 
@@ -1227,18 +1212,23 @@ mod imp {
             .with_initialization_script("window.__ORX_MAC_TITLEBAR__ = true;")
             .with_initialization_script_for_main_only(include_str!("macos_escape.js"), false);
         #[cfg(target_os = "macos")]
-        let builder = {
-            let mtm = MainThreadMarker::new().expect("desktop app runs on the main thread");
-            // SAFETY: a plain `+new` with no arguments, on the main thread `mtm` proves.
-            let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
-            if configuration.respondsToSelector(objc2::sel!(setWritingToolsBehavior:)) {
-                // SAFETY: the selector exists (checked above) and takes one NSInteger-sized
-                // NSWritingToolsBehavior, returning void.
-                unsafe {
-                    let _: () = objc2::msg_send![&*configuration, setWritingToolsBehavior: NSWritingToolsBehavior::None];
+        let builder = match MainThreadMarker::new() {
+            Some(mtm) => {
+                // SAFETY: a plain `+new` with no arguments, on the main thread `mtm` proves.
+                let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
+                if configuration.respondsToSelector(objc2::sel!(setWritingToolsBehavior:)) {
+                    // SAFETY: the selector exists (checked above) and takes one NSInteger-sized
+                    // NSWritingToolsBehavior, returning void.
+                    unsafe {
+                        let _: () = objc2::msg_send![&*configuration, setWritingToolsBehavior: NSWritingToolsBehavior::None];
+                    }
                 }
+                builder.with_webview_configuration(configuration)
             }
-            builder.with_webview_configuration(configuration)
+            None => {
+                eprintln!("openresearch app: the dashboard view was built off the main thread; Writing Tools stay on");
+                builder
+            }
         };
         #[cfg(windows)]
         let builder = builder.with_initialization_script("window.__ORX_WIN_TITLEBAR__ = true;");
@@ -1260,9 +1250,12 @@ mod imp {
         let webview = {
             use tao::platform::unix::WindowExtUnix;
             use wry::WebViewBuilderExtUnix;
-            let vbox = window
-                .default_vbox()
-                .expect("tao gives every window a default vbox");
+            let Some(vbox) = window.default_vbox() else {
+                crate::show_error_dialog(
+                    "Could not open the dashboard view: the window has no GTK container.",
+                );
+                return;
+            };
             builder.build_gtk(vbox)
         };
         let webview = match webview {
@@ -1977,7 +1970,11 @@ mod imp {
 
     #[cfg(target_os = "macos")]
     fn intercept_native_quit() {
-        let app = NSApplication::sharedApplication(MainThreadMarker::new().unwrap());
+        let Some(mtm) = MainThreadMarker::new() else {
+            eprintln!("openresearch app: Quit interception ran off the main thread; Quit is not intercepted");
+            return;
+        };
+        let app = NSApplication::sharedApplication(mtm);
         // SAFETY: on the main thread; `delegate`/`setDelegate:` take and return an object, and
         // the added IMP matches the `Q@:@` signature of `applicationShouldTerminate:`.
         unsafe {
@@ -2687,7 +2684,10 @@ mod imp {
             NSVisualEffectState, NSVisualEffectView, NSWindowOrderingMode,
         };
 
-        let mtm = MainThreadMarker::new().expect("desktop app runs on the main thread");
+        let Some(mtm) = MainThreadMarker::new() else {
+            eprintln!("openresearch app: window material was added off the main thread; the window stays opaque");
+            return;
+        };
         let wk = webview.webview();
         // SAFETY: a main-thread read of the live WKWebView's superview, returned retained.
         let Some(parent) = (unsafe { wk.superview() }) else {

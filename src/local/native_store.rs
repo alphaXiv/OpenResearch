@@ -1,8 +1,3 @@
-#![expect(
-    clippy::unwrap_used,
-    reason = "ORX-872: not yet cleaned; remove when this file is migrated"
-)]
-
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -796,11 +791,10 @@ pub(crate) fn prepare_codex_links(root: &Path, legacy: &Path, share_auth: bool) 
         (path.extension()? == "orx-managed-link").then_some(legacy.join(path.file_stem()?))
     }));
     sources.retain(|path| {
-        let name = path
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .to_ascii_lowercase();
+        let Some(name) = path.file_name() else {
+            return false;
+        };
+        let name = name.to_string_lossy().to_ascii_lowercase();
 
         let private = matches!(
             name.as_str(),

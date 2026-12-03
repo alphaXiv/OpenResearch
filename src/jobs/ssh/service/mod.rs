@@ -1,8 +1,3 @@
-#![expect(
-    clippy::unwrap_used,
-    reason = "ORX-872: not yet cleaned; remove when this file is migrated"
-)]
-
 mod hold;
 pub(crate) mod logs;
 mod state;
@@ -643,16 +638,13 @@ impl Broker {
                     "Close existing SSH Connect dialogs before opening another."
                 ));
             }
-            attempts.insert(
-                id.clone(),
-                Attempt {
-                    created: std::time::Instant::now(),
-                    prompt: None,
-                    answer: None,
-                    result: None,
-                    task: None,
-                },
-            );
+            let attempt = attempts.entry(id.clone()).or_insert(Attempt {
+                created: std::time::Instant::now(),
+                prompt: None,
+                answer: None,
+                result: None,
+                task: None,
+            });
             let broker = self.clone();
             let task_id = id.clone();
             let task = tokio::spawn(async move {
@@ -667,7 +659,7 @@ impl Broker {
                     attempt.prompt = None;
                 }
             });
-            attempts.get_mut(&id).unwrap().task = Some(task);
+            attempt.task = Some(task);
             return Ok(json!({"attempt":id}));
         }
         if op == "status" {

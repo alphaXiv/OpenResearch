@@ -1,8 +1,3 @@
-#![expect(
-    clippy::unwrap_used,
-    reason = "ORX-872: not yet cleaned; remove when this file is migrated"
-)]
-
 pub mod askpass;
 mod ssh;
 
@@ -252,13 +247,9 @@ impl HostConn {
         let class = auth.state.borrow().class;
         if state.status == Status::Connecting && class.is_none() && !managed(&config.alias) {
             state.status = Status::NeedsAuth;
-            state.cause = Some("First SSH attempt was interrupted; press Connect".into());
-            if let Err(error) = auth.block(
-                &store,
-                &config.alias,
-                state.since_ms,
-                state.cause.clone().unwrap(),
-            ) {
+            let cause = String::from("First SSH attempt was interrupted; press Connect");
+            state.cause = Some(cause.clone());
+            if let Err(error) = auth.block(&store, &config.alias, state.since_ms, cause) {
                 eprintln!(
                     "Host {}: could not persist SSH auth state: {error:#}",
                     config.alias
@@ -468,14 +459,9 @@ impl Actor {
         if breaker && !managed && self.auth.state.borrow().class.is_none() {
             self.classify(HostClass::Interactive);
         }
-        self.state.cause = Some(cause);
+        self.state.cause = Some(cause.clone());
         if breaker {
-            if let Err(error) = self.auth.block(
-                &self.store,
-                &self.config.alias,
-                now,
-                self.state.cause.clone().unwrap(),
-            ) {
+            if let Err(error) = self.auth.block(&self.store, &self.config.alias, now, cause) {
                 eprintln!(
                     "Host {}: could not persist SSH auth breaker: {error:#}",
                     self.config.alias
@@ -491,8 +477,8 @@ impl Actor {
         } else {
             let steps = [5_000, 15_000, 60_000, 300_000, 900_000];
             let base = steps[self.state.failures.min(steps.len() - 1)];
-            let noise =
-                u16::from_le_bytes(uuid::Uuid::new_v4().as_bytes()[..2].try_into().unwrap()) as i64;
+            let &[low, high, ..] = uuid::Uuid::new_v4().as_bytes();
+            let noise = u16::from_le_bytes([low, high]) as i64;
             let max_delay = if managed { 60_000 } else { 900_000 };
             let delay = (base * (800 + noise % 401) / 1000).min(max_delay);
             self.state.failures = self.state.failures.saturating_add(1);
@@ -1109,11 +1095,16 @@ impl Actor {
                     break result;
                 };
                 auth.borrow_and_update();
+                let result = result.and_then(|mut connected| {
+                    let output = connected.output.take().ok_or_else(|| {
+                        anyhow!("SSH session to {} has no output stream", self.config.alias)
+                    })?;
+                    Ok((connected, output))
+                });
                 let error = result.as_ref().err().map(|error| format!("{error:#}"));
                 match result {
-                    Ok(mut connected) => {
+                    Ok((connected, mut output)) => {
                         // The reader owns the pipe so cancelling select branches cannot lose frame bytes.
-                        let mut output = connected.output.take().unwrap();
                         let sender = events.clone();
                         reader = Some(tokio::spawn(async move {
                             loop {

@@ -1,9 +1,3 @@
-#![expect(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    reason = "ORX-872: not yet cleaned; remove when this file is migrated"
-)]
-
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -392,7 +386,10 @@ pub(crate) struct OpenSession {
 }
 
 pub(crate) async fn resumed_session(ctx: &TurnCtx) -> Result<OpenSession> {
-    let resume = ctx.resume.as_ref().expect("resuming turn");
+    let resume = ctx
+        .resume
+        .as_ref()
+        .ok_or_else(|| anyhow!("This ACP turn has no session to resume"))?;
     let client = ctx.host.acp.connected(&ctx.session_id).await?;
     let native_id = client
         .native_id()
@@ -545,7 +542,12 @@ pub(crate) async fn prompt_session(ctx: &mut TurnCtx, session: &OpenSession) -> 
     if let Some(resume) = &resume {
         let mut state: crate::local::acp::wire::State =
             serde_json::from_value(resume.state["rpc"].clone())?;
-        let existing = client.wire.state.lock().unwrap().clone();
+        let existing = client
+            .wire
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
         state.answered.extend(existing.answered);
         state.steer_outcomes.extend(existing.steer_outcomes);
         if state.prompt_result.is_none() {
@@ -596,7 +598,11 @@ pub(crate) async fn prompt_session(ctx: &mut TurnCtx, session: &OpenSession) -> 
                 ),
             }
         }
-        *client.wire.state.lock().unwrap() = state;
+        *client
+            .wire
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = state;
         client.wire.advance();
     } else {
         ctx.persist_delivery(DeliveryState::Unknown)?;
@@ -933,7 +939,12 @@ fn checkpoint(
     steers: &[(u64, SteerMessage, usize)],
 ) -> Result<()> {
     let client = &session.client;
-    let mut rpc = client.wire.state.lock().unwrap().clone();
+    let mut rpc = client
+        .wire
+        .state
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
     let pending: HashSet<_> = rpc
         .inbound
         .values()
@@ -960,7 +971,11 @@ fn checkpoint(
     let offset = client.wire.offset.load(std::sync::atomic::Ordering::SeqCst);
     ctx.flush_at(&client.wire.keeper, offset, &state)?;
     {
-        let mut rpc = client.wire.state.lock().unwrap();
+        let mut rpc = client
+            .wire
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for id in &answered {
             rpc.answered.remove(id);
         }

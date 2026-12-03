@@ -1,9 +1,3 @@
-#![expect(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    reason = "ORX-872: not yet cleaned; remove when this file is migrated"
-)]
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::convert::Infallible;
 use std::io::IsTerminal as _;
@@ -183,7 +177,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let claude = Arc::new(local::claude::ClaudeHost::new());
     claude.start_reaper();
     codex.start_reaper();
-    let chat = Arc::new(ChatHost::new(agent.clone(), codex.clone(), claude.clone()));
+    let chat = Arc::new(ChatHost::new(agent.clone(), codex.clone(), claude.clone())?);
 
     let api = Arc::new(api_v2::Api::new(
         instance.clone(),
@@ -368,29 +362,30 @@ pub async fn run(args: UpArgs) -> Result<()> {
         });
     }
     let (stop_tx, mut stop_rx) = tokio::sync::watch::channel(false);
-    let control_server = if persistent_host {
-        Some(
-            crate::commands::remote_host::start_control_server(
-                HostDescriptor {
-                    instance_id: remote_instance_id.clone().expect("persistent instance id"),
-                    restarting_until: None,
-                    hostname: crate::commands::remote_host::hostname(),
-                    port: actual_port,
-                    version: env!("CARGO_PKG_VERSION").into(),
-                    build_id: Some(crate::updates::current_build_id().into()),
-                    dashboard_protocol: crate::commands::up_remote::DASHBOARD_PROTOCOL,
-                    control_protocol: crate::commands::remote_host::CONTROL_PROTOCOL,
-                },
-                remote_auth.clone().expect("persistent remote auth"),
-                state.chat.clone(),
-                stopping.clone(),
-                stop_tx,
+    let control_server =
+        if let (Some(instance_id), Some(auth)) = (remote_instance_id.clone(), &remote_auth) {
+            Some(
+                crate::commands::remote_host::start_control_server(
+                    HostDescriptor {
+                        instance_id,
+                        restarting_until: None,
+                        hostname: crate::commands::remote_host::hostname(),
+                        port: actual_port,
+                        version: env!("CARGO_PKG_VERSION").into(),
+                        build_id: Some(crate::updates::current_build_id().into()),
+                        dashboard_protocol: crate::commands::up_remote::DASHBOARD_PROTOCOL,
+                        control_protocol: crate::commands::remote_host::CONTROL_PROTOCOL,
+                    },
+                    auth.clone(),
+                    state.chat.clone(),
+                    stopping.clone(),
+                    stop_tx,
+                )
+                .await?,
             )
-            .await?,
-        )
-    } else {
-        None
-    };
+        } else {
+            None
+        };
     if let up_remote::Reach::Lan = reach {
         eprintln!(
             "orx up: serving your private network on port {actual_port}; it has no login, so anyone there can use it"
@@ -519,7 +514,11 @@ pub async fn run(args: UpArgs) -> Result<()> {
     if let Some(server) = control_server {
         server.shutdown().await;
     }
-    state.dashboard_locks.lock().unwrap().clear();
+    state
+        .dashboard_locks
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clear();
     served.map_err(|error| anyhow!("orx up: server error: {error}"))?;
     if hand_off {
         if let Err(error) =
@@ -949,7 +948,10 @@ struct ProjectAdmissionLease {
 
 impl Drop for ProjectAdmissionLease {
     fn drop(&mut self) {
-        let mut state = self.inner.lock().unwrap();
+        let mut state = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(count) = state.admissions.get_mut(&self.project_id) {
             *count -= 1;
             if *count == 0 {
@@ -966,13 +968,20 @@ struct ProjectDeletionLease {
 
 impl Drop for ProjectDeletionLease {
     fn drop(&mut self) {
-        self.inner.lock().unwrap().deleting.remove(&self.project_id);
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .deleting
+            .remove(&self.project_id);
     }
 }
 
 impl ProjectLifecycle {
     fn admit(&self, project_id: &str) -> Option<ProjectAdmissionLease> {
-        let mut state = self.inner.lock().unwrap();
+        let mut state = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.deleting.contains(project_id)
             || (project_id == "__project_create__" && !state.deleting.is_empty())
         {
@@ -986,7 +995,10 @@ impl ProjectLifecycle {
     }
 
     fn begin_delete(&self, project_id: &str) -> Option<ProjectDeletionLease> {
-        let mut state = self.inner.lock().unwrap();
+        let mut state = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.deleting.contains(project_id)
             || state
                 .admissions
@@ -1011,7 +1023,10 @@ impl ProjectLifecycle {
     }
 
     fn operation_count(&self) -> usize {
-        let state = self.inner.lock().unwrap();
+        let state = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.admissions.values().copied().sum::<usize>() + state.deleting.len()
     }
 }
@@ -2044,7 +2059,7 @@ async fn complete_onboarding(
         }
     }
     Ok(Json(json!({
-        "project": project_json(&completion.project),
+        "project": project_json(&completion.project)?,
         "selection": completion.selection,
     })))
 }
@@ -2314,12 +2329,15 @@ async fn delete_latex_template(Query(q): Query<DeleteByNameQ>) -> ApiResult {
     Ok(Json(json!({ "ok": true })))
 }
 
-fn project_json(p: &local::model::LocalProject) -> Value {
+fn project_json(p: &local::model::LocalProject) -> crate::error::Result<Value> {
     project_json_with_artifacts_dir(p, local::files::files_dir_display(p))
 }
 
-fn project_json_with_artifacts_dir(p: &local::model::LocalProject, artifacts_dir: String) -> Value {
-    let mut v = serde_json::to_value(p).expect("LocalProject serializes");
+fn project_json_with_artifacts_dir(
+    p: &local::model::LocalProject,
+    artifacts_dir: String,
+) -> crate::error::Result<Value> {
+    let mut v = serde_json::to_value(p)?;
     if let Value::Object(map) = &mut v {
         let dir = Value::String(artifacts_dir);
         map.insert("artifactsDir".into(), dir.clone());
@@ -2333,12 +2351,15 @@ fn project_json_with_artifacts_dir(p: &local::model::LocalProject, artifacts_dir
             p.github_url().map(Value::String).unwrap_or(Value::Null),
         );
     }
-    v
+    Ok(v)
 }
 
 async fn list_projects() -> ApiResult {
     let projects = Store::open()?.list_local_projects()?;
-    let projects: Vec<Value> = projects.iter().map(project_json).collect();
+    let projects = projects
+        .iter()
+        .map(project_json)
+        .collect::<crate::error::Result<Vec<_>>>()?;
     Ok(Json(json!({ "projects": projects })))
 }
 
@@ -2590,7 +2611,7 @@ async fn create_project(
     };
     crate::telemetry::capture_project_created(true, req.creation_mode);
     Ok(Json(json!({
-        "project": project_json(&project),
+        "project": project_json(&project)?,
         "githubPublicationError": github_publication_error,
     })))
 }
@@ -2599,7 +2620,7 @@ async fn get_project(Path(id): Path<String>) -> ApiResult {
     let project = Store::open()?
         .get_local_project(&id)?
         .ok_or_else(|| not_found("project"))?;
-    Ok(Json(json!({ "project": project_json(&project) })))
+    Ok(Json(json!({ "project": project_json(&project)? })))
 }
 
 async fn create_scratch_project(State(state): State<AppState>) -> ApiResult {
@@ -2615,7 +2636,7 @@ async fn create_scratch_project(State(state): State<AppState>) -> ApiResult {
     })
     .await
     .map_err(|error| anyhow!("project task failed: {error}"))??;
-    Ok(Json(json!({ "project": project_json(&project) })))
+    Ok(Json(json!({ "project": project_json(&project)? })))
 }
 
 #[derive(Deserialize)]
@@ -2645,7 +2666,7 @@ async fn move_chat_to_project(
         .await
         .map_err(bad_request)?;
     Ok(Json(match moved {
-        Some(project) => json!({ "project": project_json(&project), "pending": false }),
+        Some(project) => json!({ "project": project_json(&project)?, "pending": false }),
         None => json!({ "pending": true }),
     }))
 }
@@ -2921,7 +2942,7 @@ async fn enable_project_github(
         .map_err(bad_request)?;
     let git_status = project_git_json(&project, github_status);
     Ok(Json(
-        json!({ "project": project_json(&project), "git": git_status }),
+        json!({ "project": project_json(&project)?, "git": git_status }),
     ))
 }
 
@@ -2944,7 +2965,7 @@ async fn disable_project_github(
     project.github_sync_enabled = false;
     let github_status = local::github::status().await;
     Ok(Json(json!({
-        "project": project_json(&project),
+        "project": project_json(&project)?,
         "git": project_git_json(&project, github_status),
     })))
 }
@@ -2970,7 +2991,7 @@ async fn push_project_github(State(state): State<AppState>, Path(id): Path<Strin
     .map_err(|error| ApiError::from(anyhow!("git task failed: {error}")))?
     .map_err(bad_request)?;
     Ok(Json(
-        json!({ "project": project_json(&project), "git": git_status }),
+        json!({ "project": project_json(&project)?, "git": git_status }),
     ))
 }
 
@@ -3186,7 +3207,11 @@ impl Progress {
 
     fn update(&self, change: impl FnOnce(&mut Operation)) {
         if let Some((operations, id)) = &self.0 {
-            if let Some(operation) = operations.lock().unwrap().get_mut(id) {
+            if let Some(operation) = operations
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get_mut(id)
+            {
                 change(operation);
             }
         }
@@ -3204,7 +3229,9 @@ where
 {
     let id = uuid::Uuid::new_v4().to_string();
     let progress = Progress(background.then(|| {
-        let mut running = operations.lock().unwrap();
+        let mut running = operations
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         running.retain(|_, operation| {
             operation
                 .finished
@@ -3249,7 +3276,12 @@ where
 }
 
 async fn get_operation(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
-    let operation = state.operations.lock().unwrap().get(&id).cloned();
+    let operation = state
+        .operations
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&id)
+        .cloned();
     let operation = operation.ok_or_else(|| {
         ApiError(
             StatusCode::NOT_FOUND,
@@ -3353,7 +3385,7 @@ async fn import_shared_project(
                 let imported =
                     local::share::import(&Store::open()?, &file, &target, &mut on_progress)?;
                 Ok(json!({
-                    "project": project_json(&imported.project),
+                    "project": project_json(&imported.project)?,
                     "missingBranches": imported.missing_branches,
                 }))
             })
@@ -3416,7 +3448,7 @@ async fn open_project(Path(id): Path<String>) -> ApiResult {
     let project = store
         .get_local_project(&id)?
         .ok_or_else(|| not_found("project"))?;
-    Ok(Json(json!({ "project": project_json(&project) })))
+    Ok(Json(json!({ "project": project_json(&project)? })))
 }
 
 fn double_option<'de, T, D>(d: D) -> std::result::Result<Option<Option<T>>, D::Error>
@@ -3501,7 +3533,7 @@ async fn update_project(
     let project = store
         .get_local_project(&id)?
         .ok_or_else(|| not_found("project"))?;
-    Ok(Json(json!({ "project": project_json(&project) })))
+    Ok(Json(json!({ "project": project_json(&project)? })))
 }
 
 #[derive(Default, Deserialize)]
@@ -6514,7 +6546,11 @@ async fn set_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq>
     tokio::task::spawn_blocking(move || crate::config::set_settings_data_dir(Some(path)))
         .await
         .map_err(|e| ApiError::from(anyhow!("settings task failed: {e}")))??;
-    state.dashboard_locks.lock().unwrap().push(next_lock);
+    state
+        .dashboard_locks
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(next_lock);
     state.chat.shutdown_harnesses().await;
     state.reopen.store(true, Ordering::SeqCst);
     state.restart.notify_one();
@@ -6699,7 +6735,9 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
         let last = std::sync::Mutex::new(0i64);
         let on_progress = move |p: MoveProgress| {
             let now = crate::store::now_ms();
-            let mut guard = last.lock().unwrap();
+            let mut guard = last
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let is_edge = p.copied_bytes == 0 || p.copied_bytes >= p.total_bytes;
             if is_edge || now - *guard >= 120 {
                 *guard = now;
@@ -6714,7 +6752,10 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
 
         match result {
             Ok(Ok(outcome)) => {
-                dashboard_locks.lock().unwrap().push(next_lock);
+                dashboard_locks
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(next_lock);
                 chat.shutdown_harnesses().await;
                 chat.emit_event("datadir.move.done", json!(outcome));
                 reopen.store(true, Ordering::SeqCst);
@@ -9106,7 +9147,9 @@ fn overlay_claude_auth(payload: &mut Value, snapshot: &local::claude::AuthSnapsh
     claude["authenticated"] = json!(false);
     claude["agentReady"] = json!(false);
     claude["models"] = json!([]);
-    claude.as_object_mut().unwrap().remove("defaultModel");
+    if let Some(object) = claude.as_object_mut() {
+        object.remove("defaultModel");
+    }
     if snapshot.credential_conflict {
         claude["agentNote"] = json!("Claude Code reports a subscription login while an Anthropic environment credential is set. Fix or unset that credential, then re-check this agent.");
         return;
@@ -9176,7 +9219,10 @@ fn enqueue_claude_catalog(
     cached_at: std::time::Instant,
     request: ClaudeCatalogRequest,
 ) {
-    let mut queue = state.claude_catalog_queue.lock().unwrap();
+    let mut queue = state
+        .claude_catalog_queue
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     queue.latest = Some((cached_at, request));
     if queue.running {
         return;
@@ -9186,7 +9232,10 @@ fn enqueue_claude_catalog(
     tokio::spawn(async move {
         loop {
             let next = {
-                let mut queue = state.claude_catalog_queue.lock().unwrap();
+                let mut queue = state
+                    .claude_catalog_queue
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 match queue.latest.take() {
                     Some(next) => next,
                     None => {
@@ -9222,8 +9271,9 @@ fn enqueue_claude_catalog(
                 continue;
             };
             claude["models"] = json!(models);
-            local::harness::resolve_entry(claude, default_model.as_deref())
-                .expect("harness models");
+            if let Err(error) = local::harness::resolve_entry(claude, default_model.as_deref()) {
+                eprintln!("orx up: Claude Code models: {error:#}");
+            }
             if empty {
                 claude["agentNote"] = json!(
                     "Could not load Claude Code models. Re-check this agent or update Claude Code."
@@ -9655,8 +9705,9 @@ async fn finish_harnesses_payload(
     if let Some(base) = payload["harnesses"].as_array() {
         match local::agent_profiles::entries(base).await {
             Ok(profiles) => {
-                let all = payload["harnesses"].as_array_mut().unwrap();
-                all.extend(profiles);
+                if let Some(all) = payload["harnesses"].as_array_mut() {
+                    all.extend(profiles);
+                }
             }
             Err(error) => {
                 eprintln!("orx up: agent profiles: {error}");
@@ -12073,7 +12124,7 @@ fn collect_events(store: &Store, cursor: &mut EventCursor) -> Result<Vec<Event>>
                 .insert(project.id.clone(), project.updated_at);
             out.push(json_event(
                 "project.updated",
-                &json!({ "project": project_json(&project) }),
+                &json!({ "project": project_json(&project)? }),
             ));
         }
         push_experiment_events(store, &project.id, cursor, &mut out)?;

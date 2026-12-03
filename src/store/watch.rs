@@ -2,10 +2,6 @@
     clippy::expect_used,
     reason = "ORX-872: not yet cleaned; remove when this file is migrated"
 )]
-#![deny(
-    clippy::unwrap_used,
-    reason = "ORX-872: keeps the parent module's #![expect] off this clean file"
-)]
 
 use super::*;
 use serde_json::Value;

@@ -15,3 +15,9 @@ pub async fn require_credentials() -> Credentials {
         }
     }
 }
+
+pub fn fixed_regex(pattern: &str) -> Option<regex::Regex> {
+    regex::Regex::new(pattern)
+        .inspect_err(|error| eprintln!("orx: built-in pattern {pattern:?} is invalid: {error}"))
+        .ok()
+}

@@ -1,8 +1,3 @@
-#![deny(
-    clippy::unwrap_used,
-    reason = "ORX-872: keeps the parent module's #![expect] off this clean file"
-)]
-
 use super::*;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

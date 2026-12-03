@@ -1,9 +1,3 @@
-#![expect(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    reason = "ORX-872: not yet cleaned; remove when this file is migrated"
-)]
-
 mod digest;
 pub(super) mod reply;
 pub(crate) mod report;
@@ -582,11 +576,12 @@ struct Scan {
 
 impl Scan {
     fn observe_progress(&mut self, stage: &(String, usize), line: &str, now: i64) {
-        static PROGRESS: OnceLock<regex::Regex> = OnceLock::new();
+        static PROGRESS: OnceLock<Option<regex::Regex>> = OnceLock::new();
         let pattern = PROGRESS
-            .get_or_init(|| regex::Regex::new(r"\b[Pp]rogress:\s*(\d+(?:\.\d+)?)%").unwrap());
+            .get_or_init(|| crate::error::fixed_regex(r"\b[Pp]rogress:\s*(\d+(?:\.\d+)?)%"));
         let Some(percent) = pattern
-            .captures(line)
+            .as_ref()
+            .and_then(|pattern| pattern.captures(line))
             .and_then(|c| c[1].parse::<f64>().ok())
             .filter(|p| *p <= 100.0)
         else {
@@ -1913,16 +1908,11 @@ fn due(store: &Store, state: &State, owned: &Owned, now: i64) -> Result<Vec<Plan
             runs: keyed(runs),
         }]);
     }
-    if live.is_empty() {
+    let Some(max_gap) = live.iter().map(|(run, _)| gaps(&run.settings).1).min() else {
         return Ok(Vec::new());
-    }
+    };
 
     let min_gap = chat_min_gap(store, live.iter().map(|(run, _)| &run.run))?;
-    let max_gap = live
-        .iter()
-        .map(|(run, _)| gaps(&run.settings).1)
-        .min()
-        .expect("there are live runs");
     let floor = last_at.is_none_or(|at| now - at >= min_gap);
     let oldest = live
         .iter()

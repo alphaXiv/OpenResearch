@@ -1,9 +1,3 @@
-#![expect(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    reason = "ORX-872: not yet cleaned; remove when this file is migrated"
-)]
-
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::Query;
 use axum::extract::State;
@@ -263,7 +257,18 @@ async fn run(
                 } else {
                     update_command(&request.harness)
                 }
-                .unwrap();
+                .ok_or_else(|| {
+                    attempt.record("interrupted", "detect", Some("no_command"), None, None);
+                    format!(
+                        "OpenResearch has no {} command for {}.",
+                        if matches!(request.action, Action::Login) {
+                            "sign-in"
+                        } else {
+                            "update"
+                        },
+                        request.harness
+                    )
+                })?;
                 let browser_elsewhere = state.remote_instance_id.is_some()
                     || std::env::var_os("SSH_CONNECTION").is_some();
                 if request.harness == "codex"
@@ -516,12 +521,11 @@ async fn managed_setup(
             return Ok(None);
         }
     }
-    if let (Action::Update, Some((bin, _))) = (
+    if let (Action::Update, Some((bin, args))) = (
         request.action,
         user.as_ref()
-            .filter(|(_, version)| runs_own_updater(harness, version)),
+            .and_then(|(bin, version)| Some((bin, own_updater(harness, version)?))),
     ) {
-        let (_, args) = update_command(harness).expect("the selected agent has an updater");
         let program = bin.to_string_lossy().into_owned();
         attempt.set_install_step(InstallStep::NativeUpdater);
         let (status, output) = run_in_terminal(
@@ -745,8 +749,7 @@ pub(super) async fn keep_current(
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .contains(&(harness, release.version.clone()));
-        if !attempted && runs_own_updater(harness, version) {
-            let (_, args) = update_command(harness).expect("the selected agent has an updater");
+        if let Some(args) = own_updater(harness, version).filter(|_| !attempted) {
             let mut command = crate::process::tokio_command(bin);
             command
                 .args(args)
@@ -789,12 +792,15 @@ pub(super) async fn keep_current(
 
 /// Whether orx runs the user's own updater for this install. Codex before 0.126
 /// has no `update` and would start a chat with the word as its prompt.
-fn runs_own_updater(harness: &str, version: &semver::Version) -> bool {
-    match harness {
+fn own_updater(harness: &str, version: &semver::Version) -> Option<Vec<String>> {
+    let runs = match harness {
         "claude-code" | "opencode" => true,
         "codex" => *version >= semver::Version::new(0, 126, 0),
         _ => false,
-    }
+    };
+    update_command(harness)
+        .filter(|_| runs)
+        .map(|(_, args)| args)
 }
 
 fn current_copy(copy: &semver::Version, release: &managed::Release) -> bool {

@@ -1,9 +1,3 @@
-#![expect(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    reason = "ORX-872: not yet cleaned; remove when this file is migrated"
-)]
-
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{
     de::{self, MapAccess, SeqAccess, Visitor},
@@ -768,30 +762,35 @@ impl Snapshot {
         if let Some(value) = record.get("of") {
             let total = value.as_f64().filter(|n| n.is_finite() && *n > 0.0);
             if value.is_null() || total.is_some() {
-                let phase = self.phases.last_mut().unwrap();
-                if phase.of != total {
-                    self.timing
-                        .progress_points
-                        .retain(|p| p.0 != phase.occurrence);
-                    phase.last_point = None;
+                if let Some(phase) = self.phases.last_mut() {
+                    if phase.of != total {
+                        self.timing
+                            .progress_points
+                            .retain(|p| p.0 != phase.occurrence);
+                        phase.last_point = None;
+                    }
+                    phase.of = total;
                 }
-                phase.of = total;
             } else {
                 self.bad_field("of");
             }
         }
         if let Some(unit) = record.get("unit") {
             if let Some(unit) = unit.as_str().filter(|u| u.len() <= 64) {
-                self.phases.last_mut().unwrap().unit = Some(unit.into());
+                if let Some(phase) = self.phases.last_mut() {
+                    phase.unit = Some(unit.into());
+                }
             } else {
                 self.bad_field("unit");
             }
         }
         let mut out_of_order = false;
         if record.contains_key("step") {
-            if let Some(step) = step {
-                let old = self.phases.last().unwrap().done.unwrap_or(0.0);
-                let restated = self.phases.last().unwrap().of != total_before;
+            let last = self
+                .phases
+                .last()
+                .map(|p| (p.done.unwrap_or(0.0), p.of != total_before));
+            if let (Some(step), Some((old, restated))) = (step, last) {
                 if step < old && !origin && !restated {
                     self.bad_field("step_regression");
                     out_of_order = true;
@@ -805,7 +804,9 @@ impl Snapshot {
                     if step < old && !restated {
                         self.redo_after(step, old);
                     }
-                    let phase = self.phases.last_mut().unwrap();
+                    let Some(phase) = self.phases.last_mut() else {
+                        return;
+                    };
                     phase.done = Some(step);
                     let t = time.or_else(|| {
                         (observed
@@ -957,7 +958,9 @@ impl Snapshot {
                         series.push(point);
                     }
                     if series.len() > 2048 {
-                        let span = (series.last().unwrap().0 - series[0].0).abs();
+                        let span = series
+                            .last()
+                            .map_or(0.0, |last| (last.0 - series[0].0).abs());
                         let initial = if span > 0.0 {
                             2f64.powf((span / 2048.).log2().floor())
                                 .max(f64::MIN_POSITIVE)
@@ -1002,10 +1005,8 @@ impl Snapshot {
                         Some(rows) => usize::from(!rows.is_empty()),
                         None => row.len() + 5 + usize::from(!self.rows.is_empty()),
                     };
-                    *row_bytes += serde_json::to_vec(&cells)
-                        .expect("JSON scalar cells serialize")
-                        .len()
-                        + overhead;
+                    *row_bytes +=
+                        serde_json::to_vec(&cells).map_or(0, |json| json.len()) + overhead;
                     self.rows
                         .entry(row.into())
                         .or_default()
@@ -1013,11 +1014,11 @@ impl Snapshot {
                     self.row_order.push(row.into());
                     while self.row_order.len() > MAX_ROWS || *row_bytes > MAX_ROW_BYTES {
                         let name = self.row_order.remove(0);
-                        let rows = self.rows.get_mut(&name).unwrap();
+                        let Some(rows) = self.rows.get_mut(&name) else {
+                            break;
+                        };
                         let removed = rows.remove(0);
-                        *row_bytes -= serde_json::to_vec(&removed)
-                            .expect("JSON cells serialize")
-                            .len()
+                        *row_bytes -= serde_json::to_vec(&removed).map_or(0, |json| json.len())
                             + usize::from(!rows.is_empty());
                         self.truncate("rows");
                     }
@@ -1280,8 +1281,7 @@ impl Snapshot {
             return;
         }
         let key = format!("{kind}:{total:?}:{}", unit.as_deref().unwrap_or_default());
-        if self.detectors.selected.is_some() {
-            let (old, of) = self.detectors.previous.unwrap();
+        if let (Some(_), Some((old, of))) = (&self.detectors.selected, self.detectors.previous) {
             if self.detectors.selected.as_ref() != Some(&key) || done < old {
                 if of.is_none_or(|total| old < total) {
                     return;
@@ -1605,16 +1605,20 @@ fn compact(points: &mut Vec<Point>, width: f64) {
         }
         let mut keep = vec![start, end - 1];
         let finite: Vec<_> = (start..end).filter(|i| points[*i].1.is_some()).collect();
-        if let Some(i) = finite
-            .iter()
-            .min_by(|a, b| points[**a].1.partial_cmp(&points[**b].1).unwrap())
-        {
+        if let Some(i) = finite.iter().min_by(|a, b| {
+            points[**a]
+                .1
+                .partial_cmp(&points[**b].1)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        }) {
             keep.push(*i);
         }
-        if let Some(i) = finite
-            .iter()
-            .max_by(|a, b| points[**a].1.partial_cmp(&points[**b].1).unwrap())
-        {
+        if let Some(i) = finite.iter().max_by(|a, b| {
+            points[**a]
+                .1
+                .partial_cmp(&points[**b].1)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        }) {
             keep.push(*i);
         }
         if let Some(i) = (start..end).find(|i| points[*i].1.is_none()) {

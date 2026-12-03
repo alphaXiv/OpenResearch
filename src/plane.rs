@@ -1,17 +1,21 @@
-#![expect(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    reason = "ORX-872: not yet cleaned; remove when this file is migrated"
-)]
-
 use crate::error::{anyhow, Result};
 use crate::store::{Store, StoredRun};
 
-pub(crate) static LABELS: std::sync::LazyLock<std::collections::HashMap<String, String>> =
-    std::sync::LazyLock::new(|| {
-        serde_json::from_str(include_str!("../ui/messages/en.json"))
-            .expect("English message catalog")
-    });
+pub(crate) fn label(key: &'static str) -> &'static str {
+    static LABELS: std::sync::LazyLock<Option<std::collections::HashMap<String, String>>> =
+        std::sync::LazyLock::new(|| {
+            serde_json::from_str(include_str!("../ui/messages/en.json"))
+                .inspect_err(|error| eprintln!("orx: English message catalog is invalid: {error}"))
+                .ok()
+        });
+    match LABELS.as_ref().and_then(|labels| labels.get(key)) {
+        Some(label) => label,
+        None => {
+            eprintln!("orx: English message catalog has no {key:?}");
+            key
+        }
+    }
+}
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -137,15 +141,15 @@ impl Run {
                 } else {
                     "status_stopping_other"
                 };
-                return LABELS[key]
+                return label(key)
                     .replace("{count}", &count.to_string())
                     .replace("{host}", host)
                     .into();
             }
             if self.cancel_unconfirmed.is_some() {
-                return LABELS["status_cancelled_unconfirmed"].as_str().into();
+                return label("status_cancelled_unconfirmed").into();
             }
-            return LABELS["status_cancelled"].as_str().into();
+            return label("status_cancelled").into();
         }
         if self.cancelling {
             let pending = self.status == "submitting"
@@ -161,7 +165,7 @@ impl Run {
             } else {
                 "status_cancelling"
             };
-            return LABELS[key].as_str().into();
+            return label(key).into();
         }
         self.status.as_str().into()
     }
@@ -227,14 +231,14 @@ impl Run {
 }
 
 pub(crate) fn reason_words(text: &str) -> String {
-    static WRAPPED: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"(?s)^Request to \S+ failed \(\d{3}[^)]*\): (.+)$").unwrap()
+    static WRAPPED: std::sync::LazyLock<Option<regex::Regex>> = std::sync::LazyLock::new(|| {
+        crate::error::fixed_regex(r"(?s)^Request to \S+ failed \(\d{3}[^)]*\): (.+)$")
     });
-    static NO_OFFER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"^No offer available for (.+?) × (\d+)\b").unwrap()
+    static NO_OFFER: std::sync::LazyLock<Option<regex::Regex>> = std::sync::LazyLock::new(|| {
+        crate::error::fixed_regex(r"^No offer available for (.+?) × (\d+)\b")
     });
     let text = text.trim();
-    let message = match WRAPPED.captures(text) {
+    let message = match WRAPPED.as_ref().and_then(|wrapped| wrapped.captures(text)) {
         Some(wrapped) => {
             let body = &wrapped[1];
             let parsed = serde_json::from_str::<serde_json::Value>(body).ok();
@@ -249,7 +253,10 @@ pub(crate) fn reason_words(text: &str) -> String {
         }
         None => text.to_owned(),
     };
-    if let Some(offer) = NO_OFFER.captures(&message) {
+    if let Some(offer) = NO_OFFER
+        .as_ref()
+        .and_then(|no_offer| no_offer.captures(&message))
+    {
         let gpu = &offer[1];
         let gpus = if &offer[2] == "1" {
             gpu.to_owned()

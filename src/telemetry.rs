@@ -1,8 +1,3 @@
-#![expect(
-    clippy::expect_used,
-    reason = "ORX-872: not yet cleaned; remove when this file is migrated"
-)]
-
 pub(crate) mod harness;
 
 use std::io::IsTerminal;
@@ -679,9 +674,13 @@ fn flag() -> bool {
     *NO_TELEMETRY_FLAG.get().unwrap_or(&false)
 }
 
-fn http() -> &'static reqwest::Client {
+fn http() -> reqwest::Result<&'static reqwest::Client> {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| crate::net::remote_client().build().expect("http client"))
+    if let Some(client) = CLIENT.get() {
+        return Ok(client);
+    }
+    let client = crate::net::remote_client().build()?;
+    Ok(CLIENT.get_or_init(|| client))
 }
 
 fn is_ci() -> bool {
@@ -701,7 +700,7 @@ fn build_payload_with_id(
         "schemaVersion": 1,
         "installId": install_id,
         "context": {
-            "cliVersion": crate::updates::current_version().to_string(),
+            "cliVersion": env!("CARGO_PKG_VERSION"),
             "buildChannel": build_channel(),
             "os": std::env::consts::OS,
             "arch": std::env::consts::ARCH,
@@ -773,7 +772,10 @@ enum DeliveryOutcome {
 
 async fn post_payload(payload: &serde_json::Value) -> DeliveryOutcome {
     let url = format!("{}{ANALYTICS_PATH}", telemetry_host());
-    let Ok(response) = http()
+    let Ok(client) = http() else {
+        return DeliveryOutcome::Retryable;
+    };
+    let Ok(response) = client
         .post(&url)
         .timeout(Duration::from_secs(3))
         .json(payload)

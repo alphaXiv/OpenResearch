@@ -553,7 +553,7 @@ impl OpenResearch {
             Refusal::Expired if sandbox.is_none() => self.engine.observe(
                 &run.id,
                 Observation::Gone {
-                    reason: crate::plane::LABELS["run_notice_rental_outcome_unavailable"].clone(),
+                    reason: crate::plane::label("run_notice_rental_outcome_unavailable").to_owned(),
                 },
             )?,
             Refusal::Expired => {
@@ -561,7 +561,7 @@ impl OpenResearch {
                     .cancel(
                         self,
                         &run.id,
-                        &crate::plane::LABELS["run_notice_rental_key_cancelled"],
+                        crate::plane::label("run_notice_rental_key_cancelled"),
                     )
                     .await?;
             }
@@ -632,7 +632,7 @@ impl OpenResearch {
             return Ok(Some((failed, gone)));
         }
         let reason = failure.map_or_else(
-            || crate::plane::LABELS["run_notice_rental_outcome_unavailable"].clone(),
+            || crate::plane::label("run_notice_rental_outcome_unavailable").to_owned(),
             |failure| format!("Outcome unavailable: {failure}"),
         );
         Ok(Some((Observation::Gone { reason }, gone)))

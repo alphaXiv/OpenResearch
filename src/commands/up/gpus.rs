@@ -1,9 +1,3 @@
-#![deny(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    reason = "ORX-872: keeps the parent module's #![expect] off this clean file"
-)]
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::process::Stdio;
 use std::sync::OnceLock;

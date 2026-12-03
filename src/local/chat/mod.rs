@@ -1,9 +1,3 @@
-#![expect(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    reason = "ORX-872: not yet cleaned; remove when this file is migrated"
-)]
-
 mod adoption;
 pub mod delegation;
 pub mod env_request;
@@ -1010,9 +1004,12 @@ fn attachment_ext(media_type: &str, original: Option<&str>) -> String {
 }
 
 fn without_attachment_tokens(text: &str) -> std::borrow::Cow<'_, str> {
-    static TOKEN: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"\[(?:Image|PDF|File) #\d+\] ?").unwrap());
-    TOKEN.replace_all(text, "")
+    static TOKEN: std::sync::LazyLock<Option<regex::Regex>> =
+        std::sync::LazyLock::new(|| crate::error::fixed_regex(r"\[(?:Image|PDF|File) #\d+\] ?"));
+    match TOKEN.as_ref() {
+        Some(token) => token.replace_all(text, ""),
+        None => text.into(),
+    }
 }
 
 fn basename(name: &str) -> &str {
@@ -1614,7 +1611,9 @@ async fn read_shell_stream<R: tokio::io::AsyncRead + Unpin>(pipe: Option<R>, kep
         if n == 0 {
             break;
         }
-        let mut kept = kept.lock().unwrap();
+        let mut kept = kept
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let room = SHELL_STREAM_BYTES.saturating_sub(kept.len());
         kept.extend_from_slice(&chunk[..n.min(room)]);
     }
@@ -1855,7 +1854,9 @@ async fn drained((mut handle, kept): (tokio::task::JoinHandle<()>, ShellStream))
     {
         handle.abort();
     }
-    let kept = kept.lock().unwrap();
+    let kept = kept
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     String::from_utf8_lossy(&kept).into_owned()
 }
 
@@ -1978,16 +1979,18 @@ impl ChatHost {
             (resume, None)
         };
         let mut part = WirePart::tool("provider_switch", handoff::SWITCH_TOOL, "completed", None);
-        part.state.as_mut().unwrap().input = Some(json!({
-            "fromHarness": session.harness,
-            "fromModel": session.model,
-            "fromProfile": session.profile_id,
-            "profile": agent.profile,
-            "harness": agent.harness,
-            "name": target.name(),
-            "model": agent.model,
-            "contextWindow": context_window,
-        }));
+        if let Some(state) = part.state.as_mut() {
+            state.input = Some(json!({
+                "fromHarness": session.harness,
+                "fromModel": session.model,
+                "fromProfile": session.profile_id,
+                "profile": agent.profile,
+                "harness": agent.harness,
+                "name": target.name(),
+                "model": agent.model,
+                "contextWindow": context_window,
+            }));
+        }
         let marker = StoredChatMessage {
             id: format!("msg_{}", uuid::Uuid::new_v4()),
             session_id: session_id.to_string(),
@@ -2500,7 +2503,10 @@ impl ChatHost {
         let session = store.get_chat_session(session_id)?;
         let (Some(session), false) = (
             session,
-            self.deleting_sessions.lock().unwrap().contains(session_id),
+            self.deleting_sessions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .contains(session_id),
         ) else {
             return Err(anyhow!("chat session is gone"));
         };
@@ -2606,7 +2612,11 @@ struct PendingGuard {
 impl Drop for PendingGuard {
     fn drop(&mut self) {
         {
-            let mut pending = self.host.pending_permissions.lock().unwrap();
+            let mut pending = self
+                .host
+                .pending_permissions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if pending
                 .get(&self.prompt_id)
                 .is_some_and(|entry| entry.held != self.held)
@@ -2743,7 +2753,7 @@ impl PendingClientTurnGuard {
         self.host
             .pending_client_turns
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&self.key);
     }
 }
@@ -2756,7 +2766,7 @@ impl Drop for PendingClientTurnGuard {
         self.host
             .pending_client_turns
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&self.key);
     }
 }
@@ -2772,7 +2782,7 @@ impl QueueDispatchGuard {
     fn begin_locked(host: Arc<ChatHost>, session_id: &str, item_id: &str) -> Self {
         host.queue_dispatch_in_flight
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(session_id.to_string(), item_id.to_string());
         Self {
             host,
@@ -2784,7 +2794,11 @@ impl QueueDispatchGuard {
 
     fn finish_locked(&mut self, clear_suppression: bool) {
         let removed = {
-            let mut in_flight = self.host.queue_dispatch_in_flight.lock().unwrap();
+            let mut in_flight = self
+                .host
+                .queue_dispatch_in_flight
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if in_flight.get(&self.session_id) == Some(&self.item_id) {
                 in_flight.remove(&self.session_id);
                 true
@@ -2797,13 +2811,13 @@ impl QueueDispatchGuard {
                 self.host
                     .queue_dispatch_suppressed
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .remove(&self.session_id);
             }
             self.host
                 .queue_dispatch_cancelled
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .remove(&self.session_id);
         }
         self.armed = false;
@@ -2816,7 +2830,10 @@ impl Drop for QueueDispatchGuard {
             return;
         }
         let host = self.host.clone();
-        let _mutation = host.queue_persistence.lock().unwrap();
+        let _mutation = host
+            .queue_persistence
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.finish_locked(true);
     }
 }
@@ -3464,7 +3481,10 @@ pub struct SessionDeletionLease {
 
 impl Drop for SessionDeletionLease {
     fn drop(&mut self) {
-        self.deleting.lock().unwrap().remove(&self.session_id);
+        self.deleting
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&self.session_id);
     }
 }
 
@@ -3482,11 +3502,20 @@ impl TurnGuard {
         session_id: &str,
         overrides: Option<&mut TurnOverrides>,
     ) -> Option<Self> {
-        if host.deleting_sessions.lock().unwrap().contains(session_id) {
+        if host
+            .deleting_sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(session_id)
+        {
             return None;
         }
         let mut turns = host.turns.lock().await;
-        if host.deleting_sessions.lock().unwrap().contains(session_id)
+        if host
+            .deleting_sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(session_id)
             || turns.contains_key(session_id)
         {
             return None;
@@ -3499,8 +3528,14 @@ impl TurnGuard {
             TurnState::Reserved { turn_id: None },
         );
         if let Some(overrides) = overrides {
-            let mut plan_changes = host.plan_changes.lock().unwrap();
-            let mut permission_changes = host.permission_changes.lock().unwrap();
+            let mut plan_changes = host
+                .plan_changes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut permission_changes = host
+                .permission_changes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             stamp_turn_revisions(
                 overrides,
                 session_id,
@@ -3520,18 +3555,34 @@ impl TurnGuard {
         session_id: &str,
         reservation: TurnState,
     ) -> Option<Self> {
-        if host.deleting_sessions.lock().unwrap().contains(session_id) {
+        if host
+            .deleting_sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(session_id)
+        {
             return None;
         }
         let mut turns = host.turns.lock().await;
-        let queued = host.queued.lock().unwrap();
-        if host.deleting_sessions.lock().unwrap().contains(session_id)
+        let queued = host
+            .queued
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if host
+            .deleting_sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(session_id)
             || turns.contains_key(session_id)
             || queued
                 .get(session_id)
                 .is_some_and(|messages| !messages.is_empty())
             || (matches!(reservation, TurnState::Reserved { .. })
-                && host.stopped.lock().unwrap().contains(session_id))
+                && host
+                    .stopped
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .contains(session_id))
         {
             return None;
         }
@@ -3606,7 +3657,11 @@ struct SteerRoute {
 impl Drop for SteerRoute {
     fn drop(&mut self) {
         let removed = {
-            let mut steering = self.host.steering.lock().unwrap();
+            let mut steering = self
+                .host
+                .steering
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if steering
                 .get(&self.session_id)
                 .is_some_and(|sink| sink.tx.same_channel(&self.tx))
@@ -3622,7 +3677,7 @@ impl Drop for SteerRoute {
                 .host
                 .queued
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .get(&self.session_id)
                 .is_some_and(|q| !q.is_empty())
         {
@@ -3636,7 +3691,7 @@ impl ChatHost {
         opencode: Arc<AgentHost>,
         codex: Arc<crate::local::codex::CodexHost>,
         claude: Arc<crate::local::claude::ClaudeHost>,
-    ) -> Self {
+    ) -> Result<Self> {
         let (events, _) = broadcast::channel(256);
         let mut restored_queue: HashMap<String, VecDeque<QueuedMessage>> = HashMap::new();
         if let Ok(rows) = Store::open().and_then(|store| store.list_queued_chat_messages()) {
@@ -3649,15 +3704,13 @@ impl ChatHost {
                 }
             }
         }
-        Self {
+        Ok(Self {
             harnesses: Arc::new(Mutex::new(None)),
             opencode,
             codex,
             claude,
             acp: Arc::new(crate::local::acp::host::Host::new(events.clone())),
-            http: crate::net::loopback_client()
-                .build()
-                .expect("loopback http client"),
+            http: crate::net::loopback_client().build()?,
             events,
             turns: Mutex::new(HashMap::new()),
             durable_turns: std::sync::Mutex::new(HashMap::new()),
@@ -3690,7 +3743,7 @@ impl ChatHost {
             queue_dispatch_in_flight: std::sync::Mutex::new(HashMap::new()),
             resumable: std::sync::Mutex::new(HashMap::new()),
             stopped: std::sync::Mutex::new(HashSet::new()),
-        }
+        })
     }
 
     pub fn set_up_port(&self, port: u16) {
@@ -3709,7 +3762,10 @@ impl ChatHost {
     }
 
     pub fn is_deleting(&self, session_id: &str) -> bool {
-        self.deleting_sessions.lock().unwrap().contains(session_id)
+        self.deleting_sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(session_id)
     }
 
     pub fn up_port(&self) -> Option<u16> {
@@ -3718,34 +3774,46 @@ impl ChatHost {
 
     pub fn mint_gate_token(&self, session_id: &str, plan_mode: bool, bypass: bool) -> String {
         let token = uuid::Uuid::new_v4().to_string();
-        self.gate_tokens.lock().unwrap().insert(
-            session_id.to_string(),
-            GateToken {
-                value: token.clone(),
-                plan_mode,
-                bypass,
-            },
-        );
+        self.gate_tokens
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(
+                session_id.to_string(),
+                GateToken {
+                    value: token.clone(),
+                    plan_mode,
+                    bypass,
+                },
+            );
         token
     }
 
     pub fn restore_gate_token(&self, session_id: &str, token: &str, plan_mode: bool, bypass: bool) {
-        self.gate_tokens.lock().unwrap().insert(
-            session_id.to_string(),
-            GateToken {
-                value: token.to_string(),
-                plan_mode,
-                bypass,
-            },
-        );
+        self.gate_tokens
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(
+                session_id.to_string(),
+                GateToken {
+                    value: token.to_string(),
+                    plan_mode,
+                    bypass,
+                },
+            );
     }
 
     pub fn bridge_prompted(&self, session_id: &str) -> bool {
-        self.bridge_prompted.lock().unwrap().contains(session_id)
+        self.bridge_prompted
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(session_id)
     }
 
     pub fn take_bridge_prompted(&self, session_id: &str) -> bool {
-        self.bridge_prompted.lock().unwrap().remove(session_id)
+        self.bridge_prompted
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(session_id)
     }
 
     pub async fn request_permission(
@@ -3759,7 +3827,12 @@ impl ChatHost {
         // The endpoint grants tool permissions, so unlike the rest of the
         // localhost API it authenticates: the bridge must echo the token its
         // child was spawned with.
-        let plan_mode = match self.gate_tokens.lock().unwrap().get(session_id) {
+        let plan_mode = match self
+            .gate_tokens
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(session_id)
+        {
             Some(gate) if gate.value == token => gate.plan_mode,
             _ => return Err(anyhow!("unknown or stale gate token")),
         };
@@ -3870,7 +3943,7 @@ impl ChatHost {
         let gate_is_current = self
             .gate_tokens
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(session_id)
             .is_some_and(|gate| gate.value == token);
         if !gate_is_current || !self.is_busy(session_id).await {
@@ -3918,7 +3991,7 @@ impl ChatHost {
         if !is_question {
             self.bridge_prompted
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .insert(session_id.to_string());
         }
         Ok(Posted::Held(held))
@@ -4055,7 +4128,7 @@ impl ChatHost {
         if prompt.kind != "question" {
             self.bridge_prompted
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .insert(session_id.to_string());
         }
         Ok(Posted::Held(
@@ -4067,14 +4140,17 @@ impl ChatHost {
         static NEXT_HELD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let held = NEXT_HELD.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let (tx, rx) = tokio::sync::oneshot::channel();
-        self.pending_permissions.lock().unwrap().insert(
-            prompt_id.clone(),
-            PendingPermission {
-                session_id: session_id.to_string(),
-                tx: Some(tx),
-                held,
-            },
-        );
+        self.pending_permissions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(
+                prompt_id.clone(),
+                PendingPermission {
+                    session_id: session_id.to_string(),
+                    tx: Some(tx),
+                    held,
+                },
+            );
         HeldPermission {
             rx,
             _guard: PendingGuard {
@@ -4090,7 +4166,10 @@ impl ChatHost {
         &self,
         prompt_id: &str,
     ) -> Option<tokio::sync::oneshot::Sender<PermissionDecision>> {
-        let mut pending = self.pending_permissions.lock().unwrap();
+        let mut pending = self
+            .pending_permissions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         pending.get(prompt_id)?.tx.as_ref()?;
         pending.remove(prompt_id)?.tx
     }
@@ -4106,14 +4185,17 @@ impl ChatHost {
     pub fn has_pending_permission(&self, session_id: &str) -> bool {
         self.pending_permissions
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .values()
             .any(|p| p.session_id == session_id)
     }
 
     fn cancel_pending_permissions(&self, session_id: &str) {
         let drained: Vec<_> = {
-            let mut map = self.pending_permissions.lock().unwrap();
+            let mut map = self
+                .pending_permissions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             map.extract_if(|_, p| p.session_id == session_id && p.tx.is_some())
                 .filter_map(|(_, p)| p.tx)
                 .collect()
@@ -4271,14 +4353,17 @@ impl ChatHost {
     pub fn queued_count(&self) -> usize {
         self.queued
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .values()
             .map(VecDeque::len)
             .sum()
     }
 
     pub fn pending_permission_count(&self) -> usize {
-        self.pending_permissions.lock().unwrap().len()
+        self.pending_permissions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len()
     }
 
     pub async fn interrupt_all(self: &Arc<Self>) {
@@ -4375,7 +4460,7 @@ impl ChatHost {
         sessions.extend(
             self.queued
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .iter()
                 .filter(|(_, queue)| !queue.is_empty())
                 .map(|(session_id, _)| session_id.clone()),
@@ -4383,7 +4468,7 @@ impl ChatHost {
         sessions.extend(
             self.pending_permissions
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .values()
                 .map(|pending| pending.session_id.clone()),
         );
@@ -4436,7 +4521,12 @@ impl ChatHost {
     }
 
     pub fn release_turn_leases(&self) {
-        let claims = std::mem::take(&mut *self.durable_turns.lock().unwrap());
+        let claims = std::mem::take(
+            &mut *self
+                .durable_turns
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
         let Ok(store) = Store::open() else {
             return;
         };
@@ -4452,17 +4542,17 @@ impl ChatHost {
         let cancelled = self
             .queue_dispatch_cancelled
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .contains(session_id);
         let suppressed = self
             .queue_dispatch_suppressed
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .contains(session_id);
         let queued = self
             .queued
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(session_id)
             .is_some_and(|queue| !queue.is_empty());
         !cancelled && !suppressed && queued && !self.holds_queue(session_id)
@@ -4472,7 +4562,10 @@ impl ChatHost {
         if self.exiting.load(std::sync::atomic::Ordering::SeqCst) {
             return false;
         }
-        let mut claims = self.durable_turns.lock().unwrap();
+        let mut claims = self
+            .durable_turns
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if claims.contains_key(session_id) {
             return false;
         }
@@ -4489,14 +4582,22 @@ impl ChatHost {
     }
 
     fn release_durable_turn(&self, session_id: &str) {
-        let token = self.durable_turns.lock().unwrap().remove(session_id);
+        let token = self
+            .durable_turns
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(session_id);
         if let (Some(token), Ok(store)) = (token, Store::open()) {
             let _ = store.release_chat_turn(session_id, &token);
         }
     }
 
     fn renew_turn_leases(&self) -> Vec<(String, String)> {
-        let claims = self.durable_turns.lock().unwrap().clone();
+        let claims = self
+            .durable_turns
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
         let Ok(store) = Store::open() else {
             return Vec::new();
         };
@@ -4510,7 +4611,10 @@ impl ChatHost {
     }
 
     pub fn begin_session_delete(&self, session_id: &str) -> Option<SessionDeletionLease> {
-        let mut deleting = self.deleting_sessions.lock().unwrap();
+        let mut deleting = self
+            .deleting_sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !deleting.insert(session_id.to_string()) {
             return None;
         }
@@ -4526,7 +4630,7 @@ impl ChatHost {
     ) -> Option<crate::store::StoredAgentSelection> {
         self.queued
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(session_id)?
             .iter()
             .find_map(|message| message.agent.clone())
@@ -4536,13 +4640,13 @@ impl ChatHost {
         let settings = self
             .steering
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(session_id)
             .map(|sink| sink.settings.clone());
         let has_queued = self
             .queued
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(session_id)
             .is_some_and(|q| !q.is_empty());
         let session = if settings.is_some() && has_queued {
@@ -4555,7 +4659,7 @@ impl ChatHost {
         let mut items: Vec<Value> = self
             .queued
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(session_id)
             .map(|q| {
                 q.iter()
@@ -4579,7 +4683,12 @@ impl ChatHost {
                     .collect()
             })
             .unwrap_or_default();
-        if let Some(steers) = self.pending_steers.lock().unwrap().get(session_id) {
+        if let Some(steers) = self
+            .pending_steers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(session_id)
+        {
             items.extend(steers.iter().map(|steer| {
                 json!({
                     "id": steer.id,
@@ -4601,7 +4710,10 @@ impl ChatHost {
     }
 
     fn refresh_persisted_queue(&self, session_id: &str) -> Result<()> {
-        let _mutation = self.queue_persistence.lock().unwrap();
+        let _mutation = self
+            .queue_persistence
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.refresh_persisted_queue_locked(session_id, &Store::open()?)
     }
 
@@ -4609,7 +4721,7 @@ impl ChatHost {
         if self
             .queue_dispatch_cancelled
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .contains(session_id)
         {
             return Err(anyhow!("queued messages are being cancelled"));
@@ -4617,7 +4729,7 @@ impl ChatHost {
         let in_flight = self
             .queue_dispatch_in_flight
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(session_id)
             .cloned();
         let restored = store
@@ -4628,7 +4740,10 @@ impl ChatHost {
             .filter(|message| !self.steer_pending(session_id, &message.id))
             .collect::<VecDeque<_>>();
         let exhausted = restored.front().is_some_and(queued_delivery_exhausted);
-        let mut queued = self.queued.lock().unwrap();
+        let mut queued = self
+            .queued
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if restored.is_empty() {
             queued.remove(session_id);
         } else {
@@ -4636,7 +4751,10 @@ impl ChatHost {
         }
         drop(queued);
         if in_flight.is_none() {
-            let mut suppressed = self.queue_dispatch_suppressed.lock().unwrap();
+            let mut suppressed = self
+                .queue_dispatch_suppressed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if exhausted {
                 suppressed.insert(session_id.to_string());
             } else {
@@ -4655,7 +4773,10 @@ impl ChatHost {
             return;
         }
         let candidates = {
-            let queued = self.queued.lock().unwrap();
+            let queued = self
+                .queued
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             queued
                 .iter()
                 .filter_map(|(session_id, queue)| {
@@ -4675,12 +4796,12 @@ impl ChatHost {
                     || self
                         .queue_dispatch_cancelled
                         .lock()
-                        .unwrap()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .contains(&session_id)
                     || self
                         .queue_dispatch_suppressed
                         .lock()
-                        .unwrap()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .contains(&session_id)
                 {
                     None
@@ -4702,7 +4823,11 @@ impl ChatHost {
             }
             let should_drain = {
                 let mut turns = host.turns.lock().await;
-                if host.deleting_sessions.lock().unwrap().contains(&session_id)
+                if host
+                    .deleting_sessions
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .contains(&session_id)
                     || turns.contains_key(&session_id)
                     || !host.claim_durable_turn(&session_id)
                 {
@@ -4721,7 +4846,7 @@ impl ChatHost {
     pub(crate) fn held_turn_leases(&self) -> Vec<String> {
         self.durable_turns
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .values()
             .cloned()
             .collect()
@@ -4743,17 +4868,20 @@ impl ChatHost {
         tx: mpsc::UnboundedSender<SteerMessage>,
         settings: TurnSettings,
     ) -> SteerRoute {
-        self.steering.lock().unwrap().insert(
-            session_id.to_string(),
-            SteerSink {
-                tx: tx.clone(),
-                settings,
-            },
-        );
+        self.steering
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(
+                session_id.to_string(),
+                SteerSink {
+                    tx: tx.clone(),
+                    settings,
+                },
+            );
         if self
             .queued
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(session_id)
             .is_some_and(|q| !q.is_empty())
         {
@@ -4772,13 +4900,20 @@ impl ChatHost {
         message: &SteerMessage,
         store: &Store,
     ) -> Result<()> {
-        let _mutation = self.queue_persistence.lock().unwrap();
+        let _mutation = self
+            .queue_persistence
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if self
             .queue_dispatch_cancelled
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .contains(session_id)
-            || self.deleting_sessions.lock().unwrap().contains(session_id)
+            || self
+                .deleting_sessions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .contains(session_id)
         {
             return Ok(());
         }
@@ -4836,13 +4971,13 @@ impl ChatHost {
         })?;
         self.pending_steers
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entry(session_id.to_string())
             .or_default()
             .push(message.clone());
         self.last_steered_at
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(session_id.to_string(), crate::store::now_ms());
         if let Err(error) = self.refresh_persisted_queue_locked(session_id, store) {
             eprintln!("orx up: could not reload the queue of chat {session_id}: {error}");
@@ -4860,7 +4995,7 @@ impl ChatHost {
     pub fn steer_pending(&self, session_id: &str, steer_id: &str) -> bool {
         self.pending_steers
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(session_id)
             .is_some_and(|pending| pending.iter().any(|steer| steer.id == steer_id))
     }
@@ -4870,7 +5005,10 @@ impl ChatHost {
         session_id: &str,
         steers: Vec<SteerMessage>,
     ) -> Result<Vec<SteerMessage>> {
-        let _mutation = self.queue_persistence.lock().unwrap();
+        let _mutation = self
+            .queue_persistence
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let store = Store::open()?;
         let rows: HashSet<String> = store
             .list_queued_chat_messages_for_session(session_id)?
@@ -4886,7 +5024,7 @@ impl ChatHost {
         }
         self.pending_steers
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entry(session_id.to_string())
             .or_default()
             .extend(held.iter().cloned());
@@ -4897,13 +5035,16 @@ impl ChatHost {
     pub fn steered_since(&self, session_id: &str, since: i64) -> bool {
         self.last_steered_at
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(session_id)
             .is_some_and(|at| *at >= since)
     }
 
     pub fn forget_steer(&self, session_id: &str, steer_id: &str) -> bool {
-        let _mutation = self.queue_persistence.lock().unwrap();
+        let _mutation = self
+            .queue_persistence
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !self.steer_pending(session_id, steer_id) {
             return true;
         }
@@ -4934,7 +5075,7 @@ impl ChatHost {
         let to_release: Vec<String> = self
             .pending_steers
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(session_id)
             .into_iter()
             .flatten()
@@ -4950,7 +5091,7 @@ impl ChatHost {
         if self
             .pending_steers
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(session_id)
             .is_some()
         {
@@ -4959,7 +5100,10 @@ impl ChatHost {
     }
 
     fn take_pending_steer(&self, session_id: &str, steer_id: &str) -> bool {
-        let mut pending = self.pending_steers.lock().unwrap();
+        let mut pending = self
+            .pending_steers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(steers) = pending.get_mut(session_id) else {
             return false;
         };
@@ -4980,14 +5124,17 @@ impl ChatHost {
     }
 
     pub fn clear_queue(&self, session_id: &str) -> Result<()> {
-        let _mutation = self.queue_persistence.lock().unwrap();
+        let _mutation = self
+            .queue_persistence
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.queue_dispatch_cancelled
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(session_id.to_string());
         self.queue_dispatch_suppressed
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(session_id);
         if let Err(error) = Store::open()
             .and_then(|store| store.delete_queued_chat_messages_for_session(session_id))
@@ -4995,27 +5142,30 @@ impl ChatHost {
             if !self
                 .queue_dispatch_in_flight
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .contains_key(session_id)
             {
                 self.queue_dispatch_cancelled
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .remove(session_id);
             }
             return Err(error);
         }
-        self.last_steered_at.lock().unwrap().remove(session_id);
+        self.last_steered_at
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(session_id);
         let had_steers = self
             .pending_steers
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(session_id)
             .is_some();
         let had = self
             .queued
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(session_id)
             .is_some_and(|q| !q.is_empty());
         if had || had_steers {
@@ -5024,22 +5174,28 @@ impl ChatHost {
         if !self
             .queue_dispatch_in_flight
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .contains_key(session_id)
         {
             self.queue_dispatch_cancelled
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .remove(session_id);
         }
         Ok(())
     }
 
     pub fn cancel_queued(self: &Arc<Self>, session_id: &str, item_id: &str) -> Result<bool> {
-        let _mutation = self.queue_persistence.lock().unwrap();
+        let _mutation = self
+            .queue_persistence
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let store = Store::open()?;
         let (removed, exhausted_head) = {
-            let mut map = self.queued.lock().unwrap();
+            let mut map = self
+                .queued
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let Some(q) = map.get_mut(session_id) else {
                 return Ok(false);
             };
@@ -5063,15 +5219,18 @@ impl ChatHost {
             && !self
                 .queue_dispatch_in_flight
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .contains_key(session_id)
             && !self
                 .queue_dispatch_cancelled
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .contains(session_id)
         {
-            let mut suppressed = self.queue_dispatch_suppressed.lock().unwrap();
+            let mut suppressed = self
+                .queue_dispatch_suppressed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if exhausted_head {
                 suppressed.insert(session_id.to_string());
             } else {
@@ -5087,16 +5246,19 @@ impl ChatHost {
     }
 
     pub fn retry_queued(self: &Arc<Self>, session_id: &str, item_id: &str) -> Result<bool> {
-        let _mutation = self.queue_persistence.lock().unwrap();
+        let _mutation = self
+            .queue_persistence
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if self
             .queue_dispatch_in_flight
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .contains_key(session_id)
             || self
                 .queue_dispatch_cancelled
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .contains(session_id)
         {
             return Ok(false);
@@ -5109,7 +5271,10 @@ impl ChatHost {
             .map(|session| session.harness)
             .unwrap_or_else(|| "unknown".into());
         let exhausted_attempts = {
-            let mut map = self.queued.lock().unwrap();
+            let mut map = self
+                .queued
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let Some(queue) = map.get_mut(session_id) else {
                 return Ok(false);
             };
@@ -5129,7 +5294,7 @@ impl ChatHost {
         };
         self.queue_dispatch_suppressed
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(session_id);
         drop(_mutation);
         self.emit_queued(session_id);
@@ -5164,7 +5329,10 @@ impl ChatHost {
             return Ok(SteerQueuedOutcome::Steered);
         }
         let item = {
-            let queued = self.queued.lock().unwrap();
+            let queued = self
+                .queued
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let Some(item) = queued
                 .get(session_id)
                 .and_then(|q| q.iter().find(|m| m.id == item_id))
@@ -5183,7 +5351,7 @@ impl ChatHost {
         let settings = self
             .steering
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(session_id)
             .map(|sink| sink.settings.clone());
         if let Some(reason) =
@@ -5237,14 +5405,17 @@ impl ChatHost {
         };
 
         let sink_tx = {
-            let _mutation = self.queue_persistence.lock().unwrap();
+            let _mutation = self
+                .queue_persistence
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if self.steer_pending(session_id, item_id) {
                 return Ok(SteerQueuedOutcome::Steered);
             }
             if self
                 .queue_dispatch_in_flight
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .get(session_id)
                 .map(String::as_str)
                 == Some(item_id)
@@ -5256,22 +5427,32 @@ impl ChatHost {
             if self
                 .queue_dispatch_cancelled
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .contains(session_id)
-                || self.deleting_sessions.lock().unwrap().contains(session_id)
+                || self
+                    .deleting_sessions
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .contains(session_id)
             {
                 return Ok(SteerQueuedOutcome::Conflict(
                     "This queued message is no longer waiting.",
                 ));
             }
             let sink = {
-                let steering = self.steering.lock().unwrap();
+                let steering = self
+                    .steering
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 steering
                     .get(session_id)
                     .map(|sink| (sink.tx.clone(), sink.settings.clone()))
             };
             let current_session = Store::open()?.get_chat_session(session_id)?;
-            let mut queued = self.queued.lock().unwrap();
+            let mut queued = self
+                .queued
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let Some(q) = queued.get_mut(session_id) else {
                 return Ok(SteerQueuedOutcome::Conflict(
                     "This queued message is no longer waiting.",
@@ -5289,7 +5470,11 @@ impl ChatHost {
             ) {
                 return Ok(SteerQueuedOutcome::Conflict(reason));
             }
-            let (tx, _) = sink.expect("checked in queued_steer_ineligible_reason");
+            let Some((tx, _)) = sink else {
+                return Ok(SteerQueuedOutcome::Conflict(
+                    "No running turn can be steered right now.",
+                ));
+            };
             q.remove(pos);
             if q.is_empty() {
                 queued.remove(session_id);
@@ -5297,13 +5482,13 @@ impl ChatHost {
             drop(queued);
             self.pending_steers
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .entry(session_id.to_string())
                 .or_default()
                 .push(message.clone());
             self.last_steered_at
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .insert(session_id.to_string(), now_ms());
             self.emit_queued(session_id);
             tx
@@ -5349,7 +5534,10 @@ impl ChatHost {
             _ => None,
         };
         {
-            let _mutation = self.queue_persistence.lock().unwrap();
+            let _mutation = self
+                .queue_persistence
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let store = Store::open()?;
             if let Some(turn) = store.get_chat_turn_by_client_id(session_id, &client_turn_id)? {
                 return Ok(SendMessageResult {
@@ -5432,7 +5620,10 @@ impl ChatHost {
         };
         {
             let store = Store::open()?;
-            let _mutation = self.queue_persistence.lock().unwrap();
+            let _mutation = self
+                .queue_persistence
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             for row in store.list_queued_chat_messages_for_session(session_id)? {
                 let Ok(mut message) = serde_json::from_str::<QueuedMessage>(&row.payload_json)
                 else {
@@ -5472,49 +5663,59 @@ impl ChatHost {
                 guard.release().await;
                 return;
             }
-            let (item, dispatch_cleanup) = {
-                let _mutation = self.queue_persistence.lock().unwrap();
+            let popped = {
+                let _mutation = self
+                    .queue_persistence
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let cancelled = self
                     .queue_dispatch_cancelled
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .contains(session_id);
                 let suppressed = self
                     .queue_dispatch_suppressed
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .contains(session_id);
                 if cancelled
                     || suppressed
                     || self.exiting.load(std::sync::atomic::Ordering::SeqCst)
                     || self.holds_queue(session_id)
                 {
-                    (None, None)
+                    None
                 } else {
-                    let _plan_changes = self.plan_changes.lock().unwrap();
-                    let _permission_changes = self.permission_changes.lock().unwrap();
-                    let mut map = self.queued.lock().unwrap();
+                    let _plan_changes = self
+                        .plan_changes
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let _permission_changes = self
+                        .permission_changes
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let mut map = self
+                        .queued
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     let item = map.get_mut(session_id).and_then(VecDeque::pop_front);
                     if map.get(session_id).is_some_and(VecDeque::is_empty) {
                         map.remove(session_id);
                     }
-                    let cleanup = item.as_ref().map(|item| {
-                        QueueDispatchGuard::begin_locked(self.clone(), session_id, &item.id)
-                    });
-                    if item.is_some() {
+                    item.map(|item| {
+                        let cleanup =
+                            QueueDispatchGuard::begin_locked(self.clone(), session_id, &item.id);
                         self.queue_dispatch_suppressed
                             .lock()
-                            .unwrap()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .insert(session_id.to_string());
-                    }
-                    (item, cleanup)
+                        (item, cleanup)
+                    })
                 }
             };
-            let Some(item) = item else {
+            let Some((item, mut dispatch_cleanup)) = popped else {
                 guard.release().await;
                 return;
             };
-            let mut dispatch_cleanup = dispatch_cleanup.expect("popped queue item has cleanup");
             let overrides = item.overrides.clone();
             if let Some(plan_mode) = overrides.plan_mode {
                 if let Ok(store) = Store::open() {
@@ -5576,13 +5777,20 @@ impl ChatHost {
             match send_result {
                 Ok(TurnSubmission::NotStarted) => {
                     let requeued = {
-                        let _mutation = self.queue_persistence.lock().unwrap();
+                        let _mutation = self
+                            .queue_persistence
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
                         let cancelled = self
                             .queue_dispatch_cancelled
                             .lock()
-                            .unwrap()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .contains(session_id);
-                        let deleting = self.deleting_sessions.lock().unwrap().contains(session_id);
+                        let deleting = self
+                            .deleting_sessions
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .contains(session_id);
                         dispatch_cleanup.finish_locked(true);
                         !cancelled
                             && !deleting
@@ -5598,7 +5806,10 @@ impl ChatHost {
                 }
                 Ok(_) => {
                     {
-                        let _mutation = self.queue_persistence.lock().unwrap();
+                        let _mutation = self
+                            .queue_persistence
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
                         dispatch_cleanup.finish_locked(true);
                         if let Ok(store) = Store::open() {
                             let _ = store.delete_queued_chat_message(&item.id);
@@ -5607,18 +5818,28 @@ impl ChatHost {
                     self.resume_persisted_queues();
                 }
                 Err(err) => {
-                    let _mutation = self.queue_persistence.lock().unwrap();
+                    let _mutation = self
+                        .queue_persistence
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     let cancelled = self
                         .queue_dispatch_cancelled
                         .lock()
-                        .unwrap()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .contains(session_id);
-                    let deleting = self.deleting_sessions.lock().unwrap().contains(session_id);
+                    let deleting = self
+                        .deleting_sessions
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .contains(session_id);
                     if cancelled || deleting {
                         dispatch_cleanup.finish_locked(true);
                         return;
                     }
-                    let suppression = self.queue_dispatch_suppressed.lock().unwrap();
+                    let suppression = self
+                        .queue_dispatch_suppressed
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     let mut item = item;
                     item.dispatch_attempts += 1;
                     let mut dispatch_error = err.to_string();
@@ -5664,7 +5885,10 @@ impl ChatHost {
                         }
                     }
                     let retry_identity = (item.id.clone(), item.next_retry_at);
-                    let mut queued = self.queued.lock().unwrap();
+                    let mut queued = self
+                        .queued
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     let queue = queued.entry(session_id.to_string()).or_default();
                     queue.push_front(item);
                     drop(queued);
@@ -5680,7 +5904,7 @@ impl ChatHost {
                             let still_pending = host
                                 .queued
                                 .lock()
-                                .unwrap()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
                                 .get(&session_id)
                                 .and_then(|queue| queue.front())
                                 .is_some_and(|item| {
@@ -5692,11 +5916,15 @@ impl ChatHost {
                             }
                             host.queue_dispatch_suppressed
                                 .lock()
-                                .unwrap()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
                                 .remove(&session_id);
                             let should_drain = {
                                 let mut turns = host.turns.lock().await;
-                                if host.deleting_sessions.lock().unwrap().contains(&session_id)
+                                if host
+                                    .deleting_sessions
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                    .contains(&session_id)
                                     || turns.contains_key(&session_id)
                                     || !host.claim_durable_turn(&session_id)
                                 {
@@ -5770,7 +5998,10 @@ impl ChatHost {
         }
         if !text.trim().is_empty() && images.is_empty() && annotations.is_empty() {
             let sink = {
-                let steering = self.steering.lock().unwrap();
+                let steering = self
+                    .steering
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 steering
                     .get(session_id)
                     .filter(|sink| sink.settings.accept(&overrides))
@@ -6618,14 +6849,19 @@ impl ChatHost {
             }
             TurnAdmission::QueueIfBusy => {
                 let mut turns = self.turns.lock().await;
-                if self.deleting_sessions.lock().unwrap().contains(session_id) {
+                if self
+                    .deleting_sessions
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .contains(session_id)
+                {
                     return Err(anyhow!("chat session not found"));
                 }
                 let pending_key = (session_id.to_string(), client_turn_id.clone());
                 let pending = {
                     self.pending_client_turns
                         .lock()
-                        .unwrap()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .get(&pending_key)
                         .cloned()
                 };
@@ -6643,17 +6879,17 @@ impl ChatHost {
                         Err(anyhow!("the original submission failed before admission"))
                     };
                 }
-                if let Some(existing) =
-                    self.queued
-                        .lock()
-                        .unwrap()
-                        .get(session_id)
-                        .and_then(|items| {
-                            items
-                                .iter()
-                                .find(|item| item.client_turn_id == client_turn_id)
-                                .cloned()
-                        })
+                if let Some(existing) = self
+                    .queued
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .get(session_id)
+                    .and_then(|items| {
+                        items
+                            .iter()
+                            .find(|item| item.client_turn_id == client_turn_id)
+                            .cloned()
+                    })
                 {
                     return if existing.request_hash == request_hash {
                         Ok(TurnSubmission::QueuedExisting(existing.client_turn_id))
@@ -6664,7 +6900,7 @@ impl ChatHost {
                 let has_queued = self
                     .queued
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .get(session_id)
                     .is_some_and(|queue| !queue.is_empty());
                 let limited = matches!(images, TurnAttachments::Uploaded(_))
@@ -6689,10 +6925,22 @@ impl ChatHost {
                         .next()
                         .ok_or_else(|| anyhow!("message content is required"))?;
                     let AnnotatedText { text, annotations } = message;
-                    let _queue_mutation = self.queue_persistence.lock().unwrap();
-                    let mut plan_changes = self.plan_changes.lock().unwrap();
-                    let mut permission_changes = self.permission_changes.lock().unwrap();
-                    let mut queued = self.queued.lock().unwrap();
+                    let _queue_mutation = self
+                        .queue_persistence
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let mut plan_changes = self
+                        .plan_changes
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let mut permission_changes = self
+                        .permission_changes
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let mut queued = self
+                        .queued
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     stamp_turn_revisions(
                         &mut overrides,
                         session_id,
@@ -6770,8 +7018,14 @@ impl ChatHost {
                     session_id.to_string(),
                     TurnState::Reserved { turn_id: None },
                 );
-                let mut plan_changes = self.plan_changes.lock().unwrap();
-                let mut permission_changes = self.permission_changes.lock().unwrap();
+                let mut plan_changes = self
+                    .plan_changes
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut permission_changes = self
+                    .permission_changes
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 stamp_turn_revisions(
                     &mut overrides,
                     session_id,
@@ -6779,14 +7033,17 @@ impl ChatHost {
                     &mut permission_changes,
                 );
                 let (outcome, receiver) = watch::channel(None);
-                self.pending_client_turns.lock().unwrap().insert(
-                    pending_key.clone(),
-                    PendingClientTurn {
-                        request_hash: request_hash.clone(),
-                        turn_id: candidate_turn_id.clone(),
-                        outcome: receiver,
-                    },
-                );
+                self.pending_client_turns
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(
+                        pending_key.clone(),
+                        PendingClientTurn {
+                            request_hash: request_hash.clone(),
+                            turn_id: candidate_turn_id.clone(),
+                            outcome: receiver,
+                        },
+                    );
                 (
                     TurnGuard::adopt(self, session_id),
                     Some(PendingClientTurnGuard {
@@ -6893,7 +7150,10 @@ impl ChatHost {
             }
         }
         if let Some(requested_mode) = overrides.permission_mode.filter(|m| !m.is_empty()) {
-            let mut changes = self.permission_changes.lock().unwrap();
+            let mut changes = self
+                .permission_changes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let current = store
                 .get_chat_session(session_id)?
                 .ok_or_else(|| anyhow!("chat session not found"))?;
@@ -6920,7 +7180,10 @@ impl ChatHost {
             session.permission_mode = effective_permission;
         }
         if let Some(requested_plan_mode) = overrides.plan_mode {
-            let mut changes = self.plan_changes.lock().unwrap();
+            let mut changes = self
+                .plan_changes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let current = store
                 .get_chat_session(session_id)?
                 .ok_or_else(|| anyhow!("chat session not found"))?;
@@ -7243,7 +7506,11 @@ impl ChatHost {
         let sid = ctx.session_id.clone();
         let turn_id = ctx.turn_id.clone();
         let turns = self.turns.lock().await;
-        if self.deleting_sessions.lock().unwrap().contains(&sid)
+        if self
+            .deleting_sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(&sid)
             || !matches!(turns.get(&sid), Some(TurnState::Reserved { .. }))
         {
             drop(turns);
@@ -7433,7 +7700,10 @@ impl ChatHost {
                 .await;
             ctx.host.drain_queue(&ctx.session_id).await;
         });
-        self.stopped.lock().unwrap().remove(&sid);
+        self.stopped
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&sid);
         turns.insert(
             sid.clone(),
             TurnState::Active(ActiveTurn {
@@ -7557,7 +7827,11 @@ impl ChatHost {
         claude: Option<&crate::local::claude::ClaudeClient>,
     ) -> SlotHolder {
         let admitting = !self.exiting.load(std::sync::atomic::Ordering::SeqCst)
-            && !self.deleting_sessions.lock().unwrap().contains(session_id);
+            && !self
+                .deleting_sessions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .contains(session_id);
         let next = if drains {
             SlotHolder::Queue
         } else if admitting
@@ -7626,10 +7900,19 @@ impl ChatHost {
                 }
             }
             if user || mode == StopMode::Hold {
-                self.stopped.lock().unwrap().insert(session_id.to_string());
+                self.stopped
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(session_id.to_string());
             }
             if let StopMode::LeaseLost(token) = &mode {
-                if self.durable_turns.lock().unwrap().get(session_id) != Some(token) {
+                if self
+                    .durable_turns
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .get(session_id)
+                    != Some(token)
+                {
                     return Ok(false);
                 }
             }
@@ -7641,7 +7924,7 @@ impl ChatHost {
                 && self
                     .queue_dispatch_in_flight
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .contains_key(session_id)
             {
                 return Ok(false);
@@ -7708,7 +7991,7 @@ impl ChatHost {
                                 let steers: Vec<String> = host
                                     .pending_steers
                                     .lock()
-                                    .unwrap()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                                     .get(&session_id)
                                     .into_iter()
                                     .flatten()
@@ -7719,7 +8002,7 @@ impl ChatHost {
                                         let pending: Vec<SteerMessage> = host
                                             .pending_steers
                                             .lock()
-                                            .unwrap()
+                                            .unwrap_or_else(std::sync::PoisonError::into_inner)
                                             .get(&session_id)
                                             .cloned()
                                             .unwrap_or_default();
@@ -7752,7 +8035,7 @@ impl ChatHost {
                             let steers: Vec<String> = host
                                 .pending_steers
                                 .lock()
-                                .unwrap()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
                                 .get(&session_id)
                                 .into_iter()
                                 .flatten()
@@ -7763,7 +8046,7 @@ impl ChatHost {
                             let pending: Vec<SteerMessage> = host
                                 .pending_steers
                                 .lock()
-                                .unwrap()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
                                 .get(&session_id)
                                 .cloned()
                                 .unwrap_or_default();
@@ -7945,7 +8228,10 @@ impl ChatHost {
     }
 
     pub(crate) fn block_stop_steer(&self, session_id: &str, steer_id: &str, reason: &str) -> bool {
-        let _mutation = self.queue_persistence.lock().unwrap();
+        let _mutation = self
+            .queue_persistence
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let blocked = Store::open().and_then(|store| {
             let Some(row) = store
                 .list_queued_chat_messages_for_session(session_id)?
@@ -7986,7 +8272,7 @@ impl ChatHost {
         unknown_reason: Option<&str>,
     ) -> bool {
         let recorded = Store::open().and_then(|store| {
-            let _write = self.msg_write.lock().unwrap();
+            let _write = self.msg_write.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let (stored, existed) = match store.get_chat_message(message_id)? {
                 Some(stored) => (stored, true),
                 None => (
@@ -8331,11 +8617,15 @@ impl ChatHost {
             "chat.session",
             json!({ "session": self.session_json(&session, busy).await }),
         );
-        if self.steering.lock().unwrap().contains_key(&session.id)
+        if self
+            .steering
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains_key(&session.id)
             && self
                 .queued
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .get(&session.id)
                 .is_some_and(|q| !q.is_empty())
         {
@@ -8376,7 +8666,11 @@ impl ChatHost {
         store.create_chat_session(&session)?;
         store.set_chat_lit_sources(&session.id, store.chat_lit_sources(&parent.id)?.as_deref())?;
         transaction.commit()?;
-        if self.deleting_sessions.lock().unwrap().contains(&parent.id)
+        if self
+            .deleting_sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(&parent.id)
             || store.get_chat_session(&parent.id)?.is_none()
         {
             store.delete_chat_session(&session.id)?;
@@ -8409,7 +8703,10 @@ impl ChatHost {
             return Err(anyhow!("this agent activates Plan through permissions"));
         }
         {
-            let mut changes = self.plan_changes.lock().unwrap();
+            let mut changes = self
+                .plan_changes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let session = store
                 .get_chat_session(session_id)?
                 .ok_or_else(|| anyhow!("chat session not found"))?;
@@ -8421,7 +8718,12 @@ impl ChatHost {
                 && (session.plan_mode || session.plan_reset_pending);
             store.set_chat_session_plan_state(session_id, plan_mode, reset_pending)?;
             changes.insert(session_id.to_string(), (revision, plan_mode));
-            if let Some(items) = self.queued.lock().unwrap().get_mut(session_id) {
+            if let Some(items) = self
+                .queued
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get_mut(session_id)
+            {
                 for item in items {
                     if item
                         .overrides
@@ -8447,7 +8749,10 @@ impl ChatHost {
         use crate::local::harness::{permission_id_for_mode, permission_mode_for, PermissionMode};
         let updated = {
             let store = Store::open()?;
-            let mut changes = self.permission_changes.lock().unwrap();
+            let mut changes = self
+                .permission_changes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let Some(session) = store.get_chat_session(session_id)? else {
                 return Ok(());
             };
@@ -8466,7 +8771,12 @@ impl ChatHost {
                 .get(session_id)
                 .map_or(1, |(revision, _)| revision + 1);
             changes.insert(session_id.to_string(), (revision, id));
-            if let Some(gate) = self.gate_tokens.lock().unwrap().get_mut(session_id) {
+            if let Some(gate) = self
+                .gate_tokens
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get_mut(session_id)
+            {
                 gate.plan_mode = mode == PermissionMode::Plan;
                 gate.bypass = mode == PermissionMode::Bypass;
             }
@@ -8489,7 +8799,10 @@ impl ChatHost {
             return Err(anyhow!("invalid permission mode for the selected agent"));
         }
         {
-            let mut changes = self.permission_changes.lock().unwrap();
+            let mut changes = self
+                .permission_changes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let revision = changes
                 .get(session_id)
                 .map_or(1, |(revision, _)| revision + 1);
@@ -8499,7 +8812,12 @@ impl ChatHost {
                 (revision, permission_mode.to_string()),
             );
         }
-        if let Some(gate) = self.gate_tokens.lock().unwrap().get_mut(session_id) {
+        if let Some(gate) = self
+            .gate_tokens
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_mut(session_id)
+        {
             gate.bypass = permission_mode == "bypass";
         }
         Ok(self.emit_session(store.get_chat_session(session_id)?).await)
@@ -8581,19 +8899,19 @@ impl ChatHost {
         self.submission_locks.lock().await.remove(session_id);
         self.queue_dispatch_cancelled
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(session_id);
         self.queue_dispatch_suppressed
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(session_id);
         self.queue_dispatch_in_flight
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(session_id);
         self.pending_client_turns
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .retain(|(queued_session_id, _), _| queued_session_id != session_id);
         let store = Store::open()?;
         let native_deletion = store.lock_native_deletion()?;
@@ -8810,7 +9128,9 @@ fn mark_prompt_resolved(
     prompt_id: &str,
     answer: Option<&PromptAnswer>,
 ) -> Result<Option<WireMessage>> {
-    let _guard = msg_write.lock().unwrap();
+    let _guard = msg_write
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let store = Store::open()?;
     for msg in store.list_chat_messages(session_id)?.iter().rev() {
         if msg.role != "assistant" {
@@ -8864,7 +9184,9 @@ fn resolve_stale_prompts(
     session_id: &str,
     native_only: bool,
 ) -> Result<Vec<WireMessage>> {
-    let _guard = msg_write.lock().unwrap();
+    let _guard = msg_write
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let store = Store::open()?;
     let mut updated = Vec::new();
     for msg in store.list_chat_messages(session_id)? {
@@ -9847,7 +10169,7 @@ impl TurnCtx {
         self.host
             .pending_steers
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(&self.session_id)?
             .iter()
             .find(|steer| steer.text == text && !self.read_steers.contains(&steer.id))
@@ -10147,7 +10469,11 @@ impl TurnCtx {
         let has_prompt = self.assistant.parts.iter().any(|p| p.prompt.is_some());
         {
             let host = self.host.clone();
-            let _guard = has_prompt.then(|| host.msg_write.lock().unwrap());
+            let _guard = has_prompt.then(|| {
+                host.msg_write
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+            });
             let stored = if has_prompt || self.last_saved.is_none() {
                 store.get_chat_message(&self.assistant.id)?
             } else {
