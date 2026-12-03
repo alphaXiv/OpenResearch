@@ -590,10 +590,10 @@ pub async fn start_swarm(
 
     if launch_turns {
         if let Err(err) = chat
-            .compact_for_director(&companion_id, &swarm.title, &swarm.goal)
+            .compact_for_director(&swarm.id, &companion_id, &swarm.title, &swarm.goal)
             .await
         {
-            eprintln!("orx swarm: could not compact director session {companion_id}: {err}");
+            chat.report_director_compaction_error(&companion_id, &err);
         }
         {
             let mut state = headroom_state()
@@ -725,16 +725,14 @@ fn resolve_companion_session(
                         return Ok(updated);
                     }
                 } else {
-                    let bootstrap_context = crate::local::harness::compaction_snapshot(&source.id)
-                        .ok()
-                        .map(|text| text.trim().to_string())
-                        .filter(|text| !text.is_empty())
-                        .map(|snapshot| {
-                            format!(
-                                "<orx-compacted-context>\nThis Director session started from planning chat `{}` for swarm \"{title}\". Your Director playbook and `orx-swarm-director` rules are active in your system instructions. Use this planning handoff as prior context; do not repeat completed pre-launch steps.\n\n{snapshot}\n</orx-compacted-context>",
-                                source.id
-                            )
-                        });
+                    let source_snapshot = crate::local::harness::compaction_snapshot(&source.id)?;
+                    let trimmed_snapshot = source_snapshot.trim();
+                    let bootstrap_context = (!trimmed_snapshot.is_empty()).then(|| {
+                        format!(
+                            "<orx-compacted-context>\nThis Director session started from planning chat `{}` for swarm \"{title}\". Your Director playbook and `orx-swarm-director` rules are active in your system instructions. Use this planning handoff as prior context; do not repeat completed pre-launch steps.\n\n{trimmed_snapshot}\n</orx-compacted-context>",
+                            source.id
+                        )
+                    });
                     let cloned = StoredChatSession {
                         id: format!("chat_{}", uuid::Uuid::new_v4()),
                         project_id: project_id.to_string(),
@@ -1740,12 +1738,25 @@ pub(crate) async fn subscription_accounts(chat: &ChatHost) -> Option<HashSet<Swa
 }
 
 fn swarm_sessions(store: &Store, swarm: &StoredSwarm) -> Result<Vec<String>> {
-    let mut sessions: Vec<String> = store
+    let mut sessions = Vec::new();
+    let mut seen = HashSet::new();
+    let mut queue: std::collections::VecDeque<String> = store
         .list_swarm_members(&swarm.id)?
         .into_iter()
         .map(|member| member.session_id)
+        .chain(swarm.companion_session_id.clone())
         .collect();
-    sessions.extend(swarm.companion_session_id.clone());
+    while let Some(session) = queue.pop_front() {
+        if !seen.insert(session.clone()) {
+            continue;
+        }
+        for child in store.chat_delegates_of(&session)? {
+            if !seen.contains(&child) {
+                queue.push_back(child);
+            }
+        }
+        sessions.push(session);
+    }
     Ok(sessions)
 }
 

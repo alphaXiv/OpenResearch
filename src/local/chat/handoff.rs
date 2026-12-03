@@ -295,15 +295,8 @@ pub(crate) fn context(
         None
     };
     let compacted_after = if seen.is_none() && prior.is_some() {
-        path.iter().rposition(|message| {
-            stored_to_wire(message).parts.iter().any(|part| {
-                part.tool.as_deref() == Some(super::COMPACTED_TOOL)
-                    && part
-                        .state
-                        .as_ref()
-                        .is_some_and(|state| state.status == "completed")
-            })
-        })
+        path.iter()
+            .rposition(|message| super::is_reseeded_compaction(message))
     } else {
         None
     };

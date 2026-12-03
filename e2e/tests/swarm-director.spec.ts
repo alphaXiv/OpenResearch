@@ -81,3 +81,69 @@ test('starting a swarm compacts the planning chat into a fresh Director session 
   )
   expect(verified).toBe(true)
 })
+
+test('starting a swarm while the planning reply is still running defers the Director handoff until idle', async ({ page, project, agent, orx }) => {
+  const api = async <T = unknown>(route: string, body?: object): Promise<T> => {
+    const response = await fetch(`${orx.url}${route}`, {
+      method: body ? 'POST' : 'GET',
+      headers: { 'content-type': 'application/json', origin: orx.url },
+      body: body && JSON.stringify(body),
+    })
+    if (!response.ok) throw new Error(`${route}: ${response.status} ${await response.text()}`)
+    return (await response.json()) as T
+  }
+
+  agent.script('Propose a swarm on baseline def456.', [
+    { say: 'Drafted proposal for def456. ' },
+    { hold: 'planning-still-streaming' },
+    { say: 'Ready whenever you click Start.' },
+  ])
+  await project.open(page)
+  await send(page, 'Propose a swarm on baseline def456.')
+  await agent.reached('planning-still-streaming')
+
+  const { sessions } = await api<{ sessions: { id: string }[] }>(`/api/chat/sessions?projectId=${encodeURIComponent(project.id)}`)
+  const planningSessionId = sessions[0]?.id
+  expect(planningSessionId).toBeTruthy()
+
+  const { harnesses } = await api<{ harnesses: { id: string; defaultModel?: string }[] }>('/api/harnesses')
+  const acp = harnesses.find((h) => h.id.startsWith('acp:'))
+  expect(acp?.defaultModel).toBeTruthy()
+
+  agent.script('You are **@quartz** in an OpenResearch Swarm', [{ say: 'Joined swarm lane.' }])
+  agent.script(
+    /<orx-compacted-context>[\s\S]*Ready whenever you click Start\.[\s\S]*<\/orx-compacted-context>[\s\S]*act first, then report — do not ask permission for tactical steers/,
+    [{ say: 'DEFERRED_DIRECTOR_OK' }],
+  )
+
+  const { swarm } = await api<{ swarm: { id: string; companionSessionId: string } }>(`/api/projects/${project.id}/swarms`, {
+    sourceSessionId: planningSessionId,
+    title: 'Busy Launch Swarm',
+    goal: 'Improve accuracy on hard slices.',
+    config: {
+      agents: [{ harness: acp!.id, model: acp!.defaultModel!, count: 1 }],
+    },
+    launchTurns: true,
+  })
+  expect(swarm.companionSessionId).toBe(planningSessionId)
+
+  agent.release('planning-still-streaming')
+  await expect(page.getByText('Ready whenever you click Start.')).toBeVisible()
+
+  await expect
+    .poll(
+      async () => {
+        const { messages } = await api<{
+          messages: { parts: { tool?: string; state?: { status?: string; input?: { reseeded?: boolean } } }[] }[]
+        }>(`/api/chat/sessions/${planningSessionId}/messages`)
+        return messages.some((m) =>
+          m.parts.some((p) => p.tool === 'compacted' && p.state?.status === 'completed' && p.state?.input?.reseeded === true),
+        )
+      },
+      { message: 'Deferred Director compaction completes once planning reply finishes', timeout: 30_000 },
+    )
+    .toBe(true)
+
+  await api(`/api/swarms/${swarm.id}/checkin`, { action: 'now' })
+  await expect(page.getByText('DEFERRED_DIRECTOR_OK')).toBeVisible({ timeout: 30_000 })
+})
