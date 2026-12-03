@@ -301,7 +301,9 @@ fn valid_location(location: &str) -> bool {
                 && decode(tab).is_some_and(|tab| {
                     matches!(
                         tab.as_ref(),
-                        "settings"
+                        "general"
+                            | "appearance"
+                            | "settings"
                             | "agents"
                             | "integrations"
                             | "harnesses"

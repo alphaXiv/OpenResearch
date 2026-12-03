@@ -301,6 +301,7 @@ pub struct LocalHardware {
     pub chip: Option<String>,
     pub os_name: Option<String>,
     pub model: Option<String>,
+    pub laptop: bool,
     pub cpu_count: usize,
     pub mem_bytes: Option<u64>,
     pub gpus: Vec<Gpu>,
@@ -336,13 +337,15 @@ pub fn hardware_info() -> LocalHardware {
                     .map(|kb| kb * 1024)
             })
     };
+    let model = model(&cmd);
     LocalHardware {
         hostname: cmd("hostname", &[]).unwrap_or_else(|| "unknown".to_string()),
         os: std::env::consts::OS,
         arch: std::env::consts::ARCH,
         chip: chip(&cmd),
         os_name: os_name(&cmd),
-        model: model(&cmd),
+        laptop: laptop(&cmd, model.as_deref()),
+        model,
         cpu_count: std::thread::available_parallelism().map_or(0, std::num::NonZero::get),
         mem_bytes,
         gpus: cmd(
@@ -379,6 +382,40 @@ fn model(cmd: &dyn Fn(&str, &[&str]) -> Option<String>) -> Option<String> {
         .trim_end_matches("\">");
     let name = name.split_once(" (").map_or(name, |(name, _)| name);
     (!name.is_empty()).then(|| name.to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn laptop(_: &dyn Fn(&str, &[&str]) -> Option<String>, model: Option<&str>) -> bool {
+    model.is_some_and(|model| model.starts_with("MacBook"))
+}
+
+#[cfg(any(target_os = "linux", windows))]
+const LAPTOP_CHASSIS: [u32; 8] = [8, 9, 10, 11, 14, 30, 31, 32];
+
+#[cfg(target_os = "linux")]
+fn laptop(_: &dyn Fn(&str, &[&str]) -> Option<String>, _: Option<&str>) -> bool {
+    std::fs::read_to_string("/sys/class/dmi/id/chassis_type")
+        .ok()
+        .and_then(|kind| kind.trim().parse::<u32>().ok())
+        .is_some_and(|kind| LAPTOP_CHASSIS.contains(&kind))
+}
+
+#[cfg(windows)]
+fn laptop(cmd: &dyn Fn(&str, &[&str]) -> Option<String>, _: Option<&str>) -> bool {
+    cmd(
+        "powershell",
+        &[
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "(Get-CimInstance Win32_SystemEnclosure).ChassisTypes",
+        ],
+    )
+    .is_some_and(|out| {
+        out.lines()
+            .filter_map(|line| line.trim().parse::<u32>().ok())
+            .any(|kind| LAPTOP_CHASSIS.contains(&kind))
+    })
 }
 
 #[cfg(target_os = "linux")]

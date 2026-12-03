@@ -795,6 +795,8 @@ pub struct WirePrompt {
     pub instructions_version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diff: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swarm_setup: Option<Value>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -845,6 +847,8 @@ pub struct OrxSource {
     pub from: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub post_ids: Vec<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1309,6 +1313,12 @@ pub fn session_json_with(store: Option<&Store>, s: &StoredChatSession, busy: boo
                 "requestedAt": waiting.requested_at,
             })
         });
+    let swarm_id = store.and_then(|store| {
+        store.swarm_id_of_session(&s.id).unwrap_or_else(|error| {
+            eprintln!("orx up: swarm of {}: {error}", s.id);
+            None
+        })
+    });
     let limit_timer_stopped = store.and_then(|store| {
         store
             .chat_limit_timer_stopped(&s.id)
@@ -1343,6 +1353,7 @@ pub fn session_json_with(store: Option<&Store>, s: &StoredChatSession, busy: boo
         "activeLeafId": s.active_leaf_id,
         "sideParentSessionId": s.side_parent_session_id,
         "delegate": delegate,
+        "swarmId": swarm_id,
         "goal": s.goal,
         "limitTimerStopped": limit_timer_stopped,
     })
@@ -3918,7 +3929,7 @@ impl ChatHost {
         Ok(held)
     }
 
-    async fn post_card(
+    pub(crate) async fn post_card(
         self: &Arc<Self>,
         session_id: &str,
         prompt_id: &str,
@@ -3949,6 +3960,71 @@ impl ChatHost {
         self.emit_session(Store::open()?.get_chat_session(session_id)?)
             .await;
         Ok(())
+    }
+
+    pub(crate) fn latest_open_card_prompt(
+        &self,
+        session_id: &str,
+        kind: &str,
+    ) -> Result<Option<WirePrompt>> {
+        let store = Store::open()?;
+        let messages = store.list_chat_messages(session_id)?;
+        for stored in messages.iter().rev() {
+            if stored.role != "assistant" {
+                continue;
+            }
+            for part in stored_to_wire(stored).parts.into_iter().rev() {
+                if part.kind == "prompt" {
+                    if let Some(prompt) = part.prompt {
+                        if !prompt.resolved && prompt.kind == kind {
+                            return Ok(Some(prompt));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    pub(crate) async fn upsert_open_card(
+        self: &Arc<Self>,
+        session_id: &str,
+        new_prompt_id: &str,
+        prompt: WirePrompt,
+    ) -> Result<bool> {
+        let store = Store::open()?;
+        let messages = store.list_chat_messages(session_id)?;
+        for stored in messages.into_iter().rev() {
+            if stored.role != "assistant" {
+                continue;
+            }
+            let mut msg = stored_to_wire(&stored);
+            let mut updated = false;
+            for part in msg.parts.iter_mut().rev() {
+                if part.kind == "prompt" {
+                    if let Some(existing) = part.prompt.as_ref() {
+                        if !existing.resolved && existing.kind == prompt.kind {
+                            part.prompt = Some(prompt.clone());
+                            updated = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if updated {
+                let next = StoredChatMessage {
+                    parts_json: serde_json::to_string(&msg.parts)?,
+                    ..stored
+                };
+                store.upsert_chat_message(&next)?;
+                self.emit("chat.message", message_json(&msg, session_id));
+                self.emit_session(store.get_chat_session(session_id)?).await;
+                return Ok(true);
+            }
+        }
+        drop(store);
+        self.post_card(session_id, new_prompt_id, prompt).await?;
+        Ok(false)
     }
 
     fn take_over_card(
@@ -4436,6 +4512,18 @@ impl ChatHost {
             deleting: self.deleting_sessions.clone(),
             session_id: session_id.to_string(),
         })
+    }
+
+    pub fn queued_agent_switch(
+        &self,
+        session_id: &str,
+    ) -> Option<crate::store::StoredAgentSelection> {
+        self.queued
+            .lock()
+            .unwrap()
+            .get(session_id)?
+            .iter()
+            .find_map(|message| message.agent.clone())
     }
 
     pub fn queued_items(&self, session_id: &str) -> Vec<Value> {
@@ -5234,6 +5322,8 @@ impl ChatHost {
         images: Vec<ImageAttachment>,
         annotations: Vec<TextAnnotation>,
         client_turn_id: Option<String>,
+        orx: Option<OrxDisplay>,
+        interrupt: bool,
     ) -> Result<SendMessageResult> {
         let lock = self
             .submission_locks
@@ -5283,7 +5373,7 @@ impl ChatHost {
                 request_hash: request_hash.clone(),
                 text,
                 transcript_text,
-                orx: Vec::new(),
+                orx: orx.into_iter().collect(),
                 overrides,
                 images,
                 annotations,
@@ -5303,7 +5393,7 @@ impl ChatHost {
             })?;
             self.refresh_persisted_queue_locked(session_id, &store)?;
         }
-        let stopped = match running {
+        let stopped = match running.filter(|_| interrupt) {
             Some(turn_id) => {
                 self.stop_turn(session_id, StopMode::TakeOver(turn_id))
                     .await?
@@ -8029,6 +8119,37 @@ impl ChatHost {
         if prompt.kind == "instructions" {
             return self.answer_instructions(session, prompt, req).await;
         }
+        if prompt.kind == "swarm_setup" {
+            if req.from.is_some() {
+                return Err(anyhow!(
+                    "Only the user can approve or decline a swarm setup."
+                ));
+            }
+            if !req.approve {
+                let told = "The user declined the proposed Swarm setup.";
+                let _ = self
+                    .send_message(
+                        &session.id,
+                        format!("{ORX_MESSAGE_PREFIX}{told}"),
+                        TurnOverrides::default(),
+                        Vec::new(),
+                        Vec::new(),
+                        None,
+                        Some(OrxDisplay {
+                            text: told.into(),
+                            source: OrxSource {
+                                kind: OrxKind::Message,
+                                from: None,
+                                status: None,
+                                post_ids: Vec::new(),
+                            },
+                        }),
+                    )
+                    .await;
+            }
+            self.resolve_prompt_card(&req);
+            return Ok(());
+        }
         if prompt.kind == "permission"
             && first_unresolved_permission_id(&req.session_id)?.as_deref()
                 != Some(req.prompt_id.as_str())
@@ -8423,6 +8544,23 @@ impl ChatHost {
         let _deleting = self
             .begin_session_delete(session_id)
             .ok_or_else(|| anyhow!("session deletion is already in progress"))?;
+        let mut preserved_companion_id: Option<String> = None;
+        if let Some(swarm) = Store::open()?.get_swarm_by_session(session_id)? {
+            let (members, companion_id) = {
+                let _dispatch_guard = crate::local::swarm::lock_swarm_dispatch().await;
+                let store = Store::open()?;
+                let fresh_swarm = store.get_swarm(&swarm.id)?.unwrap_or(swarm);
+                let members = store.list_swarm_members(&fresh_swarm.id)?;
+                let member_ids: Vec<String> = members.iter().map(|m| m.id.clone()).collect();
+                store.update_swarm_status(&fresh_swarm.id, "stopped", Some("Swarm deleted."))?;
+                crate::local::swarm::forget_swarm_runtime(&fresh_swarm.id, &member_ids);
+                (members, fresh_swarm.companion_session_id)
+            };
+            preserved_companion_id = companion_id;
+            for member in members {
+                Box::pin(self.delete_session(&member.session_id)).await?;
+            }
+        }
         for side_chat in Store::open()?.side_chats_of(session_id)? {
             Box::pin(self.delete_session(&side_chat)).await?;
         }
@@ -8460,6 +8598,11 @@ impl ChatHost {
         drop(native_deletion);
         self.claude.forget_session(session_id).await;
         self.emit("chat.session.deleted", json!({ "sessionId": session_id }));
+        if let Some(companion_id) = preserved_companion_id {
+            if let Ok(Some(preserved)) = store.get_chat_session(&companion_id) {
+                self.emit_session(Some(preserved)).await;
+            }
+        }
         if let Some(session) = session {
             cleanup_session_transcript_artifacts(&session.id);
             if worktree_owner == session_id {
@@ -8531,6 +8674,7 @@ impl PromptAnswer {
                 kind: OrxKind::Message,
                 from: Some(from.clone()),
                 status: None,
+                post_ids: Vec::new(),
             },
         };
         (
@@ -10194,7 +10338,7 @@ fn side_chat_context<'a>(
 ) -> Option<String> {
     let snapshot = handoff::snapshot(messages, handoff::budget(None));
     (!snapshot.is_empty()).then(|| format!(
-        "<orx-side-chat-context>\nThis is a side chat branched from chat `{parent}`, which may still be running in this same worktree. Use this snapshot of that chat, taken when the side chat opened, to answer questions about its work. Do not modify files unless the user asks.\n{snapshot}\n</orx-side-chat-context>"
+        "<orx-side-chat-context>\nThis is a side chat branched from chat `{parent}`, which may still be running in this same worktree and may have moved on since. Below is that chat as of when this side chat opened; before answering about where that chat is now, call `read {{\"chatId\":\"{parent}\"}}`. Do not modify files unless the user asks.\n{snapshot}\n</orx-side-chat-context>"
     ))
 }
 

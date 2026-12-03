@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Copy, Cpu, Download, FoldVertical, Goal, History, ListChecks, MessagesSquare, SquarePen, WandSparkles, type LucideIcon } from "lucide-react";
+import { BookOpen, Copy, Cpu, Download, FoldVertical, Goal, History, ListChecks, MessagesSquare, SquarePen, WandSparkles, type LucideIcon } from "lucide-react";
 
 import { m } from "../paraglide/messages.js";
 import { Fragment, useContext, useLayoutEffect, useState, type CSSProperties, type ReactNode } from "react";
@@ -12,6 +12,7 @@ import { PAPER_LINK } from "../fileMentions";
 import { CitedRef, PaperPill } from "./ChatLinks";
 import { commandDisplayName, isComposerCommand, splitCommandTokens, type ComposerCommandName } from "../composerCommands";
 import { Md } from "./Md";
+import { SwarmIcon } from "./swarm/SwarmIcon";
 import { Badge } from "./ui";
 
 const COMMAND_ICONS: Record<ComposerCommandName, LucideIcon> = {
@@ -27,6 +28,12 @@ const COMMAND_ICONS: Record<ComposerCommandName, LucideIcon> = {
 };
 
 export function CommandIcon({ name, className }: { name: string; className?: string }) {
+  if (name === "swarm") {
+    return <SwarmIcon size={15} className={className} />;
+  }
+  if (name === "lit-review") {
+    return <BookOpen size={15} strokeWidth={1.75} className={className} aria-hidden="true" />;
+  }
   const Icon = isComposerCommand(name) ? COMMAND_ICONS[name] : WandSparkles;
   return <Icon size={16} strokeWidth={1.5} className={className} aria-hidden="true" />;
 }

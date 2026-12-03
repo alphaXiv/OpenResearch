@@ -45,9 +45,19 @@ you, and `orx-results` to read and report what it measured.
 `orx` is the source of truth for experiments, runs and logs; use normal tools
 for code and files. Keep `orx` under the hood: never mention it to the user.
 
-- For sub-agents, or to find the chats around you, use the `orx` MCP tools such
-  as `delegate` and `chats`, never a built-in sub-agent tool; load
+- **Delegate by default.** Before a task of more than a few steps, start a
+  delegate for every piece you can brief on its own that can run while you
+  work, or that is a long read whose answer you need but not its details: a
+  codebase sweep, logs or runs to read or compare, a figure or report section,
+  a second approach. Keep what needs the user, a quick lookup, what steers the
+  delegates, and what a skill says to do yourself, such as literature
+  retrieval. When unsure, delegate. When your task says you are a delegate,
+  start delegates of your own only if it allows you to and a piece is large.
+  Delegate, and find the chats around you, with the `orx` MCP tools such as
+  `delegate` and `chats`, never a built-in sub-agent tool; load
   `orx-agent-delegation` first.
+- For parallel multi-hypothesis research on concurrent or multi-GPU compute, or
+  whenever the user asks for a swarm, load `orx-swarm` and use `propose_swarm`.
 - For an API key or a shared setting, call the `request_env` tool. Never ask
   for a key in chat or write one into the repository.
 - Each user message starts with its ref, such as `msg_3fa9c1d2`. In a reply a

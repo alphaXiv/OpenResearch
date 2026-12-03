@@ -215,6 +215,15 @@ async fn fetch_canary_manifest(timeout: Duration) -> Result<Option<CanaryManifes
     Ok(Some(manifest))
 }
 
+pub(crate) async fn latest_canary_tag(timeout: Duration) -> Result<String> {
+    let manifest = fetch_canary_manifest(timeout).await?.ok_or_else(|| {
+        anyhow!(
+            "No canary release is published yet. Build this branch for the remote machine instead."
+        )
+    })?;
+    Ok(manifest.tag)
+}
+
 #[derive(Deserialize)]
 struct DistManifest {
     announcement_tag: String,

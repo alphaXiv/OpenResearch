@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::convert::Infallible;
 use std::io::IsTerminal as _;
 use std::net::SocketAddr;
@@ -39,12 +39,15 @@ pub(crate) mod agent_tools;
 pub(crate) mod announcement;
 pub(crate) mod api_v2;
 pub(crate) mod compute_settings;
+mod gpus;
 mod harness_setup;
 pub(crate) mod model_feed;
 mod network;
 mod project_settings;
 mod public_feed;
 mod search;
+mod swarm;
+mod system_metrics;
 mod terminals;
 mod usage;
 use compute_settings::*;
@@ -215,6 +218,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         trackio: Arc::default(),
         opencode_signins: Arc::default(),
         terminals: Arc::default(),
+        swarm_coordinator: local::swarm::SwarmCoordinatorHandle::new(),
     };
     state.terminals.adopt(crate::keep::entries()?).await;
     if let Err(error) = state.remote_sessions.restore().await {
@@ -293,6 +297,13 @@ pub async fn run(args: UpArgs) -> Result<()> {
     ));
     tokio::spawn(local::chat::watch_run_notices(
         state.chat.clone(),
+        engine.bus.subscribe(),
+        state.data_dir_move_in_progress.clone(),
+        state.data_dir_gate.clone(),
+    ));
+    tokio::spawn(local::swarm::run_coordinator(
+        state.chat.clone(),
+        state.swarm_coordinator.clone(),
         engine.bus.subscribe(),
         state.data_dir_move_in_progress.clone(),
         state.data_dir_gate.clone(),
@@ -897,6 +908,7 @@ struct AppState {
     trackio: Arc<crate::local::trackio::LocalServer>,
     opencode_signins: Arc<local::opencode_signin::SignIns>,
     terminals: Arc<terminals::Terminals>,
+    swarm_coordinator: local::swarm::SwarmCoordinatorHandle,
 }
 
 async fn project_publication_lock(
@@ -1258,7 +1270,7 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>, reach: up_remote::Re
         .route("/api/remote/hosts", get(remote_hosts).post(add_remote_host))
         .route(
             "/api/remote/hosts/{host}",
-            axum::routing::delete(remove_remote_host),
+            axum::routing::put(update_remote_host).delete(remove_remote_host),
         )
         .route(
             "/api/remote/sessions",
@@ -1515,6 +1527,31 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>, reach: up_remote::Re
             post(steer_queued_chat),
         )
         .route("/api/chat/sessions/{id}/respond", post(respond_chat))
+        .route(
+            "/api/chat/sessions/{id}/swarm",
+            get(swarm::get_session_swarm),
+        )
+        .route(
+            "/api/projects/{id}/swarms",
+            get(swarm::list_project_swarms).post(swarm::create_swarm),
+        )
+        .route("/api/swarms/{id}", get(swarm::get_swarm))
+        .route("/api/swarms/{id}/posts", post(swarm::post_swarm_message))
+        .route("/api/swarms/{id}/read", post(swarm::mark_swarm_read))
+        .route("/api/swarms/{id}/control", post(swarm::control_swarm))
+        .route(
+            "/api/swarms/{id}/members/{member_id}/agent",
+            post(swarm::switch_member_agent),
+        )
+        .route(
+            "/api/swarms/{id}/checkin",
+            post(swarm::control_swarm_checkin),
+        )
+        .route(
+            "/api/system/metrics",
+            get(system_metrics::get_system_metrics),
+        )
+        .route("/api/compute/gpus", get(gpus::get_compute_gpus))
         .route("/api/internal/permissions", post(bridge_permission))
         .route("/api/internal/mcp", post(agent_tools::agent_tools))
         .route("/api/chat/attachments/{*name}", get(chat_attachment))
@@ -5810,8 +5847,13 @@ pub(crate) async fn track_active(request: axum::extract::Request, next: Next) ->
     if IDLE_EXIT.load(Ordering::SeqCst) {
         return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
+    let path = request.uri().path();
+    let path = path
+        .strip_prefix("/_orx/workspaces/")
+        .and_then(|rest| rest.find('/').map(|slash| &rest[slash..]))
+        .unwrap_or(path);
     if matches!(
-        request.uri().path(),
+        path,
         "/api/events" | "/api/v2/events" | "/api/v2/hello" | "/api/internal/permissions"
     ) {
         return next.run(request).await;
@@ -7284,6 +7326,7 @@ struct SetUiStateReq {
     seen_nudges: Option<Vec<String>>,
     #[serde(default, deserialize_with = "double_option")]
     machine_icon: Option<Option<Value>>,
+    machine_names: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Deserialize)]
@@ -7356,6 +7399,20 @@ async fn set_ui_state(
     }
     if let Some(Some(icon)) = &req.machine_icon {
         local::agent_profiles::validate_icon(icon).map_err(bad_request)?;
+    }
+    if req.machine_names.as_ref().is_some_and(|names| {
+        names.len() > 500
+            || names.iter().any(|(machine, name)| {
+                machine.trim().is_empty()
+                    || machine.len() > 300
+                    || name.trim().is_empty()
+                    || name.trim() != name
+                    || name.chars().count() > 80
+            })
+    }) {
+        return Err(bad_request(
+            "Machine names must be up to 80 characters, without spaces at either end",
+        ));
     }
     let review_model = req
         .opencode_review_model
@@ -7483,6 +7540,9 @@ async fn set_ui_state(
         }
         if let Some(icon) = &req.machine_icon {
             store.set_machine_icon(icon.as_ref())?;
+        }
+        if let Some(names) = &req.machine_names {
+            store.set_ui_json("machine_names", names)?;
         }
         Ok(Json(json!(store.ui_state()?)))
     })
@@ -11021,6 +11081,21 @@ async fn update_chat_session(
             .await?
             .ok_or_else(|| not_found("chat session"))?
     } else if let Some(archived) = req.archived {
+        if archived {
+            if let Some(swarm) = Store::open()?.get_swarm_by_session(&id)? {
+                if matches!(swarm.status.as_str(), "running" | "paused") {
+                    let _ = crate::local::swarm::control_swarm(
+                        &state.chat,
+                        &state.swarm_coordinator,
+                        &swarm.id,
+                        "stop",
+                        Some("Swarm archived."),
+                        &crate::local::swarm::SwarmLimitChange::default(),
+                    )
+                    .await;
+                }
+            }
+        }
         let store = Store::open()?;
         store.set_chat_session_archived(&id, archived)?;
         state
@@ -11343,6 +11418,8 @@ async fn submit_chat_message(
                 req.images,
                 annotations,
                 req.client_turn_id,
+                None,
+                true,
             )
             .await
             .map_err(conflict_or)?;
@@ -11583,6 +11660,7 @@ async fn set_chat_limit_timer(
 async fn stop_and_archive_chat(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
     reject_if_moving(&state)?;
     let chat = state.chat;
+    let swarm_coordinator = state.swarm_coordinator;
     tokio::spawn(async move {
         let store = Store::open()?;
         store
@@ -11606,9 +11684,37 @@ async fn stop_and_archive_chat(State(state): State<AppState>, Path(id): Path<Str
         chat.claude.interrupt_session(&id).await;
         chat.stop_delegates(&id).await?;
 
+        let mut cancel_sessions = HashSet::from([id.clone()]);
+        if let Some(swarm) = store.get_swarm_by_session(&id)? {
+            if matches!(swarm.status.as_str(), "running" | "paused") {
+                local::swarm::control_swarm(
+                    &chat,
+                    &swarm_coordinator,
+                    &swarm.id,
+                    "stop",
+                    Some("Swarm archived."),
+                    &local::swarm::SwarmLimitChange::default(),
+                )
+                .await
+                .map_err(|error| anyhow!("Could not stop swarm {}: {error}", swarm.id))?;
+            }
+            let fresh_swarm = store.get_swarm(&swarm.id)?.unwrap_or(swarm);
+            for member in store.list_swarm_members(&fresh_swarm.id)? {
+                cancel_sessions.insert(member.session_id);
+            }
+            if let Some(companion_id) = fresh_swarm.companion_session_id.as_deref() {
+                cancel_sessions.insert(companion_id.to_string());
+                if companion_id != id {
+                    let _ = chat.interrupt(companion_id).await;
+                }
+            }
+        }
+
         let reason = format!("Cancel requested by marking chat {id} done in the dashboard.");
         for (session, run) in store.chat_active_runs()? {
-            if session == id && run.chat_session_id.as_deref() == Some(id.as_str()) {
+            if cancel_sessions.contains(&session)
+                && run.chat_session_id.as_deref() == Some(session.as_str())
+            {
                 api_v2::cancel_run(
                     &run,
                     &reason,
@@ -11616,7 +11722,7 @@ async fn stop_and_archive_chat(State(state): State<AppState>, Path(id): Path<Str
                 )
                 .await
                 .map_err(|error| anyhow!("Could not stop experiment run {}: {error}", run.id))?;
-                store.dismiss_run_notices(&run.id, &id, now_ms())?;
+                store.dismiss_run_notices(&run.id, &session, now_ms())?;
             }
         }
         store.set_chat_session_archived(&id, true)?;

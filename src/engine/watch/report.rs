@@ -106,8 +106,12 @@ fn blocked(watching: &Watching) -> Option<String> {
 
 fn unreported(store: &Store, chat: &StoredChatSession) -> Result<Option<String>> {
     Ok(
-        if chat.side_parent_session_id.is_some() || store.delegation(&chat.id)?.parent.is_some() {
-            Some("Delegates and side chats keep no status report; the chat that started this one keeps it.".into())
+        if chat.side_parent_session_id.is_some()
+            || store.delegation(&chat.id)?.parent.is_some()
+            || store.get_swarm_member_by_session(&chat.id)?.is_some()
+            || store.get_swarm_by_companion_session(&chat.id)?.is_some()
+        {
+            Some("Delegates, side chats, and swarm members keep no status report; the chat that started this one keeps it.".into())
         } else {
             None
         },
@@ -153,6 +157,33 @@ fn emit(host: &ChatHost, chat: &str) {
 pub(crate) fn after_turn(store: &Store, chat: &str) -> Result<()> {
     store.chat_report_due_after_turn(chat, crate::store::now_ms())?;
     wake().notify_one();
+    Ok(())
+}
+
+pub(crate) fn on_swarm_activity(
+    host: &ChatHost,
+    store: &Store,
+    root_session_id: &str,
+) -> Result<()> {
+    let Some(chat) = store.get_chat_session(root_session_id)? else {
+        return Ok(());
+    };
+    if refusal(store, &chat)?.is_some() {
+        return Ok(());
+    }
+    let now = crate::store::now_ms();
+    match store.chat_report(root_session_id)? {
+        None if store.ui_state()?.status_for_new_chats => {
+            store.open_chat_report(root_session_id, now)?;
+            emit(host, root_session_id);
+            wake().notify_one();
+        }
+        Some(report) if report.enabled == Some(true) => {
+            store.chat_report_due(root_session_id, None, now)?;
+            wake().notify_one();
+        }
+        _ => {}
+    }
     Ok(())
 }
 
@@ -289,6 +320,22 @@ async fn pass(host: &Arc<ChatHost>) -> Result<()> {
             if refusal(&store, &chat)?.is_none() {
                 store.open_chat_report(&id, now)?;
                 emit(host, &id);
+            }
+        }
+        if store.ui_state()?.status_for_new_chats {
+            for swarm in store.list_active_swarms()? {
+                if store.chat_report(&swarm.session_id)?.is_some() {
+                    continue;
+                }
+                let Some(chat) = store.get_chat_session(&swarm.session_id)? else {
+                    continue;
+                };
+                if refusal(&store, &chat)?.is_none()
+                    && !store.list_swarm_posts(&swarm.id, 0, 1)?.is_empty()
+                {
+                    store.open_chat_report(&swarm.session_id, now)?;
+                    emit(host, &swarm.session_id);
+                }
             }
         }
         for id in store.due_chat_reports()? {
@@ -650,41 +697,134 @@ fn field(text: &str, max: usize) -> Value {
 
 fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Result<Value> {
     let since = report.updated_at.unwrap_or(0);
-    let messages = store.list_chat_messages(&chat.id)?;
-    let path = crate::local::chat::active_path(&messages, chat.active_leaf_id.as_deref());
-    let last = path.last().map(|message| message.id.clone());
-    let fresh: Vec<_> = path
-        .into_iter()
-        .filter(|message| {
-            message.created_at > since
-                || message.completed_at.is_some_and(|at| at > since)
-                || message.completed_at.is_none() && Some(&message.id) == last.as_ref()
-        })
-        .filter_map(|message| {
-            let mut parts: Value = match serde_json::from_str(&message.parts_json) {
-                Ok(parts) => parts,
-                Err(error) => {
-                    eprintln!(
-                        "orx up: report: chat {}: leaving out message {}, whose parts don't parse: {error}",
-                        chat.id, message.id
-                    );
-                    return None;
-                }
+    let swarm = store.get_swarm_by_session(&chat.id)?;
+    let (goal, conversation, notices, listed, extra_milestone) = if let Some(swarm) = swarm.as_ref()
+    {
+        let members = store.list_swarm_members(&swarm.id)?;
+        let member_by_id: HashMap<&str, &crate::store::StoredSwarmMember> =
+            members.iter().map(|m| (m.id.as_str(), m)).collect();
+        let member_sessions: HashSet<&str> =
+            members.iter().map(|m| m.session_id.as_str()).collect();
+
+        let all_posts = store.list_recent_swarm_posts(&swarm.id, 5_000)?;
+        let fresh_posts: Vec<_> = all_posts
+            .iter()
+            .filter(|post| post.created_at > since)
+            .collect();
+        let source_posts = if fresh_posts.is_empty() && since == 0 {
+            all_posts.iter().collect::<Vec<_>>()
+        } else {
+            fresh_posts
+        };
+        let mut chunks: Vec<String> = Vec::new();
+        let mut used_bytes = 0usize;
+        for post in source_posts.into_iter().rev() {
+            let speaker = match post.author_kind.as_str() {
+                "user" => "User".to_string(),
+                "system" => "orx".to_string(),
+                _ => post
+                    .author_member_id
+                    .as_deref()
+                    .and_then(|id| member_by_id.get(id))
+                    .map(|m| format!("@{} ({})", m.name, m.model))
+                    .unwrap_or_else(|| "agent".to_string()),
             };
-            digest::scrub(&mut parts, &mut |_| {});
-            let mut message = message.clone();
-            message.parts_json = parts.to_string();
-            Some(message)
-        })
-        .collect();
-    let conversation = crate::local::chat::handoff::snapshot(&fresh, CONVERSATION_BYTES);
-    let mut notices: Vec<Value> = store
-        .chat_report_notices(&chat.id, since, NOTICES)?
-        .iter()
-        .map(|(run, body)| json!({"run": run, "text": field(body, NOTICE_BYTES)}))
-        .collect();
-    notices.reverse();
-    let listed = store.chat_report_runs(&chat.id, since, RUNS)?;
+            let body = match crate::local::share::find_secret(&post.body) {
+                Some(kind) => digest::withheld_text(kind),
+                None => digest::clip_bytes(post.body.trim(), 1_400),
+            };
+            let entry = format!("[#{}] {speaker}: {body}", post.id);
+            if used_bytes + entry.len() + 2 > CONVERSATION_BYTES && !chunks.is_empty() {
+                break;
+            }
+            used_bytes += entry.len() + 2;
+            chunks.push(entry);
+        }
+        chunks.reverse();
+        let conversation = chunks.join("\n\n");
+
+        let mut swarm_runs: Vec<_> = store
+            .list_runs_by_project(&swarm.project_id)?
+            .into_iter()
+            .filter(|run| {
+                run.created_at >= swarm.started_at
+                    && run
+                        .chat_session_id
+                        .as_deref()
+                        .is_some_and(|sid| member_sessions.contains(sid))
+            })
+            .collect();
+        let active_count = swarm_runs
+            .iter()
+            .filter(|r| !crate::store::is_terminal_status(&r.status))
+            .count();
+        let done_count = swarm_runs.iter().filter(|r| r.status == "done").count();
+        swarm_runs.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
+        let listed: Vec<_> = swarm_runs
+            .into_iter()
+            .filter(|run| since == 0 || run.updated_at > since || run.status == "done")
+            .take(RUNS * 3)
+            .collect();
+        let summary_note = format!(
+            "Research swarm '{}' ({}): {} agents, {} active run(s), {} completed run(s), {} board posts.",
+            swarm.title,
+            swarm.status,
+            members.len(),
+            active_count,
+            done_count,
+            all_posts.len()
+        );
+        (
+            Some(field(&swarm.goal, GOAL_BYTES)),
+            conversation,
+            Vec::new(),
+            listed,
+            Some(summary_note),
+        )
+    } else {
+        let messages = store.list_chat_messages(&chat.id)?;
+        let path = crate::local::chat::active_path(&messages, chat.active_leaf_id.as_deref());
+        let last = path.last().map(|message| message.id.clone());
+        let fresh: Vec<_> = path
+            .into_iter()
+            .filter(|message| {
+                message.created_at > since
+                    || message.completed_at.is_some_and(|at| at > since)
+                    || message.completed_at.is_none() && Some(&message.id) == last.as_ref()
+            })
+            .filter_map(|message| {
+                let mut parts: Value = match serde_json::from_str(&message.parts_json) {
+                    Ok(parts) => parts,
+                    Err(error) => {
+                        eprintln!(
+                            "orx up: report: chat {}: leaving out message {}, whose parts don't parse: {error}",
+                            chat.id, message.id
+                        );
+                        return None;
+                    }
+                };
+                digest::scrub(&mut parts, &mut |_| {});
+                let mut message = message.clone();
+                message.parts_json = parts.to_string();
+                Some(message)
+            })
+            .collect();
+        let conversation = crate::local::chat::handoff::snapshot(&fresh, CONVERSATION_BYTES);
+        let mut notices: Vec<Value> = store
+            .chat_report_notices(&chat.id, since, NOTICES)?
+            .iter()
+            .map(|(run, body)| json!({"run": run, "text": field(body, NOTICE_BYTES)}))
+            .collect();
+        notices.reverse();
+        let listed = store.chat_report_runs(&chat.id, since, RUNS)?;
+        (
+            chat.goal.as_deref().map(|goal| field(goal, GOAL_BYTES)),
+            conversation,
+            notices,
+            listed,
+            None,
+        )
+    };
     let mut cited = Vec::new();
     for id in
         tags(report.body.as_deref().unwrap_or_default(), "<run").filter_map(|tag| attr(tag, "id"))
@@ -769,15 +909,23 @@ fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Resul
         }
         runs.push(said);
     }
+    let mut milestones: Vec<Value> = report
+        .notes
+        .iter()
+        .map(|(_, note)| field(note, MAX_NOTE * 4))
+        .collect();
+    if let Some(note) = extra_milestone {
+        milestones.push(field(&note, MAX_NOTE * 4));
+    }
     Ok(json!({
         "locale": crate::telemetry::dashboard_locale().unwrap_or_else(|| "en".into()),
-        "goal": chat.goal.as_deref().map(|goal| field(goal, GOAL_BYTES)),
+        "goal": goal,
         "report": report.body.as_deref().filter(|_| !report.read).map(|body| field(body, REPORT_BYTES)),
         "read": report.body.as_deref().filter(|_| report.read).map(|body| field(body, REPORT_BYTES)),
         "conversation": conversation,
         "notices": notices,
         "runs": runs,
-        "milestones": report.notes.iter().map(|(_, note)| field(note, MAX_NOTE * 4)).collect::<Vec<_>>(),
+        "milestones": milestones,
         "condense": !report.read && report.body.as_deref().is_some_and(outgrown),
     }))
 }
