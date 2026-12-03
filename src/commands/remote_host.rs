@@ -1340,7 +1340,12 @@ impl ServerDescriptor {
             _ => {}
         }
         if let Some(mut file) = READY_PIPE.lock().unwrap().take() {
-            std::io::Write::write_all(&mut file, &[1])?;
+            match std::io::Write::write_all(&mut file, &[1]) {
+                Err(error) if error.kind() != std::io::ErrorKind::BrokenPipe => {
+                    return Err(error.into())
+                }
+                _ => {}
+            }
         }
         Ok(())
     }

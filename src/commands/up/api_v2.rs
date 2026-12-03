@@ -118,6 +118,13 @@ impl Api {
                     })
                     .collect()
             });
+            if let Some(Some(error)) = args
+                .caller_compute_settings
+                .as_mut()
+                .and_then(|settings| settings.remove("unreadable"))
+            {
+                return Err(anyhow::anyhow!(error));
+            }
         }
         crate::compute::validate_run_args(&args)?;
         let warnings = {

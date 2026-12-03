@@ -3,7 +3,8 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::error::{anyhow, Context, Result};
+use crate::commands::up::LaunchSettings;
+use crate::error::{anyhow, Result};
 use crate::local::model::LocalExperiment;
 use crate::plane::local_plane::{api, ApiClient};
 use crate::plane::Run;
@@ -127,15 +128,18 @@ async fn launch(mut args: crate::ExpRunArgs) -> Result<()> {
     args.caller_compute_settings = Some(if args.backend.is_some() {
         set_settings(&args).await?.unwrap_or_default()
     } else {
-        let mut every = crate::commands::up::LaunchSettings::new();
+        let mut every = LaunchSettings::new();
         for backend in ["k8s", "slurm", "ray", "openresearch"] {
             args.backend = Some(backend.into());
-            let settings = set_settings(&args)
-                .await
-                .with_context(|| format!("Could not read the {backend} settings"));
+            let settings = set_settings(&args).await;
             args.backend = None;
-            let Some(settings) = settings? else {
-                continue;
+            let settings = match settings {
+                Ok(Some(settings)) => settings,
+                Ok(None) => continue,
+                Err(error) => LaunchSettings::from([(
+                    "unreadable".to_owned(),
+                    Some(format!("Could not read the {backend} settings: {error:#}")),
+                )]),
             };
             every.extend(
                 settings
