@@ -660,7 +660,7 @@ pub enum ExpCommand {
         /// Give up and exit non-zero after this many seconds (default 1800).
         #[arg(long)]
         timeout: Option<u64>,
-        /// Seconds between retries while the local database is busy (default 5).
+        /// Ignored; kept so scripts that pass it keep working.
         #[arg(long, hide = true)]
         interval: Option<u64>,
     },
@@ -846,8 +846,9 @@ pub struct ExpRunArgs {
     #[arg(long)]
     #[serde(default)]
     pub force: bool,
-    /// Internal attribution forwarded through the local orx up API.
+    /// The chat that ran `orx exp run`, which `orx up` takes from the request's caller.
     #[arg(skip)]
+    #[serde(skip)]
     pub chat_session_id: Option<String>,
     #[arg(long, hide = true)]
     pub invocation_context: Option<String>,
@@ -858,9 +859,6 @@ pub struct ExpRunArgs {
     #[arg(skip)]
     #[serde(default)]
     pub codex_thread_id: Option<String>,
-    #[arg(skip)]
-    #[serde(default)]
-    pub telemetry_suppressed: bool,
     /// The caller's compute settings, which must be the server's.
     #[arg(skip)]
     #[serde(default)]
@@ -1705,7 +1703,6 @@ fn command_name(command: &Command) -> &'static str {
 async fn dispatch(command: Command) -> error::Result<()> {
     let uses_lock = command_uses_lifecycle_lock(&command);
     if matches!(&command, Command::Up(args) if args.remote.is_none()) {
-        store::claim_owner();
         local::storage::prepare().await?;
     }
     let lifecycle_lock = uses_lock.then(store::open_lifecycle_lock).transpose()?;

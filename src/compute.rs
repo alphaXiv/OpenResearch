@@ -821,7 +821,7 @@ where
         None => None,
     };
     let identity = args.invocation_identity()?;
-    let report = (!args.telemetry_suppressed && backend_id != "openresearch")
+    let report = (backend_id != "openresearch")
         .then(|| {
             crate::telemetry::pending_event_payload(
                 "experiment_finished",

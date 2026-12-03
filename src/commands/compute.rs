@@ -501,75 +501,8 @@ async fn set_default(
 }
 
 async fn configure(backend: Backend, body: &Value) -> Result<Value> {
-    use reqwest::Method;
-    let name = backend.name();
-    if body["clearCredentials"] == true {
-        let keys: &[&str] = match backend {
-            Backend::Hf => &["HF_TOKEN"],
-            Backend::Tinker => &["TINKER_API_KEY"],
-            Backend::Modal => &["MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET"],
-            _ => return Err(anyhow!("No saved credentials for {name}.")),
-        };
-        for key in keys {
-            api(Method::DELETE, &format!("settings/env/{key}"), None).await?;
-        }
-        let mut value = api(Method::GET, &format!("settings/{name}"), None)
-            .await
-            .unwrap_or_else(|error| json!({"error": error.to_string()}));
-        value["clearedSavedCredentials"] = json!(true);
-        return Ok(value);
-    }
-    match backend {
-        Backend::Ssh => {
-            if let Some(host) = body.get("defaultHost") {
-                api(
-                    Method::POST,
-                    "settings/ssh/default",
-                    Some(&json!({"host": host})),
-                )
-                .await?;
-            }
-            if ["container", "remoteRoot", "keepRemoteRuns"]
-                .iter()
-                .any(|key| body.get(*key).is_some())
-            {
-                let mut req = json!({"host": body["host"]});
-                for key in ["container", "remoteRoot", "keepRemoteRuns"] {
-                    if let Some(value) = body.get(key) {
-                        req[key] = value.clone();
-                    }
-                }
-                if body.get("container").is_none() {
-                    let saved = api(Method::GET, "settings/ssh", None).await?;
-                    req["container"] = saved["hosts"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .find(|saved| saved["host"] == body["host"])
-                        .map(|saved| saved["container"].clone())
-                        .unwrap_or(Value::Null);
-                }
-                api(Method::POST, "settings/ssh", Some(&req)).await?;
-            }
-            api(Method::GET, "settings/ssh", None).await
-        }
-        Backend::Hf => {
-            let mut value = Value::Null;
-            if let Some(token) = body.get("token") {
-                value = api(Method::POST, "settings/hf", Some(&json!({"token": token}))).await?;
-            }
-            if let Some(namespace) = body.get("namespace") {
-                value = api(
-                    Method::POST,
-                    "settings/hf/namespace",
-                    Some(&json!({"namespace": namespace})),
-                )
-                .await?;
-            }
-            Ok(value)
-        }
-        _ => api(Method::POST, &format!("settings/{name}"), Some(body)).await,
-    }
+    let path = format!("compute/configure/{}", backend.name());
+    api(reqwest::Method::POST, &path, Some(body)).await
 }
 
 async fn run_command(command: ComputeCommand, json_output: bool) -> Result<()> {
@@ -684,7 +617,6 @@ async fn run_command(command: ComputeCommand, json_output: bool) -> Result<()> {
 
 async fn check(args: &CheckArgs, action: &str) -> Result<Value> {
     let body = json!({"backend":args.backend.name(), "host":args.host, "container":args.container, "noContainer":args.no_container, "address":args.address, "callerPythonOverrides":crate::jobs::caller_python_overrides()});
-    let client = crate::plane::local_plane::ApiClient::discover().await?;
     if action == "connect" && matches!(args.backend, Backend::Ssh | Backend::Slurm) {
         use std::io::IsTerminal as _;
         if !std::io::stdin().is_terminal() {
@@ -693,15 +625,14 @@ async fn check(args: &CheckArgs, action: &str) -> Result<Value> {
         let prompt: crate::engine::transport::Prompt = std::sync::Arc::new(|question| {
             Box::pin(async move { Ok(Some(secret_prompt(&question).await?)) })
         });
-        return client.connect(body, prompt).await;
+        return crate::plane::local_plane::connect(body, prompt).await;
     }
-    client
-        .call(
-            reqwest::Method::POST,
-            &format!("compute/{action}"),
-            Some(&body),
-        )
-        .await
+    api(
+        reqwest::Method::POST,
+        &format!("compute/{action}"),
+        Some(&body),
+    )
+    .await
 }
 
 fn validate_check(args: &CheckArgs) -> Result<()> {

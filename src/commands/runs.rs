@@ -22,7 +22,7 @@ pub async fn run(args: crate::RunsArgs) -> Result<()> {
     if let Some(experiment) = &args.experiment {
         path.push_str(&format!("&experiment={}", urlencoding::encode(experiment)));
     }
-    let listing: Listing = serde_json::from_value(api(reqwest::Method::GET, &path, None).await?)?;
+    let listing: Listing = api(reqwest::Method::GET, &path, None).await?;
     let filtered = listing.runs;
 
     if filtered.is_empty() {
@@ -53,7 +53,7 @@ pub async fn run(args: crate::RunsArgs) -> Result<()> {
                 if r.never_started() {
                     "—".to_string()
                 } else {
-                    format_duration(r.duration_secs)
+                    format_duration(r.duration_secs())
                 },
                 crate::local::fmt_ago(r.updated_at),
             ]

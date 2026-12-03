@@ -6,6 +6,8 @@ use tokio::net::{TcpListener, TcpStream};
 
 use crate::error::{anyhow, Result};
 use crate::local::is_terminal;
+use crate::plane::local_plane::ApiClient;
+use serde::Deserialize as _;
 
 pub async fn run(args: crate::ServeArgs) -> Result<()> {
     let port = args.port.unwrap_or(4790);
@@ -79,7 +81,10 @@ async fn handle(mut stream: TcpStream) -> Result<()> {
             respond(&mut stream, 200, "application/json", body.as_bytes()).await
         }
         "/runs" => {
-            let runs = runs(None).await?;
+            let runs = match listed(None).await {
+                Ok(runs) => runs,
+                Err(error) => return unavailable(&mut stream, &error).await,
+            };
             let body = serde_json::to_vec(&serde_json::json!({ "runs": runs }))?;
             respond(&mut stream, 200, "application/json", &body).await
         }
@@ -88,7 +93,11 @@ async fn handle(mut stream: TcpStream) -> Result<()> {
             if let Some(rest) = path.strip_prefix("/runs/") {
                 match rest.split_once('/') {
                     None => {
-                        let Some(run) = runs(Some(rest)).await?.into_iter().next() else {
+                        let runs = match listed(Some(rest)).await {
+                            Ok(runs) => runs,
+                            Err(error) => return unavailable(&mut stream, &error).await,
+                        };
+                        let Some(run) = runs.into_iter().next() else {
                             return respond(
                                 &mut stream,
                                 404,
@@ -150,6 +159,7 @@ async fn respond(
         200 => "OK",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        503 => "Service Unavailable",
         _ => "",
     };
     let head = format!(
@@ -162,7 +172,26 @@ async fn respond(
     Ok(())
 }
 
+async fn unavailable(stream: &mut TcpStream, error: &crate::error::Error) -> Result<()> {
+    let body = serde_json::to_vec(&serde_json::json!({ "error": format!("{error:#}") }))?;
+    respond(stream, 503, "application/json", &body).await
+}
+
+async fn listed(id: Option<&str>) -> Result<Vec<serde_json::Value>> {
+    runs(&ApiClient::discover().await?, id).await
+}
+
 async fn serve_events(stream: &mut TcpStream) -> Result<()> {
+    let first = async {
+        let client = ApiClient::discover().await?;
+        let runs = runs(&client, None).await?;
+        Ok::<_, crate::error::Error>((client, runs))
+    };
+    let (client, initial) = match first.await {
+        Ok(first) => first,
+        Err(error) => return unavailable(stream, &error).await,
+    };
+    let mut client = Some(client);
     stream
         .write_all(
             b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n",
@@ -172,9 +201,13 @@ async fn serve_events(stream: &mut TcpStream) -> Result<()> {
     let mut known: HashMap<String, (String, i64)> = HashMap::new();
     let mut log_offsets: HashMap<String, (u64, String)> = HashMap::new();
     {
-        for run in &runs(None).await? {
-            let (id, status, updated) = identity(run);
-            known.insert(id.clone(), (status.clone(), updated));
+        for run in &initial {
+            let Listed {
+                id,
+                status,
+                updated_at,
+            } = Listed::deserialize(run)?;
+            known.insert(id.clone(), (status.clone(), updated_at));
             let snapshot = crate::jobs::ssh::service::logs::read(&id, 0, 0, None)?;
             let start = if is_terminal(&status) {
                 snapshot.size
@@ -187,6 +220,7 @@ async fn serve_events(stream: &mut TcpStream) -> Result<()> {
     }
 
     let mut ticks: u32 = 0;
+    let mut last_error: Option<String> = None;
     loop {
         tokio::time::sleep(Duration::from_millis(500)).await;
         ticks += 1;
@@ -194,55 +228,76 @@ async fn serve_events(stream: &mut TcpStream) -> Result<()> {
             stream.write_all(b": keep-alive\n\n").await?;
         }
 
-        let runs = match runs(None).await {
-            Ok(r) => r,
+        let listing = match &client {
+            Some(client) => runs(client, None).await,
+            None => match ApiClient::discover().await {
+                Ok(found) => runs(client.insert(found), None).await,
+                Err(error) => Err(error),
+            },
+        };
+        let runs = match listing {
+            Ok(runs) => {
+                last_error = None;
+                runs
+            }
             Err(error) => {
-                eprintln!("orx serve: could not list runs: {error:#}");
+                client = None;
+                let message = format!("{error:#}");
+                if last_error.as_ref() != Some(&message) {
+                    eprintln!("orx serve: could not list runs: {message}");
+                    last_error = Some(message);
+                }
                 continue;
             }
         };
         for run in &runs {
-            let (id, status, updated) = identity(run);
+            let Listed {
+                id,
+                status,
+                updated_at,
+            } = Listed::deserialize(run)?;
             let changed = match known.get(&id) {
                 None => true,
                 Some((known_status, known_updated)) => {
-                    *known_status != status || *known_updated != updated
+                    *known_status != status || *known_updated != updated_at
                 }
             };
             if changed {
-                known.insert(id, (status, updated));
+                known.insert(id.clone(), (status, updated_at));
                 write_event(stream, "run.updated", &serde_json::json!({ "run": run })).await?;
             }
-            emit_log_delta(stream, run, &mut log_offsets).await?;
+            emit_log_delta(stream, &id, &mut log_offsets).await?;
         }
     }
 }
 
-async fn runs(id: Option<&str>) -> Result<Vec<serde_json::Value>> {
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Listed {
+    id: String,
+    status: String,
+    updated_at: i64,
+}
+
+#[derive(serde::Deserialize)]
+struct Listing {
+    runs: Vec<serde_json::Value>,
+}
+
+async fn runs(client: &ApiClient, id: Option<&str>) -> Result<Vec<serde_json::Value>> {
     let path = match id {
         Some(id) => format!("runs?run={}", urlencoding::encode(id)),
         None => "runs".to_owned(),
     };
-    let mut listed = crate::plane::local_plane::api(reqwest::Method::GET, &path, None).await?;
-    let mut runs: Vec<serde_json::Value> = serde_json::from_value(listed["runs"].take())?;
-    runs.truncate(200);
-    Ok(runs)
-}
-
-fn identity(run: &serde_json::Value) -> (String, String, i64) {
-    (
-        run["id"].as_str().unwrap_or_default().to_owned(),
-        run["status"].as_str().unwrap_or_default().to_owned(),
-        run["updatedAt"].as_i64().unwrap_or_default(),
-    )
+    let listing: Listing = client.call(reqwest::Method::GET, &path, None).await?;
+    Ok(listing.runs)
 }
 
 async fn emit_log_delta(
     stream: &mut TcpStream,
-    run: &serde_json::Value,
+    id: &str,
     offsets: &mut HashMap<String, (u64, String)>,
 ) -> Result<()> {
-    let id = run["id"].as_str().unwrap_or_default();
     let (offset, generation) = offsets.get(id).cloned().unwrap_or_default();
     let snapshot = crate::jobs::ssh::service::logs::read(id, offset, 4_000_000, Some(&generation))?;
     if snapshot.bytes.is_empty() && snapshot.generation == generation && snapshot.offset == offset {

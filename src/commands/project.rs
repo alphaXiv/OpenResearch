@@ -1,13 +1,27 @@
 use reqwest::Method;
-use serde::Deserialize as _;
-use serde_json::{json, Value};
+use serde::Deserialize;
+use serde_json::json;
 
+use crate::client::PublishedProject;
 use crate::commands::up::caller::Caller;
-use crate::error::{anyhow, Result};
+use crate::config::Credentials;
+use crate::error::{anyhow, Context, Result};
 use crate::local::model::{LocalExperiment, LocalProject};
 use crate::local::resolve::CURRENT_PROJECT;
-use crate::plane::local_plane::api;
+use crate::plane::local_plane::{api, refused, ApiClient};
 use crate::ProjectCommand;
+
+#[derive(Deserialize)]
+struct Found {
+    project: LocalProject,
+}
+
+#[derive(Deserialize)]
+struct Counts {
+    experiments: usize,
+    runs: usize,
+    chats: usize,
+}
 
 pub async fn run(args: crate::ProjectArgs) -> Result<()> {
     let route = |project_id: Option<String>, rest: &str| {
@@ -18,9 +32,15 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
     };
     match args.command {
         ProjectCommand::View { project_id, all } => {
-            let viewed = api(Method::GET, &route(project_id, "/experiments"), None).await?;
-            let project = LocalProject::deserialize(&viewed["project"])?;
-            let mut experiments = Vec::<LocalExperiment>::deserialize(&viewed["experiments"])?;
+            #[derive(Deserialize)]
+            struct Viewed {
+                project: LocalProject,
+                experiments: Vec<LocalExperiment>,
+            }
+            let Viewed {
+                project,
+                mut experiments,
+            } = api(Method::GET, &route(project_id, "/experiments"), None).await?;
             let id = &project.id;
             println!("{} (local)", project.name);
             println!("  id:      {id}");
@@ -82,12 +102,12 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
             if let Some(run_command) = run_command {
                 change["runCommand"] = json!(run_command);
             }
-            let edited = api(Method::PATCH, &route(project_id, ""), Some(&change)).await?;
-            let project = &edited["project"];
+            let Found { project } =
+                api(Method::PATCH, &route(project_id, ""), Some(&change)).await?;
             println!("\u{2713} Project updated.");
-            println!("  id:      {}", text(project, "id"));
-            println!("  name:    {}", text(project, "name"));
-            match project["runCommand"].as_str() {
+            println!("  id:      {}", project.id);
+            println!("  name:    {}", project.name);
+            match project.run_command.as_deref() {
                 Some(command) => println!("  command: {command}"),
                 None => println!("  command: — (empty)"),
             }
@@ -110,129 +130,224 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
                 "artifacts": !no_artifacts,
             });
             if publish {
-                let published =
-                    api(Method::POST, &route(project_id, "/publish"), Some(&options)).await?;
-                let counts = &published["counts"];
+                signed_in().await?;
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct Published {
+                    project: LocalProject,
+                    shared_project: PublishedProject,
+                    counts: Counts,
+                    skipped: Vec<String>,
+                }
+                let Published {
+                    project,
+                    shared_project,
+                    counts,
+                    skipped,
+                } = api(Method::POST, &route(project_id, "/publish"), Some(&options)).await?;
                 println!(
                     "Published {}: {} ({} experiments, {} runs, {} chats). Anyone with the link can open it.",
-                    text(&published["project"], "name"),
-                    text(&published["sharedProject"], "url"),
-                    counts["experiments"],
-                    counts["runs"],
-                    counts["chats"]
+                    project.name, shared_project.url, counts.experiments, counts.runs, counts.chats
                 );
-                print_skipped(&published["skipped"]);
+                print_skipped(&skipped);
                 return Ok(());
             }
             options["save"] = json!(true);
             options["out"] = json!(out);
-            let saved = api(Method::POST, &route(project_id, "/share"), Some(&options)).await?;
-            let counts = &saved["counts"];
+            #[derive(Deserialize)]
+            struct Saved {
+                project: LocalProject,
+                path: String,
+                counts: Counts,
+                skipped: Vec<String>,
+            }
+            let Saved {
+                project,
+                path,
+                counts,
+                skipped,
+            } = api(Method::POST, &route(project_id, "/share"), Some(&options)).await?;
             println!(
-                "Saved {} to {}: {} experiments, {} runs, {} chats.",
-                text(&saved["project"], "name"),
-                text(&saved, "path"),
-                counts["experiments"],
-                counts["runs"],
-                counts["chats"]
+                "Saved {} to {path}: {} experiments, {} runs, {} chats.",
+                project.name, counts.experiments, counts.runs, counts.chats
             );
-            print_skipped(&saved["skipped"]);
+            print_skipped(&skipped);
             Ok(())
         }
-        ProjectCommand::Create { name, path } => {
-            if Caller::here().chat_session_id.is_none() {
-                return Err(anyhow!(
-                    "orx project create makes the chat it runs in a project of its own; run it from that chat."
-                ));
-            }
-            let name = name.trim();
-            if name.is_empty() {
-                return Err(anyhow!("Give the project a name with --name."));
-            }
-            let place = match path {
-                Some(path) => format!(
-                    "at {}",
-                    crate::local::projects::new_project_place(name, &path)?
-                        .1
-                        .display()
-                ),
-                None => "in ~/OpenResearch".to_string(),
-            };
-            let current = api(Method::GET, &route(None, ""), None).await?;
-            let moves = if current["project"]["scratch"] == true {
-                "the repository moves there with your commits"
-            } else {
-                "a new repository starts there from the project's history and your commits"
-            };
-            println!(
-                "Proposed the project \"{name}\" {place}. The user reviews the name and folder in this chat and creates it; \
-                 then {moves}, your worktree keeps every file, and the chat continues in that project. \
-                 If you are mid-task when they do, the move waits for your turn to end and you are told when it happened. \
-                 Tell the user the proposal is ready for their review."
-            );
-            Ok(())
-        }
+        ProjectCommand::Create { name, path } => propose(&name, path.as_deref()).await,
         ProjectCommand::Unpublish { project_id } => {
-            let unpublished = api(Method::DELETE, &route(project_id, "/publish"), None).await?;
+            let Found { project } = api(Method::GET, &route(project_id, ""), None).await?;
+            let creds = signed_in().await?;
+            let link = crate::client::find_published_project(&creds, &project.id)
+                .await?
+                .ok_or_else(|| anyhow!("{} has no published link.", project.name))?;
+            crate::client::delete_published_project(&creds, &link.id).await?;
             println!(
                 "Unpublished {}: {} no longer works.",
-                text(&unpublished["project"], "name"),
-                text(&unpublished["sharedProject"], "url")
+                project.name, link.url
             );
             Ok(())
         }
         ProjectCommand::Import { file, path } => {
             let here = Caller::here();
-            let local = here.path(&file)?;
-            let source = match crate::client::published_project_slug(&file) {
-                Some(_) if !local.exists() => format!("shared={}", urlencoding::encode(&file)),
-                _ => format!("file={}", urlencoding::encode(&local.to_string_lossy())),
+            let resolve = |path: &str| {
+                let path = path.trim();
+                if here.cwd.is_none()
+                    && !path.is_empty()
+                    && !path.starts_with('~')
+                    && std::path::Path::new(path).is_relative()
+                {
+                    return Err(anyhow!("Could not read the current folder, so orx can't place {path}. It may have been deleted or moved; `cd` to an existing folder, or pass an absolute path, and run orx again."));
+                }
+                here.path(path)
             };
-            let folder = match path {
-                Some(path) => format!(
-                    "&path={}",
-                    urlencoding::encode(&here.path(&path)?.to_string_lossy())
-                ),
-                None => String::new(),
+            let local = resolve(&file);
+            let (source, default_folder) = match crate::client::published_project_slug(&file) {
+                Some(slug) if !local.as_ref().is_ok_and(|local| local.exists()) => {
+                    let api = crate::config::openresearch_api_url().await;
+                    let public = crate::client::get_public_project(&api, slug).await?;
+                    let folder = public
+                        .name
+                        .replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "-");
+                    let folder = folder.trim().trim_matches(['.', '~']);
+                    let folder = if folder.is_empty() { slug } else { folder };
+                    (
+                        format!("shared={}", urlencoding::encode(&file)),
+                        folder.to_string(),
+                    )
+                }
+                _ => {
+                    let local = local?;
+                    let stem = local
+                        .file_stem()
+                        .map(|stem| stem.to_string_lossy().into_owned())
+                        .ok_or_else(|| anyhow!("{} is not a file.", local.display()))?;
+                    (
+                        format!("file={}", urlencoding::encode(&local.to_string_lossy())),
+                        stem,
+                    )
+                }
             };
-            let opened = api(
+            let folder = resolve(&path.unwrap_or(default_folder))?;
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Opened {
+                project: LocalProject,
+                counts: Counts,
+                missing_branches: Vec<String>,
+            }
+            let Opened {
+                project,
+                counts,
+                missing_branches,
+            } = api(
                 Method::POST,
-                &format!("projects/import?{source}{folder}"),
+                &format!(
+                    "projects/import?{source}&path={}",
+                    urlencoding::encode(&folder.to_string_lossy())
+                ),
                 None,
             )
             .await?;
-            let project = &opened["project"];
-            let counts = &opened["counts"];
             println!(
                 "Opened {} ({}) at {}: {} experiments, {} runs, {} chats.",
-                text(project, "name"),
-                text(project, "id"),
-                text(project, "repoPath"),
-                counts["experiments"],
-                counts["runs"],
-                counts["chats"]
+                project.name,
+                project.id,
+                project.repo_path,
+                counts.experiments,
+                counts.runs,
+                counts.chats
             );
-            for branch in opened["missingBranches"].as_array().into_iter().flatten() {
-                println!(
-                    "Not in the file, so its experiment has no code: {}",
-                    branch.as_str().unwrap_or_default()
-                );
+            for branch in missing_branches {
+                println!("Not in the file, so its experiment has no code: {branch}");
             }
             Ok(())
         }
     }
 }
 
-fn text<'a>(value: &'a Value, key: &str) -> &'a str {
-    value[key].as_str().unwrap_or_default()
+async fn signed_in() -> Result<Credentials> {
+    crate::config::load_credentials()
+        .await?
+        .ok_or_else(|| anyhow!("Not signed in to OpenResearch. Run `orx login` first."))
 }
 
-fn print_skipped(skipped: &Value) {
-    for skipped in skipped.as_array().into_iter().flatten() {
+fn print_skipped(skipped: &[String]) {
+    for skipped in skipped {
         println!(
-            "Left out (over {}): {}",
-            crate::store::human_bytes(crate::local::share::MAX_FILE_BYTES),
-            skipped.as_str().unwrap_or_default()
+            "Left out (over {}): {skipped}",
+            crate::store::human_bytes(crate::local::share::MAX_FILE_BYTES)
         );
     }
+}
+
+async fn propose(name: &str, path: Option<&str>) -> Result<()> {
+    let chat = crate::local::chat::launching_chat_session().ok_or_else(|| {
+        anyhow!("orx project create makes the chat it runs in a project of its own; run it from that chat.")
+    })?;
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Session {
+        project_id: String,
+    }
+    #[derive(Deserialize)]
+    struct Chat {
+        session: Session,
+    }
+    #[derive(Deserialize)]
+    struct Scratch {
+        scratch: bool,
+    }
+    #[derive(Deserialize)]
+    struct Project {
+        project: Scratch,
+    }
+    let client = ApiClient::discover().await?;
+    let response = client
+        .request(
+            Method::GET,
+            &format!("chat/sessions/{}", urlencoding::encode(&chat)),
+        )
+        .send()
+        .await
+        .with_context(|| format!("Could not ask OpenResearch about chat {chat}"))?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Err(anyhow!("Chat {chat} was not found."));
+    }
+    if !response.status().is_success() {
+        return Err(refused(response).await);
+    }
+    let Chat { session } = response.json().await?;
+    let Project { project } = client
+        .call(
+            Method::GET,
+            &format!("projects/{}", urlencoding::encode(&session.project_id)),
+            None,
+        )
+        .await?;
+    let moves = if project.scratch {
+        "the repository moves there with your commits"
+    } else {
+        "a new repository starts there from the project's history and your commits"
+    };
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(anyhow!("Give the project a name with --name."));
+    }
+    let place = match path {
+        Some(path) => format!(
+            "at {}",
+            crate::local::projects::new_project_place(name, path)?
+                .1
+                .display()
+        ),
+        None => "in ~/OpenResearch".to_string(),
+    };
+    println!(
+        "Proposed the project \"{name}\" {place}. The user reviews the name and folder in this chat and creates it; \
+         then {moves}, your worktree keeps every file, and the chat continues in that project. \
+         If you are mid-task when they do, the move waits for your turn to end and you are told when it happened. \
+         Tell the user the proposal is ready for their review."
+    );
+    Ok(())
 }

@@ -80,8 +80,14 @@ fn supervisor_without_shared_ssh(store: &crate::store::Store, run_id: &str) -> R
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ActiveRun {
     id: String,
-    backend_json: String,
-    supervisor_without_shared_ssh: bool,
+    legacy_target: Option<SshTarget>,
+    slurm_job: Option<SlurmJob>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct SlurmJob {
+    id: String,
+    dir: String,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -95,13 +101,27 @@ pub(crate) fn active_runs(store: &crate::store::Store) -> Result<ActiveRuns> {
         .list_active_runs()?
         .into_iter()
         .map(|run| {
-            let kind = crate::jobs::BackendDescriptor::parse(&run.backend_json)?.kind;
-            let legacy = matches!(kind.as_str(), "ssh_job" | "slurm_job" | "openresearch_job")
-                && supervisor_without_shared_ssh(store, &run.id)?;
+            let descriptor = crate::jobs::BackendDescriptor::parse(&run.backend_json)?;
+            let legacy_target = match descriptor.kind.as_str() {
+                "ssh_job" | "slurm_job" if supervisor_without_shared_ssh(store, &run.id)? => {
+                    descriptor.namespace.as_deref().map(SshTarget::alias)
+                }
+                "openresearch_job" if supervisor_without_shared_ssh(store, &run.id)? => {
+                    descriptor.openresearch_ssh_target()
+                }
+                _ => None,
+            };
+            let slurm_job = match (descriptor.kind.as_str(), &descriptor.job_id) {
+                ("slurm_job", Some(job)) => Some(SlurmJob {
+                    id: job.clone(),
+                    dir: crate::jobs::slurm::run_dir(descriptor.remote_root.as_deref(), &run.id),
+                }),
+                _ => None,
+            };
             Ok(ActiveRun {
                 id: run.id,
-                backend_json: run.backend_json,
-                supervisor_without_shared_ssh: legacy,
+                legacy_target,
+                slurm_job,
             })
         })
         .collect::<Result<_>>()?;
@@ -124,20 +144,21 @@ async fn ask_active_runs() -> Result<ActiveRuns> {
         "http://127.0.0.1:{}/api/ssh-service/active-runs",
         server.port
     );
-    async {
-        crate::net::loopback_client()
-            .timeout(Duration::from_secs(30))
-            .build()?
-            .get(&url)
-            .bearer_auth(&server.token)
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await
+    let response = crate::net::loopback_client()
+        .timeout(Duration::from_secs(30))
+        .build()?
+        .get(&url)
+        .bearer_auth(&server.token)
+        .send()
+        .await
+        .with_context(|| format!("Could not ask OpenResearch at {url} for active runs"))?;
+    if !response.status().is_success() {
+        return Err(crate::plane::local_plane::refused(response).await);
     }
-    .await
-    .with_context(|| format!("Could not ask OpenResearch at {url} for active runs"))
+    response
+        .json()
+        .await
+        .with_context(|| format!("OpenResearch at {url} answered active runs unreadably"))
 }
 
 #[derive(Default)]
@@ -567,22 +588,12 @@ impl Broker {
             return Err(anyhow!("SSH connection unavailable; automatic retries are backing off. Use Connect if authentication is required."));
         }
         for run in ask_active_runs().await?.runs {
-            let descriptor = crate::jobs::BackendDescriptor::parse(&run.backend_json)?;
-            if run.supervisor_without_shared_ssh {
-                let legacy_target = match descriptor.kind.as_str() {
-                    "ssh_job" | "slurm_job" => {
-                        descriptor.namespace.as_deref().map(SshTarget::alias)
-                    }
-                    "openresearch_job" => descriptor.openresearch_ssh_target(),
-                    _ => None,
+            if let Some(legacy_target) = run.legacy_target {
+                let Ok(legacy) = state::resolve(&legacy_target.for_run(&run.id)).await else {
+                    continue;
                 };
-                if let Some(legacy_target) = legacy_target {
-                    let Ok(legacy) = state::resolve(&legacy_target.for_run(&run.id)).await else {
-                        continue;
-                    };
-                    if legacy.key == host.resolved.key {
-                        return Err(anyhow!("Run {} is monitored by an orx 0.2 process that keeps its own SSH login to this host. Shared SSH is available once that run ends.", run.id));
-                    }
+                if legacy.key == host.resolved.key {
+                    return Err(anyhow!("Run {} is monitored by an orx 0.2 process that keeps its own SSH login to this host. Shared SSH is available once that run ends.", run.id));
                 }
             }
         }
@@ -766,23 +777,18 @@ impl Broker {
                     if stored.id == run {
                         continue;
                     }
-                    let descriptor = crate::jobs::BackendDescriptor::parse(&stored.backend_json)?;
-                    if descriptor.kind != "slurm_job" {
+                    let Some(slurm_job) = stored.slurm_job else {
                         continue;
-                    }
+                    };
                     let matches: bool = db.query_row(
                         "SELECT EXISTS(SELECT 1 FROM bindings WHERE run = ?1 AND connection = ?2)",
                         rusqlite::params![stored.id, resolved.key],
                         |row| row.get(0),
                     )?;
                     if matches {
-                        if let Some(job) = descriptor.job_id {
-                            let dir = crate::jobs::slurm::run_dir(
-                                descriptor.remote_root.as_deref(),
-                                &stored.id,
-                            );
-                            jobs.push(json!({"run":stored.id, "job":job, "dir":dir}));
-                        }
+                        jobs.push(
+                            json!({"run":stored.id, "job":slurm_job.id, "dir":slurm_job.dir}),
+                        );
                     }
                 }
                 drop(db);
@@ -883,44 +889,45 @@ pub(crate) async fn run() -> Result<()> {
             let idle_only = request.operation["op"] == "shutdown_if_idle";
             let shutting_down = idle_only || request.operation["op"] == "shutdown";
             let result = if shutting_down {
-                if limits.available_permits() == 127
+                let idle = limits.available_permits() == 127
                     && broker
                         .attempts
                         .lock()
                         .await
                         .values()
-                        .all(|attempt| attempt.result.is_some())
-                    && ask_active_runs()
-                        .await
-                        .is_ok_and(|active| active.count == 0)
+                        .all(|attempt| attempt.result.is_some());
+                match ask_active_runs()
+                    .await
+                    .map(|active| idle && active.count == 0)
                 {
-                    broker
-                        .stopping
-                        .store(true, std::sync::atomic::Ordering::SeqCst);
-                    broker.held.lock().await.clear();
-                    let mut error = None;
-                    for host in broker.hosts.lock().await.values() {
-                        if let Some(session) = &host.lock().await.session {
-                            if let Err(failure) = session.stop_and_wait().await {
-                                error = Some(failure);
+                    Err(error) => Err(error),
+                    Ok(true) => {
+                        broker
+                            .stopping
+                            .store(true, std::sync::atomic::Ordering::SeqCst);
+                        broker.held.lock().await.clear();
+                        let mut error = None;
+                        for host in broker.hosts.lock().await.values() {
+                            if let Some(session) = &host.lock().await.session {
+                                if let Err(failure) = session.stop_and_wait().await {
+                                    error = Some(failure);
+                                }
                             }
                         }
-                    }
-                    match error {
-                        Some(error) => {
-                            broker
-                                .stopping
-                                .store(false, std::sync::atomic::Ordering::SeqCst);
-                            Err(error)
+                        match error {
+                            Some(error) => {
+                                broker
+                                    .stopping
+                                    .store(false, std::sync::atomic::Ordering::SeqCst);
+                                Err(error)
+                            }
+                            None => Ok(json!({})),
                         }
-                        None => Ok(json!({})),
                     }
-                } else if idle_only {
-                    Ok(json!({"busy":true}))
-                } else {
-                    Err(anyhow!(
+                    Ok(false) if idle_only => Ok(json!({"busy":true})),
+                    Ok(false) => Err(anyhow!(
                         "SSH monitoring is busy; finish active work before moving storage."
-                    ))
+                    )),
                 }
             } else {
                 broker.dispatch(request.target, request.operation).await

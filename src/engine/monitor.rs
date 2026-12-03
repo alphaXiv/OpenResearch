@@ -186,7 +186,7 @@ impl Lifecycle {
         }
         Ok(Self {
             phase: Phase::parse(&row.status),
-            contact: run.contact.clone(),
+            contact: run.contact.clone().unwrap_or(Contact::Live),
             started_at: state.as_ref().and_then(|state| state.started_at),
             timeout_ms: backend["timeoutSecs"]
                 .as_i64()

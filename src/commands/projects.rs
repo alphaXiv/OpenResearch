@@ -2,8 +2,12 @@ use crate::error::Result;
 use crate::local::model::LocalProject;
 
 pub async fn run(args: crate::ProjectsArgs) -> Result<()> {
-    let listed = crate::plane::local_plane::api(reqwest::Method::GET, "projects", None).await?;
-    let mut projects: Vec<LocalProject> = serde_json::from_value(listed["projects"].clone())?;
+    #[derive(serde::Deserialize)]
+    struct Listed {
+        projects: Vec<LocalProject>,
+    }
+    let Listed { mut projects } =
+        crate::plane::local_plane::api(reqwest::Method::GET, "projects", None).await?;
     projects.retain(|project| !project.is_scratch());
 
     if args.json {

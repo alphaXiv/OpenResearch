@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::time::Duration;
 
 use crate::client::SandboxTarget;
@@ -6,43 +7,25 @@ use crate::error::{anyhow, Result};
 use crate::local::spend::cost;
 use crate::store::{Per, Quote, Store};
 
-#[derive(serde::Serialize, serde::Deserialize)]
-pub(crate) struct Plan {
-    preface: String,
-    plan: Vec<orx_signals::Stage>,
-    parent: Option<orx_signals::Snapshot>,
-    compute: String,
-    backend: String,
-    flavor: Option<String>,
-}
-
-pub async fn run(mut args: crate::ExpRunArgs) -> Result<()> {
+pub async fn run(args: crate::ExpRunArgs) -> Result<()> {
+    #[derive(serde::Deserialize)]
+    struct Estimate {
+        text: String,
+    }
     let path = format!("experiments/{}/estimate", urlencoding::encode(&args.exp_id));
     let body = serde_json::to_value(&args)?;
-    let estimate: Plan = serde_json::from_value(
-        crate::plane::local_plane::api(reqwest::Method::POST, &path, Some(&body)).await?,
-    )?;
-    args.flavor.clone_from(&estimate.flavor);
-    let limit = crate::config::paced(Duration::from_secs(60));
-    let quote = tokio::time::timeout(limit, price(&estimate.backend, &args))
-        .await
-        .unwrap_or_else(|_| Err(anyhow!("no price within 60 s")));
-    print!("{}", estimate.preface);
-    let parent = estimate.parent.as_ref();
-    println!(
-        "{}",
-        report(&estimate.plan, parent, &estimate.compute, &quote)
-    );
+    let estimate: Estimate =
+        crate::plane::local_plane::api(reqwest::Method::POST, &path, Some(&body)).await?;
+    print!("{}", estimate.text);
     Ok(())
 }
 
-pub(crate) fn plan(store: &Store, args: &mut crate::ExpRunArgs) -> Result<Plan> {
+pub(crate) fn estimate(mut args: crate::ExpRunArgs) -> Result<String> {
+    let store = &Store::open()?;
     let experiment = crate::local::resolve::resolve_experiment(store, &args.exp_id)?;
     let settings = store.run_monitor_json(&experiment.id)?;
     let plan = view::stored_plan(&experiment.id, settings.as_deref())?;
-    let project = store
-        .get_local_project(&experiment.project_id)?
-        .ok_or_else(|| anyhow!("Project {} not found.", experiment.project_id))?;
+    let project = crate::local::resolve::resolve_project(store, &experiment.project_id)?;
     let command = crate::local::experiments::effective_run_command(
         &experiment,
         project.run_command.as_deref(),
@@ -63,12 +46,14 @@ pub(crate) fn plan(store: &Store, args: &mut crate::ExpRunArgs) -> Result<Plan> 
         &mut args.flavor,
     )?;
     let backend = args.backend.get_or_insert_with(|| "local".into()).clone();
-    crate::compute::validate_run_args(args)?;
+    crate::compute::validate_run_args(&args)?;
     let mut parent = None;
     if let Some(id) = &experiment.parent_experiment_id {
-        let experiment = store
-            .get_local_experiment(id)?
-            .ok_or_else(|| anyhow!("Parent experiment {id} not found."))?;
+        let experiment = store.get_local_experiment(id)?.ok_or_else(|| {
+            crate::local::resolve::not_found(format!(
+                "Parent experiment {id} was not found. `orx project view` lists their ids."
+            ))
+        })?;
         for run in store.list_runs_by_experiment(id)? {
             if run.status != "done" {
                 continue;
@@ -88,16 +73,23 @@ pub(crate) fn plan(store: &Store, args: &mut crate::ExpRunArgs) -> Result<Plan> 
         Some(flavor) => format!("--backend {backend} --flavor {flavor}"),
         None => format!("--backend {backend}"),
     };
-    let mut preface = format!("Command: {command}\n");
+    let compute = flags(&backend, args.flavor.as_deref());
+    let limit = crate::config::paced(Duration::from_secs(60));
+    let quote = tokio::runtime::Handle::current()
+        .block_on(tokio::time::timeout(limit, price(&backend, &args)))
+        .unwrap_or_else(|_| Err(anyhow!("no price within 60 s")));
+    let mut out = String::new();
+    writeln!(out, "Command: {command}")?;
     match &parent {
         Some((experiment, run, _)) => {
             let launch = match store.engine_run_state(&run.id) {
                 Ok(state) => state.and_then(|state| state.launch),
                 Err(error) => {
-                    preface.push_str(&format!(
-                        "Parent hardware unreadable: could not read how {} launched: {error:#}\n",
+                    writeln!(
+                        out,
+                        "Parent hardware unreadable: could not read how {} launched: {error:#}",
                         run.id
-                    ));
+                    )?;
                     None
                 }
             };
@@ -111,22 +103,26 @@ pub(crate) fn plan(store: &Store, args: &mut crate::ExpRunArgs) -> Result<Plan> 
                 ),
                 None => "a backend orx could not read".into(),
             };
-            preface.push_str(&format!(
-                "Parent timing: {} — {}, on {ran_on}\n",
+            writeln!(
+                out,
+                "Parent timing: {} — {}, on {ran_on}",
                 experiment.display_name(),
                 run.id
-            ));
+            )?;
         }
-        None => preface.push_str("Parent timing: unavailable; record a completed parent run before sizing this experiment.\n"),
+        None => writeln!(out, "Parent timing: unavailable; record a completed parent run before sizing this experiment.")?,
     }
-    Ok(Plan {
-        preface,
-        plan,
-        parent: parent.map(|(_, _, snapshot)| (*snapshot).clone()),
-        compute: flags(&backend, args.flavor.as_deref()),
-        flavor: args.flavor.clone(),
-        backend,
-    })
+    writeln!(
+        out,
+        "{}",
+        report(
+            &plan,
+            parent.as_ref().map(|(_, _, snapshot)| snapshot.as_ref()),
+            &compute,
+            &quote,
+        )
+    )?;
+    Ok(out)
 }
 
 async fn price(backend: &str, args: &crate::ExpRunArgs) -> Result<Option<Quote>> {

@@ -55,10 +55,10 @@ pub enum AgentsCommand {
 }
 
 pub async fn run(args: crate::AgentsArgs) -> Result<()> {
-    let dashboard = ApiClient::discover().await?;
+    let client = ApiClient::discover().await?;
     match args.command {
         None => {
-            let rows = rows(&dashboard).await?;
+            let rows = rows(&client).await?;
             if args.json {
                 println!("{}", serde_json::to_string_pretty(&rows)?);
             } else {
@@ -91,7 +91,7 @@ pub async fn run(args: crate::AgentsArgs) -> Result<()> {
                     edit["icon"]["color"] = json!(color);
                 }
             }
-            let row = label(&dashboard, &key, edit).await?;
+            let row = label(&client, &key, edit).await?;
             show(&row, args.json)?;
         }
         Some(AgentsCommand::AddEndpoint {
@@ -112,20 +112,20 @@ pub async fn run(args: crate::AgentsArgs) -> Result<()> {
             let request = json!({
                 "name": name, "baseUrl": url, "apiKey": key, "model": model, "contextWindow": context,
             });
-            let row = add_endpoint(&dashboard, request, logo).await?;
+            let row = add_endpoint(&client, request, logo).await?;
             show(&row, args.json)?;
         }
     }
     Ok(())
 }
 
-pub(crate) async fn rows(dashboard: &ApiClient) -> Result<Vec<Value>> {
+async fn rows(client: &ApiClient) -> Result<Vec<Value>> {
     let get = reqwest::Method::GET;
     let (harnesses, providers, endpoints, ui) = tokio::try_join!(
-        dashboard.call(get.clone(), "harnesses", None),
-        dashboard.call(get.clone(), "opencode/providers", None),
-        dashboard.call(get.clone(), "local-models", None),
-        dashboard.call(get, "settings/ui-state", None),
+        client.call::<Value>(get.clone(), "harnesses", None),
+        client.call::<Value>(get.clone(), "opencode/providers", None),
+        client.call::<Value>(get.clone(), "local-models", None),
+        client.call::<Value>(get, "settings/ui-state", None),
     )?;
     let harnesses = harnesses["harnesses"]
         .as_array()
@@ -243,31 +243,27 @@ fn row(key: &Value, kind: &str, name: &Value, on: bool, removable: bool, logo: &
     row
 }
 
-async fn find(dashboard: &ApiClient, key: &str) -> Result<Value> {
-    rows(dashboard)
+async fn find(client: &ApiClient, key: &str) -> Result<Value> {
+    rows(client)
         .await?
         .into_iter()
         .find(|row| row["key"] == key)
         .ok_or_else(|| anyhow!("No row `{key}`. Run `orx agents` for the keys."))
 }
 
-pub(crate) async fn label(dashboard: &ApiClient, key: &str, edit: Value) -> Result<Value> {
+async fn label(client: &ApiClient, key: &str, edit: Value) -> Result<Value> {
     if edit.as_object().is_some_and(serde_json::Map::is_empty) {
         bail!("Pass --name, --logo, --emoji, --clear-name or --clear-logo.");
     }
     let path = format!("agents/{}", urlencoding::encode(key));
-    dashboard
-        .call(reqwest::Method::PATCH, &path, Some(&edit))
+    client
+        .call::<Value>(reqwest::Method::PATCH, &path, Some(&edit))
         .await?;
-    find(dashboard, key).await
+    find(client, key).await
 }
 
-pub(crate) async fn add_endpoint(
-    dashboard: &ApiClient,
-    request: Value,
-    logo: Option<String>,
-) -> Result<Value> {
-    let added = dashboard
+async fn add_endpoint(client: &ApiClient, request: Value, logo: Option<String>) -> Result<Value> {
+    let added: Value = client
         .call(reqwest::Method::POST, "local-models", Some(&request))
         .await?;
     let id = added["model"]
@@ -281,8 +277,8 @@ pub(crate) async fn add_endpoint(
         })?;
     let key = format!("opencode:{id}");
     match logo {
-        Some(logo) => label(dashboard, &key, json!({"logo": logo})).await,
-        None => find(dashboard, &key).await,
+        Some(logo) => label(client, &key, json!({"logo": logo})).await,
+        None => find(client, &key).await,
     }
 }
 

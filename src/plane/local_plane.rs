@@ -3,7 +3,6 @@ use std::time::{Duration, Instant};
 use super::Run;
 use crate::commands::remote_host::RELAUNCH_WAIT;
 use crate::error::{anyhow, Result};
-use crate::ExpRunArgs;
 
 fn experiment_wait_progress(run: Option<(&str, &str)>, last_status: &mut Option<String>) {
     match run {
@@ -29,19 +28,62 @@ fn project_wait_progress(total: usize, in_flight: usize) {
 
 #[derive(Clone)]
 pub(crate) struct ApiClient {
+    caller: crate::commands::up::caller::Caller,
     server: crate::commands::remote_host::ServerDescriptor,
     http: reqwest::Client,
 }
 
-pub(crate) async fn api(
+pub(crate) async fn api<T: serde::de::DeserializeOwned>(
     method: reqwest::Method,
     path: &str,
     body: Option<&serde_json::Value>,
-) -> Result<serde_json::Value> {
+) -> Result<T> {
     ApiClient::discover().await?.call(method, path, body).await
 }
 
-async fn refused(response: reqwest::Response) -> crate::error::Error {
+pub(crate) async fn connect(
+    mut body: serde_json::Value,
+    prompt: crate::engine::transport::Prompt,
+) -> Result<serde_json::Value> {
+    use axum::response::IntoResponse as _;
+    use sha2::{Digest as _, Sha256};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let token = format!("{}{}", uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+    body["prompt"] = serde_json::json!({"port":listener.local_addr()?.port(), "token":token});
+    let auth = crate::commands::remote_host::RemoteAuth::new(&token);
+    let app = axum::Router::new().route(
+        "/prompt",
+        axum::routing::post(
+            move |headers: axum::http::HeaderMap, axum::Json(question): axum::Json<String>| {
+                let auth = auth.clone();
+                let prompt = prompt.clone();
+                async move {
+                    let authorized = headers
+                        .get("authorization")
+                        .and_then(|value| value.to_str().ok())
+                        .and_then(|value| value.strip_prefix("Bearer "))
+                        .is_some_and(|token| {
+                            auth.matches_callback(&Sha256::digest(token.as_bytes()))
+                        });
+                    if !authorized {
+                        return axum::http::StatusCode::UNAUTHORIZED.into_response();
+                    }
+                    match prompt(question).await {
+                        Ok(answer) => axum::Json(answer).into_response(),
+                        Err(error) => {
+                            (axum::http::StatusCode::BAD_REQUEST, error.to_string()).into_response()
+                        }
+                    }
+                }
+            },
+        ),
+    );
+    let mut server = tokio::task::JoinSet::new();
+    server.spawn(async move { axum::serve(listener, app).await });
+    api(reqwest::Method::POST, "compute/connect", Some(&body)).await
+}
+
+pub(crate) async fn refused(response: reqwest::Response) -> crate::error::Error {
     let status = response.status();
     let path = response.url().path().to_owned();
     let text = match response.text().await {
@@ -57,21 +99,44 @@ async fn refused(response: reqwest::Response) -> crate::error::Error {
 
 impl ApiClient {
     pub async fn discover() -> Result<Self> {
+        Self::checked(
+            crate::commands::remote_host::discover().await?,
+            None,
+            crate::commands::up::caller::Caller::here(),
+        )
+    }
+
+    async fn rediscover(&self) -> Result<Self> {
         let server = crate::commands::remote_host::discover().await?;
+        Self::checked(server, Some(&self.server.version), self.caller.clone())
+    }
+
+    fn checked(
+        server: crate::commands::remote_host::ServerDescriptor,
+        previous: Option<&str>,
+        caller: crate::commands::up::caller::Caller,
+    ) -> Result<Self> {
         if let Some(refusal) = crate::commands::up::caller::version_mismatch(
             env!("CARGO_PKG_VERSION"),
             &server.version,
         ) {
-            return Err(anyhow!("{refusal}"));
+            return Err(match previous {
+                Some(previous) if previous != server.version => anyhow!(
+                    "OpenResearch updated to {} while this command waited; run it again.",
+                    server.version
+                ),
+                _ => anyhow!("{refusal}"),
+            });
         }
         Ok(Self {
+            caller,
             server,
             http: crate::net::loopback_client().build()?,
         })
     }
 
     pub fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
-        crate::commands::up::caller::Caller::here().send(
+        self.caller.send(
             self.http
                 .request(
                     method,
@@ -97,41 +162,45 @@ impl ApiClient {
         let mut backoff = Duration::from_millis(250);
         let mut client = self.clone();
         loop {
-            let response = request(&client).send().await;
-            let retry = match &response {
-                Ok(response) => response.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE,
-                Err(error) => error.is_connect() || repeatable && error.is_request(),
+            let failure = match request(&client).send().await {
+                Ok(response) if response.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE => {
+                    let text = response.text().await.unwrap_or_default();
+                    let said = serde_json::from_str::<serde_json::Value>(&text)
+                        .ok()
+                        .and_then(|body| body["error"].as_str().map(str::to_owned));
+                    match said {
+                        Some(error) if !repeatable => return Err(anyhow!("{error}")),
+                        Some(error) => format!("still answered: {error}"),
+                        None => "still answered 503 Service Unavailable".to_owned(),
+                    }
+                }
+                Ok(response) => return Ok(response),
+                Err(error) if error.is_connect() || repeatable && error.is_request() => {
+                    format!("could not be reached ({error})")
+                }
+                Err(error) => return Err(error.into()),
             };
-            if !retry {
-                return Ok(response?);
-            }
             if Instant::now() + backoff > deadline {
-                let port = client.server.port;
-                let seconds = started.elapsed().as_secs();
-                return Err(match response {
-                    Ok(response) => anyhow!(
-                        "The OpenResearch server on port {port} still answered {} after {seconds} seconds. Ask the user to check that OpenResearch is running.",
-                        response.status()
-                    ),
-                    Err(error) => anyhow!(
-                        "Could not reach the OpenResearch server on port {port} for {seconds} seconds ({error}). Ask the user to check that OpenResearch is running."
-                    ),
-                });
+                return Err(anyhow!(
+                    "The OpenResearch server on port {} {failure} after {} seconds. Ask the user to check that OpenResearch is running.",
+                    client.server.port,
+                    started.elapsed().as_secs()
+                ));
             }
-            drop(response);
             tokio::time::sleep(backoff).await;
             backoff = (backoff * 2).min(Duration::from_secs(5));
-            client = Self::discover().await?;
+            client = client.rediscover().await?;
         }
     }
 
-    pub(crate) async fn call(
+    pub(crate) async fn call<T: serde::de::DeserializeOwned>(
         &self,
         method: reqwest::Method,
         path: &str,
         body: Option<&serde_json::Value>,
-    ) -> Result<serde_json::Value> {
-        let repeatable = matches!(method, reqwest::Method::GET | reqwest::Method::HEAD);
+    ) -> Result<T> {
+        use reqwest::Method;
+        let repeatable = method == Method::GET;
         let response = self
             .send_waiting(repeatable, None, |client| {
                 let mut request = client.request(method.clone(), path);
@@ -146,111 +215,16 @@ impl ApiClient {
         }
         let path = response.url().path().to_owned();
         let text = response.text().await?;
-        if text.trim().is_empty() {
-            return Ok(serde_json::Value::Null);
-        }
-        serde_json::from_str(&text).map_err(|_| {
-            anyhow!("OpenResearch answered {path} with something other than JSON: {text}")
-        })
-    }
-
-    pub async fn connect(
-        &self,
-        mut body: serde_json::Value,
-        prompt: crate::engine::transport::Prompt,
-    ) -> Result<serde_json::Value> {
-        use axum::response::IntoResponse as _;
-        use sha2::{Digest as _, Sha256};
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-        let token = format!("{}{}", uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
-        body["prompt"] = serde_json::json!({"port":listener.local_addr()?.port(), "token":token});
-        let auth = crate::commands::remote_host::RemoteAuth::new(&token);
-        let app = axum::Router::new().route(
-            "/prompt",
-            axum::routing::post(
-                move |headers: axum::http::HeaderMap, axum::Json(question): axum::Json<String>| {
-                    let auth = auth.clone();
-                    let prompt = prompt.clone();
-                    async move {
-                        let authorized = headers
-                            .get("authorization")
-                            .and_then(|value| value.to_str().ok())
-                            .and_then(|value| value.strip_prefix("Bearer "))
-                            .is_some_and(|token| {
-                                auth.matches_callback(&Sha256::digest(token.as_bytes()))
-                            });
-                        if !authorized {
-                            return axum::http::StatusCode::UNAUTHORIZED.into_response();
-                        }
-                        match prompt(question).await {
-                            Ok(answer) => axum::Json(answer).into_response(),
-                            Err(error) => (axum::http::StatusCode::BAD_REQUEST, error.to_string())
-                                .into_response(),
-                        }
-                    }
-                },
-            ),
-        );
-        let mut server = tokio::task::JoinSet::new();
-        server.spawn(async move { axum::serve(listener, app).await });
-        self.call(reqwest::Method::POST, "compute/connect", Some(&body))
-            .await
-    }
-
-    pub async fn launch(&self, mut args: ExpRunArgs) -> Result<()> {
-        args.chat_session_id = crate::local::chat::launching_chat_session();
-        let in_chat = args.chat_session_id.is_some();
-        args.agent_origin = crate::agent_origin();
-        args.caller_config_dir = Some(crate::commands::up::absolute_config_dir());
-        args.caller_python_overrides = crate::jobs::caller_python_overrides();
-        args.caller_compute_settings = Some(
-            crate::commands::up::launch_settings(&args)
-                .await?
-                .filter(|(_, set)| *set)
-                .map(|(settings, _)| settings)
-                .unwrap_or_default(),
-        );
-        args.invocation_context = args
-            .invocation_context
-            .take()
-            .or_else(|| std::env::var("ORX_INVOCATION_CONTEXT").ok());
-        if args.invocation_context.is_none() && in_chat {
-            args.codex_thread_id = std::env::var("CODEX_THREAD_ID").ok();
-        }
-        let mut launched = self
-            .call(
-                reqwest::Method::POST,
-                "runs",
-                Some(&serde_json::to_value(args)?),
+        let json = if text.trim().is_empty() {
+            "null"
+        } else {
+            &text
+        };
+        serde_json::from_str(json).map_err(|error| {
+            anyhow!(
+                "OpenResearch answered {path} with something this orx can't read ({error}): {text}"
             )
-            .await?;
-        for warning in launched["warnings"].as_array().into_iter().flatten() {
-            eprintln!("{}", warning.as_str().unwrap_or_default());
-        }
-        let demo = launched["demoRunLabel"].as_str().map(str::to_owned);
-        let backend = launched["backend"].as_str().unwrap_or("local").to_owned();
-        let run: Run = serde_json::from_value(launched["run"].take())?;
-        if run.status == "failed" {
-            return Err(anyhow!(
-                "Compute submission failed for run {}: {}",
-                run.id,
-                run.failure_detail()
-                    .unwrap_or_else(|| "no reason recorded".into())
-            ));
-        }
-        println!("\u{2713} Run {} submitted ({}).", run.id, run.status);
-        println!(
-            "{}",
-            crate::invocation::follow_up(&run.experiment_id, &run.id, in_chat)
-        );
-        if backend != "openresearch" {
-            crate::telemetry::capture_experiment_started("run", true, Some(&backend));
-            if let Some(label) = demo {
-                crate::telemetry::capture_demo_experiment_started("run", &label);
-                crate::telemetry::capture_first_action("demo", "run_experiment");
-            }
-        }
-        Ok(())
+        })
     }
 
     pub async fn wait(
@@ -359,7 +333,7 @@ impl ApiClient {
             }
             drop(events);
             *waiting_on.borrow_mut() = "the OpenResearch server to start".into();
-            client = Self::discover().await?;
+            client = client.rediscover().await?;
         }
     }
 
@@ -465,7 +439,7 @@ impl ApiClient {
                 let response = match request.send().await {
                     Ok(response) => response,
                     Err(error) if error.is_connect() || error.is_request() || error.is_body() => {
-                        client = Self::discover().await?;
+                        client = client.rediscover().await?;
                         events = client.events(&filter, None).await?;
                         continue 'follow;
                     }
@@ -483,7 +457,7 @@ impl ApiClient {
                 let bytes = match response.bytes().await {
                     Ok(bytes) => bytes,
                     Err(error) if error.is_body() => {
-                        client = Self::discover().await?;
+                        client = client.rediscover().await?;
                         events = client.events(&filter, None).await?;
                         continue 'follow;
                     }
@@ -547,7 +521,7 @@ impl ApiClient {
                     return Err(error)
                 }
                 _ => {
-                    client = Self::discover().await?;
+                    client = client.rediscover().await?;
                     events = client.events(&filter, None).await?;
                 }
             }

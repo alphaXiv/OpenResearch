@@ -3,21 +3,31 @@ use std::fmt::Write as _;
 use crate::error::{anyhow, Result};
 use crate::local::trackio::{self, MetricSummary, Point, RunMetrics};
 
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct Answer {
+    pub runs: Vec<RunReport>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct RunReport {
+    pub report: RunMetrics,
+    pub target: trackio::Target,
+}
+
 pub async fn run(args: crate::MetricsArgs) -> Result<()> {
     let request = serde_json::json!({
         "runs": args.run_ids,
         "metrics": args.metrics,
         "points": args.points,
     });
-    let answered: Vec<(RunMetrics, trackio::Target)> = serde_json::from_value(
+    let answer: Answer =
         crate::plane::local_plane::api(reqwest::Method::POST, "trackio/metrics", Some(&request))
-            .await?,
-    )?;
+            .await?;
     let mut reports = Vec::new();
     let mut text = Vec::new();
-    for (report, tracker) in answered {
+    for RunReport { report, target } in answer.runs {
         if !args.json {
-            text.push(render(&report, &tracker));
+            text.push(render(&report, &target));
         }
         reports.push(report);
     }

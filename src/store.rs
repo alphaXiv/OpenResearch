@@ -1000,14 +1000,24 @@ fn check_reader_floor(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-static OWNER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static OWNERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-pub(crate) fn claim_owner() {
-    OWNER.store(true, std::sync::atomic::Ordering::SeqCst);
+pub(crate) struct OwnerClaim(());
+
+impl Drop for OwnerClaim {
+    fn drop(&mut self) {
+        OWNERS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+#[must_use = "the process owns the store only while the claim is held"]
+pub(crate) fn claim_owner() -> OwnerClaim {
+    OWNERS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    OwnerClaim(())
 }
 
 pub(crate) fn is_owner() -> bool {
-    OWNER.load(std::sync::atomic::Ordering::SeqCst)
+    OWNERS.load(std::sync::atomic::Ordering::SeqCst) > 0
 }
 
 fn require_owner() -> Result<()> {
@@ -7723,7 +7733,7 @@ impl Store {
             .exit_code
             .map(|code| code.to_string())
             .unwrap_or_else(|| "unavailable".into());
-        let view = crate::plane::Run::with_store_state(self, run)?;
+        let view = crate::plane::Run::new(self, run)?;
         let duration = match (view.never_started(), run.ended_at) {
             (true, _) => "none, the run never started".into(),
             (false, Some(_)) => {

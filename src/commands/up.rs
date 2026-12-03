@@ -92,6 +92,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let persistent_host = args.remote_host;
     let data_dir = crate::commands::remote_host::canonical_data_dir()?;
     let dashboard_lock = DashboardLock::acquire(&data_dir)?;
+    let _store_owner = crate::store::claim_owner();
     if persistent_host {
         if let Err(error) = crate::alphaxiv::forget_forwarded() {
             eprintln!("orx up: could not forget the alphaXiv sign-in forwarded to the previous host: {error}");
@@ -215,6 +216,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         dashboard_locks: Arc::new(std::sync::Mutex::new(vec![dashboard_lock])),
         restart: Arc::new(tokio::sync::Notify::new()),
         app_window: args.app_window,
+        headless: args.headless,
         reopen: Arc::default(),
         trackio: Arc::default(),
         opencode_signins: Arc::default(),
@@ -905,6 +907,7 @@ struct AppState {
     dashboard_locks: Arc<std::sync::Mutex<Vec<DashboardLock>>>,
     restart: Arc<tokio::sync::Notify>,
     app_window: bool,
+    headless: bool,
     reopen: Arc<AtomicBool>,
     trackio: Arc<crate::local::trackio::LocalServer>,
     opencode_signins: Arc<local::opencode_signin::SignIns>,
@@ -966,15 +969,22 @@ impl Drop for ProjectDeletionLease {
 }
 
 impl ProjectLifecycle {
-    fn admit(&self, project_id: &str) -> Option<ProjectAdmissionLease> {
+    fn admit(&self, project_id: &str) -> std::result::Result<ProjectAdmissionLease, ApiError> {
         let mut state = self.inner.lock().unwrap();
-        if state.deleting.contains(project_id)
-            || (project_id == "__project_create__" && !state.deleting.is_empty())
-        {
-            return None;
+        if project_id == "__project_create__" && !state.deleting.is_empty() {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                "A project is being deleted. Try again once it is gone.".into(),
+            ));
+        }
+        if state.deleting.contains(project_id) {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                "This project is being deleted, so it can't start anything new.".into(),
+            ));
         }
         *state.admissions.entry(project_id.to_string()).or_default() += 1;
-        Some(ProjectAdmissionLease {
+        Ok(ProjectAdmissionLease {
             inner: self.inner.clone(),
             project_id: project_id.to_string(),
         })
@@ -1020,13 +1030,13 @@ fn launch_admission(
         if stopping.load(Ordering::SeqCst) {
             return Err(anyhow!("The persistent OpenResearch host is stopping."));
         }
-        let admission = lifecycle
-            .admit(project)
-            .ok_or_else(|| anyhow!("project deletion is in progress"))?;
+        let admission = lifecycle.admit(project)?;
         if moving.load(Ordering::SeqCst) {
-            return Err(anyhow!(
-                "A data-directory move is in progress. Try again once it finishes."
-            ));
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                "A data-directory move is in progress. Try again once it finishes.".into(),
+            )
+            .into());
         }
         Ok(Box::new(admission))
     })
@@ -1080,9 +1090,7 @@ fn router(
         .route("/api/projects/{id}/share", post(share_project))
         .route(
             "/api/projects/{id}/publish",
-            get(get_project_link)
-                .post(publish_project_link)
-                .delete(unpublish_project_link),
+            get(get_project_link).post(publish_project_link),
         )
         .route("/api/shared-projects/{slug}", get(get_published_project))
         .route("/api/projects/import", post(import_shared_project))
@@ -1102,7 +1110,6 @@ fn router(
         .route("/api/papers/search", get(search_papers_api))
         .route("/api/papers/resolve", get(resolve_paper_api))
         .route("/api/compute/backends", get(compute_backends))
-        .route("/api/runs", post(create_run))
         .route("/api/runs/{id}", get(get_run))
         .route("/api/runs/{id}/tensorboard", get(run_tensorboard))
         .route("/api/instances", get(list_instances))
@@ -1273,6 +1280,10 @@ fn router(
             get(ssh_settings).post(save_ssh_settings),
         )
         .route("/api/settings/ssh/default", post(save_ssh_default))
+        .route(
+            "/api/compute/configure/{backend}",
+            post(compute_settings::configure),
+        )
         .route("/api/ssh-service/active-runs", get(ssh_service_active_runs))
         .route("/api/settings/ssh/master", get(ssh_master_status))
         .route("/api/settings/ssh/preflight", post(ssh_preflight))
@@ -1586,6 +1597,15 @@ fn router(
     } else {
         app
     };
+    let app = if state.headless {
+        let api = api.clone();
+        app.route(
+            "/api/headless/stop-if-idle",
+            post(move || stop_headless_if_idle(api)),
+        )
+    } else {
+        app
+    };
     let app = app
         .fallback(spa)
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
@@ -1601,6 +1621,10 @@ fn server_router(app: Router, remote_auth: Option<RemoteAuth>, reach: up_remote:
         Some(_) => app.route("/_orx/alphaxiv", forwarded_alphaxiv),
         None => app,
     };
+    let app = Router::new().fallback_service(tower::Layer::layer(
+        &middleware::from_fn(caller::resolve_current_project),
+        app,
+    ));
     let app = app
         .layer(middleware::from_fn(caller::refuse_other_versions))
         .layer(middleware::from_fn(track_active))
@@ -1641,13 +1665,8 @@ async fn require_remote_auth(
         .map(|value| Sha256::digest(value.as_bytes()));
     let session = provided
         .as_ref()
-        .is_some_and(|digest| auth.matches_attachment(digest))
-        || api_v2::is_server_token(request.headers());
-    let callback = is_remote_callback_route(request.method(), path)
-        && provided
-            .as_ref()
-            .is_some_and(|digest| auth.matches_callback(digest));
-    if session || callback {
+        .is_some_and(|digest| auth.matches_attachment(digest) || auth.matches_callback(digest));
+    if session {
         next.run(request).await
     } else {
         ApiError(
@@ -1703,23 +1722,6 @@ fn remote_route_forbidden(path: &str) -> bool {
                 || path.ends_with("/files/reveal")))
 }
 
-fn is_remote_callback_route(method: &Method, path: &str) -> bool {
-    if method == Method::GET {
-        return path
-            .strip_prefix("/api/harnesses/")
-            .and_then(|path| path.strip_suffix("/snapshot"))
-            .is_some_and(|id| !id.is_empty() && !id.contains('/'));
-    }
-    if method != Method::POST {
-        return false;
-    }
-    path == "/api/runs"
-        || path
-            .strip_prefix("/api/runs/")
-            .and_then(|path| path.strip_suffix("/cancel"))
-            .is_some_and(|id| !id.is_empty() && !id.contains('/'))
-}
-
 #[derive(Debug)]
 pub(crate) struct ApiError(StatusCode, String);
 
@@ -1729,22 +1731,41 @@ impl IntoResponse for ApiError {
     }
 }
 
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.1)
+    }
+}
+
+impl std::error::Error for ApiError {}
+
 const DB_BUSY: &str = "OpenResearch's database is busy. Try again in a moment.";
 
 impl From<crate::error::Error> for ApiError {
     fn from(err: crate::error::Error) -> Self {
+        let err = match err.downcast::<ApiError>() {
+            Ok(error) => return error,
+            Err(err) => err,
+        };
         if crate::store::is_db_locked(&err) {
             return Self(StatusCode::SERVICE_UNAVAILABLE, DB_BUSY.into());
         }
         if err.is::<local::resolve::NotFound>() {
-            return Self(StatusCode::NOT_FOUND, err.to_string());
+            return Self(StatusCode::NOT_FOUND, format!("{err:#}"));
         }
-        Self(StatusCode::INTERNAL_SERVER_ERROR, err.to_string())
+        Self(StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}"))
     }
 }
 
 fn bad_request(err: impl std::fmt::Display) -> ApiError {
     ApiError(StatusCode::BAD_REQUEST, err.to_string())
+}
+
+fn refused(err: crate::error::Error) -> ApiError {
+    match ApiError::from(err) {
+        ApiError(StatusCode::INTERNAL_SERVER_ERROR, message) => bad_request(message),
+        error => error,
+    }
 }
 
 fn not_found(what: &str) -> ApiError {
@@ -1753,37 +1774,17 @@ fn not_found(what: &str) -> ApiError {
 
 type ApiResult = std::result::Result<Json<Value>, ApiError>;
 
-#[derive(Deserialize, Serialize)]
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ApiRun {
-    id: String,
-    experiment_id: String,
+    #[serde(flatten)]
+    run: crate::plane::Run,
     project_id: String,
-    status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     backend: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     command: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    commit_sha: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    result_markdown: Option<String>,
-    created_at: i64,
-    updated_at: i64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    started_at: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    ended_at: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    exit_code: Option<i64>,
-    contact: Option<crate::store::Contact>,
-    cancelling: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    cancel_error: Option<String>,
-    cancel_unconfirmed: Option<Vec<u32>>,
-    waiting_reason: Option<String>,
     lost_reason: Option<String>,
-    host: Option<String>,
     notice_error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     chat_session_id: Option<String>,
@@ -1793,9 +1794,6 @@ struct ApiRun {
     log_collection_error: Option<String>,
     monitor: Option<Value>,
     outcome: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    cancel_reason: Option<String>,
-    duration_secs: i64,
 }
 
 pub(crate) fn run_host(store: &Store, run: &StoredRun) -> Result<Option<String>> {
@@ -1817,45 +1815,16 @@ pub(crate) fn run_host(store: &Store, run: &StoredRun) -> Result<Option<String>>
 
 impl ApiRun {
     fn new(store: &Store, run: &StoredRun) -> Result<Self> {
-        let state = store.engine_run_state(&run.id)?;
-        let state = state.filter(|_| crate::engine::is_engine_row(run));
-        let accepted = state
-            .as_ref()
-            .is_some_and(|state| state.cancel_accepted_at.is_some());
-        let launch = state.as_ref().and_then(|state| state.launch.as_ref());
+        let launch = store
+            .engine_run_state(&run.id)?
+            .filter(|_| crate::engine::is_engine_row(run))
+            .and_then(|state| state.launch);
         let collection = store.log_collection(&run.id)?;
-        let started_at = state.as_ref().and_then(|state| state.started_at);
         Ok(Self {
-            id: run.id.clone(),
-            experiment_id: run.experiment_id.clone(),
+            run: crate::plane::Run::new(store, run)?,
             project_id: run.project_id.clone(),
-            status: run.status.clone(),
-            backend: crate::store::public_backend(&run.backend_json, launch),
+            backend: crate::store::public_backend(&run.backend_json, launch.as_ref()),
             command: Some(run.command.clone()).filter(|c| !c.is_empty()),
-            commit_sha: run.commit_sha.clone(),
-            result_markdown: if run.status == "failed" {
-                run.result_markdown
-                    .as_deref()
-                    .map(crate::plane::reason_words)
-            } else {
-                run.result_markdown.clone()
-            },
-            created_at: run.created_at,
-            updated_at: run.updated_at,
-            started_at,
-            ended_at: run.ended_at,
-            exit_code: run.exit_code,
-            cancel_unconfirmed: state
-                .as_ref()
-                .and_then(|state| state.cancel_unconfirmed.clone()),
-            waiting_reason: state
-                .as_ref()
-                .and_then(|state| state.waiting_reason.clone()),
-            contact: state
-                .map(|state| state.contact)
-                .filter(|contact| *contact != crate::store::Contact::Live),
-            cancelling: !is_terminal(&run.status) && (run.cancel_requested || accepted),
-            cancel_error: api_v2::cancel_error(&run.id),
             lost_reason: run
                 .result_markdown
                 .as_ref()
@@ -1867,7 +1836,6 @@ impl ApiRun {
                         reason.clone()
                     }
                 }),
-            host: run_host(store, run)?,
             notice_error: store.run_notice_error(&run.id)?,
             chat_session_id: run.chat_session_id.clone(),
             log_collection: collection
@@ -1876,13 +1844,11 @@ impl ApiRun {
             log_collection_error: collection.and_then(|(_, error)| error),
             monitor: run_monitor_summary(store, run),
             outcome: run_outcome(store, run),
-            cancel_reason: run.cancel_reason.clone(),
-            duration_secs: local::run_duration_ms(run, started_at) / 1000,
         })
     }
 }
 
-pub(crate) fn run_outcome(store: &Store, run: &StoredRun) -> Option<Value> {
+fn run_outcome(store: &Store, run: &StoredRun) -> Option<Value> {
     if run.status != "cancelled" {
         return None;
     }
@@ -1903,7 +1869,7 @@ pub(crate) fn run_outcome(store: &Store, run: &StoredRun) -> Option<Value> {
     Some(outcome)
 }
 
-pub(crate) fn run_monitor_summary(store: &Store, run: &StoredRun) -> Option<Value> {
+fn run_monitor_summary(store: &Store, run: &StoredRun) -> Option<Value> {
     match crate::engine::monitor::current(store, run) {
         Ok(projection) => projection.map(|projection| projection.summary().clone()),
         Err(error) => {
@@ -2594,7 +2560,7 @@ async fn create_project(
     .map_err(|e| anyhow!("project task failed: {e}"))?;
     let (project, create_admission) = result.map_err(bad_request)?;
     local::starter::warm(project.clone(), locale, req.starter_agent);
-    let _project_admission = state.admit_project(&project.id)?;
+    let _project_admission = state.project_lifecycle.admit(&project.id)?;
     drop(create_admission);
     let (project, github_publication_error) = if github_sync_enabled {
         match push_project_for_sync(project.clone(), &state.chat, None).await {
@@ -2616,23 +2582,8 @@ async fn create_project(
     })))
 }
 
-pub(crate) fn caller_project(
-    store: &Store,
-    caller: &caller::Caller,
-    id: &str,
-) -> std::result::Result<local::model::LocalProject, ApiError> {
-    if id != local::resolve::CURRENT_PROJECT {
-        return Ok(local::resolve::resolve_project(store, id)?);
-    }
-    current_project_of(store, caller)?.ok_or_else(|| {
-        bad_request(
-            "Name a project: this command runs outside any project's chat or folder. `orx projects` lists their ids.",
-        )
-    })
-}
-
-async fn get_project(caller: caller::Caller, Path(id): Path<String>) -> ApiResult {
-    let project = caller_project(&Store::open()?, &caller, &id)?;
+async fn get_project(Path(id): Path<String>) -> ApiResult {
+    let project = local::resolve::resolve_project(&Store::open()?, &id)?;
     Ok(Json(json!({ "project": project_json(&project) })))
 }
 
@@ -2762,9 +2713,7 @@ fn project_git_json(
 async fn project_git_status(Path(id): Path<String>) -> ApiResult {
     let github_status = local::github::status().await;
     tokio::task::spawn_blocking(move || {
-        let project = Store::open()?
-            .get_local_project(&id)?
-            .ok_or_else(|| anyhow!("project not found"))?;
+        let project = local::resolve::resolve_project(&Store::open()?, &id)?;
         Ok(Json(project_git_json(&project, github_status)))
     })
     .await
@@ -2781,9 +2730,7 @@ async fn initialize_project_git(
     let github_status = local::github::status().await;
     tokio::task::spawn_blocking(move || {
         let store = Store::open()?;
-        let mut project = store
-            .get_local_project(&id)?
-            .ok_or_else(|| anyhow!("project not found"))?;
+        let mut project = local::resolve::resolve_project(&store, &id)?;
         let path = std::path::Path::new(&project.repo_path);
         local::git::initialize_repository(path)?;
         local::git::validate_project_repository(path)?;
@@ -2928,9 +2875,7 @@ async fn enable_project_github(
     let _admission = state.admit_project(&id)?;
     let _lock = project_publication_lock(&state, &id).await;
     let store = Store::open()?;
-    let project = store
-        .get_local_project(&id)?
-        .ok_or_else(|| not_found("project"))?;
+    let project = local::resolve::resolve_project(&store, &id)?;
     let organization = req
         .organization
         .as_deref()
@@ -2952,9 +2897,7 @@ async fn disable_project_github(
     let _admission = state.admit_project(&id)?;
     let _lock = project_publication_lock(&state, &id).await;
     let store = Store::open()?;
-    let mut project = store
-        .get_local_project(&id)?
-        .ok_or_else(|| not_found("project"))?;
+    let mut project = local::resolve::resolve_project(&store, &id)?;
     store.set_project_github_sync(&project.id, false)?;
     project.github_sync_enabled = false;
     let github_status = local::github::status().await;
@@ -2967,9 +2910,7 @@ async fn disable_project_github(
 async fn push_project_github(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
     let _admission = state.admit_project(&id)?;
     let _lock = project_publication_lock(&state, &id).await;
-    let project = Store::open()?
-        .get_local_project(&id)?
-        .ok_or_else(|| not_found("project"))?;
+    let project = local::resolve::resolve_project(&Store::open()?, &id)?;
     let project_for_push = project.clone();
     let github_status = local::github::status().await;
     let git_status = tokio::task::spawn_blocking(move || -> Result<Value> {
@@ -3014,7 +2955,7 @@ async fn share_project(
     Path(id): Path<String>,
     Json(mut req): Json<ShareProjectReq>,
 ) -> std::result::Result<axum::response::Response, ApiError> {
-    let project = caller_project(&Store::open()?, &caller, &id)?;
+    let project = local::resolve::resolve_project(&Store::open()?, &id)?;
     let admission = state.admit_project(&project.id)?;
     if req.save {
         let out = req
@@ -3022,27 +2963,26 @@ async fn share_project(
             .take()
             .unwrap_or_else(|| local::share::file_name(&project));
         let out = caller.path(&out).map_err(bad_request)?;
-        return tokio::task::spawn_blocking(move || -> Result<Value> {
+        return blocking_api(move || {
             let _admission = admission;
             let manifest = export_shared_project(&project, req, &out)
-                .with_context(|| format!("Could not save the project to {}", out.display()))?;
-            Ok(json!({
+                .with_context(|| format!("Could not save the project to {}", out.display()))
+                .map_err(refused)?;
+            Ok(Json(json!({
                 "project": project_json(&project),
                 "path": out,
                 "counts": share_counts(&manifest),
                 "skipped": manifest.skipped,
             }))
+            .into_response())
         })
-        .await
-        .map_err(|error| ApiError::from(anyhow!("share task failed: {error}")))?
-        .map(|saved| Json(saved).into_response())
-        .map_err(|error| bad_request(format!("{error:#}")));
+        .await;
     }
-    let (name, scratch, out, skipped) = tokio::task::spawn_blocking(move || -> Result<_> {
+    let (name, scratch, out, skipped) = blocking_api(move || {
         let _admission = admission;
         let scratch = local::git::TemporaryDirectory::new("orx-share")?;
         let out = scratch.path().join("project.orx");
-        let manifest = export_shared_project(&project, req, &out)?;
+        let manifest = export_shared_project(&project, req, &out).map_err(refused)?;
         Ok((
             local::share::file_name(&project),
             scratch,
@@ -3050,9 +2990,7 @@ async fn share_project(
             manifest.skipped,
         ))
     })
-    .await
-    .map_err(|error| ApiError::from(anyhow!("share task failed: {error}")))?
-    .map_err(bad_request)?;
+    .await?;
     let file = tokio::fs::File::open(out)
         .await
         .map_err(|error| ApiError::from(anyhow!("Could not read the shared project: {error}")))?;
@@ -3098,20 +3036,19 @@ async fn openresearch_credentials() -> std::result::Result<crate::config::Creden
     crate::config::load_credentials().await?.ok_or_else(|| {
         ApiError(
             StatusCode::UNAUTHORIZED,
-            "Sign in to OpenResearch to publish or unpublish a link (`orx login`).".into(),
+            "Sign in to OpenResearch to publish a link.".into(),
         )
     })
 }
 
 async fn publish_project_link(
     State(state): State<AppState>,
-    caller: caller::Caller,
     Path(id): Path<String>,
     Query(query): Query<BackgroundQuery>,
     Json(req): Json<ShareProjectReq>,
 ) -> std::result::Result<Response, ApiError> {
     let creds = openresearch_credentials().await?;
-    let project = caller_project(&Store::open()?, &caller, &id)?;
+    let project = local::resolve::resolve_project(&Store::open()?, &id)?;
     let id = project.id.clone();
     let admission = state.admit_project(&id)?;
     run_operation(
@@ -3165,32 +3102,6 @@ async fn get_project_link(Path(id): Path<String>) -> ApiResult {
     }
 }
 
-async fn unpublish_project_link(
-    State(state): State<AppState>,
-    caller: caller::Caller,
-    Path(id): Path<String>,
-) -> ApiResult {
-    let creds = openresearch_credentials().await?;
-    let project = caller_project(&Store::open()?, &caller, &id)?;
-    let id = project.id.clone();
-    let _admission = state.admit_project(&id)?;
-    let link = crate::client::find_published_project(&creds, &id)
-        .await
-        .map_err(bad_request)?
-        .ok_or_else(|| {
-            ApiError(
-                StatusCode::NOT_FOUND,
-                format!("{} has no published link.", project.name),
-            )
-        })?;
-    crate::client::delete_published_project(&creds, &link.id)
-        .await
-        .map_err(bad_request)?;
-    Ok(Json(
-        json!({ "project": project_json(&project), "sharedProject": link }),
-    ))
-}
-
 async fn get_published_project(Path(slug): Path<String>) -> ApiResult {
     let slug =
         crate::client::published_project_slug(&slug).ok_or_else(|| not_found("project link"))?;
@@ -3205,7 +3116,7 @@ const SHARED_PROJECT_UPLOAD_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
 #[derive(Deserialize)]
 struct ImportSharedProjectQuery {
-    path: Option<String>,
+    path: String,
     file: Option<String>,
     shared: Option<String>,
 }
@@ -3328,7 +3239,6 @@ async fn get_operation(State(state): State<AppState>, Path(id): Path<String>) ->
 
 async fn import_shared_project(
     State(state): State<AppState>,
-    caller: caller::Caller,
     Query(query): Query<ImportSharedProjectQuery>,
     Query(BackgroundQuery { background }): Query<BackgroundQuery>,
     body: axum::body::Body,
@@ -3336,13 +3246,11 @@ async fn import_shared_project(
     use futures::StreamExt;
     let admission = state.admit_project("__project_create__")?;
     let (file, slug, staged) = match (query.file, query.shared) {
-        (Some(file), _) => {
-            let file = local::projects::expand_path(&file).map_err(bad_request)?;
-            if !file.is_file() {
-                return Err(bad_request(format!("{} is not a file.", file.display())));
-            }
-            (file, None, None)
-        }
+        (Some(file), _) => (
+            local::projects::expand_path(&file).map_err(bad_request)?,
+            None,
+            None,
+        ),
         (None, Some(shared)) => {
             let slug = crate::client::published_project_slug(&shared)
                 .ok_or_else(|| bad_request("That is not an OpenResearch project link."))?
@@ -3383,45 +3291,8 @@ async fn import_shared_project(
             (path, None, Some(upload))
         }
     };
-    let target = match query.path {
-        Some(path) => path,
-        None => {
-            let folder = match (&slug, &staged) {
-                (Some(slug), _) => {
-                    let public = crate::client::get_public_project(
-                        &crate::config::openresearch_api_url().await,
-                        slug,
-                    )
-                    .await
-                    .map_err(bad_request)?;
-                    let folder = public
-                        .name
-                        .replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "-");
-                    let folder = folder.trim().trim_matches(['.', '~']);
-                    if folder.is_empty() {
-                        slug.clone()
-                    } else {
-                        folder.to_owned()
-                    }
-                }
-                (None, None) => file
-                    .file_stem()
-                    .map(|stem| stem.to_string_lossy().into_owned())
-                    .ok_or_else(|| bad_request(format!("{} is not a file.", file.display())))?,
-                (None, Some(_)) => {
-                    return Err(bad_request(
-                        "Name the folder to open the uploaded project in.",
-                    ))
-                }
-            };
-            caller
-                .path(&folder)
-                .map_err(bad_request)?
-                .to_string_lossy()
-                .into_owned()
-        }
-    };
     let creation_lock = state.project_creation_lock.clone();
+    let target = query.path;
     let phase = if slug.is_some() {
         "downloading"
     } else {
@@ -3516,9 +3387,7 @@ async fn github_repo_access(Query(q): Query<RepoAccessQuery>) -> ApiResult {
 async fn open_project(Path(id): Path<String>) -> ApiResult {
     let store = Store::open()?;
     store.touch_local_project(&id)?;
-    let project = store
-        .get_local_project(&id)?
-        .ok_or_else(|| not_found("project"))?;
+    let project = local::resolve::resolve_project(&store, &id)?;
     Ok(Json(json!({ "project": project_json(&project) })))
 }
 
@@ -3566,11 +3435,11 @@ fn validate_project_icon(icon: &Value) -> std::result::Result<(), ApiError> {
 
 async fn update_project(
     State(state): State<AppState>,
-    caller: caller::Caller,
     Path(id): Path<String>,
     Json(req): Json<UpdateProjectReq>,
 ) -> ApiResult {
-    let id = caller_project(&Store::open()?, &caller, &id)?.id;
+    let store = Store::open()?;
+    let id = local::resolve::resolve_project(&store, &id)?.id;
     let _admission = state.admit_project(&id)?;
     if req.name.is_none() && req.run_command.is_none() && req.icon.is_none() {
         return Err(bad_request(
@@ -3588,7 +3457,6 @@ async fn update_project(
         .run_command
         .as_ref()
         .map(|cmd| cmd.as_deref().filter(|c| !c.trim().is_empty()));
-    let store = Store::open()?;
     store.edit_local_project(
         &id,
         name,
@@ -3626,9 +3494,7 @@ async fn delete_project_inner(state: AppState, id: String, query: DeleteProjectQ
         .ok_or_else(|| bad_request("project has an operation or deletion in progress"))?;
     reject_if_moving(&state)?;
     let store = Store::open()?;
-    let project = store
-        .get_local_project(&id)?
-        .ok_or_else(|| not_found("project"))?;
+    let project = local::resolve::resolve_project(&store, &id)?;
     if query.only_unused_scratch
         && (!project.is_unnamed_scratch() || !store.list_chat_sessions_by_project(&id)?.is_empty())
     {
@@ -3720,9 +3586,9 @@ async fn delete_project_inner(state: AppState, id: String, query: DeleteProjectQ
     ))
 }
 
-async fn list_experiments(caller: caller::Caller, Path(id): Path<String>) -> ApiResult {
+async fn list_experiments(Path(id): Path<String>) -> ApiResult {
     let store = Store::open()?;
-    let project = caller_project(&store, &caller, &id)?;
+    let project = local::resolve::resolve_project(&store, &id)?;
     let experiments = store.list_experiments_by_project(&project.id)?;
     Ok(Json(
         json!({ "experiments": experiments, "project": project_json(&project) }),
@@ -3755,18 +3621,14 @@ async fn create_experiment(
 ) -> ApiResult {
     blocking_api(move || {
         let store = Store::open()?;
-        let project = caller_project(&store, &caller, &id)?;
+        let project = local::resolve::resolve_project(&store, &id)?;
         let _admission = state.admit_project(&project.id)?;
         let parent = match &req.parent {
             Some(parent_id) => Some(store.get_local_experiment(parent_id)?.ok_or_else(|| {
-                ApiError(
-                    StatusCode::NOT_FOUND,
-                    format!(
-                        "Parent experiment {parent_id} was not found in the orx store at {}. Choose an existing local experiment from `orx project view {}`, or omit --parent to branch off the project root.",
-                        store.data_dir().display(),
-                        project.id
-                    ),
-                )
+                local::resolve::not_found(format!(
+                    "Parent experiment {parent_id} was not found. Choose an existing experiment from `orx project view {}`, or omit --parent to branch off the project root.",
+                    project.id
+                ))
             })?),
             None if req.baseline => None,
             None => local::experiments::project_root(&store, &project.id)?,
@@ -3780,7 +3642,7 @@ async fn create_experiment(
             req.run_command,
             caller.chat_session_id.clone(),
         )
-        .map_err(bad_request)?;
+        .map_err(refused)?;
         let mut warnings = Vec::new();
         if project.github_enabled() {
             if let Err(error) = local::git::spawn_branch_publication(
@@ -3810,10 +3672,13 @@ async fn create_experiment(
 }
 
 async fn get_experiment(Path(id): Path<String>) -> ApiResult {
-    let store = Store::open()?;
-    Ok(Json(
-        json!({ "experiment": local::resolve::resolve_experiment(&store, &id)? }),
-    ))
+    blocking_api(move || {
+        let store = Store::open()?;
+        Ok(Json(
+            json!({ "experiment": local::resolve::resolve_experiment(&store, &id)? }),
+        ))
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -3834,23 +3699,22 @@ async fn update_experiment(
     }
     blocking_api(move || {
         let store = Store::open()?;
-        let project_id = local::resolve::resolve_experiment(&store, &id)?.project_id;
-        let _admission = state.admit_project(&project_id)?;
+        let mut experiment = local::resolve::resolve_experiment(&store, &id)?;
+        let _admission = state.admit_project(&experiment.project_id)?;
         let previous_parent = match &req.parent {
             Some(parent) => {
-                local::experiments::move_experiment(&store, &id, parent.as_deref())
-                    .map_err(bad_request)?
+                local::experiments::move_experiment(&store, &experiment.id, parent.as_deref())
+                    .map_err(refused)?
                     .parent_experiment_id
             }
             None => None,
         };
         if let Some(description) = req.description {
-            let mut experiment = local::resolve::resolve_experiment(&store, &id)?;
             experiment.description = Some(description);
             store.update_local_experiment(&experiment)?;
         }
         Ok(Json(json!({
-            "experiment": local::resolve::resolve_experiment(&store, &id)?,
+            "experiment": local::resolve::resolve_experiment(&store, &experiment.id)?,
             "previousParentId": previous_parent,
         })))
     })
@@ -3883,29 +3747,27 @@ async fn set_experiment_archive(
 
 async fn delete_experiment(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
     let chat = state.chat.clone();
-    let (response, chats) =
-        tokio::task::spawn_blocking(move || -> std::result::Result<_, ApiError> {
-            let store = Store::open()?;
-            let experiment = local::resolve::resolve_experiment(&store, &id)?;
-            let _admission = state.admit_project(&experiment.project_id)?;
-            let mut chats = HashSet::new();
-            for run in store.list_runs_by_experiment(&id)? {
-                chats.extend(store.run_subscribers(&run.id)?);
-            }
-            let deleted =
-                local::experiments::delete_experiment(&store, &id).map_err(bad_request)?;
-            Ok((
-                Json(json!({
-                    "ok": true,
-                    "branchCommit": deleted.branch_commit,
-                    "experiment": deleted.experiment,
-                    "runs": deleted.runs,
-                })),
-                chats,
-            ))
-        })
-        .await
-        .map_err(|e| ApiError::from(anyhow!("Request worker failed: {e}")))??;
+    let (response, chats) = blocking_api(move || {
+        let store = Store::open()?;
+        let experiment = local::resolve::resolve_experiment(&store, &id)?;
+        let _admission = state.admit_project(&experiment.project_id)?;
+        let mut chats = HashSet::new();
+        for run in store.list_runs_by_experiment(&experiment.id)? {
+            chats.extend(store.run_subscribers(&run.id)?);
+        }
+        let deleted =
+            local::experiments::delete_experiment(&store, &experiment.id).map_err(refused)?;
+        Ok((
+            Json(json!({
+                "ok": true,
+                "branchCommit": deleted.branch_commit,
+                "experiment": deleted.experiment,
+                "runs": deleted.runs,
+            })),
+            chats,
+        ))
+    })
+    .await?;
     for id in chats {
         match Store::open().and_then(|store| store.get_chat_session(&id)) {
             Ok(session) => {
@@ -3927,53 +3789,59 @@ struct ProjectRunsQuery {
 }
 
 async fn list_project_runs(
-    caller: caller::Caller,
     Path(id): Path<String>,
     Query(query): Query<ProjectRunsQuery>,
 ) -> ApiResult {
-    let store = Store::open()?;
-    let project = caller_project(&store, &caller, &id)?;
-    let titles: serde_json::Map<String, Value> = store
-        .list_experiments_by_project(&project.id)?
-        .into_iter()
-        .map(|exp| (exp.id.clone(), json!(exp.display_name())))
-        .collect();
-    let mut runs = Vec::new();
-    let mut stages = serde_json::Map::new();
-    for run in store.list_runs_by_project(&project.id)? {
-        if query
-            .experiment
-            .as_deref()
-            .is_some_and(|experiment| run.experiment_id != experiment)
-        {
-            continue;
-        }
-        if query.stages {
-            if let Some(snapshot) = crate::engine::monitor::checkpoint(&store, &run.id)? {
-                stages.insert(run.id.clone(), json!(snapshot.phases));
+    blocking_api(move || {
+        let store = Store::open()?;
+        let project = local::resolve::resolve_project(&store, &id)?;
+        let titles: serde_json::Map<String, Value> = store
+            .list_experiments_by_project(&project.id)?
+            .into_iter()
+            .map(|exp| (exp.id.clone(), json!(exp.display_name())))
+            .collect();
+        let mut runs = Vec::new();
+        let mut stages = serde_json::Map::new();
+        for run in store.list_runs_by_project(&project.id)? {
+            if query
+                .experiment
+                .as_deref()
+                .is_some_and(|experiment| run.experiment_id != experiment)
+            {
+                continue;
             }
+            if query.stages {
+                if let Some(snapshot) = crate::engine::monitor::checkpoint(&store, &run.id)? {
+                    stages.insert(run.id.clone(), json!(snapshot.phases));
+                }
+            }
+            runs.push(ApiRun::new(&store, &run)?);
         }
-        runs.push(ApiRun::new(&store, &run)?);
-    }
-    let mut body = json!({ "runs": runs, "experimentTitles": titles });
-    if query.stages {
-        body["stages"] = Value::Object(stages);
-    }
-    Ok(Json(body))
+        let mut body = json!({ "runs": runs, "experimentTitles": titles });
+        if query.stages {
+            body["stages"] = Value::Object(stages);
+        }
+        Ok(Json(body))
+    })
+    .await
 }
 
 async fn run_tensorboard(Path(id): Path<String>) -> ApiResult {
-    let store = Store::open()?;
-    let run = local::resolve::resolve_run(&store, &id)?;
-    let launch = store
-        .engine_run_state(&run.id)?
-        .and_then(|state| state.launch);
-    let dir = crate::commands::tensorboard::run_dir(&run, launch.as_ref())?.ok_or_else(|| {
-        bad_request(
-            "TensorBoard logs are kept only for local, Slurm, and SSH runs outside a container",
-        )
-    })?;
-    Ok(Json(json!(dir)))
+    blocking_api(move || {
+        let store = Store::open()?;
+        let run = local::resolve::resolve_run(&store, &id)?;
+        let launch = store
+            .engine_run_state(&run.id)?
+            .and_then(|state| state.launch);
+        let dir =
+            crate::commands::tensorboard::run_dir(&run, launch.as_ref())?.ok_or_else(|| {
+                bad_request(
+                    "TensorBoard logs are kept only for local, Slurm, and SSH runs outside a container",
+                )
+            })?;
+        Ok(Json(json!(dir)))
+    })
+    .await
 }
 
 async fn compute_backends() -> Json<Value> {
@@ -4108,23 +3976,13 @@ pub(crate) async fn require_caller_settings(
     ))
 }
 
-async fn create_run(Json(args): Json<crate::ExpRunArgs>) -> ApiResult {
-    let store = Store::open()?;
-    let experiment = local::resolve::resolve_experiment(&store, &args.exp_id)?;
-    let (run, backend, warnings) = api_v2::launch(args).await.map_err(bad_request)?;
-    Ok(Json(json!({
-        "run": ApiRun::new(&store, &run)?,
-        "backend": backend,
-        "warnings": warnings,
-        "demoRunLabel": local::demo::run_label(&experiment),
-    })))
-}
-
 async fn get_run(Path(id): Path<String>) -> ApiResult {
     let store = Store::open()?;
     let run = local::resolve::resolve_run(&store, &id)?;
     if is_terminal(&run.status) {
-        crate::compute::remove_hf_staging(&run).map_err(bad_request)?;
+        if let Err(error) = crate::compute::remove_hf_staging(&run) {
+            eprintln!("orx up: could not remove run {id}'s Hugging Face staging folder: {error:#}");
+        }
     }
     Ok(Json(json!({ "run": ApiRun::new(&store, &run)? })))
 }
@@ -4150,10 +4008,19 @@ async fn list_instances() -> ApiResult {
     Ok(Json(json!({ "instances": instances })))
 }
 
+async fn ssh_service_active_runs() -> ApiResult {
+    blocking_api(|| {
+        let active = crate::jobs::ssh::service::active_runs(&Store::open()?)?;
+        Ok(Json(
+            serde_json::to_value(active).map_err(crate::error::Error::from)?,
+        ))
+    })
+    .await
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CancelRunReq {
-    chat_session_id: Option<String>,
     reason: Option<String>,
 }
 
@@ -4171,9 +4038,7 @@ async fn cancel_run(
     }
     let (reason, stop) = match req {
         Some(Json(req)) => crate::commands::exp::exp_cancel_stop(
-            req.chat_session_id
-                .as_deref()
-                .or(caller.chat_session_id.as_deref()),
+            caller.chat_session_id.as_deref(),
             req.reason.as_deref(),
         )
         .map_err(bad_request)?,
@@ -4224,10 +4089,9 @@ fn diff_json(d: local::git::DiffPayload) -> Value {
     })
 }
 
-async fn blocking_api<F>(f: F) -> ApiResult
-where
-    F: FnOnce() -> std::result::Result<Json<Value>, ApiError> + Send + 'static,
-{
+async fn blocking_api<T: Send + 'static>(
+    f: impl FnOnce() -> std::result::Result<T, ApiError> + Send + 'static,
+) -> std::result::Result<T, ApiError> {
     tokio::task::spawn_blocking(f)
         .await
         .map_err(|e| ApiError::from(anyhow!("Request worker failed: {e}")))?
@@ -4236,24 +4100,15 @@ where
 async fn run_diff(Path(id): Path<String>) -> ApiResult {
     blocking_api(move || {
         let store = Store::open()?;
-        let run = store.get_run(&id)?.ok_or_else(|| not_found("run"))?;
+        let run = local::resolve::resolve_run(&store, &id)?;
         let sha = run
             .commit_sha
             .clone()
             .ok_or_else(|| bad_request("run has no commit to diff"))?;
-        let exp = store
-            .get_local_experiment(&run.experiment_id)?
-            .ok_or_else(|| not_found("experiment"))?;
-        let project = store
-            .get_local_project(&exp.project_id)?
-            .ok_or_else(|| not_found("project"))?;
+        let exp = local::resolve::resolve_experiment(&store, &run.experiment_id)?;
+        let project = local::resolve::resolve_project(&store, &exp.project_id)?;
         let base = match exp.parent_experiment_id {
-            Some(parent_id) => {
-                store
-                    .get_local_experiment(&parent_id)?
-                    .ok_or_else(|| not_found("parent experiment"))?
-                    .branch_name
-            }
+            Some(parent_id) => local::resolve::resolve_experiment(&store, &parent_id)?.branch_name,
             None => project.baseline_branch.clone(),
         };
         let repo = std::path::Path::new(&project.repo_path);
@@ -4266,19 +4121,10 @@ async fn run_diff(Path(id): Path<String>) -> ApiResult {
 async fn experiment_diff(Path(id): Path<String>) -> ApiResult {
     blocking_api(move || {
         let store = Store::open()?;
-        let exp = store
-            .get_local_experiment(&id)?
-            .ok_or_else(|| not_found("experiment"))?;
-        let project = store
-            .get_local_project(&exp.project_id)?
-            .ok_or_else(|| not_found("project"))?;
+        let exp = local::resolve::resolve_experiment(&store, &id)?;
+        let project = local::resolve::resolve_project(&store, &exp.project_id)?;
         let base = match &exp.parent_experiment_id {
-            Some(parent_id) => {
-                store
-                    .get_local_experiment(parent_id)?
-                    .ok_or_else(|| not_found("parent experiment"))?
-                    .branch_name
-            }
+            Some(parent_id) => local::resolve::resolve_experiment(&store, parent_id)?.branch_name,
             None => project.baseline_branch.clone(),
         };
         let repo = std::path::Path::new(&project.repo_path);
@@ -4294,18 +4140,12 @@ async fn experiment_diff(Path(id): Path<String>) -> ApiResult {
 async fn experiment_commits(Path(id): Path<String>) -> ApiResult {
     blocking_api(move || {
         let store = Store::open()?;
-        let exp = store
-            .get_local_experiment(&id)?
-            .ok_or_else(|| not_found("experiment"))?;
-        let project = store
-            .get_local_project(&exp.project_id)?
-            .ok_or_else(|| not_found("project"))?;
+        let exp = local::resolve::resolve_experiment(&store, &id)?;
+        let project = local::resolve::resolve_project(&store, &exp.project_id)?;
         let repo = std::path::Path::new(&project.repo_path);
         let commits = match &exp.parent_experiment_id {
             Some(pid) => {
-                let parent = store
-                    .get_local_experiment(pid)?
-                    .ok_or_else(|| not_found("parent experiment"))?;
+                let parent = local::resolve::resolve_experiment(&store, pid)?;
                 local::git::list_commits_between(repo, &parent.branch_name, &exp.branch_name, 100)?
             }
             None if exp.branch_name != project.baseline_branch => local::git::list_commits_between(
@@ -4331,12 +4171,8 @@ async fn experiment_commit_diff(Path((id, sha)): Path<(String, String)>) -> ApiR
     }
     blocking_api(move || {
         let store = Store::open()?;
-        let exp = store
-            .get_local_experiment(&id)?
-            .ok_or_else(|| not_found("experiment"))?;
-        let project = store
-            .get_local_project(&exp.project_id)?
-            .ok_or_else(|| not_found("project"))?;
+        let exp = local::resolve::resolve_experiment(&store, &id)?;
+        let project = local::resolve::resolve_project(&store, &exp.project_id)?;
         let repo = std::path::Path::new(&project.repo_path);
         let payload = local::git::commit_diff(repo, &sha)?;
         Ok(Json(diff_json(payload)))
@@ -4393,9 +4229,7 @@ async fn project_starter_prompts(
 ) -> ApiResult {
     let (project, experiment_count) = tokio::task::spawn_blocking(move || {
         let store = Store::open()?;
-        let project = store
-            .get_local_project(&id)?
-            .ok_or_else(|| not_found("project"))?;
+        let project = local::resolve::resolve_project(&store, &id)?;
         let experiment_count = store.list_experiments_by_project(&project.id)?.len();
         Ok::<_, ApiError>((project, experiment_count))
     })
@@ -4428,9 +4262,7 @@ async fn project_starter_prompts(
 async fn project_working_tree(Path(id): Path<String>) -> ApiResult {
     blocking_api(move || {
         let store = Store::open()?;
-        let project = store
-            .get_local_project(&id)?
-            .ok_or_else(|| not_found("project"))?;
+        let project = local::resolve::resolve_project(&store, &id)?;
         let repo = std::path::Path::new(&project.repo_path);
         let (branch, payload) = local::git::working_tree_diff(repo)?;
         let experiment_id = match &branch {
@@ -4457,9 +4289,7 @@ async fn session_worktree(Path(id): Path<String>) -> ApiResult {
         let session = store
             .get_chat_session(&id)?
             .ok_or_else(|| not_found("chat session"))?;
-        let project = store
-            .get_local_project(&session.project_id)?
-            .ok_or_else(|| not_found("project"))?;
+        let project = local::resolve::resolve_project(&store, &session.project_id)?;
         let (root, root_kind) = resolve_checkout_root(&store, &project, Some(&id))?;
         if root_kind != "worktree" {
             return Ok(Json(json!({ "exists": false })));
@@ -4527,9 +4357,7 @@ const CODE_TREE_LIMIT: usize = 20_000;
 async fn project_code_tree(Path(id): Path<String>, Query(q): Query<CodeTreeQuery>) -> ApiResult {
     blocking_api(move || {
         let store = Store::open()?;
-        let project = store
-            .get_local_project(&id)?
-            .ok_or_else(|| not_found("project"))?;
+        let project = local::resolve::resolve_project(&store, &id)?;
         let ref_name = q.r#ref.as_deref().map(str::trim).filter(|s| !s.is_empty());
         let session_id = q
             .session_id
@@ -4707,9 +4535,7 @@ async fn project_file(
         let (rel, rel_path) = validated_project_file_path(&q.path)?;
 
         let store = Store::open()?;
-        let project = store
-            .get_local_project(&id)?
-            .ok_or_else(|| not_found("project"))?;
+        let project = local::resolve::resolve_project(&store, &id)?;
         let presentation = local::files::presentation_for_path(&rel);
         let ref_name = q.r#ref.as_deref().map(str::trim).filter(|s| !s.is_empty());
         if let Some(name) = ref_name {
@@ -5013,9 +4839,7 @@ async fn manage_project_file(
     reject_if_moving(&state)?;
     blocking_api(move || {
         let store = Store::open()?;
-        let project = store
-            .get_local_project(&id)?
-            .ok_or_else(|| not_found("project"))?;
+        let project = local::resolve::resolve_project(&store, &id)?;
         let (root, root_kind) = resolve_checkout_root(&store, &project, req.session_id.as_deref())?;
         if req.session_id.is_some() && root_kind == "clone" {
             return Err(bad_request(
@@ -5049,9 +4873,7 @@ async fn write_project_file(
             return Err(bad_request("not an editable text file"));
         }
         let store = Store::open()?;
-        let project = store
-            .get_local_project(&id)?
-            .ok_or_else(|| not_found("project"))?;
+        let project = local::resolve::resolve_project(&store, &id)?;
         let (root, root_kind) = resolve_checkout_root(&store, &project, req.session_id.as_deref())?;
         if req.session_id.is_some() && root_kind == "clone" {
             return Err(bad_request(
@@ -5134,9 +4956,7 @@ fn confined_checkout_file(
         return Err(bad_request(format!("cannot {verb} files under .git")));
     }
     let store = Store::open()?;
-    let project = store
-        .get_local_project(id)?
-        .ok_or_else(|| not_found("project"))?;
+    let project = local::resolve::resolve_project(&store, id)?;
     let (root, _) = resolve_checkout_root(&store, &project, req.session_id.as_deref())?;
     let full = match crate::paths::canonicalize(root.join(&rel_path)) {
         Ok(p) => p,
@@ -5172,9 +4992,7 @@ async fn reveal_project_file(
     blocking_api(move || {
         let full = if req.path == "." {
             let store = Store::open()?;
-            let project = store
-                .get_local_project(&id)?
-                .ok_or_else(|| not_found("project"))?;
+            let project = local::resolve::resolve_project(&store, &id)?;
             resolve_checkout_root(&store, &project, req.session_id.as_deref())?.0
         } else {
             confined_checkout_file(&id, &req, "reveal")?
@@ -5580,9 +5398,7 @@ fn resolve_project_tex(
         return Err(bad_request("not a .tex file"));
     }
     let store = Store::open()?;
-    let project = store
-        .get_local_project(id)?
-        .ok_or_else(|| not_found("project"))?;
+    let project = local::resolve::resolve_project(&store, id)?;
     let (root, root_kind) = resolve_checkout_root(&store, &project, session_id)?;
     if session_id.is_some() && root_kind == "clone" {
         return Err(bad_request(
@@ -5658,9 +5474,7 @@ async fn project_raw_file(
     let source = tokio::task::spawn_blocking(move || {
         let (rel, rel_path) = validated_project_file_path(&q.path)?;
         let store = Store::open()?;
-        let project = store
-            .get_local_project(&id)?
-            .ok_or_else(|| not_found("project"))?;
+        let project = local::resolve::resolve_project(&store, &id)?;
         let ref_name = q.r#ref.as_deref().map(str::trim).filter(|s| !s.is_empty());
         if let Some(name) = ref_name {
             let (root, _) = resolve_checkout_root(&store, &project, None)?;
@@ -5867,9 +5681,7 @@ async fn list_artifacts(State(state): State<AppState>, Path(id): Path<String>) -
     blocking_api(move || {
         let _admission = state.admit_project(&id)?;
         let store = Store::open()?;
-        let project = store
-            .get_local_project(&id)?
-            .ok_or_else(|| not_found("project"))?;
+        let project = local::resolve::resolve_project(&store, &id)?;
         let listing = local::files::list(&project)?;
         Ok(Json(json!(listing)))
     })
@@ -5884,9 +5696,7 @@ async fn manage_artifact_file(
     blocking_api(move || {
         let _admission = state.admit_project(&id)?;
         let store = Store::open()?;
-        let project = store
-            .get_local_project(&id)?
-            .ok_or_else(|| not_found("project"))?;
+        let project = local::resolve::resolve_project(&store, &id)?;
         let root = local::files::ensure_dir(&project)?;
         let path = manage_local_file(&root, &req.path, req.action, req.new_name.as_deref(), false)?;
         Ok(Json(json!({ "ok": true, "path": path })))
@@ -5912,9 +5722,7 @@ async fn reveal_artifact_file(
     blocking_api(move || {
         let _admission = state.admit_project(&id)?;
         let store = Store::open()?;
-        let project = store
-            .get_local_project(&id)?
-            .ok_or_else(|| not_found("project"))?;
+        let project = local::resolve::resolve_project(&store, &id)?;
         let full = local::files::file_path(&project, &req.path)
             .map_err(|e| ApiError::from(anyhow!("could not resolve artifact: {e}")))?;
         crate::editors::reveal_in_file_manager(&full)
@@ -5932,9 +5740,7 @@ async fn delete_artifact(
     blocking_api(move || {
         let _admission = state.admit_project(&id)?;
         let store = Store::open()?;
-        let project = store
-            .get_local_project(&id)?
-            .ok_or_else(|| not_found("project"))?;
+        let project = local::resolve::resolve_project(&store, &id)?;
         local::files::delete_entry(&project, &q.path)?;
         Ok(Json(json!({ "ok": true })))
     })
@@ -5949,9 +5755,7 @@ async fn serve_artifact(
 ) -> std::result::Result<Response, ApiError> {
     let (type_path, file) = tokio::task::spawn_blocking(move || {
         let store = Store::open()?;
-        let project = store
-            .get_local_project(&id)?
-            .ok_or_else(|| not_found("project"))?;
+        let project = local::resolve::resolve_project(&store, &id)?;
         let path = local::files::file_path(&project, &q.path).map_err(|_| not_found("file"))?;
         let file = std::fs::File::open(&path).map_err(|_| not_found("file"))?;
         let metadata = file
@@ -6039,7 +5843,11 @@ pub(crate) async fn track_active(request: axum::extract::Request, next: Next) ->
         .unwrap_or(path);
     if matches!(
         path,
-        "/api/events" | "/api/run-events" | "/api/v2/hello" | "/api/internal/permissions"
+        "/api/events"
+            | "/api/run-events"
+            | "/api/v2/hello"
+            | "/api/internal/permissions"
+            | "/api/headless/stop-if-idle"
     ) {
         return next.run(request).await;
     }
@@ -6544,9 +6352,7 @@ async fn set_env_var(State(state): State<AppState>, Json(req): Json<SetEnvVarReq
         let store = Store::open()?;
         let project = req.project_id.as_deref();
         if let Some(project) = project {
-            if store.get_local_project(project)?.is_none() {
-                return Err(ApiError(StatusCode::NOT_FOUND, "project not found".into()));
-            }
+            local::resolve::resolve_project(&store, project)?;
         }
         let saved = match project {
             Some(project) => store.project_env(project)?.iter().any(|var| var.key == key),
@@ -6932,13 +6738,7 @@ impl AppState {
         &self,
         project_id: &str,
     ) -> std::result::Result<ProjectAdmissionLease, ApiError> {
-        let admission = self.project_lifecycle.admit(project_id).ok_or_else(|| {
-            bad_request(if project_id == "__project_create__" {
-                "project creation is unavailable"
-            } else {
-                "project deletion is in progress"
-            })
-        })?;
+        let admission = self.project_lifecycle.admit(project_id)?;
         reject_if_moving(self)?;
         Ok(admission)
     }
@@ -7333,6 +7133,15 @@ async fn app_window_state() -> ApiResult {
     Ok(Json(json!({ "busy": api_v2::busy().await? })))
 }
 
+async fn stop_headless_if_idle(api: Arc<api_v2::Api>) -> ApiResult {
+    let stopping = stop_admitting_if_idle(&api).await?;
+    if stopping {
+        eprintln!("orx up: stopping for `orx delete`");
+        SHUTDOWN_REQUESTED.notify_one();
+    }
+    Ok(Json(json!({ "stopping": stopping })))
+}
+
 async fn quit_app_window() -> StatusCode {
     tokio::spawn(async {
         api_v2::force_stop_runs().await;
@@ -7481,9 +7290,7 @@ async fn ui_state(State(state): State<AppState>) -> ApiResult {
 async fn project_ui_state(Path(id): Path<String>) -> ApiResult {
     tokio::task::spawn_blocking(move || -> ApiResult {
         let store = Store::open()?;
-        store
-            .get_local_project(&id)?
-            .ok_or_else(|| not_found("project"))?;
+        local::resolve::resolve_project(&store, &id)?;
         Ok(Json(json!(store.project_workspace_state(&id)?)))
     })
     .await
@@ -7496,7 +7303,9 @@ async fn set_project_ui_state(
 ) -> ApiResult {
     workspace.validate().map_err(bad_request)?;
     tokio::task::spawn_blocking(move || -> ApiResult {
-        if !Store::open()?.set_project_workspace_state(&id, &workspace)? {
+        let store = Store::open()?;
+        if !store.set_project_workspace_state(&id, &workspace)? {
+            local::resolve::resolve_project(&store, &id)?;
             return Err(not_found("project"));
         }
         Ok(Json(json!(workspace)))
@@ -7774,30 +7583,10 @@ async fn lit_sources_settings() -> ApiResult {
         .map_err(|e| ApiError::from(anyhow!("lit-sources task failed: {e}")))?
 }
 
-async fn ssh_service_active_runs() -> ApiResult {
-    blocking_api(|| {
-        let active = crate::jobs::ssh::service::active_runs(&Store::open()?)?;
-        Ok(Json(
-            serde_json::to_value(active).map_err(crate::error::Error::from)?,
-        ))
-    })
-    .await
-}
-
-fn current_project_of(
-    store: &Store,
-    caller: &caller::Caller,
-) -> std::result::Result<Option<local::model::LocalProject>, ApiError> {
-    if caller.chat_session_id.is_none() {
-        caller.cwd().map_err(bad_request)?;
-    }
-    Ok(local::resolve::current_project(store, caller)?)
-}
-
 async fn effective_lit_sources(caller: caller::Caller) -> ApiResult {
     blocking_api(move || {
         let store = Store::open()?;
-        let project = current_project_of(&store, &caller)?;
+        let project = local::resolve::current_project(&store, &caller)?;
         let disabled = local::disabled_lit_sources(
             &store,
             caller.chat_session_id.as_deref(),
@@ -8490,9 +8279,7 @@ async fn close_project_terminal(
 
 fn project_terminal_root(project_id: &str, session_id: Option<&str>) -> Result<std::path::PathBuf> {
     let store = Store::open()?;
-    let project = store
-        .get_local_project(project_id)?
-        .ok_or_else(|| anyhow!("project not found"))?;
+    let project = local::resolve::resolve_project(&store, project_id)?;
     let session_id = session_id.map(str::trim).filter(|s| !s.is_empty());
     let root = match session_id {
         Some(session_id) => {
@@ -10412,9 +10199,7 @@ async fn dismiss_shown_run(Path((session_id, run_id)): Path<(String, String)>) -
         if store.get_chat_session(&session_id)?.is_none() {
             return Err(not_found("chat"));
         }
-        if store.get_run(&run_id)?.is_none() {
-            return Err(not_found("run"));
-        }
+        local::resolve::resolve_run(&store, &run_id)?;
         match store.dismiss_chat_run(&session_id, &run_id)? {
             crate::store::RunDismissal::Dismissed => Ok(Json(json!({ "dismissed": true }))),
             crate::store::RunDismissal::NotAssociated => Err(not_found("run in this chat")),
@@ -10831,9 +10616,7 @@ async fn create_chat_session(
 ) -> ApiResult {
     let _admission = state.admit_project(&req.project_id)?;
     let store = Store::open()?;
-    let project = store
-        .get_local_project(&req.project_id)?
-        .ok_or_else(|| not_found("project"))?;
+    let project = local::resolve::resolve_project(&store, &req.project_id)?;
     let _scratch_guard = if project.is_unnamed_scratch() {
         let guard = state.project_creation_lock.clone().lock_owned().await;
         if !store.list_chat_sessions_by_project(&project.id)?.is_empty() {
@@ -11158,9 +10941,7 @@ async fn set_chat_configuration(
             let native_id = session.native_session_id.as_deref().ok_or_else(|| {
                 bad_request("Start the conversation before changing agent options")
             })?;
-            let project = store
-                .get_local_project(&session.project_id)?
-                .ok_or_else(|| not_found("project"))?;
+            let project = local::resolve::resolve_project(&store, &session.project_id)?;
             let session_id = id.clone();
             let (cwd, _) = tokio::task::spawn_blocking(move || {
                 local::opencode::ensure_playbook(
@@ -11532,9 +11313,7 @@ async fn run_shell_command(
         let session = store
             .get_chat_session(&session_id)?
             .ok_or_else(|| not_found("chat session"))?;
-        let project = store
-            .get_local_project(&session.project_id)?
-            .ok_or_else(|| not_found("project"))?;
+        let project = local::resolve::resolve_project(&store, &session.project_id)?;
         session_checkout_root(&store, &project, &session.id)
     })
     .await
@@ -11597,9 +11376,7 @@ async fn submit_chat_message(
     let session = store
         .get_chat_session(&id)?
         .ok_or_else(|| not_found("chat session"))?;
-    let project = store
-        .get_local_project(&session.project_id)?
-        .ok_or_else(|| not_found("project"))?;
+    let project = local::resolve::resolve_project(&store, &session.project_id)?;
     let takeover = agent
         .filter(|agent| agent.harness != session.harness || agent.profile != session.profile_id);
     let harness = takeover
@@ -11790,9 +11567,7 @@ async fn fork_chat_turn(
         let session = store
             .get_chat_session(&id)?
             .ok_or_else(|| not_found("chat session"))?;
-        let project = store
-            .get_local_project(&session.project_id)?
-            .ok_or_else(|| not_found("project"))?;
+        let project = local::resolve::resolve_project(&store, &session.project_id)?;
         let skills = local::chat::builtin_slash_skill_names(&project, text);
         Some((session.harness, skills))
     } else {

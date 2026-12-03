@@ -1030,10 +1030,10 @@ pub(super) async fn ssh_master_status(Query(req): Query<SshPreflightReq>) -> Api
 }
 
 fn master_running(host: &str) -> bool {
-    super::api_v2::host_target(host, false).is_ok_and(|target| {
-        target.transport.is_some_and(|transport| {
-            transport.ssh.conn.state().borrow().status == crate::engine::transport::Status::Live
-        })
+    super::api_v2::host_states(host).is_ok_and(|states| {
+        states
+            .iter()
+            .any(|(_, state)| state.status == crate::engine::transport::Status::Live)
     })
 }
 
@@ -1557,9 +1557,7 @@ pub(super) async fn trackio_project_runs(
 ) -> ApiResult {
     let project = {
         let store = Store::open()?;
-        let project = store
-            .get_local_project(&id)?
-            .ok_or_else(|| not_found("project"))?;
+        let project = crate::local::resolve::resolve_project(&store, &id)?;
         crate::local::trackio::project_for(&store, project)?
     };
     let mut runs = crate::local::trackio::project_runs(&state.trackio, project)
@@ -1582,9 +1580,7 @@ pub(super) async fn trackio_run_metrics(
 ) -> ApiResult {
     let project = {
         let store = Store::open()?;
-        let project = store
-            .get_local_project(&id)?
-            .ok_or_else(|| not_found("project"))?;
+        let project = crate::local::resolve::resolve_project(&store, &id)?;
         crate::local::trackio::project_for(&store, project)?
     };
     let metrics = crate::local::trackio::run_metrics(&state.trackio, &project, run, &[], 48).await;
@@ -1602,28 +1598,33 @@ pub(super) async fn trackio_metrics(
     State(state): State<AppState>,
     Json(request): Json<MetricsRequest>,
 ) -> ApiResult {
-    let mut trackers = Vec::new();
-    {
+    let MetricsRequest {
+        runs: ids,
+        metrics,
+        points,
+    } = request;
+    let trackers = blocking_api(move || {
         let store = Store::open()?;
-        for id in &request.runs {
+        let mut trackers = Vec::new();
+        for id in &ids {
             let run = crate::local::resolve::resolve_run(&store, id)?;
             let project = crate::local::resolve::resolve_project(&store, &run.project_id)?;
             trackers.push((run.id, crate::local::trackio::project_for(&store, project)?));
         }
-    }
+        Ok(trackers)
+    })
+    .await?;
     let mut runs = Vec::new();
     for (run, tracker) in trackers {
-        let report = crate::local::trackio::run_metrics(
-            &state.trackio,
-            &tracker,
-            run,
-            &request.metrics,
-            request.points,
-        )
-        .await;
-        runs.push((report, tracker.target));
+        let report =
+            crate::local::trackio::run_metrics(&state.trackio, &tracker, run, &metrics, points)
+                .await;
+        runs.push(crate::commands::metrics::RunReport {
+            report,
+            target: tracker.target,
+        });
     }
-    Ok(Json(json!(runs)))
+    Ok(Json(json!(crate::commands::metrics::Answer { runs })))
 }
 
 pub(super) async fn trackio_preflight() -> ApiResult {
@@ -1822,9 +1823,9 @@ fn requested_project(
     };
     let store = Store::open()?;
     let project = if id == crate::local::resolve::CURRENT_PROJECT {
-        current_project_of(&store, caller)?
+        crate::local::resolve::current_project(&store, caller)?
     } else {
-        Some(caller_project(&store, caller, id)?)
+        Some(crate::local::resolve::resolve_project(&store, id)?)
     };
     Ok(project.map(|project| (store, project)))
 }
@@ -2032,6 +2033,81 @@ async fn show(backend: &str) -> ApiResult {
         "k8s" => k8s_settings().await,
         "openresearch" => openresearch_settings().await,
         _ => Err(bad_request(format!("Unknown compute backend: {backend}"))),
+    }
+}
+
+pub(super) async fn configure(Path(backend): Path<String>, Json(body): Json<Value>) -> ApiResult {
+    let backend = backend.as_str();
+    fn parsed<T: serde::de::DeserializeOwned>(body: Value) -> std::result::Result<T, ApiError> {
+        serde_json::from_value(body).map_err(bad_request)
+    }
+    if body.get("clearCredentials") == Some(&Value::Bool(true)) {
+        let keys: &[&str] = match backend {
+            "hf" => &["HF_TOKEN"],
+            "tinker" => &["TINKER_API_KEY"],
+            "modal" => &["MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET"],
+            _ => return Err(bad_request(format!("No saved credentials for {backend}."))),
+        };
+        for key in keys {
+            crate::config::remove_synced_env_var(key)?;
+        }
+        let mut value = show(backend).await.map_or_else(
+            |ApiError(_, error)| json!({"error": error}),
+            |Json(value)| value,
+        );
+        value["clearedSavedCredentials"] = json!(true);
+        return Ok(Json(value));
+    }
+    match backend {
+        "ssh" => {
+            if let Some(host) = body.get("defaultHost").and_then(Value::as_str) {
+                require_configured_ssh_host(host).await?;
+            }
+            if ["container", "remoteRoot", "keepRemoteRuns"]
+                .iter()
+                .any(|key| body.get(*key).is_some())
+            {
+                let container = match body.get("container") {
+                    Some(container) => container.clone(),
+                    None => {
+                        let host = body["host"].as_str().unwrap_or_default().trim();
+                        json!(crate::config::ssh_settings()?
+                            .hosts
+                            .get(host)
+                            .and_then(|saved| saved.container.clone()))
+                    }
+                };
+                let mut req = json!({"host": body["host"], "container": container});
+                for key in ["remoteRoot", "keepRemoteRuns"] {
+                    if let Some(value) = body.get(key) {
+                        req[key] = value.clone();
+                    }
+                }
+                let Json(_) = save_ssh_settings(Json(parsed(req)?)).await?;
+            }
+            if let Some(host) = body.get("defaultHost") {
+                let Json(_) = save_ssh_default(Json(SaveSshDefaultReq {
+                    host: parsed(host.clone())?,
+                }))
+                .await?;
+            }
+            ssh_settings().await
+        }
+        "slurm" => Ok(set_slurm_settings(Json(parsed(body)?)).await?),
+        "ray" => set_ray_settings(Json(parsed(body)?)).await,
+        "k8s" => set_k8s_settings(Json(parsed(body)?)).await,
+        "hf" => {
+            let namespace = body
+                .get("namespace")
+                .map(|namespace| namespace.as_str().map(str::to_string));
+            let token = body["token"].as_str().map(str::to_string);
+            configure_hf(token, namespace).await
+        }
+        "modal" => set_modal_token(Json(parsed(body)?)).await,
+        "tinker" => set_tinker_key(Json(parsed(body)?)).await,
+        _ => Err(bad_request(format!(
+            "{backend} has no saved configuration; use compute connect or default set."
+        ))),
     }
 }
 

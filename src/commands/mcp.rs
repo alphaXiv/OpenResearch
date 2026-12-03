@@ -260,7 +260,7 @@ pub async fn run_antigravity() -> Result<()> {
     tokio::io::stdin().read_to_string(&mut input).await?;
     let payload = serde_json::from_str::<Value>(&input).unwrap_or(Value::Null);
     let output = if payload.get("initialNumSteps").is_some() {
-        crate::plane::local_plane::api(
+        crate::plane::local_plane::api::<Value>(
             reqwest::Method::POST,
             "usage/antigravity-invocations",
             Some(&json!({

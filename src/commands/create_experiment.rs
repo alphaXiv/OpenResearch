@@ -28,20 +28,18 @@ pub async fn run(mut args: crate::CreateExperimentArgs) -> Result<()> {
         .project_id
         .as_deref()
         .unwrap_or(crate::local::resolve::CURRENT_PROJECT);
-    let created: Created = serde_json::from_value(
-        api(
-            reqwest::Method::POST,
-            &format!("projects/{}/experiments", urlencoding::encode(project)),
-            Some(&json!({
-                "title": title,
-                "description": args.description,
-                "parent": args.parent,
-                "baseline": args.baseline,
-                "runCommand": args.run_command,
-            })),
-        )
-        .await?,
-    )?;
+    let created: Created = api(
+        reqwest::Method::POST,
+        &format!("projects/{}/experiments", urlencoding::encode(project)),
+        Some(&json!({
+            "title": title,
+            "description": args.description,
+            "parent": args.parent,
+            "baseline": args.baseline,
+            "runCommand": args.run_command,
+        })),
+    )
+    .await?;
     let experiment = created.experiment;
     let kind = if experiment.parent_experiment_id.is_some() {
         "child"

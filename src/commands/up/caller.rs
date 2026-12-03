@@ -2,13 +2,14 @@ use std::path::{Path, PathBuf};
 
 use axum::extract::{FromRequestParts, Request};
 use axum::http::request::Parts;
-use axum::http::StatusCode;
+use axum::http::{StatusCode, Uri};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
-use serde_json::json;
 
+use super::{bad_request, blocking_api, ApiError};
 use crate::error::{anyhow, Result};
+use crate::local::resolve::CURRENT_PROJECT;
+use crate::store::Store;
 
 pub(crate) const VERSION_HEADER: &str = "x-orx-version";
 pub(crate) const CHAT_HEADER: &str = "x-orx-chat";
@@ -59,7 +60,7 @@ impl Caller {
 }
 
 impl<S: Send + Sync> FromRequestParts<S> for Caller {
-    type Rejection = (StatusCode, Json<serde_json::Value>);
+    type Rejection = ApiError;
 
     async fn from_request_parts(
         parts: &mut Parts,
@@ -92,10 +93,6 @@ impl<S: Send + Sync> FromRequestParts<S> for Caller {
     }
 }
 
-fn bad_request(message: String) -> (StatusCode, Json<serde_json::Value>) {
-    (StatusCode::BAD_REQUEST, Json(json!({ "error": message })))
-}
-
 pub(crate) fn version_mismatch(cli: &str, server: &str) -> Option<String> {
     if cli == server || server.is_empty() {
         return None;
@@ -117,7 +114,54 @@ pub(crate) async fn refuse_other_versions(request: Request, next: Next) -> Respo
         .map(|value| value.to_str().unwrap_or_default())
         .and_then(|caller| version_mismatch(caller, env!("CARGO_PKG_VERSION")));
     match refusal {
-        Some(refusal) => (StatusCode::CONFLICT, Json(json!({ "error": refusal }))).into_response(),
+        Some(refusal) => ApiError(StatusCode::CONFLICT, refusal).into_response(),
         None => next.run(request).await,
     }
+}
+
+pub(crate) async fn resolve_current_project(request: Request, next: Next) -> Response {
+    let prefix = format!("/api/projects/{CURRENT_PROJECT}");
+    let Some(rest) = request
+        .uri()
+        .path()
+        .strip_prefix(&prefix)
+        .filter(|rest| rest.is_empty() || rest.starts_with('/'))
+        .map(str::to_owned)
+    else {
+        return next.run(request).await;
+    };
+    let (mut parts, body) = request.into_parts();
+    match current_project_uri(&mut parts, &rest).await {
+        Ok(uri) => {
+            parts.uri = uri;
+            next.run(Request::from_parts(parts, body)).await
+        }
+        Err(error) => error.into_response(),
+    }
+}
+
+async fn current_project_uri(parts: &mut Parts, rest: &str) -> std::result::Result<Uri, ApiError> {
+    let caller = Caller::from_request_parts(parts, &()).await?;
+    let id = blocking_api(move || {
+        crate::local::resolve::current_project(&Store::open()?, &caller)?
+            .map(|project| project.id)
+            .ok_or_else(|| {
+                bad_request(
+                    "Name a project: this command runs outside any project's chat or folder. `orx projects` lists their ids.",
+                )
+            })
+    })
+    .await?;
+    let query = parts
+        .uri
+        .query()
+        .map(|query| format!("?{query}"))
+        .unwrap_or_default();
+    let mut uri = parts.uri.clone().into_parts();
+    uri.path_and_query = Some(
+        format!("/api/projects/{}{rest}{query}", urlencoding::encode(&id))
+            .parse()
+            .map_err(|error| anyhow!("Could not address project {id}: {error}"))?,
+    );
+    Ok(Uri::from_parts(uri).map_err(|error| anyhow!("Could not address project {id}: {error}"))?)
 }
