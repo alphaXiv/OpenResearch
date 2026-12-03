@@ -39,9 +39,10 @@ impl ApiClient {
     }
 
     pub(crate) fn new(server: crate::commands::remote_host::ServerDescriptor) -> Result<Self> {
-        if let Some(refusal) =
-            crate::commands::up::cli::version_mismatch(env!("CARGO_PKG_VERSION"), &server.version)
-        {
+        if let Some(refusal) = crate::commands::up::caller::version_mismatch(
+            env!("CARGO_PKG_VERSION"),
+            &server.version,
+        ) {
             return Err(anyhow!("{refusal}"));
         }
         Ok(Self {
@@ -51,16 +52,22 @@ impl ApiClient {
     }
 
     pub fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
-        self.http
-            .request(
-                method,
-                format!("http://127.0.0.1:{}/api/v2/{path}", self.server.port),
-            )
-            .bearer_auth(&self.server.token)
-            .header(
-                crate::commands::up::cli::VERSION_HEADER,
-                env!("CARGO_PKG_VERSION"),
-            )
+        self.api_request(method, &format!("v2/{path}"))
+    }
+
+    pub fn api_request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+        crate::commands::up::caller::Caller::here().send(
+            self.http
+                .request(
+                    method,
+                    format!("http://127.0.0.1:{}/api/{path}", self.server.port),
+                )
+                .bearer_auth(&self.server.token)
+                .header(
+                    crate::commands::up::caller::VERSION_HEADER,
+                    env!("CARGO_PKG_VERSION"),
+                ),
+        )
     }
 
     async fn send_waiting(
@@ -122,6 +129,40 @@ impl ApiClient {
             return Err(anyhow!("{}", response.text().await?));
         }
         Ok(response.json().await?)
+    }
+
+    pub(crate) async fn call(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<&serde_json::Value>,
+    ) -> Result<serde_json::Value> {
+        let repeatable = matches!(method, reqwest::Method::GET | reqwest::Method::HEAD);
+        let response = self
+            .send_waiting(repeatable, None, |client| {
+                let mut request = client.api_request(method.clone(), path);
+                if let Some(body) = body {
+                    request = request.json(body);
+                }
+                request
+            })
+            .await?;
+        let status = response.status();
+        let text = response.text().await?;
+        let value = if text.trim().is_empty() {
+            serde_json::Value::Null
+        } else {
+            serde_json::from_str(&text).map_err(|_| {
+                anyhow!("OpenResearch answered {status} to {method} /api/{path}: {text}")
+            })?
+        };
+        if status.is_success() {
+            return Ok(value);
+        }
+        Err(match value["error"].as_str() {
+            Some(error) => anyhow!("{error}"),
+            None => anyhow!("OpenResearch answered {status} to {method} /api/{path}."),
+        })
     }
 
     pub(crate) async fn ask(&self, ask: &impl serde::Serialize) -> Result<serde_json::Value> {

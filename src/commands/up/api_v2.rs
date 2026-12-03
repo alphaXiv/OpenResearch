@@ -476,19 +476,21 @@ fn routes(api: Arc<Api>) -> Router {
         .route("/api/v2/events", get(events))
         .route("/api/v2/compute/{action}", post(compute))
         .route("/api/v2/cli", post(super::cli::serve))
-        .route_layer(middleware::from_fn_with_state(api.clone(), authenticate))
+        .route_layer(middleware::from_fn(authenticate))
         .route("/api/v2/hello", get(hello))
         .with_state(api)
 }
 
-async fn authenticate(State(api): State<Arc<Api>>, request: Request, next: Next) -> Response {
+pub(crate) fn is_server_token(headers: &axum::http::HeaderMap) -> bool {
     use sha2::{Digest, Sha256};
-    let provided = request
-        .headers()
+    let Ok(api) = installed() else {
+        return false;
+    };
+    let provided = headers
         .get("authorization")
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "));
-    let authorized = !api.token.is_empty()
+    !api.token.is_empty()
         && provided.is_some_and(|provided| {
             let left = Sha256::digest(provided.as_bytes());
             let right = Sha256::digest(api.token.as_bytes());
@@ -496,19 +498,27 @@ async fn authenticate(State(api): State<Arc<Api>>, request: Request, next: Next)
                 .zip(right)
                 .fold(0u8, |diff, (a, b)| diff | (a ^ b))
                 == 0
-        });
-    if !authorized {
+        })
+}
+
+async fn authenticate(request: Request, next: Next) -> Response {
+    if !is_server_token(request.headers()) {
         return (StatusCode::UNAUTHORIZED, "Server bearer token required").into_response();
     }
-    let caller = request
+    if !request
         .headers()
-        .get(super::cli::VERSION_HEADER)
-        .and_then(|value| value.to_str().ok());
-    match caller.and_then(|caller| super::cli::version_mismatch(caller, env!("CARGO_PKG_VERSION")))
+        .contains_key(super::caller::VERSION_HEADER)
     {
-        Some(refusal) => (StatusCode::CONFLICT, refusal).into_response(),
-        None => next.run(request).await,
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"error": format!(
+                "This orx is older than OpenResearch {}, and they must match. Update this orx: run `orx update`, then try again.",
+                env!("CARGO_PKG_VERSION")
+            )})),
+        )
+            .into_response();
     }
+    next.run(request).await
 }
 
 type ApiResult<T> = std::result::Result<T, Failure>;

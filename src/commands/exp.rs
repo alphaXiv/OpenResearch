@@ -825,15 +825,9 @@ pub(crate) fn reparent(
 }
 
 pub(crate) fn wake(store: &Store, caller: &Caller, exp_id: &str, reply: &mut Reply) -> Result<()> {
-    if !caller.in_local_session {
-        return Err(anyhow!(
-            "`orx exp wake` is only available inside a local `orx up` agent session."
-        ));
-    }
-    let session_id = caller
-        .chat_session_id
-        .as_deref()
-        .ok_or_else(|| anyhow!("This agent session has no chat id to wake."))?;
+    let session_id = caller.chat_session_id.as_deref().ok_or_else(|| {
+        anyhow!("`orx exp wake` is only available inside a local `orx up` agent session.")
+    })?;
     if store.get_chat_session(session_id)?.is_none() {
         return Err(anyhow!("The current chat session no longer exists."));
     }

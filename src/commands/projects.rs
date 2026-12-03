@@ -1,63 +1,57 @@
-use std::fmt::Write as _;
-
-use crate::commands::up::cli::{self, Reply};
 use crate::error::Result;
-use crate::store::Store;
+use crate::plane::local_plane::ApiClient;
 
 pub async fn run(args: crate::ProjectsArgs) -> Result<()> {
-    cli::ask(cli::Command::Projects { json: args.json }).await?;
-    Ok(())
-}
-
-pub(crate) fn answer(store: &Store, json: bool, reply: &mut Reply) -> Result<()> {
-    let projects = store
-        .list_local_projects()?
+    let listed = ApiClient::discover()
+        .await?
+        .call(reqwest::Method::GET, "projects", None)
+        .await?;
+    let projects: Vec<&serde_json::Value> = listed["projects"]
+        .as_array()
         .into_iter()
-        .filter(|project| !project.is_scratch())
-        .collect::<Vec<_>>();
+        .flatten()
+        .filter(|project| project["scratch"] != true)
+        .collect();
+    let text = |project: &serde_json::Value, key: &str| -> String {
+        project[key].as_str().unwrap_or_default().to_owned()
+    };
 
-    if json {
-        let rows = projects
+    if args.json {
+        let rows: Vec<serde_json::Value> = projects
             .iter()
             .map(|project| {
                 serde_json::json!({
-                    "id": project.id,
-                    "name": project.name,
-                    "paperId": project.paper_id,
-                    "path": project.repo_path,
-                    "baselineBranch": project.baseline_branch,
+                    "id": project["id"],
+                    "name": project["name"],
+                    "paperId": project["paperId"],
+                    "path": project["path"],
+                    "baselineBranch": project["baselineBranch"],
                 })
             })
-            .collect::<Vec<_>>();
-        writeln!(reply.out, "{}", serde_json::to_string_pretty(&rows)?)?;
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&rows)?);
         return Ok(());
     }
 
     if projects.is_empty() {
-        writeln!(
-            reply.out,
-            "No local projects found. Run `orx up` in a repository to add one."
-        )?;
+        println!("No local projects found. Run `orx up` in a repository to add one.");
         return Ok(());
     }
 
     let id_width = projects
         .iter()
-        .map(|project| project.id.chars().count())
+        .map(|project| text(project, "id").chars().count())
         .max()
         .unwrap_or(0);
     for project in projects {
-        let pad = id_width.saturating_sub(project.id.chars().count());
-        writeln!(
-            reply.out,
-            "{}{}  {}  {} · baseline {}",
-            project.id,
-            " ".repeat(pad),
-            project.name,
-            project.repo_path,
-            project.baseline_branch,
-        )?;
+        let id = text(project, "id");
+        println!(
+            "{id}{}  {}  {} · baseline {}",
+            " ".repeat(id_width.saturating_sub(id.chars().count())),
+            text(project, "name"),
+            text(project, "path"),
+            text(project, "baselineBranch"),
+        );
     }
-
     Ok(())
 }

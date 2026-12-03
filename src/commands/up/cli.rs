@@ -1,4 +1,3 @@
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use axum::extract::State;
@@ -8,35 +7,10 @@ use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::error::{anyhow, Result};
+use crate::error::Result;
 use crate::store::Store;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Caller {
-    pub cwd: PathBuf,
-    pub chat_session_id: Option<String>,
-    pub in_local_session: bool,
-}
-
-impl Caller {
-    fn here() -> Result<Self> {
-        Ok(Self {
-            cwd: std::env::current_dir()
-                .map_err(|error| anyhow!("Could not read the current folder: {error}"))?,
-            chat_session_id: crate::local::chat::launching_chat_session(),
-            in_local_session: crate::local::chat::in_local_session(),
-        })
-    }
-
-    pub(crate) fn path(&self, path: &str) -> Result<PathBuf> {
-        let trimmed = path.trim();
-        if !trimmed.is_empty() && !trimmed.starts_with('~') && Path::new(trimmed).is_relative() {
-            return Ok(self.cwd.join(trimmed));
-        }
-        crate::local::projects::expand_path(trimmed)
-    }
-}
+pub(crate) use super::caller::Caller;
 
 #[derive(Default, Serialize, Deserialize)]
 pub(crate) struct Reply {
@@ -49,7 +23,6 @@ pub(crate) struct Reply {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Ask {
-    caller: Caller,
     command: Command,
 }
 
@@ -74,9 +47,6 @@ pub(crate) enum ComputeSettings {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "command", content = "args", rename_all = "camelCase")]
 pub(crate) enum Command {
-    Projects {
-        json: bool,
-    },
     ProjectView {
         project_id: Option<String>,
         all: bool,
@@ -174,11 +144,10 @@ pub(crate) enum Command {
 impl Command {
     async fn answer(self, store: &mut Store, caller: &Caller, reply: &mut Reply) -> Result<()> {
         use crate::commands::{
-            create_experiment, exp, exp_estimate, feedback, logs, mcp, metrics, project, projects,
-            runs, tensorboard,
+            create_experiment, exp, exp_estimate, feedback, logs, mcp, metrics, project, runs,
+            tensorboard,
         };
         match self {
-            Command::Projects { json } => projects::answer(store, json, reply),
             Command::ProjectView { project_id, all } => {
                 project::view(store, caller, project_id.as_deref(), all, reply)
             }
@@ -321,6 +290,7 @@ impl Command {
 
 pub(super) async fn serve(
     State(api): State<Arc<super::api_v2::Api>>,
+    caller: Caller,
     Json(ask): Json<Ask>,
 ) -> Response {
     let data_dir = api.data_dir().to_path_buf();
@@ -328,7 +298,7 @@ pub(super) async fn serve(
     let answered = tokio::task::spawn_blocking(move || {
         let mut reply = Reply::default();
         let outcome = Store::open_at(data_dir).and_then(|mut store| {
-            runtime.block_on(ask.command.answer(&mut store, &ask.caller, &mut reply))
+            runtime.block_on(ask.command.answer(&mut store, &caller, &mut reply))
         });
         (reply, outcome)
     })
@@ -354,10 +324,7 @@ pub(super) async fn serve(
 pub(crate) async fn ask(command: Command) -> Result<Value> {
     let reply = crate::plane::local_plane::ApiClient::discover()
         .await?
-        .ask(&Ask {
-            caller: Caller::here()?,
-            command,
-        })
+        .ask(&Ask { command })
         .await?;
     Ok(reply)
 }
@@ -375,20 +342,4 @@ pub(crate) fn print(out: &str, err: &str) {
     if !err.is_empty() {
         eprint!("{err}");
     }
-}
-
-pub(crate) const VERSION_HEADER: &str = "x-orx-version";
-
-pub(crate) fn version_mismatch(cli: &str, server: &str) -> Option<String> {
-    if cli == server || server.is_empty() {
-        return None;
-    }
-    let older = match (semver::Version::parse(cli), semver::Version::parse(server)) {
-        (Ok(cli), Ok(server)) if cli < server => "this orx: run `orx update`",
-        (Ok(_), Ok(_)) => "the OpenResearch app, or restart `orx up` from this orx",
-        _ => "whichever is older: `orx update` for this orx, or the OpenResearch app",
-    };
-    Some(format!(
-        "This orx is {cli} but OpenResearch is running {server}, and they must match. Update {older}, then try again."
-    ))
 }

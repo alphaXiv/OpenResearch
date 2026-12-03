@@ -38,6 +38,7 @@ use crate::{browser, UpArgs};
 pub(crate) mod agent_tools;
 pub(crate) mod announcement;
 pub(crate) mod api_v2;
+pub(crate) mod caller;
 pub(crate) mod cli;
 pub(crate) mod compute_settings;
 mod harness_setup;
@@ -1542,6 +1543,7 @@ fn server_router(app: Router, remote_auth: Option<RemoteAuth>, reach: up_remote:
         None => app,
     };
     let app = app
+        .layer(middleware::from_fn(caller::refuse_other_versions))
         .layer(middleware::from_fn(track_active))
         .layer(middleware::from_fn_with_state(
             reach,
@@ -1580,7 +1582,8 @@ async fn require_remote_auth(
         .map(|value| Sha256::digest(value.as_bytes()));
     let session = provided
         .as_ref()
-        .is_some_and(|digest| auth.matches_attachment(digest));
+        .is_some_and(|digest| auth.matches_attachment(digest))
+        || api_v2::is_server_token(request.headers());
     let callback = is_remote_callback_route(request.method(), path)
         && provided
             .as_ref()

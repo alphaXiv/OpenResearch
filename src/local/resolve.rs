@@ -13,7 +13,7 @@ pub fn resolve_project(store: &Store, project_id: &str) -> Result<LocalProject> 
 
 pub fn resolve_project_or_current(
     store: &Store,
-    caller: &crate::commands::up::cli::Caller,
+    caller: &crate::commands::up::caller::Caller,
     project_id: Option<&str>,
 ) -> Result<LocalProject> {
     if let Some(id) = project_id {
@@ -26,9 +26,23 @@ pub fn resolve_project_or_current(
     })
 }
 
+pub const CURRENT_PROJECT: &str = "current";
+
+pub fn resolve_project_ref(
+    store: &Store,
+    caller: &crate::commands::up::caller::Caller,
+    project_id: &str,
+) -> Result<LocalProject> {
+    resolve_project_or_current(
+        store,
+        caller,
+        (project_id != CURRENT_PROJECT).then_some(project_id),
+    )
+}
+
 pub fn current_project(
     store: &Store,
-    caller: &crate::commands::up::cli::Caller,
+    caller: &crate::commands::up::caller::Caller,
 ) -> Result<Option<LocalProject>> {
     let chat = caller
         .chat_session_id
@@ -39,10 +53,8 @@ pub fn current_project(
     if let Some(chat) = chat {
         return Ok(Some(resolve_project(store, &chat.project_id)?));
     }
-    let cwd = caller
-        .cwd
-        .canonicalize()
-        .unwrap_or_else(|_| caller.cwd.clone());
+    let cwd = caller.cwd()?;
+    let cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
     Ok(store
         .list_local_projects()?
         .into_iter()
