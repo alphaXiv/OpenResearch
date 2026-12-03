@@ -1613,15 +1613,7 @@ pub(super) async fn trackio_metrics(
     {
         let store = Store::open()?;
         for id in values("run") {
-            let run = crate::local::local_run(&store, &id)?.ok_or_else(|| {
-                ApiError(
-                    StatusCode::NOT_FOUND,
-                    format!(
-                        "Run {id} was not found in the orx store at {}. Find local run ids with `orx runs`.",
-                        store.data_dir().display()
-                    ),
-                )
-            })?;
+            let run = crate::local::resolve::resolve_run(&store, &id)?;
             let project = store.get_local_project(&run.project_id)?.ok_or_else(|| {
                 anyhow!(
                     "Run {}'s project is no longer in the orx store at {}.",
@@ -1833,20 +1825,31 @@ pub(super) struct ComputeSettingsQuery {
     project_id: Option<String>,
 }
 
-fn with_project(payload: &mut Value, store: &Store, project_id: &str) -> Result<()> {
-    let own = store.project_settings(project_id)?;
-    payload["projectDefault"] = json!(own.compute);
-    payload["projectSlurm"] = json!(own.slurm);
-    payload["projectK8sNamespace"] = json!(own.k8s_namespace);
-    Ok(())
+fn requested_project(
+    caller: &caller::Caller,
+    id: Option<&str>,
+) -> std::result::Result<Option<(Store, crate::local::model::LocalProject)>, ApiError> {
+    let Some(id) = id else {
+        return Ok(None);
+    };
+    let store = Store::open()?;
+    let project = if id == crate::local::resolve::CURRENT_PROJECT {
+        current_project_of(&store, caller)?
+    } else {
+        Some(caller_project(&store, caller, id)?)
+    };
+    Ok(project.map(|project| (store, project)))
 }
 
-fn with_named_project(
+fn with_project(
     payload: &mut Value,
     store: &Store,
     project: &crate::local::model::LocalProject,
 ) -> Result<()> {
-    with_project(payload, store, &project.id)?;
+    let own = store.project_settings(&project.id)?;
+    payload["projectDefault"] = json!(own.compute);
+    payload["projectSlurm"] = json!(own.slurm);
+    payload["projectK8sNamespace"] = json!(own.k8s_namespace);
     payload["project"] = json!({"id": project.id, "name": project.name});
     Ok(())
 }
@@ -1858,14 +1861,8 @@ pub(super) async fn compute_settings(
     let ssh = openresearch_ssh_readiness().await;
     blocking_api(move || {
         let mut payload = compute_settings_json(ssh);
-        let Some(project_id) = query.project_id else {
-            return Ok(Json(payload));
-        };
-        let store = Store::open()?;
-        if project_id != crate::local::resolve::CURRENT_PROJECT {
-            with_project(&mut payload, &store, &project_id)?;
-        } else if let Some(project) = current_project_of(&store, &caller)? {
-            with_named_project(&mut payload, &store, &project)?;
+        if let Some((store, project)) = requested_project(&caller, query.project_id.as_deref())? {
+            with_project(&mut payload, &store, &project)?;
         }
         Ok(Json(payload))
     })
@@ -1897,30 +1894,14 @@ pub(super) async fn set_compute_default(
     }
     let ssh = openresearch_ssh_readiness().await;
     blocking_api(move || {
-        let project = match req.project_id {
-            None => None,
-            Some(id) => {
-                let store = Store::open()?;
-                let project = if id == crate::local::resolve::CURRENT_PROJECT {
-                    current_project_of(&store, &caller)?
-                } else {
-                    Some(
-                        store
-                            .get_local_project(&id)?
-                            .ok_or_else(|| not_found("project"))?,
-                    )
-                };
-                project.map(|project| (store, project))
-            }
-        };
-        let Some((store, project)) = project else {
+        let Some((store, project)) = requested_project(&caller, req.project_id.as_deref())? else {
             crate::config::set_compute_default(backend, flavor)?;
             return Ok(Json(compute_settings_json(ssh)));
         };
         let target = backend.map(|backend| crate::store::ComputeDefault { backend, flavor });
         store.update_project_settings(&project.id, |settings| settings.compute = target)?;
         let mut payload = compute_settings_json(ssh);
-        with_named_project(&mut payload, &store, &project)?;
+        with_project(&mut payload, &store, &project)?;
         Ok(Json(payload))
     })
     .await
@@ -2066,90 +2047,6 @@ async fn show(backend: &str) -> ApiResult {
     }
 }
 
-fn settings_body<T: serde::de::DeserializeOwned>(
-    backend: &str,
-    body: Value,
-) -> std::result::Result<Json<T>, ApiError> {
-    serde_json::from_value(body)
-        .map(Json)
-        .map_err(|error| bad_request(format!("These are not {backend} settings: {error}")))
-}
-
-pub(super) async fn configure_backend(
-    Path(backend): Path<String>,
-    Json(body): Json<Value>,
-) -> ApiResult {
-    let backend = backend.as_str();
-    if body.get("clearCredentials") == Some(&Value::Bool(true)) {
-        let keys: &[&str] = match backend {
-            "hf" => &["HF_TOKEN"],
-            "tinker" => &["TINKER_API_KEY"],
-            "modal" => &["MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET"],
-            _ => return Err(bad_request(format!("No saved credentials for {backend}."))),
-        };
-        for key in keys {
-            crate::config::remove_synced_env_var(key)?;
-        }
-        let mut value = show(backend)
-            .await
-            .map(|Json(value)| value)
-            .unwrap_or_else(|ApiError(_, error)| json!({"error": error}));
-        value["clearedSavedCredentials"] = json!(true);
-        return Ok(Json(value));
-    }
-    match backend {
-        "ssh" => {
-            if let Some(host) = body.get("defaultHost").and_then(Value::as_str) {
-                require_configured_ssh_host(host).await?;
-            }
-            if ["container", "remoteRoot", "keepRemoteRuns"]
-                .iter()
-                .any(|key| body.get(*key).is_some())
-            {
-                let container = match body.get("container") {
-                    Some(container) => container.clone(),
-                    None => {
-                        let host = body["host"].as_str().unwrap_or_default().trim();
-                        json!(crate::config::ssh_settings()?
-                            .hosts
-                            .get(host)
-                            .and_then(|saved| saved.container.clone()))
-                    }
-                };
-                let mut req = json!({"host": body["host"], "container": container});
-                for key in ["remoteRoot", "keepRemoteRuns"] {
-                    if let Some(value) = body.get(key) {
-                        req[key] = value.clone();
-                    }
-                }
-                let Json(_) = save_ssh_settings(settings_body(backend, req)?).await?;
-            }
-            if let Some(host) = body.get("defaultHost") {
-                let Json(_) =
-                    save_ssh_default(settings_body(backend, json!({"host": host}))?).await?;
-            }
-            ssh_settings().await
-        }
-        "slurm" => set_slurm_settings(settings_body(backend, body)?)
-            .await
-            .map_err(ApiError::from),
-        "ray" => set_ray_settings(settings_body(backend, body)?).await,
-        "k8s" => set_k8s_settings(settings_body(backend, body)?).await,
-        "hf" => {
-            let namespace = body
-                .get("namespace")
-                .map(|namespace| namespace.as_str().map(str::to_string));
-            let token = body["token"].as_str().map(str::to_string);
-            configure_hf(token, namespace).await
-        }
-        "modal" => set_modal_token(settings_body(backend, body)?).await,
-        "tinker" => set_tinker_key(settings_body(backend, body)?).await,
-        _ => Err(bad_request(format!(
-            "{backend} has no saved configuration; use compute connect or default set."
-        ))),
-    }
-}
-
 pub(crate) async fn check(
     backend: &str,
     host: Option<String>,
@@ -2223,17 +2120,4 @@ pub(crate) async fn check(
     };
     value["ready"] = json!(ready);
     Ok(value)
-}
-
-pub(crate) async fn read_ssh_config() -> Result<Value> {
-    cli_result(ssh_config().await)
-}
-pub(crate) async fn write_ssh_config(content: String, previous_content: String) -> Result<Value> {
-    cli_result(
-        save_ssh_config(Json(SaveSshConfigReq {
-            content,
-            previous_content,
-        }))
-        .await,
-    )
 }

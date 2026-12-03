@@ -110,7 +110,7 @@ pub async fn run(args: crate::LogsArgs) -> Result<()> {
     crate::local::chat::record_chat_target("runs", &args.run_id);
     let client = crate::plane::local_plane::ApiClient::discover().await?;
     if args.follow {
-        return client.logs(&args.run_id, true).await;
+        return client.logs(&args.run_id).await;
     }
     let log = client
         .call(

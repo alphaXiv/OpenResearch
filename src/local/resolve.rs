@@ -1,28 +1,24 @@
-use crate::error::{anyhow, Result};
+use crate::error::Result;
 use crate::local::model::{LocalExperiment, LocalProject};
 use crate::store::{Store, StoredRun};
 
-pub fn resolve_project(store: &Store, project_id: &str) -> Result<LocalProject> {
-    store.get_local_project(project_id)?.ok_or_else(|| {
-        anyhow!(
-            "Project {project_id} is not registered in the orx store at {}. Run `orx up` in its repository first.",
-            store.data_dir().display()
-        )
-    })
+#[derive(Debug)]
+pub struct NotFound(String);
+
+impl std::fmt::Display for NotFound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
 }
 
-pub fn resolve_project_or_current(
-    store: &Store,
-    caller: &crate::commands::up::caller::Caller,
-    project_id: Option<&str>,
-) -> Result<LocalProject> {
-    if let Some(id) = project_id {
-        return resolve_project(store, id);
-    }
-    current_project(store, caller)?.ok_or_else(|| {
-        anyhow!(
-            "Name a project: this command runs outside any project's chat or folder. `orx projects` lists their ids."
-        )
+impl std::error::Error for NotFound {}
+
+pub fn resolve_project(store: &Store, project_id: &str) -> Result<LocalProject> {
+    store.get_local_project(project_id)?.ok_or_else(|| {
+        NotFound(format!(
+            "Project {project_id} was not found. `orx projects` lists their ids."
+        ))
+        .into()
     })
 }
 
@@ -89,18 +85,20 @@ pub(crate) fn shown_run(
 
 pub fn resolve_experiment(store: &Store, exp_id: &str) -> Result<LocalExperiment> {
     store.get_local_experiment(exp_id)?.ok_or_else(|| {
-        anyhow!(
+        NotFound(format!(
             "Experiment {exp_id} was not found in the orx store at {}. Find local experiment ids with `orx project view`.",
             store.data_dir().display()
-        )
+        ))
+        .into()
     })
 }
 
 pub fn resolve_run(store: &Store, run_id: &str) -> Result<StoredRun> {
     crate::local::local_run(store, run_id)?.ok_or_else(|| {
-        anyhow!(
+        NotFound(format!(
             "Run {run_id} was not found in the orx store at {}. Find local run ids with `orx runs`.",
             store.data_dir().display()
-        )
+        ))
+        .into()
     })
 }

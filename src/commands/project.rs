@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use crate::commands::up::caller::Caller;
 use crate::error::{anyhow, Result};
 use crate::local::resolve::CURRENT_PROJECT;
-use crate::plane::local_plane::ApiClient;
+use crate::plane::local_plane::api;
 use crate::ProjectCommand;
 
 pub async fn run(args: crate::ProjectArgs) -> Result<()> {
@@ -16,10 +16,7 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
     };
     match args.command {
         ProjectCommand::View { project_id, all } => {
-            let viewed = ApiClient::discover()
-                .await?
-                .call(Method::GET, &route(project_id, "/experiments"), None)
-                .await?;
+            let viewed = api(Method::GET, &route(project_id, "/experiments"), None).await?;
             let project = &viewed["project"];
             let id = text(project, "id");
             println!("{} (local)", text(project, "name"));
@@ -89,10 +86,7 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
             if let Some(run_command) = run_command {
                 change["runCommand"] = json!(run_command);
             }
-            let edited = ApiClient::discover()
-                .await?
-                .call(Method::PATCH, &route(project_id, ""), Some(&change))
-                .await?;
+            let edited = api(Method::PATCH, &route(project_id, ""), Some(&change)).await?;
             let project = &edited["project"];
             println!("\u{2713} Project updated.");
             println!("  id:      {}", text(project, "id"));
@@ -119,11 +113,9 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
                 "logs": !no_logs,
                 "artifacts": !no_artifacts,
             });
-            let api = ApiClient::discover().await?;
             if publish {
-                let published = api
-                    .call(Method::POST, &route(project_id, "/publish"), Some(&options))
-                    .await?;
+                let published =
+                    api(Method::POST, &route(project_id, "/publish"), Some(&options)).await?;
                 let counts = &published["counts"];
                 println!(
                     "Published {}: {} ({} experiments, {} runs, {} chats). Anyone with the link can open it.",
@@ -140,9 +132,7 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
             if let Some(out) = out {
                 options["out"] = json!(out);
             }
-            let saved = api
-                .call(Method::POST, &route(project_id, "/share"), Some(&options))
-                .await?;
+            let saved = api(Method::POST, &route(project_id, "/share"), Some(&options)).await?;
             let counts = &saved["counts"];
             println!(
                 "Saved {} to {}: {} experiments, {} runs, {} chats.",
@@ -174,10 +164,7 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
                 ),
                 None => "in ~/OpenResearch".to_string(),
             };
-            let current = ApiClient::discover()
-                .await?
-                .call(Method::GET, &route(None, ""), None)
-                .await?;
+            let current = api(Method::GET, &route(None, ""), None).await?;
             let moves = if current["project"]["scratch"] == true {
                 "the repository moves there with your commits"
             } else {
@@ -192,10 +179,7 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
             Ok(())
         }
         ProjectCommand::Unpublish { project_id } => {
-            let unpublished = ApiClient::discover()
-                .await?
-                .call(Method::DELETE, &route(project_id, "/publish"), None)
-                .await?;
+            let unpublished = api(Method::DELETE, &route(project_id, "/publish"), None).await?;
             println!(
                 "Unpublished {}: {} no longer works.",
                 text(&unpublished["project"], "name"),
@@ -217,14 +201,12 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
                 ),
                 None => String::new(),
             };
-            let opened = ApiClient::discover()
-                .await?
-                .call(
-                    Method::POST,
-                    &format!("projects/import?{source}{folder}"),
-                    None,
-                )
-                .await?;
+            let opened = api(
+                Method::POST,
+                &format!("projects/import?{source}{folder}"),
+                None,
+            )
+            .await?;
             let project = &opened["project"];
             let counts = &opened["counts"];
             println!(

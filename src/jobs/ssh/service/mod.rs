@@ -17,7 +17,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{oneshot, Mutex, Semaphore};
 
 use super::SshTarget;
-use crate::error::{anyhow, Result};
+use crate::error::{anyhow, Context, Result};
 
 const VERSION: u32 = 1;
 const UPLOAD_CHUNK: usize = 256 * 1024;
@@ -124,30 +124,20 @@ async fn ask_active_runs() -> Result<ActiveRuns> {
         "http://127.0.0.1:{}/api/ssh-service/active-runs",
         server.port
     );
-    let response = crate::net::loopback_client()
-        .timeout(Duration::from_secs(30))
-        .build()?
-        .get(&url)
-        .bearer_auth(&server.token)
-        .send()
-        .await
-        .map_err(|error| anyhow!("Could not ask OpenResearch at {url} for active runs: {error}"))?;
-    let status = response.status();
-    let text = response.text().await.map_err(|error| {
-        anyhow!("Could not read OpenResearch's active runs from {url} ({status}): {error}")
-    })?;
-    if !status.is_success() {
-        let error = serde_json::from_str::<Value>(&text)
-            .ok()
-            .and_then(|body| body["error"].as_str().map(str::to_owned))
-            .unwrap_or(text);
-        return Err(anyhow!(
-            "OpenResearch answered {status} for active runs at {url}: {error}"
-        ));
+    async {
+        crate::net::loopback_client()
+            .timeout(Duration::from_secs(30))
+            .build()?
+            .get(&url)
+            .bearer_auth(&server.token)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await
     }
-    serde_json::from_str(&text).map_err(|error| {
-        anyhow!("OpenResearch answered active runs at {url} that this orx can't read: {error}")
-    })
+    .await
+    .with_context(|| format!("Could not ask OpenResearch at {url} for active runs"))
 }
 
 #[derive(Default)]

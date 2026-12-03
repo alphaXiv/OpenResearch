@@ -78,13 +78,11 @@ pub async fn run(args: crate::FeedbackArgs) -> Result<()> {
 }
 
 async fn reported_model(chat: &str) -> Result<Option<String>> {
-    let chat = crate::plane::local_plane::ApiClient::discover()
-        .await?
-        .call(
-            reqwest::Method::GET,
-            &format!("chat/sessions/{}", urlencoding::encode(chat)),
-            None,
-        )
-        .await?;
+    let chat = crate::plane::local_plane::api(
+        reqwest::Method::GET,
+        &format!("chat/sessions/{}", urlencoding::encode(chat)),
+        None,
+    )
+    .await?;
     Ok(chat["reportedModel"].as_str().map(str::to_owned))
 }

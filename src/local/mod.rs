@@ -179,10 +179,12 @@ pub fn disabled_lit_sources(
 }
 
 pub async fn disabled_lit_sources_here() -> Result<Vec<String>> {
-    let effective = crate::plane::local_plane::ApiClient::discover()
-        .await?
-        .call(reqwest::Method::GET, "settings/lit-sources/effective", None)
-        .await?;
+    let effective = crate::plane::local_plane::api(
+        reqwest::Method::GET,
+        "settings/lit-sources/effective",
+        None,
+    )
+    .await?;
     serde_json::from_value(effective["disabledLitSources"].clone()).map_err(|error| {
         anyhow!("OpenResearch answered literature sources this orx can't read: {error}")
     })

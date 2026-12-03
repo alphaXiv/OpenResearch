@@ -13,6 +13,7 @@ pub struct Run {
     pub id: String,
     pub experiment_id: String,
     pub status: String,
+    #[serde(deserialize_with = "live_if_null")]
     pub contact: crate::store::Contact,
     #[serde(default)]
     pub cancelling: bool,
@@ -25,6 +26,7 @@ pub struct Run {
     pub host: Option<String>,
     pub commit_sha: Option<String>,
     pub duration_secs: i64,
+    #[serde(default)]
     pub updated_display: String,
     pub result_markdown: Option<String>,
     pub cancel_reason: Option<String>,
@@ -34,6 +36,13 @@ pub struct Run {
     pub started_at: Option<i64>,
     #[serde(default)]
     pub exit_code: Option<i64>,
+}
+
+fn live_if_null<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<crate::store::Contact, D::Error> {
+    use serde::Deserialize as _;
+    Ok(Option::deserialize(deserializer)?.unwrap_or(crate::store::Contact::Live))
 }
 
 impl From<&StoredRun> for Run {

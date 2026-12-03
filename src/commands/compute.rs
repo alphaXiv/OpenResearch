@@ -1,4 +1,3 @@
-use super::up::compute_settings as settings;
 use crate::error::anyhow;
 use clap::{Args, Subcommand, ValueEnum};
 use serde_json::{json, Map, Value};
@@ -6,6 +5,7 @@ use serde_json::{json, Map, Value};
 use crate::client::{list_catalog, list_cpu_catalog, Disk};
 use crate::error::{require_credentials, Result};
 use crate::output::print_table;
+use crate::plane::local_plane::api;
 
 pub async fn run(args: crate::ComputeArgs) -> Result<()> {
     if let Some(command) = args.command {
@@ -483,13 +483,6 @@ impl ConfigureArgs {
     }
 }
 
-async fn call(method: reqwest::Method, path: &str, body: Option<&Value>) -> Result<Value> {
-    crate::plane::local_plane::ApiClient::discover()
-        .await?
-        .call(method, path, body)
-        .await
-}
-
 async fn set_default(
     backend: Option<&str>,
     flavor: Option<String>,
@@ -499,7 +492,7 @@ async fn set_default(
     if !machine {
         body["projectId"] = json!(crate::local::resolve::CURRENT_PROJECT);
     }
-    call(
+    api(
         reqwest::Method::POST,
         "settings/compute/default",
         Some(&body),
@@ -508,12 +501,75 @@ async fn set_default(
 }
 
 async fn configure(backend: Backend, body: &Value) -> Result<Value> {
-    call(
-        reqwest::Method::POST,
-        &format!("settings/compute/{}", backend.name()),
-        Some(body),
-    )
-    .await
+    use reqwest::Method;
+    let name = backend.name();
+    if body["clearCredentials"] == true {
+        let keys: &[&str] = match backend {
+            Backend::Hf => &["HF_TOKEN"],
+            Backend::Tinker => &["TINKER_API_KEY"],
+            Backend::Modal => &["MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET"],
+            _ => return Err(anyhow!("No saved credentials for {name}.")),
+        };
+        for key in keys {
+            api(Method::DELETE, &format!("settings/env/{key}"), None).await?;
+        }
+        let mut value = api(Method::GET, &format!("settings/{name}"), None)
+            .await
+            .unwrap_or_else(|error| json!({"error": error.to_string()}));
+        value["clearedSavedCredentials"] = json!(true);
+        return Ok(value);
+    }
+    match backend {
+        Backend::Ssh => {
+            if let Some(host) = body.get("defaultHost") {
+                api(
+                    Method::POST,
+                    "settings/ssh/default",
+                    Some(&json!({"host": host})),
+                )
+                .await?;
+            }
+            if ["container", "remoteRoot", "keepRemoteRuns"]
+                .iter()
+                .any(|key| body.get(*key).is_some())
+            {
+                let mut req = json!({"host": body["host"]});
+                for key in ["container", "remoteRoot", "keepRemoteRuns"] {
+                    if let Some(value) = body.get(key) {
+                        req[key] = value.clone();
+                    }
+                }
+                if body.get("container").is_none() {
+                    let saved = api(Method::GET, "settings/ssh", None).await?;
+                    req["container"] = saved["hosts"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .find(|saved| saved["host"] == body["host"])
+                        .map(|saved| saved["container"].clone())
+                        .unwrap_or(Value::Null);
+                }
+                api(Method::POST, "settings/ssh", Some(&req)).await?;
+            }
+            api(Method::GET, "settings/ssh", None).await
+        }
+        Backend::Hf => {
+            let mut value = Value::Null;
+            if let Some(token) = body.get("token") {
+                value = api(Method::POST, "settings/hf", Some(&json!({"token": token}))).await?;
+            }
+            if let Some(namespace) = body.get("namespace") {
+                value = api(
+                    Method::POST,
+                    "settings/hf/namespace",
+                    Some(&json!({"namespace": namespace})),
+                )
+                .await?;
+            }
+            Ok(value)
+        }
+        _ => api(Method::POST, &format!("settings/{name}"), Some(body)).await,
+    }
 }
 
 async fn run_command(command: ComputeCommand, json_output: bool) -> Result<()> {
@@ -540,7 +596,7 @@ async fn run_command(command: ComputeCommand, json_output: bool) -> Result<()> {
         ComputeCommand::Connect(ConnectArgs { check: args }) => check(&args, "connect").await?,
         ComputeCommand::Catalog(a) => return catalog(a, json_output).await,
         ComputeCommand::Status => {
-            call(
+            api(
                 reqwest::Method::GET,
                 &format!(
                     "settings/compute?projectId={}",
@@ -551,7 +607,7 @@ async fn run_command(command: ComputeCommand, json_output: bool) -> Result<()> {
             .await?
         }
         ComputeCommand::Show { backend } => {
-            call(
+            api(
                 reqwest::Method::GET,
                 &format!("settings/{}", backend.name()),
                 None,
@@ -571,7 +627,9 @@ async fn run_command(command: ComputeCommand, json_output: bool) -> Result<()> {
             configure(backend, &(*args).body()?).await?
         }
         ComputeCommand::SshConfig { command } => match command {
-            SshConfigCommand::Show => settings::read_ssh_config().await?,
+            SshConfigCommand::Show => {
+                api(reqwest::Method::GET, "settings/ssh/config", None).await?
+            }
             SshConfigCommand::Set {
                 file,
                 previous_file,
@@ -579,7 +637,15 @@ async fn run_command(command: ComputeCommand, json_output: bool) -> Result<()> {
                 if file == "-" && previous_file == "-" {
                     return Err(anyhow!("Only one input can use stdin."));
                 }
-                settings::write_ssh_config(read_input(&file)?, read_input(&previous_file)?).await?
+                api(
+                    reqwest::Method::PUT,
+                    "settings/ssh/config",
+                    Some(&json!({
+                        "content": read_input(&file)?,
+                        "previousContent": read_input(&previous_file)?,
+                    })),
+                )
+                .await?
             }
         },
         ComputeCommand::Instructions { command } => {
@@ -630,7 +696,7 @@ async fn check(args: &CheckArgs, action: &str) -> Result<Value> {
         return client.connect(body, prompt).await;
     }
     client
-        .json(
+        .call(
             reqwest::Method::POST,
             &format!("compute/{action}"),
             Some(&body),

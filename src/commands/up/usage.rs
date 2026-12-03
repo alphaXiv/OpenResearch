@@ -181,10 +181,12 @@ pub(super) struct AntigravityInvocation {
 pub(super) async fn record_antigravity_invocation(
     Json(invocation): Json<AntigravityInvocation>,
 ) -> ApiResult {
-    let recorded =
-        crate::commands::mcp::post_invocation(&invocation.payload).map_err(bad_request)?;
     blocking_api(move || {
-        recorded.record(&Store::open()?, invocation.execution_id.as_deref())?;
+        crate::commands::mcp::record_post_invocation(
+            &Store::open()?,
+            &invocation.payload,
+            invocation.execution_id.as_deref(),
+        )?;
         Ok(Json(json!({})))
     })
     .await

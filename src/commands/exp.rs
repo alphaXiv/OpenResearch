@@ -2,7 +2,7 @@ use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
 use crate::error::{anyhow, Result};
-use crate::plane::local_plane::ApiClient;
+use crate::plane::local_plane::{api, ApiClient};
 use crate::plane::Run;
 use crate::store::Store;
 use crate::{ExpCommand, ViewCommand};
@@ -19,10 +19,7 @@ pub async fn run(args: crate::ExpArgs) -> Result<()> {
         ExpCommand::View { command } => view(command).await,
         ExpCommand::Abandon { run } => {
             let path = format!("runs/{}/abandon", urlencoding::encode(&run));
-            ApiClient::discover()
-                .await?
-                .call(reqwest::Method::POST, &path, None)
-                .await?;
+            api(reqwest::Method::POST, &path, None).await?;
             println!(
                 "Run {run} abandoned; its cancel stays pending until the job is confirmed gone."
             );
@@ -48,10 +45,7 @@ pub async fn run(args: crate::ExpArgs) -> Result<()> {
                 "requestId": uuid::Uuid::new_v4().to_string(),
             });
             let path = format!("runs/{}/flag", urlencoding::encode(&run));
-            let accepted = ApiClient::discover()
-                .await?
-                .call(reqwest::Method::POST, &path, Some(&request))
-                .await?;
+            let accepted = api(reqwest::Method::POST, &path, Some(&request)).await?;
             let state = accepted["flag"]["state"].as_str().ok_or_else(|| {
                 anyhow!("OpenResearch did not return a state for flag {flag} on run {run}. Check it with `orx exp status <expId> --run {run}`.")
             })?;
@@ -103,14 +97,12 @@ pub async fn run(args: crate::ExpArgs) -> Result<()> {
         ExpCommand::Wake { exp_id } => wake(&exp_id).await,
         ExpCommand::Revise { exp_id, run } => {
             let path = format!("runs/{}/revise", urlencoding::encode(&run));
-            ApiClient::discover()
-                .await?
-                .call(
-                    reqwest::Method::POST,
-                    &path,
-                    Some(&serde_json::json!({ "experimentId": exp_id })),
-                )
-                .await?;
+            api(
+                reqwest::Method::POST,
+                &path,
+                Some(&serde_json::json!({ "experimentId": exp_id })),
+            )
+            .await?;
             println!(
                 "\u{2713} Run {run} shows as Revising until experiment {exp_id}'s next run starts or this turn ends."
             );
@@ -350,14 +342,11 @@ async fn status(exp_id: &str, scheduler: bool, run_id: Option<&str>, json: bool)
 }
 
 async fn cancel(exp_id: Option<String>, run: Option<String>, reason: Option<String>) -> Result<()> {
-    let client = ApiClient::discover().await?;
     let runs: Vec<Run> = match (&exp_id, &run) {
         (_, Some(id)) => {
             let path = format!("runs/{}/cancel", urlencoding::encode(id));
             let body = serde_json::json!({ "experimentId": exp_id, "reason": reason });
-            let cancelled = client
-                .call(reqwest::Method::POST, &path, Some(&body))
-                .await?;
+            let cancelled = api(reqwest::Method::POST, &path, Some(&body)).await?;
             if cancelled["alreadyTerminal"] == true {
                 return Err(anyhow!("Run {id} has already finished."));
             }
@@ -366,9 +355,7 @@ async fn cancel(exp_id: Option<String>, run: Option<String>, reason: Option<Stri
         (Some(exp_id), None) => {
             let path = format!("experiments/{}/cancel", urlencoding::encode(exp_id));
             let body = serde_json::json!({ "reason": reason });
-            let cancelled = client
-                .call(reqwest::Method::POST, &path, Some(&body))
-                .await?;
+            let cancelled = api(reqwest::Method::POST, &path, Some(&body)).await?;
             serde_json::from_value(cancelled["runs"].clone())?
         }
         (None, None) => return Err(anyhow!("Pass an experiment id or --run <id>.")),
@@ -391,10 +378,7 @@ async fn cancel(exp_id: Option<String>, run: Option<String>, reason: Option<Stri
 
 async fn wake(exp_id: &str) -> Result<()> {
     let path = format!("experiments/{}/wake", urlencoding::encode(exp_id));
-    let woken = ApiClient::discover()
-        .await?
-        .call(reqwest::Method::POST, &path, None)
-        .await?;
+    let woken = api(reqwest::Method::POST, &path, None).await?;
     let run = woken["runId"].as_str().unwrap_or_default();
     match woken["outcome"].as_str() {
         Some("cancelled") => println!("Run {run} was cancelled; no wake-up scheduled."),
@@ -421,18 +405,15 @@ fn experiment(answer: &serde_json::Value) -> Result<crate::local::model::LocalEx
 }
 
 async fn desc(exp_id: &str, set: Option<String>) -> Result<()> {
-    let client = ApiClient::discover().await?;
     let path = experiment_path(exp_id);
     match set {
         Some(description) => {
             let body = serde_json::json!({ "description": description });
-            client
-                .call(reqwest::Method::PATCH, &path, Some(&body))
-                .await?;
+            api(reqwest::Method::PATCH, &path, Some(&body)).await?;
             println!("\u{2713} Description saved.");
         }
         None => {
-            let exp = experiment(&client.call(reqwest::Method::GET, &path, None).await?)?;
+            let exp = experiment(&api(reqwest::Method::GET, &path, None).await?)?;
             match exp.description.as_deref().filter(|d| !d.trim().is_empty()) {
                 Some(d) => println!("{d}"),
                 None => eprintln!(
@@ -559,10 +540,7 @@ async fn view(command: ViewCommand) -> Result<()> {
                 .as_deref()
                 .unwrap_or(crate::local::resolve::SHOWN_RUN);
             let path = format!("runs/{}/view/show", urlencoding::encode(run_id));
-            let report = ApiClient::discover()
-                .await?
-                .call(reqwest::Method::GET, &path, None)
-                .await?;
+            let report = api(reqwest::Method::GET, &path, None).await?;
             let text = report["text"].as_str().ok_or_else(|| anyhow!("Run {run_id}'s view response has no description. Restart `orx up` and retry `orx exp view show {run_id}`."))?;
             println!("{text}");
             Ok(())
@@ -591,10 +569,7 @@ async fn view(command: ViewCommand) -> Result<()> {
                 "patternFile": shown(&pattern),
             });
             let path = format!("runs/{}/view/check", urlencoding::encode(&run_id));
-            let report = ApiClient::discover()
-                .await?
-                .call(reqwest::Method::POST, &path, Some(&body))
-                .await?;
+            let report = api(reqwest::Method::POST, &path, Some(&body)).await?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&report)?);
                 return Ok(());
@@ -603,21 +578,6 @@ async fn view(command: ViewCommand) -> Result<()> {
             Ok(())
         }
     }
-}
-
-async fn answer(request: reqwest::RequestBuilder) -> Result<serde_json::Value> {
-    let response = request.send().await?;
-    let status = response.status();
-    let body: serde_json::Value = response.json().await.unwrap_or_default();
-    if status.is_success() {
-        return Ok(body);
-    }
-    Err(anyhow!(
-        "{}",
-        body["error"]
-            .as_str()
-            .map_or_else(|| format!("orx up answered {status}"), str::to_owned)
-    ))
 }
 
 fn checked(report: &serde_json::Value) -> String {
@@ -745,10 +705,7 @@ fn checked(report: &serde_json::Value) -> String {
 async fn set_view(exp_id: &str, body: serde_json::Value) -> Result<serde_json::Value> {
     let client = crate::plane::local_plane::ApiClient::discover().await?;
     let path = format!("experiments/{}/view", urlencoding::encode(exp_id));
-    let current = client
-        .api_request(reqwest::Method::HEAD, &path)
-        .send()
-        .await?;
+    let current = client.request(reqwest::Method::HEAD, &path).send().await?;
     if current.status() == reqwest::StatusCode::NOT_FOUND {
         return Err(anyhow!("Experiment {exp_id} not found."));
     }
@@ -760,18 +717,15 @@ async fn set_view(exp_id: &str, body: serde_json::Value) -> Result<serde_json::V
             anyhow!("orx up did not return an ETag for experiment {exp_id}'s run view.")
         })?;
     let request = client
-        .api_request(reqwest::Method::PUT, &path)
+        .request(reqwest::Method::PUT, &path)
         .header(reqwest::header::IF_MATCH, etag)
         .json(&body);
-    answer(request).await
+    crate::plane::local_plane::answer(request.send().await?).await
 }
 
 async fn view_get(exp_id: &str, json: bool) -> Result<()> {
     let path = format!("experiments/{}/view", urlencoding::encode(exp_id));
-    let described = ApiClient::discover()
-        .await?
-        .call(reqwest::Method::GET, &path, None)
-        .await?;
+    let described = api(reqwest::Method::GET, &path, None).await?;
     if json {
         println!("{}", serde_json::to_string_pretty(&described)?);
         return Ok(());
@@ -813,14 +767,12 @@ async fn view_get(exp_id: &str, json: bool) -> Result<()> {
 
 async fn archive(exp_id: &str, direction: &str, archived: bool) -> Result<()> {
     let body = serde_json::json!({ "direction": direction, "archived": archived });
-    let changed = ApiClient::discover()
-        .await?
-        .call(
-            reqwest::Method::PATCH,
-            &format!("{}/archive", experiment_path(exp_id)),
-            Some(&body),
-        )
-        .await?;
+    let changed = api(
+        reqwest::Method::PATCH,
+        &format!("{}/archive", experiment_path(exp_id)),
+        Some(&body),
+    )
+    .await?;
     let count = changed["ids"].as_array().map(Vec::len).ok_or_else(|| {
         anyhow!("OpenResearch archived {exp_id}'s experiments but did not say which. Check them with `orx project view`.")
     })?;
@@ -832,10 +784,7 @@ async fn archive(exp_id: &str, direction: &str, archived: bool) -> Result<()> {
 }
 
 async fn delete(exp_id: &str) -> Result<()> {
-    let deleted = ApiClient::discover()
-        .await?
-        .call(reqwest::Method::DELETE, &experiment_path(exp_id), None)
-        .await?;
+    let deleted = api(reqwest::Method::DELETE, &experiment_path(exp_id), None).await?;
     let exp = experiment(&deleted)?;
     let runs = deleted["runs"].as_u64().ok_or_else(|| {
         anyhow!("OpenResearch deleted experiment {exp_id} but did not say how many runs it had.")
@@ -854,14 +803,12 @@ async fn delete(exp_id: &str) -> Result<()> {
 
 async fn reparent(exp_id: &str, parent: Option<String>) -> Result<()> {
     let body = serde_json::json!({ "parent": parent });
-    let moved = ApiClient::discover()
-        .await?
-        .call(
-            reqwest::Method::PATCH,
-            &experiment_path(exp_id),
-            Some(&body),
-        )
-        .await?;
+    let moved = api(
+        reqwest::Method::PATCH,
+        &experiment_path(exp_id),
+        Some(&body),
+    )
+    .await?;
     let exp = experiment(&moved)?;
     println!(
         "Moved {} ({}) from {} to {}.",

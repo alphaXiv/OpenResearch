@@ -15,15 +15,13 @@ pub(crate) async fn noted(note: &str) -> Result<String> {
     let chat = crate::local::chat::launching_chat_session().ok_or_else(|| {
         anyhow!("`orx milestone` notes a milestone in the status report of the chat it runs in; run it from the agent's shell in an OpenResearch chat.")
     })?;
-    let path = format!("v2/chats/{}/milestone", urlencoding::encode(&chat));
-    let answer = crate::plane::local_plane::ApiClient::discover()
-        .await?
-        .call(
-            reqwest::Method::POST,
-            &path,
-            Some(&serde_json::json!({ "note": note })),
-        )
-        .await?;
+    let path = format!("chat/sessions/{}/milestone", urlencoding::encode(&chat));
+    let answer = crate::plane::local_plane::api(
+        reqwest::Method::POST,
+        &path,
+        Some(&serde_json::json!({ "note": note })),
+    )
+    .await?;
     let answer: Answer = serde_json::from_value(answer.clone()).map_err(|_| {
         anyhow!("This chat's `orx up` answered `{answer}`, which this orx can't read, so the milestone may not have been noted.")
     })?;

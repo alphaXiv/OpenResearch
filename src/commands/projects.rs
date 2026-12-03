@@ -1,11 +1,8 @@
 use crate::error::Result;
-use crate::plane::local_plane::ApiClient;
+use crate::plane::local_plane::api;
 
 pub async fn run(args: crate::ProjectsArgs) -> Result<()> {
-    let listed = ApiClient::discover()
-        .await?
-        .call(reqwest::Method::GET, "projects", None)
-        .await?;
+    let listed = api(reqwest::Method::GET, "projects", None).await?;
     let projects: Vec<&serde_json::Value> = listed["projects"]
         .as_array()
         .into_iter()

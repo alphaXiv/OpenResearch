@@ -7,14 +7,12 @@ use crate::store::{LaunchSpec, StoredRun};
 const PORT: u16 = 6006;
 
 pub async fn run(args: crate::TensorboardArgs) -> Result<()> {
-    let found = crate::plane::local_plane::ApiClient::discover()
-        .await?
-        .call(
-            reqwest::Method::GET,
-            &format!("runs/{}/tensorboard", urlencoding::encode(&args.run_id)),
-            None,
-        )
-        .await?;
+    let found = crate::plane::local_plane::api(
+        reqwest::Method::GET,
+        &format!("runs/{}/tensorboard", urlencoding::encode(&args.run_id)),
+        None,
+    )
+    .await?;
     let dir = found["dir"].as_str().ok_or_else(|| {
         anyhow!(
             "OpenResearch did not say where run {}'s files are.",

@@ -15,14 +15,12 @@ pub async fn run(args: crate::MetricsArgs) -> Result<()> {
         .iter()
         .map(|(key, value)| format!("{key}={}", urlencoding::encode(value)))
         .collect();
-    let answered = crate::plane::local_plane::ApiClient::discover()
-        .await?
-        .call(
-            reqwest::Method::GET,
-            &format!("trackio/metrics?{}", query.join("&")),
-            None,
-        )
-        .await?;
+    let answered = crate::plane::local_plane::api(
+        reqwest::Method::GET,
+        &format!("trackio/metrics?{}", query.join("&")),
+        None,
+    )
+    .await?;
     let mut reports = Vec::new();
     let mut text = Vec::new();
     for entry in answered["runs"].as_array().into_iter().flatten() {

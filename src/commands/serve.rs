@@ -223,10 +223,7 @@ async fn runs(id: Option<&str>) -> Result<Vec<serde_json::Value>> {
         Some(id) => format!("runs?run={}", urlencoding::encode(id)),
         None => "runs".to_owned(),
     };
-    let mut listed = crate::plane::local_plane::ApiClient::discover()
-        .await?
-        .json(reqwest::Method::GET, &path, None)
-        .await?;
+    let mut listed = crate::plane::local_plane::api(reqwest::Method::GET, &path, None).await?;
     let mut runs: Vec<serde_json::Value> = serde_json::from_value(listed["runs"].take())?;
     runs.truncate(200);
     Ok(runs)

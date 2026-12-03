@@ -332,7 +332,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         live_events.emit_event(name, data)
     }));
 
-    let app = router(state.clone(), remote_auth.clone(), reach)
+    let app = router(state.clone(), api.clone(), remote_auth.clone(), reach)
         .into_make_service_with_connect_info::<SocketAddr>();
     let url = format!("http://127.0.0.1:{actual_port}");
     crate::commands::remote_host::ServerDescriptor {
@@ -1032,7 +1032,12 @@ fn launch_admission(
     })
 }
 
-fn router(state: AppState, remote_auth: Option<RemoteAuth>, reach: up_remote::Reach) -> Router {
+fn router(
+    state: AppState,
+    api: Arc<api_v2::Api>,
+    remote_auth: Option<RemoteAuth>,
+    reach: up_remote::Reach,
+) -> Router {
     let app = Router::new()
         .route("/api/health", get(health))
         .route("/api/search", get(search::search))
@@ -1323,7 +1328,6 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>, reach: up_remote::Re
         .route("/api/settings/trackio/preflight", post(trackio_preflight))
         .route("/api/settings/compute", get(compute_settings))
         .route("/api/settings/compute/default", post(set_compute_default))
-        .route("/api/settings/compute/{backend}", post(configure_backend))
         .route("/api/settings/local", get(local_machine_settings))
         .route("/api/settings/openresearch", get(openresearch_settings))
         .route("/api/account/openresearch", get(openresearch_account))
@@ -1586,7 +1590,7 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>, reach: up_remote::Re
         .fallback(spa)
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .with_state(state);
-    server_router(app.merge(api_v2::router()), remote_auth, reach)
+    server_router(app.merge(api_v2::routes(api)), remote_auth, reach)
 }
 
 fn server_router(app: Router, remote_auth: Option<RemoteAuth>, reach: up_remote::Reach) -> Router {
@@ -1731,6 +1735,9 @@ impl From<crate::error::Error> for ApiError {
     fn from(err: crate::error::Error) -> Self {
         if crate::store::is_db_locked(&err) {
             return Self(StatusCode::SERVICE_UNAVAILABLE, DB_BUSY.into());
+        }
+        if err.is::<local::resolve::NotFound>() {
+            return Self(StatusCode::NOT_FOUND, err.to_string());
         }
         Self(StatusCode::INTERNAL_SERVER_ERROR, err.to_string())
     }
@@ -2531,7 +2538,6 @@ async fn create_project(
     State(state): State<AppState>,
     Json(req): Json<CreateProjectReq>,
 ) -> ApiResult {
-    reject_if_moving(&state)?;
     let create_admission = state.admit_project("__project_create__")?;
     let name = req.name.trim().to_string();
     if name.is_empty() {
@@ -2617,17 +2623,9 @@ pub(crate) fn caller_project(
     id: &str,
 ) -> std::result::Result<local::model::LocalProject, ApiError> {
     if id != local::resolve::CURRENT_PROJECT {
-        return store.get_local_project(id)?.ok_or_else(|| {
-            ApiError(
-                StatusCode::NOT_FOUND,
-                format!("Project {id} was not found. `orx projects` lists their ids."),
-            )
-        });
+        return Ok(local::resolve::resolve_project(store, id)?);
     }
-    if caller.chat_session_id.is_none() {
-        caller.cwd().map_err(bad_request)?;
-    }
-    local::resolve::current_project(store, caller)?.ok_or_else(|| {
+    current_project_of(store, caller)?.ok_or_else(|| {
         bad_request(
             "Name a project: this command runs outside any project's chat or folder. `orx projects` lists their ids.",
         )
@@ -2640,7 +2638,6 @@ async fn get_project(caller: caller::Caller, Path(id): Path<String>) -> ApiResul
 }
 
 async fn create_scratch_project(State(state): State<AppState>) -> ApiResult {
-    reject_if_moving(&state)?;
     let _admission = state.admit_project("__project_create__")?;
     let creation_guard = state.project_creation_lock.clone().lock_owned().await;
     let project = tokio::task::spawn_blocking(move || {
@@ -2779,7 +2776,6 @@ async fn initialize_project_git(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult {
-    reject_if_moving(&state)?;
     let _admission = state.admit_project(&id)?;
     let _lock = project_publication_lock(&state, &id).await;
     let _creation_guard = state.project_creation_lock.lock().await;
@@ -2930,7 +2926,6 @@ async fn enable_project_github(
     Path(id): Path<String>,
     Json(req): Json<EnableProjectGithubReq>,
 ) -> ApiResult {
-    reject_if_moving(&state)?;
     let _admission = state.admit_project(&id)?;
     let _lock = project_publication_lock(&state, &id).await;
     let store = Store::open()?;
@@ -2955,7 +2950,6 @@ async fn disable_project_github(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult {
-    reject_if_moving(&state)?;
     let _admission = state.admit_project(&id)?;
     let _lock = project_publication_lock(&state, &id).await;
     let store = Store::open()?;
@@ -2972,7 +2966,6 @@ async fn disable_project_github(
 }
 
 async fn push_project_github(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
-    reject_if_moving(&state)?;
     let _admission = state.admit_project(&id)?;
     let _lock = project_publication_lock(&state, &id).await;
     let project = Store::open()?
@@ -3022,12 +3015,9 @@ async fn share_project(
     Path(id): Path<String>,
     Json(mut req): Json<ShareProjectReq>,
 ) -> std::result::Result<axum::response::Response, ApiError> {
-    reject_if_moving(&state)?;
-    let id = caller_project(&Store::open()?, &caller, &id)?.id;
+    let project = caller_project(&Store::open()?, &caller, &id)?;
+    let id = project.id.clone();
     let admission = state.admit_project(&id)?;
-    let project = Store::open()?
-        .get_local_project(&id)?
-        .ok_or_else(|| not_found("project"))?;
     if req.save || req.out.is_some() {
         let out = req
             .out
@@ -3123,12 +3113,9 @@ async fn publish_project_link(
     Json(req): Json<ShareProjectReq>,
 ) -> std::result::Result<Response, ApiError> {
     let creds = openresearch_credentials().await?;
-    reject_if_moving(&state)?;
-    let id = caller_project(&Store::open()?, &caller, &id)?.id;
+    let project = caller_project(&Store::open()?, &caller, &id)?;
+    let id = project.id.clone();
     let admission = state.admit_project(&id)?;
-    let project = Store::open()?
-        .get_local_project(&id)?
-        .ok_or_else(|| not_found("project"))?;
     run_operation(
         &state.operations,
         query.background,
@@ -3186,12 +3173,9 @@ async fn unpublish_project_link(
     Path(id): Path<String>,
 ) -> ApiResult {
     let creds = openresearch_credentials().await?;
-    reject_if_moving(&state)?;
-    let id = caller_project(&Store::open()?, &caller, &id)?.id;
+    let project = caller_project(&Store::open()?, &caller, &id)?;
+    let id = project.id.clone();
     let _admission = state.admit_project(&id)?;
-    let project = Store::open()?
-        .get_local_project(&id)?
-        .ok_or_else(|| not_found("project"))?;
     let link = crate::client::find_published_project(&creds, &id)
         .await
         .map_err(bad_request)?
@@ -3352,7 +3336,6 @@ async fn import_shared_project(
     body: axum::body::Body,
 ) -> std::result::Result<Response, ApiError> {
     use futures::StreamExt;
-    reject_if_moving(&state)?;
     let admission = state.admit_project("__project_create__")?;
     let (file, slug, staged) = match (query.file, query.shared) {
         (Some(file), _) => {
@@ -3589,7 +3572,6 @@ async fn update_project(
     Path(id): Path<String>,
     Json(req): Json<UpdateProjectReq>,
 ) -> ApiResult {
-    reject_if_moving(&state)?;
     let id = caller_project(&Store::open()?, &caller, &id)?.id;
     let _admission = state.admit_project(&id)?;
     if req.name.is_none() && req.run_command.is_none() && req.icon.is_none() {
@@ -3761,21 +3743,6 @@ struct ArchiveExperimentRequest {
     archived: bool,
 }
 
-fn find_experiment(
-    store: &Store,
-    id: &str,
-) -> std::result::Result<local::model::LocalExperiment, ApiError> {
-    store.get_local_experiment(id)?.ok_or_else(|| {
-        ApiError(
-            StatusCode::NOT_FOUND,
-            format!(
-                "Experiment {id} was not found in the orx store at {}. Find local experiment ids with `orx project view`.",
-                store.data_dir().display()
-            ),
-        )
-    })
-}
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CreateExperimentReq {
@@ -3793,8 +3760,7 @@ async fn create_experiment(
     caller: caller::Caller,
     Json(req): Json<CreateExperimentReq>,
 ) -> ApiResult {
-    reject_if_moving(&state)?;
-    tokio::task::spawn_blocking(move || -> ApiResult {
+    blocking_api(move || {
         let store = Store::open()?;
         let project = caller_project(&store, &caller, &id)?;
         let _admission = state.admit_project(&project.id)?;
@@ -3848,12 +3814,13 @@ async fn create_experiment(
         })))
     })
     .await
-    .map_err(|e| ApiError::from(anyhow!("Request worker failed: {e}")))?
 }
 
 async fn get_experiment(Path(id): Path<String>) -> ApiResult {
     let store = Store::open()?;
-    Ok(Json(json!({ "experiment": find_experiment(&store, &id)? })))
+    Ok(Json(
+        json!({ "experiment": local::resolve::resolve_experiment(&store, &id)? }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -3869,13 +3836,12 @@ async fn update_experiment(
     Path(id): Path<String>,
     Json(req): Json<UpdateExperimentReq>,
 ) -> ApiResult {
-    reject_if_moving(&state)?;
     if req.description.is_none() && req.parent.is_none() {
         return Err(bad_request("nothing to update: pass description or parent"));
     }
-    tokio::task::spawn_blocking(move || -> ApiResult {
+    blocking_api(move || {
         let store = Store::open()?;
-        let project_id = find_experiment(&store, &id)?.project_id;
+        let project_id = local::resolve::resolve_experiment(&store, &id)?.project_id;
         let _admission = state.admit_project(&project_id)?;
         let previous_parent = match &req.parent {
             Some(parent) => {
@@ -3886,17 +3852,16 @@ async fn update_experiment(
             None => None,
         };
         if let Some(description) = req.description {
-            let mut experiment = find_experiment(&store, &id)?;
+            let mut experiment = local::resolve::resolve_experiment(&store, &id)?;
             experiment.description = Some(description);
             store.update_local_experiment(&experiment)?;
         }
         Ok(Json(json!({
-            "experiment": find_experiment(&store, &id)?,
+            "experiment": local::resolve::resolve_experiment(&store, &id)?,
             "previousParentId": previous_parent,
         })))
     })
     .await
-    .map_err(|e| ApiError::from(anyhow!("Request worker failed: {e}")))?
 }
 
 async fn set_experiment_archive(
@@ -3904,7 +3869,6 @@ async fn set_experiment_archive(
     Path(id): Path<String>,
     Json(request): Json<ArchiveExperimentRequest>,
 ) -> ApiResult {
-    reject_if_moving(&state)?;
     let direction = match request.direction.as_str() {
         "ancestors" => local::experiments::ArchiveDirection::Ancestors,
         "descendants" => local::experiments::ArchiveDirection::Descendants,
@@ -3918,19 +3882,18 @@ async fn set_experiment_archive(
         }
     };
     let mut store = Store::open()?;
-    let project_id = find_experiment(&store, &id)?.project_id;
+    let project_id = local::resolve::resolve_experiment(&store, &id)?.project_id;
     let _admission = state.admit_project(&project_id)?;
     let ids = local::experiments::set_archived(&mut store, &id, direction, request.archived)?;
     Ok(Json(json!({ "ids": ids })))
 }
 
 async fn delete_experiment(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
-    reject_if_moving(&state)?;
     let chat = state.chat.clone();
     let (response, chats) =
         tokio::task::spawn_blocking(move || -> std::result::Result<_, ApiError> {
             let store = Store::open()?;
-            let experiment = find_experiment(&store, &id)?;
+            let experiment = local::resolve::resolve_experiment(&store, &id)?;
             let _admission = state.admit_project(&experiment.project_id)?;
             let mut chats = HashSet::new();
             for run in store.list_runs_by_experiment(&id)? {
@@ -4008,15 +3971,7 @@ async fn list_project_runs(
 
 async fn run_tensorboard(Path(id): Path<String>) -> ApiResult {
     let store = Store::open()?;
-    let run = local::local_run(&store, &id)?.ok_or_else(|| {
-        ApiError(
-            StatusCode::NOT_FOUND,
-            format!(
-                "Run {id} was not found in the orx store at {}. Find local run ids with `orx runs`.",
-                store.data_dir().display()
-            ),
-        )
-    })?;
+    let run = local::resolve::resolve_run(&store, &id)?;
     let launch = store
         .engine_run_state(&run.id)?
         .and_then(|state| state.launch);
@@ -4031,78 +3986,6 @@ async fn run_tensorboard(Path(id): Path<String>) -> ApiResult {
 
 async fn compute_backends() -> Json<Value> {
     Json(json!({ "backends": crate::compute::capabilities() }))
-}
-
-#[derive(Debug, Deserialize, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct CreateRunReq {
-    invocation_context: Option<String>,
-    #[serde(default)]
-    telemetry_suppressed: bool,
-    experiment_id: String,
-    backend: Option<String>,
-    cpus: Option<u32>,
-    mem: Option<String>,
-    partition: Option<String>,
-    qos: Option<String>,
-    nodelist: Option<String>,
-    constraint: Option<String>,
-    exclude: Option<String>,
-    #[serde(default)]
-    sbatch_args: Vec<String>,
-    flavor: Option<String>,
-    host: Option<String>,
-    container: Option<String>,
-    #[serde(default)]
-    no_container: bool,
-    manifest: Option<String>,
-    image: Option<String>,
-    timeout: Option<String>,
-    org: Option<String>,
-    provider: Option<String>,
-    disk: Option<i64>,
-    #[serde(default)]
-    force: bool,
-    chat_session_id: Option<String>,
-    agent_origin: Option<String>,
-    caller_config_dir: Option<std::path::PathBuf>,
-}
-
-impl CreateRunReq {
-    fn into_run_args(self) -> crate::ExpRunArgs {
-        crate::ExpRunArgs {
-            estimate: false,
-            invocation_context: self.invocation_context,
-            telemetry_suppressed: self.telemetry_suppressed,
-            exp_id: self.experiment_id,
-            disk: self.disk,
-            provider: self.provider,
-            backend: self.backend,
-            flavor: self.flavor,
-            org: self.org,
-            host: self.host,
-            container: self.container,
-            no_container: self.no_container,
-            manifest: self.manifest,
-            image: self.image,
-            timeout: self.timeout,
-            cpus: self.cpus,
-            mem: self.mem,
-            partition: self.partition,
-            qos: self.qos,
-            nodelist: self.nodelist,
-            constraint: self.constraint,
-            exclude: self.exclude,
-            sbatch_args: self.sbatch_args,
-            force: self.force,
-            chat_session_id: self.chat_session_id,
-            agent_origin: self.agent_origin,
-            codex_thread_id: None,
-            caller_config_dir: self.caller_config_dir,
-            caller_python_overrides: Default::default(),
-            caller_compute_settings: None,
-        }
-    }
 }
 
 pub(crate) fn absolute_config_dir() -> std::path::PathBuf {
@@ -4233,15 +4116,16 @@ pub(crate) async fn require_caller_settings(
     ))
 }
 
-async fn create_run(Json(req): Json<CreateRunReq>) -> ApiResult {
+async fn create_run(Json(args): Json<crate::ExpRunArgs>) -> ApiResult {
     let store = Store::open()?;
-    store
-        .get_local_experiment(&req.experiment_id)?
-        .ok_or_else(|| not_found("experiment"))?;
-    let run = api_v2::launch(req.into_run_args())
-        .await
-        .map_err(bad_request)?;
-    Ok(Json(json!({ "run": ApiRun::new(&store, &run)? })))
+    let experiment = local::resolve::resolve_experiment(&store, &args.exp_id)?;
+    let (run, backend, warnings) = api_v2::launch(args).await.map_err(bad_request)?;
+    Ok(Json(json!({
+        "run": ApiRun::new(&store, &run)?,
+        "backend": backend,
+        "warnings": warnings,
+        "demoRunLabel": local::demo::run_label(&experiment),
+    })))
 }
 
 async fn get_run(Path(id): Path<String>) -> ApiResult {
@@ -6016,7 +5900,6 @@ async fn manage_artifact_file(
     Path(id): Path<String>,
     Json(req): Json<ManageFileReq>,
 ) -> ApiResult {
-    reject_if_moving(&state)?;
     blocking_api(move || {
         let _admission = state.admit_project(&id)?;
         let store = Store::open()?;
@@ -6045,7 +5928,6 @@ async fn reveal_artifact_file(
     Path(id): Path<String>,
     Json(req): Json<ArtifactRevealReq>,
 ) -> ApiResult {
-    reject_if_moving(&state)?;
     blocking_api(move || {
         let _admission = state.admit_project(&id)?;
         let store = Store::open()?;
@@ -6066,7 +5948,6 @@ async fn delete_artifact(
     Path(id): Path<String>,
     Query(q): Query<ArtifactPathQuery>,
 ) -> ApiResult {
-    reject_if_moving(&state)?;
     blocking_api(move || {
         let _admission = state.admit_project(&id)?;
         let store = Store::open()?;
@@ -6177,7 +6058,7 @@ pub(crate) async fn track_active(request: axum::extract::Request, next: Next) ->
         .unwrap_or(path);
     if matches!(
         path,
-        "/api/events" | "/api/v2/events" | "/api/v2/hello" | "/api/internal/permissions"
+        "/api/events" | "/api/run-events" | "/api/v2/hello" | "/api/internal/permissions"
     ) {
         return next.run(request).await;
     }
@@ -6876,7 +6757,7 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
         return ApiError(StatusCode::CONFLICT, error.to_string()).into_response();
     }
     let (move_store, move_lock) = match Store::open().and_then(|store| {
-        let lock = store.acquire_data_dir_move_lock()?;
+        let lock = crate::store::acquire_data_dir_move_lock()?;
         Ok((store, lock))
     }) {
         Ok(claim) => claim,
@@ -10967,7 +10848,6 @@ async fn create_chat_session(
     State(state): State<AppState>,
     Json(mut req): Json<CreateChatSessionReq>,
 ) -> ApiResult {
-    reject_if_moving(&state)?;
     let _admission = state.admit_project(&req.project_id)?;
     let store = Store::open()?;
     let project = store

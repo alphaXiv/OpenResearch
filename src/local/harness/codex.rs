@@ -281,15 +281,6 @@ fn codex_used_tokens(usage: Option<&Value>) -> Option<u64> {
     (total > 0).then_some(total)
 }
 
-fn token_count_usage(info: &Value) -> (Option<u64>, Option<u64>) {
-    let usage = info
-        .get("last_token_usage")
-        .filter(|v| !v.is_null())
-        .or_else(|| info.get("total_token_usage"));
-    let window = info.get("model_context_window").and_then(Value::as_u64);
-    (codex_used_tokens(usage), window)
-}
-
 const CODEX_REASONING_LEVELS: [&str; 4] = ["low", "medium", "high", "xhigh"];
 
 async fn codex_model_list(bin: &Path, home: Option<&Path>) -> Option<Value> {
@@ -1196,10 +1187,7 @@ impl Codex {
                 );
             } else {
                 info.supports_steering = !snapshot
-                    && app_server_supported(Some(
-                        catalog_answered || parsed.is_some_and(|v| v >= MIN_APP_SERVER_VERSION),
-                    ))
-                    .await;
+                    && (catalog_answered || parsed.is_some_and(|v| v >= MIN_APP_SERVER_VERSION));
             }
         } else if info.install_broken {
             info.agent_note = Some(info.broken_note("Reinstall it"));
@@ -1259,7 +1247,7 @@ impl Harness for Codex {
         let Some(thread_id) = ctx.native_session_id.as_deref() else {
             return Ok(CompactOutcome::Fallback);
         };
-        if !app_server_supported(None).await {
+        if !app_server_supported().await {
             return Ok(CompactOutcome::Fallback);
         }
         if let Some(profile) = &ctx.profile {
@@ -1422,7 +1410,7 @@ impl Harness for Codex {
     }
 
     async fn run_turn(&self, ctx: &mut TurnCtx) -> TurnResult {
-        if ctx.resume.is_none() && !app_server_supported(None).await {
+        if ctx.resume.is_none() && !app_server_supported().await {
             ctx.mark_delivery(DeliveryState::NotSent);
             return Err(TurnFailure::adapter(
                 anyhow!("OpenResearch needs Codex 0.144 or newer. Update Codex, then send the message again."),
@@ -1692,23 +1680,23 @@ fn installed_plugin_skills_dirs(home: &Path, inventory: &Value) -> Vec<(String, 
 
 const MIN_APP_SERVER_VERSION: (u64, u64, u64) = (0, 144, 0);
 
-async fn app_server_supported(known: Option<bool>) -> bool {
-    static SUPPORTED: tokio::sync::OnceCell<bool> = tokio::sync::OnceCell::const_new();
-    *SUPPORTED
-        .get_or_init(|| async move {
-            match known {
-                Some(known) => known,
-                None => match find_codex() {
-                    Some(bin) => bin_version(&bin)
-                        .await
-                        .as_deref()
-                        .and_then(parse_version)
-                        .is_some_and(|v| v >= MIN_APP_SERVER_VERSION),
-                    None => false,
-                },
-            }
-        })
-        .await
+async fn app_server_supported() -> bool {
+    static SUPPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if SUPPORTED.load(std::sync::atomic::Ordering::Relaxed) {
+        return true;
+    }
+    let supported = match find_codex() {
+        Some(bin) => bin_version(&bin)
+            .await
+            .as_deref()
+            .and_then(parse_version)
+            .is_some_and(|v| v >= MIN_APP_SERVER_VERSION),
+        None => false,
+    };
+    if supported {
+        SUPPORTED.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    supported
 }
 
 fn codex_policies(

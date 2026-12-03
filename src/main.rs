@@ -722,7 +722,9 @@ pub enum ViewCommand {
 }
 
 #[derive(Args, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ExpRunArgs {
+    #[serde(rename = "experimentId")]
     pub exp_id: String,
     /// Estimate stage and total duration from the parent, and their cost on the chosen compute,
     /// without launching a run.
@@ -781,6 +783,7 @@ pub struct ExpRunArgs {
     pub container: Option<String>,
     /// Run directly on the SSH host, overriding its saved container.
     #[arg(long)]
+    #[serde(default)]
     pub no_container: bool,
     /// Repo-relative path to the k8s manifest on the experiment branch (with
     /// `--backend k8s`; default .orx/k8s.yaml). The manifest declares the run's
@@ -841,6 +844,7 @@ pub struct ExpRunArgs {
     pub sbatch_args: Vec<String>,
     /// Launch even when another run is already in flight for this experiment.
     #[arg(long)]
+    #[serde(default)]
     pub force: bool,
     /// Internal attribution forwarded through the local orx up API.
     #[arg(skip)]
@@ -855,6 +859,7 @@ pub struct ExpRunArgs {
     #[serde(default)]
     pub codex_thread_id: Option<String>,
     #[arg(skip)]
+    #[serde(default)]
     pub telemetry_suppressed: bool,
     /// The caller's compute settings, which must be the server's.
     #[arg(skip)]
@@ -1774,39 +1779,8 @@ async fn dispatch(command: Command) -> error::Result<()> {
 }
 
 fn command_uses_lifecycle_lock(command: &Command) -> bool {
-    !matches!(
+    matches!(
         command,
-        Command::Projects(_)
-            | Command::Project(_)
-            | Command::Runs(_)
-            | Command::Logs(_)
-            | Command::Tensorboard(_)
-            | Command::Metrics(_)
-            | Command::CreateExperiment(_)
-            | Command::Exp(_)
-            | Command::Serve(_)
-            | Command::Compute(_)
-            | Command::Milestone(_)
-            | Command::Login(_)
-            | Command::Logout
-            | Command::Alphaxiv(_)
-            | Command::Agents(_)
-            | Command::InstallSkills(_)
-            | Command::Instructions(_)
-            | Command::Swarm(_)
-            | Command::Discover(_)
-            | Command::Paper(_)
-            | Command::Version(_)
-            | Command::Delete(_)
-            | Command::Telemetry(_)
-            | Command::Feedback(_)
-            | Command::PlanGate
-            | Command::InvocationGate
-            | Command::AlphaxivMcp
-            | Command::Mcp
-            | Command::AntigravityGate
-            | Command::PublishBranch(_)
-            | Command::RemoteHost(_)
-            | Command::AgentSurface { .. }
+        Command::Up(_) | Command::Skills(_) | Command::Templates(_) | Command::Update(_)
     )
 }

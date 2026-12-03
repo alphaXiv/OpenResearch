@@ -8,14 +8,12 @@ use crate::store::{Per, Quote, Store};
 
 pub async fn run(args: crate::ExpRunArgs) -> Result<()> {
     let path = format!("experiments/{}/estimate", urlencoding::encode(&args.exp_id));
-    let estimate = crate::plane::local_plane::ApiClient::discover()
-        .await?
-        .call(
-            reqwest::Method::POST,
-            &path,
-            Some(&serde_json::to_value(&args)?),
-        )
-        .await?;
+    let estimate = crate::plane::local_plane::api(
+        reqwest::Method::POST,
+        &path,
+        Some(&serde_json::to_value(&args)?),
+    )
+    .await?;
     let unreadable = |what: &str| {
         anyhow!(
             "OpenResearch sent an estimate for experiment {} without a readable {what}. Restart OpenResearch, then run `orx exp run {} --estimate` again.",

@@ -2,7 +2,7 @@ use serde_json::json;
 
 use crate::error::Result;
 use crate::local::model::LocalExperiment;
-use crate::plane::local_plane::ApiClient;
+use crate::plane::local_plane::api;
 
 const USAGE: &str = "Usage: orx create-experiment <projectId> --title \"<title>\" [--parent <experimentId>] [--description \"<text>\"] [--run-command \"<cmd>\"]";
 
@@ -19,20 +19,18 @@ pub async fn run(mut args: crate::CreateExperimentArgs) -> Result<()> {
         .project_id
         .as_deref()
         .unwrap_or(crate::local::resolve::CURRENT_PROJECT);
-    let created = ApiClient::discover()
-        .await?
-        .call(
-            reqwest::Method::POST,
-            &format!("projects/{}/experiments", urlencoding::encode(project)),
-            Some(&json!({
-                "title": title,
-                "description": args.description,
-                "parent": args.parent,
-                "baseline": args.baseline,
-                "runCommand": args.run_command,
-            })),
-        )
-        .await?;
+    let created = api(
+        reqwest::Method::POST,
+        &format!("projects/{}/experiments", urlencoding::encode(project)),
+        Some(&json!({
+            "title": title,
+            "description": args.description,
+            "parent": args.parent,
+            "baseline": args.baseline,
+            "runCommand": args.run_command,
+        })),
+    )
+    .await?;
     let experiment: LocalExperiment = serde_json::from_value(created["experiment"].clone())?;
     let kind = if experiment.parent_experiment_id.is_some() {
         "child"

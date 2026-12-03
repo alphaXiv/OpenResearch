@@ -33,12 +33,44 @@ pub(crate) struct ApiClient {
     http: reqwest::Client,
 }
 
+pub(crate) async fn api(
+    method: reqwest::Method,
+    path: &str,
+    body: Option<&serde_json::Value>,
+) -> Result<serde_json::Value> {
+    ApiClient::discover().await?.call(method, path, body).await
+}
+
+pub(crate) async fn answer(response: reqwest::Response) -> Result<serde_json::Value> {
+    if !response.status().is_success() {
+        return Err(refused(response).await);
+    }
+    let path = response.url().path().to_owned();
+    let text = response.text().await?;
+    if text.trim().is_empty() {
+        return Ok(serde_json::Value::Null);
+    }
+    serde_json::from_str(&text)
+        .map_err(|_| anyhow!("OpenResearch answered {path} with something other than JSON: {text}"))
+}
+
+async fn refused(response: reqwest::Response) -> crate::error::Error {
+    let status = response.status();
+    let path = response.url().path().to_owned();
+    let text = match response.text().await {
+        Ok(text) => text,
+        Err(error) => return anyhow!("OpenResearch answered {status} to {path}: {error}"),
+    };
+    let body = serde_json::from_str::<serde_json::Value>(&text).ok();
+    match body.as_ref().and_then(|body| body["error"].as_str()) {
+        Some(error) => anyhow!("{error}"),
+        None => anyhow!("OpenResearch answered {status} to {path}: {}", text.trim()),
+    }
+}
+
 impl ApiClient {
     pub async fn discover() -> Result<Self> {
-        Self::new(crate::commands::remote_host::discover().await?)
-    }
-
-    pub(crate) fn new(server: crate::commands::remote_host::ServerDescriptor) -> Result<Self> {
+        let server = crate::commands::remote_host::discover().await?;
         if let Some(refusal) = crate::commands::up::caller::version_mismatch(
             env!("CARGO_PKG_VERSION"),
             &server.version,
@@ -52,10 +84,6 @@ impl ApiClient {
     }
 
     pub fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
-        self.api_request(method, &format!("v2/{path}"))
-    }
-
-    pub fn api_request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
         crate::commands::up::caller::Caller::here().send(
             self.http
                 .request(
@@ -110,27 +138,6 @@ impl ApiClient {
         }
     }
 
-    pub async fn json(
-        &self,
-        method: reqwest::Method,
-        path: &str,
-        body: Option<&serde_json::Value>,
-    ) -> Result<serde_json::Value> {
-        let response = self
-            .send_waiting(method == reqwest::Method::GET, None, |client| {
-                let mut request = client.request(method.clone(), path);
-                if let Some(body) = body {
-                    request = request.json(body);
-                }
-                request
-            })
-            .await?;
-        if !response.status().is_success() {
-            return Err(anyhow!("{}", response.text().await?));
-        }
-        Ok(response.json().await?)
-    }
-
     pub(crate) async fn call(
         &self,
         method: reqwest::Method,
@@ -140,35 +147,14 @@ impl ApiClient {
         let repeatable = matches!(method, reqwest::Method::GET | reqwest::Method::HEAD);
         let response = self
             .send_waiting(repeatable, None, |client| {
-                let mut request = client.api_request(method.clone(), path);
+                let mut request = client.request(method.clone(), path);
                 if let Some(body) = body {
                     request = request.json(body);
                 }
                 request
             })
             .await?;
-        let status = response.status();
-        let text = response.text().await?;
-        let value = if text.trim().is_empty() {
-            serde_json::Value::Null
-        } else {
-            match serde_json::from_str(&text) {
-                Ok(value) => value,
-                Err(_) if status.is_client_error() => return Err(anyhow!("{}", text.trim())),
-                Err(_) => {
-                    return Err(anyhow!(
-                        "OpenResearch answered {status} to {method} /api/{path}: {text}"
-                    ))
-                }
-            }
-        };
-        if status.is_success() {
-            return Ok(value);
-        }
-        Err(match value["error"].as_str() {
-            Some(error) => anyhow!("{error}"),
-            None => anyhow!("OpenResearch answered {status} to {method} /api/{path}."),
-        })
+        answer(response).await
     }
 
     pub async fn connect(
@@ -210,7 +196,7 @@ impl ApiClient {
         );
         let mut server = tokio::task::JoinSet::new();
         server.spawn(async move { axum::serve(listener, app).await });
-        self.json(reqwest::Method::POST, "compute/connect", Some(&body))
+        self.call(reqwest::Method::POST, "compute/connect", Some(&body))
             .await
     }
 
@@ -234,8 +220,8 @@ impl ApiClient {
         if args.invocation_context.is_none() && in_chat {
             args.codex_thread_id = std::env::var("CODEX_THREAD_ID").ok();
         }
-        let launched = self
-            .json(
+        let mut launched = self
+            .call(
                 reqwest::Method::POST,
                 "runs",
                 Some(&serde_json::to_value(args)?),
@@ -246,7 +232,7 @@ impl ApiClient {
         }
         let demo = launched["demoRunLabel"].as_str().map(str::to_owned);
         let backend = launched["backend"].as_str().unwrap_or("local").to_owned();
-        let run: Run = serde_json::from_value(launched)?;
+        let run: Run = serde_json::from_value(launched["run"].take())?;
         if run.status == "failed" {
             return Err(anyhow!(
                 "Compute submission failed for run {}: {}",
@@ -388,11 +374,13 @@ impl ApiClient {
         use futures::{StreamExt, TryStreamExt};
         let response = self
             .send_waiting(true, deadline, |client| {
-                client.request(reqwest::Method::GET, "events").query(filter)
+                client
+                    .request(reqwest::Method::GET, "run-events")
+                    .query(filter)
             })
             .await?;
         if !response.status().is_success() {
-            return Err(anyhow!("{}", response.text().await?));
+            return Err(refused(response).await);
         }
         let stream = response.bytes_stream().map_err(std::io::Error::other);
         let reader = tokio_util::io::StreamReader::new(stream);
@@ -435,40 +423,31 @@ impl ApiClient {
         .boxed())
     }
 
-    pub async fn logs(&self, id: &str, follow: bool) -> Result<()> {
-        let result = self.logs_to(id, follow, &mut std::io::stdout()).await;
-        if let Err(error) = &result {
+    pub async fn logs(&self, id: &str) -> Result<()> {
+        self.follow_log(id).await.inspect_err(|error| {
             if error
                 .downcast_ref::<std::io::Error>()
                 .is_some_and(|error| error.kind() == std::io::ErrorKind::BrokenPipe)
             {
                 crate::output::stdout_closed();
             }
-        }
-        result
+        })
     }
 
-    pub(crate) async fn logs_to(
-        &self,
-        id: &str,
-        follow: bool,
-        output: &mut (impl std::io::Write + Send),
-    ) -> Result<()> {
+    async fn follow_log(&self, id: &str) -> Result<()> {
         use futures::StreamExt;
+        use std::io::Write;
+        let output = &mut std::io::stdout();
         let filter = crate::commands::up::api_v2::Filter {
             run: Some(id.into()),
             follow: true,
             ..Default::default()
         };
         let mut client = self.clone();
-        let mut events = if follow {
-            Some(client.events(&filter, None).await?)
-        } else {
-            None
-        };
+        let mut events = client.events(&filter, None).await?;
         let mut cursor = 0;
         let mut identity: Option<crate::engine::FileIdent> = None;
-        let mut finished = !follow;
+        let mut finished = false;
         let mut backoff = Duration::from_millis(250);
         'follow: loop {
             let mut reset = false;
@@ -488,30 +467,27 @@ impl ApiClient {
                 }
                 let response = match request.send().await {
                     Ok(response) => response,
-                    Err(error)
-                        if follow
-                            && (error.is_connect() || error.is_request() || error.is_body()) =>
-                    {
+                    Err(error) if error.is_connect() || error.is_request() || error.is_body() => {
                         client = Self::discover().await?;
-                        events = Some(client.events(&filter, None).await?);
+                        events = client.events(&filter, None).await?;
                         continue 'follow;
                     }
                     Err(error) => return Err(error.into()),
                 };
-                if follow && response.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE {
+                if response.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE {
                     drop(response);
                     tokio::time::sleep(backoff).await;
                     backoff = (backoff * 2).min(Duration::from_secs(5));
                     continue;
                 }
                 if !response.status().is_success() {
-                    return Err(anyhow!("{}", response.text().await?));
+                    return Err(refused(response).await);
                 }
                 let bytes = match response.bytes().await {
                     Ok(bytes) => bytes,
-                    Err(error) if follow && error.is_body() => {
+                    Err(error) if error.is_body() => {
                         client = Self::discover().await?;
-                        events = Some(client.events(&filter, None).await?);
+                        events = client.events(&filter, None).await?;
                         continue 'follow;
                     }
                     Err(error) => return Err(error.into()),
@@ -560,12 +536,7 @@ impl ApiClient {
             if finished {
                 return Ok(());
             }
-            let event = events
-                .as_mut()
-                .expect("following has an event stream")
-                .next()
-                .await;
-            match event {
+            match events.next().await {
                 Some(Ok(event)) => {
                     finished =
                         crate::engine::Phase::parse(event["status"].as_str().unwrap_or_default())
@@ -580,7 +551,7 @@ impl ApiClient {
                 }
                 _ => {
                     client = Self::discover().await?;
-                    events = Some(client.events(&filter, None).await?);
+                    events = client.events(&filter, None).await?;
                 }
             }
         }

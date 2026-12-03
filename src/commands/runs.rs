@@ -2,7 +2,7 @@ use serde_json::json;
 
 use crate::error::Result;
 use crate::output::{format_duration, print_table};
-use crate::plane::local_plane::ApiClient;
+use crate::plane::local_plane::api;
 use crate::plane::Run;
 
 pub async fn run(args: crate::RunsArgs) -> Result<()> {
@@ -14,10 +14,7 @@ pub async fn run(args: crate::RunsArgs) -> Result<()> {
     if let Some(experiment) = &args.experiment {
         path.push_str(&format!("&experiment={}", urlencoding::encode(experiment)));
     }
-    let listed = ApiClient::discover()
-        .await?
-        .call(reqwest::Method::GET, &path, None)
-        .await?;
+    let listed = api(reqwest::Method::GET, &path, None).await?;
     let rows = listed["runs"]
         .as_array()
         .map(Vec::as_slice)
