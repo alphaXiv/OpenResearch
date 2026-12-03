@@ -101,7 +101,7 @@ pub(super) fn sample_system_metrics() -> Result<SystemMetrics> {
         Ok(SystemMetrics {
             cpu_percent: 0.0,
             cpu_cores: std::thread::available_parallelism()
-                .map(|n| n.get())
+                .map(std::num::NonZero::get)
                 .unwrap_or(1),
             cpu_brand: None,
             per_core_cpu: None,
@@ -446,7 +446,7 @@ fn sample_macos() -> Result<SystemMetrics> {
                 .filter(|&n| n > 0)
                 .unwrap_or_else(|| {
                     std::thread::available_parallelism()
-                        .map(|n| n.get())
+                        .map(std::num::NonZero::get)
                         .unwrap_or(1)
                 });
             let total = crate::process::command("sysctl")
@@ -786,7 +786,7 @@ fn sample_windows() -> Result<SystemMetrics> {
     static PREV_TIMES: OnceLock<Mutex<Option<(u64, u64)>>> = OnceLock::new();
 
     let cpu_cores = std::thread::available_parallelism()
-        .map(|n| n.get())
+        .map(std::num::NonZero::get)
         .unwrap_or(1);
 
     let filetime_u64 =
