@@ -2113,7 +2113,7 @@ pub(crate) fn reconcile_interrupted_items(
     store
         .upsert_chat_message(&StoredChatMessage {
             parts_json: serde_json::to_string(&message.parts).ok()?,
-            ..stored.clone()
+            ..stored
         })
         .ok()?;
     Some(message)
@@ -4171,10 +4171,7 @@ async fn run_turn_exec(ctx: &mut TurnCtx) -> Result<()> {
         }
         let prompt = if native_session.is_none() {
             let playbook_md = std::fs::read_to_string(&playbook).unwrap_or_default();
-            format!(
-                "<system-context>\n{playbook_md}\n</system-context>\n\n{}",
-                turn_text
-            )
+            format!("<system-context>\n{playbook_md}\n</system-context>\n\n{turn_text}")
         } else {
             turn_text
         };

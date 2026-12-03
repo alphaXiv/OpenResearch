@@ -115,7 +115,7 @@ async fn catalog(server: &Server, resource: &str) -> Result<Value> {
         let value: Value = response.error_for_status()?.json().await?;
         if value["data"]
             .as_array()
-            .is_some_and(|items| items.is_empty())
+            .is_some_and(std::vec::Vec::is_empty)
             && tokio::time::Instant::now() < deadline
         {
             tokio::time::sleep(Duration::from_millis(200)).await;

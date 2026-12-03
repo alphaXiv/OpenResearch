@@ -22,7 +22,7 @@ use crate::commands::remote_host::{
     ControlResponse, HostDescriptor, ATTACHED_MARKER, CONTROL_PROTOCOL, HOST_MARKER,
     HOST_NOT_RESPONDING,
 };
-use crate::error::{anyhow, Result};
+use crate::error::{anyhow, Context, Result};
 use crate::jobs::ssh::{HostKeyPolicy, SshTarget};
 use crate::sync_ext::RwLockExt;
 use crate::{browser, UpArgs};
@@ -100,15 +100,14 @@ impl RemoteSessionInfo {
         self.version = Some(version.into());
         self.build_id = build_id.map(Into::into);
         self.dashboard_protocol = protocol;
-        self.update_available = crate::telemetry::build_channel() == "production"
-            && crate::updates::build_is_newer(
-                (
-                    &crate::updates::current_version(),
-                    crate::updates::current_build_id(),
-                ),
-                version,
-                build_id,
-            );
+        self.update_available = crate::updates::build_is_newer(
+            (
+                &crate::updates::current_version(),
+                crate::updates::current_build_id(),
+            ),
+            version,
+            build_id,
+        );
     }
 }
 
@@ -604,13 +603,9 @@ async fn prepare_remote_session_inner(session: Arc<RemoteSession>, generation: u
     let remote_orx = match remote_orx_result {
         Ok(Some(orx)) => orx,
         Ok(None) => {
-            let guidance = (crate::telemetry::build_channel() != "production").then(|| {
-                "This development build cannot install an unreleased public version. Build this branch for the remote machine and place the binary at the path shown below."
-                    .to_string()
-            });
             update_session_if_current(&session, generation, |info| {
                 info.status = RemoteSessionStatus::NeedsInstall;
-                info.error = guidance;
+                info.error = None;
                 info.install_paths = Some((&paths).into());
             })
             .await;
@@ -680,13 +675,9 @@ async fn prepare_remote_session_inner(session: Arc<RemoteSession>, generation: u
         if !drivable(protocol) {
             let mut update_paths = paths.clone();
             update_paths.binary = remote_orx.path.clone();
-            let message = (crate::telemetry::build_channel() != "production").then(|| {
-                "This development build cannot install an unreleased public version. Build this branch for the remote machine and replace the binary at the path shown below."
-                    .to_string()
-            });
             update_session_if_current(&session, generation, |info| {
                 info.status = RemoteSessionStatus::NeedsUpdate;
-                info.error = message;
+                info.error = None;
                 info.set_build(
                     &remote_orx.version,
                     remote_orx.build_id.as_deref(),
@@ -748,10 +739,9 @@ async fn prepare_remote_session_inner(session: Arc<RemoteSession>, generation: u
         return;
     }
     if !drivable(protocol) {
-        let message = (crate::telemetry::build_channel() != "production").then(|| "Build this branch for the remote machine and replace its OpenResearch binary, then reconnect.".into());
         update_session_if_current(&session, generation, |info| {
             info.status = RemoteSessionStatus::NeedsUpdate;
-            info.error = message;
+            info.error = None;
             let mut update_paths = paths.clone();
             update_paths.binary = remote_orx.path.clone();
             info.install_paths = Some((&update_paths).into());
@@ -798,11 +788,6 @@ async fn install_and_connect(
     ) && !(live && update_available)
     {
         return Ok(session.info.read().await.clone());
-    }
-    if crate::telemetry::build_channel() != "production" {
-        return Err(anyhow!(
-            "This development build cannot install an unreleased remote protocol. Build this branch for the remote machine and place the binary at the selected path."
-        ));
     }
     let update_binary = match previous {
         RemoteSessionStatus::NeedsUpdate => Some(gated_binary.ok_or_else(|| {
@@ -1936,7 +1921,7 @@ async fn proxy_request(
     let path = request
         .uri()
         .path_and_query()
-        .map(|value| value.as_str())
+        .map(axum::http::uri::PathAndQuery::as_str)
         .unwrap_or("/");
     let url = format!("{origin}{path}");
     let method = request.method().clone();
@@ -2546,14 +2531,9 @@ pub(crate) async fn remote_install_paths(
          data_root=${{ORX_DATA_DIR:-${{XDG_DATA_HOME:-$HOME/.local/share}}/openresearch}}; \
          cache_root=${{ORX_CACHE_DIR:-$HOME/.cache/openresearch}}; \
          settings_root=${{XDG_CONFIG_HOME:-$HOME/.config}}; \
-         printf '{}%s\n{}%s/bin/orx\n{}%s/orx.db\n{}%s/repos\n{}%s/openresearch/settings.json\n' \
+         printf '{REMOTE_USER_MARKER}%s\n{REMOTE_INSTALL_PATH_MARKER}%s/bin/orx\n{REMOTE_DATABASE_PATH_MARKER}%s/orx.db\n{REMOTE_CACHE_PATH_MARKER}%s/repos\n{REMOTE_SETTINGS_PATH_MARKER}%s/openresearch/settings.json\n' \
          \"$(id -un)\" \"$(abs_path \"$cargo_root\")\" \"$(abs_path \"$data_root\")\" \
          \"$(abs_path \"$cache_root\")\" \"$(abs_path \"$settings_root\")\"",
-        REMOTE_USER_MARKER,
-        REMOTE_INSTALL_PATH_MARKER,
-        REMOTE_DATABASE_PATH_MARKER,
-        REMOTE_CACHE_PATH_MARKER,
-        REMOTE_SETTINGS_PATH_MARKER,
     ));
     let output = crate::jobs::ssh::direct_run(target, &probe, None)
         .await
@@ -2627,21 +2607,15 @@ fn remote_orx_probe(resolve_candidate: &str) -> String {
          if [ -n \"$owner\" ] && [ -z \"$unsafe\" ]; then \
          v=$(\"$p\" --version 2>/dev/null || true); \
          b=$(\"$p\" --no-telemetry version --build-id 2>/dev/null || true); \
-         printf '%s\\n' \"$p\" | orx_probe_emit '{}'; \
-         printf '%s\\n' \"$v\" | orx_probe_emit '{}'; \
-         printf '%s\\n' \"$b\" | orx_probe_emit '{}'; \
+         printf '%s\\n' \"$p\" | orx_probe_emit '{REMOTE_PATH_MARKER}'; \
+         printf '%s\\n' \"$v\" | orx_probe_emit '{REMOTE_VERSION_MARKER}'; \
+         printf '%s\\n' \"$b\" | orx_probe_emit '{REMOTE_BUILD_MARKER}'; \
          else \
-         printf '%s\\n' \"$p\" | orx_probe_emit '{}'; \
-         if [ -z \"$owner\" ]; then printf '%s\\n' \"$p\" | orx_probe_emit '{}'; fi; \
+         printf '%s\\n' \"$p\" | orx_probe_emit '{REMOTE_REJECTED_MARKER}'; \
+         if [ -z \"$owner\" ]; then printf '%s\\n' \"$p\" | orx_probe_emit '{REMOTE_REJECTED_OWNER_MARKER}'; fi; \
          if [ -n \"$unsafe\" ]; then \
-         printf '%s\\n' \"$unsafe\" | orx_probe_emit '{}'; \
+         printf '%s\\n' \"$unsafe\" | orx_probe_emit '{REMOTE_REJECTED_WRITABLE_MARKER}'; \
          fi; fi; fi",
-        REMOTE_PATH_MARKER,
-        REMOTE_VERSION_MARKER,
-        REMOTE_BUILD_MARKER,
-        REMOTE_REJECTED_MARKER,
-        REMOTE_REJECTED_OWNER_MARKER,
-        REMOTE_REJECTED_WRITABLE_MARKER,
     )
 }
 
@@ -2682,6 +2656,13 @@ pub(crate) async fn install_remote_orx(
     let (cargo, _, _) = validated_roots(paths)?;
     if let Some(tag) = option_env!("ORX_DESKTOP_CANARY_TAG") {
         install_canary_orx(target, host, &paths.binary, tag).await?;
+    } else if crate::telemetry::build_channel() != "production" {
+        let tag = crate::updates::latest_canary_tag(Duration::from_secs(15))
+            .await
+            .with_context(|| {
+                format!("Could not find the latest canary build to install on '{host}'")
+            })?;
+        install_canary_orx(target, host, &paths.binary, &tag).await?;
     } else {
         let cargo = crate::jobs::ssh::sh_quote(&cargo);
         let version = env!("CARGO_PKG_VERSION");

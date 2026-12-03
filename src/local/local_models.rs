@@ -466,7 +466,7 @@ pub async fn listing(req: &Probe) -> Result<Listing> {
         ));
     }
     let client = if local {
-        crate::net::loopback_client()
+        crate::net::remote_client().no_proxy()
     } else {
         crate::net::remote_client()
     }

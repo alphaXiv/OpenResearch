@@ -271,7 +271,10 @@ pub(super) fn delete_sessions(
     retained: &BTreeSet<String>,
 ) -> Result<()> {
     let mut leases = Vec::new();
-    for path in paths.iter().collect::<BTreeSet<_>>() {
+    let mut unique: Vec<&PathBuf> = paths.iter().collect();
+    unique.sort();
+    unique.dedup();
+    for path in unique {
         let major = match inspect(path)? {
             DatabaseState::Empty => continue,
             DatabaseState::V1 => 1,

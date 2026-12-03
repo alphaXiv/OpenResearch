@@ -178,7 +178,7 @@ pub(super) fn git(dir: Option<&Path>, args: &[&str]) -> Result<String> {
         .args(long_paths())
         .args(args)
         .output()
-        .map_err(|e| anyhow!("Could not run git: {}", e))?;
+        .map_err(|e| anyhow!("Could not run git: {e}"))?;
     if !out.status.success() {
         return Err(anyhow!(
             "git {} failed: {}",
@@ -1496,7 +1496,7 @@ fn seed_copy_in(
     git(Some(dir), &["add", "-A"])?;
     if git(Some(dir), &["status", "--porcelain"])?.is_empty() {
         std::fs::write(dir.join("README.md"), format!("# {dst_repo}\n"))
-            .map_err(|e| anyhow!("Could not write README.md: {}", e))?;
+            .map_err(|e| anyhow!("Could not write README.md: {e}"))?;
         git(Some(dir), &["add", "-A"])?;
     }
     git(
@@ -1940,7 +1940,7 @@ fn git_bytes(dir: &Path, args: &[&str], ok_codes: &[i32]) -> Result<Vec<u8>> {
     let out = cmd
         .args(args)
         .output()
-        .map_err(|e| anyhow!("Could not run git: {}", e))?;
+        .map_err(|e| anyhow!("Could not run git: {e}"))?;
     let code = out.status.code().unwrap_or(-1);
     if !out.status.success() && !ok_codes.contains(&code) {
         return Err(anyhow!(
@@ -2231,7 +2231,7 @@ pub fn file_size_at(repo: &Path, sha: &str, path: &str) -> Result<Option<u64>> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .output()
-        .map_err(|e| anyhow!("Could not run git: {}", e))?;
+        .map_err(|e| anyhow!("Could not run git: {e}"))?;
     if !kind.status.success() || kind.stdout != b"blob\n" {
         return Ok(None);
     }
@@ -2242,7 +2242,7 @@ pub fn file_size_at(repo: &Path, sha: &str, path: &str) -> Result<Option<u64>> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .output()
-        .map_err(|e| anyhow!("Could not run git: {}", e))?;
+        .map_err(|e| anyhow!("Could not run git: {e}"))?;
     if !size.status.success() {
         return Err(anyhow!("git cat-file -s {spec} failed"));
     }
@@ -2273,7 +2273,7 @@ pub fn file_bytes_at_capped(
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| anyhow!("Could not run git: {}", e))?;
+        .map_err(|e| anyhow!("Could not run git: {e}"))?;
     let mut buf = Vec::new();
     let read = {
         use std::io::Read as _;
@@ -2290,9 +2290,9 @@ pub fn file_bytes_at_capped(
         let _ = child.kill();
     }
     let status = child.wait();
-    read.map_err(|e| anyhow!("read failed: {}", e))?;
+    read.map_err(|e| anyhow!("read failed: {e}"))?;
     if !truncated {
-        let status = status.map_err(|e| anyhow!("git cat-file blob: {}", e))?;
+        let status = status.map_err(|e| anyhow!("git cat-file blob: {e}"))?;
         if !status.success() {
             return Err(anyhow!("git cat-file blob {spec} failed"));
         }

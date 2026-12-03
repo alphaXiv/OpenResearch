@@ -162,8 +162,10 @@ fn read_zip(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
 fn common_directory(files: &[(String, Vec<u8>)]) -> String {
     let mut shared: Option<Vec<&str>> = None;
     for (name, _) in files {
-        let dirs: Vec<&str> = name.split('/').rev().skip(1).collect::<Vec<_>>();
-        let dirs: Vec<&str> = dirs.into_iter().rev().collect();
+        let dirs: Vec<&str> = name
+            .rsplit_once('/')
+            .map(|(dir, _)| dir.split('/').collect())
+            .unwrap_or_default();
         shared = Some(match shared {
             None => dirs,
             Some(current) => current

@@ -237,7 +237,7 @@ function SettingsSubmenu({
         <ChevronRight size={14} aria-hidden="true" className="shrink-0 text-muted rtl:rotate-180" />
       </Menu.SubmenuTrigger>
       <Menu.Portal container={portalContainer}>
-        <Menu.Positioner className="z-50" alignOffset={-6} collisionPadding={8} positionMethod="fixed">
+        <Menu.Positioner className="z-70" alignOffset={-6} collisionPadding={8} positionMethod="fixed">
           <Menu.Popup
             aria-label={label}
             className="overflow-y-auto rounded-lg border border-border bg-background p-1.5 shadow-dropdown outline-none"
@@ -616,7 +616,7 @@ export function ModelPicker({
           </Tooltip>}
           <Popover.Portal container={portalContainer}>
             <Popover.Positioner
-              className="z-50"
+              className="z-70"
               side="top"
               align="end"
               sideOffset={8}
@@ -709,7 +709,7 @@ export function ModelPicker({
         >
           <Popover.Portal container={portalContainer}>
             <Popover.Positioner
-              className="z-50"
+              className="z-70"
               anchor={modelTriggerRef}
               side="top"
               sideOffset={10}
@@ -772,7 +772,7 @@ export function ModelPicker({
               </Menu.Trigger>
             </Tooltip>
             <Menu.Portal container={portalContainer}>
-              <Menu.Positioner className="z-50" side="top" align="end" sideOffset={8} collisionPadding={8} positionMethod="fixed">
+              <Menu.Positioner className="z-70" side="top" align="end" sideOffset={8} collisionPadding={8} positionMethod="fixed">
                 <Menu.Popup aria-label={m.model_picker_effort_options()} className={MENU_POPUP} style={{ width: "min(240px, calc(100vw - 16px))", maxHeight: "min(400px, var(--available-height))" }}>
                   {effortChoices.length > 0 && (
                     <Menu.Group>
@@ -915,7 +915,7 @@ export function ModelPicker({
               </Menu.Trigger>
             </Tooltip>
             <Menu.Portal container={portalContainer}>
-              <Menu.Positioner className="z-50" side="top" align="end" sideOffset={8} collisionPadding={8} positionMethod="fixed">
+              <Menu.Positioner className="z-70" side="top" align="end" sideOffset={8} collisionPadding={8} positionMethod="fixed">
                 <Menu.Popup
                   aria-label={m.model_picker_permissions()}
                   className={MENU_POPUP}

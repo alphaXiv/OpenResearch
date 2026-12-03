@@ -69,7 +69,7 @@ pub fn find_opencode() -> Result<PathBuf> {
 
 pub(crate) fn free_port() -> Result<u16> {
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0))
-        .map_err(|e| anyhow!("Could not pick a free port: {}", e))?;
+        .map_err(|e| anyhow!("Could not pick a free port: {e}"))?;
     Ok(listener.local_addr()?.port())
 }
 
@@ -374,7 +374,7 @@ fn write_agent_files(
             repo.join("opencode.json"),
             opencode_config_json(model, PLAYBOOK_REL, mcp.as_ref())?,
         )
-        .map_err(|e| anyhow!("Could not write opencode.json: {}", e))?;
+        .map_err(|e| anyhow!("Could not write opencode.json: {e}"))?;
         None
     };
     Ok((repo, config_override))
@@ -1049,13 +1049,12 @@ impl AgentHost {
 
     pub(crate) async fn retire_idle_children(&self) -> Result<()> {
         let mut children = self.inner.lock().await;
-        for session in children.keys().cloned().collect::<Vec<_>>() {
-            if let Some(agent) = children.get(&session) {
-                agent.stop().await.with_context(|| {
-                    format!("Could not stop the idle OpenCode server for chat {session}")
-                })?;
-                children.remove(&session);
-            }
+        while let Some((session, agent)) = children.iter().next() {
+            agent.stop().await.with_context(|| {
+                format!("Could not stop the idle OpenCode server for chat {session}")
+            })?;
+            let session = session.clone();
+            children.remove(&session);
         }
         Ok(())
     }

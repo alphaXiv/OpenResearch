@@ -742,13 +742,12 @@ pub fn validate_run_args(args: &crate::ExpRunArgs) -> Result<()> {
     if let Some(backend) = args.backend.as_deref() {
         if !crate::local::BACKENDS.contains(&backend) {
             return Err(anyhow!(
-                "Unknown --backend '{}'. Local experiments support: hf (Hugging Face Jobs), \
+                "Unknown --backend '{backend}'. Local experiments support: hf (Hugging Face Jobs), \
                  modal (Modal serverless GPUs), k8s (your Kubernetes cluster), ssh (your own box), \
                  slurm (your Slurm cluster), ray (a Ray Jobs cluster), \
                  vercel (Vercel Sandbox microVMs), \
                  openresearch (an ephemeral OpenResearch box), tinker (local controller with remote model compute), \
-                 local (this machine).",
-                backend
+                 local (this machine)."
             ));
         }
     }

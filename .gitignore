@@ -22,6 +22,8 @@ Claude.local.md
 
 # This repo uses pnpm; ignore an accidental npm lockfile
 ui/package-lock.json
+# Paraglide / Inlang local plugin cache
+ui/project.inlang/cache/
 
 # Per-worktree dev data, binaries, and states (dev.ts).
 /.dev/

@@ -42,10 +42,10 @@ async fn run_alphaxiv(args: &crate::PaperArgs) -> Result<()> {
         Some(md) => {
             println!("alphaXiv: {paper_url}");
             if let Ok(Some(url)) = github {
-                println!("GitHub: {}", url);
+                println!("GitHub: {url}");
             }
             println!();
-            println!("{}", md);
+            println!("{md}");
             Ok(())
         }
         None if args.full => Err(anyhow!(

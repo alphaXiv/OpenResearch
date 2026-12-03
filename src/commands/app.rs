@@ -1771,7 +1771,7 @@ mod imp {
                 let tail = kept.lock_or_recover();
                 let (tail, _) = eof
                     .wait_timeout_while(tail, Duration::from_secs(1), |tail| !tail.closed)
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 lines.extend(tail.lines.iter().cloned());
             }
             let _ = proxy.send_event(UserEvent::ServerExited(ServerStop::read(lines, status)));

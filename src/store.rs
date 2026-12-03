@@ -4,6 +4,7 @@ mod env;
 mod flags;
 mod report;
 pub(crate) mod search;
+mod swarm;
 mod telemetry;
 mod usage_limits;
 mod watch;
@@ -14,6 +15,10 @@ pub(crate) use flags::{
     FLAG_DELIVERY_UNCONFIRMED, WATCH_FLAG,
 };
 pub(crate) use report::{ChatReport, ReportOutcome, ReportTaken};
+pub use swarm::{
+    StoredSwarm, StoredSwarmMember, StoredSwarmPost, SwarmAgentConfig, SwarmConfig, SwarmPostMeta,
+    SwarmProvider,
+};
 pub(crate) use telemetry::{Cost, InvocationIdentity, SampleCost, TokenUsage};
 pub(crate) use usage_limits::UsageLimit;
 pub(crate) use watch::{LookResult, WatchCount, WatchLook, WatchLookRun};
@@ -985,7 +990,7 @@ fn check_reader_floor(conn: &Connection) -> Result<()> {
             )
             .optional()?;
         if let Some(floor) = floor.filter(|floor| *floor > 1) {
-            return Err(anyhow!("This database requires a newer OpenResearch reader (min_reader_version {}). Update orx before opening it.", floor));
+            return Err(anyhow!("This database requires a newer OpenResearch reader (min_reader_version {floor}). Update orx before opening it."));
         }
     }
     Ok(())
@@ -1717,6 +1722,7 @@ impl Store {
             "ALTER TABLE chat_turns ADD COLUMN restart_retried INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE ui_state ADD COLUMN status_for_new_chats INTEGER NOT NULL DEFAULT 1",
             "ALTER TABLE ui_state ADD COLUMN machine_icon TEXT",
+            "ALTER TABLE ui_state ADD COLUMN machine_names TEXT",
         ] {
             if let Err(error) = schema.execute(ddl, []) {
                 if !matches!(
@@ -1848,6 +1854,7 @@ impl Store {
         schema.execute_batch("CREATE TRIGGER IF NOT EXISTS delete_acp_session AFTER DELETE ON chat_sessions BEGIN DELETE FROM acp_sessions WHERE session_id = OLD.id; END;")?;
         schema.execute_batch("CREATE TRIGGER IF NOT EXISTS delete_chat_subscriptions AFTER DELETE ON chat_sessions BEGIN DELETE FROM chat_subscriptions WHERE subscriber_session_id = OLD.id OR target_session_id = OLD.id; END;")?;
         schema.execute_batch("CREATE TRIGGER IF NOT EXISTS delete_chat_delegates AFTER DELETE ON chat_sessions BEGIN DELETE FROM chat_delegates WHERE session_id = OLD.id OR parent_session_id = OLD.id; END;")?;
+        schema.execute_batch(swarm::SWARM_SCHEMA_SQL)?;
         schema.execute(
             "DELETE FROM ssh_host_tests
              WHERE reachable = 1 AND tools_found = 0 AND missing_tools = ''",
@@ -2059,7 +2066,8 @@ impl Store {
                     favorite_models, hidden_models, model_section_order,
                     collapsed_model_sections, model_sightings, hidden_agents,
                     run_banner, run_watching, seen_nudges,
-                    opencode_review_model, created_at, status_for_new_chats, machine_icon
+                    opencode_review_model, created_at, status_for_new_chats, machine_icon,
+                    machine_names
              FROM ui_state WHERE id = 1",
             [],
             |row| {
@@ -2110,6 +2118,10 @@ impl Store {
                     machine_icon: row
                         .get::<_, Option<String>>(23)?
                         .and_then(|json| serde_json::from_str(&json).ok()),
+                    machine_names: row
+                        .get::<_, Option<String>>(24)?
+                        .and_then(|json| serde_json::from_str(&json).ok())
+                        .unwrap_or_default(),
                 })
             },
         )?)
@@ -3060,7 +3072,7 @@ impl Store {
                 project.paper_id,
                 project.created_at,
                 project.updated_at,
-                project.icon.as_ref().map(|icon| icon.to_string()),
+                project.icon.as_ref().map(std::string::ToString::to_string),
                 project.proposal,
             ],
         )?;
@@ -4188,7 +4200,7 @@ impl Store {
                 run_command.is_some(),
                 run_command.flatten(),
                 icon.is_some(),
-                icon.flatten().map(|icon| icon.to_string()),
+                icon.flatten().map(std::string::ToString::to_string),
                 now_ms(),
             ],
         )?;
@@ -4513,6 +4525,8 @@ impl Store {
                  UNION SELECT s.chat_session_id FROM run_subscriptions s
                  JOIN runs r ON r.id = s.run_id
                  WHERE r.status IN ('submitting', 'starting', 'running')
+                 UNION SELECT session_id FROM swarms
+                 WHERE status = 'running'
                ) OR id IN (SELECT value FROM json_each(?2)))
              ORDER BY updated_at DESC, id DESC"
         ))?;
@@ -5461,6 +5475,15 @@ impl Store {
             .optional()?)
     }
 
+    pub fn recent_chat_turns(&self, session_id: &str, limit: usize) -> Result<Vec<StoredChatTurn>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {CHAT_TURN_COLS} FROM chat_turns WHERE session_id = ?1
+             ORDER BY created_at DESC, rowid DESC LIMIT ?2"
+        ))?;
+        let rows = stmt.query_map(params![session_id, limit as i64], row_to_chat_turn)?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
     pub fn latest_chat_turn(&self, session_id: &str) -> Result<Option<StoredChatTurn>> {
         Ok(self
             .conn
@@ -6348,6 +6371,7 @@ pub struct StoredUiState {
     pub created_at: Option<i64>,
     pub status_for_new_chats: bool,
     pub machine_icon: Option<serde_json::Value>,
+    pub machine_names: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone)]
@@ -6520,7 +6544,9 @@ fn row_to_chat_turn(
 }
 
 const TOP_LEVEL_CHATS: &str = "side_parent_session_id IS NULL
-     AND id NOT IN (SELECT session_id FROM chat_delegates)";
+     AND id NOT IN (SELECT session_id FROM chat_delegates)
+     AND id NOT IN (SELECT session_id FROM swarm_members)
+     AND id NOT IN (SELECT companion_session_id FROM swarms WHERE companion_session_id IS NOT NULL)";
 
 const CHAT_SESSION_COLS: &str = "id, project_id, harness, native_session_id, title, model, service_tier, \
      permission_mode, plan_mode, plan_reset_pending, reasoning_level, archived, context_usage_json, \
@@ -7029,7 +7055,7 @@ impl Store {
         let mut lock = stop
             .map(|_| open_lifecycle_lock_at(&self.run_lock_path(CANCEL_LOCK, run_id)?))
             .transpose()?;
-        let _guard = lock.as_mut().map(|lock| lock.write()).transpose()?;
+        let _guard = lock.as_mut().map(fd_lock::RwLock::write).transpose()?;
         let tx = self.begin_immediate()?;
         let contact = tx
             .query_row(
@@ -7964,7 +7990,7 @@ fn insert_local_project(conn: &rusqlite::Connection, p: &LocalProject) -> Result
         params![
             p.id, p.name, p.slug, p.github_owner, p.github_repo,
             p.github_sync_enabled, p.baseline_branch, p.repo_path, p.run_command, p.paper_id,
-            p.created_at, p.updated_at, p.icon.as_ref().map(|icon| icon.to_string()), p.proposal,
+            p.created_at, p.updated_at, p.icon.as_ref().map(std::string::ToString::to_string), p.proposal,
         ],
     )?;
     Ok(())

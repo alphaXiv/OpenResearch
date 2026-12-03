@@ -295,7 +295,7 @@ pub async fn who(token: &str) -> Result<WhoAmI> {
         .timeout(Duration::from_secs(15))
         .send()
         .await
-        .map_err(|e| anyhow!("Could not reach Hugging Face: {}", e))?;
+        .map_err(|e| anyhow!("Could not reach Hugging Face: {e}"))?;
     Ok(check(res, "whoami").await?.json().await?)
 }
 
@@ -375,7 +375,7 @@ pub fn staging_forbidden(namespace: &str) -> String {
 
 pub async fn can_stage_source(token: &str, namespace: &str) -> Result<bool> {
     let url = format!("{}/api/buckets/{namespace}/{STAGING_BUCKET}", endpoint());
-    let unreachable = |e: reqwest::Error| anyhow!("Could not reach Hugging Face: {}", e);
+    let unreachable = |e: reqwest::Error| anyhow!("Could not reach Hugging Face: {e}");
     let create = http()
         .post(&url)
         .bearer_auth(token)
@@ -541,7 +541,7 @@ pub async fn inspect_job(token: &str, namespace: &str, job_id: &str) -> Result<O
         .bearer_auth(token)
         .send()
         .await
-        .map_err(|e| anyhow!("Could not reach Hugging Face: {}", e))?;
+        .map_err(|e| anyhow!("Could not reach Hugging Face: {e}"))?;
     if res.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
@@ -560,7 +560,7 @@ pub async fn cancel_job(token: &str, namespace: &str, job_id: &str) -> Result<bo
         .bearer_auth(token)
         .send()
         .await
-        .map_err(|e| anyhow!("Could not reach Hugging Face: {}", e))?;
+        .map_err(|e| anyhow!("Could not reach Hugging Face: {e}"))?;
     if res.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(false);
     }
@@ -682,7 +682,7 @@ async fn stream_once(
     let res = request
         .send()
         .await
-        .map_err(|e| anyhow!("Could not reach Hugging Face: {}", e))?;
+        .map_err(|e| anyhow!("Could not reach Hugging Face: {e}"))?;
     let mut res = check(res, "log stream").await?;
 
     let mut pass = Pass {
@@ -697,7 +697,7 @@ async fn stream_once(
     loop {
         let chunk = match tokio::time::timeout_at(deadline, res.chunk()).await {
             Err(_) => return Ok(Ended::Idle),
-            Ok(Err(e)) => return Err(anyhow!("Hugging Face log stream failed: {}", e)),
+            Ok(Err(e)) => return Err(anyhow!("Hugging Face log stream failed: {e}")),
             Ok(Ok(None)) => return Ok(Ended::Closed),
             Ok(Ok(Some(c))) => c,
         };
@@ -757,14 +757,11 @@ pub fn parse_timeout(value: &str) -> Result<u64> {
     };
     let n: u64 = num
         .parse()
-        .map_err(|_| anyhow!("Bad --timeout '{}': use e.g. 30m, 4h, 1d.", value))?;
+        .map_err(|_| anyhow!("Bad --timeout '{value}': use e.g. 30m, 4h, 1d."))?;
     n.checked_mul(factor)
         .filter(|seconds| *seconds > 0)
         .ok_or_else(|| {
-            anyhow!(
-                "Bad --timeout '{}': use a positive duration that fits in seconds.",
-                value
-            )
+            anyhow!("Bad --timeout '{value}': use a positive duration that fits in seconds.")
         })
 }
 

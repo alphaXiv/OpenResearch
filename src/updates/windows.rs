@@ -101,30 +101,16 @@ pub(super) fn await_replaced_parent() -> bool {
 
 const STAGE_PREFIX: &str = ".orx-update-";
 
-fn sweep_stale_stages(dir: &Path) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        if entry
-            .file_name()
-            .to_string_lossy()
-            .starts_with(STAGE_PREFIX)
-        {
-            let _ = std::fs::remove_dir_all(entry.path());
-        }
-    }
-}
-
 const STAGED_DIR: &str = ".orx-staged";
 
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub(crate) fn install(installed: &Path, archive: &[u8]) -> Result<()> {
-    with_scratch(installed, |scratch| {
-        unpack(scratch, archive)?;
-        swap_staged(installed, &scratch.join("orx.exe"))
-    })
+    let scratch = new_scratch(installed)?;
+    let swapped =
+        unpack(&scratch, archive).and_then(|()| swap_staged(installed, &scratch.join("orx.exe")));
+    let _ = std::fs::remove_dir_all(&scratch);
+    swapped
 }
 
 pub(crate) fn staged_dir(installed: &Path) -> PathBuf {
@@ -135,11 +121,15 @@ pub(crate) fn stage_archive(
     installed: &Path,
     release: &LatestRelease,
     archive: &[u8],
-) -> Result<()> {
+) -> Result<PathBuf> {
     stage(installed, release, |scratch| unpack(scratch, archive))
 }
 
-pub(crate) fn stage_binary(installed: &Path, release: &LatestRelease, bytes: &[u8]) -> Result<()> {
+pub(crate) fn stage_binary(
+    installed: &Path,
+    release: &LatestRelease,
+    bytes: &[u8],
+) -> Result<PathBuf> {
     if crate::telemetry::build_channel() != "production" {
         return Err(anyhow!("This OpenResearch app is not an official build."));
     }
@@ -159,32 +149,30 @@ fn stage(
     installed: &Path,
     release: &LatestRelease,
     produce: impl FnOnce(&Path) -> Result<()>,
-) -> Result<()> {
-    with_scratch(installed, |scratch| {
-        produce(scratch)?;
+) -> Result<PathBuf> {
+    let scratch = new_scratch(installed)?;
+    let built = (|| {
+        produce(&scratch)?;
         launch_check(&scratch.join("orx.exe"))?;
-        super::write_staged_release(scratch, &release.version, &release.tag)?;
-
-        let staged = staged_dir(installed);
-        let _ = std::fs::remove_dir_all(&staged);
-        std::fs::rename(scratch, &staged)
-            .map_err(|e| anyhow!("Could not stage the new orx at {}: {}", staged.display(), e))
-    })
+        super::write_staged_release(&scratch, &release.version, &release.tag)
+    })();
+    if let Err(e) = built {
+        let _ = std::fs::remove_dir_all(&scratch);
+        return Err(e);
+    }
+    Ok(scratch)
 }
 
-fn with_scratch(installed: &Path, run: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+fn new_scratch(installed: &Path) -> Result<PathBuf> {
     // Beside the target, not in %TEMP%: a rename cannot cross volumes, and
     // preflight already proved this directory writable.
     let dir = installed
         .parent()
         .ok_or_else(|| anyhow!("{} has no parent directory", installed.display()))?;
-    sweep_stale_stages(dir);
+    super::sweep_stale(dir, |name| name.starts_with(STAGE_PREFIX));
     let scratch = dir.join(format!("{STAGE_PREFIX}{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(&scratch)?;
-
-    let result = run(&scratch);
-    let _ = std::fs::remove_dir_all(&scratch);
-    result
+    Ok(scratch)
 }
 
 fn launch_check(exe: &Path) -> Result<()> {
@@ -217,13 +205,6 @@ fn launch_check(exe: &Path) -> Result<()> {
     }
 }
 
-pub(crate) fn install_staged(installed: &Path) -> Result<()> {
-    let staged = staged_dir(installed);
-    swap_staged(installed, &staged.join("orx.exe"))?;
-    let _ = std::fs::remove_dir_all(&staged);
-    Ok(())
-}
-
 fn unpack(scratch: &Path, archive: &[u8]) -> Result<()> {
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(archive))
         .map_err(|e| anyhow!("The downloaded orx archive could not be read: {e}"))?;
@@ -237,7 +218,7 @@ fn unpack(scratch: &Path, archive: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn swap_staged(installed: &Path, staged: &Path) -> Result<()> {
+pub(crate) fn swap_staged(installed: &Path, staged: &Path) -> Result<()> {
     let retired = super::retired_path(installed);
     let moved_aside = match std::fs::rename(installed, &retired) {
         Ok(()) => true,

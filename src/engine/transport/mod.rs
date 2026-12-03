@@ -702,7 +702,7 @@ impl Actor {
             let (os, arch) = session.handshake().await?;
             if askpass
                 .as_ref()
-                .is_some_and(|bridge| bridge.auth_prompted())
+                .is_some_and(askpass::Askpass::auth_prompted)
             {
                 self.classify(HostClass::Interactive);
             } else if !attach {
@@ -749,7 +749,7 @@ impl Actor {
                 }
                 if askpass
                     .as_ref()
-                    .is_some_and(|bridge| bridge.auth_prompted())
+                    .is_some_and(askpass::Askpass::auth_prompted)
                 {
                     self.classify(HostClass::Interactive);
                 }
