@@ -421,8 +421,12 @@ export default function App({ runtime, projectId: routeProjectId }: { runtime: R
     const owner = tab.source === "artifacts" ? artifactOwnerByPath.get(tab.path) : tab.sessionId;
     return owner ? taskChatIds.has(owner) : tab.source !== "artifacts";
   }, [activeSessionId, taskChatIds, effectiveScope, taskExperimentIds, taskRunIds, artifactOwnerByPath]);
+  const tabScopeRef = useRef({ canShowRightTab, artifactOwnerByPath, sessionsById });
+  tabScopeRef.current = { canShowRightTab, artifactOwnerByPath, sessionsById };
   const redirectTabOpen = useCallback((tab: ContentTab) => {
+    const { canShowRightTab, artifactOwnerByPath, sessionsById } = tabScopeRef.current;
     if (canShowRightTab(tab)) return false;
+    const { projectId, activeSessionId } = navigationRef.current;
     const owner = "kind" in tab ? tab.sessionId
       : "path" in tab ? (tab.source === "artifacts" ? artifactOwnerByPath.get(tab.path) : tab.sessionId)
       : "code" in tab ? experimentsRef.current.find((exp) => exp.id === tab.experimentId)?.chatSessionId
@@ -436,7 +440,7 @@ export default function App({ runtime, projectId: routeProjectId }: { runtime: R
     if ("kind" in tab) return true;
     setScope("project");
     return false;
-  }, [canShowRightTab, artifactOwnerByPath, sessionsById, activeSessionId, projectId, router]);
+  }, [router]);
   const visibleScopedExperiments = useMemo(
     () => scopedExperiments.filter((experiment) => showArchivedExperiments || !experiment.archived),
     [scopedExperiments, showArchivedExperiments],
@@ -678,6 +682,7 @@ export default function App({ runtime, projectId: routeProjectId }: { runtime: R
     tabHistoryRef.current = next;
     setTabHistory(next);
     if (!selectFallback) return;
+    const { canShowRightTab } = tabScopeRef.current;
     const fallback = contentState.fallbackKey
       ? next.find((item) => rightTabKey(item) === contentState.fallbackKey && canShowRightTab(item))
         ?? next.slice().reverse().find(canShowRightTab)
@@ -691,7 +696,7 @@ export default function App({ runtime, projectId: routeProjectId }: { runtime: R
       closePanel();
       setPanelMax(false);
     }
-  }, [setContentTabOrder, setPreviewTab, setRightTab, closePanel, canShowRightTab]);
+  }, [setContentTabOrder, setPreviewTab, setRightTab, closePanel]);
 
   const rightPaneState = useMemo<RightPaneSessionState>(() => ({
     rightTab: persistentRightTab(rightTab),
