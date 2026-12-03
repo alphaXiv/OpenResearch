@@ -891,6 +891,7 @@ export interface ArtifactEntry {
   size: number;
   modifiedAt: number;
   presentation?: FilePresentation;
+  origin?: { kind: "chat" | "run"; id: string };
   children?: ArtifactEntry[];
 }
 

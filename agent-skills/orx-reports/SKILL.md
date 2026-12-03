@@ -3,7 +3,7 @@ name: orx-reports
 description: "Write files meant to outlast the chat into the artifacts directory. Use before writing a report, a summary or any other artifact."
 ---
 
-An artifact is a project-wide deliverable that a human researcher will read and analyze. This can include reports, figures, and HTML pages, and more. Written files become project artifacts immediately. The Artifacts panel lists only the artifacts directory, never your worktree. If a script builds a deliverable in the worktree, such as a folder or a zip, move it into the artifacts directory before the handoff, or copy it if Git tracks it.
+Reports, figures, and other deliverables appear in this chat's Artifacts panel when you write them into the artifacts directory in your playbook. If a script builds a deliverable in the worktree, move it into that directory before the handoff, or copy it if Git tracks it.
 
 Keep the artifacts directory clean; avoid model checkpoints, rollouts, activations, etc. that are not project-wide that will bloat the artifacts directory.
 
@@ -27,5 +27,4 @@ Load `orx-results` when the report makes claims derived from run results.
 Use relative links within reports, for example
 `![Final accuracy](final-accuracy.svg)` from `learning-rate-study.md`.
 In the chat handoff, link every finished output with the playbook's file tag
-and its full path, for example
-`<file path="artifacts/learning-rate-study/final-accuracy.svg" />`.
+and the full path starting with the artifacts link prefix.

@@ -448,7 +448,7 @@ export function TreeView({
   onOpenCode,
   onArchive,
   onDelete,
-  agentSessionId,
+  scopedExperimentIds,
   onShowProjectScope,
   onRestoreRegion,
   viewport,
@@ -468,7 +468,7 @@ export function TreeView({
   ) => void;
   onArchive: (id: string, direction: "ancestors" | "descendants" | "only", archived: boolean) => void;
   onDelete: (id: string) => void | Promise<void>;
-  agentSessionId: string | null;
+  scopedExperimentIds: ReadonlySet<string> | null;
   onShowProjectScope: () => void;
   onRestoreRegion: (id: string) => void;
   viewport: Viewport | null;
@@ -487,7 +487,7 @@ export function TreeView({
     const nodes: FlowNode[] = [];
     const edges: Edge[] = [];
     const isMine = (n: TreeNode) =>
-      !agentSessionId || n.exp.chatSessionId === agentSessionId;
+      !scopedExperimentIds || scopedExperimentIds.has(n.exp.id);
     const scopedRoots = elideHiddenRegions(buildForest(experiments), isMine);
     const roots = showArchived ? scopedRoots : collapseArchivedRegions(scopedRoots);
     const slugById = new Map(experiments.map((e) => [e.id, e.slug]));
@@ -571,7 +571,7 @@ export function TreeView({
     project.githubOwner,
     project.githubRepo,
     project.githubEnabled,
-    agentSessionId,
+    scopedExperimentIds,
     onShowProjectScope,
     onRestoreRegion,
   ]);
@@ -585,7 +585,7 @@ export function TreeView({
     );
   }
 
-  if (nodes.length === 0 && agentSessionId) {
+  if (nodes.length === 0 && scopedExperimentIds) {
     return (
       <div className={EMPTY_STATE_CLASS_NAME}>
         <p className="empty-state-title">{m.tree_view_no_experiments_from_the_current_task_yet()}</p>
@@ -598,7 +598,7 @@ export function TreeView({
     <ReactFlow
       data-keyboard-list
       className="@container [&_.react-flow\_\_node.react-flow\_\_node-exp.selectable]:cursor-default [&_.react-flow\_\_node.react-flow\_\_node-archived.selectable]:cursor-pointer [&_.react-flow\_\_node.react-flow\_\_node-elided.selectable]:cursor-pointer [&_.react-flow\_\_handle]:opacity-0 [&_.react-flow\_\_handle]:pointer-events-none [&_.react-flow\_\_attribution]:hidden!"
-      key={agentSessionId ?? "project"}
+      key={scopedExperimentIds ? "chat" : "project"}
       nodes={nodes}
       edges={edges}
       nodeTypes={nodeTypes}

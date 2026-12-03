@@ -13,6 +13,7 @@ use super::model::LocalProject;
 const IGNORED: &[&str] = &[".DS_Store", "Thumbs.db"];
 
 const MAX_ENTRIES: usize = 2000;
+const CHAT_ARTIFACTS_DIR: &str = "chats";
 
 pub(super) fn files_root() -> PathBuf {
     let root = data_dir().join("files");
@@ -42,6 +43,35 @@ pub fn ensure_dir(project: &LocalProject) -> Result<PathBuf> {
     std::fs::create_dir_all(&dir)
         .map_err(|e| anyhow!("Could not create {}: {}", dir.display(), e))?;
     Ok(dir)
+}
+
+pub(super) fn chat_artifact_subdir(session_id: &str) -> String {
+    format!("{CHAT_ARTIFACTS_DIR}/{session_id}")
+}
+
+pub(super) fn ensure_chat_artifacts(project: &LocalProject, session_id: &str) -> Result<String> {
+    if !is_safe_rel_path(session_id) || session_id.contains(['/', ':']) {
+        return Err(anyhow!("Invalid chat ID for the artifacts folder"));
+    }
+    let project_dir = ensure_dir(project)?;
+    let subdir = chat_artifact_subdir(session_id);
+    for dir in [
+        project_dir.join(CHAT_ARTIFACTS_DIR),
+        project_dir.join(&subdir),
+    ] {
+        match std::fs::create_dir(&dir) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                if !dir.symlink_metadata()?.is_dir() {
+                    return Err(anyhow!("Expected a directory at {}", dir.display()));
+                }
+            }
+            Err(error) => {
+                return Err(error).with_context(|| format!("Could not create {}", dir.display()));
+            }
+        }
+    }
+    Ok(subdir)
 }
 
 #[must_use]
@@ -86,7 +116,7 @@ fn plan_artifact_cleanup_at<'a>(
     let metadata = match std::fs::symlink_metadata(dir) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(ArtifactCleanup::Keep)
+            return Ok(ArtifactCleanup::Keep);
         }
         Err(error) => return Err(error.into()),
     };
@@ -110,7 +140,9 @@ fn plan_artifact_cleanup_at<'a>(
             if !delete_artifacts {
                 return Ok(ArtifactCleanup::Keep);
             }
-            return Err(anyhow!("The artifacts folder contains a project source folder. Keep artifacts to preserve it."));
+            return Err(anyhow!(
+                "The artifacts folder contains a project source folder. Keep artifacts to preserve it."
+            ));
         }
     }
     Ok(if delete_artifacts {
@@ -339,8 +371,27 @@ pub struct ArtifactEntry {
     pub modified_at: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub presentation: Option<FilePresentation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<ArtifactOrigin>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<ArtifactEntry>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ArtifactOrigin {
+    Chat { id: String },
+    Run { id: String },
+}
+
+fn artifact_origin(path: &str) -> Option<ArtifactOrigin> {
+    let (root, rest) = path.split_once('/')?;
+    let id = rest.split('/').next()?.to_owned();
+    match root {
+        CHAT_ARTIFACTS_DIR => Some(ArtifactOrigin::Chat { id }),
+        "runs" => Some(ArtifactOrigin::Run { id }),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -391,9 +442,16 @@ fn collect_tree(
         } else {
             format!("{rel_prefix}/{name}")
         };
+        let origin = artifact_origin(&rel);
         if md.is_dir() {
             let (children, hit) = collect_tree(canonical_base, &entry.path(), &rel, seen);
             truncated |= hit;
+            if children.is_empty()
+                && !hit
+                && (rel == CHAT_ARTIFACTS_DIR || rel_prefix == CHAT_ARTIFACTS_DIR)
+            {
+                continue;
+            }
             out.push(ArtifactEntry {
                 name,
                 path: rel,
@@ -401,6 +459,7 @@ fn collect_tree(
                 size: 0,
                 modified_at: mtime_ms(&md),
                 presentation: None,
+                origin,
                 children,
             });
         } else if md.is_file() {
@@ -412,6 +471,7 @@ fn collect_tree(
                 size: md.len(),
                 modified_at: mtime_ms(&md),
                 presentation: Some(presentation),
+                origin,
                 children: Vec::new(),
             });
         }
