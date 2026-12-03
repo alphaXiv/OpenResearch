@@ -54,7 +54,8 @@ fn reply_deadline(body: &Request) -> Duration {
             | Request::ReadSignals { .. }
             | Request::ConfigureSignals { .. }
             | Request::SlurmCancelLegacy { .. }
-            | Request::InspectLegacy { .. } => Duration::ZERO,
+            | Request::InspectLegacy { .. }
+            | Request::Sample {} => Duration::ZERO,
         }
 }
 const CHUNK: usize = 256 * 1024;
@@ -290,6 +291,8 @@ impl HostConn {
             incoming,
             unsupported: None,
             signals_advertised: signals_advertised.clone(),
+            #[cfg(windows)]
+            current: true,
         };
         tokio::spawn(actor.run(action_rx));
         Ok(Self {
@@ -377,12 +380,14 @@ struct Actor {
     incoming: mpsc::Receiver<Call>,
     unsupported: Option<String>,
     signals_advertised: Arc<AtomicBool>,
+    #[cfg(windows)]
+    current: bool,
 }
 
 fn lane(body: &Request) -> usize {
     match body {
         Request::Changes { .. } | Request::SlurmQueue { .. } => 1,
-        Request::ReadLog { .. } | Request::ReadSignals { .. } => 2,
+        Request::ReadLog { .. } | Request::ReadSignals { .. } | Request::Sample {} => 2,
         Request::PutBlob { .. } | Request::HasBlob { .. } | Request::PinSource { .. } => 3,
         _ => 0,
     }
@@ -694,10 +699,13 @@ impl Actor {
         };
         #[cfg(unix)]
         let deadline = deadline();
+        #[cfg(windows)]
+        let mut current = true;
         let result = tokio::time::timeout(deadline, async {
             #[cfg(windows)]
             if resuming {
-                return session.resume().await;
+                current = session.resume(self.config.binary_dir.as_deref()).await?;
+                return Ok(());
             }
             let (os, arch) = session.handshake().await?;
             if askpass
@@ -727,6 +735,10 @@ impl Actor {
                     self.auth.update(&self.store, &self.config.alias, |state| {
                         state.blocked = None;
                     })?;
+                }
+                #[cfg(windows)]
+                {
+                    self.current = current;
                 }
                 self.state.status = Status::Live;
                 self.state.failures = 0;
@@ -945,6 +957,14 @@ impl Actor {
                     {
                         let _ = call.reply.send(Err(anyhow!(
                             "Current orx-host connection has not advertised signals"
+                        )));
+                        continue;
+                    }
+                    #[cfg(windows)]
+                    if matches!(call.body, Request::Sample {}) && !self.current {
+                        let _ = call.reply.send(Err(anyhow!(
+                            "{} still runs an older orx-host from before orx was updated, so its usage appears after you press Connect.",
+                            self.config.alias
                         )));
                         continue;
                     }

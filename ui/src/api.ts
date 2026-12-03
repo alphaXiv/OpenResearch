@@ -1524,6 +1524,31 @@ export interface SystemMetrics {
   diskWriteBytesPerSec?: number | null;
   processes: SystemProcessSample[];
   sampledAt: number;
+  hostname?: string | null;
+  gpus?: GpuUsage[];
+  gaps?: string[];
+}
+
+export interface GpuProcess {
+  pid: number | null;
+  user: string | null;
+  command: string | null;
+  runId: string | null;
+  memoryBytes: number | null;
+}
+
+export interface GpuUsage {
+  index: number;
+  name: string;
+  uuid: string | null;
+  sharedMemory: boolean;
+  utilization: number | null;
+  memoryUsedBytes: number | null;
+  memoryTotalBytes: number | null;
+  temperatureC: number | null;
+  powerWatts: number | null;
+  powerLimitWatts: number | null;
+  processes: GpuProcess[] | null;
 }
 
 export interface SwarmControlOptions {
@@ -1536,32 +1561,35 @@ export interface SwarmControlOptions {
   clearComputeSpendLimit?: boolean;
 }
 
-export interface ComputeGpu {
-  index: number;
-  runId: string | null;
-  busy: boolean | null;
-  utilization: number | null;
-  memoryUsedBytes: number | null;
-  memoryTotalBytes: number | null;
-  powerWatts: number | null;
-  temperatureC: number | null;
+export interface GpuAllocation {
+  gpus: number | null;
+  model: string | null;
+  memoryBytes: number | null;
+  runs: Record<string, number>;
+  others: number | null;
 }
 
 export interface ComputeMachine {
   name: string;
-  model: string | null;
-  memoryBytes: number | null;
-  total: number | null;
-  runs: Record<string, number>;
-  others: number | null;
-  gpus: ComputeGpu[];
+  usage: SystemMetrics | null;
+  allocation: GpuAllocation | null;
+  gpus?: GpuUsage[];
+  gap: string | null;
 }
 
-export interface ComputeGpus {
-  sampledAt: number;
+export interface ComputeTarget {
+  backend: string;
+  target: string;
+  name: string;
+  state: "live" | "unreachable" | "noUsage";
+  gap: string | null;
   machines: ComputeMachine[];
-  gaps: string[];
-  flavors: Record<string, string>;
+  runs: { runId: string; machine: string | null; gpus: number | null; flavor: string | null }[];
+}
+
+export interface ComputeUsage {
+  sampledAt: number;
+  targets: ComputeTarget[];
 }
 
 export interface SwarmDetail {
@@ -3274,12 +3302,12 @@ export function createApi(
       ...(intervalMs !== undefined ? { intervalMs } : {}),
     });
 
-  const getSystemMetrics = () =>
-    get<SystemMetrics>("/api/system/metrics");
+  const getSystemMetrics = (signal?: AbortSignal) =>
+    get<SystemMetrics>("/api/system/metrics", signal);
 
-  const getComputeGpus = (backend: string, signal?: AbortSignal) =>
-    fetch(`/api/compute/gpus?${new URLSearchParams({ backend })}`, { signal })
-      .then((r) => r.status === 404 ? null : json<ComputeGpus>(r));
+  const getComputeUsage = (signal?: AbortSignal, backend?: string) =>
+    fetch(backend ? `/api/compute/usage?backend=${encodeURIComponent(backend)}` : "/api/compute/usage", { signal })
+      .then((r) => r.status === 404 ? null : json<ComputeUsage>(r));
 
   return {
     projectFileUrl,
@@ -3555,7 +3583,7 @@ export function createApi(
     switchSwarmMemberAgent,
     controlSwarmCheckin,
     getSystemMetrics,
-    getComputeGpus,
+    getComputeUsage,
   };
 }
 

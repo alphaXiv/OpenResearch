@@ -26,7 +26,7 @@ use crate::jobs::ssh::SshTarget;
 use crate::store::{
     LaunchSpec, RunNotice, Store, StoredRun, SubmittingRun, INCOMPLETE_SIGNAL_NOTICE,
 };
-use orx_host_proto::LogInfo;
+use orx_host_proto::{LogInfo, Request, Response};
 
 const DEFAULT_ROOT: &str = "~/.orx/engine";
 const KEEP_WHOLE: u64 = 1 << 30;
@@ -175,6 +175,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 type HostCell = Arc<OnceCell<HostConn>>;
+
+pub enum LiveHost {
+    Alias { alias: String, slurm: bool },
+    Rental(String),
+}
 
 pub struct Runtime {
     engine: Arc<Engine>,
@@ -1707,6 +1712,20 @@ impl Commands for Runtime {
         .await
     }
 
+    fn live_hosts(&self) -> Vec<String> {
+        let mut hosts: Vec<String> = lock(&self.conns)
+            .iter()
+            .filter(|(_, cell)| {
+                cell.get()
+                    .is_some_and(|conn| conn.state().borrow().status == Status::Live)
+            })
+            .map(|((alias, _), _)| alias.clone())
+            .collect();
+        hosts.sort();
+        hosts.dedup();
+        hosts
+    }
+
     fn host_states(&self, alias: &str) -> Vec<(String, super::transport::HostState)> {
         let mut states: Vec<_> = lock(&self.conns)
             .iter()
@@ -1752,6 +1771,33 @@ impl Commands for Runtime {
 
     fn collect_signals_now(&self) {
         self.collect_now.notify_one();
+    }
+
+    async fn request_live(&self, host: LiveHost, body: Request) -> Result<Option<Response>> {
+        let key = match host {
+            LiveHost::Rental(run) => {
+                let alias = self.store()?.get_run(&run)?.as_ref().and_then(box_of);
+                let Some(alias) = alias else {
+                    return Ok(None);
+                };
+                (alias, DEFAULT_ROOT.to_owned())
+            }
+            LiveHost::Alias { alias, slurm } => {
+                let key = Self::host_key(&alias, slurm)?;
+                let (Key::Ssh { root, .. } | Key::Slurm { root, .. }) = &key else {
+                    bail!("{alias} isn't an SSH host");
+                };
+                (alias, root.clone())
+            }
+        };
+        let conn = lock(&self.conns)
+            .get(&key)
+            .and_then(|cell| cell.get().cloned())
+            .filter(|conn| conn.state().borrow().status == Status::Live);
+        match conn {
+            Some(conn) => conn.request(body).await.map(Some),
+            None => Ok(None),
+        }
     }
 }
 

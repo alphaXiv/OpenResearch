@@ -45,8 +45,14 @@ pub(crate) trait Commands: Send + Sync {
     fn follow_log(&self, run: &str) -> Result<Box<dyn Send>>;
     fn collect_signals_now(&self);
     fn host_states(&self, alias: &str) -> Vec<(String, crate::engine::transport::HostState)>;
+    fn live_hosts(&self) -> Vec<String>;
     async fn retry_host(&self, alias: &str);
     fn host_target(&self, host: &str, slurm: bool) -> Result<crate::jobs::ssh::SshTarget>;
+    async fn request_live(
+        &self,
+        host: crate::engine::runtime::LiveHost,
+        body: orx_host_proto::Request,
+    ) -> Result<Option<orx_host_proto::Response>>;
 }
 
 pub(crate) type Admit = Box<dyn Fn(&str) -> Result<Box<dyn Send>> + Send + Sync>;
@@ -423,6 +429,17 @@ pub(crate) async fn check_compute(
     prompt: Option<crate::engine::transport::Prompt>,
 ) -> Result<Value> {
     installed()?.commands.compute(action, args, prompt).await
+}
+
+pub(crate) fn live_hosts() -> Result<Vec<String>> {
+    Ok(installed()?.commands.live_hosts())
+}
+
+pub(crate) async fn request_live(
+    host: crate::engine::runtime::LiveHost,
+    body: orx_host_proto::Request,
+) -> Result<Option<orx_host_proto::Response>> {
+    installed()?.commands.request_live(host, body).await
 }
 
 pub(crate) fn follow_log(run: &str) -> Result<Box<dyn Send>> {

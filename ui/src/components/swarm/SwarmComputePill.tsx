@@ -1,7 +1,7 @@
 import { Popover } from "@base-ui/react/popover";
 import { useQuery } from "@tanstack/react-query";
 import { useContext, useMemo, useState } from "react";
-import type { ComputeGpu, ComputeGpus, ComputeMachine, SwarmMember, SwarmShownRun } from "../../api";
+import type { ComputeMachine, ComputeUsage, GpuUsage, SwarmMember, SwarmShownRun, SystemMetrics } from "../../api";
 import { autoDir, fmtBytes, ltr } from "../../i18n";
 import { m } from "../../paraglide/messages.js";
 import { useWorkspace } from "../../workspace";
@@ -9,6 +9,7 @@ import { WorkspaceDomContext } from "../../WorkspaceDom";
 import { BackendLogo, backendName } from "../BackendLogos";
 import { Button, Tooltip } from "../ui";
 import { cn } from "../ui/cn";
+import { backendFamily } from "../machines/usage";
 import { AgentShapeMark } from "./AgentShapeMark";
 import { asAgentShape, memberToneClasses } from "./swarmConfig";
 
@@ -18,7 +19,39 @@ type Hold = { running: number; starting: number; queued: number };
 
 type Holder = "swarm" | "other" | "free" | "unknown";
 
-type Cell = { holder: Holder; gpu: ComputeGpu | null; member: SwarmMember | null };
+type Cell = { holder: Holder; gpu: GpuUsage | null; member: SwarmMember | null };
+
+type Report = { machines: ComputeMachine[]; gaps: string[]; flavors: Record<string, string> };
+
+function reportOf(usage: ComputeUsage | null): Report | null {
+  if (!usage) return null;
+  const { targets } = usage;
+  return {
+    machines: targets.flatMap((target) => target.machines),
+    gaps: targets.flatMap((target) => [target.gap, ...target.machines.map((machine) => machine.gap)].filter((gap): gap is string => Boolean(gap))),
+    flavors: Object.fromEntries(targets.flatMap((target) => target.runs.flatMap((run) => run.flavor ? [[run.runId, run.flavor]] : []))),
+  };
+}
+
+function localReport(metrics: SystemMetrics): Report {
+  return {
+    machines: [{ name: metrics.hostname ?? m.machine_this_computer(), usage: metrics, allocation: null, gap: null }],
+    gaps: metrics.gaps ?? [],
+    flavors: {},
+  };
+}
+
+function machineModel(machine: ComputeMachine) {
+  return machine.usage?.gpus?.[0]?.name ?? machine.allocation?.model ?? null;
+}
+
+function machineMemory(machine: ComputeMachine) {
+  return machine.usage?.gpus?.[0]?.memoryTotalBytes ?? machine.allocation?.memoryBytes ?? null;
+}
+
+function machineTotal(machine: ComputeMachine) {
+  return machine.usage ? machine.usage.gpus?.length ?? 0 : machine.allocation?.gpus ?? null;
+}
 
 function holdOf({ run }: SwarmShownRun): keyof Hold | null {
   if (run.status === "running") return "running";
@@ -35,29 +68,33 @@ function holdWords(hold: Hold, withRunning: boolean): string {
 }
 
 function machineCells(machine: ComputeMachine, owners: Map<string, SwarmMember | null>): Cell[] {
-  if (machine.gpus.length > 0) {
-    return machine.gpus.map((gpu) => {
-      const member = gpu.runId === null ? undefined : owners.get(gpu.runId);
+  const gpus = machine.usage?.gpus ?? machine.gpus ?? [];
+  if (gpus.length > 0) {
+    return gpus.map((gpu) => {
+      const runId = gpu.processes?.find((process) => process.runId !== null)?.runId;
+      const member = runId ? owners.get(runId) : undefined;
       const holder: Holder = member !== undefined ? "swarm"
-        : gpu.busy === true ? "other"
-        : gpu.busy === false ? "free"
-        : "unknown";
+        : gpu.processes === null ? "unknown"
+        : gpu.processes.length > 0 ? "other"
+        : "free";
       return { holder, gpu, member: member ?? null };
     });
   }
 
+  const { allocation } = machine;
+  if (!allocation) return [];
   let swarm = 0;
-  let other = machine.others ?? 0;
-  for (const [runId, count] of Object.entries(machine.runs)) {
+  let other = allocation.others ?? 0;
+  for (const [runId, count] of Object.entries(allocation.runs)) {
     if (owners.has(runId)) swarm += count;
     else other += count;
   }
-  const rest = machine.total === null ? 0 : Math.max(0, machine.total - swarm - other);
+  const rest = allocation.gpus === null ? 0 : Math.max(0, allocation.gpus - swarm - other);
   const cell = (holder: Holder): Cell => ({ holder, gpu: null, member: null });
   return [
     ...Array.from({ length: swarm }, () => cell("swarm")),
     ...Array.from({ length: other }, () => cell("other")),
-    ...Array.from({ length: rest }, () => cell(machine.others === null ? "unknown" : "free")),
+    ...Array.from({ length: rest }, () => cell(allocation.others === null ? "unknown" : "free")),
   ];
 }
 
@@ -118,14 +155,14 @@ function GpuSection({
   owners,
   runs,
 }: {
-  report: ComputeGpus;
+  report: Report;
   owners: Map<string, SwarmMember | null>;
   runs: SwarmShownRun[];
 }) {
   const { machines } = report;
   const cells = machines.map((machine) => machineCells(machine, owners));
   const count = (holder: Holder) => cells.flat().filter((cell) => cell.holder === holder).length;
-  const complete = count("unknown") === 0 && machines.every((machine) => machine.total !== null);
+  const complete = count("unknown") === 0 && machines.every((machine) => machineTotal(machine) !== null);
   const legend = machines.length === 0 ? [] : [
     { holder: "swarm" as const, words: m.swarm_gpu_this_swarm({ count: count("swarm") }) },
     ...complete
@@ -136,12 +173,12 @@ function GpuSection({
       : [],
   ];
 
-  const models = new Set(machines.map((machine) => machine.model));
-  const memories = new Set(machines.map((machine) => machine.memoryBytes));
+  const models = new Set(machines.map(machineModel));
+  const memories = new Set(machines.map(machineMemory));
   const model = models.size === 1 ? [...models][0] : null;
   const memory = memories.size === 1 ? [...memories][0] : null;
-  const total = machines.every((machine) => machine.total !== null)
-    ? machines.reduce((sum, machine) => sum + (machine.total ?? 0), 0)
+  const total = machines.every((machine) => machineTotal(machine) !== null)
+    ? machines.reduce((sum, machine) => sum + (machineTotal(machine) ?? 0), 0)
     : null;
 
   const flavors = new Map<string, number>();
@@ -209,9 +246,12 @@ export function SwarmComputePill({
   const { portalContainer } = useContext(WorkspaceDomContext);
   const [open, setOpen] = useState(false);
 
+  const family = backendFamily(backend);
   const gpuQuery = useQuery({
-    queryKey: [...workspace.workspaceScope(), "computeGpus", backend],
-    queryFn: ({ signal }) => workspace.api.getComputeGpus(backend, signal),
+    queryKey: [...workspace.workspaceScope(), "computeUsage", family],
+    queryFn: async ({ signal }) => family === "local"
+      ? localReport(await workspace.api.getSystemMetrics(signal))
+      : reportOf(await workspace.api.getComputeUsage(signal, family)) ?? { machines: [], gaps: [m.metrics_update_to_see()], flavors: {} },
     enabled: open,
     refetchInterval: open ? GPU_POLL_MS : false,
     retry: false,
@@ -320,9 +360,9 @@ export function SwarmComputePill({
               <p className="m-0 mt-1.5 border-t border-border-variant px-1.5 pt-2 text-xs text-accent-red">
                 {m.swarm_gpu_failed({ error: gpuQuery.error.message })}
               </p>
-            ) : gpuQuery.data ? (
+            ) : (
               <GpuSection report={gpuQuery.data} owners={owners} runs={runs} />
-            ) : null}
+            )}
 
             {holders.length > 0 && (
               <div className="mt-1.5 flex max-h-72 flex-col gap-0.5 overflow-y-auto border-t border-border-variant pt-1.5">

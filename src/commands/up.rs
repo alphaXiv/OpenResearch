@@ -39,7 +39,7 @@ pub(crate) mod agent_tools;
 pub(crate) mod announcement;
 pub(crate) mod api_v2;
 pub(crate) mod compute_settings;
-mod gpus;
+mod compute_usage;
 mod harness_setup;
 pub(crate) mod model_feed;
 mod network;
@@ -1551,7 +1551,7 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>, reach: up_remote::Re
             "/api/system/metrics",
             get(system_metrics::get_system_metrics),
         )
-        .route("/api/compute/gpus", get(gpus::get_compute_gpus))
+        .route("/api/compute/usage", get(compute_usage::get_compute_usage))
         .route("/api/internal/permissions", post(bridge_permission))
         .route("/api/internal/mcp", post(agent_tools::agent_tools))
         .route("/api/chat/attachments/{*name}", get(chat_attachment))

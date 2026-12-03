@@ -153,6 +153,8 @@ import { useSidebarGrouping, useWorkingPlace, type SidebarGrouping, type Working
 import { MachineIcon } from "./RemoteIcon";
 import { sessionNeedsSetup, showRemoteHostDialog } from "./RemoteHostDialog";
 import { remoteConnection } from "./WorkspaceConnection";
+import { ComputeFleetSection } from "./machines/MachineViews";
+import type { AgentMachine } from "./machines/usage";
 import { m } from "../paraglide/messages.js";
 import { autoDir, fmtBytes, fmtClock, ltr } from "../i18n";
 import { setLocale, useLocale } from "../locale";
@@ -3236,6 +3238,11 @@ function ComputeTab({
   onOpenEnvironment: () => void;
   remote: boolean;
 }) {
+  const machines = useMachines();
+  const scoped = useWorkspace();
+  const usageHost = machines.canSwitch ? machines.settingsMachine : null;
+  const usageSession = usageHost ? machines.sessions.find((entry) => entry.host === usageHost) ?? null : null;
+  const usageAgent: AgentMachine = { id: usageSession?.id ?? "local", name: machines.machineName(usageHost ?? "local"), workspace: scoped, session: usageSession };
   const { useEngineHosts } = useWorkspace().queries;
   const { pendingHostConnect, onHostConnectRequest } = useWorkspace().events;
   const { showCustomDialog, showConfirmDialog } = useWorkspace().dialogs;
@@ -3320,6 +3327,7 @@ function ComputeTab({
         </LoadingRow>
       ) : (
         <>
+          <ComputeFleetSection machine={usageAgent} dialogs={scoped.dialogs} />
           <DefaultComputeSection settings={settings} project={project} />
           <section className="mb-8">
             <div className="mb-3 flex items-center justify-between gap-3">

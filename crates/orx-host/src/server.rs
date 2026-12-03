@@ -29,6 +29,7 @@ pub struct Host {
     blobs: Mutex<()>,
     signal_pages: crate::signals_rpc::Pages,
     recovery: Mutex<HashMap<RunId, (Instant, Duration, u32)>>,
+    usage: Mutex<orx_usage::Sampler>,
 }
 
 impl Host {
@@ -46,6 +47,7 @@ impl Host {
             blobs: Mutex::new(()),
             signal_pages: Default::default(),
             recovery: Mutex::new(HashMap::new()),
+            usage: Mutex::new(orx_usage::Sampler::new(|program| Command::new(program))),
         })
     }
 
@@ -485,6 +487,13 @@ impl Host {
             }
             Request::InspectLegacy { dir } => Ok(Response::InspectLegacy {
                 inspection: legacy::inspect(&legacy::directory(&dir)?)?,
+            }),
+            Request::Sample {} => Ok(Response::Sample {
+                usage: self
+                    .usage
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .sample(),
             }),
         }
     }
