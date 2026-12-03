@@ -106,6 +106,7 @@ fn embed_agent_skills() {
 
         let mut resources = String::new();
         for file in files {
+            println!("cargo:rerun-if-changed={}", file.display());
             let rel = file
                 .strip_prefix(&dir)
                 .unwrap()

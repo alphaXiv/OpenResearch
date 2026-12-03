@@ -92,6 +92,7 @@ import {
   type Run,
   type ChatMessage,
   type ChatSearchHit,
+  type SwarmDetail,
 } from "./api";
 import { WorkspaceTools } from "./components/WorkspaceTools";
 import { ProjectTerminal } from "./components/ProjectTerminal";
@@ -112,6 +113,11 @@ import { FileViewer, type FileScrollPosition } from "./components/FileViewer";
 import { confirmFileDiscard, FileBufferSession } from "./fileSync";
 import { RailHeader, SidebarToggle } from "./components/Header";
 import { UpdateBanner, useUpdateStatus } from "./components/UpdateBanner";
+import { DirectorCheckinBar } from "./components/swarm/DirectorCheckinBar";
+import type { SwarmLaunchRequest } from "./components/swarm/SwarmProposalDock";
+import { SwarmBoardView } from "./components/swarm/SwarmBoardView";
+import { SwarmDock } from "./components/swarm/SwarmDock";
+import { SwarmIcon } from "./components/swarm/SwarmIcon";
 import { DesktopAppBanner } from "./components/DesktopAppBanner";
 import { AnnouncementBanner } from "./components/AnnouncementBanner";
 import { OfflineBanner } from "./components/OfflineBanner";
@@ -133,6 +139,19 @@ import { TabBody } from "./components/layout/TabBody";
 import { WorkspaceConnection } from "./components/WorkspaceConnection";
 import { delegateModelLabel } from "./delegates";
 import { useModelName } from "./components/pickerAgents";
+import type { SwarmMember } from "./api";
+import { AgentShapeMark } from "./components/swarm/AgentShapeMark";
+import {
+  SwarmBoardContext,
+  findSwarmPostInTranscript,
+  type SwarmBoardContextValue,
+  type SwarmPostJumpTarget,
+} from "./components/swarm/SwarmBoardContext";
+import { SwarmMentions } from "./components/swarm/MentionChip";
+import { asAgentShape, memberToneClasses } from "./components/swarm/swarmConfig";
+
+type SwarmTab = { key: string; swarmId: string; member: SwarmMember | null };
+const SWARM_BOARD_TAB = "swarm:board";
 
 const EMPTY_STATE_CLASS_NAME = [
   "empty-state absolute inset-0 flex flex-col items-center",
@@ -229,6 +248,8 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const workspace = useWorkspace();
   const {
     captureUiEvent,
+    createSwarm,
+    controlSwarmCheckin,
     openSideChat,
     sendChatMessage,
     citedMessage,
@@ -243,6 +264,8 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     listRunsQuery,
     getArtifactsQuery,
     getChatMessagesQuery,
+    getSessionSwarmQuery,
+    listProjectSwarmsQuery,
     refreshChatMessages,
     readHarnesses,
   } = useWorkspace().queries;
@@ -273,7 +296,26 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   }
   const activeSessionId = destination?.kind === "task" ? destination.sessionId ?? null : rememberedSessionRef.current;
   if (destination?.kind === "task") rememberedSessionRef.current = activeSessionId;
-  const panelOpen = pane !== undefined;
+  const sessionsQuery = useQuery(listChatSessionsQuery(projectId));
+  const projectSwarmsQuery = useQuery(listProjectSwarmsQuery(projectId));
+  const routeSwarmId = sessionsQuery.data?.find((session) => session.id === activeSessionId)?.swarmId;
+  const routeSwarm = activeSessionId
+    ? (projectSwarmsQuery.data?.find((swarm) => swarm.sessionId === activeSessionId || swarm.companionSessionId === activeSessionId || swarm.id === routeSwarmId) ?? null)
+    : null;
+  const chatSessionId = routeSwarm?.companionSessionId ?? activeSessionId;
+  const routeSwarmQuery = useQuery({ ...getSessionSwarmQuery(routeSwarm?.sessionId ?? ""), enabled: Boolean(routeSwarm) });
+  const activeSwarmDetail = routeSwarm ? (routeSwarmQuery.data ?? null) : null;
+  const directorSessionId = activeSwarmDetail?.swarm.companionSessionId ?? null;
+  const swarmRouteLoading = Boolean(activeSessionId) && (projectSwarmsQuery.isPending || sessionsQuery.isPending || Boolean(routeSwarm && !routeSwarm.companionSessionId));
+  const [pendingSwarm, setPendingSwarm] = useState<{ detail: SwarmDetail; sourceSessionId: string | null } | null>(null);
+  const shownSwarm = pendingSwarm
+    ? { detail: pendingSwarm.detail, starting: true }
+    : activeSwarmDetail ? { detail: activeSwarmDetail, starting: false } : null;
+  const [swarmTabs, setSwarmTabs] = useState<SwarmTab[]>([]);
+  const [activeSwarmTabKey, setActiveSwarmTabKey] = useState<string | null>(null);
+  const shownSwarmTabs = swarmTabs.filter((tab) => tab.swarmId === shownSwarm?.detail.swarm.id);
+  const activeSwarmTab = shownSwarmTabs.find((tab) => tab.key === activeSwarmTabKey) ?? null;
+  const panelOpen = pane !== undefined || activeSwarmTab !== null;
   const selectedRunId = pane?.kind === "experiment" ? pane.runId ?? null : null;
   const [consumedLine, setConsumedLine] = useState<number | null>(null);
   const [lineJump, setLineJump] = useState(0);
@@ -289,7 +331,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     return typeof tab === "object" && "path" in tab && tab.line && consumedLine !== lineVisitValue
       ? { ...tab, lineScrollRequest: lineVisitValue } : tab;
   }, [pane, consumedLine, lineVisitValue]);
-  const sessionsQuery = useQuery(listChatSessionsQuery(projectId));
   const sessions = useMemo(() => sessionsQuery.data?.map((session) => session.id) ?? null, [sessionsQuery.data]);
   const restoredFilesRef = useRef(new Set<string>());
   const intentionalFilesRef = useRef(new Set<string>());
@@ -525,6 +566,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   }, []);
 
   const selectRightTab = useCallback((tab: RightTab) => {
+    setActiveSwarmTabKey(null);
     const key = rightTabKey(tab);
     const next = [
       ...tabHistoryRef.current.filter((item) => rightTabKey(item) !== key),
@@ -536,6 +578,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   }, [setRightTab]);
 
   const openRightTab = useCallback((tab: ContentTab, intent: TabOpenIntent, runId?: string, focus = true) => {
+    setActiveSwarmTabKey(null);
     const key = rightTabKey(tab);
     setLogSeek(null);
     if (focus) {
@@ -818,6 +861,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
 
   const openExperimentsTab = useCallback((replace = false) => {
     if (replace && (!navigationRef.current.isTask || navigationRef.current.pane)) return;
+    if (!replace) setActiveSwarmTabKey(null);
     reportFirstAction("open_experiment");
     setExperimentsTabOpen(true);
     navigatePane({ kind: "home", view: "experiments" }, replace);
@@ -1304,6 +1348,136 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     for (const tab of sideTabs) if (tab.sessionId !== null && !live.some((session) => session.id === tab.sessionId)) forgetSideTab(tab);
   }, [sessionsQuery.data, sideTabs, forgetSideTab]);
 
+  const [focusedSwarmPost, setFocusedSwarmPost] = useState<{ postId: number; nonce: number } | null>(null);
+  const swarmFocusNonceRef = useRef(0);
+  const nextSwarmFocusNonce = () => {
+    const nonce = Math.max(Date.now(), swarmFocusNonceRef.current + 1);
+    swarmFocusNonceRef.current = nonce;
+    return nonce;
+  };
+
+  const openSwarmTab = useCallback((tab: SwarmTab) => {
+    setSwarmTabs((prev) => {
+      const rest = prev.filter((item) => item.swarmId !== tab.swarmId || item.key !== tab.key);
+      return tab.member ? [...rest, tab] : [tab, ...rest];
+    });
+    setActiveSwarmTabKey(tab.key);
+    setPanelWidth((width) => Math.max(width, sideChatPanelWidth()));
+  }, []);
+
+  const closeSwarmTab = useCallback((swarmId: string, key: string) => {
+    setSwarmTabs((prev) => prev.filter((tab) => tab.swarmId !== swarmId || tab.key !== key));
+    setActiveSwarmTabKey((cur) => (cur === key ? null : cur));
+  }, []);
+
+  const jumpToSwarmBoardPost = useCallback((swarmId: string, postId: number) => {
+    setPanelMax(false);
+    openSwarmTab({ key: SWARM_BOARD_TAB, swarmId, member: null });
+    setFocusedSwarmPost({ postId, nonce: nextSwarmFocusNonce() });
+  }, [openSwarmTab]);
+
+  const focusSwarmPostInSession = useCallback(
+    async (sessionId: string, target: SwarmPostJumpTarget) => {
+      try {
+        const transcript = await queryClient.fetchQuery(getChatMessagesQuery(sessionId));
+        const match = findSwarmPostInTranscript(transcript.messages, target);
+        if (!match) return;
+        setRequestedFocus({ sessionId, messageId: match.messageId, partId: match.partId, nonce: nextSwarmFocusNonce() });
+      } catch {
+      }
+    },
+    [getChatMessagesQuery, queryClient],
+  );
+
+  const openSwarmMember = useCallback((member: SwarmMember, target?: SwarmPostJumpTarget) => {
+    openSwarmTab({ key: `swarm:member:${member.sessionId}`, swarmId: member.swarmId, member });
+    if (target) void focusSwarmPostInSession(member.sessionId, target);
+  }, [focusSwarmPostInSession, openSwarmTab]);
+
+  const openSwarmExperiment = useCallback((experimentId: string, runId?: string) => {
+    setActiveSwarmTabKey(null);
+    openExperimentTab(experimentId, "overview", "preview", runId);
+  }, [openExperimentTab]);
+
+  const focusDirectorPost = useCallback((target?: SwarmPostJumpTarget) => {
+    if (target && directorSessionId) void focusSwarmPostInSession(directorSessionId, target);
+    else setComposerFocusNonce((nonce) => nonce + 1);
+  }, [directorSessionId, focusSwarmPostInSession]);
+
+  useEffect(() => {
+    if (!routeSwarm || routeSwarm.companionSessionId) return;
+    const scope = workspaceScope();
+    controlSwarmCheckin(routeSwarm.id, "ensure").then(
+      () => { if (isCurrentScope(scope)) void queryClient.invalidateQueries({ queryKey: listProjectSwarmsQuery(routeSwarm.projectId).queryKey }); },
+      (error: unknown) => showAlert(errorText(error), "error"),
+    );
+  }, [routeSwarm, controlSwarmCheckin, isCurrentScope, listProjectSwarmsQuery, queryClient, workspaceScope]);
+
+  useEffect(() => {
+    if (destination?.kind !== "task" || !routeSwarm?.companionSessionId || activeSessionId === routeSwarm.companionSessionId) return;
+    const member = activeSwarmDetail?.members.find((item) => item.sessionId === activeSessionId);
+    if (activeSessionId !== routeSwarm.sessionId && !member) return;
+    onActiveSessionChange(routeSwarm.companionSessionId, { replace: true });
+    if (member) openSwarmMember(member);
+  }, [destination?.kind, routeSwarm, activeSessionId, activeSwarmDetail, onActiveSessionChange, openSwarmMember]);
+
+  const mainSwarmCtx = useMemo<SwarmBoardContextValue | null>(() => activeSwarmDetail && chatSessionId
+    ? {
+      detail: activeSwarmDetail,
+      viewerSessionId: chatSessionId,
+      onJumpToBoardPost: (postId) => jumpToSwarmBoardPost(activeSwarmDetail.swarm.id, postId),
+    }
+    : null, [activeSwarmDetail, chatSessionId, jumpToSwarmBoardPost]);
+
+  const activeSwarmMemberCtx = useMemo<SwarmBoardContextValue | null>(
+    () =>
+      activeSwarmDetail && activeSwarmTab?.member
+        ? {
+          detail: activeSwarmDetail,
+          viewerSessionId: activeSwarmTab.member.sessionId,
+          onJumpToBoardPost: (postId) => jumpToSwarmBoardPost(activeSwarmDetail.swarm.id, postId),
+        }
+        : null,
+    [activeSwarmDetail, activeSwarmTab, jumpToSwarmBoardPost],
+  );
+
+  const openStartedSwarm = useCallback((detail: SwarmDetail) => {
+    const scope = workspaceScope();
+    const { swarm } = detail;
+    setMobileRailOpen(false);
+    queryClient.setQueryData(getSessionSwarmQuery(swarm.sessionId).queryKey, detail);
+    queryClient.setQueryData(listProjectSwarmsQuery(swarm.projectId).queryKey, (prev) => [swarm, ...(prev ?? []).filter((item) => item.id !== swarm.id)]);
+    void queryClient.invalidateQueries({ queryKey: listChatSessionsQuery(swarm.projectId).queryKey });
+    openSwarmTab({ key: SWARM_BOARD_TAB, swarmId: swarm.id, member: null });
+    if (!isCurrentScope(scope) || swarm.companionSessionId === activeSessionId) return;
+    onActiveSessionChange(swarm.companionSessionId ?? swarm.sessionId);
+  }, [activeSessionId, getSessionSwarmQuery, isCurrentScope, listChatSessionsQuery, listProjectSwarmsQuery, onActiveSessionChange, openSwarmTab, queryClient, workspaceScope]);
+
+  const launchSwarm = useCallback((request: SwarmLaunchRequest) => {
+    const scope = workspaceScope();
+    const pendingId = request.optimistic.swarm.id;
+    setMobileRailOpen(false);
+    setPendingSwarm({ detail: request.optimistic, sourceSessionId: request.sourceSessionId });
+    openSwarmTab({ key: SWARM_BOARD_TAB, swarmId: pendingId, member: null });
+    void createSwarm(request.projectId, {
+      ...(request.sourceSessionId ? { sourceSessionId: request.sourceSessionId } : {}),
+      title: request.title,
+      goal: request.goal,
+      config: request.config,
+    }).then((detail) => {
+      request.onCreated?.(detail);
+      if (!isCurrentScope(scope)) return;
+      openStartedSwarm(detail);
+      setSwarmTabs((prev) => prev.filter((tab) => tab.swarmId !== pendingId));
+      setPendingSwarm(null);
+    }).catch((err: unknown) => {
+      if (!isCurrentScope(scope)) return;
+      setPendingSwarm(null);
+      closeSwarmTab(pendingId, SWARM_BOARD_TAB);
+      showAlert(errorText(err), "error");
+    });
+  }, [closeSwarmTab, createSwarm, isCurrentScope, openStartedSwarm, openSwarmTab, workspaceScope]);
+
   const startSideChat = useCallback(async (parentSessionId: string, question: string) => {
     if (!question.trim()) {
       focusSideTab(null);
@@ -1661,6 +1835,17 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     typeof rightTab === "object" && "kind" in rightTab && rightTab.kind === "side"
       ? rightTab
       : null;
+  const activeSwarmSideCtx = useMemo<SwarmBoardContextValue | null>(
+    () =>
+      activeSwarmDetail && sideTab?.sessionId
+        ? {
+          detail: activeSwarmDetail,
+          viewerSessionId: sideTab.sessionId,
+          onJumpToBoardPost: (postId) => jumpToSwarmBoardPost(activeSwarmDetail.swarm.id, postId),
+        }
+        : null,
+    [activeSwarmDetail, sideTab?.sessionId, jumpToSwarmBoardPost],
+  );
   const sideSession = sideTab ? sessionsQuery.data?.find((session) => session.id === sideTab.sessionId) : undefined;
   const sideParentSession = sessionsQuery.data?.find((session) => session.id === activeSessionId);
   const sideDraftAgent = useMemo(() => sideParentSession?.harness ? {
@@ -1679,7 +1864,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     ? (codeTabs.find((tab) => sameCodeTab(tab, requestedCodeTab)) ?? null)
     : null;
   let activeWorkspaceView: "files" | "artifacts" | "experiments" | "terminal" | null = null;
-  if (panelOpen) {
+  if (panelOpen && !activeSwarmTab) {
     if (expTab || codeTab) activeWorkspaceView = "experiments";
     else if (fileTab) activeWorkspaceView = fileTab.source === "artifacts" ? "artifacts" : "files";
     else if (rightTab === "files" || rightTab === "artifacts" || rightTab === "experiments" || rightTab === "terminal") activeWorkspaceView = rightTab;
@@ -1730,7 +1915,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     <ClosableTab
       shortcut={tabShortcut(tab)}
       key={`file:${fileTabKey(tab)}`}
-      active={fileTab !== null && sameFileTab(fileTab, tab)}
+      active={!activeSwarmTab && fileTab !== null && sameFileTab(fileTab, tab)}
       label={tab.path.split("/").pop() || tab.path}
       icon={<FileCode size={12} className="shrink-0" />}
       preview={isPreviewTab(tab)}
@@ -1751,7 +1936,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
         <ClosableTab
           shortcut={tabShortcut(tab)}
           key={rightTabKey(tab)}
-          active={expTab !== null && sameExpTab(expTab, tab)}
+          active={!activeSwarmTab && expTab !== null && sameExpTab(expTab, tab)}
           label={experiment ? experiment.title || experiment.slug : "…"}
           icon={
             tab.view === "overview" ? (
@@ -1774,7 +1959,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
         <ClosableTab
           shortcut={tabShortcut(tab)}
           key={rightTabKey(tab)}
-          active={planTab !== null && planTab.promptId === tab.promptId}
+          active={!activeSwarmTab && planTab !== null && planTab.promptId === tab.promptId}
           label={m.chat_plan()}
           icon={<ScrollText size={12} className="shrink-0" />}
           preview={isPreviewTab(tab)}
@@ -1790,7 +1975,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
         <ClosableTab
           shortcut={tabShortcut(tab)}
           key={rightTabKey(tab)}
-          active={sideTab !== null && sideTab.sessionId === tab.sessionId}
+          active={!activeSwarmTab && sideTab !== null && sideTab.sessionId === tab.sessionId}
           label={session?.title?.trim() || m.side_chat_open()}
           shimmer={session?.busy ?? false}
           icon={<MessagesSquare size={12} className="shrink-0" />}
@@ -1806,7 +1991,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
         <ClosableTab
           shortcut={tabShortcut(tab)}
           key={rightTabKey(tab)}
-          active={subagentTab !== null && subagentTab.spawnPartId === tab.spawnPartId}
+          active={!activeSwarmTab && subagentTab !== null && subagentTab.spawnPartId === tab.spawnPartId}
           label={spawnMeta[tab.spawnPartId]?.label ?? tab.label ?? m.app_subagent()}
           shimmer={spawnMeta[tab.spawnPartId]?.running ?? false}
           icon={<Users size={12} className="shrink-0" />}
@@ -1822,7 +2007,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       <ClosableTab
         shortcut={tabShortcut(tab)}
         key={rightTabKey(tab)}
-        active={codeTab !== null && sameCodeTab(codeTab, tab)}
+        active={!activeSwarmTab && codeTab !== null && sameCodeTab(codeTab, tab)}
         label={experiment?.slug ?? tab.branch}
         icon={<FolderOpen size={12} className="shrink-0" />}
         preview={isPreviewTab(tab)}
@@ -1894,11 +2079,13 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       {workspaceError && <div role="alert" className="flex items-center gap-2 px-4 mac-titlebar:ps-titlebar-sidebar-controls mac-titlebar:min-h-titlebar win-titlebar:pe-win-controls py-2 text-subtext"><span>{workspaceError}</span><Button onClick={retryWorkspace}>{m.app_retry()}</Button></div>}
       <div ref={bodyRef} className={`app-body workspace-body relative flex flex-1 min-h-0 ${stackPanel ? "flex-col [&>.chat-pane]:overflow-y-auto [&_.chat-empty]:min-h-0 [&_.chat-empty]:overflow-y-auto [&_.chat-empty]:justify-start [&_.chat-empty]:p-0" : ""} ${workspaceCardVisible ? "workspace-card-visible" : ""} ${mainView === "chat" && workspaceReady && !conversationError ? "has-workspace-tools" : ""}`}>
         {projectId && (
+          <SwarmBoardContext value={mainSwarmCtx}>
+          <SwarmMentions members={mainSwarmCtx?.detail.members}>
           <ChatPanel
             find={mainFind}
             projectId={projectId}
             projectName={projectLabel(activeProject)}
-            contentLoading={conversationLoading}
+            contentLoading={conversationLoading || swarmRouteLoading}
             contentError={conversationError || null}
             onRetryContent={retryConversation}
             railHeader={railHeader}
@@ -1933,11 +2120,31 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
             onOpenPlan={openPlanTab}
             onOpenSubagent={openSubagentTab}
             onOpenSideChat={(parentSessionId, question) => void startSideChat(parentSessionId, question)}
+            onLaunchSwarm={launchSwarm}
+            onSwarmStarted={openStartedSwarm}
+            pendingSwarmSourceSessionId={pendingSwarm?.sourceSessionId ?? null}
+            composerTop={shownSwarm && (
+              <SwarmDock
+                key={shownSwarm.detail.swarm.id}
+                detail={shownSwarm.detail}
+                starting={shownSwarm.starting}
+                boardOpen={activeSwarmTab?.key === SWARM_BOARD_TAB}
+                onToggleBoard={() => {
+                  const swarmId = shownSwarm.detail.swarm.id;
+                  if (activeSwarmTab?.key === SWARM_BOARD_TAB) closeSwarmTab(swarmId, SWARM_BOARD_TAB);
+                  else openSwarmTab({ key: SWARM_BOARD_TAB, swarmId, member: null });
+                }}
+                onInspectMember={openSwarmMember}
+                onOpenExperiment={openSwarmExperiment}
+                onOpenAgentSettings={() => selectMainView("agents")}
+              />
+            )}
+            composerLeading={activeSwarmDetail && <DirectorCheckinBar key={activeSwarmDetail.swarm.id} detail={activeSwarmDetail} />}
             onOpenDelegate={openDelegate}
             onRunSetup={runtime.kind === "ssh" ? undefined : runSetup}
             composerFocusNonce={composerFocusNonce}
             runtime={runtime}
-            activeSessionId={activeSessionId}
+            activeSessionId={chatSessionId}
             onActiveSessionChange={(...args) => { setMobileRailOpen(false); onActiveSessionChange(...args); }}
             preferredAgent={projectSettingsQuery.isSuccess ? projectSettings?.agent ?? uiState.preferredAgent : null}
             onPreferredAgentChange={persistPreferredAgent}
@@ -1952,6 +2159,8 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
               />
             ) : null}
           </ChatPanel>
+          </SwarmMentions>
+          </SwarmBoardContext>
         )}
         {mainView === "chat" && workspaceReady && !conversationError && (
           <WorkspaceTools
@@ -1990,13 +2199,29 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
               onPointerDown={resizePanel}
             />}
             <div className={`tabs relative flex items-end gap-0 pt-1 pe-1.5 pb-0 ps-2 h-10 mac-titlebar:h-titlebar bg-background shrink-0 after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-border ${panelMax ? "mac-titlebar:ps-titlebar-controls" : ""}`}>
-              <TabStrip activeKey={rightTabKey(rightTab)}>
+              <TabStrip activeKey={activeSwarmTab ? activeSwarmTab.key : rightTabKey(rightTab)}>
+                {shownSwarmTabs.map(({ key, swarmId, member }) => {
+                  const session = member ? sessionsQuery.data?.find((item) => item.id === member.sessionId) : undefined;
+                  return (
+                    <ClosableTab
+                      key={key}
+                      active={activeSwarmTab?.key === key}
+                      label={member ? member.name : m.swarm_board_tab()}
+                      shimmer={member ? (session?.busy ?? member.busy) : false}
+                      icon={member
+                        ? <AgentShapeMark shape={asAgentShape(member.shape)} size={12} className={memberToneClasses(member.tone).toneClass} />
+                        : <SwarmIcon size={12} className="shrink-0 text-accent-teal" />}
+                      onSelect={() => setActiveSwarmTabKey(key)}
+                      onClose={() => closeSwarmTab(swarmId, key)}
+                    />
+                  );
+                })}
                 {visibleRightTabs.map((tab) => {
                   if (typeof tab !== "string") return renderContentTab(tab);
                   const home = homeTabs.find((home) => home.id === tab);
                   if (!home) return null;
                   const Icon = home.icon;
-                  return <ClosableTab key={tab} shortcut={tabShortcut(tab)} active={rightTab === tab} label={home.label}
+                  return <ClosableTab key={tab} shortcut={tabShortcut(tab)} active={!activeSwarmTab && rightTab === tab} label={home.label}
                     icon={<Icon size={12} className="shrink-0" />}
                     onSelect={() => selectRightTab(tab)} onClose={() => closeHomeTab(tab)} />;
                 })}
@@ -2014,6 +2239,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                   <IconButton
                     aria-label={m.app_close_panel()}
                     onClick={() => {
+                      setActiveSwarmTabKey(null);
                       closePanel();
                       setPanelMax(false);
                     }}
@@ -2025,7 +2251,69 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
             </div>
             <div data-workspace-content role="region" aria-labelledby={elementId("active-workspace-tab")} tabIndex={-1} onKeyDown={navigateKeyboardList} className="relative flex min-h-0 flex-1 flex-col focus-visible:after:pointer-events-none focus-visible:after:absolute focus-visible:after:inset-0 focus-visible:after:z-50 focus-visible:after:border-2 focus-visible:after:border-focus focus-visible:after:content-['']">
             {/* The terminal body is the standalone TabBody after this chain. */}
-            {rightTab === "terminal" && terminalTabOpen ? null : !workspaceReady || ((pane.kind === "experiment" || pane.kind === "code") && !experimentDataReady) || (pane.kind === "experiment" && pane.runId && !runDataReady) ? (
+            {activeSwarmTab && shownSwarm && !activeSwarmTab.member ? (
+              <TabBody>
+                <SwarmBoardView
+                  key={shownSwarm.detail.swarm.id}
+                  detail={shownSwarm.detail}
+                  starting={shownSwarm.starting}
+                  focusedPost={focusedSwarmPost}
+                  onInspectMember={openSwarmMember}
+                  onOpenExperiment={openSwarmExperiment}
+                  onOpenFile={(path, line, exp, ref, intent) => openChatFile(path, shownSwarm.detail.swarm.sessionId, line, exp, ref, intent)}
+                  onOpenRun={openRunLogs}
+                  onOpenRunPage={openRunPage}
+                  onOpenDirector={focusDirectorPost}
+                  onOpenSettings={() => selectMainView("agents")}
+                />
+              </TabBody>
+            ) : activeSwarmTab?.member && projectId ? (
+              <TabBody>
+                <div className="flex min-h-0 flex-1">
+                  <SwarmBoardContext value={activeSwarmMemberCtx}>
+                  <SwarmMentions members={activeSwarmMemberCtx?.detail.members}>
+                  <ChatPanel
+                    key={activeSwarmTab.member.sessionId}
+                    embedded
+                    lockAgentSettings
+                    hidePermissions
+                    hideDelete
+                    confirmStop
+                    composerFocusNonce={sideComposerFocusNonce}
+                    projectId={projectId}
+                    projectName={projectLabel(activeProject)}
+                    railOpen={false}
+                    onShowRail={() => setRailOpen(true)}
+                    mainView="chat"
+                    onSelectMainView={selectMainView}
+                    onOpenFile={(path, sessionId, line, exp, ref, intent) =>
+                      openChatFile(path, sessionId, line, exp, ref, intent)
+                    }
+                    onOpenRun={openRunLogs}
+                    onOpenRunPage={openRunPage}
+                    runExperimentName={runExperimentName}
+                    chatInfo={chatInfo}
+                    onOpenMessage={openMessage}
+                    focusedMessage={focusedMessage}
+                    onOpenSearchHit={openSearchHit}
+                    onClearSearch={clearSearch}
+                    onOpenExperiment={openExperimentNotes}
+                    experimentName={experimentName}
+                    onOpenPlan={openPlanTab}
+                    onOpenSubagent={openSubagentTab}
+                    runtime={runtime}
+                    activeSessionId={activeSwarmTab.member.sessionId}
+                    onOpenSideChat={(parentSessionId, question) => void startSideChat(parentSessionId, question)}
+                    onOpenDelegate={openDelegate}
+                    onActiveSessionChange={onActiveSessionChange}
+                    preferredAgent={uiState.preferredAgent}
+                    onPreferredAgentChange={persistPreferredAgent}
+                  />
+                  </SwarmMentions>
+                  </SwarmBoardContext>
+                </div>
+              </TabBody>
+            ) : rightTab === "terminal" && terminalTabOpen ? null : !pane || !workspaceReady || ((pane.kind === "experiment" || pane.kind === "code") && !experimentDataReady) || (pane.kind === "experiment" && pane.runId && !runDataReady) ? (
               <TabBody><Spinner /></TabBody>
             ) : (expTab && (!tabExperiment || (selectedRunId && !runs.some((run) => run.id === selectedRunId && run.experimentId === expTab.id))))
               || (requestedCodeTab && !codeExperiment)
@@ -2339,6 +2627,8 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
               <TabBody>
                 {sideSession || sideTab.sessionId === null ? (
                   <div className="flex min-h-0 flex-1">
+                    <SwarmBoardContext value={activeSwarmSideCtx}>
+                    <SwarmMentions members={activeSwarmSideCtx?.detail.members}>
                     <ChatPanel
                       embedded
                       composerFocusNonce={sideComposerFocusNonce}
@@ -2373,6 +2663,9 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                       activeSessionId={sideTab.sessionId}
                       sideParentSessionId={sideTab.sessionId === null ? activeSessionId ?? undefined : undefined}
                       onOpenSideChat={(parentSessionId, question) => void startSideChat(parentSessionId, question)}
+                      onLaunchSwarm={launchSwarm}
+                      onSwarmStarted={openStartedSwarm}
+                      pendingSwarmSourceSessionId={pendingSwarm?.sourceSessionId ?? null}
                       onOpenDelegate={openDelegate}
                       onActiveSessionChange={(sessionId, options) => {
                         if (sideTab.sessionId === null && sessionId !== null) {
@@ -2397,6 +2690,8 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                       preferredAgent={sideTab.sessionId === null ? sideDraftAgent : uiState.preferredAgent}
                       onPreferredAgentChange={persistPreferredAgent}
                     />
+                    </SwarmMentions>
+                    </SwarmBoardContext>
                   </div>
                 ) : (
                   <div className="p-6 text-sm text-muted">
@@ -2507,7 +2802,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
               </TabBody>
             )}
             {terminalTabOpen && setupRun && (
-              <TabBody className={rightTab === "terminal" ? undefined : "hidden"}>
+              <TabBody className={rightTab === "terminal" && !activeSwarmTab ? undefined : "hidden"}>
                 <SettingsCommandTerminal
                   key={setupRun.attempt}
                   path={setupRun.path}
@@ -2522,13 +2817,13 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
             )}
             {/* Hidden rather than unmounted so the shell survives tab switches within the panel. */}
             {terminalTabOpen && terminalId && terminalStartedFor !== null && terminalStartedFor === terminalKey && (
-              <TabBody className={rightTab === "terminal" && !setupRun ? undefined : "hidden"}>
+              <TabBody className={rightTab === "terminal" && !activeSwarmTab && !setupRun ? undefined : "hidden"}>
                 <ProjectTerminal
                   key={terminalKey}
                   projectId={activeProject.id}
                   sessionId={activeSessionId}
                   terminalId={terminalId}
-                  active={rightTab === "terminal" && !setupRun}
+                  active={rightTab === "terminal" && !activeSwarmTab && !setupRun}
                   onRestart={restartTerminal}
                 />
               </TabBody>

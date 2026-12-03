@@ -36,6 +36,13 @@
   --color-accent-blue-border: var(--accent-blue-border);
   --color-accent-blue-strong: var(--accent-blue-strong);
   --color-accent-purple-subtle: var(--accent-purple-subtle);
+  --color-accent-teal-subtle: var(--accent-teal-subtle);
+  --color-accent-orange-subtle: color-mix(in srgb, var(--accent-orange) 12%, var(--base));
+  --color-accent-pink-subtle: color-mix(in srgb, var(--accent-pink) 12%, var(--base));
+  --color-accent-indigo-subtle: color-mix(in srgb, var(--accent-indigo) 12%, var(--base));
+  --color-accent-teal-border: color-mix(in srgb, var(--accent-teal) 35%, var(--base));
+  --color-accent-green-border: color-mix(in srgb, var(--accent-green) 35%, var(--base));
+  --color-accent-red-border: color-mix(in srgb, var(--accent-red) 35%, var(--base));
   --color-dots-strong: var(--dots-strong);
   --color-syntax-comment: var(--syntax-comment);
   --color-syntax-text: var(--syntax-text);
@@ -71,6 +78,8 @@
   --color-ink-red: color-mix(in srgb, var(--accent-red) 70%, var(--text));
   --color-ink-green: color-mix(in srgb, var(--accent-green) 60%, var(--text));
   --color-ink-purple: color-mix(in srgb, var(--accent-purple) 80%, var(--text));
+  --color-ink-pink: color-mix(in srgb, var(--accent-pink) 80%, var(--text));
+  --color-ink-indigo: color-mix(in srgb, var(--accent-indigo) 80%, var(--text));
   /* Secondary words over a run's strip and line, which sit on the surface: 4.5:1 in both themes. */
   --color-ink-subtext: color-mix(in srgb, var(--subtext) 85%, var(--text));
   --color-mark-teal: var(--mark-teal);

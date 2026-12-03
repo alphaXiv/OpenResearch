@@ -737,13 +737,16 @@ pub struct JobState {
 }
 
 pub async fn inspect_job(context: Option<&str>, namespace: &str, name: &str) -> Result<JobState> {
-    let raw = match kubectl(
-        context,
-        &["get", "job", name, "-n", namespace, "-o", "json"],
-        None,
-    )
-    .await
-    {
+    let selector = format!("job-name={name}");
+    let job_args = ["get", "job", name, "-n", namespace, "-o", "json"];
+    let pod_args = [
+        "get", "pods", "-n", namespace, "-l", &selector, "-o", "json",
+    ];
+    let (job_res, pods_res) = tokio::join!(
+        kubectl(context, &job_args, None),
+        kubectl(context, &pod_args, None),
+    );
+    let raw = match job_res {
         Ok(raw) => raw,
         Err(e) if e.to_string().contains("NotFound") => {
             return Ok(JobState {
@@ -774,21 +777,7 @@ pub async fn inspect_job(context: Option<&str>, namespace: &str, name: &str) -> 
             unstartable: None,
         });
     }
-    let pods_raw = kubectl(
-        context,
-        &[
-            "get",
-            "pods",
-            "-n",
-            namespace,
-            "-l",
-            &format!("job-name={name}"),
-            "-o",
-            "json",
-        ],
-        None,
-    )
-    .await?;
+    let pods_raw = pods_res?;
     let pods: Value = serde_json::from_str(&pods_raw)?;
     let pods = pods["items"]
         .as_array()

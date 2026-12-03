@@ -518,6 +518,15 @@ impl Store {
             .optional()?)
     }
 
+    pub fn recent_chat_turns(&self, session_id: &str, limit: usize) -> Result<Vec<StoredChatTurn>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {CHAT_TURN_COLS} FROM chat_turns WHERE session_id = ?1
+             ORDER BY created_at DESC, rowid DESC LIMIT ?2"
+        ))?;
+        let rows = stmt.query_map(params![session_id, limit as i64], row_to_chat_turn)?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
     pub fn latest_chat_turn(&self, session_id: &str) -> Result<Option<StoredChatTurn>> {
         Ok(self
             .conn

@@ -151,7 +151,7 @@ fn hf_api() -> String {
 /// No redirects: tokens must only ever reach the host they were sent to.
 fn client(base: &str) -> Result<reqwest::Client, String> {
     let builder = if is_local_only(base) {
-        crate::net::loopback_client()
+        crate::net::remote_client().no_proxy()
     } else {
         crate::net::remote_client()
     };

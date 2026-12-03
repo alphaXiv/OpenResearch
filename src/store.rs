@@ -15,6 +15,7 @@ mod run_monitor;
 mod runs;
 mod schema;
 pub(crate) mod search;
+mod swarm;
 mod telemetry;
 mod ui_state;
 mod usage_limits;
@@ -36,6 +37,10 @@ pub(crate) use projects::*;
 pub(crate) use report::{ChatReport, ReportOutcome, ReportTaken};
 pub(crate) use runs::*;
 use schema::*;
+pub use swarm::{
+    StoredSwarm, StoredSwarmMember, StoredSwarmPost, SwarmAgentConfig, SwarmConfig, SwarmPostMeta,
+    SwarmProvider,
+};
 pub(crate) use telemetry::{Cost, InvocationIdentity, SampleCost, TokenUsage};
 pub(crate) use ui_state::*;
 pub(crate) use usage_limits::UsageLimit;

@@ -79,21 +79,26 @@ pub async fn fetch_manifest(timeout: Duration) -> Result<Option<SingleAssetManif
 }
 
 pub async fn update(
+    target: &super::UpdateTarget,
     root: &Path,
     current: &Version,
     dry_run: bool,
     background: bool,
-    backend_running: bool,
 ) -> Result<Outcome> {
     let parent = root
         .parent()
         .ok_or_else(|| anyhow!("{} has no parent directory", root.display()))?;
     let staged = parent.join(STAGED_DIR);
+    let swap = || swap_bundle(root, &staged.join(BUNDLE));
 
-    if !backend_running && !dry_run {
-        if let Some((version, tag)) = super::staged_release(&staged, current) {
-            ensure_replaceable(root).await?;
-            return install(root, &staged, current, &version, &tag, background);
+    if !dry_run
+        && super::claim_install(target).is_some()
+        && super::staged_release(&staged, current).is_some()
+    {
+        ensure_replaceable(root).await?;
+        let settled = super::settle_stage(target, &staged, None, current, swap)?;
+        if !matches!(settled, super::Settled::Superseded) {
+            return Ok(report(settled, current, background));
         }
     }
 
@@ -156,44 +161,44 @@ pub async fn update(
     sweep_leftovers(parent, root);
     let staged_already =
         super::staged_release(&staged, current).is_some_and(|(_, tag)| tag == manifest.tag);
-    if !staged_already {
+    let scratch = if staged_already {
+        None
+    } else {
         if !background {
             eprintln!("Updating OpenResearch {} → {} ...", current, latest);
         }
-        stage_release(&manifest, &latest, parent, &staged).await?;
-    }
+        Some(stage_release(&manifest, &latest, parent).await?)
+    };
 
-    if backend_running {
-        super::record_deferred(&latest.to_string(), &manifest.tag);
-        if !background {
-            println!(
-                "OpenResearch {} is ready. The running app installs it when it restarts.",
-                latest
-            );
-        }
-        return Ok(Outcome::Deferred);
-    }
-
-    install(root, &staged, current, &latest, &manifest.tag, background)
+    let settled = super::settle_stage(target, &staged, scratch.as_deref(), current, swap)?;
+    Ok(report(settled, current, background))
 }
 
-fn install(
-    root: &Path,
-    staged: &Path,
-    current: &Version,
-    version: &Version,
-    tag: &str,
-    background: bool,
-) -> Result<Outcome> {
-    swap_bundle(root, &staged.join(BUNDLE))?;
-    let _ = std::fs::remove_dir_all(staged);
-
-    super::record_installed(&version.to_string(), tag);
-    if !background {
-        println!("✓ Updated OpenResearch {} → {}.", current, version);
-        println!("Restart the app to run the new version.");
+pub(super) fn report(settled: super::Settled, current: &Version, background: bool) -> Outcome {
+    match settled {
+        super::Settled::Installed(version) => {
+            if !background {
+                println!("✓ Updated OpenResearch {} → {}.", current, version);
+                println!("Restart the app to run the new version.");
+            }
+            Outcome::Done
+        }
+        super::Settled::Deferred(version) => {
+            if !background {
+                println!(
+                    "OpenResearch {} is ready. The running app installs it when it restarts.",
+                    version
+                );
+            }
+            Outcome::Deferred
+        }
+        super::Settled::Superseded => {
+            if !background {
+                println!("OpenResearch {} is up to date.", current);
+            }
+            Outcome::Done
+        }
     }
-    Ok(Outcome::Done)
 }
 
 async fn ensure_replaceable(root: &Path) -> Result<()> {
@@ -253,8 +258,7 @@ async fn stage_release(
     manifest: &SingleAssetManifest,
     version: &Version,
     parent: &Path,
-    staged: &Path,
-) -> Result<()> {
+) -> Result<PathBuf> {
     let scratch = parent.join(format!(".OpenResearch-update-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&scratch)
         .map_err(|e| anyhow!("Could not create {}: {}", scratch.display(), e))?;
@@ -277,21 +281,14 @@ async fn stage_release(
                 )
             })??;
 
-        super::write_staged_release(&scratch, version, &manifest.tag)?;
-        let _ = std::fs::remove_dir_all(staged);
-        std::fs::rename(&scratch, staged).map_err(|e| {
-            anyhow!(
-                "Could not move the new app into {}: {}",
-                staged.display(),
-                e
-            )
-        })
+        super::write_staged_release(&scratch, version, &manifest.tag)
     }
     .await;
-    if built.is_err() {
+    if let Err(e) = built {
         let _ = std::fs::remove_dir_all(&scratch);
+        return Err(e);
     }
-    built
+    Ok(scratch)
 }
 
 async fn stage_verified_app(manifest: &SingleAssetManifest, staging: &Path) -> Result<PathBuf> {
@@ -413,29 +410,8 @@ fn swap_bundle(root: &Path, staged: &Path) -> Result<()> {
 }
 
 pub(super) fn sweep_leftovers(parent: &Path, root: &Path) {
-    const MIN_AGE: Duration = Duration::from_secs(60 * 60);
     let bundle = root.file_name().unwrap_or_default().to_string_lossy();
-    let Ok(entries) = std::fs::read_dir(parent) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        if !is_leftover(&entry.file_name().to_string_lossy(), &bundle) {
-            continue;
-        }
-        let stale = entry
-            .metadata()
-            .and_then(|m| m.modified())
-            .is_ok_and(|m| m.elapsed().is_ok_and(|age| age >= MIN_AGE));
-        if !stale {
-            continue;
-        }
-        let path = entry.path();
-        let _ = if path.is_dir() {
-            std::fs::remove_dir_all(&path)
-        } else {
-            std::fs::remove_file(&path)
-        };
-    }
+    super::sweep_stale(parent, |name| is_leftover(name, &bundle));
 }
 
 fn is_leftover(name: &str, bundle: &str) -> bool {

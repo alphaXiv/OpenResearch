@@ -84,7 +84,9 @@ latest AS (
 )";
 
 pub(super) const TOP_LEVEL_CHATS: &str = "side_parent_session_id IS NULL
-     AND id NOT IN (SELECT session_id FROM chat_delegates)";
+     AND id NOT IN (SELECT session_id FROM chat_delegates)
+     AND id NOT IN (SELECT session_id FROM swarm_members)
+     AND id NOT IN (SELECT companion_session_id FROM swarms WHERE companion_session_id IS NOT NULL)";
 
 const CHAT_SESSION_COLS: &str = "id, project_id, harness, native_session_id, title, model, service_tier, \
      permission_mode, plan_mode, plan_reset_pending, reasoning_level, archived, context_usage_json, \
@@ -519,6 +521,8 @@ impl Store {
                  UNION SELECT s.chat_session_id FROM run_subscriptions s
                  JOIN runs r ON r.id = s.run_id
                  WHERE r.status IN ('submitting', 'starting', 'running')
+                 UNION SELECT session_id FROM swarms
+                 WHERE status = 'running'
                ) OR id IN (SELECT value FROM json_each(?2)))
              ORDER BY updated_at DESC, id DESC"
         ))?;

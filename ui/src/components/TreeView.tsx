@@ -198,11 +198,17 @@ function nodeId(node: DisplayNode): string {
   return node.kind === "exp" ? node.exp.id : node.id;
 }
 
-function subtreeWidth(node: DisplayNode): number {
-  if (node.children.length === 0) return nodeWidth(node);
-  const cw =
-    node.children.reduce((s, c) => s + subtreeWidth(c), 0) + GAP_X * (node.children.length - 1);
-  return Math.max(nodeWidth(node), cw);
+function subtreeWidth(node: DisplayNode, cache: Map<DisplayNode, number>): number {
+  const cached = cache.get(node);
+  if (cached !== undefined) return cached;
+  const width = node.children.length === 0
+    ? nodeWidth(node)
+    : Math.max(
+        nodeWidth(node),
+        node.children.reduce((s, c) => s + subtreeWidth(c, cache), 0) + GAP_X * (node.children.length - 1),
+      );
+  cache.set(node, width);
+  return width;
 }
 
 function runSquareClass({ status, stale }: RunDisplay): string {
@@ -486,6 +492,7 @@ export function TreeView({
     const roots = showArchived ? scopedRoots : collapseArchivedRegions(scopedRoots);
     const slugById = new Map(experiments.map((e) => [e.id, e.slug]));
 
+    const widthCache = new Map<DisplayNode, number>();
     function layout(node: DisplayNode, cx: number, y: number) {
       const x = cx - nodeWidth(node) / 2;
       if (node.kind === "exp") {
@@ -528,11 +535,11 @@ export function TreeView({
       }
       if (node.children.length === 0) return;
       const totalW =
-        node.children.reduce((s, c) => s + subtreeWidth(c), 0) +
+        node.children.reduce((s, c) => s + subtreeWidth(c, widthCache), 0) +
         GAP_X * (node.children.length - 1);
       let childX = cx - totalW / 2;
       for (const child of node.children) {
-        const cw = subtreeWidth(child);
+        const cw = subtreeWidth(child, widthCache);
         const elided = node.kind !== "exp" || child.kind !== "exp" || node.exp.archived || child.exp.archived;
         edges.push({
           id: `e-${nodeId(node)}-${nodeId(child)}`,
@@ -547,7 +554,7 @@ export function TreeView({
 
     let rx = 0;
     for (const root of roots) {
-      const w = subtreeWidth(root);
+      const w = subtreeWidth(root, widthCache);
       layout(root, rx + w / 2, 0);
       rx += w + GAP_X;
     }

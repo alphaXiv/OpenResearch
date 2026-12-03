@@ -777,16 +777,16 @@ fn content_selected_in(
         dir.join("SKILL.md")
     };
     let content = fs::read_to_string(file).ok()?;
-    let content = content.strip_prefix('\u{feff}').unwrap_or(&content);
+    strip_frontmatter(&content).map(str::to_string)
+}
+
+pub(crate) fn strip_frontmatter(content: &str) -> Option<&str> {
+    let content = content.strip_prefix('\u{feff}').unwrap_or(content);
     let after_open = content
         .strip_prefix("---\n")
         .or_else(|| content.strip_prefix("---\r\n"))?;
     let end = after_open.find("\n---")?;
-    Some(
-        after_open[end + 4..]
-            .trim_start_matches(['\r', '\n'])
-            .to_string(),
-    )
+    Some(after_open[end + 4..].trim_start_matches(['\r', '\n']))
 }
 
 pub fn read_markdown(name: &str) -> Result<Option<String>> {
