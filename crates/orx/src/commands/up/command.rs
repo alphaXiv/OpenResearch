@@ -259,7 +259,6 @@ pub(super) fn compute_wiring(
         openresearch_settings: || {
             Box::pin(super::openresearch_settings::openresearch_settings_value())
         },
-        live_runs: super::compute_settings::live_runs,
     }
 }
 
@@ -487,8 +486,9 @@ macro_rules! commands {
 }
 
 commands![
-    super::system_metrics::GetSystemMetrics,
-    compute::commands::gpus::ComputeGpus,
+    runs::commands::usage::GetSystemMetrics,
+    runs::commands::usage::GetComputeUsage,
+    runs::commands::usage::GetComputeGpus,
     super::api_v2::PendingWork,
     super::app_window::StopHeadlessIfIdle,
     super::app_window::QuitAppWindow,

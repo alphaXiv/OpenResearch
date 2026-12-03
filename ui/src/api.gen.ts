@@ -40,6 +40,8 @@ export type AgentStatus = { running: boolean; port?: number | null; projectId?: 
 
 export type AgentStatusReply = { running: boolean; agents: AgentStatus[] };
 
+export type Allocation = { gpus: number | null; model: string | null; memoryBytes: number | null; runs: Record<string, number>; others: number | null };
+
 export type AlphaXivFolders = { id: string; name: string; parentId: string | null; paperCount: number }[];
 
 export type AlphaXivPage = { papers: { paperGroupId: string; title: string; authors: string[]; authorCount: number; url: string }[]; nextCursor: string | null };
@@ -177,6 +179,8 @@ export type ComputeSettingsQuery = { projectId?: string | null };
 export type ComputeTarget = { id: ComputeTargetId; configured: boolean; fromEnvironmentTab?: boolean | null; unverified?: boolean | null; signedIn?: boolean | null; summary: string; enabled: boolean; disabledReason?: string | null };
 
 export type ComputeTargetId = "local" | "tinker" | "hf" | "modal" | "k8s" | "ssh" | "slurm" | "ray" | "vercel" | "openresearch";
+
+export type ComputeUsage = { sampledAt: number; targets: UsageTarget[]; runs: UsageRun[] };
 
 export type ConfiguredBackend = { clearedSavedCredentials?: boolean } & SshSettings | { clearedSavedCredentials?: boolean } & SlurmSettings | { clearedSavedCredentials?: boolean } & RaySettings | { clearedSavedCredentials?: boolean } & K8sSettings | { clearedSavedCredentials?: boolean } & HfSettings | { clearedSavedCredentials?: boolean } & ModalSettings | { clearedSavedCredentials?: boolean } & SavedModalToken | { clearedSavedCredentials?: boolean } & TinkerSettings | { clearedSavedCredentials?: boolean } & { error: string };
 
@@ -338,7 +342,11 @@ export type Gpu = { name: string; memMib: number | null };
 
 export type GpuMachine = { name: string; model: string | null; memoryBytes: number | null; total: number | null; runs: Record<string, number>; others: number | null; gpus: GpuUse[] };
 
+export type GpuProcess = { pid: number | null; user: string | null; command: string | null; runId: string | null; memoryBytes: number | null };
+
 export type GpuReport = { sampledAt: number; machines: GpuMachine[]; gaps: string[]; flavors: Record<string, string> };
+
+export type GpuUsage = { index: number; name: string; uuid: string | null; sharedMemory: boolean; utilization: number | null; memoryUsedBytes: number | null; memoryTotalBytes: number | null; temperatureC: number | null; powerWatts: number | null; powerLimitWatts: number | null; processes: GpuProcess[] | null };
 
 export type GpuUse = { index: number; runId: string | null; busy: boolean | null; utilization: number | null; memoryUsedBytes: number | null; memoryTotalBytes: number | null; powerWatts: number | null; temperatureC: number | null };
 
@@ -445,6 +453,8 @@ export type LogsQuery = { cursor?: number | null; generation?: string | null };
 export type LookStarted = { lookId: number; state: LookState };
 
 export type LookState = "prepared" | "sent";
+
+export type MachineUsage = { sampledAt: number; hostname?: string | null; cpuPercent: number; cpuCores: number; cpuLimit?: number | null; cpuBrand?: string | null; perCoreCpu?: number[] | null; loadAvg?: number[] | null; memUsedBytes: number; memTotalBytes: number; memPercent: number; memCachedBytes?: number | null; memAvailableBytes?: number | null; swapUsedBytes?: number | null; swapTotalBytes?: number | null; diskUsedBytes?: number | null; diskTotalBytes?: number | null; diskReadBytesPerSec?: number | null; diskWriteBytesPerSec?: number | null; processes: ProcessUsage[]; gpus?: GpuUsage[]; gaps?: string[] };
 
 export type ManageFileReq = { path: string; action: FileAction; newName?: string | null; sessionId?: string | null };
 
@@ -608,7 +618,7 @@ export type PrewarmStarterPromptsReq = { name: string; paperId?: string | null; 
 
 export type Probe = { baseUrl: string; apiKey?: string };
 
-export type ProcessSample = { pid: number; name: string; cpuPercent: number; memBytes: number };
+export type ProcessUsage = { pid: number; name: string; cpuPercent: number; memBytes: number };
 
 export type ProfilePaper = { paperId: string; title?: string | null };
 
@@ -1012,8 +1022,6 @@ export type SwitchMemberAgentBody = { agent: StoredAgentSelection };
 
 export type SyncedSource = "env" | "syncedEnv";
 
-export type SystemMetrics = { cpuPercent: number; cpuCores: number; cpuBrand?: string | null; perCoreCpu?: number[] | null; loadAvg?: number[] | null; memUsedBytes: number; memTotalBytes: number; memPercent: number; memCachedBytes?: number | null; memAvailableBytes?: number | null; swapUsedBytes?: number | null; swapTotalBytes?: number | null; diskUsedBytes?: number | null; diskTotalBytes?: number | null; diskReadBytesPerSec?: number | null; diskWriteBytesPerSec?: number | null; processes: ProcessSample[]; sampledAt: number };
-
 export type TakeOverChatReq = { agent: StoredAgentSelection; text: string; clientTurnId?: string | null; model?: string | null; serviceTier?: string | null; permissionMode?: string | null; planMode?: boolean | null; reasoningLevel?: string | null; attachments?: AttachmentRef[]; images?: LegacyImageAttachment[]; annotations?: TextAnnotation[]; mode?: SendMode | null };
 
 export type TaskWorkspace = { tabs: Pane[]; active?: Pane | null; previewKey?: string | null; history: string[]; expanded: Record<string, string[]>; scroll: Record<string, ScrollPosition>; sourceModes: Record<string, boolean>; filesView: FilesView; scope: Scope; panelMax: boolean; treeViewport?: TreeViewport | null; terminalId?: string | null };
@@ -1070,11 +1078,21 @@ export type UploadSkillReq = { filename: string; contentBase64: string };
 
 export type UsageLimit = { harness: HarnessId; profile?: string | null; model?: string | null; resetAt: number };
 
-export type UsageQuery = { chat?: string | null };
+export type UsageMachine = { name: string; usage: MachineUsage | null; allocation: Allocation | null; gap: string | null; gpus?: GpuUsage[] | null };
+
+export type UsagePlace = { name: string; target: string | null; gpus: number | null; usage: MachineUsage | null; gap: string | null };
+
+export type UsageQuery = { backend?: string | null };
+
+export type UsageQuery2 = { chat?: string | null };
 
 export type UsageReport = { plans: PlanUsage[] | null; days: string[]; agents: AgentSpend[]; compute: BackendSpend[]; limits: UsageLimit[]; chat?: ChatSpend | null };
 
 export type UsageReset = { outcome: ResetOutcome };
+
+export type UsageRun = { runId: string; backend: string; requested: string | null; spend: Cost | null; places: UsagePlace[]; note: string | null };
+
+export type UsageTarget = { backend: string; target: string; name: string; sampledAt: number | null; gap: string | null; machines: UsageMachine[] };
 
 export type UserSkillList = { skills: UserSkillView[]; discovery: SkillDiscovery[] };
 
@@ -1523,6 +1541,12 @@ export interface Commands {
     params: HostAliasPath;
     input: null;
     output: HostView;
+    error: ApiError;
+  };
+  "compute.usage": {
+    params: null;
+    input: UsageQuery;
+    output: ComputeUsage;
     error: ApiError;
   };
   "experiments.archive": {
@@ -2740,7 +2764,7 @@ export interface Commands {
   "system.metrics": {
     params: null;
     input: null;
-    output: SystemMetrics;
+    output: MachineUsage;
     error: ApiError;
   };
   "telemetry.event": {
@@ -2829,7 +2853,7 @@ export interface Commands {
   };
   "usage.get": {
     params: null;
-    input: UsageQuery;
+    input: UsageQuery2;
     output: UsageReport;
     error: ApiError;
   };
@@ -2841,7 +2865,7 @@ export interface Commands {
   };
   "usage.refresh": {
     params: null;
-    input: UsageQuery;
+    input: UsageQuery2;
     output: UsageReport;
     error: ApiError;
   };
@@ -2955,6 +2979,7 @@ export const commands = {
   "compute.gpus": { method: "GET", path: "/api/compute/gpus" },
   "compute.hosts": { method: "GET", path: "/api/compute/hosts" },
   "compute.retryHost": { method: "POST", path: "/api/compute/hosts/{alias}/retry" },
+  "compute.usage": { method: "GET", path: "/api/compute/usage" },
   "experiments.archive": { method: "PATCH", path: "/api/experiments/{id}/archive" },
   "experiments.commitDiff": { method: "GET", path: "/api/experiments/{id}/commits/{sha}/diff" },
   "experiments.commits": { method: "GET", path: "/api/experiments/{id}/commits" },

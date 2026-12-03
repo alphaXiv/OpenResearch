@@ -70,9 +70,9 @@ import type {
   ComputeSettings,
   ComputeTarget,
   ComputeTargetId,
+  ComputeUsage,
   ConnectionView,
-  GpuMachine,
-  GpuReport,
+  GpuUsage,
   Harness,
   HarnessId,
   HarnessModel,
@@ -82,6 +82,7 @@ import type {
   HfValidationStatus,
   Instructions,
   Integration,
+  MachineUsage,
   Me,
   ModalSettings,
   ModalTokenSource,
@@ -96,7 +97,7 @@ import type {
   PendingWork,
   PlanUsage,
   Preset,
-  ProcessSample,
+  ProcessUsage,
   ProviderView,
   QueuedMessage,
   RestartReq,
@@ -115,10 +116,14 @@ import type {
   SwarmConfig,
   SwarmMemberRow,
   SwarmSpendView,
-  SystemMetrics,
   UiState,
   UsageLimit,
+  UsageMachine,
   UsageReport,
+  UsageTarget,
+  UsageRun,
+  UsagePlace,
+  Cost,
   Instance as GeneratedInstance,
 } from "./api.gen";
 export type {
@@ -134,6 +139,8 @@ export type {
   ComputeDefault,
   ComputeSettings,
   ComputeTargetId,
+  ComputeUsage,
+  GpuUsage,
   Harness,
   HarnessId,
   HarnessModel,
@@ -142,6 +149,7 @@ export type {
   HfTokenSource,
   HfValidationStatus,
   Instructions,
+  MachineUsage,
   ModalSettings,
   ModalTokenSource,
   ModelName,
@@ -154,6 +162,7 @@ export type {
   PendingSession,
   PendingWork,
   PlanUsage,
+  ProcessUsage,
   QueuedMessage,
   RestartReq,
   RunStatus,
@@ -163,10 +172,14 @@ export type {
   SshSettings,
   SwarmAgentConfig,
   SwarmConfig,
-  SystemMetrics,
   UiState,
   UsageLimit,
+  UsageMachine,
   UsageReport,
+  UsageTarget,
+  UsageRun,
+  UsagePlace,
+  Cost,
 };
 type RunProjections = { contact?: RunContact | null; monitor?: RunMonitorSummary | null; outcome?: RunOutcome | null };
 export type Run = Omit<ApiRun, keyof RunProjections> & RunProjections;
@@ -180,9 +193,6 @@ export type SwarmSpend = Omit<SwarmSpendView, "computeUnpriced" | "computeRunnin
   computeUnpriced?: number;
   computeRunning?: boolean;
 };
-export type SystemProcessSample = ProcessSample;
-export type ComputeGpus = GpuReport;
-export type ComputeMachine = GpuMachine;
 export type LocalModelConnection = ConnectionView;
 export type OpenCodeProvider = ProviderView;
 export type OpenCodeIntegration = Integration;
@@ -754,27 +764,6 @@ export interface SwarmSetupProposal {
 
 
 export type { ChatShownRun as SwarmShownRun };
-
-
-
-export interface ComputeGpu {
-  index: number;
-  runId: string | null;
-  busy: boolean | null;
-  utilization: number | null;
-  memoryUsedBytes: number | null;
-  memoryTotalBytes: number | null;
-  powerWatts: number | null;
-  temperatureC: number | null;
-}
-
-
-
-
-
-
-
-
 
 export interface ChatPart {
   id: string;
@@ -2156,12 +2145,12 @@ export function createApi(
   ) =>
     call("swarms.answerQuestion", { id: swarmId, question_id: questionId }, body).then((r) => r.question);
 
-  const getSystemMetrics = () =>
-    call("system.metrics", null, null);
+  const getSystemMetrics = (signal?: AbortSignal) =>
+    call("system.metrics", null, null, signal);
 
-  const getComputeGpus = (backend: string, signal?: AbortSignal) =>
-    request("compute.gpus", null, { backend }, { signal })
-      .then((r) => r.status === 404 ? null : json<Commands["compute.gpus"]["output"]>(r));
+  const getComputeUsage = (signal?: AbortSignal, backend?: string) =>
+    request("compute.usage", null, { backend }, { signal })
+      .then((r) => r.status === 404 ? null : json<Commands["compute.usage"]["output"]>(r));
 
   return {
     projectFileUrl,
@@ -2445,7 +2434,7 @@ export function createApi(
     controlSwarmCheckin,
     answerSwarmQuestion,
     getSystemMetrics,
-    getComputeGpus,
+    getComputeUsage,
   };
 }
 

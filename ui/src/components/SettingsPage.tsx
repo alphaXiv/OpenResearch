@@ -143,6 +143,8 @@ import { useSidebarGrouping, useWorkingPlace, type SidebarGrouping, type Working
 import { MachineIcon } from "./RemoteIcon";
 import { sessionNeedsSetup, showRemoteHostDialog } from "./RemoteHostDialog";
 import { remoteConnection } from "./WorkspaceConnection";
+import { ComputeFleetSection } from "./machines/MachineViews";
+import { useAgentMachines } from "./machines/usage";
 import { m } from "../paraglide/messages.js";
 import { autoDir, fmtBytes, fmtClock, ltr } from "../i18n";
 import { setLocale, useLocale } from "../locale";
@@ -3234,6 +3236,8 @@ function ComputeTab({
   onOpenEnvironment: () => void;
   remote: boolean;
 }) {
+  const scoped = useWorkspace();
+  const usageAgent = useAgentMachines().of(scoped);
   const { useEngineHosts } = useWorkspace().queries;
   const { pendingHostConnect, onHostConnectRequest } = useWorkspace().events;
   const { showCustomDialog, showConfirmDialog } = useWorkspace().dialogs;
@@ -3318,6 +3322,7 @@ function ComputeTab({
         </LoadingRow>
       ) : (
         <>
+          <ComputeFleetSection machine={usageAgent} dialogs={scoped.dialogs} />
           <DefaultComputeSection settings={settings} project={project} />
           <section className="mb-8">
             <div className="mb-3 flex items-center justify-between gap-3">

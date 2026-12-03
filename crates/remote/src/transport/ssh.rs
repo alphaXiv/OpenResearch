@@ -3,8 +3,9 @@ use anyhow::{anyhow, bail, Context, Result};
 use host_binary::{Binary, MAX_BOOTSTRAP_BINARY_LEN};
 use orx_host_proto::{ErrorCode, Message, Request, Response, MAX_FRAME_LEN, PROTOCOL_VERSION};
 use sha2::{Digest, Sha256};
+use std::path::Path;
 #[cfg(unix)]
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -527,11 +528,17 @@ impl Session {
     }
 
     #[cfg(windows)]
-    pub async fn resume(&mut self) -> Result<()> {
-        self.hello()
+    pub async fn resume(&mut self, directory: Option<&Path>) -> Result<bool> {
+        let (os, arch, sha) = self
+            .hello()
             .await
             .context("The SSH login's orx-host is gone or incompatible; press Connect")?;
-        Ok(())
+        let os = match os.as_str() {
+            "linux" => "Linux",
+            "macos" => "Darwin",
+            os => os,
+        };
+        Ok(host_binary::binary(directory, os, &arch).is_ok_and(|binary| binary.sha == sha))
     }
 
     async fn hello(&mut self) -> Result<(String, String, String)> {
