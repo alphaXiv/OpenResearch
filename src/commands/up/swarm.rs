@@ -254,26 +254,43 @@ async fn build_swarm_detail(state: &AppState, swarm: &StoredSwarm) -> crate::err
     }
 
     let now = now_ms();
-    let mut total_spent_usd = 0.0f64;
+    let subscriptions = swarm::subscription_accounts(&state.chat).await;
+    let spend = swarm::swarm_spend(&store, swarm, subscriptions.as_ref(), now)?;
+    let agents_billed = match &subscriptions {
+        Some(subscriptions) => members
+            .iter()
+            .any(|member| !subscriptions.contains(&swarm::provider_of(member))),
+        None => swarm.config.spend_limit_usd.is_some(),
+    };
+    let compute_billed = swarm
+        .config
+        .compute_backend
+        .as_deref()
+        .is_some_and(|backend| {
+            let kind = if backend.ends_with("_job") {
+                backend.to_string()
+            } else {
+                format!("{backend}_job")
+            };
+            crate::local::spend::BILLED.contains(&kind.as_str())
+        });
     let mut member_rows = Vec::with_capacity(members.len());
     for member in &members {
         let busy = state.chat.is_busy(&member.session_id).await;
-        let spent_micros: u64 = store
-            .chat_cost(&member.session_id)?
-            .into_iter()
-            .filter(|c| c.currency == "USD")
-            .map(|c| c.micros)
-            .sum();
-        let spent_usd = spent_micros as f64 / 1e6;
-        total_spent_usd += spent_usd;
         let active_runs = active_runs_by_session
             .get(member.session_id.as_str())
             .copied()
             .unwrap_or(0);
+        let listed_usd: u64 = store
+            .chat_cost(&member.session_id)?
+            .into_iter()
+            .filter(|cost| cost.currency == "USD")
+            .map(|cost| cost.micros)
+            .sum();
         let mut row = serde_json::to_value(member)?;
         if let Some(obj) = row.as_object_mut() {
             obj.insert("busy".into(), json!(busy));
-            obj.insert("spentUsd".into(), json!(spent_usd));
+            obj.insert("spentUsd".into(), json!(listed_usd as f64 / 1e6));
             obj.insert("activeRuns".into(), json!(active_runs));
             let failing = swarm::member_failure(&store, member, now)?
                 .map(|failure| json!({ "cause": failure.cause, "resetsAt": failure.resets_at }));
@@ -307,7 +324,13 @@ async fn build_swarm_detail(state: &AppState, swarm: &StoredSwarm) -> crate::err
         "swarm": swarm,
         "members": member_rows,
         "posts": posts,
-        "spentUsd": total_spent_usd,
+        "spentUsd": spend.agents_usd,
+        "spend": {
+            "agentsUsd": spend.agents_usd,
+            "computeUsd": spend.compute_usd,
+            "agentsBilled": agents_billed,
+            "computeBilled": compute_billed,
+        },
         "shownRuns": shown_runs,
     }))
 }

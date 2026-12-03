@@ -35,16 +35,19 @@ export interface SwarmComputeSpec {
   maxSlots: number;
 }
 
+export interface SwarmSpendLimit {
+  enabled: boolean;
+  amountUsd: number;
+}
+
 export interface SwarmDraftConfig {
   agents: SwarmAgentEntry[];
   compute: {
     kind: string;
     maxConcurrent: number;
   };
-  spendLimit: {
-    enabled: boolean;
-    amountUsd: number;
-  };
+  agentSpend: SwarmSpendLimit;
+  computeSpend: SwarmSpendLimit;
   timeLimit: {
     enabled: boolean;
     value: number;
@@ -150,7 +153,8 @@ export function defaultSwarmDraftConfig(harnesses?: Harness[]): SwarmDraftConfig
   return {
     agents,
     compute: { kind: "local_job", maxConcurrent: 2 },
-    spendLimit: { enabled: true, amountUsd: 25 },
+    agentSpend: { enabled: true, amountUsd: 25 },
+    computeSpend: { enabled: true, amountUsd: 25 },
     timeLimit: { enabled: true, value: 2, unit: "h" },
   };
 }
@@ -243,15 +247,27 @@ export function proposalToDraftConfig(
       kind: spec.kind,
       maxConcurrent,
     },
-    spendLimit: proposal.spendLimitUsd !== undefined
-      ? (proposal.spendLimitUsd != null && proposal.spendLimitUsd > 0
-        ? { enabled: true, amountUsd: Math.round(proposal.spendLimitUsd) }
-        : { enabled: false, amountUsd: 25 })
-      : fallback.spendLimit,
+    agentSpend: proposedSpend(proposal.spendLimitUsd, fallback.agentSpend),
+    computeSpend: proposedSpend(proposal.computeSpendLimitUsd, fallback.computeSpend),
     timeLimit: proposal.timeLimitMs !== undefined
       ? msToTimeLimit(proposal.timeLimitMs)
       : fallback.timeLimit,
   };
+}
+
+function proposedSpend(usd: number | null | undefined, fallback: SwarmSpendLimit): SwarmSpendLimit {
+  if (usd === undefined) return fallback;
+  return usd != null && usd > 0 ? { enabled: true, amountUsd: Math.round(usd) } : { enabled: false, amountUsd: fallback.amountUsd };
+}
+
+const BILLED_COMPUTE = new Set(["openresearch_job", "hf_job", "modal_job"]);
+
+export function computeBilled(kind: string): boolean {
+  return BILLED_COMPUTE.has(kind);
+}
+
+export function agentsBilled(harnesses: Harness[], agents: SwarmAgentEntry[]): boolean {
+  return agents.some((entry) => selectionHarness(harnesses, entry.selection)?.authMethod !== "oauth");
 }
 
 export function recommendedSwarmAgents(maxConcurrentRuns: number): number {
@@ -273,6 +289,7 @@ export function timeLimitToMs(limit: SwarmDraftConfig["timeLimit"]): number | nu
 
 export function draftConfigToApi(
   draft: SwarmDraftConfig,
+  billed: { agents: boolean; compute: boolean },
   extra?: { kickoffNotes?: string; autoPostRuns?: boolean; assignReviewers?: boolean; allowModelSwap?: boolean },
 ): ApiSwarmConfig {
   const agents: SwarmAgentConfig[] = draft.agents
@@ -288,7 +305,8 @@ export function draftConfigToApi(
     agents,
     computeBackend: draft.compute.kind,
     maxConcurrentRuns: draft.compute.maxConcurrent,
-    spendLimitUsd: draft.spendLimit.enabled ? draft.spendLimit.amountUsd : null,
+    spendLimitUsd: billed.agents && draft.agentSpend.enabled ? draft.agentSpend.amountUsd : null,
+    computeSpendLimitUsd: billed.compute && draft.computeSpend.enabled ? draft.computeSpend.amountUsd : null,
     timeLimitMs: timeLimitToMs(draft.timeLimit),
     autoPostRuns: extra?.autoPostRuns ?? true,
     assignReviewers: extra?.assignReviewers ?? true,

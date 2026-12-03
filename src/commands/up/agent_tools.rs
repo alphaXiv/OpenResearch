@@ -245,7 +245,7 @@ enum SwarmToolAccess {
 fn propose_swarm_tool() -> Value {
     json!({
         "name": "propose_swarm",
-        "description": "Create or edit the Research Swarm proposal card docked above the composer. Calling `propose_swarm` while a proposal card is already open in this chat EDITS AND REPLACES THAT SAME CARD IN PLACE — it never creates a second card. You can set or edit EVERY field on the card: `title`, `goal`, `kickoffNotes`, `agents` (full roster with versioned model, count, effort, optional route, and short role), `computeBackend`, `maxConcurrentRuns`, `timeLimitMinutes` (null for no limit), `spendLimitUsd` (null for no limit), `autoPostRuns`, and `assignReviewers`. When editing an open card, any omitted field keeps its current value; pass the complete `agents` array whenever changing the roster. Call `models` first to inspect ready models, and omit `route` unless needed so native subscriptions win over aggregators like OpenRouter.",
+        "description": "Create or edit the Research Swarm proposal card docked above the composer. Calling `propose_swarm` while a proposal card is already open in this chat EDITS AND REPLACES THAT SAME CARD IN PLACE — it never creates a second card. You can set or edit EVERY field on the card: `title`, `goal`, `kickoffNotes`, `agents` (full roster with versioned model, count, effort, optional route, and short role), `computeBackend`, `maxConcurrentRuns`, `timeLimitMinutes` (null for no limit), `spendLimitUsd` and `computeSpendLimitUsd` (null for no limit), `autoPostRuns`, and `assignReviewers`. When editing an open card, any omitted field keeps its current value; pass the complete `agents` array whenever changing the roster. Call `models` first to inspect ready models, and omit `route` unless needed so native subscriptions win over aggregators like OpenRouter.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -273,7 +273,8 @@ fn propose_swarm_tool() -> Value {
                 },
                 "maxConcurrentRuns": { "type": ["integer", "null"], "minimum": 1, "maximum": 64, "description": "Max concurrent experiment runs across the swarm (e.g. GPU slot count like 4 or 8). Pass null to clear." },
                 "timeLimitMinutes": { "type": ["number", "null"], "description": "Time limit in minutes (e.g. 120 for 2 hours). Pass null or 0 for no time limit." },
-                "spendLimitUsd": { "type": ["number", "null"], "description": "Agent spend limit in USD (e.g. 25). Pass null or 0 for no spend limit." },
+                "spendLimitUsd": { "type": ["number", "null"], "description": "Agent spend limit in USD (e.g. 25), counting what agents spend on tokens; agents signed in with a subscription cost nothing here. Pass null or 0 for no limit." },
+                "computeSpendLimitUsd": { "type": ["number", "null"], "description": "Compute spend limit in USD (e.g. 25) for metered backends (`modal`, `hf`, `openresearch`); runs on `local`, `k8s`, `ssh` and `slurm` cost nothing here. Pass null or 0 for no limit." },
                 "autoPostRuns": { "type": "boolean", "description": "Default true. Automatically post experiment launch and completion cards to the board." },
                 "assignReviewers": { "type": "boolean", "description": "Default true. Automatically assign a peer (preferring cross-lab) to review each finished run." }
             }
@@ -903,41 +904,46 @@ async fn propose_swarm(
         existing.as_ref().and_then(|p| p.max_concurrent_runs)
     };
 
-    let spend_limit_usd = if let Some(val) = obj.and_then(|m| m.get("spendLimitUsd")) {
-        match val {
-            Value::Null => None,
-            Value::Number(n) => {
-                let amount = n
-                    .as_f64()
-                    .filter(|v| v.is_finite())
-                    .ok_or_else(|| anyhow!("`spendLimitUsd` must be a finite number or null."))?;
-                (amount > 0.0).then_some(amount)
-            }
-            _ => bail!("`spendLimitUsd` must be a number or null."),
+    let usd_limit = |key: &str, current: Option<f64>| -> Result<Option<f64>> {
+        match obj.and_then(|m| m.get(key)) {
+            None => Ok(current),
+            Some(Value::Null) => Ok(Some(0.0)),
+            Some(Value::Number(n)) => n
+                .as_f64()
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .map(Some)
+                .ok_or_else(|| anyhow!("`{key}` must be 0 or more dollars, or null.")),
+            Some(_) => Err(anyhow!("`{key}` must be a number or null.")),
         }
-    } else {
-        existing.as_ref().and_then(|p| p.spend_limit_usd)
     };
+    let spend_limit_usd = usd_limit(
+        "spendLimitUsd",
+        existing.as_ref().and_then(|p| p.spend_limit_usd),
+    )?;
+    let compute_spend_limit_usd = usd_limit(
+        "computeSpendLimitUsd",
+        existing.as_ref().and_then(|p| p.compute_spend_limit_usd),
+    )?;
 
     let time_limit_ms = if let Some(val) = obj.and_then(|m| m.get("timeLimitMinutes")) {
         match val {
-            Value::Null => None,
+            Value::Null => Some(0),
             Value::Number(n) => {
                 let mins = n.as_f64().filter(|v| v.is_finite()).ok_or_else(|| {
                     anyhow!("`timeLimitMinutes` must be a finite number or null.")
                 })?;
-                (mins > 0.0).then_some((mins * 60_000.0).round() as i64)
+                Some((mins.max(0.0) * 60_000.0).round() as i64)
             }
             _ => bail!("`timeLimitMinutes` must be a number or null."),
         }
     } else if let Some(val) = obj.and_then(|m| m.get("timeLimitMs")) {
         match val {
-            Value::Null => None,
+            Value::Null => Some(0),
             Value::Number(n) => {
                 let ms = n
                     .as_i64()
                     .ok_or_else(|| anyhow!("`timeLimitMs` must be an integer or null."))?;
-                (ms > 0).then_some(ms)
+                Some(ms.max(0))
             }
             _ => bail!("`timeLimitMs` must be an integer or null."),
         }
@@ -1009,6 +1015,7 @@ async fn propose_swarm(
             compute_backend,
             max_concurrent_runs,
             spend_limit_usd,
+            compute_spend_limit_usd,
             time_limit_ms,
             auto_post_runs,
             assign_reviewers,

@@ -257,6 +257,8 @@ pub struct SwarmSetupProposal {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spend_limit_usd: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compute_spend_limit_usd: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time_limit_ms: Option<i64>,
     #[serde(default = "default_true")]
     pub auto_post_runs: bool,
@@ -389,9 +391,15 @@ pub async fn start_swarm(
     if expanded_agents.len() > MAX_SWARM_MEMBERS {
         bail!("A swarm can have at most {MAX_SWARM_MEMBERS} agents.");
     }
-    if let Some(limit) = req.config.spend_limit_usd {
+    for limit in [
+        req.config.spend_limit_usd,
+        req.config.compute_spend_limit_usd,
+    ]
+    .into_iter()
+    .flatten()
+    {
         if !limit.is_finite() || limit <= 0.0 {
-            bail!("Spend limit must be greater than $0.");
+            bail!("Spend limits must be greater than $0.");
         }
     }
     if let Some(ms) = req.config.time_limit_ms {
@@ -866,7 +874,14 @@ fn build_kickoff_prompt(
         ));
     }
     if let Some(limit) = swarm.config.spend_limit_usd {
-        constraints.push(format!("Swarm spend limit: ${limit:.2}"));
+        constraints.push(format!(
+            "Agent spend limit (token spend outside subscriptions): ${limit:.2}"
+        ));
+    }
+    if let Some(limit) = swarm.config.compute_spend_limit_usd {
+        constraints.push(format!(
+            "Compute spend limit (metered backends): ${limit:.2}"
+        ));
     }
     let constraints_block = if constraints.is_empty() {
         String::new()
@@ -946,8 +961,11 @@ pub async fn propose_swarm_setup(
         max_concurrent_runs: proposal.max_concurrent_runs.filter(|&n| n > 0),
         spend_limit_usd: proposal
             .spend_limit_usd
-            .filter(|v| v.is_finite() && *v > 0.0),
-        time_limit_ms: proposal.time_limit_ms.filter(|&ms| ms > 0),
+            .filter(|v| v.is_finite() && *v >= 0.0),
+        compute_spend_limit_usd: proposal
+            .compute_spend_limit_usd
+            .filter(|v| v.is_finite() && *v >= 0.0),
+        time_limit_ms: proposal.time_limit_ms.filter(|&ms| ms >= 0),
         auto_post_runs: proposal.auto_post_runs,
         assign_reviewers: proposal.assign_reviewers,
         revision: existing_revision.saturating_add(1),
@@ -988,11 +1006,20 @@ pub async fn propose_swarm_setup(
     } else if let Some(slots) = normalized.max_concurrent_runs {
         summary.push(format!("Max concurrent runs: {slots}"));
     }
-    if let Some(ms) = normalized.time_limit_ms {
-        summary.push(format!("Time limit: {} min", (ms / 60_000).max(1)));
+    match normalized.time_limit_ms {
+        Some(0) => summary.push("Time limit: none".to_string()),
+        Some(ms) => summary.push(format!("Time limit: {} min", (ms / 60_000).max(1))),
+        None => {}
     }
-    if let Some(usd) = normalized.spend_limit_usd {
-        summary.push(format!("Spend limit: ${usd:.2}"));
+    for (what, limit) in [
+        ("Agent spend limit", normalized.spend_limit_usd),
+        ("Compute spend limit", normalized.compute_spend_limit_usd),
+    ] {
+        match limit {
+            Some(usd) if usd > 0.0 => summary.push(format!("{what}: ${usd:.2}")),
+            Some(_) => summary.push(format!("{what}: none")),
+            None => {}
+        }
     }
     let details = if summary.is_empty() {
         String::new()
@@ -1005,7 +1032,7 @@ pub async fn propose_swarm_setup(
         format!("Posted the Swarm proposal card \"{title}\" above the composer.")
     };
     Ok(format!(
-        "{verb}{details}\n\nThe user can review/tweak it and click Start swarm, or ask you to change anything. Calling `propose_swarm` again edits this same card in place (all fields: title, goal, kickoffNotes, agents, computeBackend, maxConcurrentRuns, timeLimitMinutes, spendLimitUsd, autoPostRuns, assignReviewers)."
+        "{verb}{details}\n\nThe user can review/tweak it and click Start swarm, or ask you to change anything. Calling `propose_swarm` again edits this same card in place (all fields: title, goal, kickoffNotes, agents, computeBackend, maxConcurrentRuns, timeLimitMinutes, spendLimitUsd, computeSpendLimitUsd, autoPostRuns, assignReviewers)."
     ))
 }
 
@@ -1468,7 +1495,7 @@ fn pull_checkin_for_signal(store: &Store, swarm: StoredSwarm, signal: &str) -> S
     swarm
 }
 
-fn provider_of(member: &StoredSwarmMember) -> SwarmProvider {
+pub(crate) fn provider_of(member: &StoredSwarmMember) -> SwarmProvider {
     SwarmProvider {
         harness: member.harness.clone(),
         profile: member.profile_id.clone(),
@@ -1660,6 +1687,113 @@ fn post_provider_back_notices(store: &Store, swarm: &StoredSwarm, now: i64) -> R
         posted = true;
     }
     Ok(posted)
+}
+
+pub(crate) struct SwarmSpend {
+    pub agents_usd: Option<f64>,
+    pub compute_usd: f64,
+}
+
+pub(crate) async fn subscription_accounts(chat: &ChatHost) -> Option<HashSet<SwarmProvider>> {
+    let cache = chat.harnesses.lock().await;
+    let (_, payload) = cache.as_ref()?;
+    let entries = payload["harnesses"].as_array()?;
+    if entries
+        .iter()
+        .any(|entry| entry["catalogPending"].as_bool() == Some(true))
+    {
+        return None;
+    }
+    Some(
+        entries
+            .iter()
+            .filter(|entry| entry["authMethod"] == "oauth")
+            .filter_map(|entry| {
+                Some(SwarmProvider {
+                    harness: entry["id"].as_str()?.to_string(),
+                    profile: entry["profile"]["id"].as_str().map(str::to_string),
+                })
+            })
+            .collect(),
+    )
+}
+
+fn swarm_sessions(store: &Store, swarm: &StoredSwarm) -> Result<Vec<String>> {
+    let mut sessions: Vec<String> = store
+        .list_swarm_members(&swarm.id)?
+        .into_iter()
+        .map(|member| member.session_id)
+        .collect();
+    sessions.extend(swarm.companion_session_id.clone());
+    Ok(sessions)
+}
+
+pub(crate) fn swarm_spend(
+    store: &Store,
+    swarm: &StoredSwarm,
+    subscriptions: Option<&HashSet<SwarmProvider>>,
+    now: i64,
+) -> Result<SwarmSpend> {
+    let (mut agents, mut compute) = (0u64, 0u64);
+    for session in &swarm_sessions(store, swarm)? {
+        if let Some(subscriptions) = subscriptions {
+            for (provider, cost) in store.swarm_chat_costs(session, swarm.started_at)? {
+                if cost.currency == "USD" && !subscriptions.contains(&provider) {
+                    agents += cost.micros;
+                }
+            }
+        }
+        compute += crate::local::spend::compute_cost_usd(store, session, swarm.started_at, now)?;
+    }
+    Ok(SwarmSpend {
+        agents_usd: subscriptions.map(|_| agents as f64 / 1e6),
+        compute_usd: compute as f64 / 1e6,
+    })
+}
+
+async fn cancel_metered_runs(swarm: &StoredSwarm, reason: &str) -> Result<()> {
+    let mut active = Vec::new();
+    {
+        let store = Store::open()?;
+        for session in swarm_sessions(&store, swarm)? {
+            let billed = store.billed_runs(
+                &crate::local::spend::BILLED,
+                swarm.started_at,
+                Some(&session),
+            )?;
+            let ours = billed
+                .into_iter()
+                .filter(|run| !run.finished && run.created_at >= swarm.started_at);
+            for run in ours {
+                if let Some(run) = store.get_run(&run.id)? {
+                    active.push((session.clone(), run));
+                }
+            }
+        }
+    }
+
+    let stop = crate::store::StopContext {
+        reason: Some(reason.to_string()),
+        ..crate::store::StopContext::by(crate::store::StopBy::User)
+    };
+    let cancel_reason = format!("Cancel requested because the swarm stopped: {reason}");
+    let mut cancelled = Vec::new();
+    let mut failures = Vec::new();
+    for (session, run) in active {
+        match crate::commands::up::api_v2::cancel_run(&run, &cancel_reason, Some(&stop)).await {
+            Ok(()) => cancelled.push((session, run.id)),
+            Err(error) => failures.push(format!("{}: {error:#}", run.id)),
+        }
+    }
+
+    let store = Store::open()?;
+    for (session, run_id) in &cancelled {
+        store.dismiss_run_notices(run_id, session, now_ms())?;
+    }
+    if !failures.is_empty() {
+        bail!("could not cancel {}", failures.join("; "));
+    }
+    Ok(())
 }
 
 pub enum SwapBy<'a> {
@@ -1927,6 +2061,10 @@ pub struct SwarmLimitChange {
     pub spend_limit_usd: Option<f64>,
     #[serde(default)]
     pub clear_spend_limit: bool,
+    #[serde(default)]
+    pub compute_spend_limit_usd: Option<f64>,
+    #[serde(default)]
+    pub clear_compute_spend_limit: bool,
 }
 
 pub async fn control_swarm(
@@ -2123,24 +2261,39 @@ fn apply_limit_change(
         }
     }
 
-    if limits.clear_spend_limit || limits.spend_limit_usd.is_some() {
-        let spend_limit_usd = if limits.clear_spend_limit {
+    let mut config = swarm.config.clone();
+    for (what, clear, requested, limit) in [
+        (
+            "Agent",
+            limits.clear_spend_limit,
+            limits.spend_limit_usd,
+            &mut config.spend_limit_usd,
+        ),
+        (
+            "Compute",
+            limits.clear_compute_spend_limit,
+            limits.compute_spend_limit_usd,
+            &mut config.compute_spend_limit_usd,
+        ),
+    ] {
+        if !clear && requested.is_none() {
+            continue;
+        }
+        *limit = if clear {
             None
         } else {
-            match limits.spend_limit_usd {
+            match requested {
                 Some(usd) if usd.is_finite() && usd > 0.0 => Some(usd),
-                _ => bail!("Set a spend limit above $0."),
+                _ => bail!("Set the {} spend limit above $0.", what.to_lowercase()),
             }
         };
-        let config = SwarmConfig {
-            spend_limit_usd,
-            ..swarm.config.clone()
-        };
-        store.update_swarm_config(swarm_id, &config)?;
-        notes.push(match spend_limit_usd {
-            Some(usd) => format!("Spend limit set to ${usd:.2}."),
-            None => "Spend limit removed.".to_string(),
+        notes.push(match *limit {
+            Some(usd) => format!("{what} spend limit set to ${usd:.2}."),
+            None => format!("{what} spend limit removed."),
         });
+    }
+    if config != swarm.config {
+        store.update_swarm_config(swarm_id, &config)?;
     }
 
     if notes.is_empty() {
@@ -2584,6 +2737,7 @@ pub(crate) async fn coordinator_sweep(
     let store = Store::open()?;
     let swarms = store.list_active_swarms()?;
     let now = now_ms();
+    let subscriptions = subscription_accounts(chat).await;
     for swarm in swarms {
         if let Some(ends_at) = swarm.ends_at {
             if now >= ends_at {
@@ -2605,9 +2759,13 @@ pub(crate) async fn coordinator_sweep(
                 continue;
             }
         }
-        if let Some(limit_usd) = swarm.config.spend_limit_usd {
-            let spent = match store.swarm_total_spend_usd(&swarm.id) {
-                Ok(spent) => spent,
+        let limits = [
+            ("Agent", swarm.config.spend_limit_usd),
+            ("Compute", swarm.config.compute_spend_limit_usd),
+        ];
+        if limits.iter().any(|(_, limit)| limit.is_some()) {
+            let spend = match swarm_spend(&store, &swarm, subscriptions.as_ref(), now) {
+                Ok(spend) => spend,
                 Err(error) => {
                     eprintln!(
                         "orx up: swarm {}: holding new work, its spend can't be read: {error:#}",
@@ -2616,8 +2774,28 @@ pub(crate) async fn coordinator_sweep(
                     continue;
                 }
             };
-            if spent >= limit_usd {
-                let reason = format!("Spend limit reached (${spent:.2} / ${limit_usd:.2}).");
+            let reached: Vec<(&str, String)> = limits
+                .into_iter()
+                .zip([spend.agents_usd, Some(spend.compute_usd)])
+                .filter_map(|((what, limit), spent)| {
+                    let spent = spent?;
+                    let limit = limit.filter(|limit| spent >= *limit)?;
+                    Some((
+                        what,
+                        format!("{what} spend limit reached (${spent:.2} / ${limit:.2})."),
+                    ))
+                })
+                .collect();
+            if !reached.is_empty() {
+                let reason = reached
+                    .iter()
+                    .map(|(_, reason)| reason.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let compute_reason = reached
+                    .iter()
+                    .find(|(what, _)| *what == "Compute")
+                    .map(|(_, reason)| reason);
                 if let Err(error) = control_swarm_inner(
                     chat,
                     coordinator,
@@ -2632,6 +2810,13 @@ pub(crate) async fn coordinator_sweep(
                         "orx up: swarm {}: could not stop at its limit ({reason}): {error:#}",
                         swarm.id
                     );
+                } else if let Some(compute_reason) = compute_reason {
+                    if let Err(error) = cancel_metered_runs(&swarm, compute_reason).await {
+                        eprintln!(
+                            "orx up: swarm {}: stopped at its compute limit, but its runs on metered backends keep running: {error:#}",
+                            swarm.id
+                        );
+                    }
                 }
                 continue;
             }
