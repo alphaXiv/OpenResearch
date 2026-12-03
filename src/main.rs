@@ -1757,6 +1757,8 @@ fn command_uses_lifecycle_lock(command: &Command) -> bool {
             | Command::CreateExperiment(_)
             | Command::Exp(_)
             | Command::Serve(_)
+            | Command::Compute(_)
+            | Command::Milestone(_)
             | Command::Login(_)
             | Command::Logout
             | Command::Alphaxiv(_)

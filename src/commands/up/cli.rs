@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use axum::extract::State;
@@ -30,7 +30,11 @@ impl Caller {
     }
 
     pub(crate) fn path(&self, path: &str) -> Result<PathBuf> {
-        Ok(self.cwd.join(crate::local::projects::expand_path(path)?))
+        let trimmed = path.trim();
+        if !trimmed.is_empty() && !trimmed.starts_with('~') && Path::new(trimmed).is_relative() {
+            return Ok(self.cwd.join(trimmed));
+        }
+        crate::local::projects::expand_path(trimmed)
     }
 }
 

@@ -460,7 +460,7 @@ fn routes(api: Arc<Api>) -> Router {
     Router::new()
         .route("/api/v2/runs", get(runs).post(run))
         .route("/api/v2/runs/{id}", get(get_run))
-        .route("/api/v2/runs/{id}/cancel", post(cancel))
+        .route("/api/v2/runs/cancel", post(cancel))
         .route("/api/v2/runs/{id}/abandon", post(abandon))
         .route("/api/v2/runs/{id}/revise", post(revise))
         .route("/api/v2/runs/{id}/flag", post(choose_flag))
@@ -633,27 +633,62 @@ async fn run(
         .and_then(crate::local::demo::run_label));
     Ok(Json(view))
 }
-#[derive(Default, Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct CancelRequest {
-    chat_session_id: Option<String>,
-    reason: Option<String>,
+pub(crate) struct CancelRequest {
+    pub experiment: Option<String>,
+    pub run: Option<String>,
+    pub chat_session_id: Option<String>,
+    pub reason: Option<String>,
 }
 
 async fn cancel(
     State(api): State<Arc<Api>>,
-    Path(id): Path<String>,
-    request: Option<Json<CancelRequest>>,
+    Json(request): Json<CancelRequest>,
 ) -> ApiResult<Json<Value>> {
-    let run = api.run(&id)?;
-    let Json(request) = request.unwrap_or_default();
+    let refuse = |why: String| Failure::Message(StatusCode::BAD_REQUEST, why);
+    let rows = match (&request.experiment, &request.run) {
+        (experiment, Some(id)) => {
+            let run = api.run(id)?;
+            if experiment
+                .as_ref()
+                .is_some_and(|experiment| *experiment != run.experiment_id)
+            {
+                return Err(refuse(format!(
+                    "Run {id} does not belong to experiment {}.",
+                    experiment.as_deref().unwrap_or_default()
+                )));
+            }
+            vec![run]
+        }
+        (Some(_), None) => Filter {
+            experiment: request.experiment.clone(),
+            ..Filter::default()
+        }
+        .rows(&api)?,
+        (None, None) => return Err(refuse("Pass an experiment id or --run <id>.".into())),
+    };
+    let in_flight: Vec<StoredRun> = rows
+        .into_iter()
+        .filter(|run| !Phase::parse(&run.status).is_some_and(Phase::is_terminal))
+        .collect();
+    if in_flight.is_empty() {
+        return Err(refuse(match &request.run {
+            Some(id) => format!("Run {id} has already finished."),
+            None => "No run in flight for this experiment.".into(),
+        }));
+    }
     let (reason, stop) = crate::commands::exp::exp_cancel_stop(
         request.chat_session_id.as_deref(),
         request.reason.as_deref(),
     )
-    .map_err(|why| Failure::Message(StatusCode::BAD_REQUEST, why))?;
-    api.commands.cancel(&run, &reason, Some(&stop)).await?;
-    Ok(Json(api.view(&api.run(&id)?)?))
+    .map_err(refuse)?;
+    let mut runs = Vec::new();
+    for run in &in_flight {
+        api.commands.cancel(run, &reason, Some(&stop)).await?;
+        runs.push(api.view(&api.run(&run.id)?)?);
+    }
+    Ok(Json(json!({ "runs": runs })))
 }
 #[derive(Deserialize)]
 struct MilestoneRequest {

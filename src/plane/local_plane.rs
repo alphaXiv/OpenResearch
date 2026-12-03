@@ -301,67 +301,27 @@ impl ApiClient {
     pub async fn cancel(
         &self,
         experiment: Option<&str>,
-        selected: Option<&str>,
+        run: Option<&str>,
         reason: Option<&str>,
     ) -> Result<()> {
-        let path = match (experiment, selected) {
-            (_, Some(run)) => format!("runs/{}", urlencoding::encode(run)),
-            (Some(experiment), None) => {
-                format!("runs?experiment={}", urlencoding::encode(experiment))
-            }
-            (None, None) => return Err(anyhow!("Pass an experiment id or --run <id>.")),
+        let request = crate::commands::up::api_v2::CancelRequest {
+            experiment: experiment.map(str::to_owned),
+            run: run.map(str::to_owned),
+            chat_session_id: crate::local::chat::launching_chat_session(),
+            reason: reason.map(str::to_owned),
         };
-        let response = self.json(reqwest::Method::GET, &path, None).await?;
-        let rows = if selected.is_some() {
-            if experiment
-                .is_some_and(|experiment| response["experimentId"].as_str() != Some(experiment))
-            {
-                return Err(anyhow!("Run does not belong to this experiment."));
-            }
-            vec![response]
-        } else {
-            response["runs"]
-                .as_array()
-                .ok_or_else(|| anyhow!("Server returned no runs"))?
-                .clone()
-        };
-        let in_flight: Vec<_> = rows
-            .iter()
-            .filter(|run| {
-                !crate::engine::Phase::parse(run["status"].as_str().unwrap_or_default())
-                    .is_some_and(crate::engine::Phase::is_terminal)
-            })
-            .map(|run| {
-                run["id"]
-                    .as_str()
-                    .ok_or_else(|| anyhow!("Server returned no run id"))
-            })
-            .collect::<Result<_>>()?;
-        if in_flight.is_empty() {
-            return Err(match selected {
-                Some(id) => anyhow!("Run {id} has already finished."),
-                None => anyhow!("No run in flight for this experiment."),
-            });
-        }
-        println!("Cancelling runs:");
-        for id in &in_flight {
-            println!("  {id}");
-        }
-        for id in in_flight {
-            let request = serde_json::json!({
-                "chatSessionId": crate::local::chat::launching_chat_session(),
-                "reason": reason,
-            });
-            let run: Run = serde_json::from_value(
-                self.json(
-                    reqwest::Method::POST,
-                    &format!("runs/{}/cancel", urlencoding::encode(id)),
-                    Some(&request),
-                )
-                .await?,
-            )?;
+        let response = self
+            .json(
+                reqwest::Method::POST,
+                "runs/cancel",
+                Some(&serde_json::to_value(&request)?),
+            )
+            .await?;
+        let runs: Vec<Run> = serde_json::from_value(response["runs"].clone())?;
+        for run in runs {
             println!(
-                "\u{2713} Cancel requested for run {id}: {}.",
+                "\u{2713} Cancel requested for run {}: {}.",
+                run.id,
                 run.display_status()
             );
             for line in [run.contact_detail(), run.failure_detail(), run.next_step()]
