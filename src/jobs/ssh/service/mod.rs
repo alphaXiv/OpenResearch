@@ -90,10 +90,7 @@ pub(crate) struct ActiveRuns {
     runs: Vec<ActiveRun>,
 }
 
-pub(crate) fn active_runs(
-    store: &crate::store::Store,
-    reply: &mut crate::commands::up::cli::Reply,
-) -> Result<()> {
+pub(crate) fn active_runs(store: &crate::store::Store) -> Result<ActiveRuns> {
     let runs = store
         .list_active_runs()?
         .into_iter()
@@ -108,17 +105,49 @@ pub(crate) fn active_runs(
             })
         })
         .collect::<Result<_>>()?;
-    reply.data = serde_json::to_value(ActiveRuns {
+    Ok(ActiveRuns {
         count: store.count_active_runs()?,
         runs,
-    })?;
-    Ok(())
+    })
 }
 
 async fn ask_active_runs() -> Result<ActiveRuns> {
-    Ok(serde_json::from_value(
-        crate::commands::up::cli::ask(crate::commands::up::cli::Command::ActiveRuns).await?,
-    )?)
+    let data_dir = crate::commands::remote_host::canonical_data_dir()?;
+    let server = crate::commands::remote_host::ServerDescriptor::live(&data_dir)
+        .await?
+        .ok_or_else(|| {
+            anyhow!(
+                "OpenResearch is not running, so the SSH service can't tell which runs are active."
+            )
+        })?;
+    let url = format!(
+        "http://127.0.0.1:{}/api/ssh-service/active-runs",
+        server.port
+    );
+    let response = crate::net::loopback_client()
+        .timeout(Duration::from_secs(30))
+        .build()?
+        .get(&url)
+        .bearer_auth(&server.token)
+        .send()
+        .await
+        .map_err(|error| anyhow!("Could not ask OpenResearch at {url} for active runs: {error}"))?;
+    let status = response.status();
+    let text = response.text().await.map_err(|error| {
+        anyhow!("Could not read OpenResearch's active runs from {url} ({status}): {error}")
+    })?;
+    if !status.is_success() {
+        let error = serde_json::from_str::<Value>(&text)
+            .ok()
+            .and_then(|body| body["error"].as_str().map(str::to_owned))
+            .unwrap_or(text);
+        return Err(anyhow!(
+            "OpenResearch answered {status} for active runs at {url}: {error}"
+        ));
+    }
+    serde_json::from_str(&text).map_err(|error| {
+        anyhow!("OpenResearch answered active runs at {url} that this orx can't read: {error}")
+    })
 }
 
 #[derive(Default)]

@@ -28,18 +28,6 @@ pub fn resolve_project_or_current(
 
 pub const CURRENT_PROJECT: &str = "current";
 
-pub fn resolve_project_ref(
-    store: &Store,
-    caller: &crate::commands::up::caller::Caller,
-    project_id: &str,
-) -> Result<LocalProject> {
-    resolve_project_or_current(
-        store,
-        caller,
-        (project_id != CURRENT_PROJECT).then_some(project_id),
-    )
-}
-
 pub fn current_project(
     store: &Store,
     caller: &crate::commands::up::caller::Caller,
@@ -66,6 +54,37 @@ pub fn current_project(
         })
         .max_by_key(|(depth, _)| *depth)
         .map(|(_, project)| project))
+}
+
+pub const SHOWN_RUN: &str = "shown";
+
+pub(crate) fn shown_run(
+    store: &Store,
+    caller: &crate::commands::up::caller::Caller,
+) -> std::result::Result<String, crate::engine::view::Refusal> {
+    use crate::engine::view::Refusal;
+    let chat = caller.chat_session_id.as_deref().ok_or_else(|| {
+        Refusal::Invalid(
+            "Pass a run id: `orx exp view show RUN`. Find run ids with `orx runs <projectId>`."
+                .into(),
+        )
+    })?;
+    let runs: Vec<String> = store
+        .chat_shown_runs()?
+        .into_iter()
+        .filter(|shown| shown.session_id == chat)
+        .map(|shown| shown.run.id)
+        .collect();
+    match runs.as_slice() {
+        [shown] => Ok(shown.clone()),
+        [] => Err(Refusal::Missing(
+            "No run is shown in this chat. Pass its id with `orx exp view show RUN`.".into(),
+        )),
+        _ => Err(Refusal::Invalid(format!(
+            "This chat shows several runs: {}. Choose one with `orx exp view show RUN`.",
+            runs.join(", ")
+        ))),
+    }
 }
 
 pub fn resolve_experiment(store: &Store, exp_id: &str) -> Result<LocalExperiment> {

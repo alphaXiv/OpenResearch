@@ -1,59 +1,56 @@
-use std::fmt::Write as _;
+use serde_json::json;
 
-use crate::commands::up::cli::{self, Caller, Reply};
 use crate::error::Result;
 use crate::output::{format_duration, table};
+use crate::plane::local_plane::ApiClient;
 use crate::plane::Run;
-use crate::store::Store;
 
 pub async fn run(args: crate::RunsArgs) -> Result<()> {
-    cli::ask(cli::Command::Runs {
-        project_id: args.project_id,
-        experiment: args.experiment,
-    })
-    .await?;
-    Ok(())
-}
-
-pub(crate) fn answer(
-    store: &Store,
-    caller: &Caller,
-    project_id: Option<&str>,
-    experiment: Option<&str>,
-    reply: &mut Reply,
-) -> Result<()> {
-    let project = crate::local::resolve::resolve_project_or_current(store, caller, project_id)?;
-    let titles: std::collections::HashMap<_, _> = store
-        .list_experiments_by_project(&project.id)?
-        .into_iter()
-        .map(|exp| (exp.id.clone(), exp.display_name().to_string()))
-        .collect();
-    let filtered: Vec<Run> = store
-        .list_runs_by_project(&project.id)?
-        .iter()
-        .filter(|run| experiment.is_none_or(|id| run.experiment_id == id))
-        .map(|run| Run::with_store_state(store, run))
-        .collect::<Result<_>>()?;
-    if filtered.is_empty() {
-        writeln!(reply.out, "No runs found.")?;
+    let project = args
+        .project_id
+        .as_deref()
+        .unwrap_or(crate::local::resolve::CURRENT_PROJECT);
+    let mut path = format!("projects/{}/runs?stages=true", urlencoding::encode(project));
+    if let Some(experiment) = &args.experiment {
+        path.push_str(&format!("&experiment={}", urlencoding::encode(experiment)));
+    }
+    let listed = ApiClient::discover()
+        .await?
+        .call(reqwest::Method::GET, &path, None)
+        .await?;
+    let rows = listed["runs"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    if rows.is_empty() {
+        println!("No runs found.");
         return Ok(());
     }
 
-    let failures: Vec<(String, String)> = filtered
+    let runs: Vec<Run> = rows
         .iter()
-        .filter_map(|r| r.failure_detail().map(|d| (r.id.clone(), d)))
-        .collect();
+        .map(|row| {
+            let mut row = row.clone();
+            if row["contact"].is_null() {
+                row["contact"] = json!({ "type": "live" });
+            }
+            row["updatedDisplay"] = json!(crate::local::fmt_ago(
+                row["updatedAt"].as_i64().unwrap_or_default()
+            ));
+            serde_json::from_value(row)
+        })
+        .collect::<std::result::Result<_, _>>()?;
 
-    let rows: Vec<Vec<String>> = filtered
+    let table_rows: Vec<Vec<String>> = runs
         .iter()
         .map(|r| {
             vec![
                 r.id.clone(),
                 r.display_status().into(),
-                titles
-                    .get(&r.experiment_id)
-                    .cloned()
-                    .unwrap_or_else(|| r.experiment_id.clone()),
+                listed["experimentTitles"][&r.experiment_id]
+                    .as_str()
+                    .unwrap_or(&r.experiment_id)
+                    .to_owned(),
                 match &r.commit_sha {
                     Some(sha) => sha.chars().take(7).collect::<String>(),
                     None => "—".to_string(),
@@ -68,50 +65,57 @@ pub(crate) fn answer(
         })
         .collect();
 
-    reply.out.push_str(&table(
-        &[
-            "ID",
-            "STATUS",
-            "EXPERIMENT",
-            "COMMIT",
-            "DURATION",
-            "UPDATED",
-        ],
-        &rows,
-    ));
+    print!(
+        "{}",
+        table(
+            &[
+                "ID",
+                "STATUS",
+                "EXPERIMENT",
+                "COMMIT",
+                "DURATION",
+                "UPDATED",
+            ],
+            &table_rows,
+        )
+    );
 
-    for run in &filtered {
-        if let Some(snapshot) = crate::engine::monitor::checkpoint(store, &run.id)? {
-            let stages: Vec<String> = snapshot
-                .phases
-                .iter()
-                .map(|phase| {
-                    let duration = match (phase.started_at, phase.ended_at) {
-                        (Some(start), Some(end)) if end >= start => {
-                            format_duration((end - start) / 1000)
-                        }
-                        _ => "unknown".to_owned(),
-                    };
-                    format!("{} {duration}", phase.name)
-                })
-                .collect();
-            if !stages.is_empty() {
-                writeln!(reply.out, "{}  stages: {}", run.id, stages.join(", "))?;
-            }
+    for run in &runs {
+        let stages: Vec<String> = listed["stages"][&run.id]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+            .iter()
+            .map(|phase| {
+                let duration = match (phase["startedAt"].as_i64(), phase["endedAt"].as_i64()) {
+                    (Some(start), Some(end)) if end >= start => {
+                        format_duration((end - start) / 1000)
+                    }
+                    _ => "unknown".to_owned(),
+                };
+                format!("{} {duration}", phase["name"].as_str().unwrap_or_default())
+            })
+            .collect();
+        if !stages.is_empty() {
+            println!("{}  stages: {}", run.id, stages.join(", "));
         }
 
         for detail in [run.waiting_detail(), run.contact_detail()]
             .into_iter()
             .flatten()
         {
-            writeln!(reply.out, "{}  {detail}", run.id)?;
+            println!("{}  {detail}", run.id);
         }
     }
 
+    let failures: Vec<(&str, String)> = runs
+        .iter()
+        .filter_map(|r| r.failure_detail().map(|d| (r.id.as_str(), d)))
+        .collect();
     if !failures.is_empty() {
-        writeln!(reply.out)?;
+        println!();
         for (id, detail) in &failures {
-            writeln!(reply.out, "{id}  {detail}")?;
+            println!("{id}  {detail}");
         }
     }
 

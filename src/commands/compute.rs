@@ -1,4 +1,3 @@
-use super::up::cli::ComputeSettings as Settings;
 use super::up::compute_settings as settings;
 use crate::error::anyhow;
 use clap::{Args, Subcommand, ValueEnum};
@@ -484,8 +483,37 @@ impl ConfigureArgs {
     }
 }
 
-async fn ask(settings: Settings) -> Result<Value> {
-    super::up::cli::ask(super::up::cli::Command::ComputeSettings(settings)).await
+async fn call(method: reqwest::Method, path: &str, body: Option<&Value>) -> Result<Value> {
+    crate::plane::local_plane::ApiClient::discover()
+        .await?
+        .call(method, path, body)
+        .await
+}
+
+async fn set_default(
+    backend: Option<&str>,
+    flavor: Option<String>,
+    machine: bool,
+) -> Result<Value> {
+    let mut body = json!({"backend": backend, "flavor": flavor});
+    if !machine {
+        body["projectId"] = json!(crate::local::resolve::CURRENT_PROJECT);
+    }
+    call(
+        reqwest::Method::POST,
+        "settings/compute/default",
+        Some(&body),
+    )
+    .await
+}
+
+async fn configure(backend: Backend, body: &Value) -> Result<Value> {
+    call(
+        reqwest::Method::POST,
+        &format!("settings/compute/{}", backend.name()),
+        Some(body),
+    )
+    .await
 }
 
 async fn run_command(command: ComputeCommand, json_output: bool) -> Result<()> {
@@ -511,11 +539,23 @@ async fn run_command(command: ComputeCommand, json_output: bool) -> Result<()> {
         ComputeCommand::Test(args) => check(&args, "test").await?,
         ComputeCommand::Connect(ConnectArgs { check: args }) => check(&args, "connect").await?,
         ComputeCommand::Catalog(a) => return catalog(a, json_output).await,
-        ComputeCommand::Status => ask(Settings::Status).await?,
+        ComputeCommand::Status => {
+            call(
+                reqwest::Method::GET,
+                &format!(
+                    "settings/compute?projectId={}",
+                    crate::local::resolve::CURRENT_PROJECT
+                ),
+                None,
+            )
+            .await?
+        }
         ComputeCommand::Show { backend } => {
-            ask(Settings::Show {
-                backend: backend.name().into(),
-            })
+            call(
+                reqwest::Method::GET,
+                &format!("settings/{}", backend.name()),
+                None,
+            )
             .await?
         }
         ComputeCommand::Default { command } => match command {
@@ -523,30 +563,12 @@ async fn run_command(command: ComputeCommand, json_output: bool) -> Result<()> {
                 backend,
                 flavor,
                 machine,
-            } => {
-                ask(Settings::Default {
-                    backend: Some(backend.name().into()),
-                    flavor,
-                    machine,
-                })
-                .await?
-            }
-            DefaultCommand::Clear { machine } => {
-                ask(Settings::Default {
-                    backend: None,
-                    flavor: None,
-                    machine,
-                })
-                .await?
-            }
+            } => set_default(Some(backend.name()), flavor, machine).await?,
+            DefaultCommand::Clear { machine } => set_default(None, None, machine).await?,
         },
         ComputeCommand::Configure(args) => {
-            let backend = args.backend.name().into();
-            ask(Settings::Configure {
-                backend,
-                body: (*args).body()?,
-            })
-            .await?
+            let backend = args.backend;
+            configure(backend, &(*args).body()?).await?
         }
         ComputeCommand::SshConfig { command } => match command {
             SshConfigCommand::Show => settings::read_ssh_config().await?,
@@ -698,17 +720,17 @@ async fn connect(args: &CheckArgs) -> Result<()> {
             }
         }
         Backend::Modal => {
-            ask(Settings::Configure {
-                backend: "modal".into(),
-                body: json!({"tokenId": secret_prompt("Modal token ID").await?, "tokenSecret": secret_prompt("Modal token secret").await?}),
-            })
+            configure(
+                Backend::Modal,
+                &json!({"tokenId": secret_prompt("Modal token ID").await?, "tokenSecret": secret_prompt("Modal token secret").await?}),
+            )
             .await?;
         }
         Backend::Tinker => {
-            ask(Settings::Configure {
-                backend: "tinker".into(),
-                body: json!({"key": secret_prompt("Tinker API key").await?}),
-            })
+            configure(
+                Backend::Tinker,
+                &json!({"key": secret_prompt("Tinker API key").await?}),
+            )
             .await?;
         }
         Backend::Openresearch => {

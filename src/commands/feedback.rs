@@ -43,13 +43,12 @@ pub async fn run(args: crate::FeedbackArgs) -> Result<()> {
     }
     let chat_session_id = crate::local::chat::launching_chat_session();
     let model = match &chat_session_id {
-        Some(_) => crate::commands::up::cli::ask(crate::commands::up::cli::Command::ChatModel)
-            .await
-            .map(|model| model.as_str().map(str::to_owned))
-            .unwrap_or_else(|error| {
-                eprintln!("orx feedback: sending without the chat's model, which could not be read: {error}");
-                None
-            }),
+        Some(chat) => reported_model(chat).await.unwrap_or_else(|error| {
+            eprintln!(
+                "orx feedback: sending without the chat's model, which could not be read: {error}"
+            );
+            None
+        }),
         None => None,
     };
 
@@ -78,15 +77,14 @@ pub async fn run(args: crate::FeedbackArgs) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn chat_model(
-    store: &crate::store::Store,
-    caller: &crate::commands::up::cli::Caller,
-    reply: &mut crate::commands::up::cli::Reply,
-) -> Result<()> {
-    if let Some(chat) = &caller.chat_session_id {
-        reply.data = serde_json::json!(store
-            .last_reported_chat_model(chat)?
-            .map(|model| crate::local::model_routes::canonical(&model)));
-    }
-    Ok(())
+async fn reported_model(chat: &str) -> Result<Option<String>> {
+    let chat = crate::plane::local_plane::ApiClient::discover()
+        .await?
+        .call(
+            reqwest::Method::GET,
+            &format!("chat/sessions/{}", urlencoding::encode(chat)),
+            None,
+        )
+        .await?;
+    Ok(chat["reportedModel"].as_str().map(str::to_owned))
 }

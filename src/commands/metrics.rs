@@ -1,52 +1,41 @@
 use std::fmt::Write as _;
 
-use crate::commands::up::cli::{self, Reply};
 use crate::error::{anyhow, Result};
 use crate::local::trackio::{self, MetricSummary, Point, RunMetrics};
-use crate::store::Store;
 
 pub async fn run(args: crate::MetricsArgs) -> Result<()> {
-    cli::ask(cli::Command::Metrics {
-        run_ids: args.run_ids,
-        metrics: args.metrics,
-        points: args.points,
-        json: args.json,
-    })
-    .await?;
-    Ok(())
-}
-
-pub(crate) async fn answer(
-    store: &Store,
-    run_ids: &[String],
-    metrics: &[String],
-    points: usize,
-    json: bool,
-    reply: &mut Reply,
-) -> Result<()> {
-    let local = std::sync::Arc::new(trackio::LocalServer::default());
+    let mut query = vec![("points".to_owned(), args.points.to_string())];
+    query.extend(args.run_ids.iter().map(|id| ("run".to_owned(), id.clone())));
+    query.extend(
+        args.metrics
+            .iter()
+            .map(|name| ("metric".to_owned(), name.clone())),
+    );
+    let query: Vec<String> = query
+        .iter()
+        .map(|(key, value)| format!("{key}={}", urlencoding::encode(value)))
+        .collect();
+    let answered = crate::plane::local_plane::ApiClient::discover()
+        .await?
+        .call(
+            reqwest::Method::GET,
+            &format!("trackio/metrics?{}", query.join("&")),
+            None,
+        )
+        .await?;
     let mut reports = Vec::new();
     let mut text = Vec::new();
-    for id in run_ids {
-        let run = crate::local::resolve::resolve_run(store, id)?;
-        let project = store.get_local_project(&run.project_id)?.ok_or_else(|| {
-            anyhow!(
-                "Run {}'s project is no longer in the orx store at {}.",
-                run.id,
-                store.data_dir().display()
-            )
-        })?;
-        let tracker = trackio::project_for(store, project)?;
-        let report = trackio::run_metrics(&local, &tracker, run.id, metrics, points).await;
-        if !json {
-            text.push(render(&report, &tracker.target));
+    for entry in answered["runs"].as_array().into_iter().flatten() {
+        let report: RunMetrics = serde_json::from_value(entry["report"].clone())?;
+        if !args.json {
+            text.push(render(&report, entry["space"].as_str()));
         }
         reports.push(report);
     }
-    if json {
-        writeln!(reply.out, "{}", serde_json::to_string_pretty(&reports)?)?;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&reports)?);
     } else {
-        write!(reply.out, "{}", text.join("\n"))?;
+        print!("{}", text.join("\n"));
     }
     if reports
         .iter()
@@ -57,7 +46,7 @@ pub(crate) async fn answer(
     Ok(())
 }
 
-fn render(report: &RunMetrics, tracker: &trackio::Target) -> String {
+fn render(report: &RunMetrics, space: Option<&str>) -> String {
     let mut out = String::new();
     let _ = write!(
         out,
@@ -73,12 +62,12 @@ fn render(report: &RunMetrics, tracker: &trackio::Target) -> String {
     }
     let Some(steps) = report.logged_steps else {
         if report.dashboard_url.is_none() && report.errors.is_empty() {
-            let _ = match tracker {
-                trackio::Target::Space(id) => writeln!(
+            let _ = match space {
+                Some(id) => writeln!(
                     out,
                     "Space {id} does not exist yet, or HF_TOKEN cannot see it; Trackio creates it on the first logged run."
                 ),
-                _ => writeln!(
+                None => writeln!(
                     out,
                     "Nothing logged to this machine's Trackio store for this project, and no Space or server is saved. Remote runs log to Trackio only with {} or {} saved.",
                     trackio::SPACE_ID,

@@ -87,10 +87,6 @@ impl Api {
         })
     }
 
-    pub(super) fn data_dir(&self) -> &std::path::Path {
-        &self.data_dir
-    }
-
     fn store(&self) -> MutexGuard<'_, Store> {
         self.store
             .lock()
@@ -281,13 +277,25 @@ async fn dispatch(mut request: Request) -> Response {
 fn dashboard_routes(api: Arc<Api>) -> Router {
     Router::new()
         .route("/api/runs/{id}/log", get(log))
+        .route("/api/runs/{id}/log/read", post(read_log_summary))
         .route("/api/runs/{id}/monitor", get(monitor))
         .route("/api/runs/{id}/view/chart", patch(edit_chart))
         .route("/api/runs/{id}/media", get(run_image))
         .route("/api/runs/{id}/look", post(look_now))
-        .route("/api/runs/{id}/flag", post(dashboard_choose_flag))
-        .route("/api/runs/{id}/abandon", post(dashboard_abandon))
+        .route("/api/runs/{id}/flag", post(choose_flag))
+        .route("/api/runs/{id}/abandon", post(abandon))
+        .route("/api/runs/{id}/revise", post(revise))
         .route("/api/runs/{id}/cleanup", post(cleanup))
+        .route("/api/runs/{id}/view/check", post(check_view))
+        .route("/api/runs/{id}/view/show", get(show_view))
+        .route(
+            "/api/experiments/{id}/view",
+            get(view).head(view_etag).put(set_view),
+        )
+        .route("/api/experiments/{id}/status", get(experiment_status))
+        .route("/api/experiments/{id}/cancel", post(cancel_experiment))
+        .route("/api/experiments/{id}/wake", post(wake))
+        .route("/api/experiments/{id}/estimate", post(estimate))
         .route("/api/pending-work", get(dashboard_pending_work))
         .route("/api/compute/hosts", get(hosts))
         .route("/api/compute/hosts/{alias}/retry", post(retry_host))
@@ -458,24 +466,10 @@ pub(crate) fn event_client() -> Result<impl Send> {
 fn routes(api: Arc<Api>) -> Router {
     Router::new()
         .route("/api/v2/runs", get(runs).post(run))
-        .route("/api/v2/runs/{id}", get(get_run))
-        .route("/api/v2/runs/cancel", post(cancel))
-        .route("/api/v2/runs/{id}/abandon", post(abandon))
-        .route("/api/v2/runs/{id}/revise", post(revise))
-        .route("/api/v2/runs/{id}/flag", post(choose_flag))
-        .route("/api/v2/runs/{id}/cleanup", post(cleanup))
         .route("/api/v2/runs/{id}/log", get(log))
-        .route("/api/v2/runs/{id}/monitor", get(monitor))
-        .route("/api/v2/runs/{id}/view/check", post(check_view))
-        .route("/api/v2/runs/{id}/view/show", get(show_view))
-        .route(
-            "/api/v2/experiments/{id}/view",
-            get(view).head(view_etag).put(set_view),
-        )
         .route("/api/v2/chats/{id}/milestone", post(milestone))
         .route("/api/v2/events", get(events))
         .route("/api/v2/compute/{action}", post(compute))
-        .route("/api/v2/cli", post(super::cli::serve))
         .route_layer(middleware::from_fn(authenticate))
         .route("/api/v2/hello", get(hello))
         .with_state(api)
@@ -623,9 +617,6 @@ async fn runs(State(api): State<Arc<Api>>, Query(filter): Query<Filter>) -> ApiR
     let runs: Result<Vec<_>> = filter.rows(&api)?.iter().map(|run| api.view(run)).collect();
     Ok(Json(json!({"runs":runs?, "titles":titles})))
 }
-async fn get_run(State(api): State<Arc<Api>>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    Ok(Json(api.view(&api.run(&id)?)?))
-}
 async fn run(
     State(api): State<Arc<Api>>,
     Json(args): Json<crate::ExpRunArgs>,
@@ -642,62 +633,182 @@ async fn run(
         .and_then(crate::local::demo::run_label));
     Ok(Json(view))
 }
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct CancelRequest {
-    pub experiment: Option<String>,
-    pub run: Option<String>,
-    pub chat_session_id: Option<String>,
-    pub reason: Option<String>,
+pub(crate) fn run_view(id: &str) -> Result<Value> {
+    let api = installed()?;
+    api.view(&api.run(id)?)
 }
 
-async fn cancel(
+#[derive(Default, Deserialize)]
+struct CancelExperimentRequest {
+    reason: Option<String>,
+}
+
+async fn cancel_experiment(
     State(api): State<Arc<Api>>,
-    Json(request): Json<CancelRequest>,
+    caller: super::caller::Caller,
+    Path(id): Path<String>,
+    request: Option<Json<CancelExperimentRequest>>,
 ) -> ApiResult<Json<Value>> {
-    let refuse = |why: String| Failure::Message(StatusCode::BAD_REQUEST, why);
-    let rows = match (&request.experiment, &request.run) {
-        (experiment, Some(id)) => {
-            let run = api.run(id)?;
-            if experiment
-                .as_ref()
-                .is_some_and(|experiment| *experiment != run.experiment_id)
-            {
-                return Err(refuse(format!(
-                    "Run {id} does not belong to experiment {}.",
-                    experiment.as_deref().unwrap_or_default()
-                )));
-            }
-            vec![run]
-        }
-        (Some(_), None) => Filter {
-            experiment: request.experiment.clone(),
-            ..Filter::default()
-        }
-        .rows(&api)?,
-        (None, None) => return Err(refuse("Pass an experiment id or --run <id>.".into())),
+    let Json(request) = request.unwrap_or_default();
+    let in_flight: Vec<StoredRun> = {
+        let store = api.store();
+        crate::local::resolve::resolve_experiment(&store, &id)
+            .map_err(|error| Failure::Message(StatusCode::NOT_FOUND, error.to_string()))?;
+        store
+            .list_runs_by_experiment(&id)?
+            .into_iter()
+            .filter(|run| !Phase::parse(&run.status).is_some_and(Phase::is_terminal))
+            .collect()
     };
-    let in_flight: Vec<StoredRun> = rows
-        .into_iter()
-        .filter(|run| !Phase::parse(&run.status).is_some_and(Phase::is_terminal))
-        .collect();
     if in_flight.is_empty() {
-        return Err(refuse(match &request.run {
-            Some(id) => format!("Run {id} has already finished."),
-            None => "No run in flight for this experiment.".into(),
-        }));
+        return Err(Failure::Message(
+            StatusCode::CONFLICT,
+            format!("No run in flight for experiment {id}."),
+        ));
     }
     let (reason, stop) = crate::commands::exp::exp_cancel_stop(
-        request.chat_session_id.as_deref(),
+        caller.chat_session_id.as_deref(),
         request.reason.as_deref(),
     )
-    .map_err(refuse)?;
+    .map_err(|why| Failure::Message(StatusCode::BAD_REQUEST, why))?;
     let mut runs = Vec::new();
     for run in &in_flight {
         api.commands.cancel(run, &reason, Some(&stop)).await?;
         runs.push(api.view(&api.run(&run.id)?)?);
     }
     Ok(Json(json!({ "runs": runs })))
+}
+
+#[derive(Deserialize)]
+struct StatusQuery {
+    #[serde(default)]
+    scheduler: bool,
+}
+
+async fn experiment_status(
+    State(api): State<Arc<Api>>,
+    Path(id): Path<String>,
+    Query(query): Query<StatusQuery>,
+) -> ApiResult<Json<Value>> {
+    let (experiment, parent_branch, project_command, rows) = {
+        let store = api.store();
+        let experiment = crate::local::resolve::resolve_experiment(&store, &id)
+            .map_err(|error| Failure::Message(StatusCode::NOT_FOUND, error.to_string()))?;
+        let parent_branch = match &experiment.parent_experiment_id {
+            Some(parent) => store
+                .get_local_experiment(parent)?
+                .map(|parent| parent.branch_name),
+            None => None,
+        };
+        let project_command = store
+            .get_local_project(&experiment.project_id)?
+            .and_then(|project| project.run_command);
+        let rows = store.list_runs_by_experiment(&experiment.id)?;
+        (experiment, parent_branch, project_command, rows)
+    };
+    let mut runs = Vec::new();
+    for row in &rows {
+        let mut view = api.view(row)?;
+        view["logError"] = json!(crate::plane::Run::from_store(&api.store(), row)?.log_error);
+        runs.push(view);
+    }
+    let scheduler = match runs.first() {
+        Some(latest) if query.scheduler => slurm_scheduler(&latest["backendJson"]).await,
+        _ => Value::Null,
+    };
+    Ok(Json(json!({
+        "experiment": experiment,
+        "displayName": experiment.display_name(),
+        "parentBranch": parent_branch,
+        "projectRunCommand": project_command,
+        "runs": runs,
+        "scheduler": scheduler,
+    })))
+}
+
+async fn slurm_scheduler(backend: &Value) -> Value {
+    let Some(backend) = backend
+        .as_str()
+        .and_then(|backend| crate::jobs::BackendDescriptor::parse(backend).ok())
+        .filter(|backend| backend.kind == "slurm_job")
+    else {
+        return Value::Null;
+    };
+    let Ok((host, job_id)) = backend.slurm_ref() else {
+        return json!({"unknown": "job not submitted"});
+    };
+    match tokio::time::timeout(
+        Duration::from_secs(15),
+        crate::jobs::slurm::diagnostics(host, job_id),
+    )
+    .await
+    {
+        Ok(Ok(details)) => json!({ "details": details }),
+        Ok(Err(error)) => json!({ "unknown": error.to_string() }),
+        Err(_) => json!({"unknown": "query timed out"}),
+    }
+}
+
+async fn wake(
+    State(api): State<Arc<Api>>,
+    caller: super::caller::Caller,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let refused = |status, why: String| Failure::Message(status, why);
+    let session_id = caller.chat_session_id.as_deref().ok_or_else(|| {
+        refused(
+            StatusCode::BAD_REQUEST,
+            "`orx exp wake` is only available inside a local `orx up` agent session.".into(),
+        )
+    })?;
+    let store = api.store();
+    if store.get_chat_session(session_id)?.is_none() {
+        return Err(refused(
+            StatusCode::GONE,
+            format!("The current chat session {session_id} no longer exists."),
+        ));
+    }
+    crate::local::resolve::resolve_experiment(&store, &id)
+        .map_err(|error| refused(StatusCode::NOT_FOUND, error.to_string()))?;
+    let run = store.latest_run_for_experiment(&id)?.ok_or_else(|| {
+        refused(
+            StatusCode::CONFLICT,
+            format!("Experiment {id} has no runs to wake for."),
+        )
+    })?;
+    let outcome = if run.status == "cancelled" {
+        "cancelled"
+    } else {
+        let now = crate::store::now_ms();
+        store.subscribe_run(&run.id, session_id, now)?;
+        if !crate::local::is_terminal(&run.status) {
+            "scheduled"
+        } else {
+            let body = store.terminal_notice_body(&run)?;
+            let terminal = crate::store::TERMINAL;
+            if store.insert_run_notice(&run.id, session_id, terminal, terminal, &body, now)? {
+                notices_queued(vec![session_id.to_owned()]);
+                "queued"
+            } else {
+                "delivered"
+            }
+        }
+    };
+    Ok(Json(json!({ "runId": run.id, "outcome": outcome })))
+}
+
+async fn estimate(
+    State(api): State<Arc<Api>>,
+    Path(id): Path<String>,
+    Json(mut args): Json<crate::ExpRunArgs>,
+) -> ApiResult<Json<Value>> {
+    args.exp_id = id;
+    let mut estimate = crate::commands::exp_estimate::plan(&api.store(), &mut args)?;
+    let quote = crate::commands::exp_estimate::quote(&args).await;
+    if let (Some(estimate), Value::Object(quote)) = (estimate.as_object_mut(), quote) {
+        estimate.extend(quote);
+    }
+    Ok(Json(estimate))
 }
 #[derive(Deserialize)]
 struct MilestoneRequest {
@@ -752,18 +863,18 @@ async fn milestone(
 #[serde(rename_all = "camelCase")]
 struct ReviseRequest {
     experiment_id: String,
-    chat_session_id: Option<String>,
 }
 
 async fn revise(
     State(api): State<Arc<Api>>,
+    caller: super::caller::Caller,
     Path(id): Path<String>,
     Json(request): Json<ReviseRequest>,
 ) -> ApiResult<Json<Value>> {
     let refused = |status, why: String| Failure::Message(status, why);
     let run = api.run(&id)?;
     let experiment = &request.experiment_id;
-    let Some(chat) = request.chat_session_id.as_deref() else {
+    let Some(chat) = caller.chat_session_id.as_deref() else {
         return Err(refused(
             StatusCode::BAD_REQUEST,
             format!("`orx exp revise` marks run {id} for the agent repairing its experiment; run it from that agent's chat."),
@@ -1065,20 +1176,11 @@ fn plan_choice(
 
 async fn choose_flag(
     State(api): State<Arc<Api>>,
+    caller: super::caller::Caller,
     Path(id): Path<String>,
-    Json(request): Json<FlagRequest>,
-) -> ApiResult<Json<Value>> {
-    let (flag, run) = choose(&api, &id, request)
-        .await
-        .map_err(|(status, why)| Failure::Message(status, why))?;
-    Ok(Json(json!({"flag": flag, "run": api.view(&run)?})))
-}
-
-async fn dashboard_choose_flag(
-    State(api): State<Arc<Api>>,
-    Path(id): Path<String>,
-    Json(request): Json<FlagRequest>,
+    Json(mut request): Json<FlagRequest>,
 ) -> Response {
+    request.chat_session_id = request.chat_session_id.or(caller.chat_session_id);
     let chosen = match choose(&api, &id, request).await {
         Ok(chosen) => chosen,
         Err((status, why)) => return (status, Json(json!({"error": why}))).into_response(),
@@ -1094,10 +1196,6 @@ async fn dashboard_choose_flag(
     }
 }
 
-async fn abandon(State(api): State<Arc<Api>>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    abandon_run(&api, &id)?;
-    Ok(Json(api.view(&api.run(&id)?)?))
-}
 fn abandon_run(api: &Api, id: &str) -> ApiResult<()> {
     let ended = |run: &StoredRun| {
         Failure::Message(
@@ -1146,10 +1244,7 @@ fn abandon_run(api: &Api, id: &str) -> ApiResult<()> {
     Ok(())
 }
 
-async fn dashboard_abandon(
-    State(api): State<Arc<Api>>,
-    Path(id): Path<String>,
-) -> ApiResult<Json<Value>> {
+async fn abandon(State(api): State<Arc<Api>>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     abandon_run(&api, &id)?;
     let run = api.run(&id)?;
     Ok(Json(
@@ -1536,7 +1631,7 @@ async fn set_view(
     else {
         return (
             StatusCode::PRECONDITION_REQUIRED,
-            Json(json!({"error": format!("Send If-Match with the etag GET /api/v2/experiments/{id}/view returned.")})),
+            Json(json!({"error": format!("Send If-Match with the etag GET /api/experiments/{id}/view returned.")})),
         )
             .into_response();
     };
@@ -1662,7 +1757,19 @@ async fn check_view(
     inspect_view(api, id, body, false).await
 }
 
-async fn show_view(State(api): State<Arc<Api>>, Path(id): Path<String>) -> Response {
+async fn show_view(
+    State(api): State<Arc<Api>>,
+    caller: super::caller::Caller,
+    Path(id): Path<String>,
+) -> Response {
+    let id = if id == crate::local::resolve::SHOWN_RUN {
+        match crate::local::resolve::shown_run(&api.store(), &caller) {
+            Ok(id) => id,
+            Err(refusal) => return view_answer(Err(refusal)),
+        }
+    } else {
+        id
+    };
     inspect_view(api, id, CheckBody::default(), true).await
 }
 
@@ -1799,6 +1906,8 @@ struct MonitorQuery {
     series: Option<String>,
     after: Option<f64>,
     limit: Option<usize>,
+    #[serde(default)]
+    offline: bool,
 }
 
 async fn monitor(
@@ -1810,16 +1919,28 @@ async fn monitor(
     let error = |status: StatusCode, message: String| {
         (status, Json(json!({ "error": message }))).into_response()
     };
+    let offline = query.offline;
     let read = tokio::task::spawn_blocking(move || -> Result<Option<_>> {
         let store = api.store();
         let Some(run) = store.get_run(&id)? else {
             return Ok(None);
         };
-        crate::engine::monitor::monitor(&store, &run).map(Some)
+        match crate::engine::monitor::monitor(&store, &run) {
+            Ok(read) => Ok(Some(Ok(read))),
+            Err(cause) if offline => {
+                eprintln!("orx up: monitor of run {id}: {cause:#}; reading it from disk");
+                let mut monitor =
+                    crate::engine::monitor::offline(&store, &run, crate::store::now_ms())?;
+                monitor["offline"] = json!(format!("{cause:#}"));
+                Ok(Some(Err(monitor)))
+            }
+            Err(cause) => Err(cause),
+        }
     })
     .await;
     let (projection, monitor) = match read {
-        Ok(Ok(Some(read))) => read,
+        Ok(Ok(Some(Ok(read)))) => read,
+        Ok(Ok(Some(Err(monitor)))) => return Json(monitor).into_response(),
         Ok(Ok(None)) => return error(StatusCode::NOT_FOUND, "This run no longer exists.".into()),
         Ok(Err(cause)) => {
             eprintln!("orx up: monitor: {cause:#}");
@@ -1878,6 +1999,34 @@ async fn log(
         value["kept"] = json!(kept);
     }
     Ok(Json(value))
+}
+
+async fn read_log_summary(
+    State(api): State<Arc<Api>>,
+    caller: super::caller::Caller,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, super::ApiError> {
+    let (run, settled) = {
+        let store = api.store();
+        let run = crate::local::local_run(&store, &id)?.ok_or_else(|| {
+            super::ApiError(
+                StatusCode::NOT_FOUND,
+                format!(
+                    "Run {id} was not found in the orx store at {}. Find local run ids with `orx runs`.",
+                    api.data_dir.display()
+                ),
+            )
+        })?;
+        let settled =
+            crate::local::is_terminal(&run.status) && !store.log_collection_pending(&id)?;
+        (run, settled)
+    };
+    let summary = crate::commands::logs::summary(&api.data_dir, &run).await?;
+    if let (true, Some(chat), Some(_)) = (settled, &caller.chat_session_id, summary.get("len")) {
+        api.store()
+            .result_read_by_agent(&id, chat, crate::store::now_ms())?;
+    }
+    Ok(Json(summary))
 }
 
 async fn read_log(

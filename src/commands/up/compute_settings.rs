@@ -836,6 +836,7 @@ pub(super) async fn ssh_settings() -> ApiResult {
             host["container"] = json!(options.container);
             host["remoteRoot"] = json!(options.remote_root);
             host["keepRemoteRuns"] = json!(options.keep_remote_runs);
+            host["masterRunning"] = json!(host["host"].as_str().map(master_running));
         }
         let tests: HashMap<String, SshHostTest> = Store::open()
             .and_then(|s| s.list_ssh_host_tests())
@@ -1006,12 +1007,15 @@ pub(super) async fn ssh_master_status(Query(req): Query<SshPreflightReq>) -> Api
     if host.is_empty() {
         return Err(bad_request("host is required"));
     }
-    let running = super::api_v2::host_target(host, false).is_ok_and(|target| {
+    Ok(Json(json!({ "running": master_running(host) })))
+}
+
+fn master_running(host: &str) -> bool {
+    super::api_v2::host_target(host, false).is_ok_and(|target| {
         target.transport.is_some_and(|transport| {
             transport.ssh.conn.state().borrow().status == crate::engine::transport::Status::Live
         })
-    });
-    Ok(Json(json!({ "running": running })))
+    })
 }
 
 pub(super) async fn ssh_preflight(Json(req): Json<SshPreflightReq>) -> ApiResult {
@@ -1520,6 +1524,61 @@ pub(super) async fn trackio_run_metrics(
     Ok(Json(json!(metrics)))
 }
 
+pub(super) async fn trackio_metrics(
+    State(state): State<AppState>,
+    Query(query): Query<Vec<(String, String)>>,
+) -> ApiResult {
+    let values = |key: &str| -> Vec<String> {
+        query
+            .iter()
+            .filter(|(name, _)| name == key)
+            .map(|(_, value)| value.clone())
+            .collect()
+    };
+    let points = match values("points").last() {
+        Some(points) => points
+            .parse()
+            .map_err(|_| bad_request(format!("points must be a whole number, not {points:?}")))?,
+        None => 20,
+    };
+    let metrics = values("metric");
+    let mut trackers = Vec::new();
+    {
+        let store = Store::open()?;
+        for id in values("run") {
+            let run = crate::local::local_run(&store, &id)?.ok_or_else(|| {
+                ApiError(
+                    StatusCode::NOT_FOUND,
+                    format!(
+                        "Run {id} was not found in the orx store at {}. Find local run ids with `orx runs`.",
+                        store.data_dir().display()
+                    ),
+                )
+            })?;
+            let project = store.get_local_project(&run.project_id)?.ok_or_else(|| {
+                anyhow!(
+                    "Run {}'s project is no longer in the orx store at {}.",
+                    run.id,
+                    store.data_dir().display()
+                )
+            })?;
+            trackers.push((run.id, crate::local::trackio::project_for(&store, project)?));
+        }
+    }
+    let mut runs = Vec::new();
+    for (run, tracker) in trackers {
+        let space = match &tracker.target {
+            crate::local::trackio::Target::Space(id) => Some(id.clone()),
+            _ => None,
+        };
+        let report =
+            crate::local::trackio::run_metrics(&state.trackio, &tracker, run, &metrics, points)
+                .await;
+        runs.push(json!({ "report": report, "space": space }));
+    }
+    Ok(Json(json!({ "runs": runs })))
+}
+
 pub(super) async fn trackio_preflight() -> ApiResult {
     let preflight = crate::local::trackio::check().await.map_err(bad_request)?;
     Ok(Json(json!(preflight)))
@@ -1707,21 +1766,43 @@ pub(super) struct ComputeSettingsQuery {
     project_id: Option<String>,
 }
 
-pub(super) async fn compute_settings(Query(query): Query<ComputeSettingsQuery>) -> ApiResult {
+fn with_project(payload: &mut Value, store: &Store, project_id: &str) -> Result<()> {
+    let own = store.project_settings(project_id)?;
+    payload["projectDefault"] = json!(own.compute);
+    payload["projectSlurm"] = json!(own.slurm);
+    payload["projectK8sNamespace"] = json!(own.k8s_namespace);
+    Ok(())
+}
+
+fn with_named_project(
+    payload: &mut Value,
+    store: &Store,
+    project: &crate::local::model::LocalProject,
+) -> Result<()> {
+    with_project(payload, store, &project.id)?;
+    payload["project"] = json!({"id": project.id, "name": project.name});
+    Ok(())
+}
+
+pub(super) async fn compute_settings(
+    caller: caller::Caller,
+    Query(query): Query<ComputeSettingsQuery>,
+) -> ApiResult {
     let ssh = openresearch_ssh_readiness().await;
-    let payload = tokio::task::spawn_blocking(move || -> Result<Value> {
+    blocking_api(move || {
         let mut payload = compute_settings_json(ssh);
-        if let Some(project) = query.project_id {
-            let own = Store::open()?.project_settings(&project)?;
-            payload["projectDefault"] = json!(own.compute);
-            payload["projectSlurm"] = json!(own.slurm);
-            payload["projectK8sNamespace"] = json!(own.k8s_namespace);
+        let Some(project_id) = query.project_id else {
+            return Ok(Json(payload));
+        };
+        let store = Store::open()?;
+        if project_id != crate::local::resolve::CURRENT_PROJECT {
+            with_project(&mut payload, &store, &project_id)?;
+        } else if let Some(project) = current_project_of(&store, &caller)? {
+            with_named_project(&mut payload, &store, &project)?;
         }
-        Ok(payload)
+        Ok(Json(payload))
     })
     .await
-    .map_err(|e| ApiError::from(anyhow!("compute settings task failed: {e}")))??;
-    Ok(Json(payload))
 }
 
 #[derive(Deserialize)]
@@ -1729,9 +1810,13 @@ pub(super) async fn compute_settings(Query(query): Query<ComputeSettingsQuery>) 
 pub(super) struct SetComputeDefaultReq {
     backend: Option<String>,
     flavor: Option<String>,
+    project_id: Option<String>,
 }
 
-pub(super) async fn set_compute_default(Json(req): Json<SetComputeDefaultReq>) -> ApiResult {
+pub(super) async fn set_compute_default(
+    caller: caller::Caller,
+    Json(req): Json<SetComputeDefaultReq>,
+) -> ApiResult {
     let backend = req
         .backend
         .map(|b| b.trim().to_string())
@@ -1744,13 +1829,34 @@ pub(super) async fn set_compute_default(Json(req): Json<SetComputeDefaultReq>) -
         local::validate_compute_default(b, flavor.as_deref()).map_err(bad_request)?;
     }
     let ssh = openresearch_ssh_readiness().await;
-    let payload = tokio::task::spawn_blocking(move || -> Result<Value> {
-        crate::config::set_compute_default(backend, flavor)?;
-        Ok(compute_settings_json(ssh))
+    blocking_api(move || {
+        let project = match req.project_id {
+            None => None,
+            Some(id) => {
+                let store = Store::open()?;
+                let project = if id == crate::local::resolve::CURRENT_PROJECT {
+                    current_project_of(&store, &caller)?
+                } else {
+                    Some(
+                        store
+                            .get_local_project(&id)?
+                            .ok_or_else(|| not_found("project"))?,
+                    )
+                };
+                project.map(|project| (store, project))
+            }
+        };
+        let Some((store, project)) = project else {
+            crate::config::set_compute_default(backend, flavor)?;
+            return Ok(Json(compute_settings_json(ssh)));
+        };
+        let target = backend.map(|backend| crate::store::ComputeDefault { backend, flavor });
+        store.update_project_settings(&project.id, |settings| settings.compute = target)?;
+        let mut payload = compute_settings_json(ssh);
+        with_named_project(&mut payload, &store, &project)?;
+        Ok(Json(payload))
     })
     .await
-    .map_err(|e| ApiError::from(anyhow!("compute default task failed: {e}")))??;
-    Ok(Json(payload))
 }
 
 pub(super) async fn local_machine_settings() -> ApiResult {
@@ -1877,24 +1983,8 @@ fn cli_result(result: ApiResult) -> Result<Value> {
         .map_err(|ApiError(_, message)| anyhow!(message))
 }
 
-pub(crate) async fn status(caller: &super::cli::Caller) -> Result<Value> {
-    let project = crate::local::resolve::current_project(&Store::open()?, caller)?;
-    status_for(project.as_ref()).await
-}
-
-async fn status_for(project: Option<&crate::local::model::LocalProject>) -> Result<Value> {
-    let query = ComputeSettingsQuery {
-        project_id: project.map(|project| project.id.clone()),
-    };
-    let mut value = cli_result(compute_settings(Query(query)).await)?;
-    if let Some(project) = project {
-        value["project"] = json!({"id": project.id, "name": project.name});
-    }
-    Ok(value)
-}
-
-pub(crate) async fn show(backend: &str) -> Result<Value> {
-    let mut value = cli_result(match backend {
+async fn show(backend: &str) -> ApiResult {
+    match backend {
         "local" => local_machine_settings().await,
         "ssh" => ssh_settings().await,
         "slurm" => slurm_settings().await,
@@ -1905,78 +1995,45 @@ pub(crate) async fn show(backend: &str) -> Result<Value> {
         "tinker" => tinker_settings().await,
         "k8s" => k8s_settings().await,
         "openresearch" => openresearch_settings().await,
-        _ => return Err(anyhow!("Unknown compute backend: {backend}")),
-    })?;
-    if backend == "ssh" {
-        if let Some(hosts) = value["hosts"].as_array_mut() {
-            for host in hosts {
-                if let Some(alias) = host["host"].as_str() {
-                    host["masterRunning"] = ssh_master_status(Query(SshPreflightReq {
-                        host: alias.to_owned(),
-                        container: None,
-                    }))
-                    .await
-                    .ok()
-                    .map(|Json(value)| value["running"].clone())
-                    .unwrap_or(Value::Null);
-                }
-            }
-        }
+        _ => Err(bad_request(format!("Unknown compute backend: {backend}"))),
     }
-    Ok(value)
 }
 
-pub(crate) async fn default(
-    caller: &super::cli::Caller,
-    backend: Option<String>,
-    flavor: Option<String>,
-    machine: bool,
-) -> Result<Value> {
-    let project = if machine {
-        None
-    } else {
-        crate::local::resolve::current_project(&Store::open()?, caller)?
-    };
-    let Some(project) = project else {
-        return cli_result(
-            set_compute_default(Json(SetComputeDefaultReq { backend, flavor })).await,
-        );
-    };
-    let target = backend
-        .map(|backend| {
-            super::project_settings::compute_default(crate::store::ComputeDefault {
-                backend,
-                flavor,
-            })
-        })
-        .transpose()?;
-    Store::open()?.update_project_settings(&project.id, |settings| settings.compute = target)?;
-    status_for(Some(&project)).await
+fn settings_body<T: serde::de::DeserializeOwned>(
+    backend: &str,
+    body: Value,
+) -> std::result::Result<Json<T>, ApiError> {
+    serde_json::from_value(body)
+        .map(Json)
+        .map_err(|error| bad_request(format!("These are not {backend} settings: {error}")))
 }
 
-pub(crate) async fn configure(backend: &str, body: Value) -> Result<Value> {
+pub(super) async fn configure_backend(
+    Path(backend): Path<String>,
+    Json(body): Json<Value>,
+) -> ApiResult {
+    let backend = backend.as_str();
     if body.get("clearCredentials") == Some(&Value::Bool(true)) {
         let keys: &[&str] = match backend {
             "hf" => &["HF_TOKEN"],
             "tinker" => &["TINKER_API_KEY"],
             "modal" => &["MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET"],
-            _ => return Err(anyhow!("No saved credentials for {backend}.")),
+            _ => return Err(bad_request(format!("No saved credentials for {backend}."))),
         };
         for key in keys {
             crate::config::remove_synced_env_var(key)?;
         }
         let mut value = show(backend)
             .await
-            .unwrap_or_else(|error| json!({"error": error.to_string()}));
+            .map(|Json(value)| value)
+            .unwrap_or_else(|ApiError(_, error)| json!({"error": error}));
         value["clearedSavedCredentials"] = json!(true);
-        return Ok(value);
+        return Ok(Json(value));
     }
-    cli_result(match backend {
+    match backend {
         "ssh" => {
             if let Some(host) = body.get("defaultHost").and_then(Value::as_str) {
-                require_configured_ssh_host(host)
-                    .await
-                    .map_err(|ApiError(_, message)| anyhow!(message))?;
+                require_configured_ssh_host(host).await?;
             }
             if ["container", "remoteRoot", "keepRemoteRuns"]
                 .iter()
@@ -1998,24 +2055,19 @@ pub(crate) async fn configure(backend: &str, body: Value) -> Result<Value> {
                         req[key] = value.clone();
                     }
                 }
-                let req: SaveSshSettingsReq = serde_json::from_value(req)?;
-                cli_result(save_ssh_settings(Json(req)).await)?;
+                let Json(_) = save_ssh_settings(settings_body(backend, req)?).await?;
             }
             if let Some(host) = body.get("defaultHost") {
-                cli_result(
-                    save_ssh_default(Json(SaveSshDefaultReq {
-                        host: serde_json::from_value(host.clone())?,
-                    }))
-                    .await,
-                )?;
+                let Json(_) =
+                    save_ssh_default(settings_body(backend, json!({"host": host}))?).await?;
             }
             ssh_settings().await
         }
-        "slurm" => set_slurm_settings(Json(serde_json::from_value(body)?))
+        "slurm" => set_slurm_settings(settings_body(backend, body)?)
             .await
             .map_err(ApiError::from),
-        "ray" => set_ray_settings(Json(serde_json::from_value(body)?)).await,
-        "k8s" => set_k8s_settings(Json(serde_json::from_value(body)?)).await,
+        "ray" => set_ray_settings(settings_body(backend, body)?).await,
+        "k8s" => set_k8s_settings(settings_body(backend, body)?).await,
         "hf" => {
             let namespace = body
                 .get("namespace")
@@ -2023,14 +2075,12 @@ pub(crate) async fn configure(backend: &str, body: Value) -> Result<Value> {
             let token = body["token"].as_str().map(str::to_string);
             configure_hf(token, namespace).await
         }
-        "modal" => set_modal_token(Json(serde_json::from_value(body)?)).await,
-        "tinker" => set_tinker_key(Json(serde_json::from_value(body)?)).await,
-        _ => {
-            return Err(anyhow!(
-                "{backend} has no saved configuration; use compute connect or default set."
-            ))
-        }
-    })
+        "modal" => set_modal_token(settings_body(backend, body)?).await,
+        "tinker" => set_tinker_key(settings_body(backend, body)?).await,
+        _ => Err(bad_request(format!(
+            "{backend} has no saved configuration; use compute connect or default set."
+        ))),
+    }
 }
 
 pub(crate) async fn check(
@@ -2071,7 +2121,8 @@ pub(crate) async fn check(
         },
         _ => show(backend)
             .await
-            .unwrap_or_else(|error| json!({"error": error.to_string()})),
+            .map(|Json(value)| value)
+            .unwrap_or_else(|ApiError(_, error)| json!({"error": error})),
     };
     let ready = match backend {
         "local" => true,

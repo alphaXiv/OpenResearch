@@ -33,7 +33,7 @@ Signing in to alphaXiv runs in the server, which tells the page where to approve
 
 The only extra origin accepted is the dev UI server's, `ORX_UI_DEV_ORIGIN`, which must be loopback HTTP; a remote workspace's own gateway port refuses it. Terminal websockets re-check same-origin in the handler with no allowance.
 
-Credentials stack on top: `/api/internal/` needs a token issued to that agent ([agents](agents.md)), `/api/v2/` the server's bearer from its owner-only descriptor, apart from the hello challenge ([experiments](experiments.md)), and every other path on a persistent remote host a live attachment's bearer, apart from its own agents' run callbacks ([remote](remote.md)).
+Credentials stack on top: `/api/internal/` needs a token issued to that agent ([agents](agents.md)), `/api/v2/` the server's bearer from its owner-only descriptor, apart from the hello challenge ([experiments](experiments.md)), and every other path on a persistent remote host a live attachment's bearer or the server's own, apart from its own agents' run callbacks ([remote](remote.md)).
 
 **Project files are untrusted content on the dashboard's origin.** `src/commands/file_serve.rs` gives SVG, HTML and XML a sandboxing CSP, so agent-written markup cannot script the API; new routes serving project bytes go through it.
 

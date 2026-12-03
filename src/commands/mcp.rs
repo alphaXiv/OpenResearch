@@ -260,11 +260,17 @@ pub async fn run_antigravity() -> Result<()> {
     tokio::io::stdin().read_to_string(&mut input).await?;
     let payload = serde_json::from_str::<Value>(&input).unwrap_or(Value::Null);
     let output = if payload.get("initialNumSteps").is_some() {
-        crate::commands::up::cli::ask(crate::commands::up::cli::Command::AntigravityInvocation {
-            payload: payload.clone(),
-            execution_id: std::env::var("ORX_USAGE_EXECUTION_ID").ok(),
-        })
-        .await?;
+        crate::plane::local_plane::ApiClient::discover()
+            .await?
+            .call(
+                reqwest::Method::POST,
+                "usage/antigravity-invocations",
+                Some(&json!({
+                    "payload": payload,
+                    "executionId": std::env::var("ORX_USAGE_EXECUTION_ID").ok(),
+                })),
+            )
+            .await?;
         json!({})
     } else if payload.get("terminationReason").is_some() {
         background_stop(&payload).await
@@ -462,11 +468,14 @@ fn invocation_overwrite(input: &str) -> Option<Value> {
     Some(json!({ "CommandLine": command }))
 }
 
-pub(crate) fn record_post_invocation(
-    store: &crate::store::Store,
-    payload: &Value,
-    execution: Option<&str>,
-) -> Result<()> {
+pub(crate) struct PostInvocation {
+    key: String,
+    planner: Option<String>,
+    conversation: String,
+    model: String,
+}
+
+pub(crate) fn post_invocation(payload: &Value) -> Result<PostInvocation> {
     let conversation = payload
         .get("conversationId")
         .and_then(Value::as_str)
@@ -480,28 +489,38 @@ pub(crate) fn record_post_invocation(
         .get("modelName")
         .and_then(Value::as_str)
         .ok_or_else(|| anyhow!("Missing native invocation model"))?;
-    let identity = crate::store::InvocationIdentity {
-        harness: "antigravity".into(),
-        model: model.to_string(),
-        provider: None,
-    };
     let planner = invocation_key(payload, conversation, step);
-    let key = planner
-        .clone()
-        .unwrap_or_else(|| format!("antigravity:{conversation}:invocation:{step}"));
-    store.record_native_invocation(&key, &identity, Some(conversation))?;
-    if let (Some(planner), Some(execution)) = (planner, execution) {
-        store.record_usage_sample(
-            execution,
-            &planner,
-            "antigravity",
-            Some(model),
-            None,
-            &Default::default(),
-            crate::store::SampleCost::Unreported { one_request: false },
-        )?;
+    Ok(PostInvocation {
+        key: planner
+            .clone()
+            .unwrap_or_else(|| format!("antigravity:{conversation}:invocation:{step}")),
+        planner,
+        conversation: conversation.to_string(),
+        model: model.to_string(),
+    })
+}
+
+impl PostInvocation {
+    pub(crate) fn record(self, store: &crate::store::Store, execution: Option<&str>) -> Result<()> {
+        let identity = crate::store::InvocationIdentity {
+            harness: "antigravity".into(),
+            model: self.model.clone(),
+            provider: None,
+        };
+        store.record_native_invocation(&self.key, &identity, Some(&self.conversation))?;
+        if let (Some(planner), Some(execution)) = (self.planner, execution) {
+            store.record_usage_sample(
+                execution,
+                &planner,
+                "antigravity",
+                Some(&self.model),
+                None,
+                &Default::default(),
+                crate::store::SampleCost::Unreported { one_request: false },
+            )?;
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 fn invocation_key(payload: &Value, conversation: &str, step: i64) -> Option<String> {

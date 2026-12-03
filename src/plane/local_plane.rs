@@ -152,9 +152,15 @@ impl ApiClient {
         let value = if text.trim().is_empty() {
             serde_json::Value::Null
         } else {
-            serde_json::from_str(&text).map_err(|_| {
-                anyhow!("OpenResearch answered {status} to {method} /api/{path}: {text}")
-            })?
+            match serde_json::from_str(&text) {
+                Ok(value) => value,
+                Err(_) if status.is_client_error() => return Err(anyhow!("{}", text.trim())),
+                Err(_) => {
+                    return Err(anyhow!(
+                        "OpenResearch answered {status} to {method} /api/{path}: {text}"
+                    ))
+                }
+            }
         };
         if status.is_success() {
             return Ok(value);
@@ -163,35 +169,6 @@ impl ApiClient {
             Some(error) => anyhow!("{error}"),
             None => anyhow!("OpenResearch answered {status} to {method} /api/{path}."),
         })
-    }
-
-    pub(crate) async fn ask(&self, ask: &impl serde::Serialize) -> Result<serde_json::Value> {
-        let response = self
-            .send_waiting(false, None, |client| {
-                client.request(reqwest::Method::POST, "cli").json(ask)
-            })
-            .await?;
-        let status = response.status();
-        let text = response.text().await?;
-        let Ok(reply) = serde_json::from_str::<serde_json::Value>(&text) else {
-            return Err(anyhow!(
-                "{}",
-                if text.trim().is_empty() {
-                    format!("OpenResearch answered {status}.")
-                } else {
-                    text
-                }
-            ));
-        };
-        crate::commands::up::cli::print(
-            reply["out"].as_str().unwrap_or_default(),
-            reply["err"].as_str().unwrap_or_default(),
-        );
-        match reply["error"].as_str() {
-            Some(error) => Err(anyhow!("{error}")),
-            None if status.is_success() => Ok(reply["data"].clone()),
-            None => Err(anyhow!("OpenResearch answered {status}.")),
-        }
     }
 
     pub async fn connect(
@@ -288,88 +265,6 @@ impl ApiClient {
             if let Some(label) = demo {
                 crate::telemetry::capture_demo_experiment_started("run", &label);
                 crate::telemetry::capture_first_action("demo", "run_experiment");
-            }
-        }
-        Ok(())
-    }
-
-    pub async fn revise(&self, experiment: &str, run: &str) -> Result<()> {
-        let request = serde_json::json!({
-            "experimentId": experiment,
-            "chatSessionId": crate::local::chat::launching_chat_session(),
-        });
-        let path = format!("runs/{}/revise", urlencoding::encode(run));
-        self.json(reqwest::Method::POST, &path, Some(&request))
-            .await?;
-        println!(
-            "\u{2713} Run {run} shows as Revising until experiment {experiment}'s next run starts or this turn ends."
-        );
-        Ok(())
-    }
-
-    pub async fn flag(
-        &self,
-        run: &str,
-        flag: &str,
-        choice: &str,
-        reason: Option<&str>,
-    ) -> Result<()> {
-        let request = serde_json::json!({
-            "flagId": flag,
-            "choice": choice,
-            "reason": reason,
-            "chatSessionId": crate::local::chat::launching_chat_session(),
-            "requestId": uuid::Uuid::new_v4().to_string(),
-        });
-        let path = format!("runs/{}/flag", urlencoding::encode(run));
-        let accepted = self
-            .json(reqwest::Method::POST, &path, Some(&request))
-            .await?;
-        let state = accepted["flag"]["state"].as_str().ok_or_else(|| {
-            anyhow!("orx up did not return a state for flag {flag} on run {run}.")
-        })?;
-        println!("✓ Flag {flag} on run {run}: {state}.");
-        Ok(())
-    }
-
-    pub async fn abandon(&self, run: &str) -> Result<()> {
-        let path = format!("runs/{}/abandon", urlencoding::encode(run));
-        self.json(reqwest::Method::POST, &path, None).await?;
-        println!("Run {run} abandoned; its cancel stays pending until the job is confirmed gone.");
-        Ok(())
-    }
-
-    pub async fn cancel(
-        &self,
-        experiment: Option<&str>,
-        run: Option<&str>,
-        reason: Option<&str>,
-    ) -> Result<()> {
-        let request = crate::commands::up::api_v2::CancelRequest {
-            experiment: experiment.map(str::to_owned),
-            run: run.map(str::to_owned),
-            chat_session_id: crate::local::chat::launching_chat_session(),
-            reason: reason.map(str::to_owned),
-        };
-        let response = self
-            .json(
-                reqwest::Method::POST,
-                "runs/cancel",
-                Some(&serde_json::to_value(&request)?),
-            )
-            .await?;
-        let runs: Vec<Run> = serde_json::from_value(response["runs"].clone())?;
-        for run in runs {
-            println!(
-                "\u{2713} Cancel requested for run {}: {}.",
-                run.id,
-                run.display_status()
-            );
-            for line in [run.contact_detail(), run.failure_detail(), run.next_step()]
-                .into_iter()
-                .flatten()
-            {
-                println!("  {line}");
             }
         }
         Ok(())

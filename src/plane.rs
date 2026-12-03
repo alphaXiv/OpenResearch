@@ -295,13 +295,5 @@ impl DescInput {
     }
 }
 
-pub struct CreateExperimentSpec {
-    pub title: String,
-    pub parent: Option<String>,
-    pub baseline: bool,
-    pub description: Option<String>,
-    pub run_command: Option<String>,
-}
-
 pub(crate) mod checkout_hint;
 pub(crate) mod local_plane;

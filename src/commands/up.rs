@@ -23,7 +23,7 @@ use tokio::sync::{broadcast, mpsc};
 
 use crate::commands::remote_host::{DashboardLock, HostDescriptor, RemoteAuth};
 use crate::commands::up_remote::{self, RemoteSessionStatus};
-use crate::error::{anyhow, Result};
+use crate::error::{anyhow, Context as _, Result};
 use crate::local;
 use crate::local::chat::ChatHost;
 use crate::local::is_terminal;
@@ -39,7 +39,6 @@ pub(crate) mod agent_tools;
 pub(crate) mod announcement;
 pub(crate) mod api_v2;
 pub(crate) mod caller;
-pub(crate) mod cli;
 pub(crate) mod compute_settings;
 mod harness_setup;
 pub(crate) mod model_feed;
@@ -1064,7 +1063,9 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>, reach: up_remote::Re
         .route("/api/projects/{id}/share", post(share_project))
         .route(
             "/api/projects/{id}/publish",
-            get(get_project_link).post(publish_project_link),
+            get(get_project_link)
+                .post(publish_project_link)
+                .delete(unpublish_project_link),
         )
         .route("/api/shared-projects/{slug}", get(get_published_project))
         .route("/api/projects/import", post(import_shared_project))
@@ -1076,13 +1077,17 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>, reach: up_remote::Re
             get(github_project_repo_preview),
         )
         .route("/api/github/repo-access", get(github_repo_access))
-        .route("/api/projects/{id}/experiments", get(list_experiments))
+        .route(
+            "/api/projects/{id}/experiments",
+            get(list_experiments).post(create_experiment),
+        )
         .route("/api/projects/{id}/runs", get(list_project_runs))
         .route("/api/papers/search", get(search_papers_api))
         .route("/api/papers/resolve", get(resolve_paper_api))
         .route("/api/compute/backends", get(compute_backends))
         .route("/api/runs", post(create_run))
         .route("/api/runs/{id}", get(get_run))
+        .route("/api/runs/{id}/tensorboard", get(run_tensorboard))
         .route("/api/instances", get(list_instances))
         .route("/api/runs/{id}/cancel", post(cancel_run))
         .route("/api/runs/{id}/logs", get(run_logs))
@@ -1090,7 +1095,9 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>, reach: up_remote::Re
         .route("/api/experiments/{id}/diff", get(experiment_diff))
         .route(
             "/api/experiments/{id}",
-            axum::routing::delete(delete_experiment),
+            get(get_experiment)
+                .patch(update_experiment)
+                .delete(delete_experiment),
         )
         .route(
             "/api/experiments/{id}/archive",
@@ -1249,6 +1256,7 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>, reach: up_remote::Re
             get(ssh_settings).post(save_ssh_settings),
         )
         .route("/api/settings/ssh/default", post(save_ssh_default))
+        .route("/api/ssh-service/active-runs", get(ssh_service_active_runs))
         .route("/api/settings/ssh/master", get(ssh_master_status))
         .route("/api/settings/ssh/preflight", post(ssh_preflight))
         .route("/api/settings/ssh/connect", get(ssh_connect))
@@ -1295,6 +1303,7 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>, reach: up_remote::Re
         )
         .route("/api/settings/ray/preflight", post(ray_preflight))
         .route("/api/trackio/projects/{id}/runs", get(trackio_project_runs))
+        .route("/api/trackio/metrics", get(trackio_metrics))
         .route(
             "/api/trackio/projects/{id}/runs/{run}/metrics",
             get(trackio_run_metrics),
@@ -1302,6 +1311,7 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>, reach: up_remote::Re
         .route("/api/settings/trackio/preflight", post(trackio_preflight))
         .route("/api/settings/compute", get(compute_settings))
         .route("/api/settings/compute/default", post(set_compute_default))
+        .route("/api/settings/compute/{backend}", post(configure_backend))
         .route("/api/settings/local", get(local_machine_settings))
         .route("/api/settings/openresearch", get(openresearch_settings))
         .route("/api/account/openresearch", get(openresearch_account))
@@ -1323,10 +1333,18 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>, reach: up_remote::Re
             "/api/settings/lit-sources",
             get(lit_sources_settings).post(set_lit_sources_settings),
         )
+        .route(
+            "/api/settings/lit-sources/effective",
+            get(effective_lit_sources),
+        )
         .route("/api/harnesses", get(list_harnesses))
         .route("/api/usage", get(usage::usage))
         .route("/api/usage/refresh", post(usage::refresh))
         .route("/api/usage/reset", post(usage::reset))
+        .route(
+            "/api/usage/antigravity-invocations",
+            post(usage::record_antigravity_invocation),
+        )
         .route("/api/agents/{key}", axum::routing::patch(edit_agent))
         .route("/api/agent-profiles", post(create_agent_profile))
         .route(
@@ -1731,6 +1749,10 @@ struct ApiRun {
     log_collection_error: Option<String>,
     monitor: Option<Value>,
     outcome: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cancel_reason: Option<String>,
+    #[serde(default)]
+    duration_secs: i64,
 }
 
 pub(crate) fn run_host(store: &Store, run: &StoredRun) -> Result<Option<String>> {
@@ -1759,6 +1781,7 @@ impl ApiRun {
             .is_some_and(|state| state.cancel_accepted_at.is_some());
         let launch = state.as_ref().and_then(|state| state.launch.as_ref());
         let collection = store.log_collection(&run.id)?;
+        let started_at = state.as_ref().and_then(|state| state.started_at);
         Ok(Self {
             id: run.id.clone(),
             experiment_id: run.experiment_id.clone(),
@@ -1776,7 +1799,7 @@ impl ApiRun {
             },
             created_at: run.created_at,
             updated_at: run.updated_at,
-            started_at: state.as_ref().and_then(|state| state.started_at),
+            started_at,
             ended_at: run.ended_at,
             exit_code: run.exit_code,
             cancel_unconfirmed: state
@@ -1810,6 +1833,8 @@ impl ApiRun {
             log_collection_error: collection.and_then(|(_, error)| error),
             monitor: run_monitor_summary(store, run),
             outcome: run_outcome(store, run),
+            cancel_reason: run.cancel_reason.clone(),
+            duration_secs: local::run_duration_ms(run, started_at) / 1000,
         })
     }
 }
@@ -2556,10 +2581,31 @@ async fn create_project(
     })))
 }
 
-async fn get_project(Path(id): Path<String>) -> ApiResult {
-    let project = Store::open()?
-        .get_local_project(&id)?
-        .ok_or_else(|| not_found("project"))?;
+pub(crate) fn caller_project(
+    store: &Store,
+    caller: &caller::Caller,
+    id: &str,
+) -> std::result::Result<local::model::LocalProject, ApiError> {
+    if id != local::resolve::CURRENT_PROJECT {
+        return store.get_local_project(id)?.ok_or_else(|| {
+            ApiError(
+                StatusCode::NOT_FOUND,
+                format!("Project {id} was not found. `orx projects` lists their ids."),
+            )
+        });
+    }
+    if caller.chat_session_id.is_none() {
+        caller.cwd().map_err(bad_request)?;
+    }
+    local::resolve::current_project(store, caller)?.ok_or_else(|| {
+        bad_request(
+            "Name a project: this command runs outside any project's chat or folder. `orx projects` lists their ids.",
+        )
+    })
+}
+
+async fn get_project(caller: caller::Caller, Path(id): Path<String>) -> ApiResult {
+    let project = caller_project(&Store::open()?, &caller, &id)?;
     Ok(Json(json!({ "project": project_json(&project) })))
 }
 
@@ -2944,14 +2990,29 @@ struct ShareProjectReq {
     logs: bool,
     #[serde(default = "default_true")]
     artifacts: bool,
+    #[serde(default)]
+    all_chats: bool,
+    #[serde(default)]
+    save: bool,
+    out: Option<String>,
+}
+
+fn share_counts(manifest: &local::share::Manifest) -> Value {
+    json!({
+        "experiments": manifest.experiments.len(),
+        "runs": manifest.runs.len(),
+        "chats": manifest.chats.len(),
+    })
 }
 
 async fn share_project(
     State(state): State<AppState>,
+    caller: caller::Caller,
     Path(id): Path<String>,
-    Json(req): Json<ShareProjectReq>,
+    Json(mut req): Json<ShareProjectReq>,
 ) -> std::result::Result<axum::response::Response, ApiError> {
     reject_if_moving(&state)?;
+    let id = caller_project(&Store::open()?, &caller, &id)?.id;
     let admission = state
         .project_lifecycle
         .admit(&id)
@@ -2960,9 +3021,33 @@ async fn share_project(
     let project = Store::open()?
         .get_local_project(&id)?
         .ok_or_else(|| not_found("project"))?;
+    if req.save || req.out.is_some() {
+        let out = req
+            .out
+            .take()
+            .unwrap_or_else(|| local::share::file_name(&project));
+        let out = caller.path(&out).map_err(bad_request)?;
+        return tokio::task::spawn_blocking(move || -> Result<Value> {
+            let _admission = admission;
+            let manifest = export_shared_project(&project, req, &out)
+                .with_context(|| format!("Could not save the project to {}", out.display()))?;
+            Ok(json!({
+                "project": project_json(&project),
+                "path": out,
+                "counts": share_counts(&manifest),
+                "skipped": manifest.skipped,
+            }))
+        })
+        .await
+        .map_err(|error| ApiError::from(anyhow!("share task failed: {error}")))?
+        .map(|saved| Json(saved).into_response())
+        .map_err(|error| bad_request(format!("{error:#}")));
+    }
     let (name, scratch, out, skipped) = tokio::task::spawn_blocking(move || -> Result<_> {
         let _admission = admission;
-        let (scratch, out, manifest) = export_shared_project(&project, req)?;
+        let scratch = local::git::TemporaryDirectory::new("orx-share")?;
+        let out = scratch.path().join("project.orx");
+        let manifest = export_shared_project(&project, req, &out)?;
         Ok((
             local::share::file_name(&project),
             scratch,
@@ -2997,14 +3082,13 @@ async fn share_project(
 fn export_shared_project(
     project: &local::model::LocalProject,
     req: ShareProjectReq,
-) -> Result<(
-    local::git::TemporaryDirectory,
-    std::path::PathBuf,
-    local::share::Manifest,
-)> {
+    out: &std::path::Path,
+) -> Result<local::share::Manifest> {
     use local::share::{ChatSelection, ShareOptions};
     let options = ShareOptions {
-        chats: if req.chats.is_empty() {
+        chats: if req.all_chats {
+            ChatSelection::All
+        } else if req.chats.is_empty() {
             ChatSelection::None
         } else {
             ChatSelection::Only(req.chats)
@@ -3012,29 +3096,28 @@ fn export_shared_project(
         logs: req.logs,
         artifacts: req.artifacts,
     };
-    let scratch = local::git::TemporaryDirectory::new("orx-share")?;
-    let out = scratch.path().join("project.orx");
-    let manifest = local::share::export(&Store::open()?, project, &options, &out)?;
-    Ok((scratch, out, manifest))
+    local::share::export(&Store::open()?, project, &options, out)
 }
 
 async fn openresearch_credentials() -> std::result::Result<crate::config::Credentials, ApiError> {
     crate::config::load_credentials().await?.ok_or_else(|| {
         ApiError(
             StatusCode::UNAUTHORIZED,
-            "Sign in to OpenResearch to publish a link.".into(),
+            "Sign in to OpenResearch to publish or unpublish a link (`orx login`).".into(),
         )
     })
 }
 
 async fn publish_project_link(
     State(state): State<AppState>,
+    caller: caller::Caller,
     Path(id): Path<String>,
     Query(query): Query<BackgroundQuery>,
     Json(req): Json<ShareProjectReq>,
 ) -> std::result::Result<Response, ApiError> {
     let creds = openresearch_credentials().await?;
     reject_if_moving(&state)?;
+    let id = caller_project(&Store::open()?, &caller, &id)?.id;
     let admission = state
         .project_lifecycle
         .admit(&id)
@@ -3048,9 +3131,13 @@ async fn publish_project_link(
         query.background,
         "preparing",
         move |progress| async move {
-            let (_scratch, out, manifest) = tokio::task::spawn_blocking(move || {
+            let shared = project_json(&project);
+            let (_scratch, out, manifest) = tokio::task::spawn_blocking(move || -> Result<_> {
                 let _admission = admission;
-                export_shared_project(&project, req)
+                let scratch = local::git::TemporaryDirectory::new("orx-share")?;
+                let out = scratch.path().join("project.orx");
+                let manifest = export_shared_project(&project, req, &out)?;
+                Ok((scratch, out, manifest))
             })
             .await
             .map_err(|error| anyhow!("Preparing the project stopped unexpectedly: {error}"))??;
@@ -3061,7 +3148,12 @@ async fn publish_project_link(
                     reporter.bytes(sent, Some(total))
                 })
                 .await?;
-            Ok(json!({ "sharedProject": link, "skipped": manifest.skipped }))
+            Ok(json!({
+                "sharedProject": link,
+                "skipped": manifest.skipped,
+                "project": shared,
+                "counts": share_counts(&manifest),
+            }))
         },
     )
     .await
@@ -3085,6 +3177,39 @@ async fn get_project_link(Path(id): Path<String>) -> ApiResult {
     }
 }
 
+async fn unpublish_project_link(
+    State(state): State<AppState>,
+    caller: caller::Caller,
+    Path(id): Path<String>,
+) -> ApiResult {
+    let creds = openresearch_credentials().await?;
+    reject_if_moving(&state)?;
+    let id = caller_project(&Store::open()?, &caller, &id)?.id;
+    let _admission = state
+        .project_lifecycle
+        .admit(&id)
+        .ok_or_else(|| bad_request("project deletion is in progress"))?;
+    reject_if_moving(&state)?;
+    let project = Store::open()?
+        .get_local_project(&id)?
+        .ok_or_else(|| not_found("project"))?;
+    let link = crate::client::find_published_project(&creds, &id)
+        .await
+        .map_err(bad_request)?
+        .ok_or_else(|| {
+            ApiError(
+                StatusCode::NOT_FOUND,
+                format!("{} has no published link.", project.name),
+            )
+        })?;
+    crate::client::delete_published_project(&creds, &link.id)
+        .await
+        .map_err(bad_request)?;
+    Ok(Json(
+        json!({ "project": project_json(&project), "sharedProject": link }),
+    ))
+}
+
 async fn get_published_project(Path(slug): Path<String>) -> ApiResult {
     let slug =
         crate::client::published_project_slug(&slug).ok_or_else(|| not_found("project link"))?;
@@ -3099,7 +3224,7 @@ const SHARED_PROJECT_UPLOAD_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
 #[derive(Deserialize)]
 struct ImportSharedProjectQuery {
-    path: String,
+    path: Option<String>,
     file: Option<String>,
     shared: Option<String>,
 }
@@ -3222,6 +3347,7 @@ async fn get_operation(State(state): State<AppState>, Path(id): Path<String>) ->
 
 async fn import_shared_project(
     State(state): State<AppState>,
+    caller: caller::Caller,
     Query(query): Query<ImportSharedProjectQuery>,
     Query(BackgroundQuery { background }): Query<BackgroundQuery>,
     body: axum::body::Body,
@@ -3234,11 +3360,13 @@ async fn import_shared_project(
         .ok_or_else(|| bad_request("project creation is unavailable"))?;
     reject_if_moving(&state)?;
     let (file, slug, staged) = match (query.file, query.shared) {
-        (Some(file), _) => (
-            local::projects::expand_path(&file).map_err(bad_request)?,
-            None,
-            None,
-        ),
+        (Some(file), _) => {
+            let file = local::projects::expand_path(&file).map_err(bad_request)?;
+            if !file.is_file() {
+                return Err(bad_request(format!("{} is not a file.", file.display())));
+            }
+            (file, None, None)
+        }
         (None, Some(shared)) => {
             let slug = crate::client::published_project_slug(&shared)
                 .ok_or_else(|| bad_request("That is not an OpenResearch project link."))?
@@ -3279,8 +3407,45 @@ async fn import_shared_project(
             (path, None, Some(upload))
         }
     };
+    let target = match query.path {
+        Some(path) => path,
+        None => {
+            let folder = match (&slug, &staged) {
+                (Some(slug), _) => {
+                    let public = crate::client::get_public_project(
+                        &crate::config::openresearch_api_url().await,
+                        slug,
+                    )
+                    .await
+                    .map_err(bad_request)?;
+                    let folder = public
+                        .name
+                        .replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "-");
+                    let folder = folder.trim().trim_matches(['.', '~']);
+                    if folder.is_empty() {
+                        slug.clone()
+                    } else {
+                        folder.to_owned()
+                    }
+                }
+                (None, None) => file
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned())
+                    .ok_or_else(|| bad_request(format!("{} is not a file.", file.display())))?,
+                (None, Some(_)) => {
+                    return Err(bad_request(
+                        "Name the folder to open the uploaded project in.",
+                    ))
+                }
+            };
+            caller
+                .path(&folder)
+                .map_err(bad_request)?
+                .to_string_lossy()
+                .into_owned()
+        }
+    };
     let creation_lock = state.project_creation_lock.clone();
-    let target = query.path;
     let phase = if slug.is_some() {
         "downloading"
     } else {
@@ -3316,6 +3481,7 @@ async fn import_shared_project(
                 Ok(json!({
                     "project": project_json(&imported.project),
                     "missingBranches": imported.missing_branches,
+                    "counts": share_counts(&imported.manifest),
                 }))
             })
             .await
@@ -3424,10 +3590,12 @@ fn validate_project_icon(icon: &Value) -> std::result::Result<(), ApiError> {
 
 async fn update_project(
     State(state): State<AppState>,
+    caller: caller::Caller,
     Path(id): Path<String>,
     Json(req): Json<UpdateProjectReq>,
 ) -> ApiResult {
     reject_if_moving(&state)?;
+    let id = caller_project(&Store::open()?, &caller, &id)?.id;
     let _admission = state
         .project_lifecycle
         .admit(&id)
@@ -3586,13 +3754,13 @@ async fn delete_project_inner(state: AppState, id: String, query: DeleteProjectQ
     ))
 }
 
-async fn list_experiments(Path(id): Path<String>) -> ApiResult {
+async fn list_experiments(caller: caller::Caller, Path(id): Path<String>) -> ApiResult {
     let store = Store::open()?;
-    store
-        .get_local_project(&id)?
-        .ok_or_else(|| not_found("project"))?;
-    let experiments = store.list_experiments_by_project(&id)?;
-    Ok(Json(json!({ "experiments": experiments })))
+    let project = caller_project(&store, &caller, &id)?;
+    let experiments = store.list_experiments_by_project(&project.id)?;
+    Ok(Json(
+        json!({ "experiments": experiments, "project": project_json(&project) }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -3602,10 +3770,156 @@ struct ArchiveExperimentRequest {
     archived: bool,
 }
 
+fn find_experiment(
+    store: &Store,
+    id: &str,
+) -> std::result::Result<local::model::LocalExperiment, ApiError> {
+    store.get_local_experiment(id)?.ok_or_else(|| {
+        ApiError(
+            StatusCode::NOT_FOUND,
+            format!(
+                "Experiment {id} was not found in the orx store at {}. Find local experiment ids with `orx project view`.",
+                store.data_dir().display()
+            ),
+        )
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateExperimentReq {
+    title: String,
+    description: Option<String>,
+    parent: Option<String>,
+    #[serde(default)]
+    baseline: bool,
+    run_command: Option<String>,
+}
+
+async fn create_experiment(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    caller: caller::Caller,
+    Json(req): Json<CreateExperimentReq>,
+) -> ApiResult {
+    reject_if_moving(&state)?;
+    tokio::task::spawn_blocking(move || -> ApiResult {
+        let store = Store::open()?;
+        let project = caller_project(&store, &caller, &id)?;
+        let _admission = state
+            .project_lifecycle
+            .admit(&project.id)
+            .ok_or_else(|| bad_request("project deletion is in progress"))?;
+        let parent = match &req.parent {
+            Some(parent_id) => Some(store.get_local_experiment(parent_id)?.ok_or_else(|| {
+                ApiError(
+                    StatusCode::NOT_FOUND,
+                    format!(
+                        "Parent experiment {parent_id} was not found in the orx store at {}. Choose an existing local experiment from `orx project view {}`, or omit --parent to branch off the project root.",
+                        store.data_dir().display(),
+                        project.id
+                    ),
+                )
+            })?),
+            None if req.baseline => None,
+            None => local::experiments::project_root(&store, &project.id)?,
+        };
+        let experiment = local::experiments::create_experiment(
+            &store,
+            &project,
+            parent.as_ref(),
+            Some(req.title),
+            req.description,
+            req.run_command,
+            caller.chat_session_id.clone(),
+        )
+        .map_err(bad_request)?;
+        let mut warnings = Vec::new();
+        if project.github_enabled() {
+            if let Err(error) = local::git::spawn_branch_publication(
+                std::path::Path::new(&project.repo_path),
+                &experiment.branch_name,
+                &project.github_owner,
+                &project.github_repo,
+            ) {
+                warnings.push(format!(
+                    "warning: experiment created locally, but GitHub sync could not start: {error}"
+                ));
+            }
+        }
+        warnings.extend(
+            parent
+                .as_ref()
+                .and_then(|p| local::experiments::legacy_root_warning(&project, p)),
+        );
+        Ok(Json(json!({
+            "experiment": experiment,
+            "defaultedParent": req.parent.is_none() && parent.is_some(),
+            "warnings": warnings,
+            "repo": project.repo_path,
+        })))
+    })
+    .await
+    .map_err(|e| ApiError::from(anyhow!("Request worker failed: {e}")))?
+}
+
+async fn get_experiment(Path(id): Path<String>) -> ApiResult {
+    let store = Store::open()?;
+    Ok(Json(json!({ "experiment": find_experiment(&store, &id)? })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateExperimentReq {
+    description: Option<String>,
+    #[serde(default, deserialize_with = "double_option")]
+    parent: Option<Option<String>>,
+}
+
+async fn update_experiment(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<UpdateExperimentReq>,
+) -> ApiResult {
+    reject_if_moving(&state)?;
+    if req.description.is_none() && req.parent.is_none() {
+        return Err(bad_request("nothing to update: pass description or parent"));
+    }
+    tokio::task::spawn_blocking(move || -> ApiResult {
+        let store = Store::open()?;
+        let project_id = find_experiment(&store, &id)?.project_id;
+        let _admission = state
+            .project_lifecycle
+            .admit(&project_id)
+            .ok_or_else(|| bad_request("project deletion is in progress"))?;
+        let previous_parent = match &req.parent {
+            Some(parent) => {
+                local::experiments::move_experiment(&store, &id, parent.as_deref())
+                    .map_err(bad_request)?
+                    .parent_experiment_id
+            }
+            None => None,
+        };
+        if let Some(description) = req.description {
+            let mut experiment = find_experiment(&store, &id)?;
+            experiment.description = Some(description);
+            store.update_local_experiment(&experiment)?;
+        }
+        Ok(Json(json!({
+            "experiment": find_experiment(&store, &id)?,
+            "previousParentId": previous_parent,
+        })))
+    })
+    .await
+    .map_err(|e| ApiError::from(anyhow!("Request worker failed: {e}")))?
+}
+
 async fn set_experiment_archive(
+    State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<ArchiveExperimentRequest>,
 ) -> ApiResult {
+    reject_if_moving(&state)?;
     let direction = match request.direction.as_str() {
         "ancestors" => local::experiments::ArchiveDirection::Ancestors,
         "descendants" => local::experiments::ArchiveDirection::Descendants,
@@ -3619,9 +3933,11 @@ async fn set_experiment_archive(
         }
     };
     let mut store = Store::open()?;
-    if store.get_local_experiment(&id)?.is_none() {
-        return Err(not_found("experiment"));
-    }
+    let project_id = find_experiment(&store, &id)?.project_id;
+    let _admission = state
+        .project_lifecycle
+        .admit(&project_id)
+        .ok_or_else(|| bad_request("project deletion is in progress"))?;
     let ids = local::experiments::set_archived(&mut store, &id, direction, request.archived)?;
     Ok(Json(json!({ "ids": ids })))
 }
@@ -3632,9 +3948,7 @@ async fn delete_experiment(State(state): State<AppState>, Path(id): Path<String>
     let (response, chats) =
         tokio::task::spawn_blocking(move || -> std::result::Result<_, ApiError> {
             let store = Store::open()?;
-            let experiment = store
-                .get_local_experiment(&id)?
-                .ok_or_else(|| not_found("experiment"))?;
+            let experiment = find_experiment(&store, &id)?;
             let _admission = state
                 .project_lifecycle
                 .admit(&experiment.project_id)
@@ -3646,7 +3960,12 @@ async fn delete_experiment(State(state): State<AppState>, Path(id): Path<String>
             let deleted =
                 local::experiments::delete_experiment(&store, &id).map_err(bad_request)?;
             Ok((
-                Json(json!({ "ok": true, "branchCommit": deleted.branch_commit })),
+                Json(json!({
+                    "ok": true,
+                    "branchCommit": deleted.branch_commit,
+                    "experiment": deleted.experiment,
+                    "runs": deleted.runs,
+                })),
                 chats,
             ))
         })
@@ -3665,17 +3984,70 @@ async fn delete_experiment(State(state): State<AppState>, Path(id): Path<String>
     Ok(response)
 }
 
-async fn list_project_runs(Path(id): Path<String>) -> ApiResult {
+#[derive(Deserialize)]
+struct ProjectRunsQuery {
+    experiment: Option<String>,
+    #[serde(default)]
+    stages: bool,
+}
+
+async fn list_project_runs(
+    caller: caller::Caller,
+    Path(id): Path<String>,
+    Query(query): Query<ProjectRunsQuery>,
+) -> ApiResult {
     let store = Store::open()?;
-    store
-        .get_local_project(&id)?
-        .ok_or_else(|| not_found("project"))?;
-    let runs = store
-        .list_runs_by_project(&id)?
-        .iter()
-        .map(|run| ApiRun::new(&store, run))
-        .collect::<Result<Vec<_>>>()?;
-    Ok(Json(json!({ "runs": runs })))
+    let project = caller_project(&store, &caller, &id)?;
+    let titles: serde_json::Map<String, Value> = store
+        .list_experiments_by_project(&project.id)?
+        .into_iter()
+        .map(|exp| (exp.id.clone(), json!(exp.display_name())))
+        .collect();
+    let mut runs = Vec::new();
+    let mut stages = serde_json::Map::new();
+    for run in store.list_runs_by_project(&project.id)? {
+        if query
+            .experiment
+            .as_deref()
+            .is_some_and(|experiment| run.experiment_id != experiment)
+        {
+            continue;
+        }
+        if query.stages {
+            if let Some(snapshot) = crate::engine::monitor::checkpoint(&store, &run.id)? {
+                stages.insert(run.id.clone(), json!(snapshot.phases));
+            }
+        }
+        runs.push(ApiRun::new(&store, &run)?);
+    }
+    let mut body = json!({ "runs": runs, "experimentTitles": titles });
+    if query.stages {
+        body["stages"] = Value::Object(stages);
+    }
+    Ok(Json(body))
+}
+
+async fn run_tensorboard(Path(id): Path<String>) -> ApiResult {
+    let store = Store::open()?;
+    let run = local::local_run(&store, &id)?.ok_or_else(|| {
+        ApiError(
+            StatusCode::NOT_FOUND,
+            format!(
+                "Run {id} was not found in the orx store at {}. Find local run ids with `orx runs`.",
+                store.data_dir().display()
+            ),
+        )
+    })?;
+    let launch = store
+        .engine_run_state(&run.id)?
+        .and_then(|state| state.launch);
+    let (host, dir) =
+        crate::commands::tensorboard::run_dir(&run, launch.as_ref())?.ok_or_else(|| {
+            bad_request(
+                "TensorBoard logs are kept only for local, Slurm, and SSH runs outside a container",
+            )
+        })?;
+    Ok(Json(json!({ "host": host, "dir": dir })))
 }
 
 async fn compute_backends() -> Json<Value> {
@@ -3928,22 +4300,39 @@ async fn list_instances() -> ApiResult {
 struct CancelRunReq {
     chat_session_id: Option<String>,
     reason: Option<String>,
+    #[serde(default)]
+    experiment_id: Option<String>,
 }
 
 async fn cancel_run(
     State(state): State<AppState>,
+    caller: caller::Caller,
     Path(id): Path<String>,
     req: Option<Json<CancelRunReq>>,
 ) -> ApiResult {
     reject_if_moving(&state)?;
     let store = Store::open()?;
-    let run = local::local_run(&store, &id)?.ok_or_else(|| not_found("run"))?;
+    let run = local::local_run(&store, &id)?.ok_or_else(|| not_found(&format!("Run {id}")))?;
+    drop(store);
+    if let Some(experiment) = req
+        .as_ref()
+        .and_then(|Json(req)| req.experiment_id.as_deref())
+        .filter(|experiment| *experiment != run.experiment_id)
+    {
+        return Err(bad_request(format!(
+            "Run {id} does not belong to experiment {experiment}."
+        )));
+    }
     if is_terminal(&run.status) {
-        return Ok(Json(json!({ "ok": true, "alreadyTerminal": true })));
+        return Ok(Json(
+            json!({ "ok": true, "alreadyTerminal": true, "run": api_v2::run_view(&id)? }),
+        ));
     }
     let (reason, stop) = match req {
         Some(Json(req)) => crate::commands::exp::exp_cancel_stop(
-            req.chat_session_id.as_deref(),
+            req.chat_session_id
+                .as_deref()
+                .or(caller.chat_session_id.as_deref()),
             req.reason.as_deref(),
         )
         .map_err(bad_request)?,
@@ -3953,7 +4342,7 @@ async fn cancel_run(
         ),
     };
     api_v2::cancel_run(&run, &reason, Some(&stop)).await?;
-    Ok(Json(json!({ "ok": true })))
+    Ok(Json(json!({ "ok": true, "run": api_v2::run_view(&id)? })))
 }
 
 #[derive(Deserialize)]
@@ -7514,6 +7903,40 @@ async fn lit_sources_settings() -> ApiResult {
         .map_err(|e| ApiError::from(anyhow!("lit-sources task failed: {e}")))?
 }
 
+async fn ssh_service_active_runs() -> ApiResult {
+    blocking_api(|| {
+        let active = crate::jobs::ssh::service::active_runs(&Store::open()?)?;
+        Ok(Json(
+            serde_json::to_value(active).map_err(crate::error::Error::from)?,
+        ))
+    })
+    .await
+}
+
+fn current_project_of(
+    store: &Store,
+    caller: &caller::Caller,
+) -> std::result::Result<Option<local::model::LocalProject>, ApiError> {
+    if caller.chat_session_id.is_none() {
+        caller.cwd().map_err(bad_request)?;
+    }
+    Ok(local::resolve::current_project(store, caller)?)
+}
+
+async fn effective_lit_sources(caller: caller::Caller) -> ApiResult {
+    blocking_api(move || {
+        let store = Store::open()?;
+        let project = current_project_of(&store, &caller)?;
+        let disabled = local::disabled_lit_sources(
+            &store,
+            caller.chat_session_id.as_deref(),
+            project.as_ref().map(|project| project.id.as_str()),
+        )?;
+        Ok(Json(json!({ "disabledLitSources": disabled })))
+    })
+    .await
+}
+
 #[derive(Deserialize)]
 struct SetLitSourcesReq {
     alphaxiv: bool,
@@ -10336,13 +10759,22 @@ fn new_chat_settings(
 }
 
 async fn get_chat_session(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
-    let session = Store::open()?
-        .get_chat_session(&id)?
-        .ok_or_else(|| not_found("chat session"))?;
+    let (session, reported_model) = {
+        let store = Store::open()?;
+        let session = store
+            .get_chat_session(&id)?
+            .ok_or_else(|| not_found("chat session"))?;
+        let reported_model = store.last_reported_chat_model(&id)?;
+        (
+            session,
+            reported_model.map(|model| crate::local::model_routes::canonical(&model)),
+        )
+    };
     let busy = state.chat.is_busy(&id).await;
-    Ok(Json(
-        json!({ "session": state.chat.session_json(&session, busy).await }),
-    ))
+    Ok(Json(json!({
+        "session": state.chat.session_json(&session, busy).await,
+        "reportedModel": reported_model,
+    })))
 }
 
 async fn chat_report(Path(id): Path<String>) -> ApiResult {
