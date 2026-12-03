@@ -2827,7 +2827,6 @@
   "chat_status_background_task": "Zadanie w tle trwa",
   "chat_status_background_tasks": "Zadania w tle: {count}",
   "chat_status_done": "Gotowe",
-  "sidebar_project_settings": "Ustawienia projektu",
   "chat_inbox_done_action": "Gotowe",
   "chat_inbox_mark_done": "Oznacz jako gotowe",
   "chat_takeover_needs_update": "Zatrzymaj odpowiedź, aby zmienić agenta. Zaktualizuj OpenResearch na tej maszynie, aby zmieniać agenta w trakcie odpowiedzi.",
@@ -2884,5 +2883,11 @@
   "chat_instructions_approve": "Zatwierdź",
   "chat_instructions_decline": "Odrzuć",
   "chat_instructions_approved": "Zatwierdzono zmianę instrukcji",
-  "chat_instructions_declined": "Odrzucono zmianę instrukcji"
+  "chat_instructions_declined": "Odrzucono zmianę instrukcji",
+  "sidebar_filter_by_project": "Filtruj według projektu",
+  "sidebar_filtered_by_project": "Filtrowanie: {name}",
+  "sidebar_project_active_chats_one": "Aktywne czaty: {count}",
+  "sidebar_project_active_chats_other": "Aktywne czaty: {count}",
+  "sidebar_project_running_experiments_one": "Uruchomione eksperymenty: {count}",
+  "sidebar_project_running_experiments_other": "Uruchomione eksperymenty: {count}"
 }

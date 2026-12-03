@@ -2827,7 +2827,6 @@
   "chat_status_background_task": "یک کار در پس‌زمینه در حال اجراست",
   "chat_status_background_tasks": "{count} کار در پس‌زمینه در حال اجراست",
   "chat_status_done": "انجام شد",
-  "sidebar_project_settings": "تنظیمات پروژه",
   "chat_inbox_done_action": "انجام شد",
   "chat_inbox_mark_done": "علامت‌گذاری به‌عنوان انجام‌شده",
   "chat_takeover_needs_update": "برای تغییر عامل، نوبت را متوقف کنید. OpenResearch را روی این دستگاه به‌روزرسانی کنید تا در حین اجرای نوبت هم بتوانید عامل را تغییر دهید.",
@@ -2884,5 +2883,11 @@
   "chat_instructions_approve": "تأیید",
   "chat_instructions_decline": "رد",
   "chat_instructions_approved": "تغییر دستورالعمل‌ها تأیید شد",
-  "chat_instructions_declined": "تغییر دستورالعمل‌ها رد شد"
+  "chat_instructions_declined": "تغییر دستورالعمل‌ها رد شد",
+  "sidebar_filter_by_project": "فیلتر بر اساس پروژه",
+  "sidebar_filtered_by_project": "فیلتر شده روی {name}",
+  "sidebar_project_active_chats_one": "{count} گفت‌وگوی فعال",
+  "sidebar_project_active_chats_other": "{count} گفت‌وگوی فعال",
+  "sidebar_project_running_experiments_one": "{count} آزمایش در حال اجرا",
+  "sidebar_project_running_experiments_other": "{count} آزمایش در حال اجرا"
 }

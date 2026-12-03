@@ -2883,5 +2883,11 @@
   "chat_instructions_approve": "ఆమోదించు",
   "chat_instructions_decline": "తిరస్కరించు",
   "chat_instructions_approved": "సూచనల మార్పును ఆమోదించారు",
-  "chat_instructions_declined": "సూచనల మార్పును తిరస్కరించారు"
+  "chat_instructions_declined": "సూచనల మార్పును తిరస్కరించారు",
+  "sidebar_filter_by_project": "ప్రాజెక్ట్ ద్వారా ఫిల్టర్ చేయండి",
+  "sidebar_filtered_by_project": "{name} కు ఫిల్టర్ చేయబడింది",
+  "sidebar_project_active_chats_one": "{count} సక్రియ చాట్",
+  "sidebar_project_active_chats_other": "{count} సక్రియ చాట్‌లు",
+  "sidebar_project_running_experiments_one": "{count} నడుస్తున్న ప్రయోగం",
+  "sidebar_project_running_experiments_other": "{count} నడుస్తున్న ప్రయోగాలు"
 }

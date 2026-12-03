@@ -2827,7 +2827,6 @@
   "chat_status_background_task": "Выполняется фоновая задача",
   "chat_status_background_tasks": "Фоновых задач: {count}",
   "chat_status_done": "Готово",
-  "sidebar_project_settings": "Настройки проекта",
   "chat_inbox_done_action": "Готово",
   "chat_inbox_mark_done": "Отметить как готовое",
   "chat_takeover_needs_update": "Остановите ход, чтобы сменить агента. Обновите OpenResearch на этой машине, чтобы менять агента во время хода.",
@@ -2884,5 +2883,11 @@
   "chat_instructions_approve": "Одобрить",
   "chat_instructions_decline": "Отклонить",
   "chat_instructions_approved": "Изменение инструкций одобрено",
-  "chat_instructions_declined": "Изменение инструкций отклонено"
+  "chat_instructions_declined": "Изменение инструкций отклонено",
+  "sidebar_filter_by_project": "Фильтр по проекту",
+  "sidebar_filtered_by_project": "Фильтр: {name}",
+  "sidebar_project_active_chats_one": "Активные чаты: {count}",
+  "sidebar_project_active_chats_other": "Активные чаты: {count}",
+  "sidebar_project_running_experiments_one": "Запущенные эксперименты: {count}",
+  "sidebar_project_running_experiments_other": "Запущенные эксперименты: {count}"
 }

@@ -2827,7 +2827,6 @@
   "chat_status_background_task": "Tarea en segundo plano en curso",
   "chat_status_background_tasks": "{count} tareas en segundo plano en curso",
   "chat_status_done": "Listo",
-  "sidebar_project_settings": "Ajustes del proyecto",
   "chat_inbox_done_action": "Hecho",
   "chat_inbox_mark_done": "Marcar como hecho",
   "chat_takeover_needs_update": "Detén el turno para cambiar de agente. Actualiza OpenResearch en esta máquina para cambiar mientras se ejecuta un turno.",
@@ -2884,5 +2883,11 @@
   "chat_instructions_approve": "Aprobar",
   "chat_instructions_decline": "Rechazar",
   "chat_instructions_approved": "Aprobaste el cambio en tus instrucciones",
-  "chat_instructions_declined": "Rechazaste el cambio en tus instrucciones"
+  "chat_instructions_declined": "Rechazaste el cambio en tus instrucciones",
+  "sidebar_filter_by_project": "Filtrar por proyecto",
+  "sidebar_filtered_by_project": "Filtrado por {name}",
+  "sidebar_project_active_chats_one": "{count} chat activo",
+  "sidebar_project_active_chats_other": "{count} chats activos",
+  "sidebar_project_running_experiments_one": "{count} experimento en ejecución",
+  "sidebar_project_running_experiments_other": "{count} experimentos en ejecución"
 }
