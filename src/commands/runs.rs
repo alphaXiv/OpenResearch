@@ -1,9 +1,17 @@
-use serde_json::json;
+use std::collections::HashMap;
 
 use crate::error::Result;
 use crate::output::{format_duration, print_table};
 use crate::plane::local_plane::api;
 use crate::plane::Run;
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Listing {
+    runs: Vec<Run>,
+    experiment_titles: HashMap<String, String>,
+    stages: HashMap<String, Vec<orx_signals::Phase>>,
+}
 
 pub async fn run(args: crate::RunsArgs) -> Result<()> {
     let project = args
@@ -14,40 +22,30 @@ pub async fn run(args: crate::RunsArgs) -> Result<()> {
     if let Some(experiment) = &args.experiment {
         path.push_str(&format!("&experiment={}", urlencoding::encode(experiment)));
     }
-    let listed = api(reqwest::Method::GET, &path, None).await?;
-    let rows = listed["runs"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    if rows.is_empty() {
+    let listing: Listing = serde_json::from_value(api(reqwest::Method::GET, &path, None).await?)?;
+    let filtered = listing.runs;
+
+    if filtered.is_empty() {
         println!("No runs found.");
         return Ok(());
     }
 
-    let runs: Vec<Run> = rows
+    let failures: Vec<(String, String)> = filtered
         .iter()
-        .map(|row| {
-            let mut row = row.clone();
-            if row["contact"].is_null() {
-                row["contact"] = json!({ "type": "live" });
-            }
-            row["updatedDisplay"] = json!(crate::local::fmt_ago(
-                row["updatedAt"].as_i64().unwrap_or_default()
-            ));
-            serde_json::from_value(row)
-        })
-        .collect::<std::result::Result<_, _>>()?;
+        .filter_map(|r| r.failure_detail().map(|d| (r.id.clone(), d)))
+        .collect();
 
-    let table_rows: Vec<Vec<String>> = runs
+    let rows: Vec<Vec<String>> = filtered
         .iter()
         .map(|r| {
             vec![
                 r.id.clone(),
                 r.display_status().into(),
-                listed["experimentTitles"][&r.experiment_id]
-                    .as_str()
-                    .unwrap_or(&r.experiment_id)
-                    .to_owned(),
+                listing
+                    .experiment_titles
+                    .get(&r.experiment_id)
+                    .cloned()
+                    .unwrap_or_else(|| r.experiment_id.clone()),
                 match &r.commit_sha {
                     Some(sha) => sha.chars().take(7).collect::<String>(),
                     None => "—".to_string(),
@@ -57,7 +55,7 @@ pub async fn run(args: crate::RunsArgs) -> Result<()> {
                 } else {
                     format_duration(r.duration_secs)
                 },
-                r.updated_display.clone(),
+                crate::local::fmt_ago(r.updated_at),
             ]
         })
         .collect();
@@ -71,27 +69,26 @@ pub async fn run(args: crate::RunsArgs) -> Result<()> {
             "DURATION",
             "UPDATED",
         ],
-        &table_rows,
+        &rows,
     );
 
-    for run in &runs {
-        let stages: Vec<String> = listed["stages"][&run.id]
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or_default()
-            .iter()
-            .map(|phase| {
-                let duration = match (phase["startedAt"].as_i64(), phase["endedAt"].as_i64()) {
-                    (Some(start), Some(end)) if end >= start => {
-                        format_duration((end - start) / 1000)
-                    }
-                    _ => "unknown".to_owned(),
-                };
-                format!("{} {duration}", phase["name"].as_str().unwrap_or_default())
-            })
-            .collect();
-        if !stages.is_empty() {
-            println!("{}  stages: {}", run.id, stages.join(", "));
+    for run in &filtered {
+        if let Some(phases) = listing.stages.get(&run.id) {
+            let stages: Vec<String> = phases
+                .iter()
+                .map(|phase| {
+                    let duration = match (phase.started_at, phase.ended_at) {
+                        (Some(start), Some(end)) if end >= start => {
+                            format_duration((end - start) / 1000)
+                        }
+                        _ => "unknown".to_owned(),
+                    };
+                    format!("{} {duration}", phase.name)
+                })
+                .collect();
+            if !stages.is_empty() {
+                println!("{}  stages: {}", run.id, stages.join(", "));
+            }
         }
 
         for detail in [run.waiting_detail(), run.contact_detail()]
@@ -102,10 +99,6 @@ pub async fn run(args: crate::RunsArgs) -> Result<()> {
         }
     }
 
-    let failures: Vec<(&str, String)> = runs
-        .iter()
-        .filter_map(|r| r.failure_detail().map(|d| (r.id.as_str(), d)))
-        .collect();
     if !failures.is_empty() {
         println!();
         for (id, detail) in &failures {

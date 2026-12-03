@@ -111,50 +111,41 @@ pub async fn run(args: crate::ExpArgs) -> Result<()> {
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Status {
+    experiment: crate::local::model::LocalExperiment,
+    parent_branch: Option<String>,
+    project_run_command: Option<String>,
+    runs: Vec<serde_json::Value>,
+    selected: Option<String>,
+    monitor: serde_json::Value,
+    monitor_error: Option<String>,
+    #[serde(default)]
+    scheduler: serde_json::Value,
+}
+
 async fn status(exp_id: &str, scheduler: bool, run_id: Option<&str>, json: bool) -> Result<()> {
     use serde_json::{json, Value};
 
-    let client = ApiClient::discover().await?;
-    let path = format!(
-        "experiments/{}/status{}",
-        urlencoding::encode(exp_id),
-        if scheduler { "?scheduler=true" } else { "" }
+    let mut path = format!(
+        "experiments/{}/status?scheduler={scheduler}",
+        urlencoding::encode(exp_id)
     );
-    let status = client.call(reqwest::Method::GET, &path, None).await?;
-    let exp = &status["experiment"];
-    let exp_id = exp["id"].as_str().unwrap_or(exp_id);
-    let rows = status["runs"].as_array().map_or(&[][..], Vec::as_slice);
-    let selected = match run_id {
-        Some(id) => Some(
-            rows.iter()
-                .find(|run| run["id"] == id)
-                .ok_or_else(|| anyhow!("Run {id} does not belong to experiment {exp_id}"))?,
-        ),
-        None => rows
-            .iter()
-            .find(|run| {
-                matches!(
-                    run["status"].as_str(),
-                    Some("submitting" | "starting" | "running")
-                )
-            })
-            .or_else(|| rows.first()),
-    };
-    let monitor = match selected.and_then(|run| run["id"].as_str()) {
-        Some(id) => {
-            let path = format!("runs/{}/monitor?offline=true", urlencoding::encode(id));
-            let monitor = client.call(reqwest::Method::GET, &path, None).await?;
-            if let Some(error) = monitor["offline"].as_str() {
-                eprintln!(
-                    "orx up could not read run {id}'s monitor ({error}); reading it from disk."
-                );
-            }
-            Some(monitor)
-        }
-        None => None,
-    };
+    if let Some(run) = run_id {
+        path.push_str(&format!("&run={}", urlencoding::encode(run)));
+    }
+    let status: Status = serde_json::from_value(api(reqwest::Method::GET, &path, None).await?)?;
+    let exp = &status.experiment;
+    let rows = &status.runs;
+    let selected = rows
+        .iter()
+        .find(|run| status.selected.as_deref() == run["id"].as_str());
+    let monitor = &status.monitor;
+    if let (Some(id), Some(error)) = (&status.selected, &status.monitor_error) {
+        eprintln!("orx up could not serve run {id}'s monitor ({error}); reading it from disk.");
+    }
     if json {
-        let monitor = monitor.as_ref().unwrap_or(&Value::Null);
         if let Some(run) = selected.filter(|_| monitor["availability"]["state"] == "unavailable") {
             let reason = monitor["availability"]["reason"]
                 .as_str()
@@ -195,7 +186,7 @@ async fn status(exp_id: &str, scheduler: bool, run_id: Option<&str>, json: bool)
             .map(|flag| json!({"id": flag["id"], "state": flag["state"], "text": flag["text"]}))
             .collect();
         let status = json!({
-            "experimentId": exp_id,
+            "experimentId": exp.id,
             "runId": selected.map(|run| &run["id"]),
             "status": selected.map(|run| &run["status"]),
             "stage": stage.and_then(|stage| stage["name"].as_str()).filter(|name| !name.is_empty()),
@@ -207,43 +198,33 @@ async fn status(exp_id: &str, scheduler: bool, run_id: Option<&str>, json: bool)
         println!("{}", serde_json::to_string_pretty(&status)?);
         return Ok(());
     }
-    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
     let mut out = String::new();
-    writeln!(out, "{}  [local]", text(&status["displayName"]))?;
-    writeln!(out, "  id:       {exp_id}")?;
-    writeln!(out, "  branch:   {}", text(&exp["branchName"]))?;
-    if exp["archived"] == true {
+    writeln!(out, "{}  [local]", exp.display_name())?;
+    writeln!(out, "  id:       {}", exp.id)?;
+    writeln!(out, "  branch:   {}", exp.branch_name)?;
+    if exp.archived {
         writeln!(out, "  archived: yes")?;
     }
-    match (
-        exp["parentExperimentId"].as_str(),
-        status["parentBranch"].as_str(),
-    ) {
+    match (&exp.parent_experiment_id, &status.parent_branch) {
         (Some(parent_id), Some(branch)) => {
             writeln!(out, "  parent:   {parent_id} (branch {branch})")?
         }
         (Some(parent_id), None) => writeln!(out, "  parent:   {parent_id}")?,
         (None, _) => writeln!(out, "  parent:   — (root experiment)")?,
     }
-    let command = |value: &Value| {
-        value
-            .as_str()
-            .filter(|command| !command.trim().is_empty())
-            .map(str::to_owned)
-    };
-    match (
-        command(&exp["runCommand"]),
-        command(&status["projectRunCommand"]),
-    ) {
-        (Some(cmd), _) => writeln!(out, "  command:  {cmd}")?,
-        (None, Some(cmd)) => writeln!(out, "  command:  {cmd} (project default)")?,
-        (None, None) => writeln!(
+    let project_command = status.project_run_command.as_deref();
+    match crate::local::experiments::effective_run_command(exp, project_command) {
+        Some(cmd) if !exp.run_command.trim().is_empty() => writeln!(out, "  command:  {cmd}")?,
+        Some(cmd) => writeln!(out, "  command:  {cmd} (project default)")?,
+        None => writeln!(
             out,
             "  command:  — (not set — `orx project edit {} --run-command '<cmd>'`)",
-            text(&exp["projectId"])
+            exp.project_id
         )?,
     }
-    let backend = |row: &Value| crate::jobs::BackendDescriptor::parse(&text(&row["backendJson"]));
+    let backend = |row: &Value| {
+        serde_json::from_value::<crate::jobs::BackendDescriptor>(row["backend"].clone())
+    };
     match rows.first() {
         Some(row) => {
             let run: Run = serde_json::from_value(row.clone())?;
@@ -266,7 +247,10 @@ async fn status(exp_id: &str, scheduler: bool, run_id: Option<&str>, json: bool)
             writeln!(
                 out,
                 "  last run: {} ({}commit {}, {ran}, updated {})",
-                run.id, state_prefix, commit, run.updated_display
+                run.id,
+                state_prefix,
+                commit,
+                crate::local::fmt_ago(run.updated_at)
             )?;
             for detail in [run.waiting_detail(), run.contact_detail()]
                 .into_iter()
@@ -293,7 +277,7 @@ async fn status(exp_id: &str, scheduler: bool, run_id: Option<&str>, json: bool)
                     if let Some(error) = backend.monitoring_error.as_deref() {
                         writeln!(out, "  {error}")?;
                     }
-                    let scheduler = &status["scheduler"];
+                    let scheduler = &status.scheduler;
                     if let Some(details) = scheduler.get("details") {
                         writeln!(out, "  scheduler: {details}")?;
                     } else if let Some(unknown) = scheduler["unknown"].as_str() {
@@ -334,7 +318,7 @@ async fn status(exp_id: &str, scheduler: bool, run_id: Option<&str>, json: bool)
             writeln!(out, "  older live run {}: {error}", run.id)?;
         }
     }
-    if let Some(text) = monitor.as_ref().and_then(|m| m["statusText"].as_str()) {
+    if let Some(text) = monitor["statusText"].as_str() {
         writeln!(out, "{text}")?;
     }
     print!("{out}");
@@ -344,26 +328,54 @@ async fn status(exp_id: &str, scheduler: bool, run_id: Option<&str>, json: bool)
 async fn cancel(exp_id: Option<String>, run: Option<String>, reason: Option<String>) -> Result<()> {
     let runs: Vec<Run> = match (&exp_id, &run) {
         (_, Some(id)) => {
-            let path = format!("runs/{}/cancel", urlencoding::encode(id));
-            let body = serde_json::json!({ "experimentId": exp_id, "reason": reason });
-            let cancelled = api(reqwest::Method::POST, &path, Some(&body)).await?;
-            if cancelled["alreadyTerminal"] == true {
-                return Err(anyhow!("Run {id} has already finished."));
+            let path = format!("runs/{}", urlencoding::encode(id));
+            let mut got = api(reqwest::Method::GET, &path, None).await?;
+            if let Some(exp_id) = exp_id
+                .as_deref()
+                .filter(|exp| got["run"]["experimentId"] != *exp)
+            {
+                return Err(anyhow!("Run {id} does not belong to experiment {exp_id}."));
             }
-            vec![serde_json::from_value(cancelled["run"].clone())?]
+            vec![serde_json::from_value(got["run"].take())?]
         }
         (Some(exp_id), None) => {
-            let path = format!("experiments/{}/cancel", urlencoding::encode(exp_id));
-            let body = serde_json::json!({ "reason": reason });
-            let cancelled = api(reqwest::Method::POST, &path, Some(&body)).await?;
-            serde_json::from_value(cancelled["runs"].clone())?
+            let path = format!("experiments/{}/status", urlencoding::encode(exp_id));
+            let mut status = api(reqwest::Method::GET, &path, None).await?;
+            serde_json::from_value(status["runs"].take())?
         }
         (None, None) => return Err(anyhow!("Pass an experiment id or --run <id>.")),
     };
-    for run in runs {
+    let in_flight: Vec<&str> = runs
+        .iter()
+        .filter(|run| {
+            !crate::engine::Phase::parse(&run.status).is_some_and(crate::engine::Phase::is_terminal)
+        })
+        .map(|run| run.id.as_str())
+        .collect();
+    if in_flight.is_empty() {
+        return Err(match (run, exp_id) {
+            (Some(id), _) => anyhow!("Run {id} has already finished."),
+            (None, exp_id) => anyhow!(
+                "No run in flight for experiment {}.",
+                exp_id.as_deref().unwrap_or("this experiment")
+            ),
+        });
+    }
+    println!("Cancelling runs:");
+    for id in &in_flight {
+        println!("  {id}");
+    }
+    for id in in_flight {
+        let path = format!("runs/{}/cancel", urlencoding::encode(id));
+        let body = serde_json::json!({ "reason": reason });
+        let mut cancelled = api(reqwest::Method::POST, &path, Some(&body)).await?;
+        if cancelled["alreadyTerminal"] == true {
+            println!("Run {id} has already finished.");
+            continue;
+        }
+        let run: Run = serde_json::from_value(cancelled["run"].take())?;
         println!(
-            "\u{2713} Cancel requested for run {}: {}.",
-            run.id,
+            "\u{2713} Cancel requested for run {id}: {}.",
             run.display_status()
         );
         for line in [run.contact_detail(), run.failure_detail(), run.next_step()]
@@ -491,7 +503,8 @@ async fn view(command: ViewCommand) -> Result<()> {
                 "config": configured,
                 "configFile": shown(&config),
             });
-            let saved = set_view(&exp_id, body).await?;
+            let path = format!("experiments/{}/view", urlencoding::encode(&exp_id));
+            let saved = api(reqwest::Method::PUT, &path, Some(&body)).await?;
             let given = |key: &str| configured.as_ref().is_some_and(|c| c.get(key).is_some());
             let what: Vec<&str> = [
                 (markup.is_some(), "view"),
@@ -702,27 +715,6 @@ fn checked(report: &serde_json::Value) -> String {
     lines.join("\n")
 }
 
-async fn set_view(exp_id: &str, body: serde_json::Value) -> Result<serde_json::Value> {
-    let client = crate::plane::local_plane::ApiClient::discover().await?;
-    let path = format!("experiments/{}/view", urlencoding::encode(exp_id));
-    let current = client.request(reqwest::Method::HEAD, &path).send().await?;
-    if current.status() == reqwest::StatusCode::NOT_FOUND {
-        return Err(anyhow!("Experiment {exp_id} not found."));
-    }
-    let current = current.error_for_status()?;
-    let etag = current
-        .headers()
-        .get(reqwest::header::ETAG)
-        .ok_or_else(|| {
-            anyhow!("orx up did not return an ETag for experiment {exp_id}'s run view.")
-        })?;
-    let request = client
-        .request(reqwest::Method::PUT, &path)
-        .header(reqwest::header::IF_MATCH, etag)
-        .json(&body);
-    crate::plane::local_plane::answer(request.send().await?).await
-}
-
 async fn view_get(exp_id: &str, json: bool) -> Result<()> {
     let path = format!("experiments/{}/view", urlencoding::encode(exp_id));
     let described = api(reqwest::Method::GET, &path, None).await?;
@@ -890,15 +882,6 @@ pub(crate) fn exp_cancel_stop(
 pub(crate) fn request_legacy_run_cancel(store: &Store, run_id: &str, reason: &str) -> Result<()> {
     let lock_path =
         crate::store::log_path(&crate::store::data_dir(), run_id).with_extension("cancel.lock");
-    request_legacy_run_cancel_at(store, run_id, reason, &lock_path)
-}
-
-fn request_legacy_run_cancel_at(
-    store: &Store,
-    run_id: &str,
-    reason: &str,
-    lock_path: &std::path::Path,
-) -> Result<()> {
     let lock_file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)

@@ -1,5 +1,5 @@
 use crate::engine::handle::Handle;
-use crate::error::{anyhow, Result};
+use crate::error::Result;
 use crate::jobs::ssh::sh_quote;
 use crate::jobs::BackendDescriptor;
 use crate::store::{LaunchSpec, StoredRun};
@@ -13,26 +13,7 @@ pub async fn run(args: crate::TensorboardArgs) -> Result<()> {
         None,
     )
     .await?;
-    let dir = found["dir"].as_str().ok_or_else(|| {
-        anyhow!(
-            "OpenResearch did not say where run {}'s files are.",
-            args.run_id
-        )
-    })?;
-    let Some(host) = found["host"].as_str() else {
-        let logdir = std::path::Path::new(dir).join("tensorboard");
-        println!("tensorboard --logdir \"{}\"", logdir.display());
-        return Ok(());
-    };
-    let remote = format!(
-        "tensorboard --logdir {}/tensorboard --port {PORT}",
-        crate::jobs::ssh::shell_path(dir)
-    );
-    println!(
-        "ssh -L {PORT}:localhost:{PORT} {} {}\nThen open http://localhost:{PORT}",
-        sh_quote(host),
-        sh_quote(&remote)
-    );
+    println!("{}", viewer_command(serde_json::from_value(found)?));
     Ok(())
 }
 
@@ -61,19 +42,35 @@ fn legacy_run_dir(
     run_id: &str,
     backend: &BackendDescriptor,
 ) -> Result<Option<(Option<String>, String)>> {
-    Ok(match backend.kind.as_str() {
+    Ok(Some(match backend.kind.as_str() {
         "local_job" | "tinker_job" => {
             let dir = crate::jobs::localbox::run_dir(run_id);
-            Some((None, dir.to_string_lossy().into_owned()))
+            (None, dir.to_string_lossy().into_owned())
         }
         "ssh_job" if backend.ssh_container.is_none() => {
             let (host, dir) = backend.ssh_ref()?;
-            Some((Some(host.into()), dir.into()))
+            (Some(host.into()), dir.into())
         }
-        "slurm_job" => Some((
+        "slurm_job" => (
             Some(backend.slurm_ref()?.0.into()),
             crate::jobs::slurm::run_dir(backend.remote_root.as_deref(), run_id),
-        )),
-        _ => None,
-    })
+        ),
+        _ => return Ok(None),
+    }))
+}
+
+fn viewer_command((host, dir): (Option<String>, String)) -> String {
+    let Some(host) = host else {
+        let logdir = std::path::Path::new(&dir).join("tensorboard");
+        return format!("tensorboard --logdir \"{}\"", logdir.display());
+    };
+    let remote = format!(
+        "tensorboard --logdir {}/tensorboard --port {PORT}",
+        crate::jobs::ssh::shell_path(&dir)
+    );
+    format!(
+        "ssh -L {PORT}:localhost:{PORT} {} {}\nThen open http://localhost:{PORT}",
+        sh_quote(&host),
+        sh_quote(&remote)
+    )
 }

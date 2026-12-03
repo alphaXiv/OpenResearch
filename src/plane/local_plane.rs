@@ -41,19 +41,6 @@ pub(crate) async fn api(
     ApiClient::discover().await?.call(method, path, body).await
 }
 
-pub(crate) async fn answer(response: reqwest::Response) -> Result<serde_json::Value> {
-    if !response.status().is_success() {
-        return Err(refused(response).await);
-    }
-    let path = response.url().path().to_owned();
-    let text = response.text().await?;
-    if text.trim().is_empty() {
-        return Ok(serde_json::Value::Null);
-    }
-    serde_json::from_str(&text)
-        .map_err(|_| anyhow!("OpenResearch answered {path} with something other than JSON: {text}"))
-}
-
 async fn refused(response: reqwest::Response) -> crate::error::Error {
     let status = response.status();
     let path = response.url().path().to_owned();
@@ -154,7 +141,17 @@ impl ApiClient {
                 request
             })
             .await?;
-        answer(response).await
+        if !response.status().is_success() {
+            return Err(refused(response).await);
+        }
+        let path = response.url().path().to_owned();
+        let text = response.text().await?;
+        if text.trim().is_empty() {
+            return Ok(serde_json::Value::Null);
+        }
+        serde_json::from_str(&text).map_err(|_| {
+            anyhow!("OpenResearch answered {path} with something other than JSON: {text}")
+        })
     }
 
     pub async fn connect(

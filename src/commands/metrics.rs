@@ -4,29 +4,20 @@ use crate::error::{anyhow, Result};
 use crate::local::trackio::{self, MetricSummary, Point, RunMetrics};
 
 pub async fn run(args: crate::MetricsArgs) -> Result<()> {
-    let mut query = vec![("points".to_owned(), args.points.to_string())];
-    query.extend(args.run_ids.iter().map(|id| ("run".to_owned(), id.clone())));
-    query.extend(
-        args.metrics
-            .iter()
-            .map(|name| ("metric".to_owned(), name.clone())),
-    );
-    let query: Vec<String> = query
-        .iter()
-        .map(|(key, value)| format!("{key}={}", urlencoding::encode(value)))
-        .collect();
-    let answered = crate::plane::local_plane::api(
-        reqwest::Method::GET,
-        &format!("trackio/metrics?{}", query.join("&")),
-        None,
-    )
-    .await?;
+    let request = serde_json::json!({
+        "runs": args.run_ids,
+        "metrics": args.metrics,
+        "points": args.points,
+    });
+    let answered: Vec<(RunMetrics, trackio::Target)> = serde_json::from_value(
+        crate::plane::local_plane::api(reqwest::Method::POST, "trackio/metrics", Some(&request))
+            .await?,
+    )?;
     let mut reports = Vec::new();
     let mut text = Vec::new();
-    for entry in answered["runs"].as_array().into_iter().flatten() {
-        let report: RunMetrics = serde_json::from_value(entry["report"].clone())?;
+    for (report, tracker) in answered {
         if !args.json {
-            text.push(render(&report, entry["space"].as_str()));
+            text.push(render(&report, &tracker));
         }
         reports.push(report);
     }
@@ -44,7 +35,7 @@ pub async fn run(args: crate::MetricsArgs) -> Result<()> {
     Ok(())
 }
 
-fn render(report: &RunMetrics, space: Option<&str>) -> String {
+fn render(report: &RunMetrics, tracker: &trackio::Target) -> String {
     let mut out = String::new();
     let _ = write!(
         out,
@@ -60,12 +51,12 @@ fn render(report: &RunMetrics, space: Option<&str>) -> String {
     }
     let Some(steps) = report.logged_steps else {
         if report.dashboard_url.is_none() && report.errors.is_empty() {
-            let _ = match space {
-                Some(id) => writeln!(
+            let _ = match tracker {
+                trackio::Target::Space(id) => writeln!(
                     out,
                     "Space {id} does not exist yet, or HF_TOKEN cannot see it; Trackio creates it on the first logged run."
                 ),
-                None => writeln!(
+                _ => writeln!(
                     out,
                     "Nothing logged to this machine's Trackio store for this project, and no Space or server is saved. Remote runs log to Trackio only with {} or {} saved.",
                     trackio::SPACE_ID,

@@ -1472,11 +1472,6 @@ fn experiment_of(
         .ok_or_else(|| Refusal::Missing(format!("Experiment {id} not found.")))
 }
 
-pub(crate) fn raw_etag(store: &crate::store::Store, id: &str) -> Result<String, Refusal> {
-    experiment_of(store, id)?;
-    Ok(etag(store.run_monitor_json(id)?.as_deref()))
-}
-
 pub(crate) fn described(store: &crate::store::Store, id: &str) -> Result<Value, Refusal> {
     experiment_of(store, id)?;
     let raw = store.run_monitor_json(id)?;

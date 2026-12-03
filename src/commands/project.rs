@@ -1,8 +1,10 @@
 use reqwest::Method;
+use serde::Deserialize as _;
 use serde_json::{json, Value};
 
 use crate::commands::up::caller::Caller;
 use crate::error::{anyhow, Result};
+use crate::local::model::{LocalExperiment, LocalProject};
 use crate::local::resolve::CURRENT_PROJECT;
 use crate::plane::local_plane::api;
 use crate::ProjectCommand;
@@ -17,14 +19,16 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
     match args.command {
         ProjectCommand::View { project_id, all } => {
             let viewed = api(Method::GET, &route(project_id, "/experiments"), None).await?;
-            let project = &viewed["project"];
-            let id = text(project, "id");
-            println!("{} (local)", text(project, "name"));
+            let project = LocalProject::deserialize(&viewed["project"])?;
+            let mut experiments = Vec::<LocalExperiment>::deserialize(&viewed["experiments"])?;
+            let id = &project.id;
+            println!("{} (local)", project.name);
             println!("  id:      {id}");
-            println!("  repo:    {}", text(project, "repoPath"));
-            println!("  branch:  {} (baseline)", text(project, "baselineBranch"));
-            match project["runCommand"]
-                .as_str()
+            println!("  repo:    {}", project.repo_path);
+            println!("  branch:  {} (baseline)", project.baseline_branch);
+            match project
+                .run_command
+                .as_deref()
                 .filter(|command| !command.trim().is_empty())
             {
                 Some(command) => println!("  command: {command}"),
@@ -32,35 +36,27 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
                     "  command: — (not set — `orx project edit {id} --run-command '<cmd>'`)"
                 ),
             }
-            let experiments: Vec<&Value> = viewed["experiments"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|experiment| all || experiment["archived"] != true)
-                .collect();
+            experiments.retain(|experiment| all || !experiment.archived);
             println!("\nExperiments");
             if experiments.is_empty() {
                 println!("  (none)");
             }
             for experiment in experiments {
-                let name = experiment["title"]
-                    .as_str()
-                    .filter(|title| !title.trim().is_empty())
-                    .unwrap_or_else(|| text(experiment, "slug"));
                 println!(
-                    "  {}  {name}{}{}  ({})",
-                    text(experiment, "id"),
-                    if experiment["parentExperimentId"].is_null() {
+                    "  {}  {}{}{}  ({})",
+                    experiment.id,
+                    experiment.display_name(),
+                    if experiment.parent_experiment_id.is_none() {
                         " [root]"
                     } else {
                         ""
                     },
-                    if experiment["archived"] == true {
+                    if experiment.archived {
                         " [archived]"
                     } else {
                         ""
                     },
-                    text(experiment, "branchName")
+                    experiment.branch_name
                 );
             }
             Ok(())
@@ -129,9 +125,7 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
                 return Ok(());
             }
             options["save"] = json!(true);
-            if let Some(out) = out {
-                options["out"] = json!(out);
-            }
+            options["out"] = json!(out);
             let saved = api(Method::POST, &route(project_id, "/share"), Some(&options)).await?;
             let counts = &saved["counts"];
             println!(

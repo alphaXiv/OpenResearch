@@ -1320,7 +1320,7 @@ fn router(
         )
         .route("/api/settings/ray/preflight", post(ray_preflight))
         .route("/api/trackio/projects/{id}/runs", get(trackio_project_runs))
-        .route("/api/trackio/metrics", get(trackio_metrics))
+        .route("/api/trackio/metrics", post(trackio_metrics))
         .route(
             "/api/trackio/projects/{id}/runs/{run}/metrics",
             get(trackio_run_metrics),
@@ -1795,7 +1795,6 @@ struct ApiRun {
     outcome: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     cancel_reason: Option<String>,
-    #[serde(default)]
     duration_secs: i64,
 }
 
@@ -3016,9 +3015,8 @@ async fn share_project(
     Json(mut req): Json<ShareProjectReq>,
 ) -> std::result::Result<axum::response::Response, ApiError> {
     let project = caller_project(&Store::open()?, &caller, &id)?;
-    let id = project.id.clone();
-    let admission = state.admit_project(&id)?;
-    if req.save || req.out.is_some() {
+    let admission = state.admit_project(&project.id)?;
+    if req.save {
         let out = req
             .out
             .take()
@@ -3591,18 +3589,13 @@ async fn update_project(
         .as_ref()
         .map(|cmd| cmd.as_deref().filter(|c| !c.trim().is_empty()));
     let store = Store::open()?;
-    if store.get_local_project(&id)?.is_none() {
-        return Err(not_found("project"));
-    }
     store.edit_local_project(
         &id,
         name,
         run_command,
         req.icon.as_ref().map(Option::as_ref),
     )?;
-    let project = store
-        .get_local_project(&id)?
-        .ok_or_else(|| not_found("project"))?;
+    let project = local::resolve::resolve_project(&store, &id)?;
     Ok(Json(json!({ "project": project_json(&project) })))
 }
 
@@ -3975,13 +3968,12 @@ async fn run_tensorboard(Path(id): Path<String>) -> ApiResult {
     let launch = store
         .engine_run_state(&run.id)?
         .and_then(|state| state.launch);
-    let (host, dir) =
-        crate::commands::tensorboard::run_dir(&run, launch.as_ref())?.ok_or_else(|| {
-            bad_request(
-                "TensorBoard logs are kept only for local, Slurm, and SSH runs outside a container",
-            )
-        })?;
-    Ok(Json(json!({ "host": host, "dir": dir })))
+    let dir = crate::commands::tensorboard::run_dir(&run, launch.as_ref())?.ok_or_else(|| {
+        bad_request(
+            "TensorBoard logs are kept only for local, Slurm, and SSH runs outside a container",
+        )
+    })?;
+    Ok(Json(json!(dir)))
 }
 
 async fn compute_backends() -> Json<Value> {
@@ -4130,7 +4122,7 @@ async fn create_run(Json(args): Json<crate::ExpRunArgs>) -> ApiResult {
 
 async fn get_run(Path(id): Path<String>) -> ApiResult {
     let store = Store::open()?;
-    let run = store.get_run(&id)?.ok_or_else(|| not_found("run"))?;
+    let run = local::resolve::resolve_run(&store, &id)?;
     if is_terminal(&run.status) {
         crate::compute::remove_hf_staging(&run).map_err(bad_request)?;
     }
@@ -4163,8 +4155,6 @@ async fn list_instances() -> ApiResult {
 struct CancelRunReq {
     chat_session_id: Option<String>,
     reason: Option<String>,
-    #[serde(default)]
-    experiment_id: Option<String>,
 }
 
 async fn cancel_run(
@@ -4175,21 +4165,9 @@ async fn cancel_run(
 ) -> ApiResult {
     reject_if_moving(&state)?;
     let store = Store::open()?;
-    let run = local::local_run(&store, &id)?.ok_or_else(|| not_found(&format!("Run {id}")))?;
-    drop(store);
-    if let Some(experiment) = req
-        .as_ref()
-        .and_then(|Json(req)| req.experiment_id.as_deref())
-        .filter(|experiment| *experiment != run.experiment_id)
-    {
-        return Err(bad_request(format!(
-            "Run {id} does not belong to experiment {experiment}."
-        )));
-    }
+    let run = local::resolve::resolve_run(&store, &id)?;
     if is_terminal(&run.status) {
-        return Ok(Json(
-            json!({ "ok": true, "alreadyTerminal": true, "run": api_v2::run_view(&id)? }),
-        ));
+        return Ok(Json(json!({ "ok": true, "alreadyTerminal": true })));
     }
     let (reason, stop) = match req {
         Some(Json(req)) => crate::commands::exp::exp_cancel_stop(
@@ -4205,7 +4183,10 @@ async fn cancel_run(
         ),
     };
     api_v2::cancel_run(&run, &reason, Some(&stop)).await?;
-    Ok(Json(json!({ "ok": true, "run": api_v2::run_view(&id)? })))
+    let run = local::resolve::resolve_run(&store, &id)?;
+    Ok(Json(
+        json!({ "ok": true, "run": ApiRun::new(&store, &run)? }),
+    ))
 }
 
 #[derive(Deserialize)]

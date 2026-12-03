@@ -16,6 +16,7 @@ pub const WRITE_TOKEN: &str = "TRACKIO_WRITE_TOKEN";
 const DIR: &str = "TRACKIO_DIR";
 const LOCAL_REQUIREMENT: &str = "trackio>=0.43,<1";
 
+#[derive(Serialize, Deserialize)]
 pub enum Target {
     Space(String),
     Server(String),

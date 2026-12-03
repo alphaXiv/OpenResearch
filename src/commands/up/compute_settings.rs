@@ -1591,51 +1591,39 @@ pub(super) async fn trackio_run_metrics(
     Ok(Json(json!(metrics)))
 }
 
+#[derive(Deserialize)]
+pub(super) struct MetricsRequest {
+    runs: Vec<String>,
+    metrics: Vec<String>,
+    points: usize,
+}
+
 pub(super) async fn trackio_metrics(
     State(state): State<AppState>,
-    Query(query): Query<Vec<(String, String)>>,
+    Json(request): Json<MetricsRequest>,
 ) -> ApiResult {
-    let values = |key: &str| -> Vec<String> {
-        query
-            .iter()
-            .filter(|(name, _)| name == key)
-            .map(|(_, value)| value.clone())
-            .collect()
-    };
-    let points = match values("points").last() {
-        Some(points) => points
-            .parse()
-            .map_err(|_| bad_request(format!("points must be a whole number, not {points:?}")))?,
-        None => 20,
-    };
-    let metrics = values("metric");
     let mut trackers = Vec::new();
     {
         let store = Store::open()?;
-        for id in values("run") {
-            let run = crate::local::resolve::resolve_run(&store, &id)?;
-            let project = store.get_local_project(&run.project_id)?.ok_or_else(|| {
-                anyhow!(
-                    "Run {}'s project is no longer in the orx store at {}.",
-                    run.id,
-                    store.data_dir().display()
-                )
-            })?;
+        for id in &request.runs {
+            let run = crate::local::resolve::resolve_run(&store, id)?;
+            let project = crate::local::resolve::resolve_project(&store, &run.project_id)?;
             trackers.push((run.id, crate::local::trackio::project_for(&store, project)?));
         }
     }
     let mut runs = Vec::new();
     for (run, tracker) in trackers {
-        let space = match &tracker.target {
-            crate::local::trackio::Target::Space(id) => Some(id.clone()),
-            _ => None,
-        };
-        let report =
-            crate::local::trackio::run_metrics(&state.trackio, &tracker, run, &metrics, points)
-                .await;
-        runs.push(json!({ "report": report, "space": space }));
+        let report = crate::local::trackio::run_metrics(
+            &state.trackio,
+            &tracker,
+            run,
+            &request.metrics,
+            request.points,
+        )
+        .await;
+        runs.push((report, tracker.target));
     }
-    Ok(Json(json!({ "runs": runs })))
+    Ok(Json(json!(runs)))
 }
 
 pub(super) async fn trackio_preflight() -> ApiResult {

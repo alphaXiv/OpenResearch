@@ -4,6 +4,15 @@ use crate::error::Result;
 use crate::local::model::LocalExperiment;
 use crate::plane::local_plane::api;
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Created {
+    experiment: LocalExperiment,
+    defaulted_parent: bool,
+    warnings: Vec<String>,
+    repo: String,
+}
+
 const USAGE: &str = "Usage: orx create-experiment <projectId> --title \"<title>\" [--parent <experimentId>] [--description \"<text>\"] [--run-command \"<cmd>\"]";
 
 pub async fn run(mut args: crate::CreateExperimentArgs) -> Result<()> {
@@ -19,29 +28,28 @@ pub async fn run(mut args: crate::CreateExperimentArgs) -> Result<()> {
         .project_id
         .as_deref()
         .unwrap_or(crate::local::resolve::CURRENT_PROJECT);
-    let created = api(
-        reqwest::Method::POST,
-        &format!("projects/{}/experiments", urlencoding::encode(project)),
-        Some(&json!({
-            "title": title,
-            "description": args.description,
-            "parent": args.parent,
-            "baseline": args.baseline,
-            "runCommand": args.run_command,
-        })),
-    )
-    .await?;
-    let experiment: LocalExperiment = serde_json::from_value(created["experiment"].clone())?;
+    let created: Created = serde_json::from_value(
+        api(
+            reqwest::Method::POST,
+            &format!("projects/{}/experiments", urlencoding::encode(project)),
+            Some(&json!({
+                "title": title,
+                "description": args.description,
+                "parent": args.parent,
+                "baseline": args.baseline,
+                "runCommand": args.run_command,
+            })),
+        )
+        .await?,
+    )?;
+    let experiment = created.experiment;
     let kind = if experiment.parent_experiment_id.is_some() {
         "child"
     } else {
         "baseline"
     };
     println!("\u{2713} Created local {kind} experiment");
-    if let (Some(true), Some(root)) = (
-        created["defaultedParent"].as_bool(),
-        &experiment.parent_experiment_id,
-    ) {
+    if let (true, Some(root)) = (created.defaulted_parent, &experiment.parent_experiment_id) {
         println!("  parent:  {root} (project root, defaulted)");
     }
     println!("  id:      {}", experiment.id);
@@ -57,12 +65,10 @@ pub async fn run(mut args: crate::CreateExperimentArgs) -> Result<()> {
         println!("  command: {}", experiment.run_command);
     }
     println!();
-    for warning in created["warnings"].as_array().into_iter().flatten() {
-        eprintln!("  {}", warning.as_str().unwrap_or_default());
+    for warning in created.warnings {
+        eprintln!("  {warning}");
     }
-    if let Some(repo) = created["repo"].as_str() {
-        crate::plane::checkout_hint::print(repo, &experiment.branch_name);
-    }
+    crate::plane::checkout_hint::print(&created.repo, &experiment.branch_name);
     let surface = if experiment.project_id == crate::local::demo::PROJECT_ID {
         "demo"
     } else {

@@ -41,17 +41,7 @@ pub(crate) async fn summary(data_dir: &std::path::Path, run: &StoredRun) -> Resu
             .with_context(|| format!("Open run {}'s kept log {}", run.id, tail.file.display()))?;
         let preview = read_preview_suffix(&mut file, tail.len)
             .with_context(|| format!("Read run {}'s kept log {}", run.id, tail.file.display()))?;
-        let kept: Vec<Value> = ranges
-            .iter()
-            .map(|range| {
-                json!({
-                    "offset": range.offset,
-                    "len": range.len,
-                    "file": range.file.display().to_string(),
-                })
-            })
-            .collect();
-        return Ok(json!({ "len": total, "kept": kept, "tail": preview }));
+        return Ok(json!({ "len": total, "kept": ranges, "tail": preview }));
     }
 
     let log_path = crate::store::log_path(data_dir, &run.id);
@@ -108,34 +98,36 @@ fn last_chars(text: &str) -> String {
 
 pub async fn run(args: crate::LogsArgs) -> Result<()> {
     crate::local::chat::record_chat_target("runs", &args.run_id);
-    let client = crate::plane::local_plane::ApiClient::discover().await?;
     if args.follow {
-        return client.logs(&args.run_id).await;
+        return crate::plane::local_plane::ApiClient::discover()
+            .await?
+            .logs(&args.run_id)
+            .await;
     }
-    let log = client
-        .call(
-            reqwest::Method::POST,
-            &format!("runs/{}/log/read", urlencoding::encode(&args.run_id)),
-            None,
-        )
-        .await?;
+    let log = crate::plane::local_plane::api(
+        reqwest::Method::POST,
+        &format!("runs/{}/log/read", urlencoding::encode(&args.run_id)),
+        None,
+    )
+    .await?;
     let Some(total) = log["len"].as_u64() else {
         eprintln!("[local file] no log captured yet for this run.");
         return Ok(());
     };
     let preview = last_chars(log["tail"].as_str().unwrap_or_default());
 
-    if let Some(kept) = log["kept"].as_array() {
+    if let Some(kept) = log.get("kept") {
+        let kept: Vec<crate::commands::up::api_v2::KeptRange> =
+            serde_json::from_value(kept.clone())?;
         println!("Original log: {total} bytes.");
         let mut kept_bytes = 0;
         for range in kept {
-            let offset = range["offset"].as_u64().unwrap_or_default();
-            let len = range["len"].as_u64().unwrap_or_default();
-            kept_bytes += len;
+            kept_bytes += range.len;
             println!(
-                "Kept bytes {offset}..{}: {}",
-                offset + len,
-                range["file"].as_str().unwrap_or_default()
+                "Kept bytes {}..{}: {}",
+                range.offset,
+                range.offset + range.len,
+                range.file.display()
             );
         }
         if kept_bytes < total {

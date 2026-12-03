@@ -6,60 +6,37 @@ use crate::error::{anyhow, Result};
 use crate::local::spend::cost;
 use crate::store::{Per, Quote, Store};
 
-pub async fn run(args: crate::ExpRunArgs) -> Result<()> {
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct Plan {
+    preface: String,
+    plan: Vec<orx_signals::Stage>,
+    parent: Option<orx_signals::Snapshot>,
+    compute: String,
+    backend: String,
+    flavor: Option<String>,
+}
+
+pub async fn run(mut args: crate::ExpRunArgs) -> Result<()> {
     let path = format!("experiments/{}/estimate", urlencoding::encode(&args.exp_id));
-    let estimate = crate::plane::local_plane::api(
-        reqwest::Method::POST,
-        &path,
-        Some(&serde_json::to_value(&args)?),
-    )
-    .await?;
-    let unreadable = |what: &str| {
-        anyhow!(
-            "OpenResearch sent an estimate for experiment {} without a readable {what}. Restart OpenResearch, then run `orx exp run {} --estimate` again.",
-            args.exp_id,
-            args.exp_id
-        )
-    };
-    let command = estimate["command"]
-        .as_str()
-        .ok_or_else(|| unreadable("command"))?;
-    let compute = estimate["compute"]
-        .as_str()
-        .ok_or_else(|| unreadable("compute"))?;
-    let plan: Vec<orx_signals::Stage> =
-        serde_json::from_value(estimate["plan"].clone()).map_err(|_| unreadable("stage plan"))?;
-    let snapshot: Option<orx_signals::Snapshot> =
-        serde_json::from_value(estimate["parent"]["snapshot"].clone())
-            .map_err(|_| unreadable("parent timing"))?;
-    let quote = match estimate["priceError"].as_str() {
-        Some(error) => Err(anyhow!("{error}")),
-        None => serde_json::from_value::<Option<Quote>>(estimate["price"].clone())
-            .map_err(|_| unreadable("price")),
-    };
-    println!("Command: {command}");
-    let parent = &estimate["parent"];
-    if let Some(error) = parent["hardwareError"].as_str() {
-        println!(
-            "Parent hardware unreadable: could not read how {} launched: {error}",
-            parent["runId"].as_str().unwrap_or_default()
-        );
-    }
-    match parent["runId"].as_str() {
-        Some(run) => println!(
-            "Parent timing: {} — {run}, on {}",
-            parent["name"].as_str().unwrap_or_default(),
-            parent["ranOn"]
-                .as_str()
-                .unwrap_or("a backend orx could not read")
-        ),
-        None => println!("Parent timing: unavailable; record a completed parent run before sizing this experiment."),
-    }
-    println!("{}", report(&plan, snapshot.as_ref(), compute, &quote));
+    let body = serde_json::to_value(&args)?;
+    let estimate: Plan = serde_json::from_value(
+        crate::plane::local_plane::api(reqwest::Method::POST, &path, Some(&body)).await?,
+    )?;
+    args.flavor.clone_from(&estimate.flavor);
+    let limit = crate::config::paced(Duration::from_secs(60));
+    let quote = tokio::time::timeout(limit, price(&estimate.backend, &args))
+        .await
+        .unwrap_or_else(|_| Err(anyhow!("no price within 60 s")));
+    print!("{}", estimate.preface);
+    let parent = estimate.parent.as_ref();
+    println!(
+        "{}",
+        report(&estimate.plan, parent, &estimate.compute, &quote)
+    );
     Ok(())
 }
 
-pub(crate) fn plan(store: &Store, args: &mut crate::ExpRunArgs) -> Result<serde_json::Value> {
+pub(crate) fn plan(store: &Store, args: &mut crate::ExpRunArgs) -> Result<Plan> {
     let experiment = crate::local::resolve::resolve_experiment(store, &args.exp_id)?;
     let settings = store.run_monitor_json(&experiment.id)?;
     let plan = view::stored_plan(&experiment.id, settings.as_deref())?;
@@ -107,58 +84,49 @@ pub(crate) fn plan(store: &Store, args: &mut crate::ExpRunArgs) -> Result<serde_
             }
         }
     }
-    let parent = match parent {
-        Some((experiment, run, snapshot)) => {
-            let (launch, hardware_error) = match store.engine_run_state(&run.id) {
-                Ok(state) => (state.and_then(|state| state.launch), None),
-                Err(error) => (None, Some(format!("{error:#}"))),
+    let flags = |backend: &str, flavor: Option<&str>| match flavor {
+        Some(flavor) => format!("--backend {backend} --flavor {flavor}"),
+        None => format!("--backend {backend}"),
+    };
+    let mut preface = format!("Command: {command}\n");
+    match &parent {
+        Some((experiment, run, _)) => {
+            let launch = match store.engine_run_state(&run.id) {
+                Ok(state) => state.and_then(|state| state.launch),
+                Err(error) => {
+                    preface.push_str(&format!(
+                        "Parent hardware unreadable: could not read how {} launched: {error:#}\n",
+                        run.id
+                    ));
+                    None
+                }
             };
             let ran = crate::store::public_backend(&run.backend_json, launch.as_ref())
                 .unwrap_or_default();
-            let gpu = launch
-                .as_ref()
-                .and_then(|launch| launch.options["gpu"].as_str());
-            let ran_on = ran["kind"].as_str().map(|kind| {
-                flags(
+            let gpu = launch.as_ref().and_then(|launch| launch.options["gpu"].as_str());
+            let ran_on = match ran["kind"].as_str() {
+                Some(kind) => flags(
                     kind.trim_end_matches("_job"),
                     ran["flavor"].as_str().or(gpu),
-                )
-            });
-            serde_json::json!({
-                "name": experiment.display_name(),
-                "runId": run.id,
-                "ranOn": ran_on,
-                "hardwareError": hardware_error,
-                "snapshot": snapshot.as_ref(),
-            })
+                ),
+                None => "a backend orx could not read".into(),
+            };
+            preface.push_str(&format!(
+                "Parent timing: {} — {}, on {ran_on}\n",
+                experiment.display_name(),
+                run.id
+            ));
         }
-        None => serde_json::Value::Null,
-    };
-    Ok(serde_json::json!({
-        "command": command,
-        "plan": plan,
-        "parent": parent,
-        "compute": flags(&backend, args.flavor.as_deref()),
-    }))
-}
-
-pub(crate) async fn quote(args: &crate::ExpRunArgs) -> serde_json::Value {
-    let backend = args.backend.as_deref().unwrap_or("local");
-    let limit = crate::config::paced(Duration::from_secs(60));
-    match tokio::time::timeout(limit, price(backend, args))
-        .await
-        .unwrap_or_else(|_| Err(anyhow!("no price within 60 s")))
-    {
-        Ok(quote) => serde_json::json!({ "price": quote }),
-        Err(error) => serde_json::json!({ "priceError": format!("{error:#}") }),
+        None => preface.push_str("Parent timing: unavailable; record a completed parent run before sizing this experiment.\n"),
     }
-}
-
-fn flags(backend: &str, flavor: Option<&str>) -> String {
-    match flavor {
-        Some(flavor) => format!("--backend {backend} --flavor {flavor}"),
-        None => format!("--backend {backend}"),
-    }
+    Ok(Plan {
+        preface,
+        plan,
+        parent: parent.map(|(_, _, snapshot)| (*snapshot).clone()),
+        compute: flags(&backend, args.flavor.as_deref()),
+        flavor: args.flavor.clone(),
+        backend,
+    })
 }
 
 async fn price(backend: &str, args: &crate::ExpRunArgs) -> Result<Option<Quote>> {

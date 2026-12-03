@@ -26,8 +26,7 @@ pub struct Run {
     pub host: Option<String>,
     pub commit_sha: Option<String>,
     pub duration_secs: i64,
-    #[serde(default)]
-    pub updated_display: String,
+    pub updated_at: i64,
     pub result_markdown: Option<String>,
     pub cancel_reason: Option<String>,
     #[serde(default)]
@@ -61,7 +60,7 @@ impl From<&StoredRun> for Run {
             host: None,
             commit_sha: run.commit_sha.clone(),
             duration_secs: crate::local::run_duration_ms(run, None) / 1000,
-            updated_display: crate::local::fmt_ago(run.updated_at),
+            updated_at: run.updated_at,
             result_markdown: run.result_markdown.clone(),
             cancel_reason: run.cancel_reason.clone(),
             log_error: None,

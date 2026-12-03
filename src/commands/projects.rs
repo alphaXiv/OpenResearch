@@ -1,31 +1,24 @@
 use crate::error::Result;
-use crate::plane::local_plane::api;
+use crate::local::model::LocalProject;
 
 pub async fn run(args: crate::ProjectsArgs) -> Result<()> {
-    let listed = api(reqwest::Method::GET, "projects", None).await?;
-    let projects: Vec<&serde_json::Value> = listed["projects"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|project| project["scratch"] != true)
-        .collect();
-    let text = |project: &serde_json::Value, key: &str| -> String {
-        project[key].as_str().unwrap_or_default().to_owned()
-    };
+    let listed = crate::plane::local_plane::api(reqwest::Method::GET, "projects", None).await?;
+    let mut projects: Vec<LocalProject> = serde_json::from_value(listed["projects"].clone())?;
+    projects.retain(|project| !project.is_scratch());
 
     if args.json {
-        let rows: Vec<serde_json::Value> = projects
+        let rows = projects
             .iter()
             .map(|project| {
                 serde_json::json!({
-                    "id": project["id"],
-                    "name": project["name"],
-                    "paperId": project["paperId"],
-                    "path": project["path"],
-                    "baselineBranch": project["baselineBranch"],
+                    "id": project.id,
+                    "name": project.name,
+                    "paperId": project.paper_id,
+                    "path": project.repo_path,
+                    "baselineBranch": project.baseline_branch,
                 })
             })
-            .collect();
+            .collect::<Vec<_>>();
         println!("{}", serde_json::to_string_pretty(&rows)?);
         return Ok(());
     }
@@ -37,18 +30,20 @@ pub async fn run(args: crate::ProjectsArgs) -> Result<()> {
 
     let id_width = projects
         .iter()
-        .map(|project| text(project, "id").chars().count())
+        .map(|project| project.id.chars().count())
         .max()
         .unwrap_or(0);
     for project in projects {
-        let id = text(project, "id");
+        let pad = id_width.saturating_sub(project.id.chars().count());
         println!(
-            "{id}{}  {}  {} · baseline {}",
-            " ".repeat(id_width.saturating_sub(id.chars().count())),
-            text(project, "name"),
-            text(project, "path"),
-            text(project, "baselineBranch"),
+            "{}{}  {}  {} · baseline {}",
+            project.id,
+            " ".repeat(pad),
+            project.name,
+            project.repo_path,
+            project.baseline_branch,
         );
     }
+
     Ok(())
 }
