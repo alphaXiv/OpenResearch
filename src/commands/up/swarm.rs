@@ -281,9 +281,16 @@ async fn build_swarm_detail(state: &AppState, swarm: &StoredSwarm) -> crate::err
             .get(member.session_id.as_str())
             .copied()
             .unwrap_or(0);
+        let listed_usd: u64 = store
+            .chat_cost(&member.session_id)?
+            .into_iter()
+            .filter(|cost| cost.currency == "USD")
+            .map(|cost| cost.micros)
+            .sum();
         let mut row = serde_json::to_value(member)?;
         if let Some(obj) = row.as_object_mut() {
             obj.insert("busy".into(), json!(busy));
+            obj.insert("spentUsd".into(), json!(listed_usd as f64 / 1e6));
             obj.insert("activeRuns".into(), json!(active_runs));
             let failing = swarm::member_failure(&store, member, now)?
                 .map(|failure| json!({ "cause": failure.cause, "resetsAt": failure.resets_at }));

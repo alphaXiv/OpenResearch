@@ -1761,7 +1761,10 @@ async fn cancel_metered_runs(swarm: &StoredSwarm, reason: &str) -> Result<()> {
                 swarm.started_at,
                 Some(&session),
             )?;
-            for run in billed.into_iter().filter(|run| !run.finished) {
+            let ours = billed
+                .into_iter()
+                .filter(|run| !run.finished && run.created_at >= swarm.started_at);
+            for run in ours {
                 if let Some(run) = store.get_run(&run.id)? {
                     active.push((session.clone(), run));
                 }
@@ -2771,18 +2774,28 @@ pub(crate) async fn coordinator_sweep(
                     continue;
                 }
             };
-            let reached = limits
+            let reached: Vec<(&str, String)> = limits
                 .into_iter()
                 .zip([spend.agents_usd, Some(spend.compute_usd)])
-                .find_map(|((what, limit), spent)| {
+                .filter_map(|((what, limit), spent)| {
                     let spent = spent?;
                     let limit = limit.filter(|limit| spent >= *limit)?;
                     Some((
                         what,
                         format!("{what} spend limit reached (${spent:.2} / ${limit:.2})."),
                     ))
-                });
-            if let Some((what, reason)) = reached {
+                })
+                .collect();
+            if !reached.is_empty() {
+                let reason = reached
+                    .iter()
+                    .map(|(_, reason)| reason.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let compute_reason = reached
+                    .iter()
+                    .find(|(what, _)| *what == "Compute")
+                    .map(|(_, reason)| reason);
                 if let Err(error) = control_swarm_inner(
                     chat,
                     coordinator,
@@ -2797,8 +2810,8 @@ pub(crate) async fn coordinator_sweep(
                         "orx up: swarm {}: could not stop at its limit ({reason}): {error:#}",
                         swarm.id
                     );
-                } else if what == "Compute" {
-                    if let Err(error) = cancel_metered_runs(&swarm, &reason).await {
+                } else if let Some(compute_reason) = compute_reason {
+                    if let Err(error) = cancel_metered_runs(&swarm, compute_reason).await {
                         eprintln!(
                             "orx up: swarm {}: stopped at its compute limit, but its runs on metered backends keep running: {error:#}",
                             swarm.id

@@ -154,6 +154,7 @@ pub(crate) fn compute_cost_usd(store: &Store, chat_id: &str, since: i64, now: i6
     Ok(store
         .billed_runs(&BILLED, since, Some(chat_id))?
         .iter()
+        .filter(|run| run.created_at >= since)
         .filter_map(|run| run_cost(run, now))
         .filter(|cost| cost.currency == "USD")
         .map(|cost| cost.micros)
