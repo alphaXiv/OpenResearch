@@ -1,3 +1,8 @@
+#![expect(
+    clippy::expect_used,
+    reason = "ORX-872: not yet cleaned; remove when this file is migrated"
+)]
+
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::path::PathBuf;

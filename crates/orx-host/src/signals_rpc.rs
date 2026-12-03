@@ -1,3 +1,11 @@
+#![cfg_attr(
+    unix,
+    expect(
+        clippy::unwrap_used,
+        reason = "ORX-872: not yet cleaned; remove when this file is migrated"
+    )
+)]
+
 use crate::signals::{load, scan, validate_run};
 use orx_signals::Snapshot;
 use std::{collections::VecDeque, io, path::Path, sync::Mutex};

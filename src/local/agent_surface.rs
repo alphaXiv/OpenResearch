@@ -1,3 +1,9 @@
+#![expect(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "ORX-872: not yet cleaned; remove when this file is migrated"
+)]
+
 use anyhow::Context;
 use clap::CommandFactory;
 use serde_json::{json, Value};

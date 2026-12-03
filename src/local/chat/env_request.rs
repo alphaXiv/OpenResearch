@@ -1,3 +1,12 @@
+#![expect(
+    clippy::unwrap_used,
+    reason = "ORX-872: not yet cleaned; remove when this file is migrated"
+)]
+#![deny(
+    clippy::expect_used,
+    reason = "ORX-872: keeps the parent module's #![expect] off this clean file"
+)]
+
 use std::sync::Arc;
 use std::time::Duration;
 

@@ -1,3 +1,8 @@
+#![expect(
+    clippy::unwrap_used,
+    reason = "ORX-872: not yet cleaned; remove when this file is migrated"
+)]
+
 mod hold;
 pub(crate) mod logs;
 mod state;

@@ -1,3 +1,15 @@
+#![expect(
+    clippy::expect_used,
+    reason = "ORX-872: not yet cleaned; remove when this file is migrated"
+)]
+#![cfg_attr(
+    unix,
+    expect(
+        clippy::unwrap_used,
+        reason = "ORX-872: not yet cleaned; remove when this file is migrated"
+    )
+)]
+
 use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};

@@ -1,3 +1,9 @@
+#![deny(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "ORX-872: keeps the parent module's #![expect] off this clean file"
+)]
+
 use std::{collections::HashSet, fmt::Write};
 
 use super::{active_path, delegation, stored_to_wire, WirePart};

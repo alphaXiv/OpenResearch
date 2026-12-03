@@ -1,6 +1,12 @@
 //! A document openresearch.sh publishes to every orx, which `orx up` fetches on a schedule and keeps
 //! in the cache directory byte for byte, so an orx updated later reads the fields this one ignores.
 
+#![deny(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "ORX-872: keeps the parent module's #![expect] off this clean file"
+)]
+
 use std::future::Future;
 use std::path::PathBuf;
 use std::time::Duration;

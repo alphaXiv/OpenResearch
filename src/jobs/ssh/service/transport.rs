@@ -1,3 +1,8 @@
+#![deny(
+    clippy::unwrap_used,
+    reason = "ORX-872: keeps the parent module's #![expect] off this clean file"
+)]
+
 use std::collections::HashMap;
 use std::process::Stdio;
 use std::sync::{

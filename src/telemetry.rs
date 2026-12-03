@@ -1,3 +1,8 @@
+#![expect(
+    clippy::expect_used,
+    reason = "ORX-872: not yet cleaned; remove when this file is migrated"
+)]
+
 pub(crate) mod harness;
 
 use std::io::IsTerminal;

@@ -1,3 +1,8 @@
+#![expect(
+    clippy::expect_used,
+    reason = "ORX-872: not yet cleaned; remove when this file is migrated"
+)]
+
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};

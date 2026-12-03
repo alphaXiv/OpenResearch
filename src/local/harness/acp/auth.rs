@@ -1,3 +1,9 @@
+#![deny(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "ORX-872: keeps the parent module's #![expect] off this clean file"
+)]
+
 use super::super::detect::{detect_spawn_output_timed, HarnessAuthState};
 use super::super::HarnessInfo;
 use crate::local::acp::{executable_path, Definition};

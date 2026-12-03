@@ -1,3 +1,9 @@
+#![expect(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "ORX-872: not yet cleaned; remove when this file is migrated"
+)]
+
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{
     de::{self, MapAccess, SeqAccess, Visitor},

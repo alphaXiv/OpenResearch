@@ -1,3 +1,11 @@
+#![cfg_attr(
+    unix,
+    expect(
+        clippy::expect_used,
+        reason = "ORX-872: not yet cleaned; remove when this file is migrated"
+    )
+)]
+
 use super::prepared::{probe_args, Publication};
 use super::ROUTE_FIELDS;
 use sha2::{Digest, Sha256};

@@ -1,3 +1,8 @@
+#![deny(
+    clippy::expect_used,
+    reason = "ORX-872: keeps the parent module's #![expect] off this clean file"
+)]
+
 use super::*;
 use serde_json::Value;
 

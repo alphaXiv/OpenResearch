@@ -1,3 +1,18 @@
+#![cfg_attr(
+    any(all(target_os = "linux", desktop_app), target_os = "macos"),
+    expect(
+        clippy::expect_used,
+        reason = "ORX-872: not yet cleaned; remove when this file is migrated"
+    )
+)]
+#![cfg_attr(
+    target_os = "macos",
+    expect(
+        clippy::unwrap_used,
+        reason = "ORX-872: not yet cleaned; remove when this file is migrated"
+    )
+)]
+
 #[cfg(all(desktop_app, target_os = "linux"))]
 pub mod media;
 

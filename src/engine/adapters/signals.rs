@@ -1,3 +1,8 @@
+#![expect(
+    clippy::unwrap_used,
+    reason = "ORX-872: not yet cleaned; remove when this file is migrated"
+)]
+
 use super::local::signals::{
     configure, load, note_replaced, publish as publish_snapshot, validate_run,
 };

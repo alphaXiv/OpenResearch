@@ -1,3 +1,8 @@
+#![expect(
+    clippy::expect_used,
+    reason = "ORX-872: not yet cleaned; remove when this file is migrated"
+)]
+
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
 

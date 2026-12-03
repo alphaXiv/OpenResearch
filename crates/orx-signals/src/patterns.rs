@@ -1,3 +1,12 @@
+#![expect(
+    clippy::expect_used,
+    reason = "ORX-872: not yet cleaned; remove when this file is migrated"
+)]
+#![deny(
+    clippy::unwrap_used,
+    reason = "ORX-872: keeps the parent module's #![expect] off this clean file"
+)]
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Number, Value};
 use std::collections::BTreeMap;

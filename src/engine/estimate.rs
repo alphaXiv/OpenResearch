@@ -1,3 +1,8 @@
+#![expect(
+    clippy::unwrap_used,
+    reason = "ORX-872: not yet cleaned; remove when this file is migrated"
+)]
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Range {
     pub lo_ms: f64,

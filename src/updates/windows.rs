@@ -16,6 +16,11 @@
 //! There is no `exec`, so a restarting `orx up` spawns the new binary and exits; the
 //! child waits on the parent's process handle before binding the port.
 
+#![deny(
+    clippy::expect_used,
+    reason = "ORX-872: keeps the parent module's #![expect] off this clean file"
+)]
+
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 

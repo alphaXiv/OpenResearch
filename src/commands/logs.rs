@@ -1,3 +1,8 @@
+#![expect(
+    clippy::unwrap_used,
+    reason = "ORX-872: not yet cleaned; remove when this file is migrated"
+)]
+
 use std::io::{Read as _, SeekFrom, Write as _};
 
 use crate::error::Result;

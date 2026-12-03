@@ -1,3 +1,8 @@
+#![expect(
+    clippy::unwrap_used,
+    reason = "ORX-872: not yet cleaned; remove when this file is migrated"
+)]
+
 use super::log;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use orx_host_proto::{ByteRange, FileIdent, LogPage};

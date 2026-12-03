@@ -15,6 +15,8 @@ default-members = [".", "tests/support", "crates/orx-host-proto", "crates/orx-ho
 [workspace.lints.clippy]
 todo = "deny"
 unimplemented = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
 missing_safety_doc = "deny"
 undocumented_unsafe_blocks = "deny"
 unnecessary_safety_comment = "deny"

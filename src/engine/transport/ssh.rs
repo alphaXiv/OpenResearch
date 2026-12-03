@@ -1,3 +1,8 @@
+#![expect(
+    clippy::unwrap_used,
+    reason = "ORX-872: not yet cleaned; remove when this file is migrated"
+)]
+
 use super::{askpass::Askpass, deadline, Config, Unsupported};
 use crate::jobs::ssh::sh_quote;
 use anyhow::{anyhow, bail, Context, Result};

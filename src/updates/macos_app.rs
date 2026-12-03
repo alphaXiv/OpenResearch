@@ -20,6 +20,11 @@
 //! leaves the running app on its original inode, so it keeps working until the
 //! user relaunches.
 
+#![deny(
+    clippy::expect_used,
+    reason = "ORX-872: keeps the parent module's #![expect] off this clean file"
+)]
+
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
