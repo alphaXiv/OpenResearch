@@ -345,7 +345,7 @@ fn parse_ioreg_disk_bytes(raw: &str) -> Option<(u64, u64)> {
         let mut rest = s;
         while let Some(idx) = rest.find(needle) {
             rest = &rest[idx + needle.len()..];
-            let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+            let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
             if let Ok(v) = digits.parse::<u64>() {
                 total = total.saturating_add(v);
             }
