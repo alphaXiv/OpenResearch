@@ -1,4 +1,5 @@
 pub mod engine;
+pub mod usage;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -238,25 +239,6 @@ impl Runs {
         Ok(RunsDb(store)
             .engine_run_state(run_id)?
             .and_then(|state| state.launch))
-    }
-
-    pub fn live_runs(
-        store: &Store,
-        backend: &str,
-    ) -> Result<Vec<compute::commands::gpus::LiveRun>> {
-        let mut runs = Vec::new();
-        for run in RunsDb(store).list_active_runs()? {
-            let launch = Self::launch_spec(store, &run.id)?.filter(|launch| launch.kind == backend);
-            let Some(launch) = launch else {
-                continue;
-            };
-            runs.push(compute::commands::gpus::LiveRun {
-                handle: compute::handle::handle_of(&run),
-                id: run.id,
-                flavor: launch.options["flavor"].as_str().map(str::to_owned),
-            });
-        }
-        Ok(runs)
     }
 
     pub fn pending_work(
