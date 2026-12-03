@@ -305,7 +305,11 @@ pub(crate) fn orx_mcp_servers(
         .iter()
         .map(|(name, value)| EnvVariable::new(*name, value.clone()))
         .collect();
-    let args = server.args.iter().map(|arg| arg.to_string()).collect();
+    let args = server
+        .args
+        .iter()
+        .map(std::string::ToString::to_string)
+        .collect();
     servers.push(McpServer::Stdio(
         McpServerStdio::new("orx", server.command)
             .args(args)
@@ -665,7 +669,7 @@ pub(crate) async fn prompt_session(ctx: &mut TurnCtx, session: &OpenSession) -> 
                     let client = client.clone();
                     let native_id = session.native_id.clone();
                     let text = steer.text.clone();
-                    let steer_id = steer.id.clone();
+                    let steer_id = steer.id;
                     prompts.push(Box::pin(async move {
                         let mut meta = serde_json::Map::new();
                         meta.insert("_orxSteerId".into(), Value::String(steer_id));
@@ -873,7 +877,7 @@ async fn settle_steers_on_error(
                     }
                 }
                 ctx.push_error(reason.clone());
-                uncertain_or_done.push((steer.id.clone(), reason));
+                uncertain_or_done.push((steer.id, reason));
                 touched = true;
             }
         }

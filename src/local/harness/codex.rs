@@ -1610,7 +1610,9 @@ impl Harness for Codex {
         type Inventory = (std::time::Instant, PathBuf, Vec<(String, PathBuf)>);
         static CACHE: std::sync::Mutex<Option<Inventory>> = std::sync::Mutex::new(None);
         let home = native_store::codex_home(NativeStore::Legacy);
-        let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut cache = CACHE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some((at, cached_home, dirs)) = &*cache {
             if *cached_home == home && at.elapsed() < Duration::from_secs(60) {
                 return dirs.clone();
@@ -2113,7 +2115,7 @@ pub(crate) fn reconcile_interrupted_items(
     store
         .upsert_chat_message(&StoredChatMessage {
             parts_json: serde_json::to_string(&message.parts).ok()?,
-            ..stored.clone()
+            ..stored
         })
         .ok()?;
     Some(message)
@@ -4171,10 +4173,7 @@ async fn run_turn_exec(ctx: &mut TurnCtx) -> Result<()> {
         }
         let prompt = if native_session.is_none() {
             let playbook_md = std::fs::read_to_string(&playbook).unwrap_or_default();
-            format!(
-                "<system-context>\n{playbook_md}\n</system-context>\n\n{}",
-                turn_text
-            )
+            format!("<system-context>\n{playbook_md}\n</system-context>\n\n{turn_text}")
         } else {
             turn_text
         };

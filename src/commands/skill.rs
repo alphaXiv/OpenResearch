@@ -38,7 +38,7 @@ pub async fn run(args: crate::SkillArgs) -> Result<()> {
         ));
     }
 
-    println!("{}", SKILL_MD);
+    println!("{SKILL_MD}");
 
     println!("\nBundled modules (orx skill <name>):");
     for s in agent_skills::skills(current_skill_set()) {

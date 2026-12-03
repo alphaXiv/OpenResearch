@@ -1,3 +1,5 @@
+allow-expect-in-tests = true
+allow-unwrap-in-tests = true
 disallowed-methods = [
   { path = "dirs::home_dir", reason = "use crate::config::home_dir(), which tests keep out of the user's home" },
   { path = "dirs::cache_dir", reason = "use crate::config::cache_dir(), which tests keep out of the user's home" },

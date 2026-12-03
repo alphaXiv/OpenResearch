@@ -3446,7 +3446,7 @@ fn validate_project_icon(icon: &Value) -> std::result::Result<(), ApiError> {
             ["png", "jpg", "jpeg", "gif", "webp", "svg", "ico"]
                 .contains(&ext.to_ascii_lowercase().as_str())
         });
-    let fields = icon.as_object().map_or(0, |object| object.len());
+    let fields = icon.as_object().map_or(0, serde_json::Map::len);
     if !image || fields != 1 + usize::from(icon.get("color").is_some()) {
         return Err(bad_request(
             "Choose a PNG, JPEG, GIF, WebP, SVG or ICO image in the project",
@@ -7078,7 +7078,9 @@ struct SetUpdateChannelReq {
 }
 
 async fn set_update_channel(Json(req): Json<SetUpdateChannelReq>) -> ApiResult {
-    if !updates::current_channel().is_ok_and(|channel| channel.has_release_channels()) {
+    if !updates::current_channel()
+        .is_ok_and(super::super::updates::InstallChannel::has_release_channels)
+    {
         return Err(bad_request(
             "Update channels are available for desktop apps.",
         ));
@@ -8435,7 +8437,10 @@ async fn run_settings_command(
     let Some(argv) = settings_command(req.command.trim()) else {
         return bad_request("command is not runnable from settings").into_response();
     };
-    let mut args: Vec<String> = argv[1..].iter().map(|arg| arg.to_string()).collect();
+    let mut args: Vec<String> = argv[1..]
+        .iter()
+        .map(std::string::ToString::to_string)
+        .collect();
     let mut env = Vec::new();
     let program = if argv[0] == "zcode" && local::acp::executable_path("zcode").is_none() {
         let mut candidates = Vec::new();
@@ -9820,7 +9825,7 @@ fn spawn_catalog_fill(state: AppState, snapshot_at: std::time::Instant, fill_id:
             let timings = std::mem::take(
                 &mut *probe_timings
                     .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner()),
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
             );
             let duration_ms = started.elapsed().as_millis() as u64;
             tokio::task::spawn_blocking(move || {
@@ -10825,7 +10830,7 @@ async fn delete_chat_session(State(state): State<AppState>, Path(id): Path<Strin
         .map(|session| store.get_local_project(&session.project_id))
         .transpose()?
         .flatten()
-        .filter(|project| project.is_unnamed_scratch());
+        .filter(super::super::local::model::LocalProject::is_unnamed_scratch);
     drop(store);
     tokio::spawn(async move {
         chat.delete_session(&id).await?;
@@ -11020,7 +11025,7 @@ async fn update_chat_session(
             let same_agent = same_harness && profile == current.profile_id;
             StoredAgentSelection {
                 profile,
-                harness: harness.clone(),
+                harness,
                 model: req.model.unwrap_or_else(|| {
                     if same_agent {
                         current.model.clone()

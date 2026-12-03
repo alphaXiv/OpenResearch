@@ -160,11 +160,14 @@ impl Shared {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn write_input(&self, bytes: Vec<u8>) {
-        let mut input = self.input.lock().unwrap_or_else(|p| p.into_inner());
+        let mut input = self
+            .input
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(queue) = input.as_ref() {
             if queue.send(bytes).is_err() {
                 *input = None;
@@ -299,7 +302,7 @@ fn serve(dir: &Path, spec: Spec, started: Started) -> io::Result<()> {
         state = shared
             .changed
             .wait_timeout(state, TICK)
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .0;
     }
     drop(state);
@@ -316,7 +319,7 @@ fn pump(shared: &Shared, output: &mut dyn Read) {
                 state = shared
                     .changed
                     .wait(state)
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
             }
         }
         let read = match output.read(&mut chunk) {
@@ -417,7 +420,7 @@ fn attach(shared: &Arc<Shared>, mut stream: TcpStream, hello: Hello) {
             state = shared
                 .changed
                 .wait_timeout(state, left)
-                .unwrap_or_else(|p| p.into_inner())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .0;
         }
         shared.answer_cursor_query(&mut state);
@@ -477,7 +480,7 @@ fn attach(shared: &Arc<Shared>, mut stream: TcpStream, hello: Hello) {
                     shared
                         .input
                         .lock()
-                        .unwrap_or_else(|p| p.into_inner())
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .take();
                 }
                 Ok(Control::Stop) => {
@@ -540,7 +543,7 @@ fn send(shared: &Shared, mut stream: TcpStream, generation: u64, welcome: Welcom
                 state = shared
                     .changed
                     .wait(state)
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
             }
         };
         let written = match &next {
