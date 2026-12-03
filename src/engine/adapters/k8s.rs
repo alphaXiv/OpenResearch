@@ -1,8 +1,8 @@
 use super::api::{self, Api};
-use crate::sync_ext::LockExt;
 use crate::engine::*;
 use crate::error::{anyhow, Result};
 use crate::jobs::kubernetes as k8s;
+use crate::sync_ext::LockExt;
 use async_trait::async_trait;
 use futures::future::{BoxFuture, FutureExt as _, Shared};
 use std::collections::HashMap;
