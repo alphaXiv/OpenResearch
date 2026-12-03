@@ -106,6 +106,8 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, events:
       queryKey: workspaceKey("alphaXivMe", account.data?.user?.id ?? null),
       queryFn: ({ signal }) => api.getAlphaXivMe(signal),
       enabled: !!account.data?.user,
+      staleTime: Infinity,
+      retryOnMount: false,
       retry: false,
     }, queryClient);
   };
