@@ -50,7 +50,7 @@ fn trailing_char_preview(bytes: &[u8]) -> String {
 
 fn print_compact_summary(path: &std::path::Path, total_bytes: u64, preview: &str) {
     println!("This is the path to the full log file: {}", path.display());
-    println!("It is {} bytes.", total_bytes);
+    println!("It is {total_bytes} bytes.");
     println!();
     println!("Here are the last 500 characters of the log file:");
     print!("{preview}");

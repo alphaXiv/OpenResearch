@@ -1661,7 +1661,7 @@ fn basis_of(run: &Now, template: Option<&str>, first: bool) -> Value {
     for name in bound_signals(&run.body, &run.summary) {
         let last = series(&run.body, &name).last().map(|(x, _)| *x);
         if first || last.is_some() {
-            signals.insert(name.clone(), json!({"x": last.filter(|_| !first)}));
+            signals.insert(name, json!({"x": last.filter(|_| !first)}));
         }
     }
     for (name, spec) in specs.as_object().into_iter().flatten() {

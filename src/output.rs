@@ -71,7 +71,10 @@ pub fn print_table(headers: &[&str], rows: &[Vec<String>]) {
             .to_string()
     };
 
-    let header_cells: Vec<String> = headers.iter().map(|h| h.to_string()).collect();
+    let header_cells: Vec<String> = headers
+        .iter()
+        .map(std::string::ToString::to_string)
+        .collect();
     println!("{}", line(&header_cells));
 
     let sep: Vec<String> = widths.iter().map(|w| "─".repeat(*w)).collect();

@@ -23,7 +23,7 @@ pub(super) struct Resolved {
 
 pub(super) fn root() -> PathBuf {
     let namespace = Sha256::digest(crate::config::config_dir().to_string_lossy().as_bytes());
-    crate::store::data_dir().join(format!("ssh-service-{:x}", namespace))
+    crate::store::data_dir().join(format!("ssh-service-{namespace:x}"))
 }
 
 pub(super) fn database() -> Result<Connection> {

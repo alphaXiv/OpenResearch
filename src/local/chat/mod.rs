@@ -397,7 +397,7 @@ pub fn record_chat_target(resource: &str, target: &str) {
             .map(|path| path.to_string_lossy().into_owned())
             .unwrap_or_default();
         let event = json!({
-            "scope": scope.to_string(),
+            "scope": scope,
             "command": command,
             "cwd": cwd,
             "resource": resource,
@@ -1225,7 +1225,7 @@ pub fn import_native_chat(
     let session = StoredChatSession {
         profile_id: None,
         id: format!("chat_{}", uuid::Uuid::new_v4()),
-        project_id: project.id.clone(),
+        project_id: project.id,
         harness: harness.to_string(),
         native_session_id: Some(native_id.to_string()),
         native_fork_at: None,
@@ -4114,13 +4114,8 @@ impl ChatHost {
     fn cancel_pending_permissions(&self, session_id: &str) {
         let drained: Vec<_> = {
             let mut map = self.pending_permissions.lock().unwrap();
-            let ids: Vec<String> = map
-                .iter()
-                .filter(|(_, p)| p.session_id == session_id && p.tx.is_some())
-                .map(|(id, _)| id.clone())
-                .collect();
-            ids.into_iter()
-                .filter_map(|id| map.remove(&id)?.tx)
+            map.extract_if(|_, p| p.session_id == session_id && p.tx.is_some())
+                .filter_map(|(_, p)| p.tx)
                 .collect()
         };
         for tx in drained {
@@ -4835,7 +4830,7 @@ impl ChatHost {
             id,
             session_id: session_id.to_string(),
             client_turn_id,
-            request_hash: queued.request_hash.clone(),
+            request_hash: queued.request_hash,
             payload_json,
             created_at: message.sent_at,
         })?;
@@ -10716,7 +10711,7 @@ fn run_notice_request(
         )?);
         request.messages[0].text = bodies
             .iter()
-            .map(|body| body.as_ref())
+            .map(std::convert::AsRef::as_ref)
             .collect::<Vec<_>>()
             .join("\n\n");
     }

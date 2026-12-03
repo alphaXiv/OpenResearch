@@ -165,7 +165,9 @@ pub fn edit(key: &str, edit: &Edit) -> Result<bool> {
         let relabels = recorded && identity && crate::local::local_models::edit(id, edit)?;
         (recorded, relabels)
     } else if harness_of(key).is_some() {
-        let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = WRITE_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut profiles = read()?;
         let profile = profiles
             .get_mut(key)
@@ -245,7 +247,9 @@ fn label(id: &str, edit: &Edit) -> Result<()> {
     if edit.name.is_none() && edit.icon.is_none() && edit.logo.is_none() {
         return Ok(());
     }
-    let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = WRITE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut labels = labels()?;
     let entry = labels
         .entry(id.to_string())
@@ -290,7 +294,9 @@ fn save_labels(labels: &BTreeMap<String, Value>) -> Result<()> {
 
 pub fn forget(key: &str) -> Result<()> {
     {
-        let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = WRITE_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut labels = labels()?;
         if labels.remove(key).is_some() {
             save_labels(&labels)?;
@@ -314,7 +320,9 @@ pub fn create(harness: &str, name: &str, icon: Option<Value>) -> Result<String> 
     };
     let name = validate_name(name)?;
     icon.as_ref().map(validate_icon).transpose()?;
-    let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = WRITE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut profiles = read()?;
     let id = format!(
         "{prefix}-{}",
@@ -531,7 +539,9 @@ fn prepare_home_in(
 
 pub fn remove(id: &str) -> Result<()> {
     let harness = harness_of(id).ok_or_else(|| anyhow!("Choose an existing agent account"))?;
-    let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = WRITE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut profiles = read()?;
     if !profiles.contains_key(id) {
         return Err(removed(harness));

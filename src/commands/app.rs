@@ -1741,7 +1741,9 @@ mod imp {
                 .is_ok_and(|read| read > 0)
             {
                 let _ = std::io::stderr().write_all(&line);
-                let mut tail = kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                let mut tail = kept
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 if tail.lines.len() == STOP_LOG_LINES {
                     tail.lines.pop_front();
                 }
@@ -1750,7 +1752,7 @@ mod imp {
                 line.clear();
             }
             kept.lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .closed = true;
             eof.notify_all();
         });
@@ -1784,10 +1786,12 @@ mod imp {
             let mut lines = Vec::new();
             if let Some(shared) = stderr {
                 let (kept, eof) = &*shared;
-                let tail = kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                let tail = kept
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let (tail, _) = eof
                     .wait_timeout_while(tail, Duration::from_secs(1), |tail| !tail.closed)
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 lines.extend(tail.lines.iter().cloned());
             }
             let _ = proxy.send_event(UserEvent::ServerExited(ServerStop::read(lines, status)));

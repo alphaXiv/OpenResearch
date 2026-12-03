@@ -520,7 +520,10 @@ fn safe_error_excerpt_with_step(output: &str, step: Option<InstallStep>) -> Opti
     for phrase in PHRASES
         .iter()
         .copied()
-        .chain(crate::local::harness::cursor::CursorStatusError::ALL.map(|e| e.excerpt()))
+        .chain(
+            crate::local::harness::cursor::CursorStatusError::ALL
+                .map(super::super::local::harness::cursor::CursorStatusError::excerpt),
+        )
         .filter(|phrase| output.contains(&phrase.to_ascii_lowercase()))
     {
         let separator = if excerpt.is_empty() { "" } else { "; " };

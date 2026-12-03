@@ -995,7 +995,7 @@ fn check_reader_floor(conn: &Connection) -> Result<()> {
             )
             .optional()?;
         if let Some(floor) = floor.filter(|floor| *floor > 1) {
-            return Err(anyhow!("This database requires a newer OpenResearch reader (min_reader_version {}). Update orx before opening it.", floor));
+            return Err(anyhow!("This database requires a newer OpenResearch reader (min_reader_version {floor}). Update orx before opening it."));
         }
     }
     Ok(())
@@ -3077,7 +3077,7 @@ impl Store {
                 project.paper_id,
                 project.created_at,
                 project.updated_at,
-                project.icon.as_ref().map(|icon| icon.to_string()),
+                project.icon.as_ref().map(std::string::ToString::to_string),
                 project.proposal,
             ],
         )?;
@@ -4205,7 +4205,7 @@ impl Store {
                 run_command.is_some(),
                 run_command.flatten(),
                 icon.is_some(),
-                icon.flatten().map(|icon| icon.to_string()),
+                icon.flatten().map(std::string::ToString::to_string),
                 now_ms(),
             ],
         )?;
@@ -7060,7 +7060,7 @@ impl Store {
         let mut lock = stop
             .map(|_| open_lifecycle_lock_at(&self.run_lock_path(CANCEL_LOCK, run_id)?))
             .transpose()?;
-        let _guard = lock.as_mut().map(|lock| lock.write()).transpose()?;
+        let _guard = lock.as_mut().map(fd_lock::RwLock::write).transpose()?;
         let tx = self.begin_immediate()?;
         let contact = tx
             .query_row(
@@ -7995,7 +7995,7 @@ fn insert_local_project(conn: &rusqlite::Connection, p: &LocalProject) -> Result
         params![
             p.id, p.name, p.slug, p.github_owner, p.github_repo,
             p.github_sync_enabled, p.baseline_branch, p.repo_path, p.run_command, p.paper_id,
-            p.created_at, p.updated_at, p.icon.as_ref().map(|icon| icon.to_string()), p.proposal,
+            p.created_at, p.updated_at, p.icon.as_ref().map(std::string::ToString::to_string), p.proposal,
         ],
     )?;
     Ok(())

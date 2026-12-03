@@ -867,7 +867,9 @@ pub fn prepare_cursor(store: NativeStore) -> Result<PathBuf> {
 }
 
 pub(crate) fn prepare_links(root: &Path, lock_root: &Path, sources: &[PathBuf]) -> Result<()> {
-    let _guard = LINK_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let _guard = LINK_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     std::fs::create_dir_all(root)?;
     let mut process_lock = sources
         .iter()
@@ -883,7 +885,10 @@ pub(crate) fn prepare_links(root: &Path, lock_root: &Path, sources: &[PathBuf]) 
             ))
         })
         .transpose()?;
-    let _process_guard = process_lock.as_mut().map(|lock| lock.write()).transpose()?;
+    let _process_guard = process_lock
+        .as_mut()
+        .map(fd_lock::RwLock::write)
+        .transpose()?;
     for source in sources {
         let Some(name) = source.file_name() else {
             continue;

@@ -119,7 +119,7 @@ async fn catalog(server: &Server, resource: &str) -> Result<Value> {
         let value: Value = response.error_for_status()?.json().await?;
         if value["data"]
             .as_array()
-            .is_some_and(|items| items.is_empty())
+            .is_some_and(std::vec::Vec::is_empty)
             && tokio::time::Instant::now() < deadline
         {
             tokio::time::sleep(Duration::from_millis(200)).await;
@@ -338,7 +338,7 @@ impl SignIns {
         let mut guard = self
             .attempts
             .lock()
-            .unwrap_or_else(|error| error.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let attempts = guard
             .as_mut()
             .ok_or_else(|| anyhow!("OpenResearch is stopping. Restart it to sign in."))?;
@@ -387,7 +387,7 @@ impl SignIns {
     pub fn in_progress(&self) -> bool {
         self.attempts
             .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
             .flat_map(|attempts| attempts.values())
             .any(|attempt| !attempt.commands.is_closed())
@@ -396,7 +396,7 @@ impl SignIns {
     pub fn status(&self, id: &str) -> Option<Value> {
         self.attempts
             .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()?
             .get(id)
             .map(|attempt| attempt.status.borrow().clone())
@@ -411,7 +411,7 @@ impl SignIns {
         let sender = self
             .attempts
             .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
             .and_then(|attempts| attempts.get(id))
             .ok_or_else(|| anyhow!("Sign-in not found. Start sign-in again."))?
@@ -431,7 +431,7 @@ impl SignIns {
         let attempt = self
             .attempts
             .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_mut()
             .and_then(|attempts| attempts.remove(id));
         if let Some(attempt) = attempt {
@@ -443,7 +443,7 @@ impl SignIns {
         let ids: Vec<String> = self
             .attempts
             .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
             .flat_map(|attempts| attempts.iter())
             .filter(|(_, attempt)| attempt.integration == integration)
@@ -458,7 +458,7 @@ impl SignIns {
         let attempts = self
             .attempts
             .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take()
             .unwrap_or_default();
         futures::future::join_all(attempts.into_values().map(cancel)).await;

@@ -84,17 +84,17 @@ async fn create(creds: &crate::config::Credentials, args: InstanceCreateArgs) ->
     println!("  status:   {}", sandbox.status);
     println!("  type:     {}", sandbox.machine_type);
     if let Some(provider) = &sandbox.provider_name {
-        println!("  provider: {}", provider);
+        println!("  provider: {provider}");
     }
     match (&sandbox.gpu, sandbox.vcpu_count) {
         (Some(gpu), _) => {
             println!("  gpu:      {} x{}", gpu, sandbox.gpu_count.unwrap_or(1));
         }
-        (None, Some(vcpus)) => println!("  vcpus:    {}", vcpus),
+        (None, Some(vcpus)) => println!("  vcpus:    {vcpus}"),
         _ => {}
     }
     if let Some(price) = sandbox.price_per_hour {
-        println!("  price:    ${:.2}/hr", price);
+        println!("  price:    ${price:.2}/hr");
     }
     println!("\n  The box is provisioning; its SSH host appears once it's online.");
 

@@ -736,8 +736,8 @@ fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Resul
                     .unwrap_or_else(|| "agent".to_string()),
             };
             let body = match crate::local::share::find_secret(&post.body) {
-                Some(kind) => digest::withheld_text(kind).to_string(),
-                None => digest::clip_bytes(post.body.trim(), 1_400).to_string(),
+                Some(kind) => digest::withheld_text(kind),
+                None => digest::clip_bytes(post.body.trim(), 1_400),
             };
             let entry = format!("[#{}] {speaker}: {body}", post.id);
             if used_bytes + entry.len() + 2 > CONVERSATION_BYTES && !chunks.is_empty() {
@@ -1345,7 +1345,7 @@ fn numbers(text: &str) -> Vec<Number> {
                 .next()
                 .is_some_and(|before| before.trim().is_empty())
             && matches!(bytes.get(end), Some(b'.' | b')'))
-            && bytes.get(end + 1).is_none_or(|b| b.is_ascii_whitespace());
+            && bytes.get(end + 1).is_none_or(u8::is_ascii_whitespace);
         let end = end + usize::from(percent);
         found.push(Number {
             text: text[at..end].to_owned(),

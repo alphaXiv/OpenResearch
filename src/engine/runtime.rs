@@ -176,7 +176,7 @@ fn missing_file(error: &crate::error::Error) -> bool {
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 type HostCell = Arc<OnceCell<HostConn>>;
@@ -556,7 +556,7 @@ impl Runtime {
 
     fn retire_boxes(&self) -> Result<()> {
         // Taken before reading runs: a box connection exists only once its run's endpoint is stored.
-        let open: Vec<String> = lock(&self.conns)
+        let mut retired: std::collections::HashSet<String> = lock(&self.conns)
             .keys()
             .map(|(alias, _)| alias.clone())
             .collect();
@@ -568,11 +568,8 @@ impl Runtime {
         for run_id in store.pending_log_collections()? {
             needed.extend(store.get_run(&run_id)?.as_ref().and_then(box_of));
         }
-        let retired: std::collections::HashSet<String> = open
-            .into_iter()
-            .chain(store.engine_hosts()?.into_iter().map(|(alias, ..)| alias))
-            .filter(|alias| super::transport::managed(alias) && !needed.contains(alias))
-            .collect();
+        retired.extend(store.engine_hosts()?.into_iter().map(|(alias, ..)| alias));
+        retired.retain(|alias| super::transport::managed(alias) && !needed.contains(alias));
         drop(store);
         if retired.is_empty() {
             return Ok(());
@@ -1734,7 +1731,12 @@ impl Commands for Runtime {
             .filter(|((host, _), _)| host == alias)
             .filter_map(|(_, cell)| cell.get().cloned())
             .collect();
-        futures::future::join_all(connections.iter().map(|conn| conn.retry_key())).await;
+        futures::future::join_all(
+            connections
+                .iter()
+                .map(super::transport::HostConn::retry_key),
+        )
+        .await;
     }
 
     fn host_target(&self, host: &str, slurm: bool) -> Result<SshTarget> {

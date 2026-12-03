@@ -90,7 +90,9 @@ fn headroom_state() -> &'static std::sync::Mutex<HeadroomState> {
 }
 
 pub fn forget_swarm_runtime(swarm_id: &str, member_ids: &[String]) {
-    let mut state = headroom_state().lock().unwrap_or_else(|e| e.into_inner());
+    let mut state = headroom_state()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     state.swarm_last_wave.remove(swarm_id);
     state.swarm_last_idle_nudge.remove(swarm_id);
     for id in member_ids {
@@ -593,7 +595,9 @@ pub async fn start_swarm(
 
     if launch_turns {
         {
-            let mut state = headroom_state().lock().unwrap_or_else(|e| e.into_inner());
+            let mut state = headroom_state()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             for member in &members {
                 state.in_flight_launchers.insert(member.id.clone(), now);
                 state.member_last_activity.insert(member.id.clone(), now);
@@ -737,7 +741,7 @@ fn resolve_companion_session(
                             .or_else(|| swarm_permission_mode(&source.harness)),
                         plan_mode: false,
                         plan_reset_pending: false,
-                        reasoning_level: source.reasoning_level.clone(),
+                        reasoning_level: source.reasoning_level,
                         archived: false,
                         context_usage_json: None,
                         bootstrap_context: None,
@@ -2957,7 +2961,9 @@ pub(crate) async fn coordinator_sweep(
                 .chain(held.iter().map(String::as_str))
                 .collect();
             {
-                let mut state = headroom_state().lock().unwrap_or_else(|e| e.into_inner());
+                let mut state = headroom_state()
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 for m in &members {
                     let active = active_by_session
                         .get(m.session_id.as_str())
@@ -2982,7 +2988,9 @@ pub(crate) async fn coordinator_sweep(
                     let cap_u = cap as usize;
                     let target = cap_u + 1;
                     let to_wake: Vec<StoredSwarmMember> = {
-                        let mut state = headroom_state().lock().unwrap_or_else(|e| e.into_inner());
+                        let mut state = headroom_state()
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
                         let busy_builders = count_active_launchers(
                             &members,
                             &busy_refs,
@@ -3066,7 +3074,9 @@ pub(crate) async fn coordinator_sweep(
 
             if past_grace && enough_time_left {
                 let idle_candidate: Option<StoredSwarmMember> = {
-                    let mut state = headroom_state().lock().unwrap_or_else(|e| e.into_inner());
+                    let mut state = headroom_state()
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     let last_nudge = state
                         .swarm_last_idle_nudge
                         .get(&swarm.id)

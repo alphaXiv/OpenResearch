@@ -445,8 +445,8 @@ pub struct JobState {
 /// launched under another workspace or environment.
 pub async fn inspect_job(sandbox_id: &str) -> Result<Option<JobState>> {
     let out = launcher_capture(&["status", sandbox_id], None, None, None).await?;
-    let v: Value = serde_json::from_slice(&out)
-        .map_err(|e| anyhow!("Unreadable modal status output: {}", e))?;
+    let v: Value =
+        serde_json::from_slice(&out).map_err(|e| anyhow!("Unreadable modal status output: {e}"))?;
     if v["missing"] == true {
         return Ok(None);
     }
@@ -466,8 +466,8 @@ pub async fn inspect_job(sandbox_id: &str) -> Result<Option<JobState>> {
 
 pub async fn hourly_price(resources: &ModalResources) -> Result<crate::store::Quote> {
     let out = launcher_capture(&["rates"], None, Some(Duration::from_secs(60)), None).await?;
-    let rates: HashMap<String, String> = serde_json::from_slice(&out)
-        .map_err(|e| anyhow!("Unreadable modal rates output: {}", e))?;
+    let rates: HashMap<String, String> =
+        serde_json::from_slice(&out).map_err(|e| anyhow!("Unreadable modal rates output: {e}"))?;
     Ok(crate::store::Quote {
         amount_micros: sandbox_hourly_micros(&rates, resources)?,
         per: crate::store::Per::Hour,
@@ -491,7 +491,7 @@ pub async fn billed_by_app(since: i64) -> Result<HashMap<String, u64>> {
     )
     .await?;
     let billed: HashMap<String, String> = serde_json::from_slice(&out)
-        .map_err(|e| anyhow!("Unreadable modal billing output: {}", e))?;
+        .map_err(|e| anyhow!("Unreadable modal billing output: {e}"))?;
     billed
         .into_iter()
         .map(|(app, cost)| {
@@ -547,8 +547,8 @@ fn sandbox_hourly_micros(
 
 pub async fn cancel_job(sandbox_id: &str) -> Result<bool> {
     let out = launcher_capture(&["cancel", sandbox_id], None, None, None).await?;
-    let v: Value = serde_json::from_slice(&out)
-        .map_err(|e| anyhow!("Unreadable modal cancel output: {}", e))?;
+    let v: Value =
+        serde_json::from_slice(&out).map_err(|e| anyhow!("Unreadable modal cancel output: {e}"))?;
     Ok(v["missing"] != true)
 }
 
@@ -609,12 +609,7 @@ pub async fn stream_logs(
         };
         let (from, data) = match tokio::time::timeout(idle, frame).await {
             Err(_) => return Ok(false),
-            Ok(Err(e)) => {
-                return Err(anyhow!(
-                    "Could not read the Modal log launcher output: {}",
-                    e
-                ))
-            }
+            Ok(Err(e)) => return Err(anyhow!("Could not read the Modal log launcher output: {e}")),
             Ok(Ok(Some(frame))) => frame,
             Ok(Ok(None)) => {
                 let status = child.wait().await?;

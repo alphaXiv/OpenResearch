@@ -1926,7 +1926,7 @@ async fn proxy_request(
     let path = request
         .uri()
         .path_and_query()
-        .map(|value| value.as_str())
+        .map(axum::http::uri::PathAndQuery::as_str)
         .unwrap_or("/");
     let url = format!("{origin}{path}");
     let method = request.method().clone();
@@ -2536,14 +2536,9 @@ pub(crate) async fn remote_install_paths(
          data_root=${{ORX_DATA_DIR:-${{XDG_DATA_HOME:-$HOME/.local/share}}/openresearch}}; \
          cache_root=${{ORX_CACHE_DIR:-$HOME/.cache/openresearch}}; \
          settings_root=${{XDG_CONFIG_HOME:-$HOME/.config}}; \
-         printf '{}%s\n{}%s/bin/orx\n{}%s/orx.db\n{}%s/repos\n{}%s/openresearch/settings.json\n' \
+         printf '{REMOTE_USER_MARKER}%s\n{REMOTE_INSTALL_PATH_MARKER}%s/bin/orx\n{REMOTE_DATABASE_PATH_MARKER}%s/orx.db\n{REMOTE_CACHE_PATH_MARKER}%s/repos\n{REMOTE_SETTINGS_PATH_MARKER}%s/openresearch/settings.json\n' \
          \"$(id -un)\" \"$(abs_path \"$cargo_root\")\" \"$(abs_path \"$data_root\")\" \
          \"$(abs_path \"$cache_root\")\" \"$(abs_path \"$settings_root\")\"",
-        REMOTE_USER_MARKER,
-        REMOTE_INSTALL_PATH_MARKER,
-        REMOTE_DATABASE_PATH_MARKER,
-        REMOTE_CACHE_PATH_MARKER,
-        REMOTE_SETTINGS_PATH_MARKER,
     ));
     let output = crate::jobs::ssh::direct_run(target, &probe, None)
         .await
@@ -2617,21 +2612,15 @@ fn remote_orx_probe(resolve_candidate: &str) -> String {
          if [ -n \"$owner\" ] && [ -z \"$unsafe\" ]; then \
          v=$(\"$p\" --version 2>/dev/null || true); \
          b=$(\"$p\" --no-telemetry version --build-id 2>/dev/null || true); \
-         printf '%s\\n' \"$p\" | orx_probe_emit '{}'; \
-         printf '%s\\n' \"$v\" | orx_probe_emit '{}'; \
-         printf '%s\\n' \"$b\" | orx_probe_emit '{}'; \
+         printf '%s\\n' \"$p\" | orx_probe_emit '{REMOTE_PATH_MARKER}'; \
+         printf '%s\\n' \"$v\" | orx_probe_emit '{REMOTE_VERSION_MARKER}'; \
+         printf '%s\\n' \"$b\" | orx_probe_emit '{REMOTE_BUILD_MARKER}'; \
          else \
-         printf '%s\\n' \"$p\" | orx_probe_emit '{}'; \
-         if [ -z \"$owner\" ]; then printf '%s\\n' \"$p\" | orx_probe_emit '{}'; fi; \
+         printf '%s\\n' \"$p\" | orx_probe_emit '{REMOTE_REJECTED_MARKER}'; \
+         if [ -z \"$owner\" ]; then printf '%s\\n' \"$p\" | orx_probe_emit '{REMOTE_REJECTED_OWNER_MARKER}'; fi; \
          if [ -n \"$unsafe\" ]; then \
-         printf '%s\\n' \"$unsafe\" | orx_probe_emit '{}'; \
+         printf '%s\\n' \"$unsafe\" | orx_probe_emit '{REMOTE_REJECTED_WRITABLE_MARKER}'; \
          fi; fi; fi",
-        REMOTE_PATH_MARKER,
-        REMOTE_VERSION_MARKER,
-        REMOTE_BUILD_MARKER,
-        REMOTE_REJECTED_MARKER,
-        REMOTE_REJECTED_OWNER_MARKER,
-        REMOTE_REJECTED_WRITABLE_MARKER,
     )
 }
 

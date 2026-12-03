@@ -2144,9 +2144,9 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
                     if let Some(state) = part.state.as_mut() {
                         state.status = if is_error { "error" } else { "completed" }.into();
                         if is_error {
-                            state.error = Some(text.clone());
+                            state.error = Some(text);
                         } else {
-                            state.output = Some(text.clone());
+                            state.output = Some(text);
                         }
                     }
                 }
