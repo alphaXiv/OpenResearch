@@ -199,7 +199,7 @@ async fn handle_connection(
         .filter_map(|pair| pair.split_once('='))
         .map(|(key, value)| {
             let decoded = urlencoding::decode(value)
-                .map(|c| c.into_owned())
+                .map(std::borrow::Cow::into_owned)
                 .unwrap_or_else(|_| value.to_string());
             (key.to_string(), decoded)
         })

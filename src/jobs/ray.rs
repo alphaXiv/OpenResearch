@@ -221,7 +221,7 @@ pub async fn preflight(address: &str) -> Result<Option<String>> {
     Ok(body
         .get("ray_version")
         .and_then(|v| v.as_str())
-        .map(|s| s.to_string()))
+        .map(std::string::ToString::to_string))
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]

@@ -462,7 +462,7 @@ pub(crate) fn mutate_settings<F: FnOnce(&mut Settings)>(f: F) -> std::io::Result
     let _guard = SETTINGS_LOCK
         .get_or_init(|| std::sync::Mutex::new(()))
         .lock()
-        .unwrap_or_else(|e| e.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     // Best-effort cross-process lock; held for the critical section below.
     // (`settings_flock` owns the file handle; `_flock` is the write guard that
     // borrows it — both must live to end of scope for the lock to hold.)

@@ -325,7 +325,7 @@ pub(super) fn family(line: &str) -> Option<String> {
     for word in lower.split(|c: char| c.is_whitespace()) {
         let bare = word.trim_matches(|c: char| !c.is_alphanumeric());
         let numberish = bare.chars().any(|c| c.is_ascii_digit())
-            && (bare.chars().filter(|c| c.is_ascii_digit()).count() * 2 >= bare.len()
+            && (bare.chars().filter(char::is_ascii_digit).count() * 2 >= bare.len()
                 || bare.starts_with("0x"));
         if numberish || bare.len() > 24 {
             if !in_token {

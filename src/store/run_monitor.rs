@@ -140,7 +140,7 @@ impl Store {
         let mut lock = stop
             .map(|_| open_lifecycle_lock_at(&self.run_lock_path(CANCEL_LOCK, run_id)?))
             .transpose()?;
-        let _guard = lock.as_mut().map(|lock| lock.write()).transpose()?;
+        let _guard = lock.as_mut().map(fd_lock::RwLock::write).transpose()?;
         let tx = self.begin_immediate()?;
         let contact = tx
             .query_row(

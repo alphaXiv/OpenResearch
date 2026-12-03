@@ -117,7 +117,7 @@ pub struct BackendDescriptor {
 
 impl BackendDescriptor {
     pub fn parse(json: &str) -> Result<Self> {
-        serde_json::from_str(json).map_err(|e| anyhow!("Unreadable backend descriptor: {}", e))
+        serde_json::from_str(json).map_err(|e| anyhow!("Unreadable backend descriptor: {e}"))
     }
 
     pub fn k8s_ref(&self) -> Result<(&str, &str)> {

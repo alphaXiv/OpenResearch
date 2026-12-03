@@ -75,7 +75,7 @@ fn insert_local_project(conn: &rusqlite::Connection, p: &LocalProject) -> Result
         params![
             p.id, p.name, p.slug, p.github_owner, p.github_repo,
             p.github_sync_enabled, p.baseline_branch, p.repo_path, p.run_command, p.paper_id,
-            p.created_at, p.updated_at, p.icon.as_ref().map(|icon| icon.to_string()), p.proposal,
+            p.created_at, p.updated_at, p.icon.as_ref().map(std::string::ToString::to_string), p.proposal,
         ],
     )?;
     Ok(())
@@ -110,7 +110,7 @@ impl Store {
                 project.paper_id,
                 project.created_at,
                 project.updated_at,
-                project.icon.as_ref().map(|icon| icon.to_string()),
+                project.icon.as_ref().map(std::string::ToString::to_string),
                 project.proposal,
             ],
         )?;
@@ -439,7 +439,7 @@ impl Store {
                 run_command.is_some(),
                 run_command.flatten(),
                 icon.is_some(),
-                icon.flatten().map(|icon| icon.to_string()),
+                icon.flatten().map(std::string::ToString::to_string),
                 now_ms(),
             ],
         )?;

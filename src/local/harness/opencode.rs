@@ -519,7 +519,9 @@ fn add_source<'a>(
 
 pub(crate) fn delete_found_provider(id: &str) -> Result<()> {
     static REWRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _lock = REWRITE.lock().unwrap_or_else(|error| error.into_inner());
+    let _lock = REWRITE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let (layers, unread) = user_configs();
     if let Some(problem) = unread.into_iter().next() {
         return Err(anyhow!("{problem}"));

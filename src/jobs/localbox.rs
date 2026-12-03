@@ -240,7 +240,7 @@ pub fn cancel_job(dir: &Path) -> Result<()> {
     #[cfg(not(windows))]
     {
         let pid = std::fs::read_to_string(dir.join("pid"))
-            .map_err(|e| anyhow!("Could not read the run's pid: {}", e))?;
+            .map_err(|e| anyhow!("Could not read the run's pid: {e}"))?;
         let pid = pid.trim().to_string();
         if !run_alive(dir, &pid) {
             return Ok(());
@@ -346,7 +346,7 @@ pub fn hardware_info() -> LocalHardware {
         os_name: os_name(&cmd),
         laptop: laptop(&cmd, model.as_deref()),
         model,
-        cpu_count: std::thread::available_parallelism().map_or(0, |n| n.get()),
+        cpu_count: std::thread::available_parallelism().map_or(0, std::num::NonZero::get),
         mem_bytes,
         gpus: cmd(
             "nvidia-smi",

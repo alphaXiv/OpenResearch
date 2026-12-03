@@ -20,7 +20,7 @@ pub(super) fn check_reader_floor(conn: &Connection) -> Result<()> {
             )
             .optional()?;
         if let Some(floor) = floor.filter(|floor| *floor > 1) {
-            return Err(anyhow!("This database requires a newer OpenResearch reader (min_reader_version {}). Update orx before opening it.", floor));
+            return Err(anyhow!("This database requires a newer OpenResearch reader (min_reader_version {floor}). Update orx before opening it."));
         }
     }
     Ok(())

@@ -1401,7 +1401,7 @@ async fn run_cli() {
             let commands = command
                 .get_subcommands()
                 .filter(|command| !command.is_hide_set())
-                .map(|command| command.get_name())
+                .map(clap::Command::get_name)
                 .collect::<Vec<_>>()
                 .join(", ");
             let hint = format!("Available commands: {commands}. Run `{path} --help` for usage.");
@@ -1512,7 +1512,7 @@ async fn run_cli() {
     session.finish(result.is_ok()).await;
 
     if let Err(err) = result {
-        eprintln!("{}", err);
+        eprintln!("{err}");
         show_error_dialog(&err.to_string());
         // sysexits' EX_TEMPFAIL: the app's sign-in dialog says to try again in a moment.
         let code = if err.is::<client::AlphaXivUnavailable>() {
@@ -1718,7 +1718,7 @@ async fn dispatch(command: Command) -> error::Result<()> {
     let lifecycle_lock = uses_lock.then(store::open_lifecycle_lock).transpose()?;
     let _lifecycle_guard = lifecycle_lock
         .as_ref()
-        .map(|lock| lock.read())
+        .map(fd_lock::RwLock::read)
         .transpose()?;
 
     match command {

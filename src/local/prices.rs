@@ -146,7 +146,7 @@ pub(crate) fn current() -> Option<Arc<PriceList>> {
     };
     let mut loaded = LOADED
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some((at, list)) = &*loaded {
         if *at == modified {
             return Some(list.clone());

@@ -1,7 +1,7 @@
 import { Popover } from "@base-ui/react/popover";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, ChevronUp, Play, Square, Timer } from "lucide-react";
-import { useContext, useEffect, useMemo, useState } from "react";
+import { Bot, ChevronDown, ChevronUp, Cpu, Play, Square, Timer } from "lucide-react";
+import { useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { AgentSelection, Harness, SwarmControlOptions, SwarmDetail, SwarmMember, SwarmShownRun } from "../../api";
 import { autoDir, fmtClock } from "../../i18n";
 import { m } from "../../paraglide/messages.js";
@@ -82,7 +82,8 @@ export function SwarmDock({
   const workspace = useWorkspace();
   const { portalContainer } = useContext(WorkspaceDomContext);
   const { data: harnesses = EMPTY_HARNESSES } = useQuery(workspace.queries.getHarnessesQuery());
-  const { swarm, members, posts, spentUsd, shownRuns } = detail;
+  const { swarm, members, posts, shownRuns } = detail;
+  const spend = detail.spend ?? { agentsUsd: detail.spentUsd, computeUsd: 0, agentsBilled: false, computeBilled: false };
 
   const [now, setNow] = useState(() => Date.now());
   const [trackerOpen, setTrackerOpen] = useState(false);
@@ -559,12 +560,26 @@ export function SwarmDock({
             </Popover.Portal>
           </Popover.Root>
         )}
-        <SwarmSpendPill
-          spentUsd={spentUsd}
-          limitUsd={swarm.config.spendLimitUsd ?? null}
-          disabled={controlling || starting}
-          onChange={(limitUsd) => runControl("limits", limitUsd === null ? { clearSpendLimit: true } : { spendLimitUsd: limitUsd })}
-        />
+        {(spend.agentsBilled || swarm.config.spendLimitUsd != null) && (
+          <SwarmSpendPill
+            label={m.swarm_setup_agent_spend()}
+            icon={<Bot size={12} aria-hidden="true" />}
+            spentUsd={spend.agentsUsd}
+            limitUsd={swarm.config.spendLimitUsd ?? null}
+            disabled={controlling || starting}
+            onChange={(limitUsd) => runControl("limits", limitUsd === null ? { clearSpendLimit: true } : { spendLimitUsd: limitUsd })}
+          />
+        )}
+        {(spend.computeBilled || swarm.config.computeSpendLimitUsd != null) && (
+          <SwarmSpendPill
+            label={m.swarm_setup_compute_spend()}
+            icon={<Cpu size={12} aria-hidden="true" />}
+            spentUsd={spend.computeUsd}
+            limitUsd={swarm.config.computeSpendLimitUsd ?? null}
+            disabled={controlling || starting}
+            onChange={(limitUsd) => runControl("limits", limitUsd === null ? { clearComputeSpendLimit: true } : { computeSpendLimitUsd: limitUsd })}
+          />
+        )}
       </div>
       </div>
 
@@ -578,12 +593,16 @@ export function SwarmDock({
 }
 
 function SwarmSpendPill({
+  label,
+  icon,
   spentUsd,
   limitUsd,
   disabled,
   onChange,
 }: {
-  spentUsd: number;
+  label: string;
+  icon: ReactNode;
+  spentUsd: number | null;
   limitUsd: number | null;
   disabled: boolean;
   onChange: (limitUsd: number | null) => Promise<void>;
@@ -592,7 +611,8 @@ function SwarmSpendPill({
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
 
-  const summary = limitUsd === null ? formatUsd(spentUsd) : `${formatUsd(spentUsd)} / ${formatUsd(limitUsd)}`;
+  const spent = spentUsd === null ? m.swarm_spend_checking() : formatUsd(spentUsd);
+  const summary = limitUsd === null ? spent : `${spent} / ${formatUsd(limitUsd)}`;
   const draftUsd = Number(draft);
   const draftValid = draft.trim() !== "" && Number.isFinite(draftUsd) && draftUsd > 0;
 
@@ -615,11 +635,12 @@ function SwarmSpendPill({
             size="small"
             variant="ghost"
             disabled={disabled}
-            aria-label={`${m.swarm_setup_spend()}: ${summary}`}
-            className="h-7 px-1.5 font-mono text-xs text-subtext tabular-nums [&:hover:not(:disabled)]:bg-hover-muted"
+            aria-label={`${label}: ${summary}`}
+            className="h-7 gap-1 px-1.5 font-mono text-xs text-subtext tabular-nums [&:hover:not(:disabled)]:bg-hover-muted"
           />
         }
       >
+        {icon}
         {summary}
       </Popover.Trigger>
       <Popover.Portal container={portalContainer}>
@@ -632,8 +653,8 @@ function SwarmSpendPill({
               }}
             >
               <div className="flex items-baseline justify-between gap-2">
-                <span className="text-xs font-medium text-text">{m.swarm_setup_spend()}</span>
-                <span className="font-mono text-2xs text-subtext tabular-nums">{m.swarm_spent({ amount: formatUsd(spentUsd) })}</span>
+                <span className="text-xs font-medium text-text">{label}</span>
+                <span className="font-mono text-2xs text-subtext tabular-nums">{spentUsd === null ? m.swarm_spend_checking() : m.swarm_spent({ amount: formatUsd(spentUsd) })}</span>
               </div>
               <div className="mt-2.5 flex items-center gap-1.5">
                 <span className="text-xs font-medium text-subtext">$</span>

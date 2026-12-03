@@ -466,7 +466,7 @@ impl Store {
             )?),
             _ => None,
         };
-        let _guard = lock.as_mut().map(|lock| lock.write()).transpose()?;
+        let _guard = lock.as_mut().map(fd_lock::RwLock::write).transpose()?;
         let tx = self.begin_immediate()?;
         for (index, choice) in choices.iter().enumerate() {
             let flag = choice.body["flagId"].as_str().unwrap_or_default();
