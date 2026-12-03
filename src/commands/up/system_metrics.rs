@@ -830,6 +830,7 @@ fn sample_windows() -> Result<SystemMetrics> {
     let mut mem_total_bytes = 0u64;
     let mut mem_used_bytes = 0u64;
     let mut mem_avail_bytes = None;
+    // SAFETY: MEMORYSTATUSEX is plain data, so all-zero bytes are a valid value.
     let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
     status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
     // SAFETY: properly sized MEMORYSTATUSEX struct.
