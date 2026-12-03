@@ -1,80 +1,72 @@
+use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
+use crate::commands::up::cli::{self, Caller, Command, Reply};
 use crate::error::{anyhow, Result};
-use crate::plane::{resolve_experiment, resolve_project};
+use crate::plane::local_plane::ApiClient;
+use crate::plane::Run;
 use crate::store::Store;
 use crate::{ExpCommand, ViewCommand};
 
 pub async fn run(args: crate::ExpArgs) -> Result<()> {
-    let args = match args.command {
-        ExpCommand::Run(run) if run.estimate => {
-            return super::exp_estimate::run(&Store::open_for_reading()?, *run).await;
-        }
-        command => crate::ExpArgs { command },
-    };
-    if let ExpCommand::View { command } = args.command {
-        return view(command).await;
-    }
-    if let ExpCommand::Abandon { run } = &args.command {
-        return crate::plane::local_plane::ApiClient::discover()
-            .await?
-            .abandon(run)
-            .await;
-    }
-    if let ExpCommand::Flag {
-        run,
-        flag,
-        keep,
-        stop,
-        reason,
-        ..
-    } = &args.command
-    {
-        let choice = match (keep, stop) {
-            (true, _) => "keep",
-            (_, true) => "stop",
-            _ => "ask",
+    let archive = |exp_id, ancestors, only, archived| {
+        use crate::local::experiments::ArchiveDirection;
+        let direction = if ancestors {
+            ArchiveDirection::Ancestors
+        } else if only {
+            ArchiveDirection::Only
+        } else {
+            ArchiveDirection::Descendants
         };
-        return crate::plane::local_plane::ApiClient::discover()
-            .await?
-            .flag(run, flag, choice, reason.as_deref())
-            .await;
-    }
-    if let ExpCommand::Wait {
-        exp_id,
-        project,
-        timeout,
-        interval,
-    } = args.command
-    {
-        return wait(exp_id, project, timeout, interval).await;
-    }
-    let mut store = match &args.command {
-        ExpCommand::Status { .. }
-        | ExpCommand::Desc {
-            set: None,
-            stdin: false,
-            ..
-        } => Store::open_for_reading()?,
-        _ => Store::open()?,
+        Command::ExpArchive {
+            exp_id,
+            direction,
+            archived,
+        }
     };
-    match args.command {
+    let command = match args.command {
+        ExpCommand::Run(run) if run.estimate => Command::ExpEstimate(run),
+        ExpCommand::Run(run) => return ApiClient::discover().await?.launch(*run).await,
+        ExpCommand::View { command } => return view(command).await,
+        ExpCommand::Abandon { run } => return ApiClient::discover().await?.abandon(&run).await,
+        ExpCommand::Flag {
+            run,
+            flag,
+            keep,
+            stop,
+            reason,
+            ..
+        } => {
+            let choice = match (keep, stop) {
+                (true, _) => "keep",
+                (_, true) => "stop",
+                _ => "ask",
+            };
+            return ApiClient::discover()
+                .await?
+                .flag(&run, &flag, choice, reason.as_deref())
+                .await;
+        }
+        ExpCommand::Wait {
+            exp_id,
+            project,
+            timeout,
+            interval: _,
+        } => return wait(exp_id, project, timeout).await,
         ExpCommand::Archive {
             exp_id,
             ancestors,
             only,
-            descendants,
             ..
-        } => archive(&mut store, &exp_id, ancestors, only, descendants, true),
+        } => archive(exp_id, ancestors, only, true),
         ExpCommand::Unarchive {
             exp_id,
             ancestors,
             only,
-            descendants,
             ..
-        } => archive(&mut store, &exp_id, ancestors, only, descendants, false),
-        ExpCommand::Delete { exp_id } => delete(&store, &exp_id),
-        ExpCommand::Move { exp_id, parent, .. } => reparent(&store, &exp_id, parent.as_deref()),
+        } => archive(exp_id, ancestors, only, false),
+        ExpCommand::Delete { exp_id } => Command::ExpDelete { exp_id },
+        ExpCommand::Move { exp_id, parent, .. } => Command::ExpMove { exp_id, parent },
         ExpCommand::Status {
             exp_id,
             scheduler,
@@ -82,50 +74,298 @@ pub async fn run(args: crate::ExpArgs) -> Result<()> {
             json,
         } => {
             crate::local::chat::record_chat_target("experiments", &exp_id);
-            resolve_experiment(store, &exp_id)?
-                .experiment_status(scheduler, run.as_deref(), json)
-                .await
+            Command::ExpStatus {
+                exp_id,
+                scheduler,
+                run,
+                json,
+            }
         }
         ExpCommand::Desc { exp_id, set, stdin } => {
             crate::local::chat::record_chat_target("experiments", &exp_id);
-            resolve_experiment(store, &exp_id)?
-                .experiment_desc(set, stdin)
-                .await
-        }
-        ExpCommand::Run(run_args) => {
-            let run_args = *run_args;
-            resolve_experiment(store, &run_args.exp_id)?
-                .launch(run_args)
-                .await
+            let set = match crate::plane::DescInput::resolve(set, stdin).await? {
+                crate::plane::DescInput::Set(text) => Some(text),
+                crate::plane::DescInput::Get => None,
+            };
+            Command::ExpDesc { exp_id, set }
         }
         ExpCommand::Cancel {
             exp_id,
             run,
             reason,
-        } => match exp_id {
-            Some(exp_id) => {
-                resolve_experiment(store, &exp_id)?
-                    .cancel(run.as_deref(), reason.as_deref())
-                    .await
-            }
-            None => {
-                crate::plane::local_plane::ApiClient::discover()
-                    .await?
-                    .cancel(None, run.as_deref(), reason.as_deref())
-                    .await
-            }
-        },
-        ExpCommand::Wake { exp_id } => wake(&store, &exp_id),
-        ExpCommand::Revise { exp_id, run } => {
-            resolve_experiment(store, &exp_id)?.revise(&run).await
+        } => {
+            return ApiClient::discover()
+                .await?
+                .cancel(exp_id.as_deref(), run.as_deref(), reason.as_deref())
+                .await
         }
-        ExpCommand::Wait { .. }
-        | ExpCommand::Abandon { .. }
-        | ExpCommand::Flag { .. }
-        | ExpCommand::View { .. } => {
-            unreachable!("handled above")
+        ExpCommand::Wake { exp_id } => Command::ExpWake { exp_id },
+        ExpCommand::Revise { exp_id, run } => {
+            return ApiClient::discover().await?.revise(&exp_id, &run).await
+        }
+    };
+    cli::ask(command).await?;
+    Ok(())
+}
+
+pub(crate) async fn status(
+    store: &Store,
+    exp_id: &str,
+    scheduler: bool,
+    run_id: Option<&str>,
+    json: bool,
+    reply: &mut Reply,
+) -> Result<()> {
+    let exp = &crate::local::resolve::resolve_experiment(store, exp_id)?;
+    let runs = store.list_runs_by_experiment(&exp.id)?;
+    let selected = match run_id {
+        Some(id) => Some(
+            runs.iter()
+                .find(|run| run.id == id)
+                .ok_or_else(|| anyhow!("Run {id} does not belong to experiment {}", exp.id))?,
+        ),
+        None => runs
+            .iter()
+            .find(|run| matches!(run.status.as_str(), "submitting" | "starting" | "running"))
+            .or_else(|| runs.first()),
+    };
+    let monitor = match selected {
+        Some(row) => Some(run_monitor(store, row, reply)?),
+        None => None,
+    };
+    if json {
+        use serde_json::{json, Value};
+
+        let monitor = monitor.as_ref().unwrap_or(&Value::Null);
+        if let Some(run) = selected.filter(|_| monitor["availability"]["state"] == "unavailable") {
+            let reason = monitor["availability"]["reason"]
+                .as_str()
+                .unwrap_or("The monitor is unavailable.");
+            return Err(anyhow!("Run {}: {reason}", run.id));
+        }
+        let progress = &monitor["progress"];
+        let stage =
+            monitor["phases"]
+                .as_array()
+                .and_then(|phases| match progress["phase"].as_u64() {
+                    Some(index) => phases.get(index as usize),
+                    None => phases.last(),
+                });
+        let progress = progress.is_object().then(|| {
+            json!({
+                "done": progress["done"],
+                "of": stage.and_then(|stage| stage.get("of")),
+                "unit": stage.and_then(|stage| stage.get("unit")),
+                "whole": progress["whole"],
+            })
+        });
+        let estimate = &monitor["estimate"];
+        let estimate = estimate.is_object().then(|| {
+            json!({
+                "loMs": estimate["loMs"], "midMs": estimate["midMs"], "hiMs": estimate["hiMs"],
+                "at": estimate["at"], "pending": estimate["pending"], "floor": estimate["floor"],
+                "untimed": estimate["untimed"].as_array().map_or(&[][..], Vec::as_slice),
+            })
+        });
+        let flags: Vec<_> = monitor["flags"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|flag| json!({"id": flag["id"], "state": flag["state"], "text": flag["text"]}))
+            .collect();
+        let status = json!({
+            "experimentId": exp.id,
+            "runId": selected.map(|run| &run.id),
+            "status": selected.map(|run| &run.status),
+            "stage": stage.and_then(|stage| stage["name"].as_str()).filter(|name| !name.is_empty()),
+            "progress": progress,
+            "latest": monitor["latest"].as_object().cloned().unwrap_or_default(),
+            "estimate": estimate,
+            "flags": flags,
+        });
+        writeln!(reply.out, "{}", serde_json::to_string_pretty(&status)?)?;
+        return Ok(());
+    }
+    let out = &mut reply.out;
+    writeln!(out, "{}  [local]", exp.display_name())?;
+    writeln!(out, "  id:       {}", exp.id)?;
+    writeln!(out, "  branch:   {}", exp.branch_name)?;
+    if exp.archived {
+        writeln!(out, "  archived: yes")?;
+    }
+    match &exp.parent_experiment_id {
+        Some(parent_id) => match store.get_local_experiment(parent_id)? {
+            Some(parent) => writeln!(
+                out,
+                "  parent:   {} (branch {})",
+                parent_id, parent.branch_name
+            )?,
+            None => writeln!(out, "  parent:   {}", parent_id)?,
+        },
+        None => writeln!(out, "  parent:   — (root experiment)")?,
+    }
+    let project = store.get_local_project(&exp.project_id)?;
+    let project_command = project.as_ref().and_then(|p| p.run_command.as_deref());
+    match crate::local::experiments::effective_run_command(exp, project_command) {
+        Some(cmd) if !exp.run_command.trim().is_empty() => writeln!(out, "  command:  {cmd}")?,
+        Some(cmd) => writeln!(out, "  command:  {cmd} (project default)")?,
+        None => writeln!(
+            out,
+            "  command:  — (not set — `orx project edit {} --run-command '<cmd>'`)",
+            exp.project_id
+        )?,
+    }
+
+    match runs.first() {
+        Some(r) => {
+            let state = store.engine_run_state(&r.id)?;
+            let run = Run::from_store(store, r)?;
+            let commit = run
+                .commit_sha
+                .as_deref()
+                .map(|s| s.chars().take(7).collect::<String>())
+                .unwrap_or_else(|| "—".to_string());
+            let state_prefix = if selected.is_some_and(|selected| selected.id == run.id) {
+                String::new()
+            } else {
+                format!("{}, ", run.display_status())
+            };
+            let ran = if run.never_started() {
+                "never started".to_owned()
+            } else {
+                format!("ran {}", crate::output::format_duration(run.duration_secs))
+            };
+            writeln!(
+                out,
+                "  last run: {} ({}commit {}, {ran}, updated {})",
+                run.id, state_prefix, commit, run.updated_display
+            )?;
+            for detail in [run.waiting_detail(), run.contact_detail()]
+                .into_iter()
+                .flatten()
+            {
+                writeln!(out, "  {detail}")?;
+            }
+            if let Some(next) = run.next_step() {
+                writeln!(out, "  {next}")?;
+            }
+            let launch = state.and_then(|state| state.launch);
+            let backend = crate::store::public_backend(&r.backend_json, launch.as_ref())
+                .map(|backend| backend.to_string())
+                .unwrap_or_default();
+            if let Ok(backend) = crate::jobs::BackendDescriptor::parse(&backend) {
+                if backend.kind == "slurm_job" {
+                    writeln!(
+                        out,
+                        "  requested time limit: {}",
+                        backend
+                            .timeout_secs
+                            .map(|s| format!("{s}s"))
+                            .unwrap_or_else(|| "unknown (older run or cluster default)".into())
+                    )?;
+                    if backend.job_id.is_some() {
+                        writeln!(out, "  {}", crate::local::slurm::status_resources(&backend))?;
+                    }
+                    if let Some(error) = backend.monitoring_error.as_deref() {
+                        writeln!(out, "  {error}")?;
+                    }
+                    if scheduler {
+                        match backend.slurm_ref() {
+                            Ok((host, job_id)) => match tokio::time::timeout(
+                                Duration::from_secs(15),
+                                crate::jobs::slurm::diagnostics(host, job_id),
+                            )
+                            .await
+                            {
+                                Ok(Ok(details)) => writeln!(out, "  scheduler: {details}")?,
+                                Ok(Err(error)) => writeln!(out, "  scheduler: unknown ({error})")?,
+                                Err(_) => writeln!(out, "  scheduler: unknown (query timed out)")?,
+                            },
+                            Err(_) => writeln!(out, "  scheduler: unknown (job not submitted)")?,
+                        }
+                    }
+                }
+            }
+            if let Some(detail) = run.failure_detail() {
+                writeln!(out, "  {detail}")?;
+            }
+            if let Some(sha) = &run.commit_sha {
+                writeln!(out, "  commit:   {}", sha)?;
+            }
+        }
+        None => writeln!(out, "  last run: — (never run)")?,
+    }
+    for older in runs.iter().skip(1) {
+        let run = Run::from_store(store, older)?;
+        if matches!(run.contact, crate::store::Contact::Stopping { .. })
+            || run.cancel_unconfirmed.is_some()
+        {
+            writeln!(out, "  run {}: {}", run.id, run.display_status())?;
+        } else {
+            for detail in [run.waiting_detail(), run.contact_detail(), run.next_step()]
+                .into_iter()
+                .flatten()
+            {
+                writeln!(out, "  run {}: {detail}", run.id)?;
+            }
+        }
+        if !matches!(older.status.as_str(), "starting" | "running") {
+            continue;
+        }
+        let error = crate::jobs::BackendDescriptor::parse(&older.backend_json)
+            .ok()
+            .and_then(|backend| backend.monitoring_error);
+        if let Some(error) = error {
+            writeln!(out, "  older live run {}: {error}", older.id)?;
         }
     }
+    if let Some(text) = monitor.as_ref().and_then(|m| m["statusText"].as_str()) {
+        writeln!(out, "{text}")?;
+    }
+    Ok(())
+}
+
+fn run_monitor(
+    store: &Store,
+    run: &crate::store::StoredRun,
+    reply: &mut Reply,
+) -> Result<serde_json::Value> {
+    match crate::engine::monitor::monitor(store, run) {
+        Ok((_, monitor)) => Ok(crate::engine::monitor::bounded(monitor)),
+        Err(error) => {
+            writeln!(
+                reply.err,
+                "orx up could not read run {}'s monitor ({error:#}); reading it from disk.",
+                run.id
+            )?;
+            crate::engine::monitor::offline(store, run, crate::store::now_ms())
+        }
+    }
+}
+
+pub(crate) fn desc(
+    store: &Store,
+    exp_id: &str,
+    set: Option<String>,
+    reply: &mut Reply,
+) -> Result<()> {
+    let mut exp = crate::local::resolve::resolve_experiment(store, exp_id)?;
+    match set {
+        Some(description) => {
+            exp.description = Some(description);
+            store.update_local_experiment(&exp)?;
+            writeln!(reply.out, "\u{2713} Description saved.")?;
+        }
+        None => match exp.description.as_deref().filter(|d| !d.trim().is_empty()) {
+            Some(d) => writeln!(reply.out, "{d}")?,
+            None => writeln!(
+                reply.err,
+                "No description set. Add one with `orx exp desc {} --set \"…\"`.",
+                exp.id
+            )?,
+        },
+    }
+    Ok(())
 }
 
 async fn view(command: ViewCommand) -> Result<()> {
@@ -237,68 +477,17 @@ async fn view(command: ViewCommand) -> Result<()> {
             Ok(())
         }
         ViewCommand::Get { exp_id, json } => {
-            let store = Store::open_for_reading()?;
-            let described =
-                crate::engine::view::described(&store, &exp_id).map_err(
-                    |refusal| match refusal {
-                        crate::engine::view::Refusal::Missing(message)
-                        | crate::engine::view::Refusal::Invalid(message)
-                        | crate::engine::view::Refusal::Changed(message)
-                        | crate::engine::view::Refusal::Failed(message) => anyhow!("{message}"),
-                    },
-                )?;
-            if json {
-                println!("{}", serde_json::to_string_pretty(&described)?);
-                return Ok(());
-            }
-            match described["markup"].as_str() {
-                Some(markup) => print!("{markup}"),
-                None => {
-                    println!("No view set for {exp_id}. OpenResearch draws a default from its first signal:\n");
-                    print!("{}", described["derived"].as_str().unwrap_or_default());
-                }
-            }
-            if described["patterns"]
-                .as_array()
-                .is_some_and(|p| !p.is_empty())
-            {
-                println!(
-                    "\nPatterns:\n{}",
-                    serde_json::to_string_pretty(&described["patterns"])?
-                );
-            }
-            let config: serde_json::Map<String, serde_json::Value> =
-                ["plan", "rules", "brief", "watch"]
-                    .into_iter()
-                    .filter(|key| {
-                        described[*key].as_array().is_some_and(|p| !p.is_empty())
-                            || described[*key].is_object()
-                    })
-                    .map(|key| (key.to_owned(), described[key].clone()))
-                    .collect();
-            if !config.is_empty() {
-                println!("\nConfig:\n{}", serde_json::to_string_pretty(&config)?);
-            }
+            cli::ask(Command::ExpViewGet { exp_id, json }).await?;
             Ok(())
         }
         ViewCommand::Show { run_id } => {
             let run_id = match run_id {
                 Some(id) => id,
-                None => {
-                    let chat = crate::local::chat::launching_chat_session().ok_or_else(|| anyhow!(
-                        "Pass a run id: `orx exp view show RUN`. Find run ids with `orx runs <projectId>`."
-                    ))?;
-                    let runs: Vec<_> = Store::open_for_reading()?
-                        .chat_shown_runs()?
-                        .into_iter()
-                        .filter(|shown| shown.session_id == chat)
-                        .collect();
-                    match runs.as_slice() {
-                        [shown] => shown.run.id.clone(),
-                        [] => return Err(anyhow!("No run is shown in this chat. Pass its id with `orx exp view show RUN`.")),
-                        _ => return Err(anyhow!("This chat shows several runs: {}. Choose one with `orx exp view show RUN`.", runs.iter().map(|shown| shown.run.id.as_str()).collect::<Vec<_>>().join(", "))),
-                    }
-                }
+                None => cli::ask(Command::ShownRun)
+                    .await?
+                    .as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| anyhow!("OpenResearch named no shown run. Pass its id with `orx exp view show RUN`."))?,
             };
             let client = crate::plane::local_plane::ApiClient::discover().await?;
             let path = format!("runs/{}/view/show", urlencoding::encode(&run_id));
@@ -501,141 +690,209 @@ async fn set_view(exp_id: &str, body: serde_json::Value) -> Result<serde_json::V
     answer(request).await
 }
 
-fn archive(
-    store: &mut Store,
-    id: &str,
-    ancestors: bool,
-    only: bool,
-    descendants: bool,
-    archived: bool,
-) -> Result<()> {
-    let direction = if ancestors {
-        crate::local::experiments::ArchiveDirection::Ancestors
-    } else if only {
-        crate::local::experiments::ArchiveDirection::Only
-    } else if descendants {
-        crate::local::experiments::ArchiveDirection::Descendants
-    } else {
-        unreachable!("clap requires an archive scope")
-    };
-    let ids = crate::local::experiments::set_archived(store, id, direction, archived)?;
-    println!(
-        "{} {} experiment(s).",
-        if archived { "Archived" } else { "Restored" },
-        ids.len()
-    );
-    Ok(())
-}
-
-fn delete(store: &Store, id: &str) -> Result<()> {
-    let deleted = crate::local::experiments::delete_experiment(store, id)?;
-    println!(
-        "Deleted experiment {} ({}) and {} run(s).",
-        deleted.experiment.id,
-        deleted.experiment.display_name(),
-        deleted.runs
-    );
-    if let Some(sha) = &deleted.branch_commit {
-        let branch = &deleted.experiment.branch_name;
-        println!("  Deleted branch {branch} (restore with `git branch {branch} {sha}`).");
+pub(crate) fn view_get(store: &Store, exp_id: &str, json: bool, reply: &mut Reply) -> Result<()> {
+    let described =
+        crate::engine::view::described(store, exp_id).map_err(|refusal| match refusal {
+            crate::engine::view::Refusal::Missing(message)
+            | crate::engine::view::Refusal::Invalid(message)
+            | crate::engine::view::Refusal::Changed(message)
+            | crate::engine::view::Refusal::Failed(message) => anyhow!("{message}"),
+        })?;
+    let out = &mut reply.out;
+    if json {
+        writeln!(out, "{}", serde_json::to_string_pretty(&described)?)?;
+        return Ok(());
+    }
+    match described["markup"].as_str() {
+        Some(markup) => write!(out, "{markup}")?,
+        None => {
+            writeln!(
+                out,
+                "No view set for {exp_id}. OpenResearch draws a default from its first signal:\n"
+            )?;
+            write!(out, "{}", described["derived"].as_str().unwrap_or_default())?;
+        }
+    }
+    if described["patterns"]
+        .as_array()
+        .is_some_and(|p| !p.is_empty())
+    {
+        writeln!(
+            out,
+            "\nPatterns:\n{}",
+            serde_json::to_string_pretty(&described["patterns"])?
+        )?;
+    }
+    let config: serde_json::Map<String, serde_json::Value> = ["plan", "rules", "brief", "watch"]
+        .into_iter()
+        .filter(|key| {
+            described[*key].as_array().is_some_and(|p| !p.is_empty()) || described[*key].is_object()
+        })
+        .map(|key| (key.to_owned(), described[key].clone()))
+        .collect();
+    if !config.is_empty() {
+        writeln!(out, "\nConfig:\n{}", serde_json::to_string_pretty(&config)?)?;
     }
     Ok(())
 }
 
-fn reparent(store: &Store, id: &str, parent: Option<&str>) -> Result<()> {
+pub(crate) fn shown_run(store: &Store, caller: &Caller, reply: &mut Reply) -> Result<()> {
+    let chat = caller.chat_session_id.as_deref().ok_or_else(|| {
+        anyhow!("Pass a run id: `orx exp view show RUN`. Find run ids with `orx runs <projectId>`.")
+    })?;
+    let runs: Vec<_> = store
+        .chat_shown_runs()?
+        .into_iter()
+        .filter(|shown| shown.session_id == chat)
+        .collect();
+    reply.data = match runs.as_slice() {
+        [shown] => serde_json::json!(shown.run.id),
+        [] => {
+            return Err(anyhow!(
+                "No run is shown in this chat. Pass its id with `orx exp view show RUN`."
+            ))
+        }
+        _ => {
+            return Err(anyhow!(
+                "This chat shows several runs: {}. Choose one with `orx exp view show RUN`.",
+                runs.iter()
+                    .map(|shown| shown.run.id.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))
+        }
+    };
+    Ok(())
+}
+
+pub(crate) fn archive(
+    store: &mut Store,
+    id: &str,
+    direction: crate::local::experiments::ArchiveDirection,
+    archived: bool,
+    reply: &mut Reply,
+) -> Result<()> {
+    let ids = crate::local::experiments::set_archived(store, id, direction, archived)?;
+    writeln!(
+        reply.out,
+        "{} {} experiment(s).",
+        if archived { "Archived" } else { "Restored" },
+        ids.len()
+    )?;
+    Ok(())
+}
+
+pub(crate) fn delete(store: &Store, id: &str, reply: &mut Reply) -> Result<()> {
+    let deleted = crate::local::experiments::delete_experiment(store, id)?;
+    writeln!(
+        reply.out,
+        "Deleted experiment {} ({}) and {} run(s).",
+        deleted.experiment.id,
+        deleted.experiment.display_name(),
+        deleted.runs
+    )?;
+    if let Some(sha) = &deleted.branch_commit {
+        let branch = &deleted.experiment.branch_name;
+        writeln!(
+            reply.out,
+            "  Deleted branch {branch} (restore with `git branch {branch} {sha}`)."
+        )?;
+    }
+    Ok(())
+}
+
+pub(crate) fn reparent(
+    store: &Store,
+    id: &str,
+    parent: Option<&str>,
+    reply: &mut Reply,
+) -> Result<()> {
     let before = crate::local::experiments::move_experiment(store, id, parent)?;
-    println!(
+    writeln!(
+        reply.out,
         "Moved {} ({}) from {} to {}.",
         before.id,
         before.display_name(),
         before.parent_experiment_id.as_deref().unwrap_or("a root"),
         parent.unwrap_or("a new root")
-    );
-    println!("  Git branch {} is unchanged.", before.branch_name);
+    )?;
+    writeln!(
+        reply.out,
+        "  Git branch {} is unchanged.",
+        before.branch_name
+    )?;
     Ok(())
 }
 
-fn wake(store: &Store, exp_id: &str) -> Result<()> {
-    if !crate::local::chat::in_local_session() {
+pub(crate) fn wake(store: &Store, caller: &Caller, exp_id: &str, reply: &mut Reply) -> Result<()> {
+    if !caller.in_local_session {
         return Err(anyhow!(
             "`orx exp wake` is only available inside a local `orx up` agent session."
         ));
     }
-    let session_id = crate::local::chat::launching_chat_session()
+    let session_id = caller
+        .chat_session_id
+        .as_deref()
         .ok_or_else(|| anyhow!("This agent session has no chat id to wake."))?;
-    if store.get_chat_session(&session_id)?.is_none() {
+    if store.get_chat_session(session_id)?.is_none() {
         return Err(anyhow!("The current chat session no longer exists."));
     }
     let run = store
         .latest_run_for_experiment(exp_id)?
         .ok_or_else(|| anyhow!("Experiment {exp_id} has no runs to wake for."))?;
+    let out = &mut reply.out;
     if run.status == "cancelled" {
-        println!("Run {} was cancelled; no wake-up scheduled.", run.id);
+        writeln!(out, "Run {} was cancelled; no wake-up scheduled.", run.id)?;
         return Ok(());
     }
     let now = crate::store::now_ms();
-    store.subscribe_run(&run.id, &session_id, now)?;
+    store.subscribe_run(&run.id, session_id, now)?;
     if !crate::local::is_terminal(&run.status) {
-        println!("Wake-up scheduled for run {}.", run.id);
+        writeln!(out, "Wake-up scheduled for run {}.", run.id)?;
         return Ok(());
     }
     let body = store.terminal_notice_body(&run)?;
     let terminal = crate::store::TERMINAL;
-    if store.insert_run_notice(&run.id, &session_id, terminal, terminal, &body, now)? {
-        println!(
+    if store.insert_run_notice(&run.id, session_id, terminal, terminal, &body, now)? {
+        writeln!(
+            out,
             "Run {} already finished; its result is queued for this chat.",
             run.id
-        );
+        )?;
     } else {
-        println!("Run {} already delivered its result to this chat.", run.id);
+        writeln!(
+            out,
+            "Run {} already delivered its result to this chat.",
+            run.id
+        )?;
     }
     Ok(())
 }
 
-async fn wait(
-    exp_id: Option<String>,
-    project: Option<String>,
-    timeout: Option<u64>,
-    interval: Option<u64>,
-) -> Result<()> {
-    let interval = Duration::from_secs(interval.unwrap_or(5).max(1));
+async fn wait(exp_id: Option<String>, project: Option<String>, timeout: Option<u64>) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(timeout.unwrap_or(1800));
-
-    match (exp_id, project) {
-        (Some(_), Some(_)) => Err(anyhow!("Pass either <expId> or --project, not both.")),
-        (None, None) => Err(anyhow!(
-            "Specify what to wait on: `orx exp wait <expId>` (one run) or \
-             `orx exp wait --project <projectId>` (any run in a project)."
-        )),
-        (Some(exp_id), None) => {
-            let plane = crate::plane::local_plane::retry_on_db_lock(
-                || {
-                    let store = Store::open_for_reading_within(
-                        crate::plane::local_plane::busy_timeout_left(deadline),
-                    )?;
-                    resolve_experiment(store, &exp_id)
-                },
-                interval,
-                deadline,
-            )
-            .await?;
-            plane.wait(deadline).await
+    let filter = match (exp_id, project) {
+        (Some(_), Some(_)) => return Err(anyhow!("Pass either <expId> or --project, not both.")),
+        (None, None) => {
+            return Err(anyhow!(
+                "Specify what to wait on: `orx exp wait <expId>` (one run) or \
+                 `orx exp wait --project <projectId>` (any run in a project)."
+            ))
         }
-        (None, Some(project_id)) => {
-            let plane = crate::plane::local_plane::retry_on_db_lock(
-                || {
-                    let store = Store::open_for_reading_within(
-                        crate::plane::local_plane::busy_timeout_left(deadline),
-                    )?;
-                    resolve_project(store, Some(&project_id))
-                },
-                interval,
-                deadline,
-            )
-            .await?;
-            plane.wait(deadline).await
-        }
-    }
+        (experiment, project) => crate::commands::up::api_v2::Filter {
+            experiment,
+            project,
+            wait: true,
+            ..Default::default()
+        },
+    };
+    let client = tokio::time::timeout(
+        deadline.saturating_duration_since(Instant::now()),
+        ApiClient::discover(),
+    )
+    .await
+    .map_err(|_| anyhow!("Timed out waiting for the OpenResearch server to start."))??;
+    client.wait(filter, deadline).await
 }
 
 pub(crate) fn default_hf_image(flavor: &str) -> String {

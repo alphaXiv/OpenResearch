@@ -1,24 +1,41 @@
+use std::fmt::Write as _;
+
+use crate::commands::up::cli::{self, Caller, Reply};
 use crate::error::Result;
-use crate::output::{format_duration, print_table};
-use crate::plane::resolve_project;
+use crate::output::{format_duration, table};
+use crate::plane::Run;
 use crate::store::Store;
 
 pub async fn run(args: crate::RunsArgs) -> Result<()> {
-    let store = Store::open_for_reading()?;
-    let plane = resolve_project(store, args.project_id.as_deref())?;
-    let listing = plane.list_runs().await?;
+    cli::ask(cli::Command::Runs {
+        project_id: args.project_id,
+        experiment: args.experiment,
+    })
+    .await?;
+    Ok(())
+}
 
-    let filtered: Vec<_> = match &args.experiment {
-        Some(exp_id) => listing
-            .runs
-            .into_iter()
-            .filter(|r| &r.experiment_id == exp_id)
-            .collect(),
-        None => listing.runs,
-    };
-
+pub(crate) fn answer(
+    store: &Store,
+    caller: &Caller,
+    project_id: Option<&str>,
+    experiment: Option<&str>,
+    reply: &mut Reply,
+) -> Result<()> {
+    let project = crate::local::resolve::resolve_project_or_current(store, caller, project_id)?;
+    let titles: std::collections::HashMap<_, _> = store
+        .list_experiments_by_project(&project.id)?
+        .into_iter()
+        .map(|exp| (exp.id.clone(), exp.display_name().to_string()))
+        .collect();
+    let filtered: Vec<Run> = store
+        .list_runs_by_project(&project.id)?
+        .iter()
+        .filter(|run| experiment.is_none_or(|id| run.experiment_id == id))
+        .map(|run| Run::with_store_state(store, run))
+        .collect::<Result<_>>()?;
     if filtered.is_empty() {
-        println!("No runs found.");
+        writeln!(reply.out, "No runs found.")?;
         return Ok(());
     }
 
@@ -33,8 +50,7 @@ pub async fn run(args: crate::RunsArgs) -> Result<()> {
             vec![
                 r.id.clone(),
                 r.display_status().into(),
-                listing
-                    .titles
+                titles
                     .get(&r.experiment_id)
                     .cloned()
                     .unwrap_or_else(|| r.experiment_id.clone()),
@@ -52,7 +68,7 @@ pub async fn run(args: crate::RunsArgs) -> Result<()> {
         })
         .collect();
 
-    print_table(
+    reply.out.push_str(&table(
         &[
             "ID",
             "STATUS",
@@ -62,11 +78,10 @@ pub async fn run(args: crate::RunsArgs) -> Result<()> {
             "UPDATED",
         ],
         &rows,
-    );
+    ));
 
-    let store = Store::open_for_reading()?;
     for run in &filtered {
-        if let Some(snapshot) = crate::engine::monitor::checkpoint(&store, &run.id)? {
+        if let Some(snapshot) = crate::engine::monitor::checkpoint(store, &run.id)? {
             let stages: Vec<String> = snapshot
                 .phases
                 .iter()
@@ -81,7 +96,7 @@ pub async fn run(args: crate::RunsArgs) -> Result<()> {
                 })
                 .collect();
             if !stages.is_empty() {
-                println!("{}  stages: {}", run.id, stages.join(", "));
+                writeln!(reply.out, "{}  stages: {}", run.id, stages.join(", "))?;
             }
         }
 
@@ -89,14 +104,14 @@ pub async fn run(args: crate::RunsArgs) -> Result<()> {
             .into_iter()
             .flatten()
         {
-            println!("{}  {detail}", run.id);
+            writeln!(reply.out, "{}  {detail}", run.id)?;
         }
     }
 
     if !failures.is_empty() {
-        println!();
+        writeln!(reply.out)?;
         for (id, detail) in &failures {
-            println!("{id}  {detail}");
+            writeln!(reply.out, "{id}  {detail}")?;
         }
     }
 

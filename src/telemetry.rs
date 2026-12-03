@@ -659,7 +659,9 @@ pub(crate) fn set_persisted_disabled(disabled: bool) -> std::io::Result<()> {
     if result.is_ok() && disabled {
         cancel_pending();
         remove_queued_product_events();
-        let _ = crate::store::Store::open().and_then(|store| store.purge_pending_telemetry());
+        if crate::store::is_owner() {
+            purge_pending_events();
+        }
     }
     result
 }
@@ -883,8 +885,22 @@ pub(crate) fn pending_event_payload(
     Some((event_id.to_string(), payload))
 }
 
+fn purge_pending_events() {
+    if let Err(error) =
+        crate::store::Store::open().and_then(|store| store.purge_pending_telemetry())
+    {
+        eprintln!("orx up: could not drop queued analytics events after analytics were turned off: {error:#}");
+    }
+}
+
 fn transfer_pending_events() {
+    if !crate::store::is_owner() {
+        return;
+    }
     if !is_enabled(flag()) {
+        if !preference_enabled() {
+            purge_pending_events();
+        }
         return;
     }
     let Ok(store) = crate::store::Store::open() else {

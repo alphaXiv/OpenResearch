@@ -87,18 +87,22 @@ impl Api {
         })
     }
 
+    pub(super) fn data_dir(&self) -> &std::path::Path {
+        &self.data_dir
+    }
+
     fn store(&self) -> MutexGuard<'_, Store> {
         self.store
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    async fn launch(&self, mut args: crate::ExpRunArgs) -> Result<String> {
-        let project = self
+    async fn launch(&self, mut args: crate::ExpRunArgs) -> Result<(String, String, Vec<String>)> {
+        let experiment = self
             .store()
             .get_local_experiment(&args.exp_id)?
-            .ok_or_else(|| anyhow!("Local experiment {} not found.", args.exp_id))?
-            .project_id;
+            .ok_or_else(|| anyhow!("Local experiment {} not found.", args.exp_id))?;
+        let project = experiment.project_id.clone();
         let admission = (self.admit)(&project)?;
         args.forwarded = true;
         crate::local::apply_compute_default(
@@ -107,7 +111,16 @@ impl Api {
             &mut args.backend,
             &mut args.flavor,
         )?;
-        args.backend.get_or_insert_with(|| "local".into());
+        let backend = args.backend.get_or_insert_with(|| "local".into()).clone();
+        crate::compute::validate_run_args(&args)?;
+        let warnings = {
+            let store = self.store();
+            let mut warnings = crate::local::trackio::launch_warnings(&store, &project, &backend)?;
+            warnings.extend(store.get_local_project(&project)?.and_then(|project| {
+                crate::local::experiments::legacy_root_warning(&project, &experiment)
+            }));
+            warnings
+        };
         super::require_caller_settings(&args, &super::absolute_config_dir()).await?;
         let chat = args.launching_chat_session();
         let id = self.commands.run(args, admission).await?;
@@ -116,7 +129,7 @@ impl Api {
                 eprintln!("orx up: report: marking chat {chat}'s launch of run {id}: {error:#}");
             }
         }
-        Ok(id)
+        Ok((id, backend, warnings))
     }
 
     fn run(&self, id: &str) -> Result<StoredRun> {
@@ -401,7 +414,7 @@ pub(crate) async fn force_stop_runs() {
 
 pub(crate) async fn launch(args: crate::ExpRunArgs) -> Result<StoredRun> {
     let api = installed()?;
-    let id = api.launch(args).await?;
+    let (id, _, _) = api.launch(args).await?;
     api.run(&id)
 }
 
@@ -463,6 +476,7 @@ fn routes(api: Arc<Api>) -> Router {
         .route("/api/v2/chats/{id}/milestone", post(milestone))
         .route("/api/v2/events", get(events))
         .route("/api/v2/compute/{action}", post(compute))
+        .route("/api/v2/cli", post(super::cli::serve))
         .route_layer(middleware::from_fn_with_state(api.clone(), authenticate))
         .route("/api/v2/hello", get(hello))
         .with_state(api)
@@ -484,10 +498,17 @@ async fn authenticate(State(api): State<Arc<Api>>, request: Request, next: Next)
                 .fold(0u8, |diff, (a, b)| diff | (a ^ b))
                 == 0
         });
-    if authorized {
-        next.run(request).await
-    } else {
-        (StatusCode::UNAUTHORIZED, "Server bearer token required").into_response()
+    if !authorized {
+        return (StatusCode::UNAUTHORIZED, "Server bearer token required").into_response();
+    }
+    let caller = request
+        .headers()
+        .get(super::cli::VERSION_HEADER)
+        .and_then(|value| value.to_str().ok());
+    match caller.and_then(|caller| super::cli::version_mismatch(caller, env!("CARGO_PKG_VERSION")))
+    {
+        Some(refusal) => (StatusCode::CONFLICT, refusal).into_response(),
+        None => next.run(request).await,
     }
 }
 
@@ -557,6 +578,12 @@ impl Filter {
     }
     fn rows(&self, api: &Api) -> Result<Vec<StoredRun>> {
         let store = api.store();
+        if let Some(id) = &self.experiment {
+            crate::local::resolve::resolve_experiment(&store, id)?;
+        }
+        if let Some(id) = &self.project {
+            crate::local::resolve::resolve_project(&store, id)?;
+        }
         let rows = if let Some(id) = &self.run {
             store.get_run(id)?.into_iter().collect()
         } else if let Some(id) = &self.experiment {
@@ -594,8 +621,17 @@ async fn run(
     State(api): State<Arc<Api>>,
     Json(args): Json<crate::ExpRunArgs>,
 ) -> ApiResult<Json<Value>> {
-    let id = api.launch(args).await?;
-    Ok(Json(api.view(&api.run(&id)?)?))
+    let experiment = args.exp_id.clone();
+    let (id, backend, warnings) = api.launch(args).await?;
+    let mut view = api.view(&api.run(&id)?)?;
+    view["warnings"] = json!(warnings);
+    view["backend"] = json!(backend);
+    view["demoRunLabel"] = json!(api
+        .store()
+        .get_local_experiment(&experiment)?
+        .as_ref()
+        .and_then(crate::local::demo::run_label));
+    Ok(Json(view))
 }
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]

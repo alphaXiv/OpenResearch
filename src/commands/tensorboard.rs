@@ -1,3 +1,6 @@
+use std::fmt::Write as _;
+
+use crate::commands::up::cli::{self, Reply};
 use crate::engine::handle::Handle;
 use crate::error::{anyhow, Result};
 use crate::jobs::ssh::sh_quote;
@@ -7,12 +10,19 @@ use crate::store::{LaunchSpec, Store, StoredRun};
 const PORT: u16 = 6006;
 
 pub async fn run(args: crate::TensorboardArgs) -> Result<()> {
-    let store = Store::open_for_reading()?;
-    let run = crate::local::resolve::resolve_run(&store, &args.run_id)?;
+    cli::ask(cli::Command::Tensorboard {
+        run_id: args.run_id,
+    })
+    .await?;
+    Ok(())
+}
+
+pub(crate) fn answer(store: &Store, run_id: &str, reply: &mut Reply) -> Result<()> {
+    let run = crate::local::resolve::resolve_run(store, run_id)?;
     let launch = store
         .engine_run_state(&run.id)?
         .and_then(|state| state.launch);
-    println!("{}", viewer_command(&run, launch.as_ref())?);
+    writeln!(reply.out, "{}", viewer_command(&run, launch.as_ref())?)?;
     Ok(())
 }
 

@@ -76,6 +76,51 @@ fn supervisor_without_shared_ssh(store: &crate::store::Store, run_id: &str) -> R
     Ok(held(supervisor)? && !held(shared)?)
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ActiveRun {
+    id: String,
+    backend_json: String,
+    supervisor_without_shared_ssh: bool,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct ActiveRuns {
+    count: usize,
+    runs: Vec<ActiveRun>,
+}
+
+pub(crate) fn active_runs(
+    store: &crate::store::Store,
+    reply: &mut crate::commands::up::cli::Reply,
+) -> Result<()> {
+    let runs = store
+        .list_active_runs()?
+        .into_iter()
+        .map(|run| {
+            let kind = crate::jobs::BackendDescriptor::parse(&run.backend_json)?.kind;
+            let legacy = matches!(kind.as_str(), "ssh_job" | "slurm_job" | "openresearch_job")
+                && supervisor_without_shared_ssh(store, &run.id)?;
+            Ok(ActiveRun {
+                id: run.id,
+                backend_json: run.backend_json,
+                supervisor_without_shared_ssh: legacy,
+            })
+        })
+        .collect::<Result<_>>()?;
+    reply.data = serde_json::to_value(ActiveRuns {
+        count: store.count_active_runs()?,
+        runs,
+    })?;
+    Ok(())
+}
+
+async fn ask_active_runs() -> Result<ActiveRuns> {
+    Ok(serde_json::from_value(
+        crate::commands::up::cli::ask(crate::commands::up::cli::Command::ActiveRuns).await?,
+    )?)
+}
+
 #[derive(Default)]
 struct SlurmCache {
     sampled: Option<std::time::Instant>,
@@ -502,14 +547,9 @@ impl Broker {
         if !explicit && next > crate::store::now_ms() {
             return Err(anyhow!("SSH connection unavailable; automatic retries are backing off. Use Connect if authentication is required."));
         }
-        let store = crate::store::Store::open()?;
-        for run in store.list_active_runs()? {
+        for run in ask_active_runs().await?.runs {
             let descriptor = crate::jobs::BackendDescriptor::parse(&run.backend_json)?;
-            if matches!(
-                descriptor.kind.as_str(),
-                "ssh_job" | "slurm_job" | "openresearch_job"
-            ) && supervisor_without_shared_ssh(&store, &run.id)?
-            {
+            if run.supervisor_without_shared_ssh {
                 let legacy_target = match descriptor.kind.as_str() {
                     "ssh_job" | "slurm_job" => {
                         descriptor.namespace.as_deref().map(SshTarget::alias)
@@ -701,7 +741,7 @@ impl Broker {
             }) || cache.values.get(run).is_none()
             {
                 let mut jobs = vec![json!({"run":run, "job":job, "dir":operation["dir"]})];
-                let active = crate::store::Store::open()?.list_active_runs()?;
+                let active = ask_active_runs().await?.runs;
                 let db = state::database()?;
                 for stored in active {
                     if stored.id == run {
@@ -831,9 +871,9 @@ pub(crate) async fn run() -> Result<()> {
                         .await
                         .values()
                         .all(|attempt| attempt.result.is_some())
-                    && crate::store::Store::open()
-                        .and_then(|store| store.count_active_runs())
-                        .is_ok_and(|count| count == 0)
+                    && ask_active_runs()
+                        .await
+                        .is_ok_and(|active| active.count == 0)
                 {
                     broker
                         .stopping

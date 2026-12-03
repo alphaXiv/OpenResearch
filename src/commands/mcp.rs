@@ -260,11 +260,11 @@ pub async fn run_antigravity() -> Result<()> {
     tokio::io::stdin().read_to_string(&mut input).await?;
     let payload = serde_json::from_str::<Value>(&input).unwrap_or(Value::Null);
     let output = if payload.get("initialNumSteps").is_some() {
-        record_post_invocation(
-            &crate::store::Store::open()?,
-            &payload,
-            std::env::var("ORX_USAGE_EXECUTION_ID").ok().as_deref(),
-        )?;
+        crate::commands::up::cli::ask(crate::commands::up::cli::Command::AntigravityInvocation {
+            payload: payload.clone(),
+            execution_id: std::env::var("ORX_USAGE_EXECUTION_ID").ok(),
+        })
+        .await?;
         json!({})
     } else if payload.get("terminationReason").is_some() {
         background_stop(&payload).await

@@ -6,7 +6,6 @@ use tokio::net::{TcpListener, TcpStream};
 
 use crate::error::{anyhow, Result};
 use crate::local::is_terminal;
-use crate::store::{Store, StoredRun};
 
 pub async fn run(args: crate::ServeArgs) -> Result<()> {
     let port = args.port.unwrap_or(4790);
@@ -80,7 +79,7 @@ async fn handle(mut stream: TcpStream) -> Result<()> {
             respond(&mut stream, 200, "application/json", body.as_bytes()).await
         }
         "/runs" => {
-            let runs = Store::open()?.list_runs(200)?;
+            let runs = runs(None).await?;
             let body = serde_json::to_vec(&serde_json::json!({ "runs": runs }))?;
             respond(&mut stream, 200, "application/json", &body).await
         }
@@ -89,7 +88,7 @@ async fn handle(mut stream: TcpStream) -> Result<()> {
             if let Some(rest) = path.strip_prefix("/runs/") {
                 match rest.split_once('/') {
                     None => {
-                        let Some(run) = Store::open()?.get_run(rest)? else {
+                        let Some(run) = runs(Some(rest)).await?.into_iter().next() else {
                             return respond(
                                 &mut stream,
                                 404,
@@ -173,16 +172,16 @@ async fn serve_events(stream: &mut TcpStream) -> Result<()> {
     let mut known: HashMap<String, (String, i64)> = HashMap::new();
     let mut log_offsets: HashMap<String, (u64, String)> = HashMap::new();
     {
-        let runs = Store::open()?.list_runs(200)?;
-        for run in &runs {
-            known.insert(run.id.clone(), (run.status.clone(), run.updated_at));
-            let snapshot = crate::jobs::ssh::service::logs::read(&run.id, 0, 0, None)?;
-            let start = if is_terminal(&run.status) {
+        for run in &runs(None).await? {
+            let (id, status, updated) = identity(run);
+            known.insert(id.clone(), (status.clone(), updated));
+            let snapshot = crate::jobs::ssh::service::logs::read(&id, 0, 0, None)?;
+            let start = if is_terminal(&status) {
                 snapshot.size
             } else {
                 0
             };
-            log_offsets.insert(run.id.clone(), (start, snapshot.generation));
+            log_offsets.insert(id, (start, snapshot.generation));
             write_event(stream, "run.updated", &serde_json::json!({ "run": run })).await?;
         }
     }
@@ -195,17 +194,23 @@ async fn serve_events(stream: &mut TcpStream) -> Result<()> {
             stream.write_all(b": keep-alive\n\n").await?;
         }
 
-        let runs = match Store::open().and_then(|s| s.list_runs(200)) {
+        let runs = match runs(None).await {
             Ok(r) => r,
-            Err(_) => continue,
+            Err(error) => {
+                eprintln!("orx serve: could not list runs: {error:#}");
+                continue;
+            }
         };
         for run in &runs {
-            let changed = match known.get(&run.id) {
+            let (id, status, updated) = identity(run);
+            let changed = match known.get(&id) {
                 None => true,
-                Some((status, updated)) => *status != run.status || *updated != run.updated_at,
+                Some((known_status, known_updated)) => {
+                    *known_status != status || *known_updated != updated
+                }
             };
             if changed {
-                known.insert(run.id.clone(), (run.status.clone(), run.updated_at));
+                known.insert(id, (status, updated));
                 write_event(stream, "run.updated", &serde_json::json!({ "run": run })).await?;
             }
             emit_log_delta(stream, run, &mut log_offsets).await?;
@@ -213,19 +218,41 @@ async fn serve_events(stream: &mut TcpStream) -> Result<()> {
     }
 }
 
+async fn runs(id: Option<&str>) -> Result<Vec<serde_json::Value>> {
+    let path = match id {
+        Some(id) => format!("runs?run={}", urlencoding::encode(id)),
+        None => "runs".to_owned(),
+    };
+    let mut listed = crate::plane::local_plane::ApiClient::discover()
+        .await?
+        .json(reqwest::Method::GET, &path, None)
+        .await?;
+    let mut runs: Vec<serde_json::Value> = serde_json::from_value(listed["runs"].take())?;
+    runs.truncate(200);
+    Ok(runs)
+}
+
+fn identity(run: &serde_json::Value) -> (String, String, i64) {
+    (
+        run["id"].as_str().unwrap_or_default().to_owned(),
+        run["status"].as_str().unwrap_or_default().to_owned(),
+        run["updatedAt"].as_i64().unwrap_or_default(),
+    )
+}
+
 async fn emit_log_delta(
     stream: &mut TcpStream,
-    run: &StoredRun,
+    run: &serde_json::Value,
     offsets: &mut HashMap<String, (u64, String)>,
 ) -> Result<()> {
-    let (offset, generation) = offsets.get(&run.id).cloned().unwrap_or_default();
-    let snapshot =
-        crate::jobs::ssh::service::logs::read(&run.id, offset, 4_000_000, Some(&generation))?;
+    let id = run["id"].as_str().unwrap_or_default();
+    let (offset, generation) = offsets.get(id).cloned().unwrap_or_default();
+    let snapshot = crate::jobs::ssh::service::logs::read(id, offset, 4_000_000, Some(&generation))?;
     if snapshot.bytes.is_empty() && snapshot.generation == generation && snapshot.offset == offset {
         return Ok(());
     }
     offsets.insert(
-        run.id.clone(),
+        id.to_owned(),
         (
             snapshot.offset + snapshot.bytes.len() as u64,
             snapshot.generation.clone(),
@@ -236,7 +263,7 @@ async fn emit_log_delta(
         stream,
         "run.log",
         &serde_json::json!({
-            "runId": run.id,
+            "runId": id,
             "generation": snapshot.generation,
             "offset": snapshot.offset,
             "chunkB64": base64::engine::general_purpose::STANDARD.encode(&snapshot.bytes),

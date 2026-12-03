@@ -151,7 +151,7 @@ pub fn compute_default(store: &Store, project_id: &str) -> Result<Option<Compute
 }
 
 pub fn experiment_project_settings(exp_id: &str) -> Result<crate::store::ProjectSettings> {
-    let store = Store::open_for_reading()?;
+    let store = Store::open()?;
     match store.get_local_experiment(exp_id)? {
         Some(experiment) => store.project_settings(&experiment.project_id),
         None => Ok(Default::default()),
@@ -177,15 +177,24 @@ pub fn disabled_lit_sources(
     Ok(project.unwrap_or_else(crate::config::disabled_lit_sources))
 }
 
-pub fn disabled_lit_sources_here() -> Result<Vec<String>> {
-    let store = Store::open_for_reading()?;
-    let project = resolve::current_project(&store)?;
-    let chat = crate::local::chat::launching_chat_session();
-    disabled_lit_sources(
-        &store,
-        chat.as_deref(),
+pub async fn disabled_lit_sources_here() -> Result<Vec<String>> {
+    let sources =
+        crate::commands::up::cli::ask(crate::commands::up::cli::Command::LitSources).await?;
+    Ok(serde_json::from_value(sources)?)
+}
+
+pub(crate) fn caller_lit_sources(
+    store: &Store,
+    caller: &crate::commands::up::cli::Caller,
+    reply: &mut crate::commands::up::cli::Reply,
+) -> Result<()> {
+    let project = resolve::current_project(store, caller)?;
+    reply.data = serde_json::to_value(disabled_lit_sources(
+        store,
+        caller.chat_session_id.as_deref(),
         project.as_ref().map(|project| project.id.as_str()),
-    )
+    )?)?;
+    Ok(())
 }
 
 fn resolve_compute_default(

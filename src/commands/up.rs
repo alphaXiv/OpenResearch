@@ -38,6 +38,7 @@ use crate::{browser, UpArgs};
 pub(crate) mod agent_tools;
 pub(crate) mod announcement;
 pub(crate) mod api_v2;
+pub(crate) mod cli;
 pub(crate) mod compute_settings;
 mod harness_setup;
 pub(crate) mod model_feed;
@@ -3742,6 +3743,7 @@ impl CreateRunReq {
             force: self.force,
             chat_session_id: self.chat_session_id,
             agent_origin: self.agent_origin,
+            codex_thread_id: None,
             forwarded: true,
             caller_config_dir: self.caller_config_dir,
             caller_python_overrides: Default::default(),

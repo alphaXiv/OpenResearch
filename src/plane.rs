@@ -295,17 +295,6 @@ impl DescInput {
     }
 }
 
-pub struct ProjectEdit {
-    pub name: Option<String>,
-    pub run_command: Option<String>,
-}
-
-#[derive(serde::Deserialize)]
-pub struct RunListing {
-    pub runs: Vec<Run>,
-    pub titles: std::collections::HashMap<String, String>,
-}
-
 pub struct CreateExperimentSpec {
     pub title: String,
     pub parent: Option<String>,
@@ -314,27 +303,5 @@ pub struct CreateExperimentSpec {
     pub run_command: Option<String>,
 }
 
-pub(crate) fn resolve_project(store: Store, project_id: Option<&str>) -> Result<LocalPlane> {
-    let project = crate::local::resolve::resolve_project_or_current(&store, project_id)?;
-    Ok(LocalPlane {
-        store,
-        id: project.id.clone(),
-        project: Some(project),
-        experiment: None,
-    })
-}
-
-pub(crate) fn resolve_experiment(store: Store, exp_id: &str) -> Result<LocalPlane> {
-    let experiment = crate::local::resolve::resolve_experiment(&store, exp_id)?;
-    Ok(LocalPlane {
-        store,
-        project: None,
-        experiment: Some(experiment),
-        id: exp_id.to_string(),
-    })
-}
-
-mod checkout_hint;
+pub(crate) mod checkout_hint;
 pub(crate) mod local_plane;
-
-pub(crate) use local_plane::LocalPlane;

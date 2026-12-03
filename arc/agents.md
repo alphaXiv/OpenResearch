@@ -92,7 +92,7 @@ Each agent keeps its own permission modes, and orx exposes those the harness adv
 | --- | --- |
 | Codex app server, OpenCode, Antigravity, ACP | held on the live connection |
 | Claude Code | headless, so a bridge on `orx mcp` relays to the owning dashboard and blocks |
-| Cursor, `codex exec` | nothing waits: print mode cannot prompt, so the mode maps to CLI flags |
+| Cursor | nothing waits: print mode cannot prompt, so the mode maps to CLI flags |
 
 The bridge grants permissions, so it takes a per-child token that each respawn replaces. Plan mode puts a policy in front of it whose read-only check is an allowlist (`src/local/harness/plan_gate.rs`), so a new read-only `orx` verb stays gated until added there. Where orx reviews a request on the user's behalf, as OpenCode's Auto mode does, anything but a clear pass becomes the ordinary approval card.
 

@@ -1877,8 +1877,8 @@ fn cli_result(result: ApiResult) -> Result<Value> {
         .map_err(|ApiError(_, message)| anyhow!(message))
 }
 
-pub(crate) async fn status() -> Result<Value> {
-    let project = crate::local::resolve::current_project(&Store::open_for_reading()?)?;
+pub(crate) async fn status(caller: &super::cli::Caller) -> Result<Value> {
+    let project = crate::local::resolve::current_project(&Store::open()?, caller)?;
     status_for(project.as_ref()).await
 }
 
@@ -1927,6 +1927,7 @@ pub(crate) async fn show(backend: &str) -> Result<Value> {
 }
 
 pub(crate) async fn default(
+    caller: &super::cli::Caller,
     backend: Option<String>,
     flavor: Option<String>,
     machine: bool,
@@ -1934,7 +1935,7 @@ pub(crate) async fn default(
     let project = if machine {
         None
     } else {
-        crate::local::resolve::current_project(&Store::open_for_reading()?)?
+        crate::local::resolve::current_project(&Store::open()?, caller)?
     };
     let Some(project) = project else {
         return cli_result(

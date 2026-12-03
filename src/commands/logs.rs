@@ -1,5 +1,7 @@
-use std::io::{Read as _, SeekFrom, Write as _};
+use std::fmt::Write as _;
+use std::io::{Read as _, SeekFrom};
 
+use crate::commands::up::cli::{self, Caller, Reply};
 use crate::error::Result;
 use crate::local::resolve::resolve_run;
 use crate::store::Store;
@@ -43,19 +45,30 @@ fn trailing_char_preview(bytes: &[u8]) -> String {
     }
 }
 
-fn print_compact_summary(path: &std::path::Path, total_bytes: u64, preview: &str) {
-    println!("This is the path to the full log file: {}", path.display());
-    println!("It is {} bytes.", total_bytes);
-    println!();
-    println!("Here are the last 500 characters of the log file:");
-    print!("{preview}");
+fn print_compact_summary(
+    out: &mut String,
+    path: &std::path::Path,
+    total_bytes: u64,
+    preview: &str,
+) -> Result<()> {
+    writeln!(
+        out,
+        "This is the path to the full log file: {}",
+        path.display()
+    )?;
+    writeln!(out, "It is {} bytes.", total_bytes)?;
+    writeln!(out)?;
+    writeln!(out, "Here are the last 500 characters of the log file:")?;
+    write!(out, "{preview}")?;
     if preview.is_empty() || !preview.ends_with('\n') {
-        println!();
+        writeln!(out)?;
     }
-    println!(
+    writeln!(
+        out,
         "Use targeted search on this path (for example `rg PATTERN` or an editor) to inspect portions of the log. This preview is not proof of absence."
-    );
-    println!("Avoid reading the entire log file at once into the context window; search it and read only the relevant portions.");
+    )?;
+    writeln!(out, "Avoid reading the entire log file at once into the context window; search it and read only the relevant portions.")?;
+    Ok(())
 }
 
 pub async fn run(args: crate::LogsArgs) -> Result<()> {
@@ -66,54 +79,65 @@ pub async fn run(args: crate::LogsArgs) -> Result<()> {
             .logs(&args.run_id, true)
             .await;
     }
-    let chat = {
-        let store = Store::open_for_reading()?;
-        let run = resolve_run(&store, &args.run_id)?;
-        match crate::local::chat::launching_chat_session() {
+    cli::ask(cli::Command::Logs {
+        run_id: args.run_id,
+    })
+    .await?;
+    Ok(())
+}
+
+pub(crate) async fn answer(
+    store: &Store,
+    caller: &Caller,
+    run_id: &str,
+    reply: &mut Reply,
+) -> Result<()> {
+    let run = resolve_run(store, run_id)?;
+    let chat = match &caller.chat_session_id {
+        Some(chat)
+            if crate::local::is_terminal(&run.status)
+                && !store.log_collection_pending(run_id)? =>
+        {
             Some(chat)
-                if crate::local::is_terminal(&run.status)
-                    && !store.log_collection_pending(&args.run_id)? =>
-            {
-                Some(chat)
-            }
-            _ => None,
         }
+        _ => None,
     };
     let acknowledge = || -> Result<()> {
         if let Some(chat) = chat {
-            std::io::stdout().flush()?;
-            Store::open()?.result_read_by_agent(&args.run_id, &chat, crate::store::now_ms())?;
+            store.result_read_by_agent(run_id, chat, crate::store::now_ms())?;
         }
         Ok(())
     };
-    let ranges = crate::commands::up::api_v2::kept_ranges(&crate::store::data_dir(), &args.run_id)?;
+    let ranges = crate::commands::up::api_v2::kept_ranges(store.data_dir(), run_id)?;
     if let Some(tail) = ranges.iter().max_by_key(|range| range.offset) {
         let total = ranges
             .iter()
             .map(|range| range.offset + range.len)
             .max()
             .unwrap();
-        println!("Original log: {total} bytes.");
+        let out = &mut reply.out;
+        writeln!(out, "Original log: {total} bytes.")?;
         for range in &ranges {
-            println!(
+            writeln!(
+                out,
                 "Kept bytes {}..{}: {}",
                 range.offset,
                 range.offset + range.len,
                 range.file.display()
-            );
+            )?;
         }
         let kept: u64 = ranges.iter().map(|range| range.len).sum();
         if kept < total {
-            println!("The middle of the log is not on this computer.");
+            writeln!(out, "The middle of the log is not on this computer.")?;
         }
         let mut file = std::fs::File::open(&tail.file)?;
         let bytes = read_preview_suffix(&mut file, tail.len)?;
-        println!("Last {PREVIEW_CHARS} characters of the kept tail:");
-        println!("{}", trailing_char_preview(&bytes));
+        writeln!(out, "Last {PREVIEW_CHARS} characters of the kept tail:")?;
+        writeln!(out, "{}", trailing_char_preview(&bytes))?;
         return acknowledge();
     }
 
-    let log_path = crate::store::log_path(&crate::store::data_dir(), &args.run_id);
+    let log_path = crate::store::log_path(store.data_dir(), run_id);
     let (mut file, path, total) = match crate::jobs::ssh::service::logs::open_current(log_path) {
         Ok(current) => current,
         Err(error)
@@ -121,64 +145,49 @@ pub async fn run(args: crate::LogsArgs) -> Result<()> {
                 .downcast_ref::<std::io::Error>()
                 .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
         {
-            let live = Store::open_for_reading()?
-                .get_run(&args.run_id)?
-                .is_some_and(|run| !crate::local::is_terminal(&run.status));
-            if live {
-                return host_preview(&args.run_id).await;
+            if !crate::local::is_terminal(&run.status) {
+                return host_preview(&run.id, reply).await;
             }
-            eprintln!("[local file] no log captured yet for this run.");
+            writeln!(reply.err, "[local file] no log captured yet for this run.")?;
             return Ok(());
         }
         Err(error) => return Err(error),
     };
     let bytes = read_preview_suffix(&mut file, total)?;
-    print_compact_summary(&path, total, &trailing_char_preview(&bytes));
+    print_compact_summary(&mut reply.out, &path, total, &trailing_char_preview(&bytes))?;
     acknowledge()
 }
 
-async fn host_preview(run_id: &str) -> Result<()> {
-    let client = crate::plane::local_plane::ApiClient::discover().await?;
+async fn host_preview(run_id: &str, reply: &mut Reply) -> Result<()> {
+    use crate::engine::{ByteRange, LogPage};
     let page = |start: u64, end: u64| {
-        let client = client.clone();
-        async move {
-            let page: crate::engine::LogPage = serde_json::from_value(
-                client
-                    .json(
-                        reqwest::Method::GET,
-                        &format!(
-                            "runs/{}/log?start={start}&end={end}",
-                            urlencoding::encode(run_id)
-                        ),
-                        None,
-                    )
-                    .await?,
-            )?;
-            Ok::<_, crate::error::Error>(page)
-        }
+        crate::commands::up::api_v2::run_log(run_id, ByteRange { start, end }, None)
     };
     let total = match page(u64::MAX - 1, u64::MAX).await? {
-        crate::engine::LogPage::Reset { info: Some(info) } => info.len,
+        LogPage::Reset { info: Some(info) } => info.len,
         _ => 0,
     };
     let bytes = match page(total.saturating_sub(PREVIEW_SUFFIX_BYTES as u64), total).await? {
-        crate::engine::LogPage::Data { bytes, .. } => bytes,
-        crate::engine::LogPage::Reset { .. } => Vec::new(),
+        LogPage::Data { bytes, .. } => bytes,
+        LogPage::Reset { .. } => Vec::new(),
     };
     let preview = trailing_char_preview(&bytes);
-    println!(
+    let out = &mut reply.out;
+    writeln!(
+        out,
         "This run is still running; its log is on the compute host and is kept on this computer when the run finishes."
-    );
-    println!("It is {total} bytes so far.");
-    println!();
-    println!("Here are the last 500 characters of the log:");
-    print!("{preview}");
+    )?;
+    writeln!(out, "It is {total} bytes so far.")?;
+    writeln!(out)?;
+    writeln!(out, "Here are the last 500 characters of the log:")?;
+    write!(out, "{preview}")?;
     if preview.is_empty() || !preview.ends_with('\n') {
-        println!();
+        writeln!(out)?;
     }
-    println!(
+    writeln!(
+        out,
         "Follow it with `{} logs -f {run_id}`. This preview is not proof of absence.",
         crate::invocation::orx()
-    );
+    )?;
     Ok(())
 }

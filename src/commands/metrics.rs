@@ -1,16 +1,34 @@
 use std::fmt::Write as _;
 
+use crate::commands::up::cli::{self, Reply};
 use crate::error::{anyhow, Result};
 use crate::local::trackio::{self, MetricSummary, Point, RunMetrics};
 use crate::store::Store;
 
 pub async fn run(args: crate::MetricsArgs) -> Result<()> {
-    let store = Store::open_for_reading()?;
+    cli::ask(cli::Command::Metrics {
+        run_ids: args.run_ids,
+        metrics: args.metrics,
+        points: args.points,
+        json: args.json,
+    })
+    .await?;
+    Ok(())
+}
+
+pub(crate) async fn answer(
+    store: &Store,
+    run_ids: &[String],
+    metrics: &[String],
+    points: usize,
+    json: bool,
+    reply: &mut Reply,
+) -> Result<()> {
     let local = std::sync::Arc::new(trackio::LocalServer::default());
     let mut reports = Vec::new();
     let mut text = Vec::new();
-    for id in &args.run_ids {
-        let run = crate::local::resolve::resolve_run(&store, id)?;
+    for id in run_ids {
+        let run = crate::local::resolve::resolve_run(store, id)?;
         let project = store.get_local_project(&run.project_id)?.ok_or_else(|| {
             anyhow!(
                 "Run {}'s project is no longer in the orx store at {}.",
@@ -18,18 +36,17 @@ pub async fn run(args: crate::MetricsArgs) -> Result<()> {
                 store.data_dir().display()
             )
         })?;
-        let tracker = trackio::project_for(&store, project)?;
-        let report =
-            trackio::run_metrics(&local, &tracker, run.id, &args.metrics, args.points).await;
-        if !args.json {
+        let tracker = trackio::project_for(store, project)?;
+        let report = trackio::run_metrics(&local, &tracker, run.id, metrics, points).await;
+        if !json {
             text.push(render(&report, &tracker.target));
         }
         reports.push(report);
     }
-    if args.json {
-        println!("{}", serde_json::to_string_pretty(&reports)?);
+    if json {
+        writeln!(reply.out, "{}", serde_json::to_string_pretty(&reports)?)?;
     } else {
-        print!("{}", text.join("\n"));
+        write!(reply.out, "{}", text.join("\n"))?;
     }
     if reports
         .iter()

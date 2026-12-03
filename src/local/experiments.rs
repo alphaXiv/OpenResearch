@@ -52,7 +52,7 @@ pub fn legacy_root_warning(project: &LocalProject, experiment: &LocalExperiment)
         })
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub enum ArchiveDirection {
     Ancestors,
     Descendants,

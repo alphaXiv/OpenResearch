@@ -847,6 +847,10 @@ pub struct ExpRunArgs {
     /// The native agent CLI whose shell ran `orx exp run`, read once in that process.
     #[arg(skip)]
     pub agent_origin: Option<String>,
+    /// The Codex thread whose turn ran `orx exp run`, read once in that process.
+    #[arg(skip)]
+    #[serde(default)]
+    pub codex_thread_id: Option<String>,
     /// Handled by `orx up` for a caller: launch evidence comes only from the request.
     #[arg(skip)]
     pub forwarded: bool,
@@ -895,12 +899,10 @@ impl ExpRunArgs {
             .or_else(|| (!self.forwarded).then(|| std::env::var("ORX_INVOCATION_CONTEXT").ok())?);
         let identity: Option<crate::store::InvocationIdentity> = match context {
             Some(json) => Some(serde_json::from_str(&json)?),
-            None if !self.forwarded && self.launching_chat_session().is_some() => {
-                std::env::var("CODEX_THREAD_ID")
-                    .ok()
-                    .and_then(|thread| crate::local::harness::codex::running_turn_identity(&thread))
-            }
-            None => None,
+            None => self
+                .codex_thread_id
+                .as_deref()
+                .and_then(crate::local::harness::codex::running_turn_identity),
         };
         if let Some(identity) = &identity {
             identity.validate()?;
@@ -1670,7 +1672,8 @@ fn command_name(command: &Command) -> &'static str {
 
 async fn dispatch(command: Command) -> error::Result<()> {
     let uses_lock = command_uses_lifecycle_lock(&command);
-    if uses_lock {
+    if matches!(&command, Command::Up(args) if args.remote.is_none()) {
+        store::claim_owner();
         local::storage::prepare().await?;
     }
     let lifecycle_lock = uses_lock.then(store::open_lifecycle_lock).transpose()?;
@@ -1745,7 +1748,16 @@ async fn dispatch(command: Command) -> error::Result<()> {
 fn command_uses_lifecycle_lock(command: &Command) -> bool {
     !matches!(
         command,
-        Command::Login(_)
+        Command::Projects(_)
+            | Command::Project(_)
+            | Command::Runs(_)
+            | Command::Logs(_)
+            | Command::Tensorboard(_)
+            | Command::Metrics(_)
+            | Command::CreateExperiment(_)
+            | Command::Exp(_)
+            | Command::Serve(_)
+            | Command::Login(_)
             | Command::Logout
             | Command::Alphaxiv(_)
             | Command::Agents(_)

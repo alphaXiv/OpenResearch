@@ -11,27 +11,38 @@ pub fn resolve_project(store: &Store, project_id: &str) -> Result<LocalProject> 
     })
 }
 
-pub fn resolve_project_or_current(store: &Store, project_id: Option<&str>) -> Result<LocalProject> {
+pub fn resolve_project_or_current(
+    store: &Store,
+    caller: &crate::commands::up::cli::Caller,
+    project_id: Option<&str>,
+) -> Result<LocalProject> {
     if let Some(id) = project_id {
         return resolve_project(store, id);
     }
-    current_project(store)?.ok_or_else(|| {
+    current_project(store, caller)?.ok_or_else(|| {
         anyhow!(
             "Name a project: this command runs outside any project's chat or folder. `orx projects` lists their ids."
         )
     })
 }
 
-pub fn current_project(store: &Store) -> Result<Option<LocalProject>> {
-    let chat = crate::local::chat::launching_chat_session()
-        .map(|id| store.get_chat_session(&id))
+pub fn current_project(
+    store: &Store,
+    caller: &crate::commands::up::cli::Caller,
+) -> Result<Option<LocalProject>> {
+    let chat = caller
+        .chat_session_id
+        .as_deref()
+        .map(|id| store.get_chat_session(id))
         .transpose()?
         .flatten();
     if let Some(chat) = chat {
         return Ok(Some(resolve_project(store, &chat.project_id)?));
     }
-    let cwd = std::env::current_dir()?;
-    let cwd = cwd.canonicalize().unwrap_or(cwd);
+    let cwd = caller
+        .cwd
+        .canonicalize()
+        .unwrap_or_else(|_| caller.cwd.clone());
     Ok(store
         .list_local_projects()?
         .into_iter()

@@ -912,3 +912,25 @@ async fn start_local() -> Result<(LocalChild, String), String> {
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
 }
+
+pub(crate) fn launch_warnings(
+    store: &crate::store::Store,
+    project_id: &str,
+    backend: &str,
+) -> crate::error::Result<Vec<String>> {
+    use crate::error::Context as _;
+    if !crate::compute::backend(backend).is_ok_and(|b| b.capabilities().remote) {
+        return Ok(Vec::new());
+    }
+    let saved = crate::config::saved_project_env(store, project_id)
+        .with_context(|| format!("Couldn't read project {project_id}'s Trackio settings."))?;
+    Ok(match target(&saved) {
+        Target::Server(url) if is_local_only(&url) => vec![format!(
+            "warning: {SERVER_URL} is {url}, which a {backend} run may not reach, so its Trackio metrics may not arrive. Save an address the remote machine can reach."
+        )],
+        Target::Local if used_locally() => vec![format!(
+            "warning: no {SPACE_ID} or {SERVER_URL} is saved, so this {backend} run's Trackio metrics stay on that machine and orx will not show them."
+        )],
+        _ => Vec::new(),
+    })
+}

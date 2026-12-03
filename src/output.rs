@@ -46,6 +46,10 @@ pub fn format_duration(secs: i64) -> String {
 }
 
 pub fn print_table(headers: &[&str], rows: &[Vec<String>]) {
+    print!("{}", table(headers, rows));
+}
+
+pub fn table(headers: &[&str], rows: &[Vec<String>]) -> String {
     let cols = headers.len();
     let mut widths = vec![0usize; cols];
     for (i, h) in headers.iter().enumerate() {
@@ -72,14 +76,13 @@ pub fn print_table(headers: &[&str], rows: &[Vec<String>]) {
     };
 
     let header_cells: Vec<String> = headers.iter().map(|h| h.to_string()).collect();
-    println!("{}", line(&header_cells));
-
     let sep: Vec<String> = widths.iter().map(|w| "─".repeat(*w)).collect();
-    println!("{}", line(&sep));
-
+    let mut text = format!("{}\n{}\n", line(&header_cells), line(&sep));
     for row in rows {
-        println!("{}", line(row));
+        text.push_str(&line(row));
+        text.push('\n');
     }
+    text
 }
 
 fn pad_end(s: &str, width: usize) -> String {

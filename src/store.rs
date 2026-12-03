@@ -991,6 +991,25 @@ fn check_reader_floor(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+static OWNER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn claim_owner() {
+    OWNER.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub(crate) fn is_owner() -> bool {
+    OWNER.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+fn require_owner() -> Result<()> {
+    if is_owner() {
+        return Ok(());
+    }
+    Err(anyhow!(
+        "internal: only `orx up` opens the store; this command must ask it through the API"
+    ))
+}
+
 pub struct Store {
     conn: Connection,
     data_dir: PathBuf,
@@ -1023,37 +1042,8 @@ impl Store {
         Self::open_at_with_move_lock(dir, move_lock_path, BUSY_TIMEOUT)
     }
 
-    pub fn open_for_reading() -> Result<Self> {
-        Self::open_for_reading_within(BUSY_TIMEOUT)
-    }
-
-    pub fn open_for_reading_within(busy_timeout: Duration) -> Result<Self> {
-        let dir = data_dir();
-        let db = dir.join("orx.db");
-        let exists = db
-            .try_exists()
-            .with_context(|| format!("Could not read {}", db.display()))?;
-        let writable =
-            || Self::open_at_with_move_lock(data_dir(), data_dir_move_lock_path(), busy_timeout);
-        if !exists {
-            return writable();
-        }
-        let conn = Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
-            .with_context(|| format!("Could not open {}", db.display()))?;
-        if !conn.is_readonly(rusqlite::DatabaseName::Main)? {
-            drop(conn);
-            return writable();
-        }
-        conn.busy_timeout(busy_timeout)?;
-        check_reader_floor(&conn)?;
-        Ok(Self {
-            conn,
-            data_dir: dir,
-            data_dir_move_lock_path: data_dir_move_lock_path(),
-        })
-    }
-
     pub(crate) fn open_read_only(dir: PathBuf) -> Result<Self> {
+        require_owner()?;
         let db = dir.join("orx.db");
         let exists = db
             .try_exists()
@@ -1077,6 +1067,7 @@ impl Store {
         data_dir_move_lock_path: PathBuf,
         busy_timeout: Duration,
     ) -> Result<Self> {
+        require_owner()?;
         crate::paths::create_dir_all(&dir)?;
         #[cfg(unix)]
         {

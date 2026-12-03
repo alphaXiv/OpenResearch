@@ -24,9 +24,9 @@ use super::{
 };
 use crate::error::{anyhow, Result};
 use crate::local::chat::{
-    find_part_mut, prepare_env, set_chat_session_env, upsert_preserving_children, ContextUsage,
-    DeliveryState, MessagePhase, PromptAnswer, ResumeCtx, SteerMessage, TurnCtx, WireMessage,
-    WirePart, WirePrompt, WireQuestionOption, WireToolState,
+    find_part_mut, prepare_env, upsert_preserving_children, ContextUsage, DeliveryState,
+    MessagePhase, PromptAnswer, ResumeCtx, SteerMessage, TurnCtx, WireMessage, WirePart,
+    WirePrompt, WireQuestionOption, WireToolState,
 };
 use crate::local::codex::{CodexClient, JsonRpcError, ServerReqKind, TurnEvent};
 use crate::local::native_store::{self, NativeStore};
@@ -881,7 +881,7 @@ pub(crate) async fn profile_auth(bin: Option<&Path>, home: &Path, version: Optio
     };
     let mut entry = json!({
         "authenticated": info.authenticated,
-        "supportsSteering": info.authenticated && !codex_exec_forced()
+        "supportsSteering": info.authenticated
             && version.and_then(parse_version).is_some_and(|version| version >= MIN_APP_SERVER_VERSION),
         "authState": state,
         "authMethod": info.auth_method,
@@ -1188,21 +1188,18 @@ impl Codex {
                 );
             }
             let parsed = info.version.as_deref().and_then(parse_version);
-            let too_old = parsed.is_some_and(|v| v < MIN_APP_SERVER_VERSION);
-            let supported = !snapshot
-                && app_server_supported(Some(
-                    !too_old
-                        && (catalog_answered
-                            || parsed.is_some_and(|v| v >= MIN_APP_SERVER_VERSION)),
-                ))
-                .await;
-            info.supports_steering = !codex_exec_forced() && supported;
-            if too_old {
-                let legacy_note = "This Codex version chats via the legacy exec path — update to 0.144+ for plan mode & permission prompts.";
-                info.agent_note = Some(match info.agent_note.take() {
-                    Some(note) => format!("{note} {legacy_note}"),
-                    None => legacy_note.to_string(),
-                });
+            if parsed.is_some_and(|v| v < MIN_APP_SERVER_VERSION) {
+                info.agent_ready = false;
+                info.agent_note = Some(
+                    "OpenResearch needs Codex 0.144 or newer. Update Codex, then check it again."
+                        .to_string(),
+                );
+            } else {
+                info.supports_steering = !snapshot
+                    && app_server_supported(Some(
+                        catalog_answered || parsed.is_some_and(|v| v >= MIN_APP_SERVER_VERSION),
+                    ))
+                    .await;
             }
         } else if info.install_broken {
             info.agent_note = Some(info.broken_note("Reinstall it"));
@@ -1262,7 +1259,7 @@ impl Harness for Codex {
         let Some(thread_id) = ctx.native_session_id.as_deref() else {
             return Ok(CompactOutcome::Fallback);
         };
-        if !runs_app_server().await {
+        if !app_server_supported(None).await {
             return Ok(CompactOutcome::Fallback);
         }
         if let Some(profile) = &ctx.profile {
@@ -1417,28 +1414,20 @@ impl Harness for Codex {
         adoption: super::Adoption,
     ) -> Result<()> {
         if adoption.state["per_turn"] == true {
-            if adoption.resume_at.is_none() {
-                return Err(anyhow!("Codex exec child has no turn checkpoint"));
-            }
-            return Ok(());
+            return Err(anyhow!(
+                "This Codex turn ran through `codex exec`, which OpenResearch no longer runs. Send the message again."
+            ));
         }
         chat.codex.adopt(adoption).await
     }
 
     async fn run_turn(&self, ctx: &mut TurnCtx) -> TurnResult {
-        if ctx
-            .resume
-            .as_ref()
-            .is_some_and(|r| r.state.get("counter").is_some())
-            || (ctx.resume.is_none() && !runs_app_server().await)
-        {
-            let result = run_turn_exec(ctx).await;
-            if result.is_err() && ctx.delivery_state() == DeliveryState::Unknown {
-                ctx.mark_delivery(DeliveryState::NotSent);
-            }
-            return result
-                .map(|()| TurnOutcome::Completed)
-                .map_err(|error| TurnFailure::adapter(error, ctx.delivery_state()));
+        if ctx.resume.is_none() && !app_server_supported(None).await {
+            ctx.mark_delivery(DeliveryState::NotSent);
+            return Err(TurnFailure::adapter(
+                anyhow!("OpenResearch needs Codex 0.144 or newer. Update Codex, then send the message again."),
+                ctx.delivery_state(),
+            ));
         }
         run_turn_app_server(ctx)
             .await
@@ -1700,14 +1689,6 @@ fn installed_plugin_skills_dirs(home: &Path, inventory: &Value) -> Vec<(String, 
 }
 
 const MIN_APP_SERVER_VERSION: (u64, u64, u64) = (0, 144, 0);
-
-fn codex_exec_forced() -> bool {
-    std::env::var("ORX_CODEX_EXEC").is_ok_and(|v| !v.is_empty() && v != "0")
-}
-
-async fn runs_app_server() -> bool {
-    !codex_exec_forced() && app_server_supported(None).await
-}
 
 async fn app_server_supported(known: Option<bool>) -> bool {
     static SUPPORTED: tokio::sync::OnceCell<bool> = tokio::sync::OnceCell::const_new();
@@ -4018,363 +3999,6 @@ fn guardian_review_failure(params: &Value) -> Option<String> {
     )
 }
 
-fn codex_sandbox(mode: Option<PermissionMode>) -> Option<&'static str> {
-    match mode.unwrap_or(PermissionMode::Auto) {
-        PermissionMode::Plan => Some("read-only"),
-        PermissionMode::Auto | PermissionMode::AcceptEdits | PermissionMode::Ask => {
-            Some("workspace-write")
-        }
-        PermissionMode::Bypass => None,
-    }
-}
-
-fn codex_exec_command(bin: &Path, roots: &[PathBuf], native_id: Option<&str>) -> Command {
-    let mut cmd = crate::process::tokio_command(bin);
-    cmd.arg("exec");
-    for root in roots {
-        cmd.arg("--add-dir").arg(root);
-    }
-    // exec resume inherits parent options, but does not accept --add-dir itself.
-    if let Some(native_id) = native_id {
-        cmd.args(["resume", native_id]);
-    }
-    cmd
-}
-
-#[derive(Default, serde::Serialize, serde::Deserialize)]
-struct ExecState {
-    counter: usize,
-    open_text: Option<String>,
-    open_reasoning: Option<String>,
-}
-
-async fn run_turn_exec(ctx: &mut TurnCtx) -> Result<()> {
-    let (mut child, mut state, mut offset) = if let Some(resume) = &ctx.resume {
-        (
-            crate::keep::attach(&resume.keep_id).await?,
-            serde_json::from_value::<ExecState>(resume.state.clone())?,
-            resume.offset,
-        )
-    } else {
-        let bin = find_codex_required()?;
-        let project = ctx.project.clone();
-        let session_id = ctx.session_id.clone();
-        let skills_dir = Codex.session_skills_dir();
-        let (repo, playbook) =
-            tokio::task::spawn_blocking(move || ensure_playbook(&project, &session_id, skills_dir))
-                .await
-                .map_err(|e| anyhow!("playbook task failed: {e}"))??;
-
-        let native_session = match ctx.native_session_id.as_deref() {
-            Some(id) => codex_native_session(id, ctx.profile.is_some()).await?,
-            None => None,
-        };
-        let native_store = native_session
-            .as_ref()
-            .map(|session| session.store)
-            .unwrap_or(NativeStore::Isolated);
-        let profile = ctx.profile.clone();
-        let codex_home = tokio::task::spawn_blocking(move || match profile {
-            Some(id) => crate::local::agent_profiles::prepare(&id, "codex"),
-            None => native_store::prepare_codex(native_store),
-        })
-        .await
-        .map_err(|error| anyhow!("Codex config preparation failed: {error}"))??;
-        let policy = if ctx.plan_mode {
-            Some("read-only")
-        } else {
-            codex_sandbox(ctx.permission_mode)
-        };
-        let data_dir = (policy == Some("workspace-write"))
-            .then(ensure_orx_data_dir)
-            .flatten();
-        let roots: Vec<PathBuf> = if policy == Some("workspace-write") {
-            [
-                data_dir,
-                Some(ensure_orx_lifecycle_lock_dir()?),
-                shared_git_dir(&repo).await,
-            ]
-            .into_iter()
-            .flatten()
-            .collect()
-        } else {
-            Vec::new()
-        };
-        let native_id = ctx
-            .native_session_id
-            .as_deref()
-            .filter(|_| native_session.is_some());
-        let mut cmd = codex_exec_command(&bin, &roots, native_id);
-        cmd.args(["--json", "--skip-git-repo-check"])
-            .current_dir(&repo);
-        // Permission mode → sandbox policy. `codex exec` can't prompt, so the
-        // sandbox is the approval boundary: non-bypass modes run sandboxed with
-        // approvals disabled (nothing to escalate to), `Bypass` drops both.
-        //
-        // Set the policy via `-c sandbox_mode=` rather than `-s`: the `exec resume`
-        // subcommand rejects `-s` ("unexpected argument"), but accepts `-c` on both
-        // the fresh and resume paths (verified against codex-cli 0.143), so one form
-        // works for the whole session lifecycle.
-        match policy {
-            Some(policy) => {
-                cmd.args([
-                    "-c",
-                    &format!("sandbox_mode=\"{policy}\""),
-                    "-c",
-                    "approval_policy=\"never\"",
-                ]);
-                if policy == "workspace-write" {
-                    cmd.args(["-c", "sandbox_workspace_write.network_access=true"]);
-                }
-            }
-            None => {
-                cmd.arg("--dangerously-bypass-approvals-and-sandbox");
-            }
-        }
-        if let Some(effort) = codex_reasoning(ctx.reasoning_level.as_deref()) {
-            cmd.args(["-c", &format!("model_reasoning_effort=\"{effort}\"")]);
-        }
-        if let Some(service_tier) = &ctx.service_tier {
-            cmd.args(["-c", &format!("service_tier=\"{service_tier}\"")]);
-        }
-        if let Some(model) = &ctx.model {
-            cmd.args(["-m", model]);
-        }
-        if let Some(override_arg) =
-            native_store::codex_sqlite_override(native_store, &codex_home, ctx.profile.is_some())
-        {
-            cmd.args(["-c", &override_arg]);
-        }
-        let configured: serde_json::Map<String, Value> = [
-            codex_home.join("config.toml"),
-            repo.join(".codex").join("config.toml"),
-        ]
-        .iter()
-        .filter_map(|path| {
-            std::fs::read_to_string(path)
-                .ok()?
-                .parse::<toml::Value>()
-                .ok()
-        })
-        .filter_map(|config| serde_json::to_value(config.get("mcp_servers")?).ok())
-        .filter_map(|servers| servers.as_object().cloned())
-        .flatten()
-        .collect();
-        let servers = crate::local::codex::alphaxiv_config(&Value::Object(configured))?;
-        let servers = toml::Value::try_from(servers)?;
-        cmd.args(["-c", &format!("mcp_servers={servers}")]);
-        let mut turn_text = legacy_exec_text(&ctx.text, ctx.plan_mode);
-        if ctx.native_session_id.is_some() && native_session.is_none() {
-            if let Some(recovery) = super::native_recovery_context(ctx, "Codex thread")? {
-                turn_text = format!("{recovery}\n\n{turn_text}");
-            }
-        }
-        let prompt = if native_session.is_none() {
-            let playbook_md = std::fs::read_to_string(&playbook).unwrap_or_default();
-            format!(
-                "<system-context>\n{playbook_md}\n</system-context>\n\n{}",
-                turn_text
-            )
-        } else {
-            turn_text
-        };
-        cmd.arg(prompt);
-        prepare_env(&mut cmd);
-        cmd.env("CODEX_HOME", codex_home);
-        cmd.env("NO_COLOR", "1");
-        set_chat_session_env(&mut cmd, &ctx.session_id, "codex", ctx.host.up_port())?;
-        ctx.persist_delivery(DeliveryState::Unknown)?;
-        let child = crate::keep::spawn(crate::keep::Keep {
-            command: cmd.as_std(),
-            io: crate::keep::Io::Pipes {
-                stderr: Some(crate::store::data_dir().join("agent-codex.log")),
-            },
-            retain: crate::keep::LOSSLESS,
-            owner: crate::keep::Owner::Agent {
-                harness: "codex".into(),
-                session_id: ctx.session_id.clone(),
-                state: serde_json::json!({"per_turn":true}),
-            }
-            .to_value(),
-        })
-        .await
-        .inspect_err(|_| {
-            ctx.mark_delivery(DeliveryState::NotSent);
-        })?;
-        child.handle().close_stdin();
-        (child, ExecState::default(), 0)
-    };
-    let keeper = child.handle();
-    let mut lines = child
-        .take_stdout()
-        .ok_or_else(|| anyhow!("Codex keeper has no stdout"))?
-        .lines();
-    lines.skip_to(offset)?;
-    ctx.flush_at(&keeper, offset, &state)?;
-
-    loop {
-        let line = tokio::select! {
-            biased;
-            line = lines.next_line() => line?,
-            _ = keeper.wait() => break,
-            _ = ctx.flush_due() => {
-                ctx.flush_at(&keeper, offset, &state)?;
-                continue;
-            }
-        };
-        let Some((line, end)) = line else {
-            break;
-        };
-        offset = end;
-        let Ok(event) = serde_json::from_str::<Value>(&line) else {
-            continue;
-        };
-        apply_exec_event(ctx, &mut state, &event);
-        ctx.maybe_flush_at(&keeper, offset, &state);
-    }
-
-    let status = keeper.wait().await;
-    if status.code != Some(0) {
-        return Err(anyhow!(
-            "codex exited with {status:?}; see {}",
-            crate::store::data_dir().join("agent-codex.log").display()
-        ));
-    }
-    if ctx.plan_mode {
-        if let Some(card) = plan_card(&ctx.assistant.parts, &ctx.assistant.id) {
-            ctx.upsert_part(card);
-        }
-        ctx.flush_at(&keeper, offset, &state)?;
-    }
-    Ok(())
-}
-
-fn apply_exec_event(ctx: &mut TurnCtx, state: &mut ExecState, event: &Value) {
-    ctx.mark_delivery(DeliveryState::Accepted);
-    let msg = event.get("msg").unwrap_or(event);
-    let kind = msg.get("type").and_then(Value::as_str).unwrap_or("");
-
-    for key in ["session_id", "thread_id", "conversation_id"] {
-        if let Some(sid) = msg
-            .get(key)
-            .or_else(|| event.get(key))
-            .and_then(Value::as_str)
-        {
-            ctx.set_native_session_id(sid);
-        }
-    }
-
-    let mut next_id = |prefix: &str| {
-        state.counter += 1;
-        format!("{prefix}-{}", state.counter)
-    };
-    match kind {
-        "agent_message_delta" => {
-            let delta = msg.get("delta").and_then(Value::as_str).unwrap_or("");
-            let id = state
-                .open_text
-                .get_or_insert_with(|| next_id("text"))
-                .clone();
-            if ctx.assistant.parts.iter().all(|p| p.id != id) {
-                ctx.upsert_part(WirePart::text(id.clone(), ""));
-            }
-            ctx.append_part_text(&id, delta);
-        }
-        "agent_message" => {
-            let text = msg.get("message").and_then(Value::as_str).unwrap_or("");
-            let id = state.open_text.take().unwrap_or_else(|| next_id("text"));
-            ctx.upsert_part(WirePart::text(id, text));
-        }
-        "agent_reasoning_delta" => {
-            let delta = msg.get("delta").and_then(Value::as_str).unwrap_or("");
-            let id = state
-                .open_reasoning
-                .get_or_insert_with(|| next_id("think"))
-                .clone();
-            if ctx.assistant.parts.iter().all(|p| p.id != id) {
-                ctx.upsert_part(WirePart::reasoning(id.clone(), ""));
-            }
-            ctx.append_part_text(&id, delta);
-        }
-        "agent_reasoning" => {
-            let text = msg.get("text").and_then(Value::as_str).unwrap_or("");
-            let id = state
-                .open_reasoning
-                .take()
-                .unwrap_or_else(|| next_id("think"));
-            ctx.upsert_part(WirePart::reasoning(id, text));
-        }
-        "exec_command_begin" => {
-            let id = msg
-                .get("call_id")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-                .unwrap_or_else(|| next_id("cmd"));
-            let command = msg.get("command").map(command_string).unwrap_or_default();
-            ctx.upsert_part(WirePart {
-                id,
-                kind: "tool".into(),
-                text: None,
-                tool: Some("bash".into()),
-                state: Some(WireToolState {
-                    status: "running".into(),
-                    input: Some(serde_json::json!({ "command": command })),
-                    output: None,
-                    error: None,
-                    title: None,
-                }),
-                prompt: None,
-                phase: None,
-                children: Vec::new(),
-                orx: None,
-            });
-        }
-        "exec_command_end" => {
-            let call_id = msg.get("call_id").and_then(Value::as_str).unwrap_or("");
-            let exit_ok = msg
-                .get("exit_code")
-                .and_then(Value::as_i64)
-                .is_none_or(|c| c == 0);
-            let output = msg
-                .get("aggregated_output")
-                .or_else(|| msg.get("stdout"))
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            if let Some(part) = ctx.assistant.parts.iter_mut().find(|p| p.id == call_id) {
-                if let Some(state) = part.state.as_mut() {
-                    state.status = if exit_ok { "completed" } else { "error" }.into();
-                    state.output = Some(output);
-                }
-            }
-        }
-        "error" | "stream_error" | "turn.failed" => {
-            let detail = msg
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("codex reported an error")
-                .to_string();
-            ctx.push_error(detail);
-        }
-        "item.completed" | "item.updated" => {
-            if let Some(item) = msg.get("item") {
-                handle_item(ctx, item, &mut next_id);
-            }
-        }
-        "token_count" => {
-            let (used, context_window) = token_count_usage(msg.get("info").unwrap_or(&Value::Null));
-            if let Some(used) = used {
-                ctx.report_usage(ContextUsage {
-                    used_tokens: used,
-                    context_window,
-                    ..Default::default()
-                });
-            }
-        }
-        _ => {}
-    }
-}
-
 async fn codex_native_session(
     native_id: &str,
     profile: bool,
@@ -4387,63 +4011,4 @@ async fn codex_native_session(
     })
     .await
     .map_err(|error| anyhow!("codex rollout lookup failed: {error}"))?
-}
-
-fn legacy_exec_text(text: &str, plan_mode: bool) -> String {
-    if !plan_mode {
-        return text.to_string();
-    }
-    format!(
-        "<plan-mode>\nInvestigate and produce a complete implementation plan only. Do not modify \
-         files or run mutating commands. Ask clarifying questions when needed, then present the \
-         plan for approval.\n</plan-mode>\n\n{text}"
-    )
-}
-
-fn handle_item(ctx: &mut TurnCtx, item: &Value, next_id: &mut impl FnMut(&str) -> String) {
-    let id = item
-        .get("id")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .unwrap_or_else(|| next_id("item"));
-    match item.get("type").and_then(Value::as_str) {
-        Some("agent_message") => {
-            ctx.upsert_part(agent_text_part(id, item));
-        }
-        Some("reasoning") => {
-            let text = item.get("text").and_then(Value::as_str).unwrap_or("");
-            ctx.upsert_part(WirePart::reasoning(id, text));
-        }
-        Some("command_execution") => {
-            let failed = item.get("status").and_then(Value::as_str) == Some("failed")
-                || item
-                    .get("exit_code")
-                    .and_then(Value::as_i64)
-                    .is_some_and(|c| c != 0);
-            ctx.upsert_part(WirePart {
-                id,
-                kind: "tool".into(),
-                text: None,
-                tool: Some("bash".into()),
-                state: Some(WireToolState {
-                    status: if failed { "error" } else { "completed" }.into(),
-                    input: Some(serde_json::json!({
-                        "command": item.get("command").map(command_string).unwrap_or_default(),
-                        "cwd": item.get("cwd").and_then(Value::as_str),
-                    })),
-                    output: item
-                        .get("aggregated_output")
-                        .and_then(Value::as_str)
-                        .map(str::to_string),
-                    error: None,
-                    title: None,
-                }),
-                prompt: None,
-                phase: None,
-                children: Vec::new(),
-                orx: None,
-            });
-        }
-        _ => {}
-    }
 }

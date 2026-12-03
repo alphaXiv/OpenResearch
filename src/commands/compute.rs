@@ -1,3 +1,4 @@
+use super::up::cli::ComputeSettings as Settings;
 use super::up::compute_settings as settings;
 use crate::error::anyhow;
 use clap::{Args, Subcommand, ValueEnum};
@@ -483,6 +484,10 @@ impl ConfigureArgs {
     }
 }
 
+async fn ask(settings: Settings) -> Result<Value> {
+    super::up::cli::ask(super::up::cli::Command::ComputeSettings(settings)).await
+}
+
 async fn run_command(command: ComputeCommand, json_output: bool) -> Result<()> {
     if let ComputeCommand::Test(ref args) = command {
         validate_check(args)?;
@@ -506,19 +511,42 @@ async fn run_command(command: ComputeCommand, json_output: bool) -> Result<()> {
         ComputeCommand::Test(args) => check(&args, "test").await?,
         ComputeCommand::Connect(ConnectArgs { check: args }) => check(&args, "connect").await?,
         ComputeCommand::Catalog(a) => return catalog(a, json_output).await,
-        ComputeCommand::Status => settings::status().await?,
-        ComputeCommand::Show { backend } => settings::show(backend.name()).await?,
+        ComputeCommand::Status => ask(Settings::Status).await?,
+        ComputeCommand::Show { backend } => {
+            ask(Settings::Show {
+                backend: backend.name().into(),
+            })
+            .await?
+        }
         ComputeCommand::Default { command } => match command {
             DefaultCommand::Set {
                 backend,
                 flavor,
                 machine,
-            } => settings::default(Some(backend.name().into()), flavor, machine).await?,
-            DefaultCommand::Clear { machine } => settings::default(None, None, machine).await?,
+            } => {
+                ask(Settings::Default {
+                    backend: Some(backend.name().into()),
+                    flavor,
+                    machine,
+                })
+                .await?
+            }
+            DefaultCommand::Clear { machine } => {
+                ask(Settings::Default {
+                    backend: None,
+                    flavor: None,
+                    machine,
+                })
+                .await?
+            }
         },
         ComputeCommand::Configure(args) => {
-            let backend = args.backend.name();
-            settings::configure(backend, (*args).body()?).await?
+            let backend = args.backend.name().into();
+            ask(Settings::Configure {
+                backend,
+                body: (*args).body()?,
+            })
+            .await?
         }
         ComputeCommand::SshConfig { command } => match command {
             SshConfigCommand::Show => settings::read_ssh_config().await?,
@@ -670,13 +698,17 @@ async fn connect(args: &CheckArgs) -> Result<()> {
             }
         }
         Backend::Modal => {
-            settings::configure("modal", json!({"tokenId": secret_prompt("Modal token ID").await?, "tokenSecret": secret_prompt("Modal token secret").await?})).await?;
+            ask(Settings::Configure {
+                backend: "modal".into(),
+                body: json!({"tokenId": secret_prompt("Modal token ID").await?, "tokenSecret": secret_prompt("Modal token secret").await?}),
+            })
+            .await?;
         }
         Backend::Tinker => {
-            settings::configure(
-                "tinker",
-                json!({"key": secret_prompt("Tinker API key").await?}),
-            )
+            ask(Settings::Configure {
+                backend: "tinker".into(),
+                body: json!({"key": secret_prompt("Tinker API key").await?}),
+            })
             .await?;
         }
         Backend::Openresearch => {

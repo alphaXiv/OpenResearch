@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::time::Duration;
 
 use crate::client::SandboxTarget;
@@ -6,7 +7,11 @@ use crate::error::{anyhow, Result};
 use crate::local::spend::cost;
 use crate::store::{Per, Quote, Store};
 
-pub(super) async fn run(store: &Store, mut args: crate::ExpRunArgs) -> Result<()> {
+pub(crate) async fn answer(
+    store: &Store,
+    mut args: crate::ExpRunArgs,
+    reply: &mut crate::commands::up::cli::Reply,
+) -> Result<()> {
     let experiment = crate::local::resolve::resolve_experiment(store, &args.exp_id)?;
     let settings = store.run_monitor_json(&experiment.id)?;
     let plan = view::stored_plan(&experiment.id, settings.as_deref())?;
@@ -63,16 +68,17 @@ pub(super) async fn run(store: &Store, mut args: crate::ExpRunArgs) -> Result<()
     let quote = tokio::time::timeout(limit, price(&backend, &args))
         .await
         .unwrap_or_else(|_| Err(anyhow!("no price within 60 s")));
-    println!("Command: {command}");
+    writeln!(reply.out, "Command: {command}")?;
     match &parent {
         Some((experiment, run, _)) => {
             let launch = match store.engine_run_state(&run.id) {
                 Ok(state) => state.and_then(|state| state.launch),
                 Err(error) => {
-                    println!(
+                    writeln!(
+                        reply.out,
                         "Parent hardware unreadable: could not read how {} launched: {error:#}",
                         run.id
-                    );
+                    )?;
                     None
                 }
             };
@@ -86,15 +92,17 @@ pub(super) async fn run(store: &Store, mut args: crate::ExpRunArgs) -> Result<()
                 ),
                 None => "a backend orx could not read".into(),
             };
-            println!(
+            writeln!(
+                reply.out,
                 "Parent timing: {} — {}, on {ran_on}",
                 experiment.display_name(),
                 run.id
-            );
+            )?;
         }
-        None => println!("Parent timing: unavailable; record a completed parent run before sizing this experiment."),
+        None => writeln!(reply.out, "Parent timing: unavailable; record a completed parent run before sizing this experiment.")?,
     }
-    println!(
+    writeln!(
+        reply.out,
         "{}",
         report(
             &plan,
@@ -102,7 +110,7 @@ pub(super) async fn run(store: &Store, mut args: crate::ExpRunArgs) -> Result<()
             &compute,
             &quote,
         )
-    );
+    )?;
     Ok(())
 }
 
