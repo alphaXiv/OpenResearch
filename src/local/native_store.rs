@@ -1128,7 +1128,12 @@ pub(crate) fn create_symlink(source: &Path, destination: &Path) -> std::io::Resu
 }
 
 pub(crate) fn copy_symlink(source: &Path, destination: &Path) -> std::io::Result<()> {
-    let target = std::fs::read_link(source)?;
+    link_like(source, &std::fs::read_link(source)?, destination)
+}
+
+/// A link at `destination` to `target`, of the kind the link at `source` is.
+#[cfg_attr(unix, allow(unused_variables))]
+pub(crate) fn link_like(source: &Path, target: &Path, destination: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     return std::os::unix::fs::symlink(target, destination);
     #[cfg(windows)]

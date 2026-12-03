@@ -884,15 +884,13 @@ fn carry_into(
                 undos.push(undo);
             }
         }
-        copy_artifacts(&from, &to, Path::new(""), &mut created, &mut renamed).with_context(
-            || {
-                format!(
-                    "Could not copy the artifacts in {} to {}",
-                    from.display(),
-                    to.display()
-                )
-            },
-        )?;
+        copy_artifacts(&from, &to, &mut created, &mut renamed).with_context(|| {
+            format!(
+                "Could not copy the artifacts in {} to {}",
+                from.display(),
+                to.display()
+            )
+        })?;
         store.move_chats_to_project(&target.id, sessions)
     })();
     if let Err(error) = carried {
@@ -971,17 +969,21 @@ fn finish_join(store: &Store, source_id: &str, source_repo: &Path, worktrees: &[
 }
 
 /// Whether a scratch project holds work beyond its chats: experiments, runs, or
-/// commits that neither its baseline nor `heads` reach, such as a branch or stash.
+/// commits `heads` don't reach, such as a branch, a stash or one on its baseline,
+/// other than the first snapshot orx made it with.
 fn scratch_holds_work(store: &Store, scratch: &LocalProject, heads: &[String]) -> Result<bool> {
     if !store.list_experiments_by_project(&scratch.id)?.is_empty()
         || !store.list_runs_by_project(&scratch.id)?.is_empty()
     {
         return Ok(true);
     }
+    let repo = Path::new(&scratch.repo_path);
     let baseline = format!("refs/heads/{}", scratch.baseline_branch);
-    let mut unreached = vec!["rev-list", "--max-count=1", "--all", "--not", &baseline];
+    let snapshot = git::git(Some(repo), &["rev-list", "--max-parents=0", &baseline])?;
+    let mut unreached = vec!["rev-list", "--max-count=1", "--all", "--not"];
+    unreached.extend(snapshot.lines());
     unreached.extend(heads.iter().map(String::as_str));
-    Ok(!git::git(Some(Path::new(&scratch.repo_path)), &unreached)?.is_empty())
+    Ok(!git::git(Some(repo), &unreached)?.is_empty())
 }
 
 /// Removes a scratch project, with its repository and artifacts, once no chat
@@ -1015,16 +1017,56 @@ fn drop_unused_scratch(store: &Store, scratch: &LocalProject, heads: &[String]) 
     Ok(())
 }
 
-/// Copies the artifacts under `from`/`rel` into `to`. A file `to` already has
-/// is skipped, and one it holds with other contents is copied beside it under a
-/// free name, added to `renamed` as both paths relative to `to`. Every file and
+/// Copies the artifacts under `from` into `to`. A file `to` already has is
+/// skipped. A file, link or folder whose path `to` holds with something else
+/// goes beside it under a free name, added to `renamed` as both paths relative
+/// to `from` and `to`, and links to what was renamed follow it. Every file and
 /// folder written goes into `created`, in order, so the copy can be undone.
 fn copy_artifacts(
     from: &Path,
     to: &Path,
-    rel: &Path,
     created: &mut Vec<PathBuf>,
     renamed: &mut Vec<(PathBuf, PathBuf)>,
+) -> Result<()> {
+    let mut links = Vec::new();
+    copy_artifact_files(
+        from,
+        to,
+        Path::new(""),
+        Path::new(""),
+        created,
+        renamed,
+        &mut links,
+    )?;
+    // After the files, so each link knows where its target landed.
+    for (rel, into) in links {
+        let source = from.join(&rel);
+        let target = std::fs::read_link(&source)?;
+        let target = relinked(from, to, &rel, &into, &target, renamed).unwrap_or(target);
+        let own = into.join(rel.file_name().unwrap_or_default());
+        let at = put_artifact(
+            &Artifact::Link(&source, &target),
+            &to.join(&own),
+            to,
+            created,
+        )?;
+        if at != own {
+            renamed.push((rel, at));
+        }
+    }
+    Ok(())
+}
+
+/// Copies the files under `from`/`rel` into `to`/`into`, leaving the links for
+/// [`copy_artifacts`] in `links`, with the folder each goes in.
+fn copy_artifact_files(
+    from: &Path,
+    to: &Path,
+    rel: &Path,
+    into: &Path,
+    created: &mut Vec<PathBuf>,
+    renamed: &mut Vec<(PathBuf, PathBuf)>,
+    links: &mut Vec<(PathBuf, PathBuf)>,
 ) -> Result<()> {
     let entries = match std::fs::read_dir(from.join(rel)) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -1032,79 +1074,197 @@ fn copy_artifacts(
     };
     for entry in entries {
         let entry = entry?;
-        let rel = rel.join(entry.file_name());
+        let (rel, own) = (rel.join(entry.file_name()), into.join(entry.file_name()));
         let kind = entry.file_type()?;
-        if kind.is_dir() {
-            copy_artifacts(from, to, &rel, created, renamed)?;
-            continue;
-        }
-        let source = from.join(&rel);
-        // Another move into the same project may take a name first; then look again.
-        let placed = loop {
-            let dest = match place_artifact(&source, &to.join(&rel))? {
-                Placed::Here => break None,
-                Placed::Already(path) => break Some(path),
-                Placed::At(path) => path,
-            };
-            let parent = dest.parent().unwrap_or(to);
-            let missing: Vec<PathBuf> = parent
-                .ancestors()
-                .take_while(|dir| !dir.exists())
-                .map(Path::to_path_buf)
-                .collect();
-            crate::paths::create_dir_all(parent)?;
-            created.extend(missing.into_iter().rev());
-            let copied = if kind.is_symlink() {
-                super::native_store::copy_symlink(&source, &dest)
-            } else {
-                copy_new(&source, &dest)
-            };
-            match copied {
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                copied => copied?,
+        if kind.is_symlink() {
+            links.push((rel, into.to_path_buf()));
+        } else if kind.is_dir() {
+            let folder = place_folder(&to.join(&own))?
+                .strip_prefix(to)?
+                .to_path_buf();
+            copy_artifact_files(from, to, &rel, &folder, created, renamed, links)?;
+            if folder != own && to.join(&folder).exists() {
+                renamed.push((rel, folder));
             }
-            created.push(dest.clone());
-            break Some(dest);
-        };
-        if let Some(path) = placed.filter(|path| *path != to.join(&rel)) {
-            renamed.push((rel, path.strip_prefix(to)?.to_path_buf()));
+        } else {
+            let at = put_artifact(
+                &Artifact::File(&from.join(&rel)),
+                &to.join(&own),
+                to,
+                created,
+            )?;
+            if at != own {
+                renamed.push((rel, at));
+            }
         }
     }
     Ok(())
 }
 
-/// Copies a file to `dest`, failing rather than replacing one already there,
-/// and leaving no partial file behind.
-fn copy_new(source: &Path, dest: &Path) -> std::io::Result<()> {
-    let mut out = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(dest)?;
-    let written = std::fs::File::open(source)
-        .and_then(|mut input| std::io::copy(&mut input, &mut out))
-        .and_then(|_| out.set_permissions(std::fs::metadata(source)?.permissions()));
-    if written.is_err() {
-        let _ = std::fs::remove_file(dest);
+/// Where a folder's contents go: `dest`, or `name (n)` beside a file or link of
+/// its name, so nothing is written through a link out of the artifacts.
+fn place_folder(dest: &Path) -> Result<PathBuf> {
+    let name = dest.file_name().unwrap_or_default().to_string_lossy();
+    let (mut path, mut n) = (dest.to_path_buf(), 2);
+    loop {
+        let meta = match path.symlink_metadata() {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(path),
+            meta => meta.with_context(|| format!("Could not read {}", path.display()))?,
+        };
+        if meta.is_dir() {
+            return Ok(path);
+        }
+        path = dest.with_file_name(format!("{name} ({n})"));
+        n += 1;
     }
-    written
+}
+
+/// The target a link at `rel`, copied into the folder `into`, needs to reach
+/// what it reached among the copied artifacts; None when its own target does.
+fn relinked(
+    from: &Path,
+    to: &Path,
+    rel: &Path,
+    into: &Path,
+    target: &Path,
+    renamed: &[(PathBuf, PathBuf)],
+) -> Option<PathBuf> {
+    let parent = rel.parent().unwrap_or(Path::new(""));
+    let reached = if target.is_absolute() {
+        target.strip_prefix(from).ok()?.to_path_buf()
+    } else {
+        within(&parent.join(target))?
+    };
+    let landed = renamed
+        .iter()
+        .filter_map(|(old, new)| {
+            let rest = reached.strip_prefix(old).ok()?;
+            Some((
+                old,
+                if rest.as_os_str().is_empty() {
+                    new.clone()
+                } else {
+                    new.join(rest)
+                },
+            ))
+        })
+        .max_by_key(|(old, _)| old.components().count())
+        .map_or_else(|| reached.clone(), |(_, landed)| landed);
+    if target.is_absolute() {
+        return Some(to.join(landed));
+    }
+    if landed == reached && into == parent {
+        return None;
+    }
+    Some(relative_path(into, &landed))
+}
+
+/// `path` with its `.` and `..` resolved, or None when it leaves its root.
+fn within(path: &Path) -> Option<PathBuf> {
+    use std::path::Component;
+    let mut resolved = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Normal(part) => resolved.push(part),
+            Component::CurDir => {}
+            Component::ParentDir if resolved.pop() => {}
+            _ => return None,
+        }
+    }
+    Some(resolved)
+}
+
+/// The relative path from the folder `dir` to `target`, both under one root.
+fn relative_path(dir: &Path, target: &Path) -> PathBuf {
+    let (dir, target): (Vec<_>, Vec<_>) =
+        (dir.components().collect(), target.components().collect());
+    let shared = dir.iter().zip(&target).take_while(|(a, b)| a == b).count();
+    let mut path: PathBuf = std::iter::repeat_n("..", dir.len() - shared).collect();
+    path.extend(&target[shared..]);
+    if path.as_os_str().is_empty() {
+        path.push(".");
+    }
+    path
+}
+
+/// An artifact to copy: a file, or a link at the first path pointing at the second.
+enum Artifact<'a> {
+    File(&'a Path),
+    Link(&'a Path, &'a Path),
+}
+
+/// Puts `artifact` at `dest`, or beside something else there, and returns
+/// where it is, relative to `to`.
+fn put_artifact(
+    artifact: &Artifact,
+    dest: &Path,
+    to: &Path,
+    created: &mut Vec<PathBuf>,
+) -> Result<PathBuf> {
+    // Another move into the same project may take a name first; then look again.
+    let at = loop {
+        let dest = match place_artifact(artifact, dest)? {
+            Placed::Here => break dest.to_path_buf(),
+            Placed::Already(path) => break path,
+            Placed::At(path) => path,
+        };
+        let parent = dest.parent().unwrap_or(to);
+        let missing: Vec<PathBuf> = parent
+            .ancestors()
+            .take_while(|dir| !dir.exists())
+            .map(Path::to_path_buf)
+            .collect();
+        crate::paths::create_dir_all(parent)?;
+        created.extend(missing.into_iter().rev());
+        let copied = match artifact {
+            Artifact::File(source) => copy_new(source, &dest),
+            Artifact::Link(source, target) => super::native_store::link_like(source, target, &dest),
+        };
+        match copied {
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            copied => copied?,
+        }
+        created.push(dest.clone());
+        break dest;
+    };
+    Ok(at.strip_prefix(to)?.to_path_buf())
+}
+
+/// Copies a file to `dest`, failing rather than replacing one already there.
+/// It is written under a hidden name first, so a crash never leaves part of it at `dest`.
+fn copy_new(source: &Path, dest: &Path) -> std::io::Result<()> {
+    static COPIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let partial = dest.with_file_name(format!(
+        ".{}.{}-{}.orx-partial",
+        dest.file_name().unwrap_or_default().to_string_lossy(),
+        std::process::id(),
+        COPIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let copied = std::fs::copy(source, &partial).and_then(|_| std::fs::hard_link(&partial, dest));
+    if let Err(error) = std::fs::remove_file(&partial) {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            eprintln!("orx: could not remove {}: {error}", partial.display());
+        }
+    }
+    copied
 }
 
 /// Where an artifact goes in its new folder.
 enum Placed {
     /// The folder already holds it at its own path.
     Here,
-    /// An earlier attempt at the move already put it here, beside a different file of its name.
+    /// An earlier attempt at the move already put it here, beside something else of its name.
     Already(PathBuf),
-    /// Free: its own path, or `name (n).ext` beside a different file of its name.
+    /// Free: its own path, or `name (n).ext` beside something else of its name.
     At(PathBuf),
 }
 
-/// Where `source` goes when its own path in the new folder is `dest`.
-fn place_artifact(source: &Path, dest: &Path) -> Result<Placed> {
+/// Where `artifact` goes when its own path in the new folder is `dest`.
+fn place_artifact(artifact: &Artifact, dest: &Path) -> Result<Placed> {
     if dest.symlink_metadata().is_err() {
         return Ok(Placed::At(dest.to_path_buf()));
     }
-    if same_artifact(source, dest)? {
+    if same_artifact(artifact, dest)? {
         return Ok(Placed::Here);
     }
     let stem = dest.file_stem().unwrap_or_default().to_string_lossy();
@@ -1118,26 +1278,27 @@ fn place_artifact(source: &Path, dest: &Path) -> Result<Placed> {
         if path.symlink_metadata().is_err() {
             return Ok(Placed::At(path));
         }
-        if same_artifact(source, &path)? {
+        if same_artifact(artifact, &path)? {
             return Ok(Placed::Already(path));
         }
         n += 1;
     }
 }
 
-/// Whether two artifacts hold the same: the same link, or files of equal bytes.
-fn same_artifact(a: &Path, b: &Path) -> Result<bool> {
+/// Whether `dest` already holds `artifact`: a link to the same target, or a file of equal bytes.
+fn same_artifact(artifact: &Artifact, dest: &Path) -> Result<bool> {
     use std::io::Read;
-    let (meta_a, meta_b) = (a.symlink_metadata()?, b.symlink_metadata()?);
-    if meta_a.is_symlink() || meta_b.is_symlink() {
-        return Ok(meta_a.is_symlink()
-            && meta_b.is_symlink()
-            && std::fs::read_link(a)? == std::fs::read_link(b)?);
-    }
-    if !meta_b.is_file() || meta_a.len() != meta_b.len() {
+    let meta_b = dest.symlink_metadata()?;
+    let a = match artifact {
+        Artifact::Link(_, target) => {
+            return Ok(meta_b.is_symlink() && std::fs::read_link(dest)? == *target)
+        }
+        Artifact::File(a) => a,
+    };
+    if !meta_b.is_file() || a.metadata()?.len() != meta_b.len() {
         return Ok(false);
     }
-    let (mut file_a, mut file_b) = (std::fs::File::open(a)?, std::fs::File::open(b)?);
+    let (mut file_a, mut file_b) = (std::fs::File::open(a)?, std::fs::File::open(dest)?);
     let (mut buf_a, mut buf_b) = (vec![0; 64 * 1024], vec![0; 64 * 1024]);
     loop {
         let read = file_a.read(&mut buf_a)?;
@@ -3518,7 +3679,7 @@ mod tests {
         std::fs::write(to.join("report.md"), "theirs\n").unwrap();
         let copy = || {
             let (mut created, mut renamed) = (Vec::new(), Vec::new());
-            copy_artifacts(&from, &to, Path::new(""), &mut created, &mut renamed).unwrap();
+            copy_artifacts(&from, &to, &mut created, &mut renamed).unwrap();
             (created.len(), renamed)
         };
 
@@ -3538,6 +3699,116 @@ mod tests {
             vec![(PathBuf::from("report.md"), PathBuf::from("report (2).md"))]
         );
         assert!(!to.join("report (3).md").exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_scratch_project_keeps_a_commit_on_its_baseline_no_moved_chat_took_along() {
+        let fixture = join_fixture();
+        let repo = Path::new(&fixture.scratch.repo_path);
+        std::fs::write(repo.join("setup.py"), "print(4)\n").unwrap();
+        commit(repo, "setup");
+
+        fixture.join().unwrap();
+
+        assert_eq!(fixture.project_of(&fixture.owner), fixture.target.id);
+        assert!(fixture
+            .store
+            .get_local_project(&fixture.scratch.id)
+            .unwrap()
+            .is_some());
+        assert_eq!(git_output(repo, &["log", "-1", "--format=%s"]), "setup");
+        let next = scratch_project(&fixture.store).unwrap();
+        assert_ne!(next.id, fixture.scratch.id);
+        let _ = std::fs::remove_dir_all(&next.repo_path);
+        fixture.cleanup();
+    }
+
+    /// Copies `from` into `to`, returning how many paths it wrote and what it renamed.
+    fn copy_into(from: &Path, to: &Path) -> (usize, Vec<(PathBuf, PathBuf)>) {
+        let (mut created, mut renamed) = (Vec::new(), Vec::new());
+        copy_artifacts(from, to, &mut created, &mut renamed).unwrap();
+        (created.len(), renamed)
+    }
+
+    #[test]
+    fn a_file_named_like_a_copied_folder_sends_the_folder_beside_it() {
+        let root = root();
+        let (from, to) = (root.join("from"), root.join("to"));
+        std::fs::create_dir_all(from.join("reports")).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::write(from.join("reports").join("result.md"), "ours\n").unwrap();
+        std::fs::write(to.join("reports"), "theirs\n").unwrap();
+
+        let (_, renamed) = copy_into(&from, &to);
+        let (again, renamed_again) = copy_into(&from, &to);
+
+        assert_eq!(
+            std::fs::read_to_string(to.join("reports")).unwrap(),
+            "theirs\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(to.join("reports (2)").join("result.md")).unwrap(),
+            "ours\n"
+        );
+        assert_eq!(
+            renamed,
+            vec![(PathBuf::from("reports"), PathBuf::from("reports (2)"))]
+        );
+        assert_eq!((again, renamed_again), (0, renamed));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copied_links_follow_renamed_artifacts_and_no_copy_leaves_through_one() {
+        use std::os::unix::fs::symlink;
+        let root = root();
+        let (from, to, outside) = (root.join("from"), root.join("to"), root.join("outside"));
+        for dir in [from.join("plots"), to.clone(), outside.clone()] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(from.join("loss.svg"), "ours").unwrap();
+        std::fs::write(to.join("loss.svg"), "theirs").unwrap();
+        symlink("loss.svg", from.join("latest.svg")).unwrap();
+        symlink("../loss.svg", from.join("plots").join("best.svg")).unwrap();
+        symlink(from.join("loss.svg"), from.join("pinned.svg")).unwrap();
+        std::fs::write(from.join("plots").join("new.txt"), "ours").unwrap();
+        // The project's own `plots` leads out of its artifacts.
+        symlink(&outside, to.join("plots")).unwrap();
+
+        let (_, renamed) = copy_into(&from, &to);
+        let (again, _) = copy_into(&from, &to);
+
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+        assert!(renamed.contains(&(PathBuf::from("plots"), PathBuf::from("plots (2)"))));
+        assert_eq!(
+            std::fs::read_link(to.join("latest.svg")).unwrap(),
+            PathBuf::from("loss (2).svg")
+        );
+        for link in [
+            to.join("latest.svg"),
+            to.join("plots (2)").join("best.svg"),
+            to.join("pinned.svg"),
+        ] {
+            assert_eq!(
+                std::fs::read_to_string(&link).unwrap(),
+                "ours",
+                "{}",
+                link.display()
+            );
+        }
+        assert_eq!(
+            std::fs::read_to_string(to.join("loss.svg")).unwrap(),
+            "theirs"
+        );
+        assert_eq!(again, 0);
+        // Hidden partial copies never outlive the copy.
+        assert!(std::fs::read_dir(&to).unwrap().all(|entry| !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with('.')));
         let _ = std::fs::remove_dir_all(root);
     }
 }
