@@ -541,6 +541,25 @@ pub(super) fn list_remote_hosts() -> Vec<Value> {
     let home = crate::config::home_dir().unwrap_or_default();
     let mut reader = SshHostReader::new(&home);
     reader.read_file(&crate::jobs::ssh::hosts::List::Remotes.path());
+    let commands: std::collections::HashMap<String, String> =
+        crate::jobs::ssh::hosts::read(crate::jobs::ssh::hosts::List::Remotes)
+            .unwrap_or_else(|error| {
+                eprintln!("orx up: {error:#}");
+                Vec::new()
+            })
+            .into_iter()
+            .map(|block| {
+                let command = block.to_command();
+                (block.host, command)
+            })
+            .collect();
+    for entry in &mut reader.hosts {
+        if let Some(host) = entry.get("host").and_then(Value::as_str) {
+            if let Some(command) = commands.get(host) {
+                entry["command"] = json!(command);
+            }
+        }
+    }
     reader.hosts
 }
 
@@ -1085,6 +1104,54 @@ pub(super) async fn remote_hosts() -> ApiResult {
 
 pub(super) async fn add_remote_host(Json(req): Json<AddSshHostReq>) -> ApiResult {
     blocking_api(move || add_saved_host(crate::jobs::ssh::hosts::List::Remotes, &req.command)).await
+}
+
+pub(super) async fn update_remote_host(
+    State(state): State<AppState>,
+    Path(host): Path<String>,
+    Json(req): Json<AddSshHostReq>,
+) -> ApiResult {
+    let existing = host.clone();
+    let command = req.command;
+    let (next_host, changed) =
+        tokio::task::spawn_blocking(move || -> Result<(String, bool), ApiError> {
+            let block = crate::jobs::ssh::hosts::parse(&command).map_err(bad_request)?;
+            match crate::jobs::ssh::hosts::update(
+                crate::jobs::ssh::hosts::List::Remotes,
+                &existing,
+                &block,
+            )? {
+                crate::jobs::ssh::hosts::UpdateOutcome::Updated { changed } => {
+                    if changed && block.host != existing {
+                        let known =
+                            list_ssh_hosts()
+                                .into_iter()
+                                .chain(list_remote_hosts())
+                                .any(|entry| {
+                                    entry.get("host").and_then(Value::as_str) == Some(&existing)
+                                });
+                        if !known {
+                            if let Err(error) =
+                                crate::local::keychain::save(&existing, &Default::default())
+                            {
+                                eprintln!("orx up: {error:#}");
+                            }
+                        }
+                    }
+                    Ok((block.host, changed))
+                }
+                crate::jobs::ssh::hosts::UpdateOutcome::NotFound => Err(not_found(&existing)),
+                crate::jobs::ssh::hosts::UpdateOutcome::Conflict(message) => {
+                    Err(ApiError(StatusCode::CONFLICT, message))
+                }
+            }
+        })
+        .await
+        .map_err(|error| ApiError::from(anyhow!("ssh host update task failed: {error}")))??;
+    if changed {
+        state.remote_sessions.forget(&host).await?;
+    }
+    Ok(Json(json!({ "host": next_host, "changed": changed })))
 }
 
 pub(super) async fn remove_remote_host(

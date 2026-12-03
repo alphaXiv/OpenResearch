@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::convert::Infallible;
 use std::io::IsTerminal as _;
 use std::net::SocketAddr;
@@ -1270,7 +1270,7 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>, reach: up_remote::Re
         .route("/api/remote/hosts", get(remote_hosts).post(add_remote_host))
         .route(
             "/api/remote/hosts/{host}",
-            axum::routing::delete(remove_remote_host),
+            axum::routing::put(update_remote_host).delete(remove_remote_host),
         )
         .route(
             "/api/remote/sessions",
@@ -5847,8 +5847,13 @@ pub(crate) async fn track_active(request: axum::extract::Request, next: Next) ->
     if IDLE_EXIT.load(Ordering::SeqCst) {
         return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
+    let path = request.uri().path();
+    let path = path
+        .strip_prefix("/_orx/workspaces/")
+        .and_then(|rest| rest.find('/').map(|slash| &rest[slash..]))
+        .unwrap_or(path);
     if matches!(
-        request.uri().path(),
+        path,
         "/api/events" | "/api/v2/events" | "/api/v2/hello" | "/api/internal/permissions"
     ) {
         return next.run(request).await;
@@ -7319,6 +7324,7 @@ struct SetUiStateReq {
     seen_nudges: Option<Vec<String>>,
     #[serde(default, deserialize_with = "double_option")]
     machine_icon: Option<Option<Value>>,
+    machine_names: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Deserialize)]
@@ -7391,6 +7397,20 @@ async fn set_ui_state(
     }
     if let Some(Some(icon)) = &req.machine_icon {
         local::agent_profiles::validate_icon(icon).map_err(bad_request)?;
+    }
+    if req.machine_names.as_ref().is_some_and(|names| {
+        names.len() > 500
+            || names.iter().any(|(machine, name)| {
+                machine.trim().is_empty()
+                    || machine.len() > 300
+                    || name.trim().is_empty()
+                    || name.trim() != name
+                    || name.chars().count() > 80
+            })
+    }) {
+        return Err(bad_request(
+            "Machine names must be up to 80 characters, without spaces at either end",
+        ));
     }
     let review_model = req
         .opencode_review_model
@@ -7518,6 +7538,9 @@ async fn set_ui_state(
         }
         if let Some(icon) = &req.machine_icon {
             store.set_machine_icon(icon.as_ref())?;
+        }
+        if let Some(names) = &req.machine_names {
+            store.set_ui_json("machine_names", names)?;
         }
         Ok(Json(json!(store.ui_state()?)))
     })

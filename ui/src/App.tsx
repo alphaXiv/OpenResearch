@@ -137,6 +137,7 @@ import { appHotkeys, tabJumpHotkeys } from "./hotkeys";
 import { Button, IconButton, MenuItem, SEGMENTED_CLASS_NAME, showAlert, Spinner, Tooltip } from "./components/ui";
 import { TabBody } from "./components/layout/TabBody";
 import { WorkspaceConnection } from "./components/WorkspaceConnection";
+import { useMachines } from "./machineSelection";
 import { delegateModelLabel } from "./delegates";
 import { useModelName } from "./components/pickerAgents";
 import type { SwarmMember } from "./api";
@@ -241,7 +242,7 @@ const errorText = (error: unknown) => ltr(error instanceof Error ? error.message
 
 export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo; projectId: string; pane?: Pane }) {
   const { id: elementId } = useContext(WorkspaceDomContext);
-  const { onHostConnectRequest, onComputeViewRequest, takeComputeView } = useWorkspace().events;
+  const { onHostConnectRequest, onSettingsViewRequest, takeSettingsView } = useWorkspace().events;
 
   const { showCustomDialog, showConfirmDialog } = useWorkspace().dialogs;
 
@@ -279,6 +280,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const { useProjectWorkspace, inheritNewTaskWorkspace, getCachedProjectWorkspace } = useWorkspace().projects;
   const { globalWorkspaceWriter, getRememberedGlobalWorkspace } = useWorkspace().persistence;
   const { onChatEvent } = useWorkspace().events;
+  const machines = useMachines();
 
   const router = useRouter();
   const location = useRouterState({
@@ -482,7 +484,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const visiblePanelWidth = Math.min(panelWidth, panelMaxWidth(windowWidth, railVisible ? railWidth : 0));
   const bodyRef = useRef<HTMLDivElement>(null);
   const pendingTabFocus = useRef<string | null>(null);
-  const pendingViewFocus = useRef<"settings" | "compute" | null>(null);
+  const pendingViewFocus = useRef<SettingsTab | null>(null);
   useLayoutEffect(() => {
     if (pendingTabFocus.current && panelOpen && mainView === "chat" && pendingTabFocus.current === rightTabKey(rightTab)) {
       const content = bodyRef.current?.querySelector<HTMLElement>(".right-pane [data-workspace-content]");
@@ -832,12 +834,13 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   }, [projectId, projects, onboarded, uiState?.tourCompleted, showCustomDialog, closeDemoWelcome]);
 
   const activeProject = projects?.find((p) => p.id === projectId) ?? null;
+  const { machineName } = machines;
 
   useEffect(() => {
     const name = startupError || uiState === null || !activeProject ? null : projectLabel(activeProject);
-    const machine = runtime.kind === "ssh" ? `${autoDir(runtime.session.host)} — ` : "";
+    const machine = runtime.kind === "ssh" ? `${autoDir(machineName(runtime.session.host))} — ` : "";
     document.title = name ? `${machine}${autoDir(name)} — OpenResearch` : `${machine}OpenResearch`;
-  }, [startupError, uiState, activeProject, runtime]);
+  }, [startupError, uiState, activeProject, runtime, machineName]);
 
   const projectIdRef = useRef(projectId);
   projectIdRef.current = projectId;
@@ -1656,23 +1659,29 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     open();
   };
 
-  const focusOpenedView = (view: "settings" | "compute") => {
+  const focusOpenedView = (view: SettingsTab) => {
     pendingTabFocus.current = null;
     const currentView = mainView === view ? bodyRef.current?.querySelector<HTMLElement>(".chat-pane h1") : null;
     if (currentView) currentView.focus();
     pendingViewFocus.current = currentView ? null : view;
     selectMainView(view);
   };
-  useEffect(() => onHostConnectRequest(() => selectMainView("compute")), [onHostConnectRequest, selectMainView]);
+  const { setSettingsMachine } = machines;
+  const ownMachine = runtime.kind === "ssh" ? runtime.session.host : null;
+  useEffect(() => onHostConnectRequest(() => {
+    setSettingsMachine(ownMachine);
+    selectMainView("compute");
+  }), [onHostConnectRequest, selectMainView, setSettingsMachine, ownMachine]);
   const focusOpenedViewRef = useRef(focusOpenedView);
   focusOpenedViewRef.current = focusOpenedView;
   useEffect(() => {
     const take = () => {
-      if (takeComputeView()) focusOpenedViewRef.current("compute");
+      const requested = takeSettingsView();
+      if (requested) focusOpenedViewRef.current(requested);
     };
     take();
-    return onComputeViewRequest(take);
-  }, [onComputeViewRequest, takeComputeView]);
+    return onSettingsViewRequest(take);
+  }, [onSettingsViewRequest, takeSettingsView]);
 
   const focusedRegion = useSyncExternalStore(subscribeCommandRegion, commandRegion);
   useHotkey(appHotkeys["tab.close"], () => {
@@ -1702,7 +1711,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       if (railTemporarilyHidden) closePanel();
     }
   };
-  useHotkey(appHotkeys["settings.open"], () => focusOpenedView("settings"), { enabled: !!projectId, requireReset: true, capture: true });
+  useHotkey(appHotkeys["settings.open"], () => focusOpenedView("general"), { enabled: !!projectId, requireReset: true, capture: true });
   useHotkey(appHotkeys["compute.open"], () => focusOpenedView("compute"), { enabled: !!projectId, requireReset: true, capture: true });
   useHotkey(appHotkeys["experiments.open"], () => focusOpenedTab("experiments", openExperimentsTab), { enabled: !!projectId && workspaceReady, requireReset: true, capture: true, ignoreInputs: false });
   const openWorkspaceShortcut = (event: KeyboardEvent, open: () => void) => {
@@ -2025,9 +2034,14 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       <div className="app flex flex-col h-full">
         <div className={EMPTY_STATE_CLASS_NAME}>
           <p>{startupError}</p>
-          <Button variant="primary" onClick={loadInitialState}>{m.app_retry()}</Button>
+          <div className="flex items-center gap-2">
+            <Button variant="primary" onClick={loadInitialState}>{m.app_retry()}</Button>
+            {machines.canSwitch && machines.activeId !== "local" && (
+              <Button onClick={machines.selectLocal}>{m.remote_back_to_local()}</Button>
+            )}
+          </div>
         </div>
-        <WorkspaceConnection runtime={runtime} corner />
+        {!machines.canSwitch && <WorkspaceConnection runtime={runtime} corner />}
       </div>
     );
   }

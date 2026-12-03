@@ -34,23 +34,24 @@ export function MachineIcon({ workspace, host, size = "xs", fallback }: {
   return icon ? <AgentIconTile icon={icon} brand={initialsMark(host)} size={size} fill /> : fallback;
 }
 
-export function MachineIconButton({ workspace, owner, session, size, fallback }: {
+export function MachineIconButton({ workspace, owner, session, host, size, fallback }: {
   workspace: Workspace;
   size: keyof typeof TILE_SIZES;
   owner: Workspace;
-  session: RemoteSessionInfo;
+  session: RemoteSessionInfo | null;
+  host: string;
   fallback: ReactNode;
 }) {
   const uiState = useQuery({ ...workspace.queries.getUiStateQuery(), refetchOnMount: "always" }).data;
   const save = useMutate(mutUpdateUiState);
   const update = useMutate(mutUpdateRemote);
-  const { host } = session;
+  const supportsIcon = uiState ? (!session || "machineIcon" in uiState) : false;
   const tile = <MachineIcon workspace={workspace} host={host} size={size} fallback={fallback} />;
   return (
-    <IconPickerButton tile={tile} compact disabled={!uiState}>
-      {uiState && "machineIcon" in uiState ? (
+    <IconPickerButton tile={tile} compact={size !== "lg"} disabled={!uiState}>
+      {supportsIcon ? (
         <IconPicker
-          value={uiState.machineIcon ?? undefined}
+          value={uiState?.machineIcon ?? undefined}
           brand={initialsMark(host)}
           brandLabel={m.icon_project_initials()}
           tabs={MACHINE_TABS}
@@ -60,7 +61,7 @@ export function MachineIconButton({ workspace, owner, session, size, fallback }:
       ) : (
         <div className="grid gap-3 text-sm text-subtext">
           <p className="m-0">{m.remote_icon_needs_update({ host: autoDir(host) })}</p>
-          {session.updateAvailable && (
+          {session?.updateAvailable && (
             <Button size="small" variant="primary" className="justify-self-start" disabled={update.isMutating} onClick={() => update.run(owner, session.id)}>
               {m.remote_update()}
             </Button>

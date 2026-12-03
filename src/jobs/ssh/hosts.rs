@@ -22,6 +22,13 @@ impl List {
             Self::Compute => Self::Remotes,
         }
     }
+
+    fn saved_as(self) -> &'static str {
+        match self {
+            Self::Remotes => "as a remote",
+            Self::Compute => "as a compute host",
+        }
+    }
 }
 
 fn directory() -> PathBuf {
@@ -159,6 +166,54 @@ impl Block {
                 .collect::<std::collections::BTreeSet<_>>()
         };
         normalize(&self.options) == normalize(&other.options)
+    }
+
+    pub(crate) fn to_command(&self) -> String {
+        let mut user: Option<String> = None;
+        let mut port: Option<String> = None;
+        let mut flags: Vec<String> = Vec::new();
+        for (key, raw_value) in &self.options {
+            let value = config_args(raw_value).join(" ");
+            let value = if value.is_empty() {
+                raw_value.clone()
+            } else {
+                value
+            };
+            match key.to_ascii_lowercase().as_str() {
+                "user" if user.is_none() => user = Some(value),
+                "port" if port.is_none() => port = Some(value),
+                "identityfile" => {
+                    flags.push("-i".into());
+                    flags.push(shell_words::quote(&value).into_owned());
+                }
+                "proxyjump" => {
+                    flags.push("-J".into());
+                    flags.push(shell_words::quote(&value).into_owned());
+                }
+                _ => {
+                    flags.push("-o".into());
+                    flags.push(shell_words::quote(&format!("{key}={raw_value}")).into_owned());
+                }
+            }
+        }
+        let destination = match user {
+            Some(user) => format!("{user}@{}", self.host),
+            None => self.host.clone(),
+        };
+        if flags.is_empty() {
+            return match port {
+                Some(port) => format!("{destination}:{port}"),
+                None => destination,
+            };
+        }
+        let mut parts = vec!["ssh".to_string()];
+        if let Some(port) = port {
+            parts.push("-p".into());
+            parts.push(port);
+        }
+        parts.extend(flags);
+        parts.push(shell_words::quote(&destination).into_owned());
+        parts.join(" ")
     }
 }
 
@@ -464,31 +519,7 @@ fn blocks(text: &str) -> Vec<Block> {
     blocks
 }
 
-pub(crate) fn add(list: List, block: &Block) -> Result<std::result::Result<(), String>> {
-    let _lock = lock()?;
-    let mut block = block.clone();
-    for (saved_in, existing) in [(list, read(list)?), (list.other(), read(list.other())?)] {
-        if let Some(existing) = existing.iter().find(|saved| saved.host == block.host) {
-            if existing.same_as(&block) || block.options.is_empty() {
-                if saved_in == list {
-                    return Ok(Ok(()));
-                }
-                block = existing.clone();
-                continue;
-            }
-            if saved_in != list && existing.options.is_empty() {
-                continue;
-            }
-            return Ok(Err(format!(
-                "{} is already saved {} with different settings. Remove it first.",
-                block.host,
-                match saved_in {
-                    List::Remotes => "as a remote",
-                    List::Compute => "as a compute host",
-                }
-            )));
-        }
-    }
+fn validate_block(block: &Block) -> Result<std::result::Result<(), String>> {
     let check = directory().join(".check");
     write(&check, &block.render())?;
     let output = crate::process::command("ssh")
@@ -507,6 +538,34 @@ pub(crate) fn add(list: List, block: &Block) -> Result<std::result::Result<(), S
         let reason = reason.split_once(": ").map_or(reason, |(_, reason)| reason);
         return Ok(Err(format!("ssh can't use this: {}", reason.trim())));
     }
+    Ok(Ok(()))
+}
+
+pub(crate) fn add(list: List, block: &Block) -> Result<std::result::Result<(), String>> {
+    let _lock = lock()?;
+    let mut block = block.clone();
+    for (saved_in, existing) in [(list, read(list)?), (list.other(), read(list.other())?)] {
+        if let Some(existing) = existing.iter().find(|saved| saved.host == block.host) {
+            if existing.same_as(&block) || block.options.is_empty() {
+                if saved_in == list {
+                    return Ok(Ok(()));
+                }
+                block = existing.clone();
+                continue;
+            }
+            if saved_in != list && existing.options.is_empty() {
+                continue;
+            }
+            return Ok(Err(format!(
+                "{} is already saved {} with different settings. Remove it first.",
+                block.host,
+                saved_in.saved_as()
+            )));
+        }
+    }
+    if let Err(reason) = validate_block(&block)? {
+        return Ok(Err(reason));
+    }
 
     let path = list.path();
     let mut text = match std::fs::read_to_string(&path) {
@@ -520,6 +579,85 @@ pub(crate) fn add(list: List, block: &Block) -> Result<std::result::Result<(), S
     text.push_str(&block.render());
     write(&path, &text)?;
     Ok(Ok(()))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum UpdateOutcome {
+    Updated { changed: bool },
+    NotFound,
+    Conflict(String),
+}
+
+pub(crate) fn update(list: List, existing_host: &str, block: &Block) -> Result<UpdateOutcome> {
+    let _lock = lock()?;
+    let current = read(list)?;
+    let Some(previous) = current.iter().find(|saved| saved.host == existing_host) else {
+        return Ok(UpdateOutcome::NotFound);
+    };
+    if previous.host == block.host && previous.same_as(block) {
+        return Ok(UpdateOutcome::Updated { changed: false });
+    }
+    if block.host != existing_host && current.iter().any(|saved| saved.host == block.host) {
+        return Ok(UpdateOutcome::Conflict(format!(
+            "{} is already saved {}. Remove it first.",
+            block.host,
+            list.saved_as()
+        )));
+    }
+    let other = read(list.other())?;
+    if let Some(existing) = other.iter().find(|saved| saved.host == block.host) {
+        if !existing.same_as(block) && !existing.options.is_empty() && !block.options.is_empty() {
+            return Ok(UpdateOutcome::Conflict(format!(
+                "{} is already saved {} with different settings. Remove it first.",
+                block.host,
+                list.other().saved_as()
+            )));
+        }
+    }
+    if let Err(reason) = validate_block(block)? {
+        return Ok(UpdateOutcome::Conflict(reason));
+    }
+
+    let path = list.path();
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(UpdateOutcome::NotFound)
+        }
+        Err(error) => return Err(anyhow!("Could not read {}: {error}", path.display())),
+    };
+    let mut out = String::new();
+    let mut replaced = false;
+    let mut dropping = false;
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim();
+        if let Some((key, value)) = trimmed.split_once([' ', '\t', '=']) {
+            if key.eq_ignore_ascii_case("host") || key.eq_ignore_ascii_case("match") {
+                let args = config_args(value.trim().trim_start_matches('=').trim());
+                let matches = key.eq_ignore_ascii_case("host") && args == [existing_host];
+                if matches {
+                    if !replaced {
+                        if !out.is_empty() && !out.ends_with('\n') {
+                            out.push('\n');
+                        }
+                        out.push_str(&block.render());
+                        replaced = true;
+                    }
+                    dropping = true;
+                    continue;
+                }
+                dropping = false;
+            }
+        }
+        if !dropping {
+            out.push_str(line);
+        }
+    }
+    if !replaced {
+        return Ok(UpdateOutcome::NotFound);
+    }
+    write(&path, &out)?;
+    Ok(UpdateOutcome::Updated { changed: true })
 }
 
 pub(crate) fn remove(list: List, host: &str) -> Result<bool> {

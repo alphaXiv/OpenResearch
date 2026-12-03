@@ -748,6 +748,7 @@ impl Store {
             "ALTER TABLE chat_turns ADD COLUMN restart_retried INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE ui_state ADD COLUMN status_for_new_chats INTEGER NOT NULL DEFAULT 1",
             "ALTER TABLE ui_state ADD COLUMN machine_icon TEXT",
+            "ALTER TABLE ui_state ADD COLUMN machine_names TEXT",
         ] {
             if let Err(error) = schema.execute(ddl, []) {
                 if !matches!(
