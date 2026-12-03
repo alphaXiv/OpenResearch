@@ -1490,6 +1490,10 @@ pub(super) const COMPACT_SYSTEM_PROMPT: &str = "You are compacting a coding chat
 Summarize the transcript below: what the user is trying to do, the decisions taken and why, the files and commands that matter, \
 what is done, and what is still open. Keep specifics — paths, ids, names, numbers. Write the summary only.";
 
+pub(super) const DIRECTOR_COMPACT_SYSTEM_PROMPT: &str = "You are compacting a research planning chat because a multi-agent Research Swarm just launched and this chat is restarting as the swarm's autonomous Director in a fresh session. \
+Summarize the planning conversation for the incoming Director: the research goal, primary metric, baseline commit and measured numbers, evaluation/guardrail commands, ruled-out dead ends, compute and roster constraints, and any user preferences or hard constraints. \
+Keep exact commit SHAs, run IDs, file paths, thresholds, and numbers. Write the handoff summary only.";
+
 const SHELL_COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 const SHELL_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 const SHELL_STREAM_BYTES: usize = 64 * 1024;
@@ -2074,6 +2078,159 @@ impl ChatHost {
         drop(turns);
         guard.defuse();
         Ok(marker)
+    }
+
+    pub async fn compact_for_director(
+        self: &Arc<Self>,
+        session_id: &str,
+        swarm_title: &str,
+        swarm_goal: &str,
+    ) -> Result<bool> {
+        let Some(guard) = TurnGuard::claim(self, session_id, None).await else {
+            return Ok(false);
+        };
+        let session = {
+            let store = Store::open()?;
+            match store.get_chat_session(session_id)? {
+                Some(session) => session,
+                None => return Ok(false),
+            }
+        };
+        let snapshot = crate::local::harness::compaction_snapshot(session_id).unwrap_or_default();
+        let has_history = !snapshot.trim().is_empty();
+        if !has_history && session.native_session_id.is_none() {
+            return Ok(false);
+        }
+
+        self.end_agents(session_id).await;
+        {
+            let store = Store::open()?;
+            store.set_chat_session_native_id(session_id, None)?;
+            store.clear_chat_session_context_usage(session_id)?;
+        }
+        self.emit(
+            "chat.usage",
+            json!({ "sessionId": session_id, "usage": serde_json::Value::Null }),
+        );
+
+        if !has_history {
+            return Ok(true);
+        }
+
+        let (marker, delegator) = {
+            let store = Store::open()?;
+            let marker =
+                self.publish_compaction_marker(&store, session_id, None, "running", None)?;
+            (marker, Self::delegator(&store, session_id))
+        };
+
+        let host = self.clone();
+        let owned_session = session_id.to_string();
+        let owned_marker = marker.clone();
+        let title = swarm_title.to_string();
+        let goal = swarm_goal.to_string();
+        let mut turns = self.turns.lock().await;
+        let handle = tokio::spawn(async move {
+            host.run_director_compaction(
+                owned_session,
+                session,
+                snapshot,
+                title,
+                goal,
+                owned_marker,
+            )
+            .await;
+        });
+        turns.insert(
+            session_id.to_string(),
+            TurnState::Active(ActiveTurn {
+                handle,
+                message_id: marker.id.clone(),
+                turn_id: format!("compact_{}", marker.id),
+            }),
+        );
+        self.emit_busy(session_id, true, delegator);
+        drop(turns);
+        guard.defuse();
+        Ok(true)
+    }
+
+    async fn run_director_compaction(
+        self: Arc<Self>,
+        session_id: String,
+        session: StoredChatSession,
+        snapshot: String,
+        swarm_title: String,
+        swarm_goal: String,
+        marker: WireMessage,
+    ) {
+        let summary = self
+            .director_compaction_summary(&session, &snapshot, &swarm_title, &swarm_goal)
+            .await;
+        if self.owns_compaction(&session_id, &marker.id).await {
+            if let Ok(store) = Store::open() {
+                let settled = self
+                    .apply_compaction(&store, &session_id, Some(summary))
+                    .and_then(|()| store.set_chat_session_archived(&session_id, false))
+                    .err();
+                let (status, detail) = match &settled {
+                    Some(error) => ("error", Some(error.to_string())),
+                    None => ("completed", None),
+                };
+                if self.owns_compaction(&session_id, &marker.id).await {
+                    let _ = self.publish_compaction_marker(
+                        &store,
+                        &session_id,
+                        Some(&marker),
+                        status,
+                        detail,
+                    );
+                }
+            }
+        }
+        self.finish_turn(&session_id, Some(&marker.id), true).await;
+        self.drain_queue(&session_id).await;
+    }
+
+    async fn director_compaction_summary(
+        &self,
+        session: &StoredChatSession,
+        snapshot: &str,
+        swarm_title: &str,
+        swarm_goal: &str,
+    ) -> String {
+        let summarized = match crate::local::harness::session_harness(&session.harness, &session.id)
+        {
+            Some(harness)
+                if !(harness.id() == "opencode"
+                    && session
+                        .model
+                        .as_deref()
+                        .is_none_or(|model| model.trim().is_empty())) =>
+            {
+                let prompt = format!(
+                    "Swarm title: {swarm_title}\nSwarm goal: {swarm_goal}\n\n<orx-transcript>\n{snapshot}\n</orx-transcript>"
+                );
+                harness
+                    .one_shot(crate::local::harness::OneShot {
+                        profile: session.profile_id.as_deref(),
+                        system: DIRECTOR_COMPACT_SYSTEM_PROMPT,
+                        prompt: &prompt,
+                        quality: crate::local::harness::OneShotQuality::Standard,
+                        model: session.model.as_deref(),
+                        timeout: COMPACT_SUMMARY_TIMEOUT,
+                    })
+                    .await
+                    .ok()
+                    .map(|text| text.trim().to_string())
+                    .filter(|text| !text.is_empty())
+            }
+            _ => None,
+        };
+        let body = summarized.unwrap_or_else(|| snapshot.trim().to_string());
+        format!(
+            "<orx-compacted-context>\nThis planning chat was compacted and restarted as a fresh Director session for swarm \"{swarm_title}\". Your Director playbook and `orx-swarm-director` rules are active in your system instructions. Use this planning handoff as prior context; do not repeat completed pre-launch steps.\n\n{body}\n</orx-compacted-context>"
+        )
     }
 
     async fn run_compaction(
