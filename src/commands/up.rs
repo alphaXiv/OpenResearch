@@ -3744,7 +3744,6 @@ impl CreateRunReq {
             chat_session_id: self.chat_session_id,
             agent_origin: self.agent_origin,
             codex_thread_id: None,
-            forwarded: true,
             caller_config_dir: self.caller_config_dir,
             caller_python_overrides: Default::default(),
             caller_compute_settings: None,

@@ -82,10 +82,10 @@ pub(crate) fn answer(
         store,
         project,
         parent_exp.as_ref(),
-        None,
         Some(title),
         description,
         run_command,
+        caller.chat_session_id.clone(),
     )?;
 
     if project.github_enabled() {

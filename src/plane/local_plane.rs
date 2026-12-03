@@ -197,7 +197,7 @@ impl ApiClient {
     }
 
     pub async fn launch(&self, mut args: ExpRunArgs) -> Result<()> {
-        args.chat_session_id = args.launching_chat_session();
+        args.chat_session_id = crate::local::chat::launching_chat_session();
         let in_chat = args.chat_session_id.is_some();
         args.agent_origin = crate::agent_origin();
         args.caller_config_dir = Some(crate::commands::up::absolute_config_dir());

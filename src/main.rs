@@ -851,9 +851,6 @@ pub struct ExpRunArgs {
     #[arg(skip)]
     #[serde(default)]
     pub codex_thread_id: Option<String>,
-    /// Handled by `orx up` for a caller: launch evidence comes only from the request.
-    #[arg(skip)]
-    pub forwarded: bool,
     #[arg(skip)]
     pub telemetry_suppressed: bool,
     /// The caller's compute settings, which must be the server's.
@@ -893,12 +890,8 @@ impl ExpRunArgs {
     pub(crate) fn invocation_identity(
         &self,
     ) -> crate::error::Result<Option<crate::store::InvocationIdentity>> {
-        let context = self
-            .invocation_context
-            .clone()
-            .or_else(|| (!self.forwarded).then(|| std::env::var("ORX_INVOCATION_CONTEXT").ok())?);
-        let identity: Option<crate::store::InvocationIdentity> = match context {
-            Some(json) => Some(serde_json::from_str(&json)?),
+        let identity: Option<crate::store::InvocationIdentity> = match &self.invocation_context {
+            Some(json) => Some(serde_json::from_str(json)?),
             None => self
                 .codex_thread_id
                 .as_deref()
@@ -908,14 +901,6 @@ impl ExpRunArgs {
             identity.validate()?;
         }
         Ok(identity)
-    }
-
-    pub fn launching_chat_session(&self) -> Option<String> {
-        self.chat_session_id.clone().or_else(|| {
-            (!self.forwarded)
-                .then(crate::local::chat::launching_chat_session)
-                .flatten()
-        })
     }
 }
 

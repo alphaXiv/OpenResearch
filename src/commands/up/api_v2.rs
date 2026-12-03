@@ -104,7 +104,6 @@ impl Api {
             .ok_or_else(|| anyhow!("Local experiment {} not found.", args.exp_id))?;
         let project = experiment.project_id.clone();
         let admission = (self.admit)(&project)?;
-        args.forwarded = true;
         crate::local::apply_compute_default(
             &self.store(),
             &project,
@@ -122,7 +121,7 @@ impl Api {
             warnings
         };
         super::require_caller_settings(&args, &super::absolute_config_dir()).await?;
-        let chat = args.launching_chat_session();
+        let chat = args.chat_session_id.clone();
         let id = self.commands.run(args, admission).await?;
         if let Some(chat) = chat {
             if let Err(error) = crate::engine::watch::report::after_turn(&self.store(), &chat) {

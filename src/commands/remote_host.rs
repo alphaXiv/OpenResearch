@@ -1307,7 +1307,7 @@ impl ServerDescriptor {
                 pid: 0,
                 starttime: 0,
                 port: port.parse()?,
-                version: String::new(),
+                version: std::env::var(crate::local::chat::UP_VERSION_ENV).unwrap_or_default(),
                 proto: 2,
                 token,
             })),
