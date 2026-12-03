@@ -18,6 +18,7 @@ import { Button, Input, Tooltip } from "../ui";
 import { cn } from "../ui/cn";
 import { fmtMoney } from "../Usage";
 import { AgentShapeMark } from "./AgentShapeMark";
+import { isBreakthrough, mentionsOperator } from "./SwarmBoardContext";
 import { asAgentShape, defaultSwarmThinking, formatRemainingMs, jobKind, memberModelName, memberToneClasses, thinkingChoicesFor } from "./swarmConfig";
 import { SwarmComputePill } from "./SwarmComputePill";
 import { SwarmIcon } from "./SwarmIcon";
@@ -186,8 +187,8 @@ export function SwarmDock({
     return list;
   }, [members]);
 
-  const unreadCount = useMemo(
-    () => posts.filter((post) => post.id > swarm.userLastReadPostId && post.authorKind !== "user").length,
+  const unreadPings = useMemo(
+    () => posts.filter((post) => post.id > swarm.userLastReadPostId && (mentionsOperator(post) || isBreakthrough(post.meta))).length,
     [posts, swarm.userLastReadPostId],
   );
 
@@ -314,15 +315,15 @@ export function SwarmDock({
           variant="ghost"
           active={boardOpen}
           aria-pressed={boardOpen}
-          aria-label={unreadCount > 0 ? `${m.swarm_board_tab()} (${unreadCount})` : m.swarm_board_tab()}
+          aria-label={unreadPings > 0 ? m.swarm_board_tab_pings({ count: unreadPings }) : m.swarm_board_tab()}
           onClick={onToggleBoard}
           className={cn(PILL, "text-text")}
         >
           <SwarmIcon size={14} live={isRunning} className={isRunning ? "text-accent-teal" : "text-muted"} />
           <span>{m.swarm_board_tab()}</span>
-          {unreadCount > 0 && (
+          {unreadPings > 0 && (
             <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-accent-blue px-1 font-mono text-2xs font-semibold leading-none tabular-nums text-white">
-              {unreadCount > 99 ? "99+" : unreadCount}
+              {unreadPings > 99 ? "99+" : unreadPings}
             </span>
           )}
         </Button>
