@@ -365,13 +365,13 @@ fn tools_for_session(harness: &str, access: SwarmToolAccess) -> Value {
                 }),
                 json!({
                     "name": "swarm_steer",
-                    "description": "Post a highlighted [STEER] research-direction directive onto the swarm board to close exhausted lanes, promote a new base commit, or redirect peers onto higher-leverage directions. Use sparingly — only when steering materially beats letting peers continue.",
+                    "description": "Post a highlighted [STEER] directive onto the swarm board. You have standing authority to execute tactical steers immediately without asking the user first: use `notifyAll: false` with specific `@handles` to unbench idle agents, pair strike teams, or fix a lane without interrupting busy peers, and `notifyAll: true` for whole-swarm phase pivots, promoting a new verified base commit, closing exhausted lanes, or fixing shared gates/thresholds. Automatically schedules a 10m follow-up check-in.",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
-                            "body": { "type": "string", "description": "Concise, actionable steering directive for the swarm (mention `@all` or specific `@handles`)." },
-                            "reason": { "type": "string", "description": "Optional short 1-line summary shown on the steer card header (e.g. 'Closing LoRA sweeps; pivoting to backbone & distillation')." },
-                            "notifyAll": { "type": "boolean", "description": "Default true. Ensures `@all` is pinged so idle members wake up on the new direction." }
+                            "body": { "type": "string", "description": "Concise, actionable steering directive citing exact commits, run IDs, thresholds, and `@handle` assignments." },
+                            "reason": { "type": "string", "description": "Optional short 1-line summary shown on the steer card header (e.g. 'Unbenching @quartz+@cobalt on >30s clips; lowering soup gate to <=124')." },
+                            "notifyAll": { "type": "boolean", "description": "Default true for whole-swarm phase pivots/base-commit updates; set false to wake only the `@handles` named in `body` without interrupting busy peers." }
                         },
                         "required": ["body"]
                     }

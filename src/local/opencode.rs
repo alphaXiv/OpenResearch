@@ -127,6 +127,7 @@ fn opencode_config_json(
 }
 
 const SYSTEM_PROMPT: &str = include_str!("../../SYSTEM_PROMPT.md");
+const SWARM_DIRECTOR_SKILL: &str = include_str!("../../agent-skills/orx-swarm-director/SKILL.md");
 
 #[derive(Default)]
 pub(super) struct ProjectState {
@@ -282,6 +283,39 @@ pub(super) fn playbook_md(project: &LocalProject, state: &ProjectState) -> Strin
     )
 }
 
+fn append_director_playbook(playbook: String, swarm: &crate::store::StoredSwarm) -> String {
+    let mut facts = vec![
+        format!(
+            "- Swarm: **{}** (`{}` · status: `{}`)",
+            swarm.title, swarm.id, swarm.status
+        ),
+        format!("- Goal: {}", swarm.goal.trim()),
+    ];
+    if let Some(backend) = swarm.config.compute_backend.as_deref() {
+        facts.push(format!("- Compute backend: `{backend}`"));
+    }
+    if let Some(cap) = swarm.config.max_concurrent_runs {
+        facts.push(format!("- Max concurrent runs: {cap}"));
+    }
+    if let Some(ms) = swarm.config.time_limit_ms {
+        facts.push(format!("- Time limit: {} min", (ms / 60_000).max(1)));
+    }
+    if let Some(usd) = swarm.config.spend_limit_usd {
+        facts.push(format!("- Agent spend limit: ${usd:.2}"));
+    }
+    if let Some(usd) = swarm.config.compute_spend_limit_usd {
+        facts.push(format!("- Compute spend limit: ${usd:.2}"));
+    }
+    let body = super::user_skills::strip_frontmatter(SWARM_DIRECTOR_SKILL)
+        .unwrap_or(SWARM_DIRECTOR_SKILL)
+        .trim();
+    format!(
+        "{}\n\n## Active Swarm Context\n\n{}\n\n{body}\n",
+        playbook.trim_end(),
+        facts.join("\n"),
+    )
+}
+
 fn exclude_agent_files(hub: &Path) {
     let Ok(git_dir) = git::common_git_dir(hub) else {
         return;
@@ -324,14 +358,19 @@ pub fn ensure_playbook(
     session_id: &str,
     session_skills_dir: Option<&str>,
 ) -> Result<(PathBuf, PathBuf)> {
-    let workdir = git::ensure_session_worktree(&crate::store::Store::open()?, project, session_id)?;
+    let store = crate::store::Store::open()?;
+    let workdir = git::ensure_session_worktree(&store, project, session_id)?;
     let playbook = workdir.join(PLAYBOOK_REL);
     if let Some(parent) = playbook.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| anyhow!("Could not create {}: {}", parent.display(), e))?;
     }
     let project_state = ProjectState::load(&project.id)?;
-    std::fs::write(&playbook, playbook_md(project, &project_state))
+    let mut rendered = playbook_md(project, &project_state);
+    if let Some(swarm) = store.get_swarm_by_companion_session(session_id)? {
+        rendered = append_director_playbook(rendered, &swarm);
+    }
+    std::fs::write(&playbook, rendered)
         .map_err(|e| anyhow!("Could not write {}: {}", playbook.display(), e))?;
     let chat_format = workdir.join(CHAT_FORMAT_REL);
     std::fs::write(&chat_format, CHAT_FORMAT)
