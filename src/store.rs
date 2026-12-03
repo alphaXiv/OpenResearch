@@ -1013,7 +1013,6 @@ fn require_owner() -> Result<()> {
 pub struct Store {
     conn: Connection,
     data_dir: PathBuf,
-    data_dir_move_lock_path: PathBuf,
 }
 
 impl Store {
@@ -1034,12 +1033,7 @@ impl Store {
     }
 
     pub fn open() -> Result<Self> {
-        Self::open_at_with_move_lock(data_dir(), data_dir_move_lock_path(), BUSY_TIMEOUT)
-    }
-
-    pub fn open_at(dir: PathBuf) -> Result<Self> {
-        let move_lock_path = dir.join(".orx-data-dir-move.lock");
-        Self::open_at_with_move_lock(dir, move_lock_path, BUSY_TIMEOUT)
+        Self::open_at(data_dir())
     }
 
     pub(crate) fn open_read_only(dir: PathBuf) -> Result<Self> {
@@ -1049,7 +1043,7 @@ impl Store {
             .try_exists()
             .with_context(|| format!("Could not read {}", db.display()))?;
         if !exists {
-            return Self::open_at_with_move_lock(dir, data_dir_move_lock_path(), BUSY_TIMEOUT);
+            return Self::open_at(dir);
         }
         let conn = Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .with_context(|| format!("Could not open {}", db.display()))?;
@@ -1058,16 +1052,12 @@ impl Store {
         Ok(Self {
             conn,
             data_dir: dir,
-            data_dir_move_lock_path: data_dir_move_lock_path(),
         })
     }
 
-    fn open_at_with_move_lock(
-        dir: PathBuf,
-        data_dir_move_lock_path: PathBuf,
-        busy_timeout: Duration,
-    ) -> Result<Self> {
+    pub fn open_at(dir: PathBuf) -> Result<Self> {
         require_owner()?;
+        let busy_timeout = BUSY_TIMEOUT;
         crate::paths::create_dir_all(&dir)?;
         #[cfg(unix)]
         {
@@ -1117,7 +1107,6 @@ impl Store {
             return Ok(Self {
                 conn,
                 data_dir: dir,
-                data_dir_move_lock_path,
             });
         }
         let schema =
@@ -2020,7 +2009,6 @@ impl Store {
         Ok(Self {
             conn,
             data_dir: dir,
-            data_dir_move_lock_path,
         })
     }
 
@@ -2957,7 +2945,7 @@ impl Store {
     }
 
     pub(crate) fn acquire_data_dir_move_lock(&self) -> Result<DataDirMoveLock> {
-        acquire_data_dir_lock(self.data_dir_move_lock_path.clone(), true)
+        acquire_data_dir_lock(data_dir_move_lock_path(), true)
     }
 
     fn clear_stale_data_dir_move_lease(&self) -> Result<()> {
@@ -2972,7 +2960,7 @@ impl Store {
         let Some(token) = token else {
             return Ok(());
         };
-        let lock = open_lifecycle_lock_at(&self.data_dir_move_lock_path)?;
+        let lock = open_lifecycle_lock_at(&data_dir_move_lock_path())?;
         match lock.try_read() {
             Ok(_guard) => {
                 self.conn.execute(
@@ -4903,7 +4891,7 @@ impl Store {
         if self.data_dir_move_claimed()? {
             return Ok(None);
         }
-        let hold = open_lifecycle_lock_at(&self.data_dir_move_lock_path)?.into_inner();
+        let hold = open_lifecycle_lock_at(&data_dir_move_lock_path())?.into_inner();
         match hold.try_lock_shared() {
             Ok(()) => {}
             Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
