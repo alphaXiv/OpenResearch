@@ -24,6 +24,8 @@ pub struct SwarmConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spend_limit_usd: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compute_spend_limit_usd: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time_limit_ms: Option<i64>,
     #[serde(default = "default_true")]
     pub auto_post_runs: bool,
@@ -48,6 +50,7 @@ impl Default for SwarmConfig {
             compute_backend: None,
             max_concurrent_runs: None,
             spend_limit_usd: None,
+            compute_spend_limit_usd: None,
             time_limit_ms: None,
             auto_post_runs: true,
             assign_reviewers: true,
@@ -989,16 +992,33 @@ impl Store {
         Ok(inserted > 0)
     }
 
-    pub fn swarm_total_spend_usd(&self, swarm_id: &str) -> Result<f64> {
-        let members = self.list_swarm_members(swarm_id)?;
-        let mut total_micros: u64 = 0;
-        for member in members {
-            for cost in self.chat_cost(&member.session_id)? {
-                if cost.currency == "USD" {
-                    total_micros = total_micros.saturating_add(cost.micros);
-                }
-            }
-        }
-        Ok(total_micros as f64 / 1e6)
+    pub fn swarm_chat_costs(
+        &self,
+        session_id: &str,
+        since: i64,
+    ) -> Result<Vec<(SwarmProvider, Cost)>> {
+        let mut statement = self.conn.prepare(
+            "SELECT s.harness, CASE WHEN c.harness = s.harness THEN c.profile_id END,
+                    s.cost_currency, SUM(s.cost_micros)
+             FROM chat_turns t
+             JOIN chat_usage_executions u ON u.turn_id = t.id
+             JOIN chat_usage_samples s ON s.execution_id = u.execution_id
+             JOIN chat_sessions c ON c.id = t.session_id
+             WHERE t.session_id = ?1 AND t.created_at >= ?2 AND s.cost_micros IS NOT NULL
+             GROUP BY 1, 2, 3",
+        )?;
+        let rows = statement.query_map(params![session_id, since], |row| {
+            Ok((
+                SwarmProvider {
+                    harness: row.get(0)?,
+                    profile: row.get(1)?,
+                },
+                Cost {
+                    currency: row.get(2)?,
+                    micros: row.get::<_, i64>(3)? as u64,
+                },
+            ))
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 }

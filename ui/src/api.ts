@@ -1390,6 +1390,7 @@ export interface SwarmSetupProposal {
   computeBackend?: string | null;
   maxConcurrentRuns?: number | null;
   spendLimitUsd?: number | null;
+  computeSpendLimitUsd?: number | null;
   timeLimitMs?: number | null;
   autoPostRuns: boolean;
   assignReviewers: boolean;
@@ -1409,6 +1410,7 @@ export interface SwarmConfig {
   computeBackend?: string | null;
   maxConcurrentRuns?: number | null;
   spendLimitUsd?: number | null;
+  computeSpendLimitUsd?: number | null;
   timeLimitMs?: number | null;
   autoPostRuns?: boolean;
   assignReviewers?: boolean;
@@ -1458,7 +1460,6 @@ export interface SwarmMember {
   lastReviewedAt: number | null;
   createdAt: number;
   busy: boolean;
-  spentUsd: number;
   activeRuns: number;
   failing?: { cause: FailureCause | null; resetsAt: number | null } | null;
   pendingAgent?: AgentSelection | null;
@@ -1528,6 +1529,8 @@ export interface SwarmControlOptions {
   clearTimeLimit?: boolean;
   spendLimitUsd?: number;
   clearSpendLimit?: boolean;
+  computeSpendLimitUsd?: number;
+  clearComputeSpendLimit?: boolean;
 }
 
 export interface ComputeGpu {
@@ -1562,8 +1565,16 @@ export interface SwarmDetail {
   swarm: Swarm;
   members: SwarmMember[];
   posts: SwarmPost[];
-  spentUsd: number;
+  spentUsd: number | null;
+  spend?: SwarmSpend;
   shownRuns: ChatShownRun[];
+}
+
+export interface SwarmSpend {
+  agentsUsd: number | null;
+  computeUsd: number;
+  agentsBilled: boolean;
+  computeBilled: boolean;
 }
 
 export interface Instructions {

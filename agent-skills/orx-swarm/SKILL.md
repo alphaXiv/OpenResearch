@@ -71,13 +71,17 @@ Call `propose_swarm` with the complete configuration: `title`, `goal` (clear
 primary metric, baseline, and guardrails), `kickoffNotes` (baseline commit,
 evaluation command/protocol, suggested disjoint starting lanes, and ruled-out
 dead ends), `agents`, `computeBackend`, `maxConcurrentRuns`, `timeLimitMinutes`,
-`spendLimitUsd`, `autoPostRuns`, and `assignReviewers`.
+`spendLimitUsd`, `computeSpendLimitUsd`, `autoPostRuns`, and `assignReviewers`.
+`spendLimitUsd` caps agents that pay per token (API key or cloud provider);
+subscription accounts don't count toward it. `computeSpendLimitUsd` caps runs on
+metered backends (Modal, Hugging Face Jobs, OpenResearch Cloud). Pass `null` for
+no limit.
 
 - **Editing an open card:** Calling `propose_swarm` again while a card is open
   in this chat **edits and replaces that same card in place** — it never creates
   a second card. You can update **every** field on the card this way (title,
   goal, kickoff notes, agent roster, counts, efforts, roles, compute backend,
-  concurrency, time limit, spend limit, and reviewer/auto-post flags). Any
+  concurrency, time limit, spend limits, and reviewer/auto-post flags). Any
   omitted field keeps its current value on the open card; pass the full `agents`
   array whenever changing the roster.
 - After calling `propose_swarm`, briefly summarize why you chose this roster and
