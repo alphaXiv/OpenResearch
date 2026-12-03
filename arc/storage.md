@@ -44,7 +44,7 @@ A project is a Git repository anywhere on disk, the user's own or one orx cloned
 
 **A chat without a project gets a scratch project orx keeps for it,** in the data directory's `scratch/`. That location is what marks it: the store has no flag, so an older orx shows it as an ordinary project named "No project", and that name marks it unnamed. Promoting it, or moving a chat into a new project, relocates the repository or worktree while every chat involved is held like a running turn, and keeps ids, chats and artifacts, so links in earlier messages keep working; orx commits nothing on the user's behalf. **A move survives a crash:** it is recorded before it touches a file, and the next start finishes one whose files all arrived and undoes any other. Every writer of a project row names only the columns it changes, and the store refuses a write that points a project back at its scratch folder, which an older orx holding a stale row would otherwise make. A request made during a turn is stored and carried out when it ends (`src/local/projects.rs`, `src/local/chat/project_move.rs`).
 
-Per-project artifacts are a plain folder (`src/local/files.rs`). The filesystem is their truth: there is no registry and no upload step, and every path the API accepts must resolve inside the folder once symlinks are followed.
+Per-project artifacts are a plain folder, `files/<project slug>/` (`src/local/files.rs`). The filesystem is their truth. Main chats and their side chats write deliverables to `chats/<main session id>/`. Files under `runs/<run id>/` resolve to the run's launching chat. Every path the API accepts must resolve inside the project folder once symlinks are followed.
 
 ## Run logs are files
 

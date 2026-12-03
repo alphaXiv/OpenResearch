@@ -207,7 +207,11 @@ fn project_state_md(project: &LocalProject, state: &ProjectState) -> String {
     )
 }
 
-pub(super) fn playbook_md(project: &LocalProject, state: &ProjectState) -> String {
+pub(super) fn playbook_md(
+    project: &LocalProject,
+    state: &ProjectState,
+    artifact_subdir: Option<&str>,
+) -> String {
     let id = &project.id;
     let name = &project.name;
     let publication_line = if project.github_enabled() {
@@ -215,9 +219,13 @@ pub(super) fn playbook_md(project: &LocalProject, state: &ProjectState) -> Strin
     } else {
         "- GitHub publication: disabled"
     };
-    let artifacts = super::files::files_dir(project)
-        .to_string_lossy()
-        .into_owned();
+    let mut artifacts = super::files::files_dir(project);
+    let mut artifact_link_prefix = "artifacts".to_owned();
+    if let Some(subdir) = artifact_subdir {
+        artifacts.push(subdir);
+        artifact_link_prefix.push('/');
+        artifact_link_prefix.push_str(subdir);
+    }
     let paper_line = project.paper_id.as_deref().map_or(String::new(), |p| {
         let source = if crate::client::is_arxiv_id(crate::client::versionless_id(p)) {
             format!("arXiv {p} (https://arxiv.org/abs/{p})")
@@ -266,7 +274,8 @@ pub(super) fn playbook_md(project: &LocalProject, state: &ProjectState) -> Strin
         .replace("{publication_line}", publication_line)
         .replace("{paper_line}", &paper_line)
         .replace("{compute_bullet}", &compute_bullet)
-        .replace("{artifacts}", &artifacts)
+        .replace("{artifacts}", &artifacts.to_string_lossy())
+        .replace("{artifact_link_prefix}", &artifact_link_prefix)
         .replace("{project_state}", &project_state)
         .replace("{chat_format}", CHAT_FORMAT_REL);
     let instructions = state.instructions.trim();
@@ -324,15 +333,27 @@ pub fn ensure_playbook(
     session_id: &str,
     session_skills_dir: Option<&str>,
 ) -> Result<(PathBuf, PathBuf)> {
-    let workdir = git::ensure_session_worktree(&crate::store::Store::open()?, project, session_id)?;
+    let store = store::Store::open()?;
+    let workdir = git::ensure_session_worktree(&store, project, session_id)?;
     let playbook = workdir.join(PLAYBOOK_REL);
     if let Some(parent) = playbook.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| anyhow!("Could not create {}: {}", parent.display(), e))?;
     }
     let project_state = ProjectState::load(&project.id)?;
-    std::fs::write(&playbook, playbook_md(project, &project_state))
-        .map_err(|e| anyhow!("Could not write {}: {}", playbook.display(), e))?;
+    let artifacts_owner = store.chat_worktree_owner(session_id)?;
+    let artifact_subdir = match super::files::ensure_chat_artifacts(project, &artifacts_owner) {
+        Ok(subdir) => Some(subdir),
+        Err(error) => {
+            eprintln!("Could not prepare chat artifacts for {session_id}: {error:#}");
+            None
+        }
+    };
+    std::fs::write(
+        &playbook,
+        playbook_md(project, &project_state, artifact_subdir.as_deref()),
+    )
+    .map_err(|e| anyhow!("Could not write {}: {}", playbook.display(), e))?;
     let chat_format = workdir.join(CHAT_FORMAT_REL);
     std::fs::write(&chat_format, CHAT_FORMAT)
         .map_err(|e| anyhow!("Could not write {}: {}", chat_format.display(), e))?;
@@ -342,7 +363,6 @@ pub fn ensure_playbook(
     }
     super::latex_templates::write_into_session(&workdir)?;
     exclude_agent_files(Path::new(&project.repo_path));
-    let _ = super::files::ensure_dir(project);
     Ok((workdir, playbook))
 }
 
@@ -688,7 +708,7 @@ async fn compact_v2(
                                 .pointer("/data/error/message")
                                 .and_then(Value::as_str)
                                 .unwrap_or("unknown error")
-                        ))
+                        ));
                     }
                     _ => {}
                 }

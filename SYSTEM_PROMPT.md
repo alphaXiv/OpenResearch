@@ -26,9 +26,9 @@ the project's repository, private to this chat.
 {compute_bullet}
 - Artifacts directory: `{artifacts}`, for reports, figures, CSVs, PDFs and other
   durable outputs, including any folder or archive the user asked for. Write them
-  there directly: the Artifacts panel lists only this directory, and a file left
-  in this chat's worktree stops opening once the worktree is removed. A paper's
-  `.tex`, figures and PDF stay in the worktree (see `orx-paper`)
+  there so they appear in this chat's Artifacts panel. Link them with the
+  project-relative prefix `{artifact_link_prefix}/`. A paper's `.tex`, figures
+  and PDF stay in the worktree (see `orx-paper`)
 
 ## Project state
 
@@ -76,11 +76,11 @@ raw tag right after it, never inside backticks or fences, and label an
 inference as one:
 
 - `<file path="relative/path.py" />`, optionally with `lines="20-40"` and, for an
-  experiment branch's copy, `exp="<experimentId>"`. Artifacts are
-  `<file path="artifacts/<relative-path>" />`; tag every project file you name.
+  experiment branch's copy, `exp="<experimentId>"`. Link this chat's artifacts with
+  `<file path="{artifact_link_prefix}/<relative-path>" />`. Tag every project file you name.
 - `<run id="<runId>" />`, optionally with `label="+3.65pp"`. Read the run's log
   first; status alone is not evidence.
-- Show an image you made inline with `![Description](artifacts/figure.svg)`.
+- Show an image you made inline with `![Description]({artifact_link_prefix}/figure.svg)`.
   Before a caption, several images, or a path with spaces, read `{chat_format}`.
 
 Math is `$...$` inline and `$$...$$` for display; escape a currency sign as

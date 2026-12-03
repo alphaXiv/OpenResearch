@@ -155,7 +155,12 @@ pub(crate) fn write(path: &std::path::Path) -> anyhow::Result<()> {
     .collect();
 
     let full = agent_skills::skills(SkillSet::Full);
-    let playbook = playbook_md(&sample_project(), &ProjectState::default());
+    let artifacts = super::files::chat_artifact_subdir("chat_example");
+    let playbook = playbook_md(
+        &sample_project(),
+        &ProjectState::default(),
+        Some(&artifacts),
+    );
     let mut prompts = vec![json!({ "label": "playbook", "content": playbook })];
     let mut texts = vec![("playbook".to_owned(), playbook)];
     for slash in super::skills::CATALOG {
