@@ -530,9 +530,8 @@ async fn delegate(state: &AppState, caller: &StoredChatSession, args: &Value) ->
         });
     }
     let _admission = state
-        .project_lifecycle
-        .admit(&caller.project_id)
-        .ok_or_else(|| anyhow!("This project is being deleted."))?;
+        .admit_project(&caller.project_id)
+        .map_err(|error| anyhow!(error.1))?;
     let permission = delegation::delegate_permission(caller, &route.harness)?;
     let title = optional_text(args, "title").map(str::to_string);
     let child = delegation::delegate_session(

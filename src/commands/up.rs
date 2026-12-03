@@ -2495,11 +2495,7 @@ async fn create_project(
     Json(req): Json<CreateProjectReq>,
 ) -> ApiResult {
     reject_if_moving(&state)?;
-    let create_admission = state
-        .project_lifecycle
-        .admit("__project_create__")
-        .ok_or_else(|| bad_request("project creation is unavailable"))?;
-    reject_if_moving(&state)?;
+    let create_admission = state.admit_project("__project_create__")?;
     let name = req.name.trim().to_string();
     if name.is_empty() {
         return Err(bad_request("name is required"));
@@ -2556,10 +2552,7 @@ async fn create_project(
     .map_err(|e| anyhow!("project task failed: {e}"))?;
     let (project, create_admission) = result.map_err(bad_request)?;
     local::starter::warm(project.clone(), locale, req.starter_agent);
-    let _project_admission = state
-        .project_lifecycle
-        .admit(&project.id)
-        .ok_or_else(|| bad_request("project deletion is in progress"))?;
+    let _project_admission = state.admit_project(&project.id)?;
     drop(create_admission);
     let (project, github_publication_error) = if github_sync_enabled {
         match push_project_for_sync(project.clone(), &state.chat, None).await {
@@ -2611,10 +2604,7 @@ async fn get_project(caller: caller::Caller, Path(id): Path<String>) -> ApiResul
 
 async fn create_scratch_project(State(state): State<AppState>) -> ApiResult {
     reject_if_moving(&state)?;
-    let _admission = state
-        .project_lifecycle
-        .admit("__project_create__")
-        .ok_or_else(|| bad_request("project creation is unavailable"))?;
+    let _admission = state.admit_project("__project_create__")?;
     let creation_guard = state.project_creation_lock.clone().lock_owned().await;
     let project = tokio::task::spawn_blocking(move || {
         let _creation_guard = creation_guard;
@@ -2753,11 +2743,7 @@ async fn initialize_project_git(
     Path(id): Path<String>,
 ) -> ApiResult {
     reject_if_moving(&state)?;
-    let _admission = state
-        .project_lifecycle
-        .admit(&id)
-        .ok_or_else(|| bad_request("project deletion is in progress"))?;
-    reject_if_moving(&state)?;
+    let _admission = state.admit_project(&id)?;
     let _lock = project_publication_lock(&state, &id).await;
     let _creation_guard = state.project_creation_lock.lock().await;
     let github_status = local::github::status().await;
@@ -2908,11 +2894,7 @@ async fn enable_project_github(
     Json(req): Json<EnableProjectGithubReq>,
 ) -> ApiResult {
     reject_if_moving(&state)?;
-    let _admission = state
-        .project_lifecycle
-        .admit(&id)
-        .ok_or_else(|| bad_request("project deletion is in progress"))?;
-    reject_if_moving(&state)?;
+    let _admission = state.admit_project(&id)?;
     let _lock = project_publication_lock(&state, &id).await;
     let store = Store::open()?;
     let project = store
@@ -2937,11 +2919,7 @@ async fn disable_project_github(
     Path(id): Path<String>,
 ) -> ApiResult {
     reject_if_moving(&state)?;
-    let _admission = state
-        .project_lifecycle
-        .admit(&id)
-        .ok_or_else(|| bad_request("project deletion is in progress"))?;
-    reject_if_moving(&state)?;
+    let _admission = state.admit_project(&id)?;
     let _lock = project_publication_lock(&state, &id).await;
     let store = Store::open()?;
     let mut project = store
@@ -2958,11 +2936,7 @@ async fn disable_project_github(
 
 async fn push_project_github(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
     reject_if_moving(&state)?;
-    let _admission = state
-        .project_lifecycle
-        .admit(&id)
-        .ok_or_else(|| bad_request("project deletion is in progress"))?;
-    reject_if_moving(&state)?;
+    let _admission = state.admit_project(&id)?;
     let _lock = project_publication_lock(&state, &id).await;
     let project = Store::open()?
         .get_local_project(&id)?
@@ -3013,11 +2987,7 @@ async fn share_project(
 ) -> std::result::Result<axum::response::Response, ApiError> {
     reject_if_moving(&state)?;
     let id = caller_project(&Store::open()?, &caller, &id)?.id;
-    let admission = state
-        .project_lifecycle
-        .admit(&id)
-        .ok_or_else(|| bad_request("project deletion is in progress"))?;
-    reject_if_moving(&state)?;
+    let admission = state.admit_project(&id)?;
     let project = Store::open()?
         .get_local_project(&id)?
         .ok_or_else(|| not_found("project"))?;
@@ -3118,11 +3088,7 @@ async fn publish_project_link(
     let creds = openresearch_credentials().await?;
     reject_if_moving(&state)?;
     let id = caller_project(&Store::open()?, &caller, &id)?.id;
-    let admission = state
-        .project_lifecycle
-        .admit(&id)
-        .ok_or_else(|| bad_request("project deletion is in progress"))?;
-    reject_if_moving(&state)?;
+    let admission = state.admit_project(&id)?;
     let project = Store::open()?
         .get_local_project(&id)?
         .ok_or_else(|| not_found("project"))?;
@@ -3185,11 +3151,7 @@ async fn unpublish_project_link(
     let creds = openresearch_credentials().await?;
     reject_if_moving(&state)?;
     let id = caller_project(&Store::open()?, &caller, &id)?.id;
-    let _admission = state
-        .project_lifecycle
-        .admit(&id)
-        .ok_or_else(|| bad_request("project deletion is in progress"))?;
-    reject_if_moving(&state)?;
+    let _admission = state.admit_project(&id)?;
     let project = Store::open()?
         .get_local_project(&id)?
         .ok_or_else(|| not_found("project"))?;
@@ -3354,11 +3316,7 @@ async fn import_shared_project(
 ) -> std::result::Result<Response, ApiError> {
     use futures::StreamExt;
     reject_if_moving(&state)?;
-    let admission = state
-        .project_lifecycle
-        .admit("__project_create__")
-        .ok_or_else(|| bad_request("project creation is unavailable"))?;
-    reject_if_moving(&state)?;
+    let admission = state.admit_project("__project_create__")?;
     let (file, slug, staged) = match (query.file, query.shared) {
         (Some(file), _) => {
             let file = local::projects::expand_path(&file).map_err(bad_request)?;
@@ -3596,11 +3554,7 @@ async fn update_project(
 ) -> ApiResult {
     reject_if_moving(&state)?;
     let id = caller_project(&Store::open()?, &caller, &id)?.id;
-    let _admission = state
-        .project_lifecycle
-        .admit(&id)
-        .ok_or_else(|| bad_request("project deletion is in progress"))?;
-    reject_if_moving(&state)?;
+    let _admission = state.admit_project(&id)?;
     if req.name.is_none() && req.run_command.is_none() && req.icon.is_none() {
         return Err(bad_request(
             "nothing to update: pass name, runCommand or icon",
@@ -3806,10 +3760,7 @@ async fn create_experiment(
     tokio::task::spawn_blocking(move || -> ApiResult {
         let store = Store::open()?;
         let project = caller_project(&store, &caller, &id)?;
-        let _admission = state
-            .project_lifecycle
-            .admit(&project.id)
-            .ok_or_else(|| bad_request("project deletion is in progress"))?;
+        let _admission = state.admit_project(&project.id)?;
         let parent = match &req.parent {
             Some(parent_id) => Some(store.get_local_experiment(parent_id)?.ok_or_else(|| {
                 ApiError(
@@ -3888,10 +3839,7 @@ async fn update_experiment(
     tokio::task::spawn_blocking(move || -> ApiResult {
         let store = Store::open()?;
         let project_id = find_experiment(&store, &id)?.project_id;
-        let _admission = state
-            .project_lifecycle
-            .admit(&project_id)
-            .ok_or_else(|| bad_request("project deletion is in progress"))?;
+        let _admission = state.admit_project(&project_id)?;
         let previous_parent = match &req.parent {
             Some(parent) => {
                 local::experiments::move_experiment(&store, &id, parent.as_deref())
@@ -3934,10 +3882,7 @@ async fn set_experiment_archive(
     };
     let mut store = Store::open()?;
     let project_id = find_experiment(&store, &id)?.project_id;
-    let _admission = state
-        .project_lifecycle
-        .admit(&project_id)
-        .ok_or_else(|| bad_request("project deletion is in progress"))?;
+    let _admission = state.admit_project(&project_id)?;
     let ids = local::experiments::set_archived(&mut store, &id, direction, request.archived)?;
     Ok(Json(json!({ "ids": ids })))
 }
@@ -3949,10 +3894,7 @@ async fn delete_experiment(State(state): State<AppState>, Path(id): Path<String>
         tokio::task::spawn_blocking(move || -> std::result::Result<_, ApiError> {
             let store = Store::open()?;
             let experiment = find_experiment(&store, &id)?;
-            let _admission = state
-                .project_lifecycle
-                .admit(&experiment.project_id)
-                .ok_or_else(|| bad_request("project deletion is in progress"))?;
+            let _admission = state.admit_project(&experiment.project_id)?;
             let mut chats = HashSet::new();
             for run in store.list_runs_by_experiment(&id)? {
                 chats.extend(store.run_subscribers(&run.id)?);
@@ -6021,10 +5963,7 @@ async fn absolute_raw_file(
 
 async fn list_artifacts(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
     blocking_api(move || {
-        let _admission = state
-            .project_lifecycle
-            .admit(&id)
-            .ok_or_else(|| bad_request("project deletion is in progress"))?;
+        let _admission = state.admit_project(&id)?;
         let store = Store::open()?;
         let project = store
             .get_local_project(&id)?
@@ -6042,10 +5981,7 @@ async fn manage_artifact_file(
 ) -> ApiResult {
     reject_if_moving(&state)?;
     blocking_api(move || {
-        let _admission = state
-            .project_lifecycle
-            .admit(&id)
-            .ok_or_else(|| bad_request("project deletion is in progress"))?;
+        let _admission = state.admit_project(&id)?;
         let store = Store::open()?;
         let project = store
             .get_local_project(&id)?
@@ -6074,10 +6010,7 @@ async fn reveal_artifact_file(
 ) -> ApiResult {
     reject_if_moving(&state)?;
     blocking_api(move || {
-        let _admission = state
-            .project_lifecycle
-            .admit(&id)
-            .ok_or_else(|| bad_request("project deletion is in progress"))?;
+        let _admission = state.admit_project(&id)?;
         let store = Store::open()?;
         let project = store
             .get_local_project(&id)?
@@ -6098,10 +6031,7 @@ async fn delete_artifact(
 ) -> ApiResult {
     reject_if_moving(&state)?;
     blocking_api(move || {
-        let _admission = state
-            .project_lifecycle
-            .admit(&id)
-            .ok_or_else(|| bad_request("project deletion is in progress"))?;
+        let _admission = state.admit_project(&id)?;
         let store = Store::open()?;
         let project = store
             .get_local_project(&id)?
@@ -7091,6 +7021,23 @@ fn active_run_count() -> usize {
     Store::open()
         .and_then(|s| s.count_active_runs())
         .unwrap_or(0)
+}
+
+impl AppState {
+    fn admit_project(
+        &self,
+        project_id: &str,
+    ) -> std::result::Result<ProjectAdmissionLease, ApiError> {
+        let admission = self.project_lifecycle.admit(project_id).ok_or_else(|| {
+            bad_request(if project_id == "__project_create__" {
+                "project creation is unavailable"
+            } else {
+                "project deletion is in progress"
+            })
+        })?;
+        reject_if_moving(self)?;
+        Ok(admission)
+    }
 }
 
 fn reject_if_moving(state: &AppState) -> std::result::Result<(), ApiError> {
@@ -10956,10 +10903,7 @@ async fn create_chat_session(
     Json(mut req): Json<CreateChatSessionReq>,
 ) -> ApiResult {
     reject_if_moving(&state)?;
-    let _admission = state
-        .project_lifecycle
-        .admit(&req.project_id)
-        .ok_or_else(|| bad_request("project deletion is in progress"))?;
+    let _admission = state.admit_project(&req.project_id)?;
     let store = Store::open()?;
     let project = store
         .get_local_project(&req.project_id)?
@@ -11125,10 +11069,7 @@ async fn import_native_chat(
     let model =
         local::harness::selected_model(&catalog, &req.harness, None, native_model.as_deref())
             .map_err(bad_request)?;
-    let _admission = state
-        .project_lifecycle
-        .admit(&req.project_id)
-        .ok_or_else(|| bad_request("project deletion is in progress"))?;
+    let _admission = state.admit_project(&req.project_id)?;
     let session = tokio::task::spawn_blocking(move || {
         local::chat::import_native_chat(
             &Store::open()?,
@@ -11171,10 +11112,7 @@ async fn open_side_chat(
     if parent.side_parent_session_id.is_some() {
         return Err(bad_request("a side chat cannot open its own side chat"));
     }
-    let _admission = state
-        .project_lifecycle
-        .admit(&parent.project_id)
-        .ok_or_else(|| bad_request("project deletion is in progress"))?;
+    let _admission = state.admit_project(&parent.project_id)?;
     harnesses_payload(&state, &HarnessQuery::default()).await;
     let session = state
         .chat
