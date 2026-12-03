@@ -3120,5 +3120,19 @@
   "compute_catalog_cloud": "క్లౌడ్",
   "remote_setup_action": "సెటప్ చేయండి…",
   "remote_machine_needs_setup": "సెటప్ అవసరం",
-  "remote_back_to_local": "స్థానికానికి తిరిగి వెళ్ళండి"
+  "remote_back_to_local": "స్థానికానికి తిరిగి వెళ్ళండి",
+  "swarm_questions_tab": "ప్రశ్నలు",
+  "swarm_questions_count_one": "{count} ప్రశ్న వేచి ఉంది",
+  "swarm_questions_count_other": "{count} ప్రశ్నలు వేచి ఉన్నాయి",
+  "swarm_question_subscribers_one": "+{count} వేచి ఉన్నాయి",
+  "swarm_question_subscribers_other": "+{count} వేచి ఉన్నాయి",
+  "swarm_question_meanwhile": "ఈలోగా:",
+  "swarm_question_answer": "సమాధానం",
+  "swarm_question_status_open": "తెరిచి ఉంది",
+  "swarm_question_status_answered": "సమాధానం ఇవ్వబడింది",
+  "swarm_question_status_dismissed": "విస్మరించబడింది",
+  "swarm_question_composer_placeholder": "లేదా ప్రశ్నపై చర్చించండి లేదా నేరుగా సమాధానం ఇవ్వండి.",
+  "swarm_question_submit_to_swarm": "స్వార్మ్‌కు సమర్పించండి",
+  "swarm_question_ask_director": "Director‌ను అడగండి",
+  "swarm_question_paused_hint": "సమాధానం సమర్పించడానికి స్వార్మ్‌ను కొనసాగించండి."
 }

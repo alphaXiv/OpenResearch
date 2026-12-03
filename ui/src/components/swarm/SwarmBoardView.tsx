@@ -5,6 +5,7 @@ import {
   CheckCheck,
   Compass,
   CornerDownLeft,
+  MessageCircleQuestion,
   Reply,
   Sparkles,
   User,
@@ -29,6 +30,7 @@ import {
   type SwarmDetail,
   type SwarmMember,
   type SwarmPost,
+  type SwarmQuestion,
 } from "../../api";
 import { autoDir } from "../../i18n";
 import { m } from "../../paraglide/messages.js";
@@ -95,6 +97,7 @@ export function SwarmBoardView({
   onOpenRun,
   onOpenRunPage,
   onOpenDirector,
+  onOpenQuestion,
   onOpenSettings,
 }: {
   detail: SwarmDetail;
@@ -106,6 +109,7 @@ export function SwarmBoardView({
   onOpenRun?: (runId: string, intent: TabOpenIntent) => void;
   onOpenRunPage?: (run: Run, intent: TabOpenIntent) => void;
   onOpenDirector?: (target?: SwarmPostJumpTarget) => void;
+  onOpenQuestion?: (questionId: string) => void;
   onOpenSettings?: () => void;
 }) {
   const workspace = useWorkspace();
@@ -161,6 +165,10 @@ export function SwarmBoardView({
   const membersByName = useMemo(
     () => new Map(members.map((item) => [item.name.toLowerCase(), item])),
     [members],
+  );
+  const questionsById = useMemo(
+    () => new Map((detail.questions ?? []).map((item) => [item.id, item])),
+    [detail.questions],
   );
   const postsById = useMemo(() => new Map(posts.map((item) => [item.id, item])), [posts]);
   const postIndexById = useMemo(() => new Map(posts.map((item, idx) => [item.id, idx])), [posts]);
@@ -577,6 +585,7 @@ export function SwarmBoardView({
                   const replyMember = replyTarget?.authorMemberId ? membersById.get(replyTarget.authorMemberId) : undefined;
                   const runOwner = post.meta?.ownerMemberId ? membersById.get(post.meta.ownerMemberId) : undefined;
                   const runReviewer = post.meta?.reviewerMemberId ? membersById.get(post.meta.reviewerMemberId) : undefined;
+                  const linkedQuestion = post.meta?.questionId ? questionsById.get(post.meta.questionId) : undefined;
                   const prettyModelName = member
                     ? (prettyModelByMember.get(member.id) ?? tidyModelName(modelLabel(member.model)))
                     : undefined;
@@ -621,11 +630,14 @@ export function SwarmBoardView({
                         runReviewerName={runReviewer?.name}
                         runReviewerShape={runReviewer?.shape}
                         runReviewerTone={runReviewer?.tone}
+                        question={linkedQuestion}
+                        swarmPaused={swarm.status === "paused"}
                         onInspectMemberById={inspectMemberById}
                         onOpenExperiment={openExperimentStable}
                         onOpenFile={onOpenFile ? openFileStable : undefined}
                         onOpenRun={onOpenRun ? openRunStable : undefined}
                         onOpenDirector={onOpenDirector ? openDirectorStable : undefined}
+                        onOpenQuestion={onOpenQuestion}
                         onJumpToMessage={scrollToMessage}
                         onReply={handleReplyPost}
                       />
@@ -847,11 +859,14 @@ interface SwarmPostRowProps {
   runReviewerName?: string;
   runReviewerShape?: string;
   runReviewerTone?: string;
+  question?: SwarmQuestion;
+  swarmPaused?: boolean;
   onInspectMemberById: (memberId: string, jump?: SwarmPostJumpTarget) => void;
   onOpenExperiment: (experimentId: string, runId?: string) => void;
   onOpenFile?: OpenFile;
   onOpenRun?: (runId: string, intent: TabOpenIntent) => void;
   onOpenDirector?: (jump?: SwarmPostJumpTarget) => void;
+  onOpenQuestion?: (questionId: string) => void;
   onJumpToMessage: (postId: number) => void;
   onReply: (postId: number) => void;
 }
@@ -879,9 +894,13 @@ function arePostRowPropsEqual(prev: SwarmPostRowProps, next: SwarmPostRowProps):
     && prev.runOwnerName === next.runOwnerName
     && prev.runReviewerId === next.runReviewerId
     && prev.runReviewerName === next.runReviewerName
+    && prev.question?.status === next.question?.status
+    && prev.question?.updatedAt === next.question?.updatedAt
+    && prev.swarmPaused === next.swarmPaused
     && prev.onOpenFile === next.onOpenFile
     && prev.onOpenRun === next.onOpenRun
     && prev.onOpenDirector === next.onOpenDirector
+    && prev.onOpenQuestion === next.onOpenQuestion
   );
 }
 
@@ -911,11 +930,14 @@ const SwarmPostRow = memo(({
   runReviewerName,
   runReviewerShape,
   runReviewerTone,
+  question,
+  swarmPaused,
   onInspectMemberById,
   onOpenExperiment,
   onOpenFile,
   onOpenRun,
   onOpenDirector,
+  onOpenQuestion,
   onJumpToMessage,
   onReply,
 }: SwarmPostRowProps) => {
@@ -1050,6 +1072,18 @@ const SwarmPostRow = memo(({
                 reviewerTone={runReviewerTone}
                 onInspectMemberById={onInspectMemberById}
                 onOpenExperiment={onOpenExperiment}
+              />
+            ) : isSystem && meta?.kind === "question" ? (
+              <QuestionSystemCard
+                post={post}
+                question={question}
+                paused={swarmPaused}
+                ownerId={runOwnerId}
+                ownerName={runOwnerName ?? meta.ownerName}
+                ownerShape={runOwnerShape}
+                ownerTone={runOwnerTone}
+                onInspectMemberById={onInspectMemberById}
+                onOpenQuestion={onOpenQuestion}
               />
             ) : isSystem ? (
               <div className="flex items-center gap-2 text-xs text-subtext">
@@ -1258,6 +1292,105 @@ function RunSystemCard({
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+function QuestionSystemCard({
+  post,
+  question,
+  paused,
+  ownerId,
+  ownerName,
+  ownerShape,
+  ownerTone,
+  onInspectMemberById,
+  onOpenQuestion,
+}: {
+  post: SwarmPost;
+  question?: SwarmQuestion;
+  paused?: boolean;
+  ownerId?: string;
+  ownerName?: string;
+  ownerShape?: string;
+  ownerTone?: string;
+  onInspectMemberById: (memberId: string, jump?: SwarmPostJumpTarget) => void;
+  onOpenQuestion?: (questionId: string) => void;
+}) {
+  const status = question?.status ?? "open";
+  const title = question?.title ?? post.meta?.summary ?? post.body;
+  const answerSummary = question?.status === "answered"
+    ? [...(question.answerOptions ?? []), question.answerText?.trim()].filter(Boolean).join(" · ")
+    : null;
+
+  return (
+    <div className="flex flex-col gap-1.5 rounded-xl border border-border-variant bg-surface px-3 py-2 text-xs">
+      <div className="flex items-start gap-1.5">
+        <MessageCircleQuestion size={13} className="mt-0.5 shrink-0 text-mark-amber" aria-hidden="true" />
+        <span className="min-w-0 flex-1 font-medium leading-snug text-text">{autoDir(title)}</span>
+        <span
+          className={cn(
+            "inline-flex shrink-0 items-center rounded-md px-1.5 py-px text-2xs font-medium",
+            status === "open"
+              ? "bg-accent-amber-subtle text-ink-amber"
+              : status === "answered"
+                ? "bg-accent-green-subtle text-ink-green"
+                : "bg-panel text-muted",
+          )}
+        >
+          {status === "open"
+            ? m.swarm_question_status_open()
+            : status === "answered"
+              ? m.swarm_question_status_answered()
+              : m.swarm_question_status_dismissed()}
+        </span>
+        <time className="shrink-0 font-mono text-2xs tabular-nums text-muted">
+          {formatClockHHMM(post.createdAt)}
+        </time>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-subtext">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          {ownerId && ownerName && ownerShape && ownerTone ? (
+            memberMentionChip({ name: ownerName, shape: ownerShape, tone: ownerTone }, () =>
+              onInspectMemberById(ownerId, { postId: post.id, createdAt: post.createdAt, role: "defined" }))
+          ) : (
+            <span className="inline-flex items-center gap-1 font-medium text-ink-teal">
+              <Compass size={11} aria-hidden="true" />
+              <span>{m.swarm_director()}</span>
+            </span>
+          )}
+          {answerSummary && (
+            <span className="min-w-0 truncate text-text">{autoDir(answerSummary)}</span>
+          )}
+        </div>
+        {status === "open" && question && onOpenQuestion && (
+          paused ? (
+            <Tooltip content={m.swarm_question_paused_hint()}>
+              <span className="inline-flex">
+                <Button
+                  type="button"
+                  size="small"
+                  variant="default"
+                  disabled
+                  className="h-6 px-2 text-xs"
+                >
+                  {m.swarm_question_answer()}
+                </Button>
+              </span>
+            </Tooltip>
+          ) : (
+            <Button
+              type="button"
+              size="small"
+              variant="default"
+              onClick={() => onOpenQuestion(question.id)}
+              className="h-6 px-2 text-xs"
+            >
+              {m.swarm_question_answer()}
+            </Button>
+          )
+        )}
+      </div>
     </div>
   );
 }

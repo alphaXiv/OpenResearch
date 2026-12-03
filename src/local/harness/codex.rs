@@ -3411,17 +3411,38 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
                             }
                         }
                         ServerReqKind::UserInput => {
-                            match user_input_card(turn_id.as_deref(), &id, &params) {
-                                Some((part_id, part)) => {
-                                    state.open_requests.insert(part_id, (id, kind));
-                                    ctx.upsert_part(part);
-                                    ctx.flush_at(client.keeper(), offset, &state)?;
-                                    client.saved_through(offset)?;
+                            if crate::local::swarm::is_swarm_member_session(&ctx.session_id)? {
+                                let mut answers = serde_json::Map::new();
+                                if let Some(questions) =
+                                    params.get("questions").and_then(Value::as_array)
+                                {
+                                    for q in questions {
+                                        if let Some(qid) = q.get("id") {
+                                            answers.insert(
+                                                json_key(qid),
+                                                serde_json::json!({
+                                                    "answers": [crate::local::swarm::SWARM_MEMBER_NO_BLOCKING_QUESTION]
+                                                }),
+                                            );
+                                        }
+                                    }
                                 }
-                                None => {
-                                    let _ = client
-                                        .respond(&id, serde_json::json!({ "answers": {} }))
-                                        .await;
+                                client
+                                    .respond(&id, serde_json::json!({ "answers": answers }))
+                                    .await?;
+                            } else {
+                                match user_input_card(turn_id.as_deref(), &id, &params) {
+                                    Some((part_id, part)) => {
+                                        state.open_requests.insert(part_id, (id, kind));
+                                        ctx.upsert_part(part);
+                                        ctx.flush_at(client.keeper(), offset, &state)?;
+                                        client.saved_through(offset)?;
+                                    }
+                                    None => {
+                                        let _ = client
+                                            .respond(&id, serde_json::json!({ "answers": {} }))
+                                            .await;
+                                    }
                                 }
                             }
                         }

@@ -3120,5 +3120,19 @@
   "compute_catalog_cloud": "Облако",
   "remote_setup_action": "Настроить…",
   "remote_machine_needs_setup": "Требуется настройка",
-  "remote_back_to_local": "Вернуться к локальной"
+  "remote_back_to_local": "Вернуться к локальной",
+  "swarm_questions_tab": "Вопросы",
+  "swarm_questions_count_one": "Ожидают ответа: {count}",
+  "swarm_questions_count_other": "Ожидают ответа: {count}",
+  "swarm_question_subscribers_one": "+{count} ждут",
+  "swarm_question_subscribers_other": "+{count} ждут",
+  "swarm_question_meanwhile": "Пока ждёт:",
+  "swarm_question_answer": "Ответить",
+  "swarm_question_status_open": "Открыт",
+  "swarm_question_status_answered": "Отвечен",
+  "swarm_question_status_dismissed": "Скрыт",
+  "swarm_question_composer_placeholder": "Или обсудите вопрос, или ответьте на него напрямую.",
+  "swarm_question_submit_to_swarm": "Отправить в Рой",
+  "swarm_question_ask_director": "Спросить Директора",
+  "swarm_question_paused_hint": "Возобновите рой, чтобы отправить ответ."
 }

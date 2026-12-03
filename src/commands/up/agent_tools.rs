@@ -343,6 +343,67 @@ fn tools_for_session(harness: &str, access: SwarmToolAccess) -> Value {
                     "description": "List every member in this swarm, whether each is working or idle, their active run count, and their current status line.",
                     "inputSchema": { "type": "object", "properties": {} }
                 }),
+                json!({
+                    "name": "swarm_ask",
+                    "description": "Ask a NON-BLOCKING question routed to the Swarm Director for triage (the Director will answer it directly or escalate it to the operator's queue above the composer). Returns immediately so you keep working at full capacity. If a similar open question already exists, the response names it so you can call `swarm_question_dedupe` to subscribe instead of duplicating.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "title": { "type": "string", "description": "Short 1-line summary of the question (e.g. 'OK to run local 8-bit MLX eval?')." },
+                            "question": { "type": "string", "description": "Full question with concise context, metrics, or commit/run refs." },
+                            "options": {
+                                "type": "array",
+                                "description": "Optional multiple-choice options the responder can pick from.",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "label": { "type": "string", "description": "Short option label." },
+                                        "description": { "type": "string", "description": "Optional brief explanation of this choice." }
+                                    },
+                                    "required": ["label"]
+                                }
+                            },
+                            "multiSelect": { "type": "boolean", "description": "Allow picking more than one option (default false)." },
+                            "fallback": { "type": "string", "description": "What productive work you will continue doing right now while waiting for an answer." }
+                        },
+                        "required": ["question"]
+                    }
+                }),
+                json!({
+                    "name": "swarm_question_dedupe",
+                    "description": "Close your newly posted duplicate question and subscribe to an existing open question so you are automatically woken when it is answered.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "duplicateId": { "type": "string", "description": "The question id you just created that duplicates an existing one." },
+                            "existingId": { "type": "string", "description": "The existing question id to merge into and subscribe to." }
+                        },
+                        "required": ["duplicateId", "existingId"]
+                    }
+                }),
+                json!({
+                    "name": "swarm_question_dismiss",
+                    "description": "Dismiss an open question you asked (e.g. if it is no longer needed or you resolved it another way).",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "questionId": { "type": "string", "description": "Short question id (e.g. `q1`)." },
+                            "note": { "type": "string", "description": "Optional brief reason for dismissing." }
+                        },
+                        "required": ["questionId"]
+                    }
+                }),
+                json!({
+                    "name": "swarm_questions",
+                    "description": "List open (or all) non-blocking questions in this swarm.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "status": { "type": "string", "enum": ["open", "answered", "dismissed", "all"], "description": "Filter by status (default `open`)." },
+                            "audience": { "type": "string", "enum": ["director", "operator"], "description": "Optional audience filter." }
+                        }
+                    }
+                }),
             ]);
         }
         SwarmToolAccess::Companion => {
@@ -391,6 +452,95 @@ fn tools_for_session(harness: &str, access: SwarmToolAccess) -> Value {
                         "required": ["member", "model", "reason"]
                     }
                 }),
+                json!({
+                    "name": "swarm_ask",
+                    "description": "Queue a non-blocking question directly for the operator in the Questions chip above the composer (instead of burying questions in chat prose). Returns immediately.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "title": { "type": "string", "description": "Short 1-line header for the question." },
+                            "question": { "type": "string", "description": "Clear, concise question for the operator." },
+                            "options": {
+                                "type": "array",
+                                "description": "Recommended structured options for quick operator selection.",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "label": { "type": "string", "description": "Short option label." },
+                                        "description": { "type": "string", "description": "Optional brief explanation." }
+                                    },
+                                    "required": ["label"]
+                                }
+                            },
+                            "multiSelect": { "type": "boolean", "description": "Allow picking multiple options (default false)." },
+                            "fallback": { "type": "string", "description": "What the swarm will continue doing while awaiting the operator's answer." }
+                        },
+                        "required": ["question"]
+                    }
+                }),
+                json!({
+                    "name": "swarm_question_dismiss",
+                    "description": "Dismiss an open question you asked (e.g. if it is no longer needed or you resolved it another way).",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "questionId": { "type": "string", "description": "Short question id (e.g. `q1`)." },
+                            "note": { "type": "string", "description": "Optional brief reason for dismissing." }
+                        },
+                        "required": ["questionId"]
+                    }
+                }),
+                json!({
+                    "name": "swarm_questions",
+                    "description": "List open (or all) swarm questions, including member questions waiting for Director triage and questions queued for the operator.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "status": { "type": "string", "enum": ["open", "answered", "dismissed", "all"], "description": "Filter by status (default `open`)." },
+                            "audience": { "type": "string", "enum": ["director", "operator"], "description": "Optional audience filter." }
+                        }
+                    }
+                }),
+                json!({
+                    "name": "swarm_triage_question",
+                    "description": "Triage a member question routed to the Director: `answer` it directly (waking the asker and any subscribers), `escalate` it to the operator's question queue above the composer (with an optional `directorNote` and refined `options`), or `dismiss` it if obsolete.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "questionId": { "type": "string", "description": "Short question id (e.g. `q1`)." },
+                            "action": { "type": "string", "enum": ["answer", "escalate", "dismiss"], "description": "Triage decision." },
+                            "answers": { "type": "array", "items": { "type": "string" }, "description": "For `answer`: selected option label(s)." },
+                            "note": { "type": "string", "description": "For `answer` or `dismiss`: your answer text or dismissal reason." },
+                            "directorNote": { "type": "string", "description": "For `escalate`: brief recommendation or why this needs the operator." },
+                            "options": {
+                                "type": "array",
+                                "description": "For `escalate`: optional refined multiple-choice options to show the operator.",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "label": { "type": "string" },
+                                        "description": { "type": "string" }
+                                    },
+                                    "required": ["label"]
+                                }
+                            },
+                            "multiSelect": { "type": "boolean", "description": "For `escalate`: whether the operator may select multiple options." }
+                        },
+                        "required": ["questionId", "action"]
+                    }
+                }),
+                json!({
+                    "name": "swarm_question_dedupe",
+                    "description": "Merge a duplicate open question into an existing question and subscribe the duplicate's asker to the existing question's answer.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "duplicateId": { "type": "string" },
+                            "existingId": { "type": "string" }
+                        },
+                        "required": ["duplicateId", "existingId"]
+                    }
+                }),
                 propose_swarm_tool(),
             ]);
         }
@@ -415,6 +565,18 @@ fn tools_for_session(harness: &str, access: SwarmToolAccess) -> Value {
                         "type": "object",
                         "properties": {
                             "swarmId": { "type": "string", "description": "Optional swarm id; defaults to this chat's parent swarm or the project's latest swarm." }
+                        }
+                    }
+                }),
+                json!({
+                    "name": "swarm_questions",
+                    "description": "List open (or all) questions in this project's Research Swarm.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "swarmId": { "type": "string" },
+                            "status": { "type": "string", "enum": ["open", "answered", "dismissed", "all"] },
+                            "audience": { "type": "string", "enum": ["director", "operator"] }
                         }
                     }
                 }),
@@ -714,6 +876,28 @@ async fn call(
             args,
         ),
         "swarm_swap_model" => swarm_swap_model(state, caller, args).await,
+        "swarm_ask" => crate::local::swarm::mcp_swarm_ask(
+            &state.chat,
+            &state.swarm_coordinator,
+            &caller.id,
+            args,
+        ),
+        "swarm_question_dedupe" => crate::local::swarm::mcp_swarm_question_dedupe(
+            &state.chat,
+            &state.swarm_coordinator,
+            &caller.id,
+            args,
+        ),
+        "swarm_question_dismiss" => {
+            crate::local::swarm::mcp_swarm_question_dismiss(&state.chat, &caller.id, args)
+        }
+        "swarm_questions" => crate::local::swarm::mcp_swarm_questions(&caller.id, args),
+        "swarm_triage_question" => crate::local::swarm::mcp_swarm_triage_question(
+            &state.chat,
+            &state.swarm_coordinator,
+            &caller.id,
+            args,
+        ),
         "propose_swarm" | "swarm_setup" => propose_swarm(state, caller, args).await,
         other => bail!("Unknown tool `{other}`."),
     }

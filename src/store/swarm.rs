@@ -90,6 +90,8 @@ pub struct StoredSwarm {
     pub next_checkin_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_checkin_at: Option<i64>,
+    #[serde(default)]
+    pub open_operator_questions: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -145,6 +147,56 @@ pub struct SwarmPostMeta {
     pub provider: Option<SwarmProvider>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resets_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SwarmQuestionOption {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredSwarmQuestion {
+    pub id: String,
+    pub swarm_id: String,
+    pub asker_kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asker_member_id: Option<String>,
+    pub audience: String,
+    pub status: String,
+    pub title: String,
+    pub body: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<SwarmQuestionOption>,
+    #[serde(default)]
+    pub multi_select: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_action: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub director_note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub board_post_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merged_into_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subscriber_member_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answer_options: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answered_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answered_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer_delivered_at: Option<i64>,
+    pub created_at: i64,
+    pub updated_at: i64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, Hash)]
@@ -251,6 +303,47 @@ pub(super) const SWARM_SCHEMA_SQL: &str = "
         DELETE FROM swarm_members WHERE swarm_id IN (SELECT id FROM swarms WHERE session_id = OLD.id);
         DELETE FROM swarms WHERE session_id = OLD.id;
     END;
+    CREATE TABLE IF NOT EXISTS swarm_questions (
+        id                  TEXT PRIMARY KEY,
+        swarm_id            TEXT NOT NULL,
+        asker_kind          TEXT NOT NULL,
+        asker_member_id     TEXT,
+        audience            TEXT NOT NULL,
+        status              TEXT NOT NULL DEFAULT 'open',
+        title               TEXT NOT NULL,
+        body                TEXT NOT NULL,
+        options_json        TEXT,
+        multi_select        INTEGER NOT NULL DEFAULT 0,
+        fallback_action     TEXT,
+        director_note       TEXT,
+        board_post_id       INTEGER,
+        merged_into_id      TEXT,
+        answer_options_json TEXT,
+        answer_text         TEXT,
+        answered_by         TEXT,
+        answered_at         INTEGER,
+        answer_delivered_at INTEGER,
+        created_at          INTEGER NOT NULL,
+        updated_at          INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_swarm_questions_swarm
+        ON swarm_questions(swarm_id, status, audience, created_at ASC);
+    CREATE TABLE IF NOT EXISTS swarm_question_subscribers (
+        question_id  TEXT NOT NULL,
+        swarm_id     TEXT NOT NULL,
+        member_id    TEXT NOT NULL,
+        delivered_at INTEGER,
+        created_at   INTEGER NOT NULL,
+        PRIMARY KEY (question_id, member_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_swarm_question_subscribers_pending
+        ON swarm_question_subscribers(swarm_id, delivered_at);
+    CREATE TRIGGER IF NOT EXISTS delete_swarm_questions_on_session_delete
+    AFTER DELETE ON chat_sessions
+    BEGIN
+        DELETE FROM swarm_question_subscribers WHERE swarm_id IN (SELECT id FROM swarms WHERE session_id = OLD.id);
+        DELETE FROM swarm_questions WHERE swarm_id IN (SELECT id FROM swarms WHERE session_id = OLD.id);
+    END;
 ";
 
 pub fn parse_mentions(body: &str, member_names: &[String]) -> Vec<String> {
@@ -317,6 +410,7 @@ fn row_to_swarm(row: &rusqlite::Row<'_>) -> std::result::Result<StoredSwarm, rus
         checkin_paused: row.get::<_, Option<i64>>(17)?.unwrap_or(0) != 0,
         next_checkin_at: row.get(18)?,
         last_checkin_at: row.get(19)?,
+        open_operator_questions: row.get::<_, i64>(20).unwrap_or(0).max(0) as usize,
     })
 }
 
@@ -346,7 +440,8 @@ fn row_to_member(
 const SWARM_COLS: &str = "id, project_id, session_id, title, goal, status, config_json, \
     user_last_read_post_id, started_at, ends_at, ended_at, stop_reason, created_at, updated_at, \
     companion_session_id, companion_last_read_post_id, checkin_interval_ms, checkin_paused, \
-    next_checkin_at, last_checkin_at";
+    next_checkin_at, last_checkin_at, \
+    (SELECT COUNT(*) FROM swarm_questions q WHERE q.swarm_id = swarms.id AND q.status = 'open' AND q.audience = 'operator')";
 
 const SWARM_MEMBER_COLS: &str = "m.id, m.swarm_id, m.session_id, m.name, m.shape, m.tone, \
     COALESCE(s.harness, m.harness), \
@@ -544,6 +639,30 @@ impl Store {
         ))?;
         let rows = stmt.query_map([since_ms], row_to_swarm)?;
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    pub fn list_ended_swarms_with_undelivered_director_answers(&self) -> Result<Vec<StoredSwarm>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {SWARM_COLS} FROM swarms
+             WHERE status != 'running'
+               AND EXISTS (
+                   SELECT 1 FROM swarm_questions q
+                   WHERE q.swarm_id = swarms.id
+                     AND q.status = 'answered'
+                     AND (
+                         (q.asker_kind = 'director' AND q.answer_delivered_at IS NULL)
+                         OR EXISTS (
+                             SELECT 1 FROM swarm_question_subscribers s
+                             WHERE s.question_id = q.id
+                               AND s.member_id = ?1
+                               AND s.delivered_at IS NULL
+                         )
+                     )
+               )
+             ORDER BY updated_at DESC"
+        ))?;
+        let rows = stmt.query_map([DIRECTOR_SUBSCRIBER_ID], row_to_swarm)?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
     pub fn list_swarm_members(&self, swarm_id: &str) -> Result<Vec<StoredSwarmMember>> {
@@ -1030,4 +1149,717 @@ impl Store {
         })?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
+
+    pub fn create_swarm_question(
+        &self,
+        question: &StoredSwarmQuestion,
+        board_post_asker_name: Option<String>,
+    ) -> Result<(String, Option<i64>, Vec<StoredSwarmQuestion>)> {
+        let options_json = if question.options.is_empty() {
+            None
+        } else {
+            Some(serde_json::to_string(&question.options)?)
+        };
+        let answer_options_json = if question.answer_options.is_empty() {
+            None
+        } else {
+            Some(serde_json::to_string(&question.answer_options)?)
+        };
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let swarm_status: Option<String> = tx
+            .query_row(
+                "SELECT status FROM swarms WHERE id = ?1",
+                [&question.swarm_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match swarm_status.as_deref() {
+            Some("running") => {}
+            Some(other) => {
+                crate::error::bail!("Cannot queue a swarm question while this swarm is {other}.");
+            }
+            None => {
+                crate::error::bail!("Swarm was not found.");
+            }
+        }
+        let existing_open: Vec<StoredSwarmQuestion> = {
+            let mut stmt = tx.prepare(&format!(
+                "SELECT {SWARM_QUESTION_COLS} FROM swarm_questions
+                 WHERE swarm_id = ?1 AND status = 'open'
+                 ORDER BY created_at ASC, id ASC"
+            ))?;
+            let rows = stmt.query_map([&question.swarm_id], row_to_question)?;
+            rows.collect::<std::result::Result<Vec<_>, _>>()?
+        };
+        let id = if question.id.trim().is_empty() {
+            let next_num: i64 = tx.query_row(
+                "SELECT COALESCE(MAX(CAST(SUBSTR(id, 2) AS INTEGER)), 0) + 1
+                 FROM swarm_questions
+                 WHERE id GLOB 'q[0-9]*'",
+                [],
+                |row| row.get(0),
+            )?;
+            format!("q{next_num}")
+        } else {
+            question.id.clone()
+        };
+        let mut board_post_id = question.board_post_id;
+        if question.audience == "operator" && board_post_id.is_none() {
+            let meta = SwarmPostMeta {
+                kind: "question".into(),
+                summary: Some(question.title.clone()),
+                owner_member_id: question.asker_member_id.clone(),
+                owner_name: board_post_asker_name,
+                question_id: Some(id.clone()),
+                ..Default::default()
+            };
+            let meta_json = serde_json::to_string(&meta)?;
+            let post_body = format!("[QUESTION] {}", question.title);
+            tx.execute(
+                "INSERT INTO swarm_posts (
+                    swarm_id, author_kind, author_member_id, reply_to_post_id, body, meta_json, created_at
+                ) VALUES (?1, 'system', NULL, NULL, ?2, ?3, ?4)",
+                params![question.swarm_id, post_body, meta_json, question.created_at],
+            )?;
+            board_post_id = Some(tx.last_insert_rowid());
+        }
+        tx.execute(
+            "INSERT INTO swarm_questions (
+                id, swarm_id, asker_kind, asker_member_id, audience, status, title, body,
+                options_json, multi_select, fallback_action, director_note, board_post_id,
+                merged_into_id, answer_options_json, answer_text, answered_by, answered_at,
+                answer_delivered_at, created_at, updated_at
+            ) VALUES (
+                ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+                ?9, ?10, ?11, ?12, ?13,
+                ?14, ?15, ?16, ?17, ?18,
+                ?19, ?20, ?21
+            )",
+            params![
+                id,
+                question.swarm_id,
+                question.asker_kind,
+                question.asker_member_id,
+                question.audience,
+                question.status,
+                question.title,
+                question.body,
+                options_json,
+                if question.multi_select { 1i64 } else { 0i64 },
+                question.fallback_action,
+                question.director_note,
+                board_post_id,
+                question.merged_into_id,
+                answer_options_json,
+                question.answer_text,
+                question.answered_by,
+                question.answered_at,
+                question.answer_delivered_at,
+                question.created_at,
+                question.updated_at,
+            ],
+        )?;
+        tx.execute(
+            "UPDATE swarms SET updated_at = ?2 WHERE id = ?1",
+            params![question.swarm_id, question.updated_at],
+        )?;
+        tx.commit()?;
+        Ok((id, board_post_id, existing_open))
+    }
+
+    pub fn get_swarm_question(
+        &self,
+        swarm_id: &str,
+        question_id: &str,
+    ) -> Result<Option<StoredSwarmQuestion>> {
+        let mut question = self
+            .conn
+            .query_row(
+                &format!(
+                    "SELECT {SWARM_QUESTION_COLS} FROM swarm_questions WHERE swarm_id = ?1 AND id = ?2"
+                ),
+                params![swarm_id, question_id],
+                row_to_question,
+            )
+            .optional()?;
+        if let Some(ref mut item) = question {
+            self.attach_swarm_question_subscribers(swarm_id, std::slice::from_mut(item))?;
+        }
+        Ok(question)
+    }
+
+    pub fn list_swarm_questions(&self, swarm_id: &str) -> Result<Vec<StoredSwarmQuestion>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {SWARM_QUESTION_COLS} FROM swarm_questions
+             WHERE swarm_id = ?1
+             ORDER BY created_at ASC, id ASC"
+        ))?;
+        let rows = stmt.query_map([swarm_id], row_to_question)?;
+        let mut questions = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+        self.attach_swarm_question_subscribers(swarm_id, &mut questions)?;
+        Ok(questions)
+    }
+
+    pub fn list_open_swarm_questions(
+        &self,
+        swarm_id: &str,
+        audience: Option<&str>,
+    ) -> Result<Vec<StoredSwarmQuestion>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {SWARM_QUESTION_COLS} FROM swarm_questions
+             WHERE swarm_id = ?1 AND status = 'open' AND (?2 IS NULL OR audience = ?2)
+             ORDER BY created_at ASC, id ASC"
+        ))?;
+        let rows = stmt.query_map(params![swarm_id, audience], row_to_question)?;
+        let mut questions = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+        self.attach_swarm_question_subscribers(swarm_id, &mut questions)?;
+        Ok(questions)
+    }
+
+    pub fn answer_swarm_question(
+        &self,
+        swarm_id: &str,
+        question_id: &str,
+        expected_audience: &str,
+        answer_options: &[String],
+        answer_text: Option<&str>,
+        answered_by: &str,
+    ) -> Result<bool> {
+        let now = now_ms();
+        let options_json = if answer_options.is_empty() {
+            None
+        } else {
+            Some(serde_json::to_string(answer_options)?)
+        };
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let status: Option<String> = tx
+            .query_row(
+                "SELECT status FROM swarms WHERE id = ?1",
+                [swarm_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if status.as_deref() != Some("running") {
+            tx.commit()?;
+            return Ok(false);
+        }
+        let changed = tx.execute(
+            "UPDATE swarm_questions
+             SET status = 'answered',
+                 answer_options_json = ?3,
+                 answer_text = ?4,
+                 answered_by = ?5,
+                 answered_at = ?6,
+                 updated_at = ?6
+             WHERE swarm_id = ?1 AND id = ?2 AND status = 'open' AND audience = ?7",
+            params![
+                swarm_id,
+                question_id,
+                options_json,
+                answer_text,
+                answered_by,
+                now,
+                expected_audience
+            ],
+        )?;
+        if changed > 0 {
+            tx.execute(
+                "UPDATE swarms SET updated_at = ?2 WHERE id = ?1",
+                params![swarm_id, now],
+            )?;
+        }
+        tx.commit()?;
+        Ok(changed > 0)
+    }
+
+    pub fn dismiss_swarm_question(
+        &self,
+        swarm_id: &str,
+        question_id: &str,
+        note: Option<&str>,
+        dismissed_by: &str,
+    ) -> Result<bool> {
+        let now = now_ms();
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let changed = tx.execute(
+            "UPDATE swarm_questions
+             SET status = 'dismissed',
+                 answer_text = COALESCE(?3, answer_text),
+                 answered_by = ?4,
+                 answered_at = ?5,
+                 answer_delivered_at = ?5,
+                 updated_at = ?5
+             WHERE swarm_id = ?1 AND id = ?2 AND status = 'open'",
+            params![swarm_id, question_id, note, dismissed_by, now],
+        )?;
+        if changed > 0 {
+            tx.execute(
+                "UPDATE swarms SET updated_at = ?2 WHERE id = ?1",
+                params![swarm_id, now],
+            )?;
+        }
+        tx.commit()?;
+        Ok(changed > 0)
+    }
+
+    pub fn end_swarm_and_dismiss_questions(
+        &self,
+        swarm_id: &str,
+        next_status: &str,
+        reason: &str,
+    ) -> Result<bool> {
+        let now = now_ms();
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let changed = tx.execute(
+            "UPDATE swarms
+             SET status = ?2,
+                 ended_at = COALESCE(?3, ended_at),
+                 stop_reason = COALESCE(?4, stop_reason),
+                 updated_at = ?3
+             WHERE id = ?1 AND status IN ('running', 'paused')",
+            params![swarm_id, next_status, now, reason],
+        )?;
+        if changed == 0 {
+            tx.commit()?;
+            return Ok(false);
+        }
+        tx.execute(
+            "UPDATE swarm_questions
+             SET status = 'dismissed',
+                 answer_text = COALESCE(answer_text, ?2),
+                 answered_by = 'system',
+                 answered_at = ?3,
+                 answer_delivered_at = ?3,
+                 updated_at = ?3
+             WHERE swarm_id = ?1 AND status = 'open'",
+            params![swarm_id, reason, now],
+        )?;
+        let meta = SwarmPostMeta {
+            kind: "lifecycle".into(),
+            status: Some(next_status.into()),
+            summary: Some(reason.into()),
+            ..Default::default()
+        };
+        let meta_json = serde_json::to_string(&meta)?;
+        tx.execute(
+            "INSERT INTO swarm_posts (
+                swarm_id, author_kind, author_member_id, reply_to_post_id, body, meta_json, created_at
+            ) VALUES (?1, 'system', NULL, NULL, ?2, ?3, ?4)",
+            params![swarm_id, reason, meta_json, now],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    pub fn escalate_swarm_question(
+        &self,
+        swarm_id: &str,
+        question_id: &str,
+        director_note: Option<&str>,
+        options: Option<&[SwarmQuestionOption]>,
+        multi_select: Option<bool>,
+        asker_name: Option<String>,
+    ) -> Result<bool> {
+        let now = now_ms();
+        let options_json = options
+            .map(|items| {
+                if items.is_empty() {
+                    Ok(None)
+                } else {
+                    serde_json::to_string(items).map(Some)
+                }
+            })
+            .transpose()?;
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let existing = tx
+            .query_row(
+                &format!(
+                    "SELECT {SWARM_QUESTION_COLS} FROM swarm_questions
+                     WHERE swarm_id = ?1 AND id = ?2 AND status = 'open' AND audience = 'director'"
+                ),
+                params![swarm_id, question_id],
+                row_to_question,
+            )
+            .optional()?;
+        let Some(existing) = existing else {
+            tx.commit()?;
+            return Ok(false);
+        };
+        let mut board_post_id = existing.board_post_id;
+        if board_post_id.is_none() {
+            let meta = SwarmPostMeta {
+                kind: "question".into(),
+                summary: Some(existing.title.clone()),
+                owner_member_id: existing.asker_member_id.clone(),
+                owner_name: asker_name,
+                question_id: Some(existing.id.clone()),
+                ..Default::default()
+            };
+            let meta_json = serde_json::to_string(&meta)?;
+            let post_body = format!("[QUESTION] {}", existing.title);
+            tx.execute(
+                "INSERT INTO swarm_posts (
+                    swarm_id, author_kind, author_member_id, reply_to_post_id, body, meta_json, created_at
+                ) VALUES (?1, 'system', NULL, NULL, ?2, ?3, ?4)",
+                params![swarm_id, post_body, meta_json, now],
+            )?;
+            board_post_id = Some(tx.last_insert_rowid());
+        }
+        let changed = match (options_json, multi_select) {
+            (Some(opts), Some(ms)) => tx.execute(
+                "UPDATE swarm_questions
+                 SET audience = 'operator',
+                     director_note = COALESCE(?3, director_note),
+                     options_json = ?4,
+                     multi_select = ?5,
+                     board_post_id = COALESCE(board_post_id, ?6),
+                     updated_at = ?7
+                 WHERE swarm_id = ?1 AND id = ?2 AND status = 'open' AND audience = 'director'",
+                params![
+                    swarm_id,
+                    question_id,
+                    director_note,
+                    opts,
+                    if ms { 1i64 } else { 0i64 },
+                    board_post_id,
+                    now
+                ],
+            )?,
+            (Some(opts), None) => tx.execute(
+                "UPDATE swarm_questions
+                 SET audience = 'operator',
+                     director_note = COALESCE(?3, director_note),
+                     options_json = ?4,
+                     board_post_id = COALESCE(board_post_id, ?5),
+                     updated_at = ?6
+                 WHERE swarm_id = ?1 AND id = ?2 AND status = 'open' AND audience = 'director'",
+                params![
+                    swarm_id,
+                    question_id,
+                    director_note,
+                    opts,
+                    board_post_id,
+                    now
+                ],
+            )?,
+            (None, Some(ms)) => tx.execute(
+                "UPDATE swarm_questions
+                 SET audience = 'operator',
+                     director_note = COALESCE(?3, director_note),
+                     multi_select = ?4,
+                     board_post_id = COALESCE(board_post_id, ?5),
+                     updated_at = ?6
+                 WHERE swarm_id = ?1 AND id = ?2 AND status = 'open' AND audience = 'director'",
+                params![
+                    swarm_id,
+                    question_id,
+                    director_note,
+                    if ms { 1i64 } else { 0i64 },
+                    board_post_id,
+                    now
+                ],
+            )?,
+            (None, None) => tx.execute(
+                "UPDATE swarm_questions
+                 SET audience = 'operator',
+                     director_note = COALESCE(?3, director_note),
+                     board_post_id = COALESCE(board_post_id, ?4),
+                     updated_at = ?5
+                 WHERE swarm_id = ?1 AND id = ?2 AND status = 'open' AND audience = 'director'",
+                params![swarm_id, question_id, director_note, board_post_id, now],
+            )?,
+        };
+        if changed > 0 {
+            tx.execute(
+                "UPDATE swarms SET updated_at = ?2 WHERE id = ?1",
+                params![swarm_id, now],
+            )?;
+        }
+        tx.commit()?;
+        Ok(changed > 0)
+    }
+
+    pub fn dedupe_swarm_question(
+        &self,
+        swarm_id: &str,
+        duplicate_id: &str,
+        existing_id: &str,
+        caller_member_id: Option<&str>,
+    ) -> Result<StoredSwarmQuestion> {
+        let now = now_ms();
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let dup = tx
+            .query_row(
+                &format!(
+                    "SELECT {SWARM_QUESTION_COLS} FROM swarm_questions WHERE swarm_id = ?1 AND id = ?2"
+                ),
+                params![swarm_id, duplicate_id],
+                row_to_question,
+            )
+            .optional()?
+            .ok_or_else(|| {
+                crate::error::anyhow!("Question `{duplicate_id}` was not found in this swarm.")
+            })?;
+        if dup.status != "open" {
+            crate::error::bail!("Question `{duplicate_id}` is already {}.", dup.status);
+        }
+        if let Some(member_id) = caller_member_id {
+            if dup.asker_member_id.as_deref() != Some(member_id) {
+                crate::error::bail!(
+                    "Only the member who asked `{duplicate_id}` or the Director can dedupe it."
+                );
+            }
+        }
+        let mut canonical = tx
+            .query_row(
+                &format!(
+                    "SELECT {SWARM_QUESTION_COLS} FROM swarm_questions WHERE swarm_id = ?1 AND id = ?2"
+                ),
+                params![swarm_id, existing_id],
+                row_to_question,
+            )
+            .optional()?
+            .ok_or_else(|| {
+                crate::error::anyhow!("Question `{existing_id}` was not found in this swarm.")
+            })?;
+        for _ in 0..8 {
+            let Some(next_id) = canonical.merged_into_id.clone() else {
+                break;
+            };
+            if let Some(next) = tx
+                .query_row(
+                    &format!(
+                        "SELECT {SWARM_QUESTION_COLS} FROM swarm_questions WHERE swarm_id = ?1 AND id = ?2"
+                    ),
+                    params![swarm_id, next_id],
+                    row_to_question,
+                )
+                .optional()?
+            {
+                canonical = next;
+            } else {
+                break;
+            }
+        }
+        if canonical.id == dup.id {
+            crate::error::bail!("Cannot merge a question into itself.");
+        }
+        if canonical.status == "dismissed" {
+            crate::error::bail!("Existing question `{}` was dismissed.", canonical.id);
+        }
+
+        let dup_subs: Vec<String> = {
+            let mut stmt = tx.prepare(
+                "SELECT member_id FROM swarm_question_subscribers
+                 WHERE question_id = ?1
+                 ORDER BY created_at ASC, member_id ASC",
+            )?;
+            let rows = stmt.query_map([&dup.id], |row| row.get::<_, String>(0))?;
+            rows.collect::<std::result::Result<Vec<_>, _>>()?
+        };
+
+        tx.execute(
+            "UPDATE swarm_questions
+             SET status = 'dismissed',
+                 merged_into_id = ?3,
+                 answer_delivered_at = ?4,
+                 updated_at = ?4
+             WHERE swarm_id = ?1 AND id = ?2 AND status = 'open'",
+            params![swarm_id, dup.id, canonical.id, now],
+        )?;
+        tx.execute(
+            "DELETE FROM swarm_question_subscribers WHERE question_id = ?1",
+            [&dup.id],
+        )?;
+
+        let mut to_subscribe = dup_subs;
+        if dup.asker_kind == "director" {
+            to_subscribe.push(DIRECTOR_SUBSCRIBER_ID.to_string());
+        } else if let Some(asker_id) = dup.asker_member_id {
+            to_subscribe.push(asker_id);
+        }
+        if let Some(sub_id) = caller_member_id {
+            to_subscribe.push(sub_id.to_string());
+        }
+        let delivered_at: Option<i64> = None;
+        for recipient_id in to_subscribe {
+            if recipient_id == DIRECTOR_SUBSCRIBER_ID && canonical.asker_kind == "director" {
+                continue;
+            }
+            if canonical.asker_member_id.as_deref() == Some(recipient_id.as_str()) {
+                continue;
+            }
+            tx.execute(
+                "INSERT OR IGNORE INTO swarm_question_subscribers (
+                    question_id, swarm_id, member_id, delivered_at, created_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![canonical.id, swarm_id, recipient_id, delivered_at, now],
+            )?;
+        }
+        tx.execute(
+            "UPDATE swarms SET updated_at = ?2 WHERE id = ?1",
+            params![swarm_id, now],
+        )?;
+        tx.commit()?;
+        Ok(canonical)
+    }
+
+    pub fn list_undelivered_answered_questions(
+        &self,
+        swarm_id: &str,
+    ) -> Result<Vec<StoredSwarmQuestion>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {SWARM_QUESTION_COLS} FROM swarm_questions q
+             WHERE q.swarm_id = ?1
+               AND q.status = 'answered'
+               AND (
+                   q.answer_delivered_at IS NULL
+                   OR EXISTS (
+                       SELECT 1 FROM swarm_question_subscribers s
+                       WHERE s.question_id = q.id AND s.delivered_at IS NULL
+                   )
+               )
+             ORDER BY q.answered_at ASC, q.id ASC"
+        ))?;
+        let rows = stmt.query_map([swarm_id], row_to_question)?;
+        let mut questions = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+        self.attach_swarm_question_subscribers(swarm_id, &mut questions)?;
+        Ok(questions)
+    }
+
+    pub fn list_undelivered_question_subscribers(
+        &self,
+        swarm_id: &str,
+        question_id: &str,
+    ) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT member_id FROM swarm_question_subscribers
+             WHERE swarm_id = ?1 AND question_id = ?2 AND delivered_at IS NULL
+             ORDER BY created_at ASC, member_id ASC",
+        )?;
+        let rows = stmt.query_map(params![swarm_id, question_id], |row| {
+            row.get::<_, String>(0)
+        })?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    pub fn mark_question_answer_delivered(&self, swarm_id: &str, question_id: &str) -> Result<()> {
+        let now = now_ms();
+        self.conn.execute(
+            "UPDATE swarm_questions
+             SET answer_delivered_at = COALESCE(answer_delivered_at, ?3)
+             WHERE swarm_id = ?1 AND id = ?2 AND status = 'answered'",
+            params![swarm_id, question_id, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn mark_question_subscriber_delivered(
+        &self,
+        swarm_id: &str,
+        question_id: &str,
+        member_id: &str,
+    ) -> Result<()> {
+        let now = now_ms();
+        self.conn.execute(
+            "UPDATE swarm_question_subscribers SET delivered_at = COALESCE(delivered_at, ?4)
+             WHERE swarm_id = ?1 AND question_id = ?2 AND member_id = ?3",
+            params![swarm_id, question_id, member_id, now],
+        )?;
+        Ok(())
+    }
+
+    fn attach_swarm_question_subscribers(
+        &self,
+        swarm_id: &str,
+        questions: &mut [StoredSwarmQuestion],
+    ) -> Result<()> {
+        if questions.is_empty() {
+            return Ok(());
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT question_id, member_id FROM swarm_question_subscribers
+             WHERE swarm_id = ?1 AND member_id != ?2
+             ORDER BY created_at ASC, member_id ASC",
+        )?;
+        let mut by_q: std::collections::HashMap<String, Vec<String>> =
+            std::collections::HashMap::new();
+        let rows = stmt.query_map(params![swarm_id, DIRECTOR_SUBSCRIBER_ID], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (qid, mid) = row?;
+            by_q.entry(qid).or_default().push(mid);
+        }
+        for q in questions {
+            if let Some(subs) = by_q.remove(&q.id) {
+                q.subscriber_member_ids = subs;
+            }
+        }
+        Ok(())
+    }
+}
+
+pub const DIRECTOR_SUBSCRIBER_ID: &str = "__director__";
+
+const SWARM_QUESTION_COLS: &str = "id, swarm_id, asker_kind, asker_member_id, audience, status, \
+    title, body, options_json, multi_select, fallback_action, director_note, board_post_id, \
+    merged_into_id, answer_options_json, answer_text, answered_by, answered_at, \
+    answer_delivered_at, created_at, updated_at";
+
+fn row_to_question(
+    row: &rusqlite::Row<'_>,
+) -> std::result::Result<StoredSwarmQuestion, rusqlite::Error> {
+    let options_json: Option<String> = row.get(8)?;
+    let options = options_json
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<Vec<SwarmQuestionOption>>(raw).ok())
+        .unwrap_or_default();
+    let answer_options_json: Option<String> = row.get(14)?;
+    let answer_options = answer_options_json
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<Vec<String>>(raw).ok())
+        .unwrap_or_default();
+    Ok(StoredSwarmQuestion {
+        id: row.get(0)?,
+        swarm_id: row.get(1)?,
+        asker_kind: row.get(2)?,
+        asker_member_id: row.get(3)?,
+        audience: row.get(4)?,
+        status: row.get(5)?,
+        title: row.get(6)?,
+        body: row.get(7)?,
+        options,
+        multi_select: row.get::<_, i64>(9)? != 0,
+        fallback_action: row.get(10)?,
+        director_note: row.get(11)?,
+        board_post_id: row.get(12)?,
+        merged_into_id: row.get(13)?,
+        subscriber_member_ids: Vec::new(),
+        answer_options,
+        answer_text: row.get(15)?,
+        answered_by: row.get(16)?,
+        answered_at: row.get(17)?,
+        answer_delivered_at: row.get(18)?,
+        created_at: row.get(19)?,
+        updated_at: row.get(20)?,
+    })
 }

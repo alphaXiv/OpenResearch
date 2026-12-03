@@ -3120,5 +3120,19 @@
   "compute_catalog_cloud": "Cloud",
   "remote_setup_action": "Set up…",
   "remote_machine_needs_setup": "Needs setup",
-  "remote_back_to_local": "Return to Local"
+  "remote_back_to_local": "Return to Local",
+  "swarm_questions_tab": "Questions",
+  "swarm_questions_count_one": "{count} question waiting",
+  "swarm_questions_count_other": "{count} questions waiting",
+  "swarm_question_subscribers_one": "+{count} waiting",
+  "swarm_question_subscribers_other": "+{count} waiting",
+  "swarm_question_meanwhile": "Meanwhile:",
+  "swarm_question_answer": "Answer",
+  "swarm_question_status_open": "Open",
+  "swarm_question_status_answered": "Answered",
+  "swarm_question_status_dismissed": "Dismissed",
+  "swarm_question_composer_placeholder": "Or discuss or directly answer the question.",
+  "swarm_question_submit_to_swarm": "Submit to Swarm",
+  "swarm_question_ask_director": "Ask Director",
+  "swarm_question_paused_hint": "Resume the swarm to submit an answer."
 }

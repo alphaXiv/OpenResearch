@@ -1,5 +1,5 @@
 import { Check } from "lucide-react";
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ChatPart, PromptAnswer } from "../api";
 import { m } from "../paraglide/messages.js";
 import { WorkspaceDomContext } from "../WorkspaceDom";
@@ -119,7 +119,10 @@ export function QuestionDock({
   picked,
   disabled,
   hotkeys,
+  hotkeyScope = "pane",
   searchTarget,
+  header,
+  footnote,
   onPick,
 }: {
   part: ChatPart;
@@ -128,7 +131,10 @@ export function QuestionDock({
   picked: string[];
   disabled: boolean;
   hotkeys: boolean;
+  hotkeyScope?: "pane" | "dock";
   searchTarget: boolean;
+  header?: ReactNode;
+  footnote?: ReactNode;
   onPick: (label: string) => void;
 }) {
   const { id: elementId } = useContext(WorkspaceDomContext);
@@ -167,7 +173,11 @@ export function QuestionDock({
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
       const { target } = event;
       if (!(target instanceof HTMLElement) || target.isContentEditable || target.matches("input, textarea, select")) return;
-      if (target !== document.body && !root.current?.closest(".chat-pane")?.contains(target)) return;
+      if (hotkeyScope === "dock") {
+        if (!root.current?.contains(target)) return;
+      } else if (target !== document.body && !root.current?.closest(".chat-pane")?.contains(target)) {
+        return;
+      }
       const option = /^[1-9]$/.test(event.key) ? latest.current.options[Number(event.key) - 1] : undefined;
       if (!option) return;
       event.preventDefault();
@@ -175,7 +185,7 @@ export function QuestionDock({
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [hotkeys, disabled]);
+  }, [hotkeys, hotkeyScope, disabled]);
 
   return (
     <div
@@ -205,7 +215,7 @@ export function QuestionDock({
           style={{ minHeight: MIN_HEIGHT, height: height ?? undefined, maxHeight: height === null ? questionMax : undefined }}
         >
           <div className="flex items-center gap-2 px-2.5 text-sm text-subtext">
-            <span className="min-w-0 flex-1 truncate">{prompt?.header || m.chat_question()}</span>
+            <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate">{header ?? (prompt?.header || m.chat_question())}</span>
             {total > 1 && (
               <span className="shrink-0 text-xs tabular-nums" aria-label={m.chat_question_progress({ current: index + 1, total })}>
                 {index + 1}/{total}
@@ -215,6 +225,7 @@ export function QuestionDock({
           <div id={questionId} className="mt-1 px-2.5 text-base leading-snug text-text whitespace-pre-line wrap-anywhere">
             {prompt?.question?.replace(/\n\s*\n/g, "\n")}
           </div>
+          {footnote && <div className="mt-1 px-2.5 text-xs text-subtext whitespace-pre-line wrap-anywhere">{footnote}</div>}
           {prompt?.multiSelect && <div className="px-2.5 pt-0.5 text-sm text-subtext">{m.chat_question_choose_any()}</div>}
         </div>
         {options.length > 0 && (

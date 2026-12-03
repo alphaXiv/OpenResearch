@@ -3120,5 +3120,19 @@
   "compute_catalog_cloud": "Đám mây",
   "remote_setup_action": "Thiết lập…",
   "remote_machine_needs_setup": "Cần thiết lập",
-  "remote_back_to_local": "Quay về Cục bộ"
+  "remote_back_to_local": "Quay về Cục bộ",
+  "swarm_questions_tab": "Câu hỏi",
+  "swarm_questions_count_one": "{count} câu hỏi đang chờ",
+  "swarm_questions_count_other": "{count} câu hỏi đang chờ",
+  "swarm_question_subscribers_one": "+{count} đang chờ",
+  "swarm_question_subscribers_other": "+{count} đang chờ",
+  "swarm_question_meanwhile": "Trong lúc chờ:",
+  "swarm_question_answer": "Trả lời",
+  "swarm_question_status_open": "Đang mở",
+  "swarm_question_status_answered": "Đã trả lời",
+  "swarm_question_status_dismissed": "Đã bỏ qua",
+  "swarm_question_composer_placeholder": "Hoặc thảo luận hay trả lời trực tiếp câu hỏi.",
+  "swarm_question_submit_to_swarm": "Gửi tới Bầy đàn",
+  "swarm_question_ask_director": "Hỏi Director",
+  "swarm_question_paused_hint": "Tiếp tục bầy đàn để gửi câu trả lời."
 }

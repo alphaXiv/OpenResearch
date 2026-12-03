@@ -1064,6 +1064,57 @@ pub enum SwarmCommand {
     },
     /// Show all swarm members and their current state.
     Who,
+    /// Ask a non-blocking question (routed to the Director, or directly to the operator from the Director).
+    Ask {
+        /// Short 1-line summary of the question.
+        #[arg(long)]
+        title: Option<String>,
+        /// Optional multiple-choice option (repeatable).
+        #[arg(long = "option")]
+        options: Vec<String>,
+        /// Allow selecting multiple options.
+        #[arg(long)]
+        multi_select: bool,
+        /// What productive work you will continue doing while waiting.
+        #[arg(long)]
+        fallback: Option<String>,
+        #[arg(required = true, num_args = 1..)]
+        question: Vec<String>,
+    },
+    /// Merge a duplicate question into an existing one and subscribe to its answer.
+    Dedupe {
+        duplicate_id: String,
+        existing_id: String,
+    },
+    /// Dismiss an open question you asked (or any open question as the Director).
+    Dismiss {
+        question_id: String,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// List open (or all) non-blocking swarm questions.
+    Questions {
+        #[arg(long)]
+        status: Option<String>,
+        #[arg(long)]
+        audience: Option<String>,
+    },
+    /// Triage a member question as the Director (`answer`, `escalate`, or `dismiss`).
+    Triage {
+        question_id: String,
+        #[arg(long)]
+        action: String,
+        #[arg(long = "answer")]
+        answers: Vec<String>,
+        #[arg(long)]
+        note: Option<String>,
+        #[arg(long)]
+        director_note: Option<String>,
+        #[arg(long = "option")]
+        options: Vec<String>,
+        #[arg(long)]
+        multi_select: Option<bool>,
+    },
 }
 
 #[derive(Args, Debug)]

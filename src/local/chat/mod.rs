@@ -4207,6 +4207,11 @@ impl ChatHost {
         };
 
         let is_question = prompt.kind == "question";
+        if is_question && crate::local::swarm::is_swarm_member_session(session_id)? {
+            return Ok(Posted::Refused(PermissionDecision::deny(
+                crate::local::swarm::SWARM_MEMBER_NO_BLOCKING_QUESTION,
+            )));
+        }
         let held = self.post_held_card(session_id, prompt_id, prompt).await?;
         if !is_question {
             self.bridge_prompted

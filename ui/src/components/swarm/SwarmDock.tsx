@@ -1,6 +1,6 @@
 import { Popover } from "@base-ui/react/popover";
 import { useQuery } from "@tanstack/react-query";
-import { Bot, ChevronDown, ChevronUp, Cpu, Play, Square, Timer } from "lucide-react";
+import { Bot, ChevronDown, ChevronUp, Cpu, MessageCircleQuestion, Play, Square, Timer, X } from "lucide-react";
 import { useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { AgentSelection, Harness, SwarmControlOptions, SwarmDetail, SwarmMember, SwarmShownRun } from "../../api";
 import { autoDir, fmtClock } from "../../i18n";
@@ -38,6 +38,11 @@ const MENU_ROW =
 
 const PILL = "h-7 gap-1.5 px-2 text-xs text-subtext [&:hover:not(:disabled)]:bg-hover-muted";
 
+export function questionsCountLabel(count: number): string {
+  const plural = new Intl.PluralRules(getLocale()).select(count) === "one";
+  return plural ? m.swarm_questions_count_one({ count }) : m.swarm_questions_count_other({ count });
+}
+
 function queuedRunsLabel(count: number): string {
   const plural = new Intl.PluralRules(getLocale()).select(count) === "one";
   return plural ? m.swarm_queued_runs_one({ count }) : m.swarm_queued_runs_other({ count });
@@ -66,7 +71,9 @@ export function SwarmDock({
   detail,
   starting,
   boardOpen,
+  questionsShown,
   onToggleBoard,
+  onToggleQuestions,
   onInspectMember,
   onOpenExperiment,
   onOpenAgentSettings,
@@ -74,7 +81,9 @@ export function SwarmDock({
   detail: SwarmDetail;
   starting: boolean;
   boardOpen: boolean;
+  questionsShown: boolean;
   onToggleBoard: () => void;
+  onToggleQuestions: () => void;
   onInspectMember: (member: SwarmMember) => void;
   onOpenExperiment: (experimentId: string, runId?: string) => void;
   onOpenAgentSettings: () => void;
@@ -189,6 +198,11 @@ export function SwarmDock({
   const unreadCount = useMemo(
     () => posts.filter((post) => post.id > swarm.userLastReadPostId && post.authorKind !== "user").length,
     [posts, swarm.userLastReadPostId],
+  );
+
+  const openOperatorQuestions = useMemo(
+    () => (detail.questions ?? []).filter((q) => q.status === "open" && q.audience === "operator"),
+    [detail.questions],
   );
 
   const isRunning = swarm.status === "running";
@@ -326,6 +340,40 @@ export function SwarmDock({
             </span>
           )}
         </Button>
+
+        {openOperatorQuestions.length > 0 && (
+          <Button
+            type="button"
+            size="small"
+            variant={questionsShown ? "amber" : "ghost"}
+            active={questionsShown}
+            aria-pressed={questionsShown}
+            aria-label={questionsCountLabel(openOperatorQuestions.length)}
+            onClick={onToggleQuestions}
+            className={cn(
+              questionsShown
+                ? "h-7 gap-1.5 px-2 text-xs font-medium border-accent-amber/35 text-ink-amber"
+                : cn(PILL, "text-text"),
+            )}
+          >
+            {questionsShown ? (
+              <X size={13} className="shrink-0" aria-hidden="true" />
+            ) : (
+              <MessageCircleQuestion size={14} className="shrink-0 text-mark-amber" aria-hidden="true" />
+            )}
+            <span>{m.swarm_questions_tab()}</span>
+            <span
+              className={cn(
+                "inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 font-mono text-2xs font-semibold leading-none tabular-nums",
+                questionsShown
+                  ? "bg-background/80 text-ink-amber"
+                  : "bg-accent-amber-subtle text-ink-amber",
+              )}
+            >
+              {openOperatorQuestions.length > 99 ? "99+" : openOperatorQuestions.length}
+            </span>
+          </Button>
+        )}
 
         <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-border-variant" />
 

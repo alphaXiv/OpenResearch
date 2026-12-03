@@ -1548,6 +1548,10 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>, reach: up_remote::Re
             post(swarm::control_swarm_checkin),
         )
         .route(
+            "/api/swarms/{id}/questions/{question_id}/answer",
+            post(swarm::answer_swarm_question),
+        )
+        .route(
             "/api/system/metrics",
             get(system_metrics::get_system_metrics),
         )
