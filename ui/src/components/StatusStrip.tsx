@@ -1,4 +1,4 @@
-import { memo, useContext, useState, type ReactNode } from "react";
+import { memo, useContext, useMemo, useState, type ReactNode } from "react";
 import { useMutate } from "@clo/react-mutation";
 import { useQuery } from "@tanstack/react-query";
 import { Popover } from "@base-ui/react/popover";
@@ -11,7 +11,9 @@ import { m } from "../paraglide/messages.js";
 import { getLocale } from "../paraglide/runtime.js";
 import { appHotkeys } from "../hotkeys";
 import { mutRefreshUsage } from "../queries/settings";
-import { useWorkspace } from "../workspace";
+import { useWorkspace, WorkspaceContext } from "../workspace";
+import { useMachines } from "../machineSelection";
+import { usable } from "../RemoteRuntime";
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import { AccountChip } from "./AccountChip";
 import { BackendLogo, backendName } from "./BackendLogos";
@@ -24,24 +26,52 @@ import { errorText } from "../errorText";
 
 export const StatusStrip = memo(({ runtime, onDetails, settingsOpen, onSettings, onPreloadSettings }: { runtime: RuntimeInfo; onDetails: () => void; settingsOpen: boolean; onSettings: () => void; onPreloadSettings?: () => void }) => {
   useLocale();
+  const machines = useMachines();
+  const activeWorkspace = useWorkspace();
+  const [selectedUsageId, setSelectedUsageId] = useState<string | null>(null);
+  const connectedMachines = machines.machines.filter((entry) => !entry.session || usable(entry.session.status));
+  const selectedEntry = (selectedUsageId ? connectedMachines.find((entry) => entry.id === selectedUsageId) : null)
+    ?? machines.machines.find((entry) => entry.workspace === activeWorkspace)
+    ?? machines.machines[0];
+  const usageWorkspace = selectedEntry.workspace;
+  const usageSession = selectedEntry.session;
+  const usageScope = useMemo(
+    () => usageWorkspace === activeWorkspace ? activeWorkspace : { ...usageWorkspace, dialogs: activeWorkspace.dialogs },
+    [usageWorkspace, activeWorkspace],
+  );
   const { current, live } = useMachineState(runtime);
-  const usage = useQuery(useWorkspace().queries.getUsageQuery());
+  const usage = useQuery(usageWorkspace.queries.getUsageQuery());
   const report = usage.data;
   const hasUsage = report ? report.plans === null || report.plans.length > 0 || spendSeries(report, String).length > 0 || spendSeries(report).length > 0 : false;
-  const shown = usage.error != null || hasUsage;
+  const shown = usage.error != null || hasUsage || connectedMachines.length > 1;
+  const usageMachine = autoDir(machines.machineName(usageSession
+    ? usageSession.host
+    : usageWorkspace === activeWorkspace && runtime.kind === "ssh"
+      ? runtime.session.host
+      : "local"));
+  const usageRemote = usageWorkspace !== activeWorkspace || runtime.kind === "ssh";
+  const usageStale = usageWorkspace === activeWorkspace
+    ? (!live || current?.state === "connecting" || current?.state === "disconnected")
+    : (usageSession !== null && !usable(usageSession.status));
 
   return <div className="@container flex shrink-0 flex-col gap-0.5 border-t border-border p-1">
     <div className="flex min-w-0 items-center gap-1">
       <AccountChip onDetails={onDetails} />
-      {shown && <UsageSegment
+      {shown && <WorkspaceContext value={usageScope}><UsageSegment
         report={report ?? undefined}
         error={usage.error}
         onOpen={() => void usage.refetch()}
-        machine={runtime.kind === "ssh" ? autoDir(runtime.session.host) : m.projects_local()}
-        remote={runtime.kind === "ssh"}
-        stale={!live || current?.state === "connecting" || current?.state === "disconnected"}
+        machine={usageMachine}
+        remote={usageRemote}
+        stale={usageStale}
         fetchedAt={usage.dataUpdatedAt}
-      />}
+        machines={connectedMachines.length > 1 ? connectedMachines.map((entry) => ({
+          id: entry.id,
+          label: machines.machineName(entry.session ? entry.session.host : "local"),
+        })) : undefined}
+        selectedMachineId={selectedEntry.id}
+        onSelectMachine={setSelectedUsageId}
+      /></WorkspaceContext>}
     </div>
     <div className="flex min-w-0 items-center gap-1">
       <WorkspaceConnection runtime={runtime} />
@@ -63,7 +93,7 @@ export const StatusStrip = memo(({ runtime, onDetails, settingsOpen, onSettings,
   </div>;
 });
 
-function UsageSegment({ report, error, onOpen, machine, remote, stale, fetchedAt }: {
+function UsageSegment({ report, error, onOpen, machine, remote, stale, fetchedAt, machines, selectedMachineId, onSelectMachine }: {
   report: UsageReport | undefined;
   error: Error | null;
   onOpen: () => void;
@@ -71,6 +101,9 @@ function UsageSegment({ report, error, onOpen, machine, remote, stale, fetchedAt
   remote: boolean;
   stale: boolean;
   fetchedAt: number;
+  machines?: { id: string; label: string }[];
+  selectedMachineId: string;
+  onSelectMachine: (id: string) => void;
 }) {
   const { portalContainer } = useContext(WorkspaceDomContext);
   const planAgent = usePlanAgent();
@@ -96,6 +129,23 @@ function UsageSegment({ report, error, onOpen, machine, remote, stale, fetchedAt
     <Popover.Portal container={portalContainer}>
       <Popover.Positioner side="top" align="start" sideOffset={6} collisionPadding={8} className="z-50">
         <Popover.Popup aria-label={m.usage_on({ machine })} className="outline-none w-80 max-w-[calc(100vw-1rem)] max-h-(--available-height) overflow-y-auto rounded-lg border border-border bg-background px-3 text-sm shadow-menu">
+          {machines && (
+            <div className="flex flex-wrap items-center gap-1 border-b border-border-variant py-2">
+              <div role="group" aria-label={m.machines_popover_label()} className={cn(SEGMENTED_CLASS_NAME, "w-full [&_button]:flex-1 [&_button]:truncate")}>
+                {machines.map((entry) => (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    aria-pressed={entry.id === selectedMachineId}
+                    className={entry.id === selectedMachineId ? "active" : undefined}
+                    onClick={() => onSelectMachine(entry.id)}
+                  >
+                    {entry.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           {report
             ? <UsagePanel report={report} machine={machine} remote={remote} stale={stale || failed} fetchedAt={fetchedAt} failure={failed && <ReadFailed error={error} onRetry={onOpen} />} />
             : <div className="py-2.5">

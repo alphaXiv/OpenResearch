@@ -1722,6 +1722,7 @@ impl Store {
             "ALTER TABLE chat_turns ADD COLUMN restart_retried INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE ui_state ADD COLUMN status_for_new_chats INTEGER NOT NULL DEFAULT 1",
             "ALTER TABLE ui_state ADD COLUMN machine_icon TEXT",
+            "ALTER TABLE ui_state ADD COLUMN machine_names TEXT",
         ] {
             if let Err(error) = schema.execute(ddl, []) {
                 if !matches!(
@@ -2065,7 +2066,8 @@ impl Store {
                     favorite_models, hidden_models, model_section_order,
                     collapsed_model_sections, model_sightings, hidden_agents,
                     run_banner, run_watching, seen_nudges,
-                    opencode_review_model, created_at, status_for_new_chats, machine_icon
+                    opencode_review_model, created_at, status_for_new_chats, machine_icon,
+                    machine_names
              FROM ui_state WHERE id = 1",
             [],
             |row| {
@@ -2116,6 +2118,10 @@ impl Store {
                     machine_icon: row
                         .get::<_, Option<String>>(23)?
                         .and_then(|json| serde_json::from_str(&json).ok()),
+                    machine_names: row
+                        .get::<_, Option<String>>(24)?
+                        .and_then(|json| serde_json::from_str(&json).ok())
+                        .unwrap_or_default(),
                 })
             },
         )?)
@@ -6365,6 +6371,7 @@ pub struct StoredUiState {
     pub created_at: Option<i64>,
     pub status_for_new_chats: bool,
     pub machine_icon: Option<serde_json::Value>,
+    pub machine_names: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone)]

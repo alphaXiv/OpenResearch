@@ -11,6 +11,10 @@ export function localMachineFacts(hw: LocalMachine) {
   };
 }
 
+export function defaultLocalName(hw: LocalMachine | undefined) {
+  return hw?.laptop ? m.machine_this_laptop() : m.machine_this_computer();
+}
+
 export function localMachineSummary(hw: LocalMachine) {
   const { processor, cores, memory, gpus } = localMachineFacts(hw);
   return [processor, cores === null ? null : m.settings_cpu_cores({ count: cores }), memory, gpus === 0 ? null : m.settings_gpu_count({ count: gpus })]

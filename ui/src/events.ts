@@ -18,6 +18,7 @@ import type {
   UpdateStatus,
 } from "./api";
 import type { RunMonitorEvent } from "./runMonitor/types";
+import type { SettingsSection } from "./workspaceState";
 
 export interface RunLogEvent {
   generation?: string;
@@ -110,26 +111,28 @@ export function createEvents(client: WorkspaceClient) {
     };
   }
 
-  let computeViewPending = false;
-  const computeViewListeners = new Set<() => void>();
+  let settingsViewPending: SettingsSection | null = null;
+  const settingsViewListeners = new Set<() => void>();
 
-  function requestComputeView() {
-    computeViewPending = true;
-    computeViewListeners.forEach((fn) => fn());
+  function requestSettingsView(section: SettingsSection) {
+    settingsViewPending = section;
+    settingsViewListeners.forEach((fn) => fn());
   }
 
-  function takeComputeView(): boolean {
-    const pending = computeViewPending;
-    computeViewPending = false;
+  function takeSettingsView(): SettingsSection | null {
+    const pending = settingsViewPending;
+    settingsViewPending = null;
     return pending;
   }
 
-  function onComputeViewRequest(fn: () => void): () => void {
-    computeViewListeners.add(fn);
+  function onSettingsViewRequest(fn: () => void): () => void {
+    settingsViewListeners.add(fn);
     return () => {
-      computeViewListeners.delete(fn);
+      settingsViewListeners.delete(fn);
     };
   }
+
+  const requestComputeView = () => requestSettingsView("compute");
 
   const hostListeners = new Set<HostListener>();
 
@@ -492,8 +495,9 @@ export function createEvents(client: WorkspaceClient) {
     takeHostConnect,
     onHostConnectRequest,
     requestComputeView,
-    takeComputeView,
-    onComputeViewRequest,
+    requestSettingsView,
+    takeSettingsView,
+    onSettingsViewRequest,
     onEngineHost,
     onRunLog,
     onChatEvent,
