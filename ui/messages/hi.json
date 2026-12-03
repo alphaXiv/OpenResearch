@@ -3010,6 +3010,7 @@
   "swarm_failing_turns": "टर्न बार-बार विफल हो रहे हैं",
   "swarm_mention_this_agent": "इस एजेंट को मेंशन करें",
   "swarm_metrics_cached": "कैश",
+  "swarm_metrics_peak": "शिखर",
   "swarm_metrics_available": "उपलब्ध",
   "swarm_metrics_swap": "स्वैप",
   "swarm_metrics_disk": "डिस्क",

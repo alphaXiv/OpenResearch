@@ -3,12 +3,14 @@ import {
   reasoningFor,
   tidyModelName,
   type ComputeSettings,
+  type ComputeTargetId,
   type Harness,
   type OptionChoice,
   type SwarmAgentConfig,
   type SwarmConfig as ApiSwarmConfig,
   type SwarmSetupProposal,
 } from "../../api";
+import { TARGET_LABELS } from "../../computeTargets";
 import { selectionHarness } from "../../modelSelection";
 import type { ModelSelection } from "../ModelPicker";
 import type { SwarmShape } from "./AgentShapeMark";
@@ -27,10 +29,8 @@ export interface SwarmAgentEntry {
 export interface SwarmComputeSpec {
   kind: string;
   name: string;
-  hardware: string;
-  cluster: string;
-  rateLabel: string;
-  availability: string;
+  summary: string | null;
+  ready: boolean | null;
   defaultSlots: number;
   maxSlots: number;
 }
@@ -102,98 +102,27 @@ export function jobKind(id: string): string {
   return id.endsWith("_job") ? id : `${id}_job`;
 }
 
+const COMPUTE_SLOTS: Partial<Record<ComputeTargetId, { defaultSlots: number; maxSlots: number }>> = {
+  local: { defaultSlots: 2, maxSlots: 8 },
+  k8s: { defaultSlots: 4, maxSlots: 32 },
+  ssh: { defaultSlots: 4, maxSlots: 16 },
+  modal: { defaultSlots: 4, maxSlots: 32 },
+  slurm: { defaultSlots: 4, maxSlots: 32 },
+  hf: { defaultSlots: 2, maxSlots: 16 },
+  openresearch: { defaultSlots: 2, maxSlots: 16 },
+};
+
+function computeSpec(id: ComputeTargetId, summary: string | null, ready: boolean | null): SwarmComputeSpec {
+  const slots = COMPUTE_SLOTS[id] ?? { defaultSlots: 2, maxSlots: 16 };
+  return { kind: jobKind(id), name: TARGET_LABELS[id](), summary, ready, ...slots };
+}
+
 export function computeBackendsFromSettings(settings?: ComputeSettings | null): SwarmComputeSpec[] {
   const targets = settings?.targets ?? [];
-  const base: SwarmComputeSpec[] = [
-    {
-      kind: "local_job",
-      name: "Local machine",
-      hardware: "Host CPU / GPU",
-      cluster: "This device",
-      rateLabel: "$0/hr",
-      availability: "Ready",
-      defaultSlots: 2,
-      maxSlots: 8,
-    },
-    {
-      kind: "k8s_job",
-      name: "Kubernetes",
-      hardware: "Cluster GPUs",
-      cluster: "k8s",
-      rateLabel: "Cluster",
-      availability: "Configured",
-      defaultSlots: 4,
-      maxSlots: 32,
-    },
-    {
-      kind: "ssh_job",
-      name: "SSH host",
-      hardware: "Remote GPUs",
-      cluster: "ssh",
-      rateLabel: "Remote",
-      availability: "Configured",
-      defaultSlots: 4,
-      maxSlots: 16,
-    },
-    {
-      kind: "modal_job",
-      name: "Modal",
-      hardware: "On-demand GPUs",
-      cluster: "Cloud",
-      rateLabel: "Metered",
-      availability: "Configured",
-      defaultSlots: 4,
-      maxSlots: 32,
-    },
-    {
-      kind: "slurm_job",
-      name: "Slurm",
-      hardware: "HPC queue",
-      cluster: "Slurm",
-      rateLabel: "Cluster",
-      availability: "Configured",
-      defaultSlots: 4,
-      maxSlots: 32,
-    },
-    {
-      kind: "hf_job",
-      name: "Hugging Face Jobs",
-      hardware: "Managed GPUs",
-      cluster: "HF",
-      rateLabel: "Metered",
-      availability: "Configured",
-      defaultSlots: 2,
-      maxSlots: 16,
-    },
-    {
-      kind: "openresearch_job",
-      name: "OpenResearch Cloud",
-      hardware: "Managed GPUs",
-      cluster: "Cloud",
-      rateLabel: "Metered",
-      availability: "Configured",
-      defaultSlots: 2,
-      maxSlots: 16,
-    },
-  ];
-  if (targets.length === 0) return base;
-  const byKind = new Map(base.map((b) => [b.kind, b]));
-  const result: SwarmComputeSpec[] = [];
-  for (const target of targets) {
-    const kind = jobKind(target.id);
-    const preset = byKind.get(kind);
-    result.push({
-      kind,
-      name: preset?.name ?? target.id,
-      hardware: preset?.hardware ?? "Compute",
-      cluster: target.summary || preset?.cluster || target.id,
-      rateLabel: preset?.rateLabel ?? "",
-      availability: target.configured && target.enabled ? "Ready" : "Setup needed",
-      defaultSlots: preset?.defaultSlots ?? 2,
-      maxSlots: preset?.maxSlots ?? 16,
-    });
+  if (targets.length === 0) {
+    return (Object.keys(COMPUTE_SLOTS) as ComputeTargetId[]).map((id) => computeSpec(id, null, id === "local" ? true : null));
   }
-  return result;
+  return targets.map((target) => computeSpec(target.id, target.summary || null, target.configured && target.enabled));
 }
 
 export function defaultSwarmDraftConfig(harnesses?: Harness[]): SwarmDraftConfig {

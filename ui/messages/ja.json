@@ -3010,6 +3010,7 @@
   "swarm_failing_turns": "ターンの失敗が続いています",
   "swarm_mention_this_agent": "このエージェントにメンション",
   "swarm_metrics_cached": "キャッシュ",
+  "swarm_metrics_peak": "ピーク",
   "swarm_metrics_available": "利用可能",
   "swarm_metrics_swap": "スワップ",
   "swarm_metrics_disk": "ディスク",

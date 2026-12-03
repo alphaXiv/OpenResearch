@@ -684,8 +684,11 @@ impl Store {
         }
         if let Some(member_id) = author_member_id {
             tx.execute(
-                "UPDATE swarm_members SET last_read_post_id = MAX(last_read_post_id, ?2) WHERE id = ?1",
-                params![member_id, post_id],
+                "UPDATE swarm_members SET last_read_post_id = ?2
+                 WHERE id = ?1 AND last_read_post_id >= (
+                     SELECT COALESCE(MAX(id), 0) FROM swarm_posts WHERE swarm_id = ?3 AND id < ?2
+                 )",
+                params![member_id, post_id, swarm_id],
             )?;
         } else if author_kind == "user" {
             tx.execute(

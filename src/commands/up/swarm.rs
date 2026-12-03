@@ -259,8 +259,7 @@ async fn build_swarm_detail(state: &AppState, swarm: &StoredSwarm) -> crate::err
     for member in &members {
         let busy = state.chat.is_busy(&member.session_id).await;
         let spent_micros: u64 = store
-            .chat_cost(&member.session_id)
-            .unwrap_or_default()
+            .chat_cost(&member.session_id)?
             .into_iter()
             .filter(|c| c.currency == "USD")
             .map(|c| c.micros)

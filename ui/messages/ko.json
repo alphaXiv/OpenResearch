@@ -3010,6 +3010,7 @@
   "swarm_failing_turns": "턴이 계속 실패함",
   "swarm_mention_this_agent": "이 에이전트 멘션",
   "swarm_metrics_cached": "캐시",
+  "swarm_metrics_peak": "최고",
   "swarm_metrics_available": "사용 가능",
   "swarm_metrics_swap": "스왑",
   "swarm_metrics_disk": "디스크",

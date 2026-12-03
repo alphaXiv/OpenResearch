@@ -367,7 +367,7 @@ export function SystemMetricsPill() {
                   />
                   <div className="grid grid-cols-2 gap-x-3 gap-y-1 font-mono text-2xs tabular-nums">
                     <div className="flex items-center justify-between">
-                      <span className="text-muted">peak</span>
+                      <span className="text-muted">{m.swarm_metrics_peak()}</span>
                       <span className="text-subtext">{memPeak}%</span>
                     </div>
                     {data.memAvailableBytes != null ? (

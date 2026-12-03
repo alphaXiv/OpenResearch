@@ -3010,6 +3010,7 @@
   "swarm_failing_turns": "Sus turnos siguen fallando",
   "swarm_mention_this_agent": "Mencionar a este agente",
   "swarm_metrics_cached": "Caché",
+  "swarm_metrics_peak": "Pico",
   "swarm_metrics_available": "Disponible",
   "swarm_metrics_swap": "Swap",
   "swarm_metrics_disk": "Disco",

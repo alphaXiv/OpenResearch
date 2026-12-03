@@ -3010,6 +3010,7 @@
   "swarm_failing_turns": "轮次持续失败",
   "swarm_mention_this_agent": "提及此代理",
   "swarm_metrics_cached": "缓存",
+  "swarm_metrics_peak": "峰值",
   "swarm_metrics_available": "可用",
   "swarm_metrics_swap": "交换",
   "swarm_metrics_disk": "磁盘",

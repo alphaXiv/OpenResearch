@@ -3010,6 +3010,7 @@
   "swarm_failing_turns": "أدواره تفشل باستمرار",
   "swarm_mention_this_agent": "الإشارة إلى هذا الوكيل",
   "swarm_metrics_cached": "مخزن مؤقتًا",
+  "swarm_metrics_peak": "الذروة",
   "swarm_metrics_available": "متاح",
   "swarm_metrics_swap": "تبديل",
   "swarm_metrics_disk": "القرص",

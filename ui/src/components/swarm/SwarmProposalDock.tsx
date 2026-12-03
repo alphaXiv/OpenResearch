@@ -668,18 +668,17 @@ export function SwarmProposalDock({
                       >
                         <BackendLogo kind={spec.kind} size={16} />
                         <div className="min-w-0 flex-1">
-                          <div className="flex items-center justify-between gap-2 text-xs font-medium text-text">
-                            <span className="truncate">{spec.name}</span>
-                            {spec.rateLabel && (
-                              <span className="shrink-0 font-mono text-2xs font-normal text-subtext">{spec.rateLabel}</span>
-                            )}
-                          </div>
-                          <div className="flex items-center justify-between gap-2 text-2xs text-muted">
-                            <span className="truncate">{spec.cluster}</span>
-                            <span className={cn("shrink-0", spec.availability === "Ready" ? "text-ink-green" : "text-subtext")}>
-                              {spec.availability}
-                            </span>
-                          </div>
+                          <div className="truncate text-xs font-medium text-text">{spec.name}</div>
+                          {(spec.summary || spec.ready !== null) && (
+                            <div className="flex items-center justify-between gap-2 text-2xs leading-normal text-muted">
+                              <span className="truncate">{spec.summary}</span>
+                              {spec.ready !== null && (
+                                <span className={cn("shrink-0", spec.ready ? "text-ink-green" : "text-subtext")}>
+                                  {spec.ready ? m.settings_page_ready() : m.settings_page_not_configured()}
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
                         {selected && <Check size={14} className="shrink-0 text-text" aria-hidden="true" />}
                       </button>

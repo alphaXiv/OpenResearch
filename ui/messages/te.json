@@ -3010,6 +3010,7 @@
   "swarm_failing_turns": "టర్న్‌లు విఫలమవుతూనే ఉన్నాయి",
   "swarm_mention_this_agent": "Mention this agent",
   "swarm_metrics_cached": "Cached",
+  "swarm_metrics_peak": "గరిష్ఠం",
   "swarm_metrics_available": "Available",
   "swarm_metrics_swap": "Swap",
   "swarm_metrics_disk": "Disk",

@@ -2587,7 +2587,7 @@ pub(crate) async fn coordinator_sweep(
     for swarm in swarms {
         if let Some(ends_at) = swarm.ends_at {
             if now >= ends_at {
-                let _ = control_swarm_inner(
+                if let Err(error) = control_swarm_inner(
                     chat,
                     coordinator,
                     &swarm.id,
@@ -2595,15 +2595,30 @@ pub(crate) async fn coordinator_sweep(
                     Some("Time limit reached."),
                     &SwarmLimitChange::default(),
                 )
-                .await;
+                .await
+                {
+                    eprintln!(
+                        "orx up: swarm {}: could not stop at its time limit: {error:#}",
+                        swarm.id
+                    );
+                }
                 continue;
             }
         }
         if let Some(limit_usd) = swarm.config.spend_limit_usd {
-            let spent = store.swarm_total_spend_usd(&swarm.id).unwrap_or(0.0);
+            let spent = match store.swarm_total_spend_usd(&swarm.id) {
+                Ok(spent) => spent,
+                Err(error) => {
+                    eprintln!(
+                        "orx up: swarm {}: holding new work, its spend can't be read: {error:#}",
+                        swarm.id
+                    );
+                    continue;
+                }
+            };
             if spent >= limit_usd {
                 let reason = format!("Spend limit reached (${spent:.2} / ${limit_usd:.2}).");
-                let _ = control_swarm_inner(
+                if let Err(error) = control_swarm_inner(
                     chat,
                     coordinator,
                     &swarm.id,
@@ -2611,7 +2626,13 @@ pub(crate) async fn coordinator_sweep(
                     Some(&reason),
                     &SwarmLimitChange::default(),
                 )
-                .await;
+                .await
+                {
+                    eprintln!(
+                        "orx up: swarm {}: could not stop at its limit ({reason}): {error:#}",
+                        swarm.id
+                    );
+                }
                 continue;
             }
         }
