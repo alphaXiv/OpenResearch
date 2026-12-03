@@ -192,7 +192,7 @@ impl Block {
                 }
                 _ => {
                     flags.push("-o".into());
-                    flags.push(shell_words::quote(&format!("{key}={value}")).into_owned());
+                    flags.push(shell_words::quote(&format!("{key}={raw_value}")).into_owned());
                 }
             }
         }

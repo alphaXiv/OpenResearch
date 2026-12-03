@@ -304,7 +304,7 @@ function MachineWorkspaces({
     const session = sessions.find((entry) => entry.id === id);
     if (session?.status === "disconnected") {
       const reconnected = await connectBackground(session.host, href);
-      if (usable(reconnected.status)) setActiveId(reconnected.id);
+      setActiveId(reconnected.id);
       return;
     }
     const machine = workspacesRef.current.get(id);

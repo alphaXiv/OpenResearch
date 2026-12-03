@@ -1,4 +1,4 @@
-import { memo, useContext, useState, type ReactNode } from "react";
+import { memo, useContext, useMemo, useState, type ReactNode } from "react";
 import { useMutate } from "@clo/react-mutation";
 import { useQuery } from "@tanstack/react-query";
 import { Popover } from "@base-ui/react/popover";
@@ -11,7 +11,7 @@ import { m } from "../paraglide/messages.js";
 import { getLocale } from "../paraglide/runtime.js";
 import { appHotkeys } from "../hotkeys";
 import { mutRefreshUsage } from "../queries/settings";
-import { useWorkspace } from "../workspace";
+import { useWorkspace, WorkspaceContext } from "../workspace";
 import { useMachines } from "../machineSelection";
 import { usable } from "../RemoteRuntime";
 import { WorkspaceDomContext } from "../WorkspaceDom";
@@ -35,6 +35,10 @@ export const StatusStrip = memo(({ runtime, onDetails, settingsOpen, onSettings,
     ?? machines.machines[0];
   const usageWorkspace = selectedEntry.workspace;
   const usageSession = selectedEntry.session;
+  const usageScope = useMemo(
+    () => usageWorkspace === activeWorkspace ? activeWorkspace : { ...usageWorkspace, dialogs: activeWorkspace.dialogs },
+    [usageWorkspace, activeWorkspace],
+  );
   const { current, live } = useMachineState(runtime);
   const usage = useQuery(usageWorkspace.queries.getUsageQuery());
   const report = usage.data;
@@ -45,7 +49,7 @@ export const StatusStrip = memo(({ runtime, onDetails, settingsOpen, onSettings,
     : usageWorkspace === activeWorkspace && runtime.kind === "ssh"
       ? runtime.session.host
       : "local"));
-  const usageRemote = usageSession !== null || (usageWorkspace === activeWorkspace && runtime.kind === "ssh");
+  const usageRemote = usageWorkspace !== activeWorkspace || runtime.kind === "ssh";
   const usageStale = usageWorkspace === activeWorkspace
     ? (!live || current?.state === "connecting" || current?.state === "disconnected")
     : (usageSession !== null && !usable(usageSession.status));
@@ -53,8 +57,7 @@ export const StatusStrip = memo(({ runtime, onDetails, settingsOpen, onSettings,
   return <div className="@container flex shrink-0 flex-col gap-0.5 border-t border-border p-1">
     <div className="flex min-w-0 items-center gap-1">
       <AccountChip onDetails={onDetails} />
-      {shown && <UsageSegment
-        workspace={usageWorkspace}
+      {shown && <WorkspaceContext value={usageScope}><UsageSegment
         report={report ?? undefined}
         error={usage.error}
         onOpen={() => void usage.refetch()}
@@ -68,7 +71,7 @@ export const StatusStrip = memo(({ runtime, onDetails, settingsOpen, onSettings,
         })) : undefined}
         selectedMachineId={selectedEntry.id}
         onSelectMachine={setSelectedUsageId}
-      />}
+      /></WorkspaceContext>}
     </div>
     <div className="flex min-w-0 items-center gap-1">
       <WorkspaceConnection runtime={runtime} />
@@ -90,8 +93,7 @@ export const StatusStrip = memo(({ runtime, onDetails, settingsOpen, onSettings,
   </div>;
 });
 
-function UsageSegment({ workspace, report, error, onOpen, machine, remote, stale, fetchedAt, machines, selectedMachineId, onSelectMachine }: {
-  workspace: import("../workspace").Workspace;
+function UsageSegment({ report, error, onOpen, machine, remote, stale, fetchedAt, machines, selectedMachineId, onSelectMachine }: {
   report: UsageReport | undefined;
   error: Error | null;
   onOpen: () => void;
@@ -145,7 +147,7 @@ function UsageSegment({ workspace, report, error, onOpen, machine, remote, stale
             </div>
           )}
           {report
-            ? <UsagePanel workspace={workspace} report={report} machine={machine} remote={remote} stale={stale || failed} fetchedAt={fetchedAt} failure={failed && <ReadFailed error={error} onRetry={onOpen} />} />
+            ? <UsagePanel report={report} machine={machine} remote={remote} stale={stale || failed} fetchedAt={fetchedAt} failure={failed && <ReadFailed error={error} onRetry={onOpen} />} />
             : <div className="py-2.5">
               <span dir="auto" className="block truncate text-xs font-medium text-subtext">{m.usage_on({ machine })}</span>
               {failed && <ReadFailed error={error} onRetry={onOpen} />}
@@ -182,8 +184,7 @@ function PlanRing({ plan, agent }: { plan: PlanUsage; agent: Harness | undefined
   </span>;
 }
 
-function UsagePanel({ workspace, report, machine, remote, stale, fetchedAt, failure }: {
-  workspace: import("../workspace").Workspace;
+function UsagePanel({ report, machine, remote, stale, fetchedAt, failure }: {
   report: UsageReport;
   machine: string;
   remote: boolean;
@@ -191,10 +192,10 @@ function UsagePanel({ workspace, report, machine, remote, stale, fetchedAt, fail
   fetchedAt: number;
   failure: ReactNode;
 }) {
+  const workspace = useWorkspace();
   const { data: harnesses = [] } = useQuery(workspace.queries.getHarnessesQuery());
   const planAgent = usePlanAgent();
-  const activeWorkspace = useWorkspace();
-  const updateAgent = useUpdateAgent(remote || workspace !== activeWorkspace);
+  const updateAgent = useUpdateAgent(remote);
   const refresh = useMutate(mutRefreshUsage);
 
   const readAts = (report.plans ?? []).filter((plan) => !plan.error && plan.readAt).map((plan) => Date.parse(plan.readAt!));
