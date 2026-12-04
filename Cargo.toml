@@ -7,9 +7,9 @@ repository = "https://github.com/alphaXiv/OpenResearch"
 license = "MIT"
 
 [workspace]
-members = ["tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals"]
+members = ["tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/orx-usage"]
 exclude = ["windows/launcher"]
-default-members = [".", "tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals"]
+default-members = [".", "tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/orx-usage"]
 
 # Unfinished work belongs in a Linear issue, not in a panic waiting to ship.
 [workspace.lints.clippy]
@@ -134,6 +134,7 @@ async-trait = "0.1"
 orx-host-proto = { path = "crates/orx-host-proto" }
 orx-keep = { path = "crates/orx-keep" }
 orx-signals = { path = "crates/orx-signals" }
+orx-usage = { path = "crates/orx-usage" }
 sha2 = "0.10"
 hmac = "0.12"
 # Import the Overleaf editor session cookie from a local browser store, so the

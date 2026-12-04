@@ -654,11 +654,17 @@ impl Session {
     }
 
     #[cfg(windows)]
-    pub async fn resume(&mut self) -> Result<()> {
-        self.hello()
+    pub async fn resume(&mut self, directory: Option<&Path>) -> Result<bool> {
+        let (os, arch, sha) = self
+            .hello()
             .await
             .context("The SSH login's orx-host is gone or incompatible; press Connect")?;
-        Ok(())
+        let os = match os.as_str() {
+            "linux" => "Linux",
+            "macos" => "Darwin",
+            os => os,
+        };
+        Ok(binary(directory, os, &arch).is_ok_and(|binary| binary.sha == sha))
     }
 
     async fn hello(&mut self) -> Result<(String, String, String)> {

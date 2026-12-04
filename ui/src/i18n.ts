@@ -6,6 +6,8 @@ export const autoDir = (value: string | number) => `\u2068${value}\u2069`;
 
 export const fmtNumber = (value: number) => new Intl.NumberFormat(getLocale()).format(value);
 
+export const fmtPercent = (value: number) => new Intl.NumberFormat(getLocale(), { style: "percent", maximumFractionDigits: 0 }).format(value / 100);
+
 export function fmtClock(ms: number): string {
   const sameDay = new Date(ms).toDateString() === new Date().toDateString();
   const options: Intl.DateTimeFormatOptions = sameDay

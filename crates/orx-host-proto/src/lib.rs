@@ -99,6 +99,7 @@ pub enum Request {
     InspectLegacy {
         dir: String,
     },
+    Sample {},
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -163,6 +164,9 @@ pub enum Response {
         inspection: LegacyInspection,
     },
     SlurmCancelLegacy,
+    Sample {
+        usage: orx_usage::MachineUsage,
+    },
     Error {
         code: ErrorCode,
         message: String,

@@ -1,4 +1,4 @@
-import { useContext, useState, useSyncExternalStore } from "react";
+import { useContext, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode } from "react";
 import { useMutate } from "@clo/react-mutation";
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import { useWorkspace, type Workspace } from "../workspace";
@@ -33,6 +33,8 @@ import { MachineIcon, RemoteIcon } from "./RemoteIcon";
 import { disconnectMachine, forgetMachine } from "./RemoteStopDialog";
 import { Button, IconButton, MenuItem, showAlert, Spinner, StatusIndicator, Tooltip } from "./ui";
 import { cn } from "./ui/cn";
+import { MachineGlance, RunningMenuSection, showFleetDialog, UsageLine } from "./machines/MachineViews";
+import { useAgentMachine, useRunningEverywhere, type AgentMachine } from "./machines/usage";
 
 const ITEM = "justify-start data-highlighted:bg-surface";
 const ICON = "shrink-0 text-subtext";
@@ -76,24 +78,35 @@ export function useMachineState(runtime: RuntimeInfo) {
   return { current, live };
 }
 
-function MachineOverflowMenu({
+function MachineRow({
+  children,
   portalContainer,
   host,
   session,
   machineWorkspace,
   onCloseParent,
+  agent,
 }: {
+  children: ReactNode;
   portalContainer: HTMLElement | undefined;
   host: SshHost | null;
   session: RemoteSessionInfo | null;
   machineWorkspace: Workspace | null;
   onCloseParent: () => void;
+  agent: AgentMachine | null;
 }) {
   const machines = useMachines();
   const workspace = useWorkspace();
   const update = useMutate(mutUpdateRemote);
   const [connecting, setConnecting] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  const hoverTo = (open: boolean, delay: number) => (event: PointerEvent) => {
+    if (event.pointerType !== "mouse") return;
+    clearTimeout(hoverTimer.current);
+    hoverTimer.current = setTimeout(() => setMenuOpen(open), delay);
+  };
 
   const label = autoDir(machines.machineName(host ? host.host : "local"));
   const address = host ? (session?.user ? `${session.user}@${session.host}` : sshAddress(host) ?? host.host) : null;
@@ -138,8 +151,13 @@ function MachineOverflowMenu({
   );
 
   return (
-    <Menu.Root open={menuOpen} onOpenChange={setMenuOpen} modal={false}>
-      <Tooltip interactive content={m.machine_actions({ machine: label })} className="shrink-0">
+    <div
+      className={cn("flex min-h-8 items-center gap-1 rounded-sm pe-0.5 hover:bg-surface", menuOpen && "bg-surface")}
+      onPointerEnter={hoverTo(true, 250)}
+      onPointerLeave={hoverTo(false, 200)}
+    >
+      {children}
+      <Menu.Root open={menuOpen} onOpenChange={setMenuOpen} modal={false}>
         <Menu.Trigger
           render={
             <IconButton
@@ -151,113 +169,122 @@ function MachineOverflowMenu({
         >
           <Ellipsis size={14} aria-hidden="true" />
         </Menu.Trigger>
-      </Tooltip>
-      <Menu.Portal container={portalContainer}>
-        <Menu.Positioner side="right" align="start" sideOffset={6} collisionPadding={8} className="z-120">
-          <Menu.Popup
-            data-machine-overflow-menu
-            className="outline-none max-h-(--available-height) overflow-y-auto option-menu w-64 max-w-(--available-width) rounded-lg border border-border bg-background p-1.5 shadow-menu"
-          >
-            {address && (
-              <>
-                <Menu.Group>
-                  <Menu.GroupLabel className="px-2 pt-1 pb-1 text-xs text-muted">
-                    <span className="block truncate" dir="ltr">{address}</span>
-                    {version && <span className="block truncate">OpenResearch {ltr(version)}</span>}
-                  </Menu.GroupLabel>
-                </Menu.Group>
-                <Menu.Separator className="my-1 border-t border-border-variant" />
-              </>
-            )}
-            {host && needsSetup ? (
-              <Menu.Item
-                nativeButton
-                render={<MenuItem className={ITEM} />}
-                onClick={() => {
-                  closeAll();
-                  showRemoteHostDialog(workspace.dialogs, { initialHost: host.host });
-                }}
-              >
-                <Wrench size={14} className={ICON} aria-hidden="true" />
-                <span className="min-w-0 flex-1 truncate">{m.remote_setup_action()}</span>
-              </Menu.Item>
-            ) : host && !attached ? (
-              <>
-                <Menu.Item
-                  nativeButton
-                  render={<MenuItem className={ITEM} />}
-                  closeOnClick={false}
-                  disabled={connecting}
-                  onClick={() => void handleConnect()}
-                >
-                  <Plug size={14} className={ICON} aria-hidden="true" />
-                  <span className="min-w-0 flex-1 truncate">{connecting ? m.remote_machine_connecting() : m.settings_connect()}</span>
-                </Menu.Item>
-                {renameItem}
-              </>
-            ) : (
-              <>
+        <Menu.Portal container={portalContainer}>
+          <Menu.Positioner side="right" align="start" sideOffset={6} collisionPadding={8} className="z-120">
+            <Menu.Popup
+              data-machine-overflow-menu
+              className="outline-none max-h-(--available-height) overflow-y-auto option-menu w-72 max-w-(--available-width) rounded-lg border border-border bg-background p-1.5 shadow-menu"
+            >
+              {agent && (
+                <MachineCardItem
+                  agent={agent}
+                  onOpen={() => {
+                    closeAll();
+                    showFleetDialog(workspace.dialogs, { kind: "machine", machine: agent });
+                  }}
+                />
+              )}
+              {address && (
+                <>
+                  <Menu.Group>
+                    <Menu.GroupLabel className="px-2 pt-1 pb-1 text-xs text-muted">
+                      <span className="block truncate" dir="ltr">{address}</span>
+                      {version && <span className="block truncate">OpenResearch {ltr(version)}</span>}
+                    </Menu.GroupLabel>
+                  </Menu.Group>
+                  <Menu.Separator className="my-1 border-t border-border-variant" />
+                </>
+              )}
+              {host && needsSetup ? (
                 <Menu.Item
                   nativeButton
                   render={<MenuItem className={ITEM} />}
                   onClick={() => {
                     closeAll();
-                    machines.openMachineSettings(host ? host.host : null, "agents");
+                    showRemoteHostDialog(workspace.dialogs, { initialHost: host.host });
                   }}
                 >
-                  <Settings size={14} className={ICON} aria-hidden="true" />
-                  <span className="min-w-0 flex-1 truncate">{m.settings_page_settings()}</span>
+                  <Wrench size={14} className={ICON} aria-hidden="true" />
+                  <span className="min-w-0 flex-1 truncate">{m.remote_setup_action()}</span>
                 </Menu.Item>
-                {session && canUpdate(session) && (
+              ) : host && !attached ? (
+                <>
                   <Menu.Item
                     nativeButton
                     render={<MenuItem className={ITEM} />}
-                    disabled={update.isMutating}
-                    onClick={() => {
-                      setMenuOpen(false);
-                      update.run(machines.owner, session.id);
-                    }}
+                    closeOnClick={false}
+                    disabled={connecting}
+                    onClick={() => void handleConnect()}
                   >
-                    <CircleArrowUp size={14} className="shrink-0 text-accent-blue" aria-hidden="true" />
-                    <span className="min-w-0 flex-1 truncate">{m.remote_update()}</span>
+                    <Plug size={14} className={ICON} aria-hidden="true" />
+                    <span className="min-w-0 flex-1 truncate">{connecting ? m.remote_machine_connecting() : m.settings_connect()}</span>
                   </Menu.Item>
-                )}
-                {renameItem}
-                {session && machineWorkspace && (
+                  {renameItem}
+                </>
+              ) : (
+                <>
                   <Menu.Item
                     nativeButton
                     render={<MenuItem className={ITEM} />}
                     onClick={() => {
                       closeAll();
-                      disconnectMachine(workspace.dialogs, machines, machineWorkspace, session);
+                      machines.openMachineSettings(host ? host.host : null, "agents");
                     }}
                   >
-                    <Unplug size={14} className={ICON} aria-hidden="true" />
-                    <span className="min-w-0 flex-1 truncate">{m.remote_disconnect_action()}</span>
+                    <Settings size={14} className={ICON} aria-hidden="true" />
+                    <span className="min-w-0 flex-1 truncate">{m.settings_page_settings()}</span>
                   </Menu.Item>
-                )}
-              </>
-            )}
-            {host && (
-              <>
-                <Menu.Separator className="my-1 border-t border-border-variant" />
-                <Menu.Item
-                  nativeButton
-                  render={<MenuItem className={ITEM} />}
-                  onClick={() => {
-                    closeAll();
-                    forgetMachine(workspace.dialogs, machines.owner, host.host, machineWorkspace, session);
-                  }}
-                >
-                  <Trash2 size={14} className={ICON} aria-hidden="true" />
-                  <span className="min-w-0 flex-1 truncate">{m.remote_forget_machine()}</span>
-                </Menu.Item>
-              </>
-            )}
-          </Menu.Popup>
-        </Menu.Positioner>
-      </Menu.Portal>
-    </Menu.Root>
+                  {session && canUpdate(session) && (
+                    <Menu.Item
+                      nativeButton
+                      render={<MenuItem className={ITEM} />}
+                      disabled={update.isMutating}
+                      onClick={() => {
+                        setMenuOpen(false);
+                        update.run(machines.owner, session.id);
+                      }}
+                    >
+                      <CircleArrowUp size={14} className="shrink-0 text-accent-blue" aria-hidden="true" />
+                      <span className="min-w-0 flex-1 truncate">{m.remote_update()}</span>
+                    </Menu.Item>
+                  )}
+                  {renameItem}
+                  {session && machineWorkspace && (
+                    <Menu.Item
+                      nativeButton
+                      render={<MenuItem className={ITEM} />}
+                      onClick={() => {
+                        closeAll();
+                        disconnectMachine(workspace.dialogs, machines, machineWorkspace, session);
+                      }}
+                    >
+                      <Unplug size={14} className={ICON} aria-hidden="true" />
+                      <span className="min-w-0 flex-1 truncate">{m.remote_disconnect_action()}</span>
+                    </Menu.Item>
+                  )}
+                </>
+              )}
+              {host && (
+                <>
+                  <Menu.Separator className="my-1 border-t border-border-variant" />
+                  <Menu.Item
+                    nativeButton
+                    render={<MenuItem className={ITEM} />}
+                    onClick={() => {
+                      closeAll();
+                      forgetMachine(workspace.dialogs, machines.owner, host.host, machineWorkspace, session);
+                    }}
+                  >
+                    <Trash2 size={14} className={ICON} aria-hidden="true" />
+                    <span className="min-w-0 flex-1 truncate">{m.remote_forget_machine()}</span>
+                  </Menu.Item>
+                </>
+              )}
+            </Menu.Popup>
+          </Menu.Positioner>
+        </Menu.Portal>
+      </Menu.Root>
+    </div>
   );
 }
 
@@ -372,6 +399,50 @@ function CornerConnectionMenu({ runtime, corner }: { runtime: RuntimeInfo; corne
   );
 }
 
+function MachineCardItem({ agent, onOpen }: { agent: AgentMachine; onOpen: () => void }) {
+  const sample = useAgentMachine(agent);
+  if (!sample) return null;
+
+  return (
+    <>
+      <Menu.Item
+        nativeButton
+        aria-label={m.metrics_on_machine({ machine: autoDir(agent.name) })}
+        render={<button type="button" className="flex w-full cursor-pointer rounded-md border border-border-variant p-2.5 text-start outline-none data-highlighted:border-border-strong data-highlighted:bg-surface" />}
+        onClick={onOpen}
+      >
+        <MachineGlance sample={sample} />
+      </Menu.Item>
+      <Menu.Separator className="my-1 border-t border-border-variant" />
+    </>
+  );
+}
+
+function MachineRowName({ agent, name }: { agent: AgentMachine | null; name: string }) {
+  return (
+    <span className="flex min-w-0 flex-1 flex-col">
+      <span dir="auto" className="truncate text-sm text-text">{name}</span>
+      {agent && <MachineUsageText agent={agent} />}
+    </span>
+  );
+}
+
+function MachineUsageText({ agent }: { agent: AgentMachine }) {
+  const sample = useAgentMachine(agent);
+  return sample && <UsageLine sample={sample} />;
+}
+
+function TriggerUsage({ agent }: { agent: AgentMachine }) {
+  const sample = useAgentMachine(agent, { interval: 5_000 });
+  return sample?.live ? <UsageLine sample={sample} gpus={sample.gpus.length === 1} /> : null;
+}
+
+function MenuRunning({ agents, onOpen }: { agents: AgentMachine[]; onOpen: () => void }) {
+  const workspace = useWorkspace();
+  const runs = useRunningEverywhere(agents, true);
+  return <RunningMenuSection runs={runs} dialogs={workspace.dialogs} onOpen={onOpen} />;
+}
+
 export function WorkspaceConnection({
   runtime,
   corner = false,
@@ -422,6 +493,15 @@ export function WorkspaceConnection({
     : onlySession
       ? machines.machines.find((entry) => entry.id === onlySession.id)?.workspace ?? null
       : null;
+
+  const localAgent: AgentMachine = { id: "local", name: machines.machineName("local"), workspace: machines.owner, session: null };
+  const remoteAgents = machines.sessions.flatMap((session): AgentMachine[] => {
+    const machine = machines.machines.find((entry) => entry.id === session.id);
+    return machine ? [{ id: session.id, name: machines.machineName(session.host), workspace: machine.workspace, session }] : [];
+  });
+  const triggerAgent = !hasRemotes || onlyKey === "local"
+    ? localAgent
+    : remoteAgents.find((agent) => agent.id === onlySession?.id) ?? null;
 
   const label = !hasRemotes
     ? machines.machineName("local")
@@ -502,7 +582,7 @@ export function WorkspaceConnection({
       >
         <div className="relative flex min-w-0 flex-1">
           <Popover.Portal container={portalContainer}>
-            <Popover.Positioner side="top" align="start" sideOffset={6} collisionPadding={8} className="z-110">
+            <Popover.Positioner side="top" align="start" sideOffset={6} collisionPadding={8} collisionAvoidance={{ fallbackAxisSide: "none" }} className="z-110">
               <Popover.Popup
                 aria-label={m.machines_popover_label()}
                 className="outline-none max-h-(--available-height) overflow-y-auto option-menu w-80 max-w-(--available-width) rounded-lg border border-border bg-background p-1.5 shadow-menu"
@@ -522,7 +602,14 @@ export function WorkspaceConnection({
                   )}
                 </div>
                 <div role="group" aria-label={m.machines_show_in_sidebar()} className="flex flex-col gap-0.5">
-                  <div className="flex min-h-8 items-center gap-1 rounded-sm pe-0.5 hover:bg-surface">
+                  <MachineRow
+                    portalContainer={portalContainer}
+                    host={null}
+                    session={null}
+                    machineWorkspace={machines.owner}
+                    onCloseParent={() => setOpen(false)}
+                    agent={localAgent}
+                  >
                     <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-1.5 ps-2 pe-1 select-none">
                       <input
                         type="checkbox"
@@ -532,16 +619,9 @@ export function WorkspaceConnection({
                         className={CHECKBOX}
                       />
                       <MachineIcon workspace={machines.owner} host={machines.machineName("local")} size="xs" fallback={localIcon} />
-                      <span dir="auto" className="min-w-0 flex-1 truncate text-sm text-text">{machines.machineName("local")}</span>
+                      <MachineRowName agent={localAgent} name={machines.machineName("local")} />
                     </label>
-                    <MachineOverflowMenu
-                      portalContainer={portalContainer}
-                      host={null}
-                      session={null}
-                      machineWorkspace={machines.owner}
-                      onCloseParent={() => setOpen(false)}
-                    />
-                  </div>
+                  </MachineRow>
                   {machines.savedHosts.map((saved) => {
                     const session = machines.sessions.find((entry) => entry.host === saved.host) ?? null;
                     const machine = machines.machines.find((entry) => entry.id === session?.id) ?? null;
@@ -551,8 +631,17 @@ export function WorkspaceConnection({
                     const needsSetup = !connecting && sessionNeedsSetup(session);
                     const outdated = session !== null && canUpdate(session);
                     const name = machines.machineName(saved.host);
+                    const agent = remoteAgents.find((entry) => entry.id === session?.id) ?? null;
                     return (
-                      <div key={saved.host} className="flex min-h-8 items-center gap-1 rounded-sm pe-0.5 hover:bg-surface">
+                      <MachineRow
+                        key={saved.host}
+                        portalContainer={portalContainer}
+                        host={saved}
+                        session={session}
+                        machineWorkspace={machine?.workspace ?? null}
+                        onCloseParent={() => setOpen(false)}
+                        agent={agent}
+                      >
                         <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-1.5 ps-2 pe-1 select-none">
                           <input
                             type="checkbox"
@@ -565,7 +654,7 @@ export function WorkspaceConnection({
                           {machine
                             ? <MachineIcon workspace={machine.workspace} host={name} size="xs" fallback={serverIcon} />
                             : serverIcon}
-                          <span dir="auto" className="min-w-0 flex-1 truncate text-sm text-text">{name}</span>
+                          <MachineRowName agent={agent} name={name} />
                           {outdated && (
                             <Tooltip content={m.remote_machine_update_available()} className="shrink-0 text-accent-blue">
                               <CircleArrowUp size={13} aria-hidden="true" />
@@ -573,17 +662,11 @@ export function WorkspaceConnection({
                           )}
                           <SessionStatus status={status} needsSetup={needsSetup} />
                         </label>
-                        <MachineOverflowMenu
-                          portalContainer={portalContainer}
-                          host={saved}
-                          session={session}
-                          machineWorkspace={machine?.workspace ?? null}
-                          onCloseParent={() => setOpen(false)}
-                        />
-                      </div>
+                      </MachineRow>
                     );
                   })}
                 </div>
+                <MenuRunning agents={[localAgent, ...remoteAgents]} onOpen={() => setOpen(false)} />
                 {machines.hostsError && (
                   <p role="alert" className="m-0 px-2 py-1.5 text-xs text-accent-red">{machines.hostsError}</p>
                 )}
@@ -630,9 +713,12 @@ export function WorkspaceConnection({
                   </StatusIndicator>
                 </span>
               ) : (
-                <span data-machine-name className="flex min-w-0 flex-1 items-baseline gap-1">
-                  <span dir="auto" className="min-w-0 truncate text-sm">{label}</span>
-                  {caption && <span className="min-w-0 shrink-[100] truncate text-xs opacity-80 @max-[280px]:hidden">{caption}</span>}
+                <span className="flex min-w-0 flex-1 flex-col leading-tight">
+                  <span data-machine-name className="flex min-w-0 items-baseline gap-1">
+                    <span dir="auto" className="min-w-0 truncate text-sm">{label}</span>
+                    {caption && <span className="min-w-0 shrink-[100] truncate text-xs opacity-80 @max-[280px]:hidden">{caption}</span>}
+                  </span>
+                  {triggerAgent && <TriggerUsage agent={triggerAgent} />}
                 </span>
               )}
               <ChevronsUpDown size={12} className="shrink-0 opacity-60 @max-[250px]:hidden" aria-hidden="true" />

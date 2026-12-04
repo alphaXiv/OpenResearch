@@ -2776,6 +2776,7 @@ dependencies = [
  "orx-keep",
  "orx-signals",
  "orx-test-support",
+ "orx-usage",
  "pbkdf2",
  "png",
  "portable-pty",
@@ -2844,6 +2845,7 @@ dependencies = [
  "orx-host-proto",
  "orx-keep",
  "orx-signals",
+ "orx-usage",
  "serde",
  "serde_json",
  "sha2",
@@ -2856,6 +2858,7 @@ name = "orx-host-proto"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "orx-usage",
  "serde",
  "serde_json",
 ]
@@ -2890,6 +2893,15 @@ dependencies = [
  "libc",
  "socket2",
  "tempfile",
+]
+
+[[package]]
+name = "orx-usage"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
