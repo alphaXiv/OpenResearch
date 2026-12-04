@@ -1971,7 +1971,11 @@ fn watch(
         None => {
             let mut ids = held.clone();
             ids.extend(store.list_active_runs()?.into_iter().map(|run| run.id));
-            ids.extend(store.pending_collections(crate::store::CollectionKind::Signal, false, 1024)?);
+            ids.extend(store.pending_collections(
+                crate::store::CollectionKind::Signal,
+                false,
+                1024,
+            )?);
             ids.extend(store.pending_flag_review_runs()?);
             ids
         }

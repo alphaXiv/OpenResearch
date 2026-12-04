@@ -5287,8 +5287,10 @@ impl Store {
                 schema::runs::spec_digest.eq(run.spec_digest),
                 schema::runs::launch_spec.eq(serde_json::to_value(run.launch)?),
                 schema::runs::monitor_config_json.eq(run.monitor_config),
-                schema::runs::telemetry_identity
-                    .eq(run.telemetry_identity.map(serde_json::to_value).transpose()?),
+                schema::runs::telemetry_identity.eq(run
+                    .telemetry_identity
+                    .map(serde_json::to_value)
+                    .transpose()?),
                 schema::runs::telemetry_report.eq(run.telemetry_report),
             ))
             .execute(&mut *self.conn())?;

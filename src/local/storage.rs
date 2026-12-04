@@ -303,10 +303,7 @@ fn scan(
         let mut projects = connection
             .prepare("SELECT repo_path FROM local_projects")
             .with_context(|| {
-                format!(
-                    "Could not read project folders from {}",
-                    database.display()
-                )
+                format!("Could not read project folders from {}", database.display())
             })?;
         for path in projects.query_map([], |row| row.get::<_, String>(0))? {
             let path = path?;

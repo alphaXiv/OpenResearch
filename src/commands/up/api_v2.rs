@@ -1864,7 +1864,8 @@ async fn read_log_summary(
         let store = Store::open_at(api.data_dir.clone())?;
         let run = crate::local::resolve::resolve_run(&store, &id)?;
         if let Some(chat) = &caller.chat_session_id {
-            if crate::local::is_terminal(&run.status) && !store.collection_pending(&run.id, crate::store::CollectionKind::Log)?
+            if crate::local::is_terminal(&run.status)
+                && !store.collection_pending(&run.id, crate::store::CollectionKind::Log)?
             {
                 store.result_read_by_agent(&run.id, chat, crate::store::now_ms())?;
             }
