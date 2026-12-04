@@ -86,7 +86,7 @@ const count = (name, min) => {
   }
   return n
 }
-const num = { cases: count('cases', 0), ends: count('ends', 0), perChat: count('per-chat', 1), seed: count('seed', 0),
+const num = { cases: count('cases', 0), ends: count('ends', 0), perChat: count('per-chat', 1), seed: count('seed', 1),
   rounds: count('rounds', 0), show: count('show', 0), jobs: count('jobs', 1) }
 
 function defaultDb() {
@@ -143,14 +143,14 @@ const unfinished = new Set(db.prepare("SELECT assistant_message_id AS id FROM ch
 const projects = new Map(db.prepare('SELECT id, name FROM local_projects').all().map((r) => [r.id, r.name]))
 const experiments = new Map(db.prepare('SELECT id, slug, title FROM local_experiments').all().map((r) => [r.id, r.title || r.slug]))
 const runsByProject = new Map()
-for (const run of db.prepare('SELECT experiment_id, project_id, status, created_at, ended_at, result_markdown, chat_session_id FROM runs ORDER BY created_at DESC').all()) {
+for (const run of db.prepare('SELECT id, experiment_id, project_id, status, created_at, ended_at, result_markdown, chat_session_id FROM runs ORDER BY created_at DESC').all()) {
   if (!runsByProject.has(run.project_id)) runsByProject.set(run.project_id, [])
   runsByProject.get(run.project_id).push(run)
 }
 const userMessages = db.prepare("SELECT session_id, parts_json, created_at FROM chat_messages WHERE role = 'user' ORDER BY created_at DESC").all()
   .filter((m) => sessionById.has(m.session_id))
   .map((m) => ({ session: sessionById.get(m.session_id), at: m.created_at, text: researcherText(m.parts_json) }))
-  .filter((m) => m.text && [...m.text].length <= VOICE_MAX_CHARS && !secret(m.text))
+const subscriptions = db.prepare('SELECT run_id, chat_session_id, created_at FROM run_subscriptions').all()
 
 const cases = []
 for (const session of sessions) {
@@ -171,7 +171,7 @@ for (const session of sessions) {
   }
 }
 
-let seed = num.seed || 1
+let seed = num.seed
 const rand = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648 }
 const shuffle = (xs) => { for (let i = xs.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [xs[i], xs[j]] = [xs[j], xs[i]] } return xs }
 const perChat = num.perChat
@@ -208,10 +208,16 @@ function context(c) {
     parent = parent.parent_id ? c.byId.get(parent.parent_id) : undefined
   }
   earlier.reverse()
-  const voice = userMessages.filter((m) => m.session.id !== c.session.id && m.at < at
-    && m.session.harness === c.session.harness && m.session.profile_id === c.session.profile_id).slice(0, VOICE_MESSAGES).reverse().map((m) => `- ${m.text}`)
+  const training = !heldChats.has(c.session.id)
+  const voice = userMessages.filter((m) => m.session.id !== c.session.id && m.at < at && !(training && heldChats.has(m.session.id))
+    && m.session.harness === c.session.harness && m.session.profile_id === c.session.profile_id)
+    .slice(0, VOICE_MESSAGES * 4)
+    .filter((m) => m.text && [...m.text].length <= VOICE_MAX_CHARS && !secret(m.text))
+    .slice(0, VOICE_MESSAGES).reverse().map((m) => `- ${m.text}`)
   const section = (lines) => lines.length ? lines.join('\n') : '(none)'
-  const checkIn = runs.some((r) => r.chat_session_id === c.session.id && !(TERMINAL.has(r.status) && r.ended_at !== null && r.ended_at <= at))
+  const followed = new Set(subscriptions.filter((s) => s.chat_session_id === c.session.id && s.created_at <= at).map((s) => s.run_id))
+  const active = (r) => r.created_at <= at && !(TERMINAL.has(r.status) && r.ended_at !== null && r.ended_at <= at)
+  const checkIn = [...runsByProject.values()].flat().some((r) => active(r) && (r.chat_session_id === c.session.id || followed.has(r.id)))
   return {
     checkIn,
     text: `Project: ${projects.get(c.session.project_id) ?? ''}\nChat: ${c.session.title ?? ''}\n\n`
@@ -231,10 +237,11 @@ function claude(system, prompt, model) {
     let err = ''
     child.stdout.on('data', (d) => { out += d })
     child.stderr.on('data', (d) => { err += d })
-    child.on('error', (error) => reject(new Error(`Could not run Claude Code (claude): ${error.message}. Install it and sign in, then rerun.`)))
+    child.on('error', (error) => reject(Object.assign(new Error(`Could not run Claude Code (claude): ${error.message}. Install it and sign in, then rerun.`), { final: true })))
     child.on('close', () => {
       try {
         const result = JSON.parse(out)
+        if (result.is_error && /log ?in|auth|api key|credential/i.test(String(result.result))) return reject(Object.assign(new Error('Claude Code is not signed in. Run claude and sign in, then rerun.'), { final: true }))
         if (result.is_error) return reject(new Error(`Claude Code refused the request: ${oneLine(String(result.result), 300)}`))
         resolve({ text: String(result.result ?? ''), cost: result.total_cost_usd ?? 0 })
       } catch {
@@ -257,7 +264,7 @@ function codex(system, prompt, effort) {
     const child = spawn('codex', args, { cwd: os.tmpdir(), stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, NO_COLOR: '1' } })
     let out = ''
     child.stdout.on('data', (d) => { out += d })
-    child.on('error', (error) => reject(new Error(`Could not run Codex (codex): ${error.message}. Install it and sign in, then rerun.`)))
+    child.on('error', (error) => reject(Object.assign(new Error(`Could not run Codex (codex): ${error.message}. Install it and sign in, then rerun.`), { final: true })))
     child.on('close', () => {
       let text = null
       let failure = null
@@ -283,7 +290,7 @@ const rewrite = (system, prompt) => opts.agent === 'codex' ? codex(system, promp
 async function retrying(f) {
   for (let attempt = 1; ; attempt++) {
     try { return await f() } catch (error) {
-      if (attempt === 3 || /Could not run/.test(error.message)) throw error
+      if (attempt === 3 || error.final) throw error
       await new Promise((resolve) => setTimeout(resolve, 2000 * 4 ** (attempt - 1)))
     }
   }
@@ -292,8 +299,10 @@ async function retrying(f) {
 const json = (s) => { const a = s.indexOf('{'); const b = s.lastIndexOf('}'); try { return a >= 0 ? JSON.parse(s.slice(a, b + 1)) : {} } catch { return {} } }
 
 function parseReplies(raw) {
+  const list = json(raw).suggestions
+  if (!Array.isArray(list)) return null
   const replies = []
-  for (const s of json(raw).suggestions ?? []) {
+  for (const s of list) {
     if (typeof s !== 'string') continue
     const text = s.split(/\s+/).filter(Boolean).join(' ')
     if (!text || [...text].length > MAX_REPLY_CHARS || replies.some((r) => r.toLowerCase() === text.toLowerCase())) continue
@@ -324,8 +333,8 @@ const spend = (reply) => { cost += reply.cost; tokens += reply.tokens ?? 0; retu
 async function scoreCase(prompt, c) {
   const ctx = context(c)
   const gen = spend(await retrying(() => generate(prompt, ctx.text)))
-  let chips = parseReplies(gen.text)
-  if (!chips.length && ctx.checkIn) chips = [CHECK_IN]
+  const parsed = parseReplies(gen.text)
+  const chips = parsed ?? (ctx.checkIn ? [CHECK_IN] : [])
   let grades = []
   let predictable = null
   if (c.next) {
@@ -378,19 +387,20 @@ Return the new prompt between <prompt> and </prompt>, nothing else.`
 
 function optimizerInput(prompt, m, results, rejected) {
   const misses = shuffle(results.filter((r) => r.next && !good(r))).slice(0, 25)
-  const silent = results.filter((r) => r.next && good(r)).slice(0, 5)
+  const hits = results.filter((r) => r.next && good(r)).slice(0, 5)
   const example = (r) => `${head(r.ctx.slice(0, r.ctx.indexOf("AGENT'S LATEST REPLY")), 1500)}\n\nAGENT'S LATEST REPLY (end):\n${tail(r.fullReply, 1500)}\n\nCHIPS: ${r.chips.length ? r.chips.map((s, i) => `${s} [${r.grades[i] ?? '?'}]`).join(' | ') : '(none)'}\nRESEARCHER ACTUALLY SENT: ${head(r.next, 400)}`
   return `CURRENT PROMPT:\n${prompt}\n\n`
     + `ON TRAINING TURNS: score ${m.score.toFixed(2)}, chips shown on ${m.shown.length}/${m.replied.length}, a chip was useful or a match on ${m.replied.filter(good).length}/${m.replied.length}, chips at chat endings ${m.ends.filter((r) => r.chips.length).length}/${m.ends.length}.\n\n`
     + (rejected.length ? `EARLIER REWRITES THAT DID NOT BEAT IT ON HELD-OUT TURNS:\n${rejected.map((r) => `--- scored ${r.score.toFixed(2)}\n${r.prompt}`).join('\n')}\n\n` : '')
     + `MISSES:\n\n${misses.map(example).join('\n\n=====\n\n')}\n\n`
-    + `HITS, FOR CONTRAST:\n\n${silent.map(example).join('\n\n=====\n\n')}`
+    + `HITS, FOR CONTRAST:\n\n${hits.map(example).join('\n\n=====\n\n')}`
 }
 
 const words = (text) => text.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? []
 const sixes = (text) => { const w = words(text); return Array.from({ length: Math.max(0, w.length - 5) }, (_, i) => w.slice(i, i + 6).join(' ')) }
-const ownPhrases = new Set(sixes(PROMPT))
-const ownWords = new Set(words(PROMPT))
+const TEMPLATE = `${PROMPT}\n${OPTIMIZER}\nRecent runs in this project (newest first) Earlier in the chat This researcher's recent messages in other chats (for their voice and habits) AGENT'S LATEST REPLY (the turn just ended) CHIPS RESEARCHER ACTUALLY SENT`
+const ownPhrases = new Set(sixes(TEMPLATE))
+const ownWords = new Set(words(TEMPLATE))
 function leaks(candidate, seen) {
   const said = ` ${words(candidate).join(' ')} `
   const names = new Set()
@@ -473,7 +483,7 @@ A chip matched what you sent      ${pct(m.replied.filter((r) => m.has(r, 'match'
 A chip was useful or a match      ${pct(m.replied.filter(good).length, m.replied.length)}
   ...of turns with chips          ${pct(m.shown.filter(good).length, m.shown.length)}
 Chips graded useful or match      ${pct(m.chips.filter((g) => g === 'match' || g === 'useful').length, m.chips.length)}
-Silent when you did something unpredictable  ${pct(m.unpredictable.filter((r) => !r.chips.length).length, m.unpredictable.length)}
+Silent on unpredictable turns     ${pct(m.unpredictable.filter((r) => !r.chips.length).length, m.unpredictable.length)}
 Chips at a chat ending            ${pct(m.ends.filter((r) => r.chips.length).length, m.ends.length)}
 ${opts.agent === 'codex' ? `Tokens used                       ${tokens.toLocaleString('en-US')}` : `API-equivalent cost               $${cost.toFixed(2)}`}
 `)

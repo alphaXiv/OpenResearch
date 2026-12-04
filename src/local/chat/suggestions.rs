@@ -23,7 +23,7 @@ const VOICE_MAX_CHARS: usize = 140;
 
 const SYSTEM: &str = include_str!("suggestions_prompt.md");
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReplySuggestions {
     pub message_id: String,
@@ -74,15 +74,11 @@ impl ChatHost {
                 }
             };
             let turns = host.turns.lock().await;
-            if turns.contains_key(&session_id)
-                || host.deleting_sessions.lock().unwrap().contains(&session_id)
-            {
+            if turns.contains_key(&session_id) || host.is_deleting(&session_id) {
                 return;
             }
-            match Store::open().and_then(|store| store.list_chat_messages(&session_id)) {
-                Ok(messages)
-                    if messages.last().map(|m| m.id.as_str()) == Some(turn.message_id.as_str()) => {
-                }
+            match Store::open().and_then(|store| store.latest_chat_message_id(&session_id)) {
+                Ok(latest) if latest.as_deref() == Some(turn.message_id.as_str()) => {}
                 Ok(_) => return,
                 Err(error) => {
                     eprintln!("orx up: reply suggestions for chat {session_id}: {error:#}");
@@ -94,7 +90,6 @@ impl ChatHost {
                 .unwrap()
                 .insert(session_id.clone(), suggestions.clone());
             host.emit_suggestions(&session_id, Some(&suggestions));
-            drop(turns);
         });
     }
 }
@@ -214,10 +209,15 @@ fn context(
     let project = store
         .get_local_project(&session.project_id)?
         .map(|project| project.name)
+        .filter(|name| find_secret(name).is_none())
         .unwrap_or_default();
-    let runs = store.list_runs_by_project(&session.project_id)?;
+    let title = session
+        .title
+        .as_deref()
+        .filter(|title| find_secret(title).is_none())
+        .unwrap_or_default();
     let mut run_lines = Vec::new();
-    for run in runs.iter().take(RUNS_SHOWN) {
+    for run in &store.recent_runs_by_project(&session.project_id, RUNS_SHOWN)? {
         run_lines.push(run_line(store, session, run)?);
     }
     let earlier = earlier_messages(&store.list_chat_messages(&session.id)?, &turn.message_id);
@@ -256,7 +256,6 @@ fn context(
          Earlier in the chat:\n{earlier}\n\n\
          This researcher's recent messages in other chats (for their voice and habits):\n{voice}\n\n\
          AGENT'S LATEST REPLY (the turn just ended):\n{reply}",
-        title = session.title.as_deref().unwrap_or_default(),
         runs = section(&run_lines),
         earlier = section(&earlier),
         voice = section(&voice),
@@ -272,6 +271,7 @@ fn run_line(store: &Store, session: &StoredChatSession, run: &StoredRun) -> Resu
     let name = store
         .get_local_experiment(&run.experiment_id)?
         .map(|e| e.title.unwrap_or(e.slug))
+        .filter(|name| find_secret(name).is_none())
         .unwrap_or_default();
     let status = if is_terminal_status(&run.status) {
         run.status.as_str()

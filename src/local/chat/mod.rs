@@ -8857,7 +8857,6 @@ impl ChatHost {
         let _deleting = self
             .begin_session_delete(session_id)
             .ok_or_else(|| anyhow!("session deletion is already in progress"))?;
-        self.clear_reply_suggestions(session_id);
         let mut preserved_companion_id: Option<String> = None;
         if let Some(swarm) = Store::open()?.get_swarm_by_session(session_id)? {
             let (members, companion_id) = {
@@ -8910,6 +8909,7 @@ impl ChatHost {
         Self::purge_native_history(&[session_id.to_string()]).await?;
         store.delete_chat_session(session_id)?;
         drop(native_deletion);
+        self.clear_reply_suggestions(session_id);
         self.claude.forget_session(session_id).await;
         self.emit("chat.session.deleted", json!({ "sessionId": session_id }));
         if let Some(companion_id) = preserved_companion_id {

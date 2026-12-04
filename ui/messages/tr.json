@@ -3134,5 +3134,5 @@
   "chat_next_steps": "Önerilen sonraki adımlar",
   "chat_reply_suggestion_check_in": "Durum?",
   "settings_next_steps": "Sonraki adımları öner",
-  "settings_next_steps_sends": "Her yanıttan sonra küçük bir model tek tıkla gönderebileceğiniz en fazla üç sonraki adım önerir. Sohbetin sonunu, projenizin son çalıştırmalarını ve aynı ajanla yaptığınız sohbetlerdeki son mesajlarınızı o ajanın sağlayıcısına gönderir."
+  "settings_next_steps_detail": "Her yanıttan sonra sohbetin ajanı tek tıkla gönderebileceğiniz en fazla üç sonraki adım önerir. Sohbetin sonu, projenizin son çalıştırmaları ve aynı ajanla yaptığınız sohbetlerdeki son mesajlarınız o ajanın sağlayıcısına gider."
 }

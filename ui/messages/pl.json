@@ -3134,5 +3134,5 @@
   "chat_next_steps": "Sugerowane następne kroki",
   "chat_reply_suggestion_check_in": "Status?",
   "settings_next_steps": "Sugeruj następne kroki",
-  "settings_next_steps_sends": "Po każdej odpowiedzi mały model proponuje do trzech następnych kroków, które wyślesz jednym kliknięciem. Wysyła koniec czatu, ostatnie uruchomienia projektu i Twoje ostatnie wiadomości z czatów z tym samym agentem do dostawcy tego agenta."
+  "settings_next_steps_detail": "Po każdej odpowiedzi agent czatu proponuje do trzech następnych kroków, które wyślesz jednym kliknięciem. Koniec czatu, ostatnie uruchomienia projektu i Twoje ostatnie wiadomości z czatów z tym samym agentem trafiają do dostawcy tego agenta."
 }

@@ -1778,7 +1778,8 @@ impl Store {
              CREATE INDEX IF NOT EXISTS idx_runs_chat ON runs(chat_session_id, created_at);
              CREATE INDEX IF NOT EXISTS idx_run_notices_terminal ON run_notices(chat_session_id, delivered_at) WHERE kind = 'terminal' AND delivered_at IS NOT NULL;
              CREATE INDEX IF NOT EXISTS idx_chat_turns_completed ON chat_turns(session_id, updated_at) WHERE state = 'completed';
-             CREATE INDEX IF NOT EXISTS idx_run_monitor_flags ON run_monitor_events(run_id) WHERE kind = 'flag';"
+             CREATE INDEX IF NOT EXISTS idx_run_monitor_flags ON run_monitor_events(run_id) WHERE kind = 'flag';
+             CREATE INDEX IF NOT EXISTS idx_chat_messages_user ON chat_messages(created_at) WHERE role = 'user';"
         ))?;
         schema.execute_batch("CREATE TRIGGER IF NOT EXISTS delete_signal_collection AFTER DELETE ON runs BEGIN DELETE FROM signal_collections WHERE run_id = OLD.id; END;")?;
         let cleanup_guard_installed: bool = schema.query_row(
@@ -2556,6 +2557,14 @@ impl Store {
             "{SELECT_RUN} WHERE status IN ('starting', 'running') ORDER BY created_at DESC"
         ))?;
         let rows = stmt.query_map([], row_to_run)?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    pub fn recent_runs_by_project(&self, project_id: &str, limit: usize) -> Result<Vec<StoredRun>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "{SELECT_RUN} WHERE project_id = ?1 ORDER BY created_at DESC LIMIT ?2"
+        ))?;
+        let rows = stmt.query_map(params![project_id, limit as i64], row_to_run)?;
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
@@ -5969,6 +5978,18 @@ impl Store {
                 .filter(|turn| newly_reconciled.contains(&turn.id))
                 .collect())
         }
+    }
+
+    pub fn latest_chat_message_id(&self, session_id: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id FROM chat_messages WHERE session_id = ?1
+                 ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                params![session_id],
+                |row| row.get(0),
+            )
+            .optional()?)
     }
 
     pub fn list_chat_messages(&self, session_id: &str) -> Result<Vec<StoredChatMessage>> {

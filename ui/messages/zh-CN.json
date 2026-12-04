@@ -3134,5 +3134,5 @@
   "chat_next_steps": "建议的下一步",
   "chat_reply_suggestion_check_in": "进展如何？",
   "settings_next_steps": "建议下一步",
-  "settings_next_steps_sends": "每次回复后，一个小模型会建议最多三个可一键发送的下一步。它会把对话末尾、项目最近的运行以及你在使用同一智能体的对话中最近的消息发送给该智能体的提供商。"
+  "settings_next_steps_detail": "每次回复后，对话的智能体会建议最多三个可一键发送的下一步。对话末尾、项目最近的运行以及你在使用同一智能体的对话中最近的消息会发送给该智能体的提供商。"
 }

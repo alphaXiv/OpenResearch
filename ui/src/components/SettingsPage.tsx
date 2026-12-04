@@ -1258,7 +1258,7 @@ function ReplySuggestionsRow() {
     <div className={cn(PROJECT_DEFAULT_ROW_CLASS_NAME, "mt-4")}>
       <div>
         <div className="project-default-title text-base font-medium">{m.settings_next_steps()}</div>
-        <p>{m.settings_next_steps_sends()}</p>
+        <p>{m.settings_next_steps_detail()}</p>
       </div>
       <Switch
         type="button"
