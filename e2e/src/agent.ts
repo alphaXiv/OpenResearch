@@ -11,6 +11,7 @@ export type Agent = Awaited<ReturnType<typeof startAgentScripts>>
 
 export async function startAgentScripts() {
   const scripts: { match: string | RegExp; steps: Step[] }[] = []
+  const answers: { match: string | RegExp; say: string }[] = []
   const holds = new Map<string, Hold>()
   const unclaimed: string[] = []
   const starts: string[] = []
@@ -31,6 +32,12 @@ export async function startAgentScripts() {
       response.setHeader('content-type', 'application/json').end(JSON.stringify(steps))
       return
     }
+    if (request.url === '/one-shot') {
+      const { text } = JSON.parse(body) as { text: string }
+      const index = answers.findIndex(({ match }) => (typeof match === 'string' ? text.includes(match) : match.test(text)))
+      response.setHeader('content-type', 'application/json').end(JSON.stringify(index < 0 ? {} : { say: answers.splice(index, 1)[0]!.say }))
+      return
+    }
     if (request.url === '/session') {
       response.setHeader('content-type', 'application/json').end(JSON.stringify({ hold: starts.shift() }))
       return
@@ -46,6 +53,9 @@ export async function startAgentScripts() {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     script(match: string | RegExp, steps: Step[]) {
       scripts.push({ match, steps })
+    },
+    answerOneShot(match: string | RegExp, say: string) {
+      answers.push({ match, say })
     },
     holdStart(name: string) {
       starts.push(name)
@@ -63,9 +73,11 @@ export async function startAgentScripts() {
       const problems = [
         ...scripts.map(({ match }) => `No prompt used the script for ${typeof match === 'string' ? JSON.stringify(match) : match}`),
         ...unclaimed.map((text) => `No script matched the prompt ${JSON.stringify(text.slice(-200))}`),
+        ...answers.map(({ match }) => `No one-shot request used the answer for ${typeof match === 'string' ? JSON.stringify(match) : match}`),
         ...starts.map((name) => `No session started to stop at ${JSON.stringify(name)}`),
       ]
       scripts.length = 0
+      answers.length = 0
       unclaimed.length = 0
       starts.length = 0
       for (const entry of holds.values()) entry.response?.end()
