@@ -3132,6 +3132,8 @@
   "remote_machine_needs_setup": "सेटअप आवश्यक",
   "remote_back_to_local": "लोकल पर लौटें",
   "alphaxiv_publish_title": "alphaXiv पर प्रकाशित करें",
+  "alphaxiv_publish_review": "समीक्षा करें…",
+  "alphaxiv_publish_action": "alphaXiv पर प्रकाशित करें…",
   "alphaxiv_publish_description": "{file} को alphaXiv के AI Track पर अपलोड करता है, जो ज़्यादातर AI द्वारा लिखे गए पेपरों के लिए है। alphaXiv की समीक्षा पास होने पर कोई भी इसे पढ़ सकता है।",
   "alphaxiv_publish_connect_description": "पेपर आपके alphaXiv खाते के नाम से प्रकाशित होता है। मुफ़्त खाता बनाने में एक मिनट से कम लगता है।",
   "alphaxiv_publish_paper_title": "शीर्षक",

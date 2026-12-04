@@ -8412,18 +8412,35 @@ struct PublishToAlphaXivReq {
 
 async fn publish_to_alphaxiv(
     Path(id): Path<String>,
+    headers: HeaderMap,
     Json(req): Json<PublishToAlphaXivReq>,
 ) -> ApiResult {
-    let (path, session_id) = (req.path, req.session_id);
-    let pdf = tokio::task::spawn_blocking(move || {
+    if !same_origin(&headers) {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "Only the user publishes on alphaXiv, from the dashboard. Run `orx alphaxiv publish <pdf>` to offer them the paper.".into(),
+        ));
+    }
+    let PublishToAlphaXivReq {
+        path,
+        session_id,
+        publication,
+    } = req;
+    let pdf = blocking_api(move || {
         let (_, _, full) = resolve_project_file_of_type(&id, &path, session_id.as_deref(), "pdf")?;
-        crate::alphaxiv::read_publishable_pdf(&full).map_err(bad_request)
+        crate::alphaxiv::read_publishable_pdf(&full).map_err(|error| {
+            if error.is::<std::io::Error>() {
+                ApiError::from(error)
+            } else {
+                bad_request(error)
+            }
+        })
     })
-    .await
-    .map_err(|e| ApiError::from(anyhow!("Request worker failed: {e}")))??;
-    crate::alphaxiv::publish(pdf, &req.publication)
+    .await?;
+    tokio::spawn(async move { crate::alphaxiv::publish(pdf, &publication).await })
         .await
-        .map(|outcome| Json(json!(outcome)))
+        .map_err(|e| ApiError::from(anyhow!("Publishing on alphaXiv stopped: {e}")))?
+        .map(Json)
         .map_err(alphaxiv_error)
 }
 

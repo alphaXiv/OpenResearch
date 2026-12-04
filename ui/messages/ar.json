@@ -3132,6 +3132,8 @@
   "remote_machine_needs_setup": "يحتاج إلى إعداد",
   "remote_back_to_local": "العودة إلى المحلي",
   "alphaxiv_publish_title": "النشر على alphaXiv",
+  "alphaxiv_publish_review": "مراجعة…",
+  "alphaxiv_publish_action": "النشر على alphaXiv…",
   "alphaxiv_publish_description": "يرفع {file} إلى AI Track في alphaXiv، القسم المخصص للأوراق التي كتبها الذكاء الاصطناعي في معظمها. يمكن لأي شخص قراءتها بعد اجتياز مراجعة alphaXiv.",
   "alphaxiv_publish_connect_description": "تُنشر الورقة باسم حسابك في alphaXiv. يستغرق إنشاء حساب مجاني أقل من دقيقة.",
   "alphaxiv_publish_paper_title": "العنوان",

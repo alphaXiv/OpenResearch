@@ -1733,7 +1733,11 @@ async fn dispatch(command: Command) -> error::Result<()> {
             AlphaXivCommand::Call { name, arguments } => {
                 commands::alphaxiv_mcp::call(&name, arguments).await
             }
-            AlphaXivCommand::Publish { pdf, .. } => alphaxiv::propose_publish(&pdf),
+            AlphaXivCommand::Publish {
+                pdf,
+                title,
+                new_version_of,
+            } => alphaxiv::propose_publish(&pdf, title.as_deref(), new_version_of.as_deref()),
         },
         Command::Projects(args) => commands::projects::run(args).await,
         Command::Orgs(args) => commands::orgs::run(args).await,

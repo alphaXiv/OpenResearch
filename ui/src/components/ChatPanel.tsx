@@ -33,8 +33,8 @@ import { ComposerProjectPicker, type MachineProjectGroup } from "./ComposerProje
 import { hasStoredSidebarGrouping, useSidebarGrouping, useWorkingPlace, type SidebarGrouping, type WorkingPlace } from "../sidebarPrefs";
 import { LibraryPicker } from "./LibraryPicker";
 import { ProjectInfoCard } from "./ProjectInfoCard";
-import { PendingProjectMove, ProjectProposalCard, projectLabel, showCreateProject } from "./NoProject";
-import { AlphaXivPublishCard } from "./PublishToAlphaXiv";
+import { PendingProjectMove, ProjectProposalCard, projectLabel, showCreateProject, type ProjectProposal } from "./NoProject";
+import { AlphaXivPublishCard, type AlphaXivPublishTarget } from "./PublishToAlphaXiv";
 import { mutCreateScratchProject } from "../queries/projects";
 import { mutSetChatLitSources } from "../queries/settings";
 import { sessionNeedsSetup, showRemoteHostDialog } from "./RemoteHostDialog";
@@ -324,6 +324,8 @@ import type { Swarm, SwarmDetail } from "../api";
 import { SwarmIcon } from "./swarm/SwarmIcon";
 import { SwarmProposalDock, type SwarmLaunchRequest } from "./swarm/SwarmProposalDock";
 import { formatRemainingMs } from "./swarm/swarmConfig";
+
+type TranscriptCard = { kind: "project"; id: string; proposal: ProjectProposal } | { kind: "alphaxiv"; id: string; target: AlphaXivPublishTarget };
 
 const TOOL_LINE_CLASS_NAME = "tool-line flex-1 min-w-0 line-clamp-2 break-words text-base leading-6";
 const TOOL_OUTPUT_CLASS_NAME = "tool-output py-1.5 px-2.5 font-mono text-xs text-subtext whitespace-pre-wrap wrap-anywhere max-h-65 overflow-y-auto bg-background border border-border-variant rounded-sm";
@@ -3164,14 +3166,14 @@ const Transcript = memo(({
     }
     return rows;
   }, [visibleMessages, delegates]);
-  const proposalsByRow = useMemo(() => new Map(visibleMessages.flatMap((group, row) => {
-    const proposals = group.flatMap((message) => message.parts.flatMap((part) => {
+  const cardsByRow = useMemo(() => new Map(visibleMessages.flatMap((group, row) => {
+    const cards = group.flatMap((message) => message.parts.flatMap((part): TranscriptCard[] => {
       const activity = part.type === "tool" ? toolActivity(part) : undefined;
-      return activity?.projectProposal || activity?.alphaXivPublish
-        ? [{ id: part.id, proposal: activity.projectProposal, publish: activity.alphaXivPublish }]
-        : [];
+      if (activity?.projectProposal) return [{ kind: "project", id: part.id, proposal: activity.projectProposal }];
+      if (activity?.alphaXivPublish) return [{ kind: "alphaxiv", id: part.id, target: activity.alphaXivPublish }];
+      return [];
     }));
-    return proposals.length ? [[row, proposals] as const] : [];
+    return cards.length ? [[row, cards] as const] : [];
   })), [visibleMessages]);
   const positions = useMemo(() => {
     const bearers = visibleMessages.filter(
@@ -3501,11 +3503,11 @@ const Transcript = memo(({
               ))}
             </div>
           )}
-          {proposalsByRow.has(item.index) && (
+          {cardsByRow.has(item.index) && (
             <div className="mt-3 flex flex-col gap-2">
-              {proposalsByRow.get(item.index)?.map(({ id, proposal, publish }) => proposal
-                ? <ProjectProposalCard key={id} id={id} proposal={proposal} proposedAt={visibleMessages[item.index][0].createdAt} project={project} session={session} />
-                : publish && project && <AlphaXivPublishCard key={id} target={publish} projectId={project.id} sessionId={session?.id} />)}
+              {cardsByRow.get(item.index)?.map((card) => card.kind === "project"
+                ? <ProjectProposalCard key={card.id} id={card.id} proposal={card.proposal} proposedAt={visibleMessages[item.index][0].createdAt} project={project} session={session} />
+                : project && <AlphaXivPublishCard key={card.id} target={card.target} projectId={project.id} sessionId={session?.id} />)}
             </div>
           )}
           </div>

@@ -7,7 +7,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::config;
-use crate::error::{anyhow, Result};
+use crate::error::{anyhow, Context, Result};
 
 const CLIENT_ID: &str = "openresearch-desktop";
 const SCOPE: &str = "openid email profile";
@@ -872,7 +872,7 @@ pub async fn print_library(json: bool) -> Result<()> {
     Ok(())
 }
 
-pub const MAX_PUBLISH_PDF_BYTES: u64 = 50 * 1024 * 1024;
+const MAX_PUBLISH_PDF_BYTES: u64 = 50 * 1024 * 1024;
 const PDF_UPLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 const PUBLISH_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -881,10 +881,6 @@ const PUBLISH_TIMEOUT: Duration = Duration::from_secs(120);
 pub struct Publication {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    #[serde(default, rename = "abstract", skip_serializing_if = "Option::is_none")]
-    pub summary: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub authors: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url_slug: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -892,31 +888,9 @@ pub struct Publication {
     pub ai_disclosure: Value,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PublishStatus {
-    Published,
-    Rejected,
-    InReview,
-    Editing,
-    Errored,
-    Cancelled,
-}
-
-#[derive(Debug, Deserialize, Serialize)]
-pub struct PublishOutcome {
-    pub status: PublishStatus,
-    #[serde(default)]
-    pub url: Option<String>,
-    #[serde(default)]
-    pub reason: Option<String>,
-    #[serde(default)]
-    pub message: Option<String>,
-}
-
 pub fn read_publishable_pdf(path: &std::path::Path) -> Result<Vec<u8>> {
     let size = std::fs::metadata(path)
-        .map_err(|e| anyhow!("Could not read {}: {e}", path.display()))?
+        .with_context(|| format!("Could not read {}", path.display()))?
         .len();
     if size > MAX_PUBLISH_PDF_BYTES {
         return Err(anyhow!(
@@ -927,7 +901,7 @@ pub fn read_publishable_pdf(path: &std::path::Path) -> Result<Vec<u8>> {
         ));
     }
     let bytes =
-        std::fs::read(path).map_err(|e| anyhow!("Could not read {}: {e}", path.display()))?;
+        std::fs::read(path).with_context(|| format!("Could not read {}", path.display()))?;
     if !bytes.starts_with(b"%PDF-") {
         return Err(anyhow!("{} is not a PDF.", path.display()));
     }
@@ -940,37 +914,22 @@ async fn upload_pdf(pdf: Vec<u8>) -> Result<String> {
     struct Uploaded {
         pdf_id: String,
     }
-    let api_url = config::alphaxiv_api_url();
-    let response = crate::client::http()
-        .post(format!("{api_url}/papers/v3/submissions/pdf-uploads"))
-        .header("Content-Type", "application/pdf")
-        .timeout(PDF_UPLOAD_TIMEOUT)
-        .body(pdf)
-        .send()
-        .await
-        .map_err(|e| crate::client::transport_error(&api_url, e.without_url()))?;
-    let status = response.status();
-    if !status.is_success() {
-        let text = response.text().await.unwrap_or_default();
-        let message = serde_json::from_str::<Value>(&text)
-            .ok()
-            .and_then(|v| {
-                v.pointer("/error/message")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-            })
-            .unwrap_or_else(|| format!("alphaXiv didn't accept the PDF ({status})."));
-        return Err(HttpFailure { status, message }.into());
-    }
-    let uploaded: Uploaded = response
-        .json()
-        .await
-        .map_err(|_| anyhow!("alphaXiv returned an unexpected response to the PDF upload."))?;
+    let pdf = axum::body::Bytes::from(pdf);
+    let uploaded: Uploaded = send(|api| {
+        crate::client::http()
+            .post(format!("{api}/papers/v3/submissions/pdf-uploads"))
+            .header("Content-Type", "application/pdf")
+            .timeout(PDF_UPLOAD_TIMEOUT)
+            .body(pdf.clone())
+    })
+    .await?
+    .json()
+    .await
+    .map_err(|_| anyhow!("alphaXiv returned an unexpected response to the PDF upload."))?;
     Ok(uploaded.pdf_id)
 }
 
-pub async fn publish(pdf: Vec<u8>, publication: &Publication) -> Result<PublishOutcome> {
-    access(None).await?;
+pub async fn publish(pdf: Vec<u8>, publication: &Publication) -> Result<Value> {
     let pdf_id = upload_pdf(pdf).await?;
     let mut arguments = serde_json::to_value(publication)?;
     arguments["pdf_id"] = pdf_id.into();
@@ -986,7 +945,7 @@ pub async fn publish(pdf: Vec<u8>, publication: &Publication) -> Result<PublishO
     )
     .await
     .map_err(|_| {
-        anyhow!("alphaXiv didn't answer in time. The paper may still be in review; check Publish on alphaXiv before trying again.")
+        anyhow!("alphaXiv didn't answer in time. The paper may still be in review; check your papers on alphaXiv before publishing again.")
     })??;
     let (text, is_error) = crate::commands::alphaxiv_mcp::tool_output(&reply)
         .map_err(|error| anyhow!("alphaXiv couldn't publish the paper: {error}"))?;
@@ -997,41 +956,41 @@ pub async fn publish(pdf: Vec<u8>, publication: &Publication) -> Result<PublishO
         }
         .into());
     }
-    serde_json::from_str(&text)
-        .map_err(|_| anyhow!("alphaXiv returned an unexpected publishing result: {text}"))
+    serde_json::from_str::<Value>(&text)
+        .ok()
+        .filter(|outcome| outcome["status"].is_string())
+        .ok_or_else(|| anyhow!("alphaXiv returned an unexpected publishing result: {text}"))
 }
 
-pub fn propose_publish(pdf: &std::path::Path) -> Result<()> {
-    let session_id = std::env::var(crate::local::chat::CHAT_SESSION_ENV)
-        .ok()
-        .filter(|id| !id.trim().is_empty())
-        .ok_or_else(|| {
-            anyhow!("orx alphaxiv publish hands the paper to the user in the chat it runs in; run it from that chat.")
-        })?;
-    let store = crate::store::Store::open_for_reading()?;
-    let session = store
-        .get_chat_session(&session_id)?
-        .ok_or_else(|| anyhow!("Chat {session_id} was not found."))?;
-    let project = store
-        .get_local_project(&session.project_id)?
-        .ok_or_else(|| anyhow!("The project of chat {session_id} was not found."))?;
-    let worktree =
-        crate::local::git::existing_session_worktree_path(&store, &project, &session_id)?;
-    let root = crate::paths::canonicalize(&worktree).map_err(|e| {
-        anyhow!(
-            "Could not open this chat's worktree {}: {e}",
-            worktree.display()
-        )
+pub fn propose_publish(
+    pdf: &std::path::Path,
+    title: Option<&str>,
+    new_version_of: Option<&str>,
+) -> Result<()> {
+    crate::local::chat::launching_chat_session().ok_or_else(|| {
+        anyhow!("orx alphaxiv publish hands the paper to the user in the chat it runs in; run it from that chat.")
     })?;
     let full = crate::paths::canonicalize(pdf)
-        .map_err(|e| anyhow!("Could not open {}: {e}", pdf.display()))?;
+        .with_context(|| format!("Could not open {}", pdf.display()))?;
+    let cwd = std::env::current_dir().context("Could not read the current directory")?;
+    let root = crate::local::git::repository_root(&cwd)
+        .with_context(|| format!("Could not find the git checkout of {}", cwd.display()))?;
     let relative = full.strip_prefix(&root).map_err(|_| {
         anyhow!(
-            "{} is outside this chat's worktree {}; save the PDF in the project and run this again.",
+            "{} is outside this chat's project {}; save the PDF in the project and run this again.",
             full.display(),
             root.display()
         )
     })?;
+    if !relative
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
+    {
+        return Err(anyhow!(
+            "{} is not a .pdf file; pass the compiled paper PDF.",
+            full.display()
+        ));
+    }
     read_publishable_pdf(&full)?;
     let relative = relative
         .components()
@@ -1039,6 +998,17 @@ pub fn propose_publish(pdf: &std::path::Path) -> Result<()> {
         .collect::<Vec<_>>()
         .join("/");
     println!("PDF: {relative}");
+    let one_line = |value: Option<&str>| {
+        value
+            .map(|value| value.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|value| !value.is_empty())
+    };
+    if let Some(title) = one_line(title) {
+        println!("Title: {title}");
+    }
+    if let Some(paper) = one_line(new_version_of) {
+        println!("New version of: {paper}");
+    }
     println!(
         "Offered to publish {relative} on alphaXiv's AI Track. The user reviews the paper and its AI disclosure in this chat \
          and publishes it; nothing is public until they do. Tell the user it is ready for their review."

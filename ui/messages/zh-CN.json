@@ -3132,6 +3132,8 @@
   "remote_machine_needs_setup": "需要设置",
   "remote_back_to_local": "返回本地",
   "alphaxiv_publish_title": "发布到 alphaXiv",
+  "alphaxiv_publish_review": "查看…",
+  "alphaxiv_publish_action": "发布到 alphaXiv…",
   "alphaxiv_publish_description": "将 {file} 上传到 alphaXiv 的 AI Track,这里收录主要由 AI 撰写的论文。通过 alphaXiv 审核后,任何人都可以阅读。",
   "alphaxiv_publish_connect_description": "论文会以你的 alphaXiv 账号发布。注册免费账号不到一分钟。",
   "alphaxiv_publish_paper_title": "标题",

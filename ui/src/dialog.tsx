@@ -57,6 +57,7 @@ export interface DialogContentProps<Result> {
   cancelable: boolean;
   isDisabled: boolean;
   isPending: boolean;
+  error: unknown;
   errorMessage: string | null;
 }
 
@@ -203,7 +204,7 @@ function FormDialogContent({ title, render, cancel }: DialogContentProps<void> &
   );
 }
 
-function DialogError({ children }: { children: ReactNode }) {
+export function DialogError({ children }: { children: ReactNode }) {
   return (
     <p role="alert" className="mt-3 mb-0 text-sm text-accent-red">
       {children}
@@ -362,6 +363,7 @@ export function createDialogs() {
             cancel={() => cancelDialog(id)}
             isDisabled={isDisabled}
             isPending={isPending}
+            error={isError ? error : null}
             errorMessage={
               isError
                 ? error instanceof Error

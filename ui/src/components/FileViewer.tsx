@@ -615,8 +615,8 @@ export function FileViewer({
             <Download size={14} className={latex.stale ? "text-accent-amber" : undefined} />
           </IconButtonLink>
         )}
-        {liveTex && latex.compiled && <PublishToAlphaXivButton projectId={projectId} sessionId={sessionId} path={latex.compiled.path} />}
-        {mediaKind === "pdf" && source === "repo" && onDisk && <PublishToAlphaXivButton projectId={projectId} sessionId={sessionId} path={path} />}
+        {liveTex && latex.compiled && !latex.stale && <PublishToAlphaXivButton projectId={projectId} sessionId={sessionId} path={latex.compiled.path} />}
+        {mediaKind === "pdf" && source === "repo" && onDisk && !viaPrunedWorktree && <PublishToAlphaXivButton projectId={projectId} sessionId={sessionId} path={path} />}
         {liveTex && <OverleafButton overleaf={overleaf} />}
         {isLatex && onDisk && (
           <IconButton

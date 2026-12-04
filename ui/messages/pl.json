@@ -3132,6 +3132,8 @@
   "remote_machine_needs_setup": "Wymaga konfiguracji",
   "remote_back_to_local": "Wróć do Lokalnej",
   "alphaxiv_publish_title": "Opublikuj w alphaXiv",
+  "alphaxiv_publish_review": "Przejrzyj…",
+  "alphaxiv_publish_action": "Opublikuj w alphaXiv…",
   "alphaxiv_publish_description": "Przesyła {file} do AI Track w alphaXiv, działu prac napisanych głównie przez AI. Każdy może ją przeczytać po pozytywnej recenzji alphaXiv.",
   "alphaxiv_publish_connect_description": "Praca zostanie opublikowana z Twojego konta alphaXiv. Darmowe konto zakłada się w niecałą minutę.",
   "alphaxiv_publish_paper_title": "Tytuł",

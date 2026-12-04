@@ -65,7 +65,7 @@ back a document that does not compile.
 When the user wants the paper public, run `orx alphaxiv publish <compiled.pdf>`
 (add `--title` or `--new-version-of <paper>` when they gave one). It does not
 publish: it puts a card in this chat where the user fills in the AI disclosure
-and confirms. Never publish through the alphaXiv tools yourself.
+and confirms.
 
 ## Read when
 

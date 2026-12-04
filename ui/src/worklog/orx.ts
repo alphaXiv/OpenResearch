@@ -218,12 +218,13 @@ interface OrxShellCall {
   commandArgv: string[] | null;
   output: string | undefined;
   completed: boolean;
+  running: boolean;
   runIds: string[];
   experimentIds: string[];
   legacyIds: string[];
 }
 
-export function orxShellActivity({ command, commandArgv, output, completed, runIds: resourceRunIds, experimentIds: resourceExperimentIds, legacyIds }: OrxShellCall): ToolActivity | null {
+export function orxShellActivity({ command, commandArgv, output, completed, running, runIds: resourceRunIds, experimentIds: resourceExperimentIds, legacyIds }: OrxShellCall): ToolActivity | null {
   const proposed = (proposal: ProjectProposal): ToolActivity => ({
     kind: "project",
     icon: "flask",
@@ -241,14 +242,14 @@ export function orxShellActivity({ command, commandArgv, output, completed, runI
   }
   const proposal = literatureInputs.map((input) => projectProposal(orxArgv(input))).find(Boolean);
   if (proposal) return proposed(proposal);
-  if (literatureInputs.some((input) => orxArgv(input)?.slice(0, 2).join(" ") === "alphaxiv publish")) {
-    const target = completed ? literatureInputs.map((input) => alphaXivPublishTarget(orxArgv(input), output)).find(Boolean) : undefined;
-    return {
+  if (literatureInputs.some((input) => orxArgsMatch(input, "alphaxiv\\s+publish"))) {
+    const target = completed ? alphaXivPublishTarget(output) : undefined;
+    if (target || running) return {
       kind: "command",
       icon: "book",
       label: m.activity_offered_alphaxiv_publish(),
       progressLabel: m.activity_offering_alphaxiv_publish(),
-      alphaXivPublish: target ?? undefined,
+      alphaXivPublish: target,
     };
   }
   const litCalls = literatureInputs.flatMap((input) => parseOrxLit(input) ?? []);

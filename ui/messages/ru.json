@@ -3132,6 +3132,8 @@
   "remote_machine_needs_setup": "Требуется настройка",
   "remote_back_to_local": "Вернуться к локальной",
   "alphaxiv_publish_title": "Опубликовать на alphaXiv",
+  "alphaxiv_publish_review": "Проверить…",
+  "alphaxiv_publish_action": "Опубликовать на alphaXiv…",
   "alphaxiv_publish_description": "Загружает {file} в AI Track на alphaXiv, раздел для статей, написанных в основном ИИ. Статью сможет прочитать любой после проверки alphaXiv.",
   "alphaxiv_publish_connect_description": "Статья публикуется от имени вашего аккаунта alphaXiv. Бесплатный аккаунт создаётся меньше чем за минуту.",
   "alphaxiv_publish_paper_title": "Название",

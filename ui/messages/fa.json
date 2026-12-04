@@ -3132,6 +3132,8 @@
   "remote_machine_needs_setup": "نیاز به راه‌اندازی",
   "remote_back_to_local": "بازگشت به محلی",
   "alphaxiv_publish_title": "انتشار در alphaXiv",
+  "alphaxiv_publish_review": "بازبینی…",
+  "alphaxiv_publish_action": "انتشار در alphaXiv…",
   "alphaxiv_publish_description": "{file} را در AI Track در alphaXiv بارگذاری می‌کند؛ بخشی برای مقاله‌هایی که بیشترشان را هوش مصنوعی نوشته است. پس از تأیید بازبینی alphaXiv همه می‌توانند آن را بخوانند.",
   "alphaxiv_publish_connect_description": "مقاله با حساب alphaXiv شما منتشر می‌شود. ساختن حساب رایگان کمتر از یک دقیقه طول می‌کشد.",
   "alphaxiv_publish_paper_title": "عنوان",

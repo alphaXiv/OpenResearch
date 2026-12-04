@@ -35,6 +35,7 @@ export async function startOutside() {
       const chunks: Buffer[] = []
       for await (const chunk of request) chunks.push(Buffer.from(chunk))
       const body = Buffer.concat(chunks)
+      if (request.headers.authorization !== 'Bearer e2e') return reply(401, { error: { message: 'Not signed in.' } })
       if (request.method === 'POST' && target === PDF_UPLOAD) {
         if (body.subarray(0, 5).toString() !== '%PDF-') return reply(400, { error: { message: 'Not a PDF.' } })
         return reply(200, { pdfId: `pdf-${published.length + 1}` })

@@ -3132,6 +3132,8 @@
   "remote_machine_needs_setup": "Kurulum gerekli",
   "remote_back_to_local": "Yerel makineye dön",
   "alphaxiv_publish_title": "alphaXiv'de yayımla",
+  "alphaxiv_publish_review": "İncele…",
+  "alphaxiv_publish_action": "alphaXiv'de yayımla…",
   "alphaxiv_publish_description": "{file} dosyasını alphaXiv'in çoğunlukla yapay zekâ tarafından yazılan makaleler için olan AI Track bölümüne yükler. alphaXiv incelemesini geçtikten sonra herkes okuyabilir.",
   "alphaxiv_publish_connect_description": "Makale alphaXiv hesabınız adına yayımlanır. Ücretsiz hesap bir dakikadan kısa sürede açılır.",
   "alphaxiv_publish_paper_title": "Başlık",

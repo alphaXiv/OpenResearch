@@ -442,7 +442,7 @@ function shellActivity(part: ChatPart, input: Record<string, unknown>): ToolActi
   const background = input.run_in_background === true;
   if (!rawCommand && !commandArgv?.length) {
     const titled = part.state?.title ? withVariables(meaningfulCommand(part.state.title)) : "";
-    const orx = titled ? orxShellActivity({ command: titled, commandArgv: null, output, completed: part.state?.status === "completed", runIds: [], experimentIds: [], legacyIds: [] }) : null;
+    const orx = titled ? orxShellActivity({ command: titled, commandArgv: null, output, completed: part.state?.status === "completed", running: part.state?.status === "running", runIds: [], experimentIds: [], legacyIds: [] }) : null;
     if (orx?.projectProposal || orx?.alphaXivPublish || orx?.kind === "project") return orx;
     return { kind: "command", icon: "terminal", label: m.chat_panel_ran_a_command(), progressLabel: m.activity_running_a_command() };
   }
@@ -458,6 +458,7 @@ function shellActivity(part: ChatPart, input: Record<string, unknown>): ToolActi
     commandArgv,
     output,
     completed: part.state?.status === "completed",
+    running: part.state?.status === "running",
     runIds: normalizedTargetIds(inputStringArray(input, "runTargetIds")),
     experimentIds: normalizedTargetIds(inputStringArray(input, "experimentTargetIds")),
     legacyIds: normalizedTargetIds(inputStringArray(input, "targetIds")),

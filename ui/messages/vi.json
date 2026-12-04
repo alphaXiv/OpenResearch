@@ -3132,6 +3132,8 @@
   "remote_machine_needs_setup": "Cần thiết lập",
   "remote_back_to_local": "Quay về Cục bộ",
   "alphaxiv_publish_title": "Đăng lên alphaXiv",
+  "alphaxiv_publish_review": "Xem lại…",
+  "alphaxiv_publish_action": "Đăng lên alphaXiv…",
   "alphaxiv_publish_description": "Tải {file} lên AI Track của alphaXiv, nơi dành cho bài báo chủ yếu do AI viết. Ai cũng có thể đọc sau khi bài qua vòng xét duyệt của alphaXiv.",
   "alphaxiv_publish_connect_description": "Bài báo được đăng dưới tài khoản alphaXiv của bạn. Tạo tài khoản miễn phí mất chưa đến một phút.",
   "alphaxiv_publish_paper_title": "Tiêu đề",

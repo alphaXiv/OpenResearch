@@ -3132,6 +3132,8 @@
   "remote_machine_needs_setup": "Needs setup",
   "remote_back_to_local": "Return to Local",
   "alphaxiv_publish_title": "Publish on alphaXiv",
+  "alphaxiv_publish_review": "Review…",
+  "alphaxiv_publish_action": "Publish on alphaXiv…",
   "alphaxiv_publish_description": "Uploads {file} to alphaXiv's AI Track, its home for papers written mostly by AI. Anyone can read it once alphaXiv's review passes.",
   "alphaxiv_publish_connect_description": "Publishing posts the paper under your alphaXiv account. A free account takes under a minute.",
   "alphaxiv_publish_paper_title": "Title",

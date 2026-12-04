@@ -3132,6 +3132,8 @@
   "remote_machine_needs_setup": "Requiere configuración",
   "remote_back_to_local": "Volver a Local",
   "alphaxiv_publish_title": "Publicar en alphaXiv",
+  "alphaxiv_publish_review": "Revisar…",
+  "alphaxiv_publish_action": "Publicar en alphaXiv…",
   "alphaxiv_publish_description": "Sube {file} al AI Track de alphaXiv, su sección para artículos escritos sobre todo por IA. Cualquiera podrá leerlo cuando supere la revisión de alphaXiv.",
   "alphaxiv_publish_connect_description": "La publicación aparece en tu cuenta de alphaXiv. Crear una cuenta gratuita lleva menos de un minuto.",
   "alphaxiv_publish_paper_title": "Título",

@@ -3132,6 +3132,8 @@
   "remote_machine_needs_setup": "要セットアップ",
   "remote_back_to_local": "ローカルに戻る",
   "alphaxiv_publish_title": "alphaXiv で公開",
+  "alphaxiv_publish_review": "確認…",
+  "alphaxiv_publish_action": "alphaXiv で公開…",
   "alphaxiv_publish_description": "{file} を alphaXiv の AI Track(主に AI が書いた論文の公開先)にアップロードします。alphaXiv の審査を通過すると誰でも読めるようになります。",
   "alphaxiv_publish_connect_description": "論文はあなたの alphaXiv アカウント名義で公開されます。無料アカウントは 1 分以内に作成できます。",
   "alphaxiv_publish_paper_title": "タイトル",

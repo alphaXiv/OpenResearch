@@ -1,22 +1,24 @@
-import { useContext, useState } from "react";
+import { useContext, useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { BookUp, Plus, X } from "lucide-react";
+import { Plus, X } from "lucide-react";
 
 import {
   AI_DISCLOSURE_STAGES,
+  AI_INVOLVEMENTS,
   AlphaXivNotConnectedError,
   modelLabel,
   type AiDisclosureStage,
   type AiInvolvement,
-  type AiTool,
   type AlphaXivPublication,
 } from "../api";
-import type { DialogContentProps } from "../dialog";
+import { DialogError, type DialogContentProps } from "../dialog";
 import { ltr } from "../i18n";
+import { useMachines } from "../machineSelection";
 import { m } from "../paraglide/messages.js";
 import { useWorkspace, type Workspace } from "../workspace";
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import { useSignIn } from "./AccountChip";
+import { LitSourceLogo } from "./LitSourceLogo";
 import { useModelName } from "./pickerAgents";
 import { Button, ButtonLink, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, IconButton, Input, SEGMENTED_CLASS_NAME, Spinner } from "./ui";
 
@@ -25,16 +27,10 @@ export type AlphaXivPublishTarget = { path: string; title?: string; newVersionOf
 const HARNESS = "OpenResearch";
 const MAX_TOOLS = 10;
 
-export function alphaXivPublishTarget(argv: readonly string[] | null, output: string | undefined): AlphaXivPublishTarget | null {
-  if (argv?.[0] !== "alphaxiv" || argv[1] !== "publish") return null;
-  const path = /^PDF: (.+)$/m.exec(output ?? "")?.[1]?.trim();
-  if (!path) return null;
-  const flag = (name: string) => {
-    const index = argv.findIndex((token) => token === name || token.startsWith(`${name}=`));
-    if (index < 0) return undefined;
-    return (argv[index].startsWith(`${name}=`) ? argv[index].slice(name.length + 1) : argv.at(index + 1))?.trim() || undefined;
-  };
-  return { path, title: flag("--title"), newVersionOf: flag("--new-version-of") };
+export function alphaXivPublishTarget(output: string | undefined): AlphaXivPublishTarget | undefined {
+  const line = (label: string) => new RegExp(`^${label}: (.+)$`, "m").exec(output ?? "")?.[1]?.trim() || undefined;
+  const path = line("PDF");
+  return path ? { path, title: line("Title"), newVersionOf: line("New version of") } : undefined;
 }
 
 const stageLabel = (stage: AiDisclosureStage) => ({
@@ -51,7 +47,9 @@ const involvementLabel = (involvement: AiInvolvement) => ({
   human: m.alphaxiv_publish_involvement_human(),
 })[involvement];
 
-function PublishDialog({ confirm, cancel, cancelable, isDisabled, isPending, errorMessage, projectId, sessionId, target }: DialogContentProps<AlphaXivPublication> & {
+type ToolRow = { model: string | null; contribution: string };
+
+function PublishDialog({ confirm, cancel, cancelable, isDisabled, isPending, error, errorMessage, projectId, sessionId, target }: DialogContentProps<AlphaXivPublication> & {
   projectId: string;
   sessionId: string | undefined;
   target: AlphaXivPublishTarget;
@@ -59,6 +57,7 @@ function PublishDialog({ confirm, cancel, cancelable, isDisabled, isPending, err
   const { id: elementId } = useContext(WorkspaceDomContext);
   const workspace = useWorkspace();
   const openSignIn = useSignIn();
+  const { owner } = useMachines();
   const sessions = useQuery(workspace.queries.listChatSessionsQuery(projectId));
   const modelName = useModelName();
   const chat = sessions.data?.find((session) => session.id === sessionId);
@@ -68,18 +67,21 @@ function PublishDialog({ confirm, cancel, cancelable, isDisabled, isPending, err
   const [urlSlug, setUrlSlug] = useState("");
   const [newVersionOf, setNewVersionOf] = useState(target.newVersionOf ?? "");
   const [stages, setStages] = useState<Partial<Record<AiDisclosureStage, AiInvolvement>>>({});
-  const [typedTools, setTools] = useState<AiTool[] | null>(null);
-  const tools = typedTools ?? [{ model: chatModel, harness: HARNESS, contribution: "" }];
+  const [rows, setRows] = useState<ToolRow[]>([{ model: null, contribution: "" }]);
 
-  const notConnected = errorMessage === m.alphaxiv_publish_connect_description();
-  const answered = AI_DISCLOSURE_STAGES.every((stage) => stages[stage]);
+  const notConnected = error instanceof AlphaXivNotConnectedError;
+  const { idea, literature, experiments, analysis, writing } = stages;
+  const answered = idea && literature && experiments && analysis && writing ? { idea, literature, experiments, analysis, writing } : null;
   const usedAi = AI_DISCLOSURE_STAGES.some((stage) => stages[stage] && stages[stage] !== "human");
-  const listed = tools.filter((tool) => tool.model.trim() || tool.contribution.trim());
-  const toolsComplete = listed.every((tool) => tool.model.trim() && tool.contribution.trim()) && (!usedAi || listed.length > 0);
-  const canSubmit = answered && toolsComplete;
+  const listed = usedAi
+    ? rows.map((row) => ({ model: (row.model ?? chatModel).trim(), harness: HARNESS, contribution: row.contribution.trim() })).filter((tool) => tool.model || tool.contribution)
+    : [];
+  const toolsComplete = !usedAi || (listed.length > 0 && listed.every((tool) => tool.model && tool.contribution));
+  const canSubmit = answered != null && toolsComplete;
   const fileName = target.path.split("/").pop() ?? target.path;
 
-  const editTool = (index: number, edit: Partial<AiTool>) => setTools(tools.map((tool, at) => at === index ? { ...tool, ...edit } : tool));
+  const editRow = (index: number, edit: Partial<ToolRow>) => setRows(rows.map((row, at) => at === index ? { ...row, ...edit } : row));
+  const choose = (stage: AiDisclosureStage, involvement: AiInvolvement) => setStages((current) => ({ ...current, [stage]: involvement }));
   const field = "flex flex-col gap-1.5 text-sm font-medium";
   const hint = "text-sm font-normal text-subtext";
 
@@ -88,20 +90,14 @@ function PublishDialog({ confirm, cancel, cancelable, isDisabled, isPending, err
       className="max-h-[85vh] w-xl overflow-y-auto"
       render={<form action="#" onSubmit={(event) => {
         event.preventDefault();
-        if (!canSubmit) return;
+        if (!answered || !toolsComplete) return;
         confirm({
           title: title.trim() || undefined,
           urlSlug: urlSlug.trim() || undefined,
           newVersionOf: newVersionOf.trim() || undefined,
           aiDisclosure: {
-            stages: {
-              idea: stages.idea ?? "human",
-              literature: stages.literature ?? "human",
-              experiments: stages.experiments ?? "human",
-              analysis: stages.analysis ?? "human",
-              writing: stages.writing ?? "human",
-            },
-            tools: listed.map((tool) => ({ model: tool.model.trim(), harness: tool.harness, contribution: tool.contribution.trim() })),
+            stages: answered,
+            tools: listed,
           },
         });
       }} />}
@@ -111,22 +107,34 @@ function PublishDialog({ confirm, cancel, cancelable, isDisabled, isPending, err
         <DialogDescription>{m.alphaxiv_publish_description({ file: ltr(fileName) })}</DialogDescription>
       </DialogHeader>
       <div className="mt-4 flex flex-col gap-4">
-        <label className={field}>
-          {m.alphaxiv_publish_paper_title()}
-          <Input value={title} disabled={isDisabled} onChange={(event) => setTitle(event.target.value)} />
-          <span className={hint}>{m.alphaxiv_publish_paper_title_hint()}</span>
-        </label>
+        <div className="flex flex-col gap-1.5">
+          <label className={field}>
+            {m.alphaxiv_publish_paper_title()}
+            <Input value={title} disabled={isDisabled} aria-describedby={elementId("alphaxiv-title-hint")} onChange={(event) => setTitle(event.target.value)} />
+          </label>
+          <p id={elementId("alphaxiv-title-hint")} className={hint}>{m.alphaxiv_publish_paper_title_hint()}</p>
+        </div>
         <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
           <legend className="mb-1 text-sm font-medium">{m.alphaxiv_publish_disclosure()}</legend>
           {AI_DISCLOSURE_STAGES.map((stage) => (
             <div key={stage} className="flex items-center justify-between gap-3">
               <span id={elementId(`alphaxiv-stage-${stage}`)} className="text-sm">{stageLabel(stage)}</span>
-              <div role="radiogroup" aria-labelledby={elementId(`alphaxiv-stage-${stage}`)} className={SEGMENTED_CLASS_NAME}>
-                {(["ai", "mixed", "human"] as const).map((involvement) => (
-                  <button key={involvement} type="button" role="radio" disabled={isDisabled}
+              <div role="radiogroup" aria-labelledby={elementId(`alphaxiv-stage-${stage}`)} className={SEGMENTED_CLASS_NAME}
+                onKeyDown={(event) => {
+                  const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
+                  if (!step || isDisabled) return;
+                  event.preventDefault();
+                  const at = AI_INVOLVEMENTS.findIndex((involvement) => involvement === stages[stage]);
+                  const next = AI_INVOLVEMENTS[at < 0 ? (step > 0 ? 0 : AI_INVOLVEMENTS.length - 1) : (at + step + AI_INVOLVEMENTS.length) % AI_INVOLVEMENTS.length];
+                  choose(stage, next);
+                  event.currentTarget.querySelector<HTMLElement>(`[data-involvement="${next}"]`)?.focus();
+                }}>
+                {AI_INVOLVEMENTS.map((involvement, index) => (
+                  <button key={involvement} type="button" role="radio" disabled={isDisabled} data-involvement={involvement}
                     aria-checked={stages[stage] === involvement}
+                    tabIndex={stages[stage] === involvement || (!stages[stage] && index === 0) ? 0 : -1}
                     className={stages[stage] === involvement ? "active" : undefined}
-                    onClick={() => setStages((current) => ({ ...current, [stage]: involvement }))}>
+                    onClick={() => choose(stage, involvement)}>
                     {involvementLabel(involvement)}
                   </button>
                 ))}
@@ -137,60 +145,62 @@ function PublishDialog({ confirm, cancel, cancelable, isDisabled, isPending, err
         {usedAi && (
           <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
             <legend className="mb-1 text-sm font-medium">{m.alphaxiv_publish_models()}</legend>
-            {tools.map((tool, index) => (
+            {rows.map((row, index) => (
               <div key={index} className="flex items-start gap-2">
-                <Input className="w-44 shrink-0" value={tool.model} disabled={isDisabled}
-                  aria-label={m.alphaxiv_publish_model()} placeholder="Claude Opus 5.5"
-                  onChange={(event) => editTool(index, { model: event.target.value })} />
-                <Input className="min-w-0 flex-1" value={tool.contribution} disabled={isDisabled}
+                <Input className="w-44 shrink-0" value={row.model ?? chatModel} disabled={isDisabled}
+                  aria-label={m.alphaxiv_publish_model()}
+                  onChange={(event) => editRow(index, { model: event.target.value })} />
+                <Input className="min-w-0 flex-1" value={row.contribution} disabled={isDisabled}
                   aria-label={m.alphaxiv_publish_contribution()} placeholder={m.alphaxiv_publish_contribution_example()}
-                  onChange={(event) => editTool(index, { contribution: event.target.value })} />
-                {tools.length > 1 && (
+                  onChange={(event) => editRow(index, { contribution: event.target.value })} />
+                {rows.length > 1 && (
                   <IconButton type="button" aria-label={m.alphaxiv_publish_remove_model()} data-tip={m.alphaxiv_publish_remove_model()} disabled={isDisabled}
-                    onClick={() => setTools(tools.filter((_, at) => at !== index))}>
+                    onClick={() => setRows(rows.filter((_, at) => at !== index))}>
                     <X size={14} />
                   </IconButton>
                 )}
               </div>
             ))}
-            {tools.length < MAX_TOOLS && (
+            {rows.length < MAX_TOOLS && (
               <Button type="button" size="small" className="self-start" disabled={isDisabled}
-                onClick={() => setTools([...tools, { model: "", harness: HARNESS, contribution: "" }])}>
+                onClick={() => setRows([...rows, { model: "", contribution: "" }])}>
                 <Plus size={14} />
                 {m.alphaxiv_publish_add_model()}
               </Button>
             )}
           </fieldset>
         )}
-        <details className="text-sm">
+        <details className="text-sm" open={Boolean(target.newVersionOf) || undefined}>
           <summary className="cursor-pointer text-subtext">{m.alphaxiv_publish_more_options()}</summary>
           <div className="mt-3 flex flex-col gap-3">
             <label className={field}>
               {m.alphaxiv_publish_address()}
               <span className="flex items-center gap-1.5" dir="ltr">
                 <span className="shrink-0 text-sm font-normal text-subtext">alphaxiv.org/abs/</span>
-                <Input value={urlSlug} disabled={isDisabled} spellCheck={false} placeholder="self-verifying-agents"
+                <Input value={urlSlug} disabled={isDisabled} spellCheck={false}
                   onChange={(event) => setUrlSlug(event.target.value)} />
               </span>
             </label>
-            <label className={field}>
-              {m.alphaxiv_publish_new_version_of()}
-              <Input value={newVersionOf} disabled={isDisabled} spellCheck={false} dir="ltr" placeholder="2501.01234"
-                onChange={(event) => setNewVersionOf(event.target.value)} />
-              <span className={hint}>{m.alphaxiv_publish_new_version_of_hint()}</span>
-            </label>
+            <div className="flex flex-col gap-1.5">
+              <label className={field}>
+                {m.alphaxiv_publish_new_version_of()}
+                <Input value={newVersionOf} disabled={isDisabled} spellCheck={false} dir="ltr" placeholder="2501.01234"
+                  aria-describedby={elementId("alphaxiv-version-hint")} onChange={(event) => setNewVersionOf(event.target.value)} />
+              </label>
+              <p id={elementId("alphaxiv-version-hint")} className={hint}>{m.alphaxiv_publish_new_version_of_hint()}</p>
+            </div>
           </div>
         </details>
       </div>
-      {notConnected ? (
+      {notConnected && workspace === owner ? (
         <div role="alert" className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-border bg-surface p-3">
           <p className="m-0 text-sm text-subtext">{m.alphaxiv_publish_connect_description()}</p>
           <Button type="button" className="shrink-0" onClick={(event) => openSignIn(true, event.currentTarget)}>{m.library_connect()}</Button>
         </div>
-      ) : errorMessage != null && <p role="alert" className="mt-3 mb-0 text-sm text-accent-red">{errorMessage}</p>}
+      ) : errorMessage != null && <DialogError>{errorMessage}</DialogError>}
       {!canSubmit && (
         <p id={elementId("alphaxiv-publish-blocked")} className="mt-3 mb-0 text-sm text-subtext">
-          {!answered ? m.alphaxiv_publish_answer_stages() : m.alphaxiv_publish_name_models()}
+          {answered == null ? m.alphaxiv_publish_answer_stages() : m.alphaxiv_publish_name_models()}
         </p>
       )}
       <DialogFooter>
@@ -205,7 +215,7 @@ function PublishDialog({ confirm, cancel, cancelable, isDisabled, isPending, err
   );
 }
 
-function PublishedNote({ url, inReview }: { url: string | null; inReview: boolean }) {
+function PublishedNote({ url, inReview }: { url: string | undefined; inReview: boolean }) {
   return (
     <div className="flex flex-col items-start gap-3">
       <p className="m-0 text-sm text-subtext">{inReview ? m.alphaxiv_publish_in_review() : m.alphaxiv_publish_published()}</p>
@@ -219,13 +229,7 @@ export function showPublishToAlphaXiv(workspace: Workspace, projectId: string, s
     component: PublishDialog,
     props: { projectId, sessionId, target },
     onConfirm: async (publication: AlphaXivPublication) => {
-      let outcome;
-      try {
-        outcome = await workspace.api.publishToAlphaXiv(projectId, target.path, sessionId, publication);
-      } catch (error) {
-        if (error instanceof AlphaXivNotConnectedError) throw new Error(m.alphaxiv_publish_connect_description());
-        throw error;
-      }
+      const outcome = await workspace.api.publishToAlphaXiv(projectId, target.path, sessionId, publication);
       if (outcome.status === "published" || outcome.status === "in_review") {
         const inReview = outcome.status === "in_review";
         workspace.dialogs.showFormDialog(
@@ -235,7 +239,7 @@ export function showPublishToAlphaXiv(workspace: Workspace, projectId: string, s
         return;
       }
       if (outcome.status === "rejected") {
-        throw new Error(outcome.message ?? outcome.reason ?? m.alphaxiv_publish_rejected());
+        throw new Error(outcome.message ?? m.alphaxiv_publish_rejected());
       }
       throw new Error(outcome.message ?? m.alphaxiv_publish_failed());
     },
@@ -248,27 +252,29 @@ export function PublishToAlphaXivButton({ projectId, sessionId, path }: { projec
   return (
     <IconButton
       size="small"
-      data-tip={m.alphaxiv_publish_title()}
+      data-tip={m.alphaxiv_publish_action()}
       data-tip-align="end"
-      aria-label={m.alphaxiv_publish_title()}
+      aria-label={m.alphaxiv_publish_action()}
       onClick={() => showPublishToAlphaXiv(workspace, projectId, sessionId, { path })}
     >
-      <BookUp size={14} />
+      <LitSourceLogo source="alphaxiv" size={14} decorative framed={false} className="[&_svg_*]:fill-current" />
     </IconButton>
   );
 }
 
 export function AlphaXivPublishCard({ target, projectId, sessionId }: { target: AlphaXivPublishTarget; projectId: string; sessionId: string | undefined }) {
   const workspace = useWorkspace();
+  const titleId = useId();
+  const pathId = useId();
   return (
     <div className="flex w-full items-start gap-3 rounded-lg border border-border bg-background px-3 py-2.5">
-      <span className="flex h-6 shrink-0 items-center text-subtext"><BookUp size={16} aria-hidden="true" /></span>
+      <span className="flex h-6 shrink-0 items-center text-subtext"><LitSourceLogo source="alphaxiv" decorative framed={false} className="[&_svg_*]:fill-current" /></span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="truncate text-base font-medium text-text">{m.alphaxiv_publish_card_title()}</span>
-        <span className="truncate text-sm text-subtext" dir="ltr">{ltr(target.path)}</span>
+        <span id={titleId} className="truncate text-base font-medium text-text">{m.alphaxiv_publish_card_title()}</span>
+        <span id={pathId} className="truncate text-sm text-subtext" dir="ltr">{ltr(target.path)}</span>
       </span>
-      <Button size="small" className="shrink-0" onClick={() => showPublishToAlphaXiv(workspace, projectId, sessionId, target)}>
-        {m.create_project_review()}
+      <Button size="small" className="shrink-0" aria-describedby={`${titleId} ${pathId}`} onClick={() => showPublishToAlphaXiv(workspace, projectId, sessionId, target)}>
+        {m.alphaxiv_publish_review()}
       </Button>
     </div>
   );

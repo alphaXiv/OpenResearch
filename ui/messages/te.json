@@ -3132,6 +3132,8 @@
   "remote_machine_needs_setup": "సెటప్ అవసరం",
   "remote_back_to_local": "స్థానికానికి తిరిగి వెళ్ళండి",
   "alphaxiv_publish_title": "alphaXiv లో ప్రచురించండి",
+  "alphaxiv_publish_review": "సమీక్షించండి…",
+  "alphaxiv_publish_action": "alphaXiv లో ప్రచురించండి…",
   "alphaxiv_publish_description": "{file} ను alphaXiv యొక్క AI Track కు అప్‌లోడ్ చేస్తుంది, ఇది ఎక్కువగా AI రాసిన పేపర్ల కోసం. alphaXiv సమీక్ష పాస్ అయిన తర్వాత ఎవరైనా చదవవచ్చు.",
   "alphaxiv_publish_connect_description": "పేపర్ మీ alphaXiv ఖాతా పేరుతో ప్రచురించబడుతుంది. ఉచిత ఖాతా ఒక నిమిషంలోపే తయారవుతుంది.",
   "alphaxiv_publish_paper_title": "శీర్షిక",

@@ -3132,6 +3132,8 @@
   "remote_machine_needs_setup": "설정 필요",
   "remote_back_to_local": "로컬로 돌아가기",
   "alphaxiv_publish_title": "alphaXiv에 게시",
+  "alphaxiv_publish_review": "검토…",
+  "alphaxiv_publish_action": "alphaXiv에 게시…",
   "alphaxiv_publish_description": "{file}을(를) 주로 AI가 작성한 논문을 위한 alphaXiv의 AI Track에 업로드합니다. alphaXiv 검토를 통과하면 누구나 읽을 수 있습니다.",
   "alphaxiv_publish_connect_description": "논문은 alphaXiv 계정 이름으로 게시됩니다. 무료 계정은 1분 안에 만들 수 있습니다.",
   "alphaxiv_publish_paper_title": "제목",

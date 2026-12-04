@@ -874,7 +874,8 @@ export class AlphaXivNotConnectedError extends Error {}
 export interface AlphaXivFolder { id: string; name: string; parentId: string | null; paperCount: number }
 export interface AlphaXivPaper { paperGroupId: string; title: string; authors: string[]; authorCount: number; url: string }
 export interface AlphaXivPage { papers: AlphaXivPaper[]; nextCursor: string | null }
-export type AiInvolvement = "ai" | "mixed" | "human";
+export const AI_INVOLVEMENTS = ["ai", "mixed", "human"] as const;
+export type AiInvolvement = (typeof AI_INVOLVEMENTS)[number];
 export const AI_DISCLOSURE_STAGES = ["idea", "literature", "experiments", "analysis", "writing"] as const;
 export type AiDisclosureStage = (typeof AI_DISCLOSURE_STAGES)[number];
 export interface AiTool { model: string; harness: string | null; contribution: string }
@@ -885,10 +886,9 @@ export interface AlphaXivPublication {
   aiDisclosure: { stages: Record<AiDisclosureStage, AiInvolvement>; tools: AiTool[] };
 }
 export interface AlphaXivPublishOutcome {
-  status: "published" | "rejected" | "in_review" | "editing" | "errored" | "cancelled";
-  url: string | null;
-  reason: string | null;
-  message: string | null;
+  status: string;
+  url?: string;
+  message?: string;
 }
 export interface OpenResearchSettings {
   loggedIn: boolean;
@@ -2732,7 +2732,10 @@ export function createApi(
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ path, sessionId, ...publication }),
     });
-    if (response.status === 401) throw new AlphaXivNotConnectedError();
+    if (response.status === 401) {
+      const message = await json<never>(response).catch((error: unknown) => (error instanceof Error ? error.message : ""));
+      throw new AlphaXivNotConnectedError(message);
+    }
     return json<AlphaXivPublishOutcome>(response);
   };
   const getAlphaXivPapers = (folder: string | null, cursor: string | null, search?: string, signal?: AbortSignal) => {
