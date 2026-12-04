@@ -5410,11 +5410,6 @@ export function ChatPanel({
   const selectModel = (next: Partial<ModelSelection>) => {
     const otherAgent = next.harness !== undefined && (next.harness !== openSession?.harness || (next.profile ?? null) !== (openSession.profile ?? null));
     if (openSession && composerSelection && otherAgent) {
-      // A remote below dashboard protocol 9 has no takeover route.
-      if (busy && runtime.kind === "ssh" && (runtime.session.dashboardProtocol ?? 0) < 9) {
-        setSettingsError(m.chat_takeover_needs_update());
-        return;
-      }
       const agent = { ...composerSelection, ...next };
       const scope = stashKey;
       invalidatePendingRetry();

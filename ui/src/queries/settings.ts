@@ -460,8 +460,7 @@ export const mutUpdateUiState = mutations.define({
     }));
     onSuccess((saved) => ws.setScopedQueryData(options.queryKey, (state) => {
       if (!state || fields.some((field) => state[field] !== shown?.[field])) return state;
-      // An older server drops a field it doesn't know; the choice still holds for this session.
-      return { ...state, ...Object.fromEntries(fields.filter((field) => field in saved).map((field) => [field, saved[field]])) };
+      return { ...state, ...Object.fromEntries(fields.map((field) => [field, saved[field]])) };
     }));
   },
   key: ({ args: [ws] }) => [ws.identity, "ui-state"],
@@ -907,8 +906,8 @@ export const mutRemoveComputeHost = mutations.define({
 
 export const mutAddRemoteHost = mutations.define({
   id: "remote/host-add",
-  async mutate(ws: Workspace, command: string) {
-    const host = await ws.api.addRemoteHost(command);
+  async mutate(ws: Workspace, { command, keepMatched }: { command: string; keepMatched: boolean }) {
+    const host = await ws.api.addRemoteHost(command, keepMatched);
     await ws.queryClient.invalidateQueries(ws.queries.listRemoteHostsQuery());
     return host;
   },

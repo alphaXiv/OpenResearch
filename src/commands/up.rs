@@ -227,6 +227,10 @@ pub async fn run(args: UpArgs) -> Result<()> {
     if let Err(error) = state.remote_sessions.restore().await {
         eprintln!("orx up: {error:#}");
     }
+    if !persistent_host {
+        let remote_sessions = state.remote_sessions.clone();
+        tokio::spawn(async move { remote_sessions.update_saved_remotes().await });
+    }
     state.chat.set_up_port(actual_port);
     end_terminals_with_their_chats(&state);
     {
@@ -1663,9 +1667,22 @@ async fn require_remote_auth(
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
         .map(|value| Sha256::digest(value.as_bytes()));
-    let session = provided
+    let attachment = provided
         .as_ref()
-        .is_some_and(|digest| auth.matches_attachment(digest) || auth.matches_callback(digest));
+        .is_some_and(|digest| auth.matches_attachment(digest));
+    if attachment && path.starts_with("/api/") && path != "/api/health" {
+        let laptop = request
+            .headers()
+            .get(up_remote::BUILD_HEADER)
+            .map(|value| value.to_str().unwrap_or_default());
+        if let Some(refusal) = laptop_build_mismatch(laptop) {
+            return ApiError(StatusCode::CONFLICT, refusal).into_response();
+        }
+    }
+    let session = attachment
+        || provided
+            .as_ref()
+            .is_some_and(|digest| auth.matches_callback(digest));
     if session {
         next.run(request).await
     } else {
@@ -1674,6 +1691,19 @@ async fn require_remote_auth(
             "Remote session authentication required.".into(),
         )
         .into_response()
+    }
+}
+
+fn laptop_build_mismatch(laptop: Option<&str>) -> Option<String> {
+    let ours = crate::updates::current_build_id();
+    match laptop {
+        Some(laptop) if laptop == ours => None,
+        Some(laptop) => Some(format!(
+            "This machine runs OpenResearch {ours}, but the computer opening it runs {laptop}, and they must match. Reconnect to it from that computer to bring them to the same version."
+        )),
+        None => Some(format!(
+            "This machine runs OpenResearch {ours}, newer than the computer opening it. Update OpenResearch on that computer, then reconnect."
+        )),
     }
 }
 
@@ -6085,7 +6115,7 @@ async fn begin_restart(
     } else if state.remote_sessions.list().await.iter().any(|session| {
         matches!(
             session.status,
-            RemoteSessionStatus::Applying | RemoteSessionStatus::Updating
+            RemoteSessionStatus::Applying | RemoteSessionStatus::Restarting
         )
     }) {
         Some("OpenResearch is installing on a remote machine.")
