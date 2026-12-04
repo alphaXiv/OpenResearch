@@ -723,10 +723,14 @@ async fn prepare_remote_session_inner(session: Arc<RemoteSession>, generation: u
         .await;
         return;
     }
-    let (version, build_id) = running.as_ref().map_or_else(
-        || (remote_orx.version.clone(), remote_orx.build_id.clone()),
-        |descriptor| (descriptor.version.clone(), descriptor.build_id.clone()),
-    );
+    let installed_newer =
+        compare_build(&remote_orx.version, remote_orx.build_id.as_deref()) == Build::Newer;
+    let (version, build_id) = match &running {
+        Some(descriptor) if !installed_newer => {
+            (descriptor.version.clone(), descriptor.build_id.clone())
+        }
+        _ => (remote_orx.version.clone(), remote_orx.build_id.clone()),
+    };
     let build = compare_build(&version, build_id.as_deref());
     if build != Build::Same {
         let keep_matched = build == Build::Older && keeps_matched(&host);
@@ -810,13 +814,32 @@ async fn install_matching_build(
     host: &str,
     paths: &RemoteInstallPaths,
 ) -> Result<RemoteOrx> {
+    let probed = probe_remote_orx_path(target, host, &paths.binary).await?;
+    let installed = match &probed {
+        RemoteOrxProbe::Trusted(orx) => Some(orx.clone()),
+        _ => None,
+    };
+    let running = remote_host_status(target, &paths.binary, paths)
+        .await?
+        .map(|running| RemoteOrx {
+            path: paths.binary.clone(),
+            version: running.version,
+            build_id: running.build_id,
+        });
+    if let Some(newer) = installed
+        .iter()
+        .chain(&running)
+        .find(|orx| compare_build(&orx.version, orx.build_id.as_deref()) == Build::Newer)
+    {
+        return Err(crate::error::Error::new(RemoteNewer(laptop_outdated(
+            host,
+            newer.build_id.as_deref(),
+            &newer.version,
+        ))));
+    }
     save_remote_install_paths(target, host, paths).await?;
-    let remote_orx = match probe_remote_orx_path(target, host, &paths.binary).await? {
-        RemoteOrxProbe::Trusted(orx)
-            if compare_build(&orx.version, orx.build_id.as_deref()) == Build::Same =>
-        {
-            orx
-        }
+    let remote_orx = match installed {
+        Some(orx) if compare_build(&orx.version, orx.build_id.as_deref()) == Build::Same => orx,
         _ => install_remote_orx(target, host, paths).await?,
     };
     if compare_build(&remote_orx.version, remote_orx.build_id.as_deref()) != Build::Same {
@@ -838,9 +861,20 @@ async fn outdated_host(
     Ok(remote_host_status(target, &remote_orx.path, paths)
         .await?
         .filter(|running| {
-            compare_build(&running.version, running.build_id.as_deref()) != Build::Same
+            compare_build(&running.version, running.build_id.as_deref()) == Build::Older
         }))
 }
+
+#[derive(Debug)]
+struct RemoteNewer(String);
+
+impl std::fmt::Display for RemoteNewer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for RemoteNewer {}
 
 async fn restart_host(
     target: &SshTarget,
@@ -929,8 +963,14 @@ async fn install_and_connect(
         Ok(result) => result,
         Err(error) => {
             let repair_command = repair_command_for(&error);
+            let newer = error.downcast_ref::<RemoteNewer>().is_some();
             update_session_if_current(&session, generation, |info| {
-                info.status = RemoteSessionStatus::Disconnected;
+                info.status = if newer {
+                    RemoteSessionStatus::NeedsLocalUpdate
+                } else {
+                    RemoteSessionStatus::Disconnected
+                };
+                info.install_paths = None;
                 info.error = Some(error.to_string());
                 info.repair_command = repair_command;
             })
