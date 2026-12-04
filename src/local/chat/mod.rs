@@ -10143,14 +10143,14 @@ impl TurnCtx {
         self.upsert_part_raw(part);
     }
 
-    pub fn pending_steer_sent_as(&self, text: &str) -> Option<SteerMessage> {
+    pub fn pending_steer(&self, sent: impl Fn(&SteerMessage) -> bool) -> Option<SteerMessage> {
         self.host
             .pending_steers
             .lock()
             .unwrap()
             .get(&self.session_id)?
             .iter()
-            .find(|steer| steer.text == text && !self.read_steers.contains(&steer.id))
+            .find(|steer| sent(steer) && !self.read_steers.contains(&steer.id))
             .cloned()
     }
 
