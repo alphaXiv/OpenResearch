@@ -17,9 +17,11 @@ Required proof fields remain required; `#[serde(default)]` is only for optional
 additions. Unknown object fields are tolerated; unknown variants and malformed
 JSON are uncertainty. Read bytes before parsing so I/O errors retain their type.
 
-Older laptops read `orx.db` and never open `store.db`, so a downgraded laptop
-never learns of runs a newer one launched. Any breaking host-disk change keeps
-that fence: older readers must not reach the runs that use it. A new receipt
+Laptops on 0.2.x never open `store.db`, and the import raises the minimum
+reader version of `orx.db`, which a 0.2.x build that checks it then refuses to
+open. A downgraded laptop therefore never learns of runs a newer one launched.
+Any breaking host-disk change keeps that fence: older readers must not reach
+the runs that use it. A new receipt
 filename can introduce a breaking receipt shape only behind that fence; it
 cannot replace a presence-authority file.
 

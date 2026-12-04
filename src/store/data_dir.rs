@@ -79,7 +79,7 @@ pub(crate) fn lifecycle_lock_path_in(config_dir: &Path) -> PathBuf {
     config_dir.join("locks/orx.lifecycle.lock")
 }
 
-pub(crate) fn open_lifecycle_lock_at(
+pub(super) fn open_lifecycle_lock_at(
     path: &std::path::Path,
 ) -> Result<fd_lock::RwLock<std::fs::File>> {
     if let Some(parent) = path.parent() {

@@ -357,7 +357,7 @@ impl Store {
     ) -> Result<Vec<(String, String)>> {
         Ok(run_notices::table
             .filter(run_notices::chat_session_id.eq(chat))
-            .filter(run_notices::kind.ne(super::WATCH_FLAG))
+            .filter(run_notices::kind.ne(super::flags::WATCH_FLAG))
             .filter(run_notices::delivered_at.gt(since))
             .order((run_notices::delivered_at.desc(), run_notices::id.desc()))
             .limit(i64::try_from(limit)?)

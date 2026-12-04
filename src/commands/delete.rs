@@ -2,7 +2,7 @@ use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use crate::error::{anyhow, Context, Result};
+use crate::error::{anyhow, Result};
 use crate::{DeleteArgs, DeleteCommand};
 
 const CONFIRM_DATABASE: &str = "DELETE DATABASE";
@@ -237,10 +237,9 @@ impl DeleteTargets {
                 let importing = dir.join(crate::store::IMPORTING_STORE_FILE);
                 let mut databases = Vec::new();
                 for leftover in [legacy, importing] {
-                    if leftover
-                        .try_exists()
-                        .with_context(|| format!("Could not read {}", leftover.display()))?
-                    {
+                    if leftover.try_exists().map_err(|error| {
+                        anyhow!("Could not read {}: {error}", leftover.display())
+                    })? {
                         databases.push(leftover);
                     }
                 }

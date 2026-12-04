@@ -899,7 +899,7 @@ impl Store {
             chat_turns::table
                 .filter(chat_turns::session_id.eq(chat))
                 .filter(chat_turns::created_at.le(at))
-                .filter(chat_turns::state.eq_any(["preparing", "retrying", "running"])),
+                .filter(chat_turns::state.eq_any(UNFINISHED_TURN_STATES)),
         ))
         .get_result(&mut *self.conn())?)
     }

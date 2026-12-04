@@ -4,7 +4,8 @@ use std::time::Duration;
 use diesel::prelude::*;
 use diesel::sql_types::{Bool, Nullable, Text};
 
-use super::{is_terminal_status, open_lifecycle_lock_at, schema, Store, StoredRun};
+use super::data_dir::open_lifecycle_lock_at;
+use super::{is_terminal_status, schema, Store, StoredRun};
 use crate::error::{anyhow, Context, Result};
 
 pub(crate) const RUN_ARTIFACTS_WAIT: Duration = Duration::from_secs(60);

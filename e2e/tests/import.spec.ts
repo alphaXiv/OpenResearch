@@ -1,13 +1,14 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { FAKE_AGENT } from '../src/orx.ts'
+import { FAKE_AGENT, ORX } from '../src/orx.ts'
 import { expect, test } from '../src/test.ts'
 
 const fixture = path.join(import.meta.dirname, '../fixtures/orx-0.2.32.sql')
 const project = '88ea9225-75bb-466f-8c9d-6818ffc7ad38'
+const baselineChat = `/projects/${project}/tasks/chat_5fea1b94-19f7-4556-be95-35bd67d5a110`
 const clusterChat = `/projects/${project}/tasks/chat_3c2f7a10-6f0e-4b7b-9d55-0a4a6c1e8d21`
 const lostRun =
   'Reason: This run was started by orx 0.2.x, and this version of orx cannot check or stop it, so how it ended is unknown. It may still be running and using its machine. Before running the experiment again, ask the user to look on that machine and stop the run there if it is still going.\n'
@@ -31,6 +32,9 @@ function seedLegacyStore(root: string, change = '') {
   const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { env: { ...process.env, HOME: home } })
   git('init', '-q', '-b', 'main')
   git('commit', '-q', '--allow-empty', '-m', 'Start the project')
+  const settings = path.join(home, '.config', 'openresearch', 'settings.json')
+  mkdirSync(path.dirname(settings), { recursive: true })
+  writeFileSync(settings, JSON.stringify({ acpHarnesses: [{ id: 'acp:502eb726-fe7b-4708-8c00-5d16945193af', name: 'E2E Agent', executable: process.execPath, arguments: [FAKE_AGENT] }] }))
   const data = dataDir(root)
   const sql = readFileSync(fixture, 'utf8').replaceAll('@ROOT@', root).replaceAll('@NODE@', process.execPath).replaceAll('@AGENT@', FAKE_AGENT)
   const db = new DatabaseSync(path.join(data, 'orx.db'))
@@ -70,6 +74,13 @@ test('projects, chats, runs and an unfinished turn survive the move from orx.db 
   expect(fenced).not.toBe(seeded)
   expect(contents(legacy)).toBe(fenced)
   expect(existsSync(path.join(orx.data, 'store.db'))).toBe(true)
+  expect(readFileSync(orx.log, 'utf8')).not.toContain('orx up: imported')
+
+  await page.goto(orx.url)
+  await expect(page).toHaveURL(orx.url + baselineChat)
+  await page.getByRole('button', { name: 'New Chat · imported' }).click()
+  await expect(page.getByRole('heading', { name: 'What should we research?' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Agent and model for this chat: E2E Model' })).toBeVisible()
 
   await page.goto(orx.url + clusterChat)
   await expect(page.getByText('Submitted the cluster sweep.')).toBeVisible()
@@ -77,7 +88,7 @@ test('projects, chats, runs and an unfinished turn survive the move from orx.db 
   await expect(page.getByText('Reporting stopped for the cluster sweep: its log directory cannot be read.')).toBeVisible()
   await expect(page.getByText('I will ask before running the cluster sweep again.')).toBeVisible()
 
-  await page.goto(`${orx.url}/projects/${project}/tasks/chat_5fea1b94-19f7-4556-be95-35bd67d5a110`)
+  await page.goto(orx.url + baselineChat)
   await expect(page.getByText('Run a baseline.', { exact: true }).first()).toBeVisible()
   await expect(page.getByText('Launched the baseline.')).toBeVisible()
   await expect(page.getByText('The baseline finished at loss 0.125.')).toBeVisible()
@@ -94,12 +105,15 @@ test('projects, chats, runs and an unfinished turn survive the move from orx.db 
   await expect(page.getByText('Baseline', { exact: true }).first()).toBeVisible()
   await expect(page.getByText('Cluster sweep', { exact: true }).first()).toBeVisible()
   await expect(page.getByText('Outcome unavailable').first()).toBeVisible()
+  await page.getByText('Cluster sweep', { exact: true }).first().click()
+  await expect(page.getByRole('region', { name: /^Cluster sweep/ }).getByText(lostRun.slice('Reason: '.length).trim())).toBeVisible()
 
   await orx.restart()
-  await page.goto(`${orx.url}/projects/${project}/tasks/chat_5fea1b94-19f7-4556-be95-35bd67d5a110`)
+  await page.goto(orx.url + baselineChat)
   await expect(page.getByText('The loader spends most of its time decoding JPEGs.')).toBeVisible()
-  const search = await (await page.request.get(`${orx.url}/api/search?q=baseline&scope=all`)).json()
-  expect(search.hits.map((hit: { sessionId: string }) => hit.sessionId)).toContain('chat_5fea1b94-19f7-4556-be95-35bd67d5a110')
+  await page.getByRole('navigation', { name: 'Workspace' }).getByRole('button', { name: 'Find in chats' }).click()
+  await page.getByRole('combobox', { name: 'Find in chats' }).fill('baseline')
+  await expect(page.getByRole('listbox', { name: 'Search results' }).getByRole('option').filter({ hasText: 'Launched the baseline.' })).toBeVisible()
   expect(contents(legacy)).toBe(fenced)
 })
 
@@ -111,6 +125,18 @@ for (const [title, seed, refusal] of [
       `${legacy} was last updated by an orx older than 0.2.32 (schema version 1), and this version of orx imports only what orx 0.2.32 writes (schema version 2). Install orx 0.2.32 from https://github.com/alphaXiv/OpenResearch/releases/tag/v0.2.32, start it once so it updates ${legacy}, then install this version again and start it. ${legacy} has not been changed.`,
   ],
   [
+    'an orx.db from an orx 0.2.x before 0.2.32 is refused and left alone',
+    (root: string) => seedLegacyStore(root, 'ALTER TABLE ui_state DROP COLUMN machine_names;'),
+    (legacy: string) =>
+      `${legacy} was last updated by an orx older than 0.2.32 (schema version 2, without the ui_state.machine_names column), and this version of orx imports only what orx 0.2.32 writes (schema version 2). Install orx 0.2.32 from https://github.com/alphaXiv/OpenResearch/releases/tag/v0.2.32, start it once so it updates ${legacy}, then install this version again and start it. ${legacy} has not been changed.`,
+  ],
+  [
+    'an orx.db with a newer schema version is refused and left alone',
+    (root: string) => seedLegacyStore(root, 'PRAGMA user_version = 3;'),
+    (legacy: string) =>
+      `${legacy} was written by an orx newer than 0.2.32 (schema version 3, minimum reader version 1), and this version of orx imports only what orx 0.2.32 writes (schema version 2). Update orx, then start it again. ${legacy} has not been changed.`,
+  ],
+  [
     'an orx.db newer than 0.2.32 is refused and left alone',
     (root: string) => seedLegacyStore(root, "UPDATE store_metadata SET value = 3 WHERE key = 'min_reader_version';"),
     (legacy: string) =>
@@ -120,7 +146,7 @@ for (const [title, seed, refusal] of [
     'an orx.db that is not a database is refused and left alone',
     seedJunkStore,
     (legacy: string) =>
-      `${legacy} is not a database orx can read (file is not a database). It has not been changed. Replace it with a backup copy and start orx again, or run \`orx delete database\` to permanently delete it and start orx empty.`,
+      `${legacy} is not a database orx can read (file is not a database). It has not been changed. Replace it with a backup copy and start orx again, or run \`${ORX} delete database\` in a terminal to permanently delete it and start orx empty. An agent cannot run that command and should hand it to the user.`,
   ],
 ] as const) {
   test(title, async ({ launchOrx }) => {
@@ -132,9 +158,28 @@ for (const [title, seed, refusal] of [
     await expect.poll(() => readFileSync(path.join(root, 'orx.log'), 'utf8').trimEnd().split('\n').at(-1)).toBe(refusal(legacy))
     expect(digest(legacy)).toBe(seeded)
     expect(existsSync(path.join(data, 'store.db'))).toBe(false)
-    rmSync(root, { recursive: true, force: true })
   })
 }
+
+test('an orx.db that was fenced by an import that did not finish is imported', async ({ page, agent, launchOrx }) => {
+  agent.script(lostRun, [{ say: 'I will ask before running the cluster sweep again.' }])
+  const orx = await launchOrx({ seed: (root) => void seedLegacyStore(root, "UPDATE store_metadata SET value = 2 WHERE key = 'min_reader_version';") })
+  expect(readFileSync(orx.log, 'utf8')).not.toContain('orx up: imported')
+  await page.goto(orx.url + clusterChat)
+  await expect(page.getByText('Submitted the cluster sweep.')).toBeVisible()
+  await expect(page.getByText('I will ask before running the cluster sweep again.')).toBeVisible()
+})
+
+test('an empty orx.db is left alone and orx starts empty', async ({ page, launchOrx }) => {
+  const orx = await launchOrx({ seed: (root) => writeFileSync(path.join(dataDir(root), 'orx.db'), '') })
+  const legacy = path.join(orx.data, 'orx.db')
+  expect(readFileSync(orx.log, 'utf8')).toContain(
+    `orx up: ${legacy} has no local_projects table, so it is not an orx 0.2.x database and nothing was imported from it. It has not been changed.`,
+  )
+  expect(statSync(legacy).size).toBe(0)
+  await page.goto(orx.url)
+  await expect(page.getByRole('heading', { name: 'The local-first workspace for research agents' })).toBeVisible()
+})
 
 test('an import replaces a leftover store.db.import and reports the legacy rows it could not bring over', async ({ page, agent, launchOrx }) => {
   agent.script(lostRun, [{ say: 'I will ask before running the cluster sweep again.' }])
@@ -147,7 +192,11 @@ test('an import replaces a leftover store.db.import and reports the legacy rows 
          UPDATE run_monitor_state SET state_json = '[]';
          INSERT INTO project_env_vars (project_id, key, value, created_at) VALUES ('a-deleted-project', 'TOKEN', 'x', 1);
          INSERT INTO flag_wakes (run_id, chat_session_id, flag_id, dedupe, body, created_at) SELECT run_id, chat_session_id, '', 'empty', 'Flag', 1 FROM run_notices;
-         INSERT INTO run_notices (run_id, chat_session_id, kind, dedupe, body, created_at) SELECT run_id, chat_session_id, 'watch_flag', 'old', 'Flag', 1 FROM run_notices;`,
+         INSERT INTO run_notices (run_id, chat_session_id, kind, dedupe, body, created_at) SELECT run_id, chat_session_id, 'watch_flag', 'old', 'Flag', 1 FROM run_notices;
+         PRAGMA foreign_keys = OFF;
+         INSERT INTO run_subscriptions (run_id, chat_session_id, created_at) VALUES ('a-deleted-run', '${clusterChat.split('/').at(-1)}', 1), ('9e4b2d77-5a13-4c0f-b1c8-7d6e3f2a1b90', 'a-deleted-chat', 1);
+         INSERT INTO run_dismissals (run_id, chat_session_id) VALUES ('a-deleted-run', 'a-deleted-chat');
+         INSERT INTO chat_run_wakeups (run_id, chat_session_id, requested_at) VALUES ('a-deleted-run', 'a-deleted-chat', 1);`,
       )
       writeFileSync(path.join(dataDir(root), 'store.db.import'), 'An interrupted import left this behind.')
     },
@@ -155,12 +204,15 @@ test('an import replaces a leftover store.db.import and reports the legacy rows 
   const legacy = path.join(orx.data, 'orx.db')
   const log = readFileSync(path.join(orx.root, 'orx.log'), 'utf8')
   for (const reported of [
-    '1 chat_messages rows have a parts_json that is not valid JSON, and the import used [] in its place',
-    '1 native_invocation_identities rows have a identity_json that is not valid JSON, and the import left those rows out',
-    '1 run_monitor_state rows have a state_json that is not a JSON object, and the import left it empty',
-    '1 project_env_vars rows refer to local_projects rows that were not imported, and the import left those rows out',
-    '1 flag_wakes rows have an empty flag_id, and the import left those rows out',
-    '1 run_notices rows of kind watch_flag carry no flag_id, and the import left those rows out',
+    '1 chat_messages row has a parts_json that is not valid JSON, and the import used [] in its place',
+    '1 native_invocation_identities row has an identity_json that is not valid JSON, and the import left that row out',
+    '1 run_monitor_state row has a state_json that is not a JSON object, and the import left it empty',
+    '1 project_env_vars row refers to local_projects rows that were not imported, and the import left that row out',
+    '1 flag_wakes row has an empty flag_id, and the import left that row out',
+    '1 run_notices row of kind watch_flag carries no flag_id, and the import left that row out',
+    '2 run_subscriptions rows refer to chat_sessions or runs rows that were not imported, and the import left those rows out',
+    '1 run_dismissals row refers to chat_sessions or runs rows that were not imported, and the import left that row out',
+    '1 chat_run_wakeups row refers to chat_sessions or runs rows that were not imported, and the import left that row out',
   ])
     expect(log).toContain(`orx up: imported ${legacy}, where ${reported}. ${legacy} still holds those rows as they were.`)
   expect(existsSync(path.join(orx.data, 'store.db.import'))).toBe(false)
@@ -182,8 +234,13 @@ test('a store.db migrated by a newer orx is refused and left alone', async ({ la
       },
     }),
   ).rejects.toThrow('orx up exited (1) before serving')
-  await expect
-    .poll(() => readFileSync(path.join(orx.root, 'orx.log'), 'utf8').trimEnd().split('\n').at(-1))
-    .toBe(`${store} was written by a newer orx: it has migrations this version does not know (9999). Update orx, then start it again. ${store} has not been changed.`)
+  const refusal = `${store} was written by a newer orx: it has migrations this version does not know (9999). Update orx, then start it again. ${store} has not been changed.`
+  await expect.poll(() => readFileSync(orx.log, 'utf8').trimEnd().split('\n').at(-1)).toBe(refusal)
+  expect(digest(store)).toBe(before)
+
+  const started = orx.cli('projects')
+  expect(started.status).toBe(1)
+  expect(started.stderr.trimEnd()).toMatch(/^OpenResearch server exited \(exit status: 1\)\. See \S+\.log\. Its last message was: /)
+  expect(started.stderr.trimEnd().split('Its last message was: ')[1]).toBe(refusal)
   expect(digest(store)).toBe(before)
 })

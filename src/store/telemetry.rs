@@ -692,7 +692,7 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn recover_terminal_usage(&self, held: &[String]) -> Result<()> {
+    pub(super) fn recover_terminal_usage(&self, held: &[String]) -> Result<()> {
         let leased = self.leased_chats(held)?;
         let turns: Vec<(String, String)> = chat_usage_executions::table
             .inner_join(chat_turns::table.on(chat_turns::id.eq(chat_usage_executions::turn_id)))
@@ -855,7 +855,7 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn stage_telemetry(&self, event_id: &str, payload: &Value) -> Result<()> {
+    fn stage_telemetry(&self, event_id: &str, payload: &Value) -> Result<()> {
         diesel::insert_into(telemetry_pending_events::table)
             .values((
                 telemetry_pending_events::event_id.eq(event_id),

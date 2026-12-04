@@ -1,6 +1,6 @@
 use std::cell::{RefCell, RefMut};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use diesel::connection::{AnsiTransactionManager, SimpleConnection, TransactionManager};
@@ -14,7 +14,7 @@ use diesel_migrations::{embed_migrations, EmbeddedMigrations, MigrationHarness};
 
 use super::data_dir::require_owner;
 use super::{data_dir, import};
-use crate::error::{anyhow, bail, Context, Result};
+use crate::error::{anyhow, bail, Result};
 
 pub(crate) const STORE_FILE: &str = "store.db";
 pub(crate) const IMPORTING_STORE_FILE: &str = "store.db.import";
@@ -70,9 +70,9 @@ pub(crate) fn is_db_locked(error: &crate::error::Error) -> bool {
     })
 }
 
-fn path_text(path: &Path) -> Result<&str> {
+pub(super) fn path_text(path: &Path) -> Result<&str> {
     path.to_str()
-        .ok_or_else(|| anyhow!("The data directory {} is not valid UTF-8.", path.display()))
+        .ok_or_else(|| anyhow!("{} is not valid UTF-8.", path.display()))
 }
 
 pub(super) fn read_only_uri(db: &Path) -> Result<String> {
@@ -81,14 +81,22 @@ pub(super) fn read_only_uri(db: &Path) -> Result<String> {
     Ok(format!("{uri}?mode=ro"))
 }
 
+pub(super) fn because<E>(failed: String, error: E) -> crate::error::Error
+where
+    E: Into<crate::error::Error> + std::fmt::Display,
+{
+    let message = format!("{failed}: {error}");
+    error.into().context(message)
+}
+
 pub(super) fn establish(url: &str, path: &Path) -> Result<SqliteConnection> {
-    let mut conn = SqliteConnection::establish(url)
-        .with_context(|| format!("Could not open {}", path.display()))?;
+    let unopened = || format!("Could not open {}", path.display());
+    let mut conn = SqliteConnection::establish(url).map_err(|error| because(unopened(), error))?;
     conn.batch_execute(&format!(
         "PRAGMA busy_timeout = {}; PRAGMA foreign_keys = ON;",
         BUSY_TIMEOUT.as_millis()
     ))
-    .with_context(|| format!("Could not open {}", path.display()))?;
+    .map_err(|error| because(unopened(), error))?;
     Ok(conn)
 }
 
@@ -100,13 +108,23 @@ pub(super) fn connect(path: &Path) -> Result<SqliteConnection> {
     while let Err(error) = conn.batch_execute("PRAGMA journal_mode = WAL") {
         let remaining = BUSY_TIMEOUT.saturating_sub(opened_at.elapsed());
         let error = crate::error::Error::from(error);
-        if remaining.is_zero() || !is_db_locked(&error) {
-            return Err(error).with_context(|| {
-                format!(
-                    "Could not prepare the database at {}. Try again.",
-                    path.display()
-                )
-            });
+        if !is_db_locked(&error) {
+            return Err(
+                import::not_a_database(path, &error.to_string()).unwrap_or_else(|| {
+                    because(
+                        format!("Could not prepare the database at {}", path.display()),
+                        error,
+                    )
+                }),
+            );
+        }
+        if remaining.is_zero() {
+            let cause = format!(
+                "Could not prepare the database at {}: {error}. Another program has it open. \
+                 Try again.",
+                path.display()
+            );
+            return Err(error.context(cause));
         }
         std::thread::sleep(delay.min(remaining));
         delay = (delay * 2).min(Duration::from_millis(50));
@@ -195,7 +213,7 @@ impl Store {
         let db = dir.join(STORE_FILE);
         let exists = db
             .try_exists()
-            .with_context(|| format!("Could not read {}", db.display()))?;
+            .map_err(|error| anyhow!("Could not read {}: {error}", db.display()))?;
         if !exists {
             return Self::open_at(dir);
         }
@@ -214,9 +232,7 @@ impl Store {
         }
         crate::paths::create_dir_all(&dir.join("run-logs"))?;
         let db = dir.join(STORE_FILE);
-        let mut migrated = MIGRATED.lock().map_err(|_| {
-            anyhow!("internal: the store's migration guard was poisoned by a panic")
-        })?;
+        let mut migrated = MIGRATED.lock().unwrap_or_else(PoisonError::into_inner);
         let fresh = !migrated.contains(&dir);
         if fresh {
             import::prepare(&dir)?;

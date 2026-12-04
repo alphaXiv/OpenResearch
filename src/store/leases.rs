@@ -1,11 +1,12 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::data_dir::data_dir_move_lock_path;
-use super::{open_lifecycle_lock_at, Store};
-use crate::error::{anyhow, Result};
+use super::data_dir::open_lifecycle_lock_at;
+use super::Store;
+use crate::error::Result;
 
 pub(crate) const CHAT_TURN_LEASE_TTL: Duration = Duration::from_secs(60);
 const CHAT_SUBSCRIPTION_CLAIM_TTL: Duration = Duration::from_secs(60);
@@ -36,9 +37,7 @@ fn expire_turn_leases(leases: &mut Leases, held: &[String]) {
 
 impl Store {
     fn leases<T>(&self, read: impl FnOnce(&mut Leases) -> T) -> Result<T> {
-        let mut all = LEASES
-            .lock()
-            .map_err(|_| anyhow!("internal: the chat lease table was poisoned by a panic"))?;
+        let mut all = LEASES.lock().unwrap_or_else(PoisonError::into_inner);
         Ok(read(all.entry(self.data_dir.clone()).or_default()))
     }
 
@@ -51,7 +50,7 @@ impl Store {
         })
     }
 
-    pub(crate) fn leased_chats(&self, held: &[String]) -> Result<Vec<String>> {
+    pub(super) fn leased_chats(&self, held: &[String]) -> Result<Vec<String>> {
         self.leases(|leases| {
             expire_turn_leases(leases, held);
             leases.turns.keys().cloned().collect()

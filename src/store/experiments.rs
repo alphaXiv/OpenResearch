@@ -20,17 +20,19 @@ impl Store {
         use schema::local_experiments;
         let tx = self.begin_immediate()?;
         let monitor = match &e.parent_experiment_id {
-            Some(parent) => local_experiments::table
-                .find(parent)
-                .select(local_experiments::run_monitor_json)
-                .first::<Option<serde_json::Value>>(&mut *self.conn())
-                .optional()?
-                .flatten(),
+            Some(parent) => self.experiment_monitor_settings(parent)?,
             None => None,
         };
         diesel::insert_into(local_experiments::table)
             .values((e, local_experiments::run_monitor_json.eq(monitor)))
-            .execute(&mut *self.conn())?;
+            .execute(&mut *self.conn())
+            .map_err(|error| {
+                super::projects::project_deleted(
+                    &e.project_id,
+                    "the experiment was not created",
+                    error,
+                )
+            })?;
         tx.commit()
     }
 

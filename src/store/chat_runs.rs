@@ -30,7 +30,7 @@ pub struct StoredChatShownRun {
 
 const UNSETTLED_RUN: &str = "(status NOT IN ('done', 'failed', 'cancelled', 'lost')
      OR cancel_unconfirmed IS NOT NULL
-     OR contact ->> '$.type' = 'stopping')";
+     OR json_extract(contact, '$.type') = 'stopping')";
 
 const OPEN_FLAG: &str = "(f.kind = 'flag' AND r.cancel_requested = 0
      AND NOT EXISTS (SELECT 1 FROM run_monitor_events c WHERE c.run_id = r.id AND c.kind = 'choice'

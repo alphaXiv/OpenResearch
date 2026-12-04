@@ -8,7 +8,7 @@ use diesel::sql_types::{BigInt, Bool, Jsonb, Nullable, Text};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-pub const WATCH_FLAG: &str = "watch_flag";
+pub(super) const WATCH_FLAG: &str = "watch_flag";
 pub(crate) const FLAG_DELIVERY_UNCONFIRMED: &str =
     "The chat turn was accepted without confirming that the flag reached the agent";
 

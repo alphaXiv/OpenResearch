@@ -483,9 +483,8 @@ impl Store {
         tex_path: &str,
         link: &OverleafLink,
     ) -> Result<()> {
-        use diesel::upsert::excluded;
         use schema::overleaf_links as o;
-        diesel::insert_into(o::table)
+        diesel::replace_into(o::table)
             .values((
                 o::project_id.eq(project_id),
                 o::tex_path.eq(tex_path),
@@ -495,16 +494,10 @@ impl Store {
                 o::baseline.eq(serde_json::to_value(&link.baseline)?),
                 o::root.eq(&link.root),
             ))
-            .on_conflict((o::project_id, o::tex_path))
-            .do_update()
-            .set((
-                o::overleaf_project_id.eq(excluded(o::overleaf_project_id)),
-                o::host.eq(excluded(o::host)),
-                o::head.eq(excluded(o::head)),
-                o::baseline.eq(excluded(o::baseline)),
-                o::root.eq(excluded(o::root)),
-            ))
-            .execute(&mut *self.conn())?;
+            .execute(&mut *self.conn())
+            .map_err(|error| {
+                project_deleted(project_id, "the Overleaf link was not saved", error)
+            })?;
         Ok(())
     }
 
@@ -523,6 +516,20 @@ impl Store {
                 .execute(&mut *self.conn())?;
         }
         tx.commit()
+    }
+}
+
+pub(super) fn project_deleted(
+    id: &str,
+    lost: &str,
+    error: diesel::result::Error,
+) -> crate::error::Error {
+    use diesel::result::{DatabaseErrorKind, Error};
+    match error {
+        Error::DatabaseError(DatabaseErrorKind::ForeignKeyViolation, _) => {
+            crate::local::resolve::not_found(format!("Project {id} was deleted, so {lost}."))
+        }
+        error => error.into(),
     }
 }
 

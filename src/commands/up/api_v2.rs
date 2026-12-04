@@ -1162,14 +1162,13 @@ async fn cleanup(State(api): State<Arc<Api>>, Path(id): Path<String>) -> ApiResu
             "This run never started, so there is nothing to clean up".into(),
         )
     })?;
-    if matches!(&handle, Handle::Legacy { descriptor }
-        if !matches!(descriptor.kind.as_str(), "ssh_job" | "slurm_job"))
-    {
+    if matches!(handle, Handle::Legacy { .. }) {
         return Err(ApiError(
             StatusCode::CONFLICT,
             format!(
-                "Run {id} was started by orx 0.2.x, and this version of orx cannot clean up \
-                 what 0.2.x left for it. Nothing was removed."
+                "Run {id} was not launched by this version of orx: it came from orx 0.2.x or \
+                 is the demo's example run. This version cannot clean up after it, and nothing \
+                 was removed."
             ),
         ));
     }

@@ -7,7 +7,7 @@ import { expect, type Page } from '@playwright/test'
 import type { Agent } from './agent.ts'
 import type { Outside } from './outside.ts'
 
-const ORX = process.env.ORX_E2E_BINARY!
+export const ORX = process.env.ORX_E2E_BINARY!
 export const FAKE_AGENT = path.join(import.meta.dirname, 'fake-agent.ts')
 const FAKE_SSH = path.join(import.meta.dirname, 'fake-ssh.ts')
 export const SPEEDUP = 20
@@ -120,6 +120,7 @@ export async function startOrx({ agent, outside, claude, env: extra = {}, ownBui
     root,
     log,
     pid: () => child?.pid,
+    cli: (...args: string[]) => spawnSync(binary, ['--no-telemetry', ...args], { env, encoding: 'utf8' }),
     config: path.join(env.XDG_CONFIG_HOME, 'openresearch'),
     data: path.join(env.XDG_DATA_HOME, 'openresearch'),
     agentLog: env.ORX_E2E_AGENT_LOG,

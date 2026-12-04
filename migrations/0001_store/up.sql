@@ -250,7 +250,7 @@ CREATE TABLE runs (
 CREATE INDEX idx_runs_unsettled ON runs(chat_session_id, id)
     WHERE status NOT IN ('done', 'failed', 'cancelled', 'lost')
        OR cancel_unconfirmed IS NOT NULL
-       OR contact ->> '$.type' = 'stopping';
+       OR json_extract(contact, '$.type') = 'stopping';
 CREATE INDEX idx_runs_experiment ON runs(experiment_id, created_at);
 CREATE INDEX idx_runs_chat ON runs(chat_session_id, created_at);
 CREATE INDEX idx_runs_project ON runs(project_id, created_at);

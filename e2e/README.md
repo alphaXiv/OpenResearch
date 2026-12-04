@@ -24,8 +24,9 @@ pnpm --dir e2e report                 # the last run's traces and logs
 ORX_E2E_KEEP=1 node e2e/run.ts        # keep each server's /tmp/orx-e2e-* sandbox
 ```
 
-Each test's report carries `browser.log`, `orx.log`, `agent.log` (every ACP message) and
-`outside.log`. A failed test keeps its own server's sandbox.
+Each test that opens a page carries `browser.log`, `orx.log`, `agent.log` (every ACP message)
+and `outside.log` in its report. A server from `launchOrx()` adds `launched orx.log`, or
+`refused orx.log` when it exited before serving. A failed test keeps its own server's sandbox.
 
 ## Writing a spec
 
@@ -36,6 +37,9 @@ Import `test`, `expect`, `send` and `composer` from `src/test.ts`.
   onboarding or a restart takes a server of its own from `launchOrx()`.
   `launchOrx({ appWindow: true })` starts it as the desktop window does, `orx up --app-window`
   with the test holding its stdin, so the browser page stands in for the window's.
+  `launchOrx({ seed })` calls `seed(root)` on the new sandbox before the server's first start,
+  for a test that needs files from an earlier orx in place: `tests/import.spec.ts` writes an
+  `orx.db` there. A start that orx refuses rejects with `orx up exited (1) before serving`.
 - **Script the agent before the prompt.** `agent.script(match, steps)` plays `steps` for the
   next prompt containing `match`: `say`, `think`, `run` (a shell command through orx's terminal),
   `hold` and `exit`. A test fails if a script went unused or a prompt matched none.
