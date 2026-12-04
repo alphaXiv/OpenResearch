@@ -45,6 +45,10 @@ fn fixed_prompts() -> Vec<(String, String)> {
             "compaction system prompt",
             super::chat::COMPACT_SYSTEM_PROMPT,
         ),
+        (
+            "director compaction system prompt",
+            super::chat::DIRECTOR_COMPACT_SYSTEM_PROMPT,
+        ),
         ("starter system prompt", super::starter::SYSTEM_PROMPT),
     ]
     .map(|(label, text)| (label.into(), text.into()))
