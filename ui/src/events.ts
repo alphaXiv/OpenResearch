@@ -310,6 +310,8 @@ export function createEvents(client: WorkspaceClient) {
             emitChat({ type: "reconnected" });
             emitProjectActivityEvent();
             if (needsRepair) emitHarnessAuth({ harness: "*", authState: "unknown" });
+          } else {
+            ref.current.onReconnect?.();
           }
           hasOpened.current = true;
           needsRepair = true;

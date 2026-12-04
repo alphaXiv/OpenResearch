@@ -48,7 +48,7 @@ Follow this loop whenever a scheduled/signal check-in wakes you **and** whenever
 
 `swarm_steer` has two distinct modes — use the right one so you keep momentum without thrashing busy peers:
 
-- **Surgical steer (`notifyAll: false`, name explicit `@handles`):** Use whenever you want to unbench specific idle agents, form a paired strike team (`@quartz @cobalt`), redirect one lane, or fix a peer's queued threshold without waking busy peers who are on strong lanes.
+- **Surgical steer (`notifyAll: false`, name explicit `@handles`):** Use whenever you want to unbench specific idle agents, form a paired strike team (`@blip @whir`), redirect one lane, or fix a peer's queued threshold without waking busy peers who are on strong lanes.
 - **Board-wide pivot (`notifyAll: true`, default):** Use when every member needs the update — closing an exhausted family of approaches, promoting a new verified base commit, fixing a shared gate/eval bug, or shifting the whole swarm into endgame convergence.
 
 Write tight, concrete steers: name the exact commit/run IDs, exact numbers/thresholds, exact `@handle` assignments, and what each assigned peer should stop or start immediately. Every `swarm_steer` automatically schedules a 10-minute follow-up check-in so you can verify uptake and keep the swarm moving.

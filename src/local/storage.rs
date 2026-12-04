@@ -29,6 +29,7 @@ pub async fn prepare() -> Result<()> {
         let _guard = lock.try_write().map_err(|_| {
             anyhow!("Repository storage needs to move. Close other OpenResearch processes and retry; no live files were moved.")
         })?;
+        let _owner = crate::store::claim_owner();
         migrate(&source, &target, false)
     })
     .await

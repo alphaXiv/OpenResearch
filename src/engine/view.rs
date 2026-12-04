@@ -1419,6 +1419,9 @@ pub(crate) fn edit_chart(markup: &str, block: usize, edit: ChartEdit) -> Result<
 
 impl From<crate::error::Error> for Refusal {
     fn from(error: crate::error::Error) -> Self {
+        if error.is::<crate::local::resolve::NotFound>() {
+            return Self::Missing(error.to_string());
+        }
         Self::Failed(format!("{error:#}"))
     }
 }
@@ -1467,14 +1470,7 @@ fn experiment_of(
     store: &crate::store::Store,
     id: &str,
 ) -> Result<crate::local::model::LocalExperiment, Refusal> {
-    store
-        .get_local_experiment(id)?
-        .ok_or_else(|| Refusal::Missing(format!("Experiment {id} not found.")))
-}
-
-pub(crate) fn raw_etag(store: &crate::store::Store, id: &str) -> Result<String, Refusal> {
-    experiment_of(store, id)?;
-    Ok(etag(store.run_monitor_json(id)?.as_deref()))
+    Ok(crate::local::resolve::resolve_experiment(store, id)?)
 }
 
 pub(crate) fn described(store: &crate::store::Store, id: &str) -> Result<Value, Refusal> {
@@ -1683,9 +1679,7 @@ pub(crate) fn check(
     folded: Option<&orx_signals::Snapshot>,
     source: &Source,
 ) -> Result<Value, Refusal> {
-    let row = store
-        .get_run(run)?
-        .ok_or_else(|| Refusal::Missing(format!("Run {run} not found.")))?;
+    let row = crate::local::resolve::resolve_run(store, run)?;
     let experiment = &row.experiment_id;
     let saved = stored(experiment, store.run_monitor_json(experiment)?.as_deref())?;
     let (markup, name, fix) = match markup {

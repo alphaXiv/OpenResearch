@@ -815,13 +815,13 @@ where
     let run_id = uuid::Uuid::new_v4().to_string();
     let launch = backend.prepare(args, &source, &run_id, &command).await?;
 
-    let chat_session = args.launching_chat_session();
+    let chat_session = args.chat_session_id.clone();
     let chat_harness = match &chat_session {
         Some(session) => store.get_chat_session(session)?.map(|chat| chat.harness),
         None => None,
     };
     let identity = args.invocation_identity()?;
-    let report = (!args.telemetry_suppressed && backend_id != "openresearch")
+    let report = (backend_id != "openresearch")
         .then(|| {
             crate::telemetry::pending_event_payload(
                 "experiment_finished",

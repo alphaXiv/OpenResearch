@@ -170,3 +170,24 @@ pub(super) async fn reset(
     }
     Ok(Json(json!({ "outcome": outcome })))
 }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct AntigravityInvocation {
+    payload: Value,
+    execution_id: Option<String>,
+}
+
+pub(super) async fn record_antigravity_invocation(
+    Json(invocation): Json<AntigravityInvocation>,
+) -> ApiResult {
+    blocking_api(move || {
+        crate::commands::mcp::record_post_invocation(
+            &Store::open()?,
+            &invocation.payload,
+            invocation.execution_id.as_deref(),
+        )?;
+        Ok(Json(json!({})))
+    })
+    .await
+}

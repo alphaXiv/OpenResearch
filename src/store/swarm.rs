@@ -280,7 +280,9 @@ pub fn parse_mentions(body: &str, member_names: &[String]) -> Vec<String> {
                 }
                 if end > start {
                     let token = body[start..end].to_ascii_lowercase();
-                    if (token == "all" || known.contains(&token)) && seen.insert(token.clone()) {
+                    if (token == "all" || token == "operator" || known.contains(&token))
+                        && seen.insert(token.clone())
+                    {
                         found.push(token);
                     }
                     i = end;

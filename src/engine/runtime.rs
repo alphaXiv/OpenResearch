@@ -1509,7 +1509,7 @@ impl Runtime {
 #[async_trait]
 impl Commands for Runtime {
     async fn run(&self, args: crate::ExpRunArgs, admission: Box<dyn Send>) -> Result<String> {
-        let chat_session = args.launching_chat_session();
+        let chat_session = args.chat_session_id.clone();
         let (durable, inserted) = tokio::sync::oneshot::channel::<()>();
         let submitted = crate::compute::submit(&args, |mut submission| async move {
             if submission.launch.kind == "ssh_job" {
