@@ -103,8 +103,10 @@ impl Store {
                 }
             }
             (None, None) if !only_if_missing => {
-                diesel::delete(env_var_descriptions::table.filter(env_var_descriptions::key.eq(key)))
-                    .execute(&mut *self.conn())?;
+                diesel::delete(
+                    env_var_descriptions::table.filter(env_var_descriptions::key.eq(key)),
+                )
+                .execute(&mut *self.conn())?;
             }
             (None, None) => {}
         }

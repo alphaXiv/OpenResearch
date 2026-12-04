@@ -1,10 +1,12 @@
 use super::flags::Exists;
 use super::rows::RunRow;
-use super::schema::{chat_sessions, runs, ui_state, watch_auth_refusals, watch_counts, watch_look_runs, watch_looks};
+use super::schema::{
+    chat_sessions, runs, ui_state, watch_auth_refusals, watch_counts, watch_look_runs, watch_looks,
+};
 use super::*;
 use diesel::prelude::*;
-use diesel::OptionalExtension;
 use diesel::sql_types::{BigInt, Nullable, Text};
+use diesel::OptionalExtension;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
@@ -378,7 +380,10 @@ impl Store {
         )
         .bind::<Text, _>(run_id)
         .load::<Company>(&mut *self.conn())?;
-        Ok(rows.into_iter().map(|row| (row.look_id, row.label)).collect())
+        Ok(rows
+            .into_iter()
+            .map(|row| (row.look_id, row.label))
+            .collect())
     }
 
     pub(crate) fn run_watch_version(&self, run_id: &str) -> Result<String> {

@@ -4,8 +4,7 @@ use diesel::OptionalExtension;
 use serde_json::Value;
 
 use super::schema::{
-    chat_sessions, chat_turns, swarm_members, swarm_mentions, swarm_posts, swarm_run_posts,
-    swarms,
+    chat_sessions, chat_turns, swarm_members, swarm_mentions, swarm_posts, swarm_run_posts, swarms,
 };
 use super::*;
 

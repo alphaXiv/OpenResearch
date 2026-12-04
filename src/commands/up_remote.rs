@@ -2457,12 +2457,11 @@ fn validated_roots(paths: &RemoteInstallPaths) -> Result<(String, String, String
         return Err(anyhow!("OpenResearch binary must end in /bin/orx"));
     }
     let cargo = posix_parent(cargo);
-    let data = storage_root(&paths.database, crate::store::STORE_FILE, "Database").or_else(
-        |error| {
+    let data =
+        storage_root(&paths.database, crate::store::STORE_FILE, "Database").or_else(|error| {
             storage_root(&paths.database, crate::store::LEGACY_STORE_FILE, "Database")
                 .map_err(|_| error)
-        },
-    )?;
+        })?;
     let cache = storage_root(&paths.cache, "repos", "Repository storage path")?;
     Ok((cargo, data, cache))
 }

@@ -16,12 +16,11 @@ Required proof fields remain required; `#[serde(default)]` is only for optional
 additions. Unknown object fields are tolerated; unknown variants and malformed
 JSON are uncertainty. Read bytes before parsing so I/O errors retain their type.
 
-Any breaking host-disk change also raises the database `min_reader_version`.
-Every launching laptop checks that floor before migrations, which fences its
-run-directory readers after a downgrade. New binaries cannot fence an already
-running or shipped 0.2.x writer: database changes remain additive while those
-writers may exist. A new receipt filename can introduce a breaking receipt
-shape only alongside that floor; it cannot replace a presence-authority file.
+Older laptops read `orx.db` and never open `store.db`, so a downgraded laptop
+never learns of runs a newer one launched. Any breaking host-disk change keeps
+that fence: older readers must not reach the runs that use it. A new receipt
+filename can introduce a breaking receipt shape only behind that fence; it
+cannot replace a presence-authority file.
 
 After release, exercise the actual shipped reader and wrapper. A new control cannot require an old wrapper to understand it.
 

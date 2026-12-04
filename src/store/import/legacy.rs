@@ -799,7 +799,8 @@ pub(super) fn upgrade(conn: &Connection) -> Result<()> {
                 rusqlite::Error::SqliteFailure(_, Some(message))
                     if message.starts_with("duplicate column name:")
             ) {
-                return Err(error).with_context(|| format!("Could not apply database update {ddl}"));
+                return Err(error)
+                    .with_context(|| format!("Could not apply database update {ddl}"));
             }
         }
     }

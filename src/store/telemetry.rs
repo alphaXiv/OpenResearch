@@ -462,7 +462,12 @@ impl Store {
             .is_some_and(|baseline| &baseline.usage == total))
     }
 
-    fn mark_sample_complete(&self, execution_id: &str, sample_id: &str, complete: bool) -> Result<()> {
+    fn mark_sample_complete(
+        &self,
+        execution_id: &str,
+        sample_id: &str,
+        complete: bool,
+    ) -> Result<()> {
         diesel::update(
             chat_usage_samples::table
                 .filter(chat_usage_samples::execution_id.eq(execution_id))
@@ -738,7 +743,10 @@ impl Store {
                     native_usage_totals::native_scope.eq(native_scope),
                     native_usage_totals::totals_json.eq(&totals),
                 ))
-                .on_conflict((native_usage_totals::harness, native_usage_totals::native_scope))
+                .on_conflict((
+                    native_usage_totals::harness,
+                    native_usage_totals::native_scope,
+                ))
                 .do_update()
                 .set(native_usage_totals::totals_json.eq(&totals))
                 .execute(&mut *self.conn())?;
@@ -1191,7 +1199,8 @@ impl Store {
         .get_result::<ReportedModel>(&mut *self.conn())
         .optional()?;
         Ok(latest.and_then(|latest| {
-            let (attribution, _) = chat_attribution(&latest.harness, Some(&latest.model), true, None);
+            let (attribution, _) =
+                chat_attribution(&latest.harness, Some(&latest.model), true, None);
             (attribution == "exact").then_some(latest.model)
         }))
     }

@@ -214,7 +214,10 @@ impl Store {
         let mut leases = self.leases()?;
         let subscriptions = &mut leases.get().subscriptions;
         let key = (subscriber.to_owned(), target.to_owned());
-        if subscriptions.get(&key).is_some_and(|lease| lease.token == token) {
+        if subscriptions
+            .get(&key)
+            .is_some_and(|lease| lease.token == token)
+        {
             subscriptions.remove(&key);
             return Ok(true);
         }

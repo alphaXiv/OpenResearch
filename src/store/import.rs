@@ -22,7 +22,12 @@ fn sidecars(path: &Path) -> [PathBuf; 4] {
         name.push(suffix);
         PathBuf::from(name)
     };
-    [path.to_owned(), with("-wal"), with("-shm"), with("-journal")]
+    [
+        path.to_owned(),
+        with("-wal"),
+        with("-shm"),
+        with("-journal"),
+    ]
 }
 
 fn remove_with_sidecars(path: &Path) -> Result<()> {

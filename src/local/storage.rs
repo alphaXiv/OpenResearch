@@ -294,7 +294,12 @@ fn scan(
             &database,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
         )
-        .with_context(|| format!("Could not open {} to find project folders", database.display()))?;
+        .with_context(|| {
+            format!(
+                "Could not open {} to find project folders",
+                database.display()
+            )
+        })?;
         let mut projects = connection.prepare("SELECT repo_path FROM local_projects")?;
         for path in projects.query_map([], |row| row.get::<_, String>(0))? {
             let path = path?;

@@ -1,7 +1,9 @@
 use diesel::prelude::*;
 use serde_json::Value;
 
-use super::schema::{chat_messages, chat_sessions, chat_turns, local_experiments, local_projects, runs};
+use super::schema::{
+    chat_messages, chat_sessions, chat_turns, local_experiments, local_projects, runs,
+};
 use super::{StoredChatMessage, StoredChatSession, StoredChatTurn, StoredRun};
 use crate::error::{Context, Result};
 use crate::local::model::{LocalExperiment, LocalProject};

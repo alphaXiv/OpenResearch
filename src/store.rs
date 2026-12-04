@@ -5,10 +5,10 @@ mod flags;
 mod import;
 mod leases;
 mod open;
-mod rows;
 mod report;
+mod rows;
 pub(crate) mod schema;
-pub(crate) use rows::{jsonb, jsonb_opt, json_text};
+pub(crate) use rows::{json_text, jsonb, jsonb_opt};
 pub(crate) mod search;
 mod swarm;
 mod telemetry;
@@ -20,10 +20,9 @@ pub(crate) use flags::{
     flag_ask_dedupe, Chosen, FlagChoice, FlagEvent, FlagNotice, NewFlag, Raise,
     FLAG_DELIVERY_UNCONFIRMED, WATCH_FLAG,
 };
-pub(crate) use import::LEGACY_RUN_LOST;
 pub(crate) use leases::CHAT_TURN_LEASE_TTL;
-pub(crate) use open::{is_db_locked, BUSY_TIMEOUT, LEGACY_STORE_FILE, STORE_FILE};
-pub use open::{Store, Transaction};
+pub use open::Store;
+pub(crate) use open::{is_db_locked, LEGACY_STORE_FILE, STORE_FILE};
 pub(crate) use report::{ChatReport, ReportOutcome, ReportTaken};
 pub use swarm::{
     StoredSwarm, StoredSwarmMember, StoredSwarmPost, SwarmAgentConfig, SwarmConfig, SwarmPostMeta,
@@ -711,8 +710,6 @@ const RESTART_RETRY_SQL: &str =
 
 const UNFINISHED_TURN_STATES: [&str; 3] = ["preparing", "retrying", "running"];
 
-
-
 pub(crate) const RUN_ARTIFACTS_WAIT: Duration = Duration::from_secs(60);
 pub(crate) const RUN_ARTIFACTS_POLL: Duration = Duration::from_millis(250);
 const ORPHAN_PASS_BUDGET: Duration = Duration::from_secs(5);
@@ -996,10 +993,10 @@ impl Store {
 
     pub fn announcement_dismissed(&self, id: &str) -> Result<bool> {
         use schema::dismissed_announcements;
-        Ok(diesel::select(diesel::dsl::exists(
-            dismissed_announcements::table.find(id),
-        ))
-        .get_result(&mut *self.conn())?)
+        Ok(
+            diesel::select(diesel::dsl::exists(dismissed_announcements::table.find(id)))
+                .get_result(&mut *self.conn())?,
+        )
     }
 
     pub fn set_run_banner(&self, level: RunBannerLevel) -> Result<()> {
@@ -1551,10 +1548,7 @@ impl Store {
                 "This run is still active. Stop it before dismissing it.",
             ));
         }
-        let Ok(contact) = contact
-            .map(serde_json::from_value::<Contact>)
-            .transpose()
-        else {
+        let Ok(contact) = contact.map(serde_json::from_value::<Contact>).transpose() else {
             return Ok(RunDismissal::Refused(
                 "This run's process state was written by a newer orx, so this one cannot tell whether its processes have stopped. Update orx before dismissing it.",
             ));
@@ -1688,11 +1682,13 @@ impl Store {
 
     pub fn unsubscribe_chat(&self, subscriber: &str, target: &str) -> Result<bool> {
         use schema::chat_subscriptions as s;
-        Ok(
-            diesel::delete(s::table.find((subscriber, target)).filter(s::paused.eq(false)))
-                .execute(&mut *self.conn())?
-                == 1,
+        Ok(diesel::delete(
+            s::table
+                .find((subscriber, target))
+                .filter(s::paused.eq(false)),
         )
+        .execute(&mut *self.conn())?
+            == 1)
     }
 
     pub fn list_chat_subscriptions(
@@ -2731,9 +2727,7 @@ impl Store {
             .select((run_jobs::attempts, run_jobs::last_error))
             .first::<(i64, Option<String>)>(&mut *self.conn())
             .optional()?
-            .map(|(attempts, error)| {
-                (attempts >= i64::from(LOG_COLLECTION_FAILED_AFTER), error)
-            }))
+            .map(|(attempts, error)| (attempts >= i64::from(LOG_COLLECTION_FAILED_AFTER), error)))
     }
 
     pub(crate) fn due_log_collections(&self, limit: usize) -> Result<Vec<String>> {
@@ -2896,8 +2890,12 @@ impl Store {
         diesel::update(host_roots::table.find(key))
             .set(host_roots::sweep_due_at.eq(None::<i64>))
             .execute(&mut *self.conn())?;
-        diesel::delete(host_roots::table.find(key).filter(host_roots::state.is_null()))
-            .execute(&mut *self.conn())?;
+        diesel::delete(
+            host_roots::table
+                .find(key)
+                .filter(host_roots::state.is_null()),
+        )
+        .execute(&mut *self.conn())?;
         tx.commit()
     }
 
@@ -2944,8 +2942,7 @@ impl Store {
         diesel::delete(schema::runs::table.filter(schema::runs::project_id.eq(id)))
             .execute(&mut *self.conn())?;
         diesel::delete(
-            schema::local_experiments::table
-                .filter(schema::local_experiments::project_id.eq(id)),
+            schema::local_experiments::table.filter(schema::local_experiments::project_id.eq(id)),
         )
         .execute(&mut *self.conn())?;
         diesel::delete(schema::local_projects::table.find(id)).execute(&mut *self.conn())?;
@@ -4214,9 +4211,10 @@ impl Store {
         turn: &StoredChatTurn,
     ) -> Result<ChatTurnAdmission> {
         use schema::{chat_sessions, chat_steer_receipts, chat_turns};
-        let session_exists: bool =
-            diesel::select(diesel::dsl::exists(chat_sessions::table.find(&turn.session_id)))
-                .get_result(&mut *self.conn())?;
+        let session_exists: bool = diesel::select(diesel::dsl::exists(
+            chat_sessions::table.find(&turn.session_id),
+        ))
+        .get_result(&mut *self.conn())?;
         if !session_exists {
             return Err(anyhow!("chat session not found"));
         }
@@ -4922,7 +4920,13 @@ impl Store {
         let row: Option<(String, String, String, serde_json::Value, String)> = o::table
             .filter(o::project_id.eq(project_id))
             .filter(o::tex_path.eq(tex_path))
-            .select((o::overleaf_project_id, o::host, o::head, o::baseline, o::root))
+            .select((
+                o::overleaf_project_id,
+                o::host,
+                o::head,
+                o::baseline,
+                o::root,
+            ))
             .first(&mut *self.conn())
             .optional()?;
         Ok(row.map(
@@ -5416,7 +5420,6 @@ pub enum ChatTurnAdmission {
     Existing(Box<StoredChatTurn>),
     Conflict,
 }
-
 
 const TOP_LEVEL_CHATS: &str = "side_parent_session_id IS NULL
      AND delegate_parent_id IS NULL
@@ -6461,7 +6464,16 @@ impl Store {
                 .load(&mut *self.conn())?;
             rows.into_iter()
                 .map(
-                    |(id, run_id, chat_session_id, kind, dedupe, body, created_at, client_turn_id)| {
+                    |(
+                        id,
+                        run_id,
+                        chat_session_id,
+                        kind,
+                        dedupe,
+                        body,
+                        created_at,
+                        client_turn_id,
+                    )| {
                         RunNotice {
                             id,
                             run_id,

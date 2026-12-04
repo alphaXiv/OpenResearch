@@ -179,68 +179,71 @@ impl Store {
     }
 }
 
-fn search_chat_messages(snapshot: &mut SqliteConnection, query: &SearchQuery) -> Result<SearchPage> {
-        let mut page = SearchPage {
-            hits: Vec::new(),
-            cursor: None,
-            requires_longer_query: false,
-        };
-        if query.terms.is_empty() {
-            return Ok(page);
-        }
-        let lowered: Vec<_> = query.terms.iter().map(|term| term.to_lowercase()).collect();
-        let indexed_terms: Vec<_> = query
-            .terms
-            .iter()
-            .filter(|term| term.chars().count() >= 3)
-            .collect();
-        let scan = indexed_terms.is_empty();
-        if scan && !matches!(query.filter, SearchFilter::Chat(_)) {
-            page.requires_longer_query = true;
-            return Ok(page);
-        }
-        let expression = indexed_terms
-            .iter()
-            .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))
-            .collect::<Vec<_>>()
-            .join(" AND ");
-        let (scope_column, scope_id) = match &query.filter {
-            SearchFilter::Chat(id) => ("m.session_id", Some(id.as_str())),
-            SearchFilter::Project(id) => ("s.project_id", Some(id.as_str())),
-            SearchFilter::All => ("NULL", None),
-        };
-        let (lower, upper) = if scan || matches!(query.filter, SearchFilter::All) {
-            (i64::MIN, i64::MAX)
-        } else {
-            let sql = format!(
-                "SELECT min(m.rowid) AS lower, max(m.rowid) AS upper FROM chat_messages m
-                 JOIN chat_sessions s ON s.id = m.session_id WHERE {scope_column} = ?1"
-            );
-            let bounds = diesel::sql_query(sql)
-                .bind::<Nullable<Text>, _>(scope_id)
-                .get_result::<Bounds>(snapshot)?;
-            let (Some(lower), Some(upper)) = (bounds.lower, bounds.upper) else {
-                return Ok(page);
-            };
-            (lower, upper)
-        };
-        let (source, predicate, order) = if scan {
-            ("chat_messages m", "?1 = ''", "m.rowid")
-        } else {
-            (
-                "chat_search JOIN chat_messages m ON m.rowid = chat_search.rowid",
-                "chat_search MATCH ?1",
-                "chat_search.rowid",
-            )
-        };
+fn search_chat_messages(
+    snapshot: &mut SqliteConnection,
+    query: &SearchQuery,
+) -> Result<SearchPage> {
+    let mut page = SearchPage {
+        hits: Vec::new(),
+        cursor: None,
+        requires_longer_query: false,
+    };
+    if query.terms.is_empty() {
+        return Ok(page);
+    }
+    let lowered: Vec<_> = query.terms.iter().map(|term| term.to_lowercase()).collect();
+    let indexed_terms: Vec<_> = query
+        .terms
+        .iter()
+        .filter(|term| term.chars().count() >= 3)
+        .collect();
+    let scan = indexed_terms.is_empty();
+    if scan && !matches!(query.filter, SearchFilter::Chat(_)) {
+        page.requires_longer_query = true;
+        return Ok(page);
+    }
+    let expression = indexed_terms
+        .iter()
+        .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))
+        .collect::<Vec<_>>()
+        .join(" AND ");
+    let (scope_column, scope_id) = match &query.filter {
+        SearchFilter::Chat(id) => ("m.session_id", Some(id.as_str())),
+        SearchFilter::Project(id) => ("s.project_id", Some(id.as_str())),
+        SearchFilter::All => ("NULL", None),
+    };
+    let (lower, upper) = if scan || matches!(query.filter, SearchFilter::All) {
+        (i64::MIN, i64::MAX)
+    } else {
         let sql = format!(
+            "SELECT min(m.rowid) AS lower, max(m.rowid) AS upper FROM chat_messages m
+                 JOIN chat_sessions s ON s.id = m.session_id WHERE {scope_column} = ?1"
+        );
+        let bounds = diesel::sql_query(sql)
+            .bind::<Nullable<Text>, _>(scope_id)
+            .get_result::<Bounds>(snapshot)?;
+        let (Some(lower), Some(upper)) = (bounds.lower, bounds.upper) else {
+            return Ok(page);
+        };
+        (lower, upper)
+    };
+    let (source, predicate, order) = if scan {
+        ("chat_messages m", "?1 = ''", "m.rowid")
+    } else {
+        (
+            "chat_search JOIN chat_messages m ON m.rowid = chat_search.rowid",
+            "chat_search MATCH ?1",
+            "chat_search.rowid",
+        )
+    };
+    let sql = format!(
             "SELECT m.rowid AS rowid, m.id AS id, m.session_id AS session_id, s.project_id AS project_id, m.role AS role, m.created_at AS created_at, s.title AS title, s.archived AS archived
              FROM {source} JOIN chat_sessions s ON s.id = m.session_id
              WHERE {predicate} AND {scope_column} IS ?2
                AND {order} >= ?3 AND {order} <= ?4
              ORDER BY {order} DESC LIMIT ?5"
         );
-        let streaming_sql = format!(
+    let streaming_sql = format!(
             "SELECT m.rowid AS rowid, m.id AS id, m.session_id AS session_id, s.project_id AS project_id, m.role AS role, m.created_at AS created_at, s.title AS title, s.archived AS archived
              FROM chat_messages m JOIN chat_sessions s ON s.id = m.session_id
              WHERE m.role = 'assistant' AND m.completed_at IS NULL
@@ -248,75 +251,74 @@ fn search_chat_messages(snapshot: &mut SqliteConnection, query: &SearchQuery) ->
                AND m.rowid >= ?2 AND m.rowid <= ?3
              ORDER BY m.rowid DESC LIMIT ?4"
         );
-        let mut after = query.after.clone();
-        let mut last_hit = None;
-        let mut branches: HashMap<String, HashSet<String>> = HashMap::new();
-        let batch_size = query.limit + 1;
-        let map_row = |row: Candidate, unindexed: bool| {
-            (
-                SearchCursor {
-                    rowid: row.rowid,
-                    fingerprint: query.fingerprint.clone(),
-                },
-                SearchHit {
-                    message_id: row.id,
-                    part_id: None,
-                    spawn_part_id: None,
-                    session_id: row.session_id,
-                    project_id: row.project_id,
-                    role: row.role,
-                    created_at: row.created_at,
-                    chat_title: row.title,
-                    archived: row.archived,
-                    on_active_branch: false,
-                    snippet: String::new(),
-                },
-                unindexed,
-            )
-        };
-        'pages: loop {
-            if after.as_ref().is_some_and(|cursor| cursor.rowid <= lower) {
-                break;
-            }
-            let upper = after
-                .as_ref()
-                .map_or(upper, |cursor| upper.min(cursor.rowid - 1));
-            let mut candidates = diesel::sql_query(&sql)
-                .bind::<Text, _>(&expression)
+    let mut after = query.after.clone();
+    let mut last_hit = None;
+    let mut branches: HashMap<String, HashSet<String>> = HashMap::new();
+    let batch_size = query.limit + 1;
+    let map_row = |row: Candidate, unindexed: bool| {
+        (
+            SearchCursor {
+                rowid: row.rowid,
+                fingerprint: query.fingerprint.clone(),
+            },
+            SearchHit {
+                message_id: row.id,
+                part_id: None,
+                spawn_part_id: None,
+                session_id: row.session_id,
+                project_id: row.project_id,
+                role: row.role,
+                created_at: row.created_at,
+                chat_title: row.title,
+                archived: row.archived,
+                on_active_branch: false,
+                snippet: String::new(),
+            },
+            unindexed,
+        )
+    };
+    'pages: loop {
+        if after.as_ref().is_some_and(|cursor| cursor.rowid <= lower) {
+            break;
+        }
+        let upper = after
+            .as_ref()
+            .map_or(upper, |cursor| upper.min(cursor.rowid - 1));
+        let mut candidates = diesel::sql_query(&sql)
+            .bind::<Text, _>(&expression)
+            .bind::<Nullable<Text>, _>(scope_id)
+            .bind::<BigInt, _>(lower)
+            .bind::<BigInt, _>(upper)
+            .bind::<BigInt, _>(batch_size as i64)
+            .load::<Candidate>(snapshot)?
+            .into_iter()
+            .map(|row| map_row(row, scan))
+            .collect::<Vec<_>>();
+        let mut has_more = candidates.len() == batch_size;
+        if !scan {
+            let extra = diesel::sql_query(&streaming_sql)
                 .bind::<Nullable<Text>, _>(scope_id)
                 .bind::<BigInt, _>(lower)
                 .bind::<BigInt, _>(upper)
                 .bind::<BigInt, _>(batch_size as i64)
                 .load::<Candidate>(snapshot)?
                 .into_iter()
-                .map(|row| map_row(row, scan))
+                .map(|row| map_row(row, true))
                 .collect::<Vec<_>>();
-            let mut has_more = candidates.len() == batch_size;
-            if !scan {
-                let extra = diesel::sql_query(&streaming_sql)
-                    .bind::<Nullable<Text>, _>(scope_id)
-                    .bind::<BigInt, _>(lower)
-                    .bind::<BigInt, _>(upper)
-                    .bind::<BigInt, _>(batch_size as i64)
-                    .load::<Candidate>(snapshot)?
-                    .into_iter()
-                    .map(|row| map_row(row, true))
-                    .collect::<Vec<_>>();
-                has_more |= extra.len() == batch_size;
-                if !extra.is_empty() {
-                    candidates.extend(extra);
-                    candidates
-                        .sort_by(|a, b| b.0.rowid.cmp(&a.0.rowid).then_with(|| b.2.cmp(&a.2)));
-                    candidates.dedup_by_key(|item| item.0.rowid);
-                    if candidates.len() > batch_size {
-                        candidates.truncate(batch_size);
-                        has_more = true;
-                    }
+            has_more |= extra.len() == batch_size;
+            if !extra.is_empty() {
+                candidates.extend(extra);
+                candidates.sort_by(|a, b| b.0.rowid.cmp(&a.0.rowid).then_with(|| b.2.cmp(&a.2)));
+                candidates.dedup_by_key(|item| item.0.rowid);
+                if candidates.len() > batch_size {
+                    candidates.truncate(batch_size);
+                    has_more = true;
                 }
             }
-            for (cursor, mut hit, unindexed) in candidates {
-                after = Some(cursor.clone());
-                let parts: Vec<_> = diesel::sql_query(
+        }
+        for (cursor, mut hit, unindexed) in candidates {
+            after = Some(cursor.clone());
+            let parts: Vec<_> = diesel::sql_query(
                     "SELECT text, part_id, spawn_part_id FROM chat_search_parts WHERE message_rowid = ?1",
                 )
                 .bind::<BigInt, _>(cursor.rowid)
@@ -324,39 +326,39 @@ fn search_chat_messages(snapshot: &mut SqliteConnection, query: &SearchQuery) ->
                 .into_iter()
                 .map(|part| (part.text, part.part_id, part.spawn_part_id))
                 .collect();
-                let text = parts
-                    .iter()
-                    .map(|part| part.0.as_str())
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                if scan || unindexed || indexed_terms.len() != query.terms.len() {
-                    let lower = text.to_lowercase();
-                    if !lowered.iter().all(|term| lower.contains(term)) {
-                        continue;
-                    }
+            let text = parts
+                .iter()
+                .map(|part| part.0.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            if scan || unindexed || indexed_terms.len() != query.terms.len() {
+                let lower = text.to_lowercase();
+                if !lowered.iter().all(|term| lower.contains(term)) {
+                    continue;
                 }
-                if page.hits.len() == query.limit {
-                    page.cursor = Some(URL_SAFE_NO_PAD.encode(serde_json::to_vec(&last_hit)?));
-                    break 'pages;
-                }
-                let target = parts
-                    .iter()
-                    .find(|part| {
+            }
+            if page.hits.len() == query.limit {
+                page.cursor = Some(URL_SAFE_NO_PAD.encode(serde_json::to_vec(&last_hit)?));
+                break 'pages;
+            }
+            let target = parts
+                .iter()
+                .find(|part| {
+                    let text = part.0.to_lowercase();
+                    lowered.iter().all(|term| text.contains(term))
+                })
+                .or_else(|| {
+                    parts.iter().find(|part| {
                         let text = part.0.to_lowercase();
-                        lowered.iter().all(|term| text.contains(term))
+                        lowered.iter().any(|term| text.contains(term))
                     })
-                    .or_else(|| {
-                        parts.iter().find(|part| {
-                            let text = part.0.to_lowercase();
-                            lowered.iter().any(|term| text.contains(term))
-                        })
-                    });
-                if let Some(part) = target {
-                    hit.part_id.clone_from(&part.1);
-                    hit.spawn_part_id.clone_from(&part.2);
-                }
-                if !branches.contains_key(&hit.session_id) {
-                    let ids = diesel::sql_query(
+                });
+            if let Some(part) = target {
+                hit.part_id.clone_from(&part.1);
+                hit.spawn_part_id.clone_from(&part.2);
+            }
+            if !branches.contains_key(&hit.session_id) {
+                let ids = diesel::sql_query(
                         "WITH RECURSIVE branch(id, parent_id) AS (
                             SELECT id, parent_id FROM chat_messages WHERE session_id = ?1 AND id = coalesce(
                                 (SELECT active_leaf_id FROM chat_sessions WHERE id = ?1),
@@ -370,21 +372,21 @@ fn search_chat_messages(snapshot: &mut SqliteConnection, query: &SearchQuery) ->
                     .into_iter()
                     .map(|message| message.id)
                     .collect::<HashSet<_>>();
-                    branches.insert(hit.session_id.clone(), ids);
-                }
-                hit.on_active_branch = branches[&hit.session_id].contains(&hit.message_id);
-                hit.snippet = snippet(
-                    target.map_or(text.as_str(), |part| part.0.as_str()),
-                    &lowered,
-                );
-                page.hits.push(hit);
-                last_hit = Some(cursor);
+                branches.insert(hit.session_id.clone(), ids);
             }
-            if !has_more {
-                break;
-            }
+            hit.on_active_branch = branches[&hit.session_id].contains(&hit.message_id);
+            hit.snippet = snippet(
+                target.map_or(text.as_str(), |part| part.0.as_str()),
+                &lowered,
+            );
+            page.hits.push(hit);
+            last_hit = Some(cursor);
         }
-        Ok(page)
+        if !has_more {
+            break;
+        }
+    }
+    Ok(page)
 }
 
 fn snippet(text: &str, terms: &[String]) -> String {

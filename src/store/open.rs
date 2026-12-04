@@ -107,8 +107,12 @@ pub(super) fn connect(path: &Path) -> Result<SqliteConnection> {
 }
 
 pub(super) fn migrate(conn: &mut SqliteConnection, path: &Path) -> Result<()> {
-    conn.run_pending_migrations(MIGRATIONS)
-        .map_err(|error| anyhow!("Could not update the database at {}: {error}", path.display()))?;
+    conn.run_pending_migrations(MIGRATIONS).map_err(|error| {
+        anyhow!(
+            "Could not update the database at {}: {error}",
+            path.display()
+        )
+    })?;
     Ok(())
 }
 
@@ -170,9 +174,9 @@ impl Store {
         }
         crate::paths::create_dir_all(&dir.join("run-logs"))?;
         let db = dir.join(STORE_FILE);
-        let mut migrated = MIGRATED
-            .lock()
-            .map_err(|_| anyhow!("internal: the store's migration guard was poisoned by a panic"))?;
+        let mut migrated = MIGRATED.lock().map_err(|_| {
+            anyhow!("internal: the store's migration guard was poisoned by a panic")
+        })?;
         let migrated = migrated.get_or_insert_with(HashSet::new);
         let fresh = !migrated.contains(&dir);
         if fresh {

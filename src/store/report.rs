@@ -1,9 +1,11 @@
 use super::rows::RunRow;
-use super::schema::{chat_report_notes, chat_report_versions, chat_reports, chat_turns, run_notices};
+use super::schema::{
+    chat_report_notes, chat_report_versions, chat_reports, chat_turns, run_notices,
+};
 use super::*;
 use diesel::prelude::*;
-use diesel::OptionalExtension;
 use diesel::sql_types::{BigInt, Bool, Nullable, Text};
+use diesel::OptionalExtension;
 
 pub(crate) const NOTES_KEPT: usize = 20;
 
