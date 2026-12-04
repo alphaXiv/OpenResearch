@@ -62,7 +62,7 @@ The rules around it:
 
 **A host keeps files and one wrapper per run; there is no daemon to install, upgrade or restart.** `orx-host` (`crates/orx-host`) drives SSH, Slurm and OpenResearch box runs on Linux and macOS, needing only `/bin/sh`, Bash, tar and coreutils there. Releases embed it, named by SHA-256, so one root holds several versions and the SSH bootstrap (`src/engine/transport/ssh.rs`) uploads each once.
 
-A root, `~/.orx/engine` or `<remote root>/engine` beside the 0.2.x run directories, holds the binaries, content-addressed source archives and one directory per run; FROZEN.md defines every file in it.
+A root, `~/.orx/engine` or `<remote root>/engine` beside the run directories of orx 0.2.32 and earlier, holds the binaries, content-addressed source archives and one directory per run; FROZEN.md defines every file in it.
 
 Two roles run from that binary:
 

@@ -111,16 +111,17 @@ fn acquire_data_dir_lock(path: PathBuf, exclusive: bool) -> Result<DataDirMoveLo
                 let _ = release_rx.recv();
                 Ok(())
             };
+            let locked = || format!("Could not lock {}", path.display());
             if exclusive {
-                let _guard = lock.try_write()?;
+                let _guard = lock.try_write().with_context(locked)?;
                 wait()
             } else {
-                let _guard = lock.try_read()?;
+                let _guard = lock.try_read().with_context(locked)?;
                 wait()
             }
         })();
         if let Err(error) = result {
-            let _ = ready_tx.send(Err(error.to_string()));
+            let _ = ready_tx.send(Err(error));
         }
     });
     match ready_rx.recv() {
@@ -130,7 +131,7 @@ fn acquire_data_dir_lock(path: PathBuf, exclusive: bool) -> Result<DataDirMoveLo
         }),
         Ok(Err(error)) => {
             let _ = thread.join();
-            Err(anyhow!(error))
+            Err(error)
         }
         Err(_) => {
             let _ = thread.join();

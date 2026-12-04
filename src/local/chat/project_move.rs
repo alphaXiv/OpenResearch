@@ -186,7 +186,7 @@ impl ChatHost {
         let busy = self.busy_sessions().await;
         let store = Store::open()?;
         for id in sessions {
-            if busy.contains(id) || store.chat_turn_leased(id)? {
+            if busy.contains(id) || store.chat_turn_leased(id) {
                 return Ok(false);
             }
         }

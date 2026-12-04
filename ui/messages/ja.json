@@ -1692,6 +1692,7 @@
   "remote_stop_queued_messages": "待機中のメッセージを {count} 件保存したままにします。",
   "remote_stop_one_experiment": "送信済みの実験 1 件は実行を続けます。",
   "remote_stop_experiments": "送信済みの実験 {count} 件は実行を続けます。",
+  "remote_stop_experiments_unknown": "送信済みの実験はすべて実行を続けます。OpenResearch は件数を取得できませんでした: {error}",
   "remote_stop_confirm_action": "OpenResearch を停止",
   "ssh_configure_hosts": "SSH ホストを設定…",
   "ssh_config_title": "SSH 設定",

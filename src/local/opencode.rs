@@ -1057,7 +1057,7 @@ impl AgentHost {
             .collect();
         let mut idle = Vec::new();
         for (id, used, age, endpoint) in candidates {
-            let turn = store::Store::open().and_then(|store| store.chat_turn_leased(&id));
+            let turn = store::Store::open().map(|store| store.chat_turn_leased(&id));
             if matches!(turn, Ok(false)) && sessions_at_work(&endpoint).await == Ok(false) {
                 idle.push((id, used, age));
             }

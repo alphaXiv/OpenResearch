@@ -29,7 +29,7 @@ async function freePort() {
   return port
 }
 
-export async function startOrx({ agent, outside, claude, env: extra = {}, ownBuild, appWindow, prewarm, seed }: { agent: Agent; outside: Outside; claude?: string; env?: Record<string, string>; ownBuild?: boolean; appWindow?: boolean; prewarm?: boolean; seed?: (root: string) => void }) {
+export async function startOrx({ agent, outside, claude, env: extra = {}, cwd: within, ownBuild, appWindow, prewarm, seed }: { agent: Agent; outside: Outside; claude?: string; env?: Record<string, string>; cwd?: string; ownBuild?: boolean; appWindow?: boolean; prewarm?: boolean; seed?: (root: string) => void }) {
   // Short and outside the checkout: orx keeps Unix sockets under its data directory.
   const root = realpathSync(mkdtempSync('/tmp/orx-e2e-'))
   const home = path.join(root, 'home')
@@ -66,6 +66,7 @@ export async function startOrx({ agent, outside, claude, env: extra = {}, ownBui
     ORX_E2E_REMOTES: remotes,
     ...extra,
   }
+  const cwd = within === undefined ? undefined : path.join(root, within)
 
   let binary = ownBuild ? copyBuild(ORX, path.join(root, 'builds', '0')) : ORX
   let builds = 0
@@ -74,7 +75,7 @@ export async function startOrx({ agent, outside, claude, env: extra = {}, ownBui
   const start = async () => {
     if (appWindow && port === 0) port = await freePort()
     const args = appWindow ? ['up', '--app-window', '--port', String(port)] : ['up', '--no-browser', '--port', String(port)]
-    const started = spawn(binary, args, { env, stdio: [appWindow ? 'pipe' : 'ignore', 'pipe', 'pipe'] })
+    const started = spawn(binary, args, { env, cwd, stdio: [appWindow ? 'pipe' : 'ignore', 'pipe', 'pipe'] })
     child = started
     const output = createWriteStream(log, { flags: 'a' })
     started.stdout!.pipe(output)
@@ -120,9 +121,9 @@ export async function startOrx({ agent, outside, claude, env: extra = {}, ownBui
     root,
     log,
     pid: () => child?.pid,
-    cli: (...args: string[]) => spawnSync(binary, ['--no-telemetry', ...args], { env, encoding: 'utf8' }),
+    cli: (...args: string[]) => spawnSync(binary, ['--no-telemetry', ...args], { env, cwd, encoding: 'utf8' }),
     config: path.join(env.XDG_CONFIG_HOME, 'openresearch'),
-    data: path.join(env.XDG_DATA_HOME, 'openresearch'),
+    data: extra.ORX_DATA_DIR ? path.resolve(cwd ?? process.cwd(), extra.ORX_DATA_DIR) : path.join(env.XDG_DATA_HOME, 'openresearch'),
     agentLog: env.ORX_E2E_AGENT_LOG,
     async onboard() {
       const agent = { name: 'E2E Agent', executable: process.execPath, arguments: [FAKE_AGENT] }

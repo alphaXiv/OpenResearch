@@ -32,7 +32,10 @@ impl Store {
             .on_conflict((project_env_vars::project_id, project_env_vars::key))
             .do_update()
             .set(project_env_vars::value.eq(value))
-            .execute(&mut *self.conn())?;
+            .execute(&mut *self.conn())
+            .map_err(|error| {
+                super::projects::project_deleted(project_id, &format!("{key} was not saved"), error)
+            })?;
         Ok(())
     }
 

@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use diesel::connection::SimpleConnection;
 use diesel::dsl::sql;
@@ -6,8 +6,9 @@ use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Nullable, Text};
 
 use super::open::{
-    because, connect, establish, is_db_locked, migrate, path_text, read_only_uri, Store,
-    IMPORTING_STORE_FILE, LEGACY_STORE_FILE, STORE_FILE,
+    any_cause, because, connect, establish, exists, is_db_locked, migrate, not_a_database,
+    path_text, read_only_uri, remove_with_sidecars, Store, IMPORTING_STORE_FILE, LEGACY_STORE_FILE,
+    STORE_FILE,
 };
 use super::schema::runs;
 use super::{now_ms, StoredRun, TERMINAL};
@@ -17,7 +18,8 @@ const LAST_LEGACY_VERSION: &str = "0.2.32";
 const LAST_LEGACY_SCHEMA: i64 = 2;
 const IMPORTED_READER: i64 = 2;
 
-const LEGACY_RUN_LOST: &str = "This run was started by orx 0.2.x, and this version of orx \
+const LEGACY_RUN_LOST: &str =
+    "This run was started by orx 0.2.32 or earlier, and this version of orx \
      cannot check or stop it, so how it ended is unknown. It may still be running and using its \
      machine. Before running the experiment again, ask the user to look on that machine and stop \
      the run there if it is still going.";
@@ -25,44 +27,37 @@ const LEGACY_RUN_LOST: &str = "This run was started by orx 0.2.x, and this versi
 const LEGACY_RUN: &str = "(json_extract(backend_json, '$.kind') IS NOT 'engine' \
      OR json_extract(backend_json, '$.handle.type') IS 'Legacy')";
 
-pub(crate) fn remove_with_sidecars(path: &Path) -> Result<()> {
-    for suffix in ["", "-wal", "-shm", "-journal"] {
-        let mut file = path.as_os_str().to_owned();
-        file.push(suffix);
-        let file = PathBuf::from(file);
-        match std::fs::remove_file(&file) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(because(
-                    format!("Could not remove {}", file.display()),
-                    error,
-                ))
-            }
-        }
-    }
-    Ok(())
-}
-
 pub(super) fn prepare(dir: &Path) -> Result<()> {
-    let unread =
-        |path: &Path, error: std::io::Error| anyhow!("Could not read {}: {error}", path.display());
     let store = dir.join(STORE_FILE);
-    if store.try_exists().map_err(|error| unread(&store, error))? {
+    let legacy = dir.join(LEGACY_STORE_FILE);
+    if exists(&store)? {
+        match exists(&legacy).and_then(|found| Ok(found && unimported(&legacy)?)) {
+            Ok(false) => {}
+            Ok(true) => eprintln!(
+                "orx up: {legacy} was not imported, because {store} already exists. orx uses \
+                 {store} and leaves {legacy} unchanged. To import {legacy} instead, move {store} \
+                 out of {} and start orx again.",
+                dir.display(),
+                legacy = legacy.display(),
+                store = store.display()
+            ),
+            Err(error) => eprintln!(
+                "orx up: could not check whether {} was imported into {}: {error:#}",
+                legacy.display(),
+                store.display()
+            ),
+        }
         return Ok(());
     }
-    let legacy = dir.join(LEGACY_STORE_FILE);
-    if !legacy
-        .try_exists()
-        .map_err(|error| unread(&legacy, error))?
-    {
+    if !exists(&legacy)? {
         return Ok(());
     }
     let source = read_only_uri(&legacy)?;
     if !holds_last_schema(&legacy, &source)? {
         eprintln!(
-            "orx up: {} has no local_projects table, so it is not an orx 0.2.x database and \
-             nothing was imported from it. It has not been changed.",
+            "orx up: {} has no local_projects table, so it is not a database from orx \
+             {LAST_LEGACY_VERSION} or earlier and nothing was imported from it. It has not been \
+             changed.",
             legacy.display()
         );
         return Ok(());
@@ -92,7 +87,7 @@ pub(super) fn prepare(dir: &Path) -> Result<()> {
             let kept = if fenced {
                 format!(
                     "{legacy} keeps everything it held: the import only raised its minimum \
-                     reader version, so orx 0.2.x no longer opens it."
+                     reader version, so orx {LAST_LEGACY_VERSION} and earlier no longer open it."
                 )
             } else {
                 format!("{legacy} is unchanged.")
@@ -102,10 +97,20 @@ pub(super) fn prepare(dir: &Path) -> Result<()> {
                 anyhow!(
                     "{failed} Another program has a database open that the import needs: quit \
                      any older orx that is still running, then start orx again to retry the \
-                     import. The error was: {error}"
+                     import. The error was: {error:#}"
+                )
+            } else if any_cause(&error, &read_only) {
+                anyhow!(
+                    "{failed} The import must write to {legacy} so that orx {LAST_LEGACY_VERSION} \
+                     and earlier cannot change it afterwards, and orx may not write to it. Make \
+                     {legacy} and {} writable for your user (on macOS and Linux: `chmod u+w \
+                     {legacy} {}`; on Windows, clear Read-only in the file's Properties), then \
+                     start orx again. The error was: {error:#}",
+                    dir.display(),
+                    dir.display()
                 )
             } else if retryable(&error) {
-                anyhow!("{failed} Start orx again to retry the import. The error was: {error}")
+                anyhow!("{failed} Start orx again to retry the import. The error was: {error:#}")
             } else {
                 anyhow!(
                     "{failed} Starting orx again will fail the same way. To start orx empty \
@@ -114,7 +119,7 @@ pub(super) fn prepare(dir: &Path) -> Result<()> {
                      import the file. To delete it instead, run `{} delete database` in a \
                      terminal: it permanently deletes {legacy} and the projects, chats and run \
                      records in it. An agent cannot run that command and should hand it to the \
-                     user. Project folders are not deleted. The error was: {error}",
+                     user. Project folders are not deleted. The error was: {error:#}",
                     dir.display(),
                     crate::updates::REPO_URL,
                     crate::invocation::orx()
@@ -144,8 +149,8 @@ fn fence(legacy: &Path) -> Result<()> {
         .map_err(|error| {
             because(
                 format!(
-                    "Could not raise the minimum reader version of {}, which keeps orx 0.2.x \
-                     from writing to it after the import",
+                    "Could not raise the minimum reader version of {}, which keeps orx \
+                     {LAST_LEGACY_VERSION} and earlier from writing to it after the import",
                     legacy.display()
                 ),
                 error,
@@ -153,63 +158,87 @@ fn fence(legacy: &Path) -> Result<()> {
         })
 }
 
-pub(crate) fn not_a_database(path: &Path, cause: &str) -> Option<crate::error::Error> {
-    (cause.contains("not a database") || cause.contains("malformed")).then(|| {
-        anyhow!(
-            "{} is not a database orx can read ({cause}). It has not been changed. Replace it \
-             with a backup copy and start orx again, or run `{} delete database` in a terminal \
-             to permanently delete it and start orx empty. An agent cannot run that command \
-             and should hand it to the user.",
-            path.display(),
-            crate::invocation::orx()
+fn read_only(cause: &(dyn std::error::Error + 'static)) -> bool {
+    cause
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied)
+        || matches!(
+            cause.downcast_ref::<diesel::result::Error>(),
+            Some(diesel::result::Error::DatabaseError(_, info))
+                if info.message().contains("readonly database")
         )
-    })
 }
 
 fn retryable(error: &crate::error::Error) -> bool {
-    is_db_locked(error)
-        || error.chain().any(|cause| {
-            cause.downcast_ref::<std::io::Error>().is_some()
-                || cause.downcast_ref::<diesel::ConnectionError>().is_some()
-                || matches!(
-                    cause.downcast_ref::<diesel::result::Error>(),
-                    Some(diesel::result::Error::DatabaseError(_, info))
-                        if ["disk is full", "disk I/O error", "unable to open database file"]
-                            .iter()
-                            .any(|transient| info.message().contains(transient))
-                )
-        })
+    any_cause(error, &|cause| {
+        cause.downcast_ref::<std::io::Error>().is_some()
+            || cause.downcast_ref::<diesel::ConnectionError>().is_some()
+            || matches!(
+                cause.downcast_ref::<diesel::result::Error>(),
+                Some(diesel::result::Error::DatabaseError(_, info))
+                    if ["disk is full", "disk I/O error", "unable to open database file"]
+                        .iter()
+                        .any(|transient| info.message().contains(transient))
+            )
+    })
+}
+
+fn unimported(legacy: &Path) -> Result<bool> {
+    let mut conn = establish(&read_only_uri(legacy)?, legacy)?;
+    let unread = |error: diesel::result::Error| {
+        because(format!("Could not read {}", legacy.display()), error)
+    };
+    let (orx, metadata): (bool, bool) = diesel::select((
+        sql::<Bool>(
+            "EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' \
+             AND name = 'local_projects')",
+        ),
+        sql::<Bool>(
+            "EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' \
+             AND name = 'store_metadata')",
+        ),
+    ))
+    .get_result(&mut conn)
+    .map_err(unread)?;
+    if !orx || !metadata {
+        return Ok(orx);
+    }
+    let reader: Option<i64> = diesel::select(sql::<Nullable<BigInt>>(
+        "(SELECT value FROM store_metadata WHERE key = 'min_reader_version')",
+    ))
+    .get_result(&mut conn)
+    .map_err(unread)?;
+    Ok(reader.is_none_or(|reader| reader < IMPORTED_READER))
 }
 
 fn holds_last_schema(legacy: &Path, source: &str) -> Result<bool> {
     let unread = |error: diesel::result::Error| {
-        let text = error.to_string();
-        not_a_database(legacy, &text).unwrap_or_else(|| {
-            anyhow!(
-                "Could not read {}, so it was not imported: {text}",
-                legacy.display()
+        not_a_database(legacy, &error.to_string()).unwrap_or_else(|| {
+            because(
+                format!(
+                    "Could not read {}, so it was not imported",
+                    legacy.display()
+                ),
+                error,
             )
         })
     };
     let mut conn = establish(source, legacy)?;
-    let orx: bool = diesel::select(sql::<Bool>(
-        "EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'local_projects')",
+    let (orx, version, complete): (bool, i64, bool) = diesel::select((
+        sql::<Bool>(
+            "EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' \
+             AND name = 'local_projects')",
+        ),
+        sql::<BigInt>("(SELECT user_version FROM pragma_user_version)"),
+        sql::<Bool>(
+            "EXISTS (SELECT 1 FROM pragma_table_info('ui_state') WHERE name = 'machine_names')",
+        ),
     ))
     .get_result(&mut conn)
     .map_err(unread)?;
     if !orx {
         return Ok(false);
     }
-    let version: i64 = diesel::select(sql::<BigInt>(
-        "(SELECT user_version FROM pragma_user_version)",
-    ))
-    .get_result(&mut conn)
-    .map_err(unread)?;
-    let complete: bool = diesel::select(sql::<Bool>(
-        "EXISTS (SELECT 1 FROM pragma_table_info('ui_state') WHERE name = 'machine_names')",
-    ))
-    .get_result(&mut conn)
-    .map_err(unread)?;
     let reader: Option<i64> = if complete {
         diesel::select(sql::<Nullable<BigInt>>(
             "(SELECT value FROM store_metadata WHERE key = 'min_reader_version')",

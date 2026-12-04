@@ -10,6 +10,10 @@ pub fn canonicalize<P: AsRef<Path>>(path: P) -> std::io::Result<PathBuf> {
     std::fs::canonicalize(path).map(plain)
 }
 
+pub fn absolute(path: &Path) -> std::io::Result<PathBuf> {
+    std::path::absolute(path).map(plain)
+}
+
 /// `std::fs::create_dir_all`, its error naming the directory. Windows reports a directory
 /// this process may not inspect, as in an agent's sandbox, as one that already exists.
 pub fn create_dir_all(dir: &Path) -> crate::error::Result<()> {

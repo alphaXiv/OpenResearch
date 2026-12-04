@@ -4427,7 +4427,7 @@ impl ChatHost {
         let turns = self.turns.lock().await;
         let sessions = store.chat_session_ids_for_agent(harness, &key)?;
         for session in &sessions {
-            if turns.contains_key(session) || store.chat_turn_leased(session)? {
+            if turns.contains_key(session) || store.chat_turn_leased(session) {
                 return Ok(false);
             }
         }
@@ -4599,7 +4599,7 @@ impl ChatHost {
     ) -> Result<T> {
         let turns = self.turns.lock().await;
         for session_id in session_ids {
-            if turns.contains_key(session_id) || Store::open()?.chat_turn_leased(session_id)? {
+            if turns.contains_key(session_id) || Store::open()?.chat_turn_leased(session_id) {
                 return Err(anyhow!(
                     "Wait for the running chats to finish, then try again."
                 ));
@@ -4689,11 +4689,9 @@ impl ChatHost {
 
     pub fn release_turn_leases(&self) {
         let claims = std::mem::take(&mut *self.durable_turns.lock().unwrap());
-        let Ok(store) = Store::open() else {
-            return;
-        };
+        let data_dir = crate::store::data_dir();
         for (session_id, token) in claims {
-            let _ = store.release_chat_turn(&session_id, &token);
+            Store::release_chat_turn(&data_dir, &session_id, &token);
         }
     }
 
@@ -4742,8 +4740,8 @@ impl ChatHost {
 
     fn release_durable_turn(&self, session_id: &str) {
         let token = self.durable_turns.lock().unwrap().remove(session_id);
-        if let (Some(token), Ok(store)) = (token, Store::open()) {
-            let _ = store.release_chat_turn(session_id, &token);
+        if let Some(token) = token {
+            Store::release_chat_turn(&crate::store::data_dir(), session_id, &token);
         }
     }
 
@@ -4754,7 +4752,7 @@ impl ChatHost {
         };
         let mut lost = Vec::new();
         for (session_id, token) in claims {
-            if matches!(store.renew_chat_turn(&session_id, &token), Ok(false)) {
+            if !store.renew_chat_turn(&session_id, &token) {
                 lost.push((session_id, token));
             }
         }

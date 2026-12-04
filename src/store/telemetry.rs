@@ -693,7 +693,7 @@ impl Store {
     }
 
     pub(super) fn recover_terminal_usage(&self, held: &[String]) -> Result<()> {
-        let leased = self.leased_chats(held)?;
+        let leased = self.leased_chats(held);
         let turns: Vec<(String, String)> = chat_usage_executions::table
             .inner_join(chat_turns::table.on(chat_turns::id.eq(chat_usage_executions::turn_id)))
             .filter(chat_usage_executions::outcome.is_null())

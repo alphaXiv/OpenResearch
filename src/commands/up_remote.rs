@@ -1855,6 +1855,7 @@ async fn gateway_stop_host_preview(State(session): State<Arc<RemoteSession>>) ->
             "queuedMessageCount": preview.queued_message_count,
             "pendingPermissionCount": preview.pending_permission_count,
             "activeRunCount": preview.active_run_count,
+            "activeRunCountError": preview.active_run_count_error,
             "attachmentCount": preview.attachment_count,
         }))
         .into_response(),
@@ -1910,6 +1911,7 @@ async fn gateway_stop_host(
                 "queuedMessageCount": preview.queued_message_count,
                 "pendingPermissionCount": preview.pending_permission_count,
                 "activeRunCount": preview.active_run_count,
+                "activeRunCountError": preview.active_run_count_error,
                 "attachmentCount": preview.attachment_count,
             })),
         )

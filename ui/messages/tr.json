@@ -1723,6 +1723,7 @@
   "remote_stop_queued_messages": "{count} sıradaki mesajı kayıtlı tut.",
   "remote_stop_one_experiment": "1 gönderilmiş deneyi çalışır durumda bırak.",
   "remote_stop_experiments": "{count} gönderilmiş deneyi çalışır durumda bırak.",
+  "remote_stop_experiments_unknown": "Gönderilmiş tüm deneyleri çalışır durumda bırak. OpenResearch bunları sayamadı: {error}",
   "remote_stop_confirm_action": "OpenResearch'i durdur",
   "ssh_configure_hosts": "SSH host'larını yapılandır…",
   "ssh_config_title": "SSH yapılandırması",

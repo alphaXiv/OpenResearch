@@ -103,9 +103,9 @@ A run's log is written on the machine that ran it ([storage](storage.md)). The e
 
 Agents are taught to end their turn after launching: a blocking wait would die with the agent process, and a queued message survives it.
 
-### Runs from 0.2.x
+### Runs from orx 0.2.32 or earlier
 
-orx 0.2 launched runs under a detached `orx supervise`; orx no longer launches that way, and nothing watches those supervisors. Importing `orx.db` marks each 0.2.x run that had not finished as lost, with a reason that tells the user its process may still be running ([storage](storage.md)). Finished 0.2.x runs keep their original descriptor, so their logs and results read as before and their remote files are still cleaned up.
+orx 0.2 launched runs under a detached `orx supervise`; orx no longer launches that way, and nothing watches those supervisors. Importing `orx.db` marks each such run that had not finished as lost, with a reason that tells the user its process may still be running ([storage](storage.md)). Finished ones keep their original descriptor, so their logs and results read as before and their remote files are still cleaned up.
 
 ## Results
 

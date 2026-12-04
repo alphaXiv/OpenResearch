@@ -249,7 +249,7 @@ impl Store {
             .execute(&mut *self.conn())?;
         diesel::delete(schema::local_projects::table.find(id)).execute(&mut *self.conn())?;
         tx.commit()?;
-        self.drop_chat_turn_leases(&chats)?;
+        self.drop_chat_turn_leases(&chats);
         self.remove_unreferenced_chat_attachments(attachments);
         Ok(())
     }

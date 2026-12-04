@@ -61,6 +61,8 @@ pub(crate) struct StopPreview {
     pub queued_message_count: usize,
     pub pending_permission_count: usize,
     pub active_run_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_run_count_error: Option<String>,
     pub attachment_count: usize,
 }
 
@@ -490,14 +492,20 @@ async fn handle_control(
 
 #[cfg(unix)]
 async fn stop_preview(chat: &ChatHost, auth: &RemoteAuth) -> StopPreview {
+    // Read-only: opening for writing queues behind every chat writer, past the control timeout.
+    let (active_run_count, active_run_count_error) =
+        match Store::open_read_only(crate::store::data_dir())
+            .and_then(|store| store.count_active_runs())
+        {
+            Ok(count) => (count, None),
+            Err(error) => (0, Some(format!("{error:#}"))),
+        };
     StopPreview {
         active_turn_count: chat.busy_sessions().await.len(),
         queued_message_count: chat.queued_count(),
         pending_permission_count: chat.pending_permission_count(),
-        // Read-only: opening for writing queues behind every chat writer, past the control timeout.
-        active_run_count: Store::open_read_only(crate::store::data_dir())
-            .and_then(|store| store.count_active_runs())
-            .unwrap_or(0),
+        active_run_count,
+        active_run_count_error,
         attachment_count: auth.attachment_count(),
     }
 }

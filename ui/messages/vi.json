@@ -1692,6 +1692,7 @@
   "remote_stop_queued_messages": "Giữ lại {count} tin nhắn trong hàng đợi.",
   "remote_stop_one_experiment": "Để 1 thí nghiệm đã gửi tiếp tục chạy.",
   "remote_stop_experiments": "Để {count} thí nghiệm đã gửi tiếp tục chạy.",
+  "remote_stop_experiments_unknown": "Để mọi thí nghiệm đã gửi tiếp tục chạy. OpenResearch không đếm được chúng: {error}",
   "remote_stop_confirm_action": "Dừng OpenResearch",
   "ssh_configure_hosts": "Cấu hình máy chủ SSH…",
   "ssh_config_title": "Cấu hình SSH",

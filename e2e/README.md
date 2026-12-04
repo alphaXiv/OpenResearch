@@ -40,6 +40,8 @@ Import `test`, `expect`, `send` and `composer` from `src/test.ts`.
   `launchOrx({ seed })` calls `seed(root)` on the new sandbox before the server's first start,
   for a test that needs files from an earlier orx in place: `tests/import.spec.ts` writes an
   `orx.db` there. A start that orx refuses rejects with `orx up exited (1) before serving`.
+  `launchOrx({ env, cwd })` adds environment variables and runs `orx up` and `orx.cli` from
+  `cwd`, relative to the sandbox root, for a test of a relative `ORX_DATA_DIR`.
 - **Script the agent before the prompt.** `agent.script(match, steps)` plays `steps` for the
   next prompt containing `match`: `say`, `think`, `run` (a shell command through orx's terminal),
   `hold` and `exit`. A test fails if a script went unused or a prompt matched none.

@@ -116,8 +116,13 @@ try:
     workspace = {'lastLocation':location,'railOpen':True,'panelWidth':850,'experimentsView':'table'}
     api('/api/settings/ui-state', {'tourCompleted':True,'workspace':workspace})
     stop()
-    with sqlite3.connect(state/'data'/'store.db') as db:
-        db.execute('update ui_state set onboarding_completed=1 where id=1')
+    database = next((state/'data'/name for name in ('store.db', 'orx.db') if (state/'data'/name).is_file()), None)
+    assert database, f'No store.db or orx.db in {state/"data"}'
+    with sqlite3.connect(database.as_uri() + '?mode=rw', uri=True) as db:
+        if database.name == 'orx.db':
+            db.execute('update ui_state set onboarding_completed=1, workspace_state_json=? where id=1', (json.dumps(workspace),))
+        else:
+            db.execute('update ui_state set onboarding_completed=1 where id=1')
     if fault:
         assert (Path(fault_dir)/'libgstorxprobe.so').is_file(), 'Missing media fault fixture'
         # Run the external plugin's initializer inside the real media-check child.

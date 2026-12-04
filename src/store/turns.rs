@@ -780,7 +780,7 @@ impl Store {
     ) -> Result<Vec<StoredChatTurn>> {
         use schema::chat_turns;
         let transaction = self.begin_immediate()?;
-        let leased = self.leased_chats(held)?;
+        let leased = self.leased_chats(held);
         let newly_reconciled: std::collections::HashSet<String> = diesel::sql_query(format!(
             "UPDATE chat_turns
              SET state = 'failed',

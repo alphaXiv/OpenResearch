@@ -1692,6 +1692,7 @@
   "remote_stop_queued_messages": "క్యూలో ఉన్న {count} సందేశాలు సేవ్ అయి ఉంటాయి.",
   "remote_stop_one_experiment": "సబ్‌మిట్ చేసిన 1 ప్రయోగం రన్ అవుతూనే ఉంటుంది.",
   "remote_stop_experiments": "సబ్‌మిట్ చేసిన {count} ప్రయోగాలు రన్ అవుతూనే ఉంటాయి.",
+  "remote_stop_experiments_unknown": "సబ్‌మిట్ చేసిన ప్రయోగాలన్నీ రన్ అవుతూనే ఉంటాయి. OpenResearch వాటిని లెక్కించలేకపోయింది: {error}",
   "remote_stop_confirm_action": "OpenResearch ఆపండి",
   "ssh_configure_hosts": "SSH హోస్ట్‌లను కాన్ఫిగర్ చేయండి…",
   "ssh_config_title": "SSH కాన్ఫిగ్",

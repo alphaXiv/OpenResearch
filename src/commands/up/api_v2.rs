@@ -1162,13 +1162,22 @@ async fn cleanup(State(api): State<Arc<Api>>, Path(id): Path<String>) -> ApiResu
             "This run never started, so there is nothing to clean up".into(),
         )
     })?;
-    if matches!(handle, Handle::Legacy { .. }) {
+    if let Handle::Legacy { descriptor } = &handle {
+        let machine = match descriptor.namespace.as_deref() {
+            Some(host)
+                if !host.is_empty()
+                    && matches!(descriptor.kind.as_str(), "ssh_job" | "slurm_job") =>
+            {
+                host
+            }
+            _ => "the machine it ran on",
+        };
         return Err(ApiError(
             StatusCode::CONFLICT,
             format!(
-                "Run {id} was not launched by this version of orx: it came from orx 0.2.x or \
+                "Run {id} was not launched by this version of orx: it came from orx 0.2.32 or earlier, or \
                  is the demo's example run. This version cannot clean up after it, and nothing \
-                 was removed."
+                 was removed. If it may still be running, look on {machine} and stop it there."
             ),
         ));
     }

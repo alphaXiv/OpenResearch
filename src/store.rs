@@ -45,12 +45,14 @@ pub(crate) use flags::{
     FLAG_DELIVERY_UNCONFIRMED,
 };
 pub use hosts::SshHostTest;
-pub(crate) use import::{not_a_database, remove_with_sidecars};
 pub(crate) use leases::CHAT_TURN_LEASE_TTL;
 pub use notices::{RunNotice, ATTENTION, NOTIFY, RECOVERED, TERMINAL};
 pub(crate) use notices::{INCOMPLETE_SIGNAL_NOTICE, SIGNAL_AVAILABILITY_PREFIX};
 pub use open::Store;
-pub(crate) use open::{is_db_locked, IMPORTING_STORE_FILE, LEGACY_STORE_FILE, STORE_FILE};
+pub(crate) use open::{
+    is_db_locked, not_a_database, remove_with_sidecars, IMPORTING_STORE_FILE, LEGACY_STORE_FILE,
+    STORE_FILE,
+};
 pub use projects::{ComputeDefault, OverleafLink, ProjectSettings, SlurmDefaults};
 pub(crate) use report::{ChatReport, ReportOutcome, ReportTaken};
 pub use runs::{

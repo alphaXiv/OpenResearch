@@ -1692,6 +1692,7 @@
   "remote_stop_queued_messages": "Conservará {count} mensajes en cola.",
   "remote_stop_one_experiment": "Dejará 1 experimento enviado en ejecución.",
   "remote_stop_experiments": "Dejará {count} experimentos enviados en ejecución.",
+  "remote_stop_experiments_unknown": "Dejará en ejecución los experimentos enviados. OpenResearch no pudo contarlos: {error}",
   "remote_stop_confirm_action": "Detener OpenResearch",
   "ssh_configure_hosts": "Configurar hosts SSH…",
   "ssh_config_title": "Configuración SSH",

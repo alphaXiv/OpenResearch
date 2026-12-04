@@ -1692,6 +1692,7 @@
   "remote_stop_queued_messages": "{count} कतार में लगे संदेश सुरक्षित रहेंगे।",
   "remote_stop_one_experiment": "1 सबमिट किया गया प्रयोग चलता रहेगा।",
   "remote_stop_experiments": "{count} सबमिट किए गए प्रयोग चलते रहेंगे।",
+  "remote_stop_experiments_unknown": "सबमिट किए गए सभी प्रयोग चलते रहेंगे। OpenResearch उन्हें गिन नहीं सका: {error}",
   "remote_stop_confirm_action": "OpenResearch रोकें",
   "ssh_configure_hosts": "SSH होस्ट कॉन्फ़िगर करें…",
   "ssh_config_title": "SSH कॉन्फ़िग",
