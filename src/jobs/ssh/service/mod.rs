@@ -64,11 +64,14 @@ impl Host {
 #[derive(Serialize, Deserialize)]
 pub(crate) struct ActiveRuns {
     count: usize,
+    #[serde(default)]
+    runs: Vec<Value>,
 }
 
 pub(crate) fn active_runs(store: &crate::store::Store) -> Result<ActiveRuns> {
     Ok(ActiveRuns {
         count: store.count_active_runs()?,
+        runs: Vec::new(),
     })
 }
 

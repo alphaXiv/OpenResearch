@@ -147,7 +147,7 @@ struct BranchMessage {
 
 impl Store {
     pub(crate) fn search_chat_messages(&self, query: &SearchQuery) -> Result<SearchPage> {
-        let conn = &mut *self.conn();
+        self.conn().transaction::<_, crate::error::Error, _>(|conn| {
         let mut page = SearchPage {
             hits: Vec::new(),
             cursor: None,
@@ -329,6 +329,7 @@ impl Store {
             }
         }
         Ok(page)
+        })
     }
 }
 
