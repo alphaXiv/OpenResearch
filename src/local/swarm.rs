@@ -19,9 +19,10 @@ use crate::store::{
 };
 
 const MEMBER_NAMES: &[&str] = &[
-    "quartz", "prism", "cobalt", "xenon", "basalt", "argon", "boron", "lumen", "pyrite", "pulsar",
-    "quasar", "vertex", "photon", "cipher", "helix", "calcite", "nickel", "pumice", "voxel",
-    "krypton", "osmium", "spline", "torus", "lattice",
+    "blip", "whir", "thrum", "chirp", "thud", "boop", "tilde", "caret", "brace", "serif", "kern",
+    "pica", "folio", "verso", "recto", "breve", "glyph", "macron", "wug", "fip", "tov", "gup",
+    "zob", "pib", "kib", "vub", "nub", "pof", "bap", "mip", "dob", "fub", "tup", "wib", "yob",
+    "mup",
 ];
 
 const MEMBER_ADJECTIVES: &[&str] = &[

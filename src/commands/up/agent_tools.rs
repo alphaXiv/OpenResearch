@@ -370,7 +370,7 @@ fn tools_for_session(harness: &str, access: SwarmToolAccess) -> Value {
                         "type": "object",
                         "properties": {
                             "body": { "type": "string", "description": "Concise, actionable steering directive citing exact commits, run IDs, thresholds, and `@handle` assignments." },
-                            "reason": { "type": "string", "description": "Optional short 1-line summary shown on the steer card header (e.g. 'Unbenching @quartz+@cobalt on >30s clips; lowering soup gate to <=124')." },
+                            "reason": { "type": "string", "description": "Optional short 1-line summary shown on the steer card header (e.g. 'Unbenching @blip+@whir on >30s clips; lowering soup gate to <=124')." },
                             "notifyAll": { "type": "boolean", "description": "Default true for whole-swarm phase pivots/base-commit updates; set false to wake only the `@handles` named in `body` without interrupting busy peers." }
                         },
                         "required": ["body"]
