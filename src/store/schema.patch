@@ -81,7 +81,7 @@
          sweep_due_at -> Nullable<BigInt>,
      }
  }
-@@ -203,7 +203,7 @@
+@@ -203,10 +203,10 @@
  diesel::table! {
      hosts (alias) {
          alias -> Text,
@@ -89,9 +89,13 @@
 +        auth -> Nullable<Jsonb>,
          reachable -> Nullable<Bool>,
          tools_found -> Nullable<Bool>,
-         missing_tools -> Nullable<Text>,
-@@ -225,7 +225,7 @@
-         agent_status -> Text,
+-        missing_tools -> Nullable<Binary>,
++        missing_tools -> Nullable<Jsonb>,
+         test_error -> Nullable<Text>,
+         tested_at -> Nullable<BigInt>,
+     }
+@@ -224,7 +224,7 @@
+         run_command -> Text,
          chat_session_id -> Nullable<Text>,
          archived -> Bool,
 -        run_monitor_json -> Nullable<Binary>,
@@ -99,7 +103,7 @@
          created_at -> BigInt,
          updated_at -> BigInt,
      }
-@@ -243,9 +243,9 @@
+@@ -242,9 +242,9 @@
          repo_path -> Text,
          run_command -> Nullable<Text>,
          paper_id -> Nullable<Text>,
@@ -112,7 +116,7 @@
          proposal_id -> Nullable<Text>,
          created_at -> BigInt,
          updated_at -> BigInt,
-@@ -256,7 +256,7 @@
+@@ -255,7 +255,7 @@
      native_invocation_identities (harness, call_id) {
          harness -> Text,
          call_id -> Text,
@@ -121,7 +125,7 @@
          session_id -> Nullable<Text>,
          created_at -> BigInt,
      }
-@@ -266,7 +266,7 @@
+@@ -265,7 +265,7 @@
      native_usage_baselines (execution_id, prefix) {
          execution_id -> Text,
          prefix -> Text,
@@ -130,7 +134,7 @@
      }
  }
  
-@@ -274,7 +274,7 @@
+@@ -273,7 +273,7 @@
      native_usage_totals (harness, native_scope) {
          harness -> Text,
          native_scope -> Text,
@@ -139,7 +143,7 @@
      }
  }
  
-@@ -285,7 +285,7 @@
+@@ -284,7 +284,7 @@
          overleaf_project_id -> Text,
          host -> Text,
          head -> Text,
@@ -148,7 +152,7 @@
          root -> Text,
      }
  }
-@@ -303,14 +303,14 @@
+@@ -302,14 +302,14 @@
  diesel::table! {
      project_moves (project_id) {
          project_id -> Text,
@@ -165,7 +169,7 @@
          deleted -> Bool,
          attempts -> BigInt,
          next_attempt_at -> BigInt,
-@@ -337,7 +337,7 @@
+@@ -336,7 +336,7 @@
          seq -> BigInt,
          kind -> Text,
          created_at -> BigInt,
@@ -174,7 +178,7 @@
      }
  }
  
-@@ -368,28 +368,28 @@
+@@ -367,28 +367,28 @@
          project_id -> Text,
          chat_session_id -> Nullable<Text>,
          status -> Text,
@@ -216,7 +220,7 @@
          created_at -> BigInt,
          updated_at -> BigInt,
          started_at -> Nullable<BigInt>,
-@@ -435,7 +435,7 @@
+@@ -433,7 +433,7 @@
          author_member_id -> Nullable<Text>,
          reply_to_post_id -> Nullable<BigInt>,
          body -> Text,
@@ -225,7 +229,7 @@
          created_at -> BigInt,
      }
  }
-@@ -457,7 +457,7 @@
+@@ -455,7 +455,7 @@
          title -> Text,
          goal -> Text,
          status -> Text,
@@ -234,7 +238,7 @@
          user_last_read_post_id -> BigInt,
          started_at -> BigInt,
          ends_at -> Nullable<BigInt>,
-@@ -477,7 +477,7 @@
+@@ -475,7 +475,7 @@
  diesel::table! {
      telemetry_pending_events (event_id) {
          event_id -> Text,
@@ -243,7 +247,7 @@
      }
  }
  
-@@ -492,22 +492,22 @@
+@@ -490,22 +490,22 @@
          preferred_permission_mode -> Nullable<Text>,
          preferred_reasoning_level -> Nullable<Text>,
          preferred_profile -> Nullable<Text>,
@@ -276,7 +280,7 @@
          created_at -> Nullable<BigInt>,
      }
  }
-@@ -549,8 +549,8 @@
+@@ -547,8 +547,8 @@
          template -> Nullable<Text>,
          text -> Nullable<Text>,
          whole -> Nullable<Double>,
@@ -287,7 +291,7 @@
      }
  }
  
-@@ -565,7 +565,7 @@
+@@ -563,7 +563,7 @@
          done_at -> Nullable<BigInt>,
          summary_template -> Nullable<Text>,
          summary_text -> Nullable<Text>,

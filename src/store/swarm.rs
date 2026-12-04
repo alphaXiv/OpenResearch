@@ -578,7 +578,6 @@ impl Store {
             diesel::insert_into(swarm_mentions::table)
                 .values((
                     swarm_mentions::post_id.eq(post_id),
-                    swarm_mentions::swarm_id.eq(swarm_id),
                     swarm_mentions::target.eq(target),
                 ))
                 .on_conflict_do_nothing()
@@ -655,7 +654,8 @@ impl Store {
             return Ok(());
         };
         let mention_rows: Vec<(i64, String)> = swarm_mentions::table
-            .filter(swarm_mentions::swarm_id.eq(swarm_id))
+            .inner_join(swarm_posts::table)
+            .filter(swarm_posts::swarm_id.eq(swarm_id))
             .filter(swarm_mentions::post_id.ge(first.id))
             .filter(swarm_mentions::post_id.le(last.id))
             .order((swarm_mentions::post_id.asc(), swarm_mentions::target.asc()))

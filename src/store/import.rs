@@ -59,14 +59,15 @@ pub(super) fn prepare(dir: &Path) -> Result<()> {
     let importing = dir.join(format!("{STORE_FILE}.import"));
     remove_with_sidecars(&importing)?;
     let imported = transfer(dir, &source, &importing)
-        .and_then(|()| {
+        .and_then(|unreadable| {
             std::fs::rename(&importing, &store).with_context(|| {
                 format!(
                     "Could not move {} to {}",
                     importing.display(),
                     store.display()
                 )
-            })
+            })?;
+            Ok(unreadable)
         })
         .map_err(|error| {
             anyhow!(
@@ -78,7 +79,13 @@ pub(super) fn prepare(dir: &Path) -> Result<()> {
             )
         });
     let cleaned = remove_with_sidecars(&importing);
-    imported?;
+    for unreadable in imported? {
+        eprintln!(
+            "orx up: imported {}, where {unreadable}. {} is unchanged.",
+            legacy.display(),
+            legacy.display()
+        );
+    }
     cleaned
 }
 
@@ -155,10 +162,9 @@ SELECT project_id, jsonb(state_json) FROM legacy.project_moves_in_flight
 WHERE json_valid(state_json);
 
 INSERT INTO local_experiments (id, project_id, parent_experiment_id, slug, branch_name, title,
-    description, run_command, agent_status, chat_session_id, archived, run_monitor_json,
-    created_at, updated_at)
+    description, run_command, chat_session_id, archived, run_monitor_json, created_at, updated_at)
 SELECT id, project_id, parent_experiment_id, slug, branch_name, title, description, run_command,
-    agent_status, chat_session_id, archived, @json(run_monitor_json), created_at, updated_at
+    chat_session_id, archived, @json(run_monitor_json), created_at, updated_at
 FROM legacy.local_experiments;
 
 INSERT INTO project_env_vars SELECT project_id, key, value, description, created_at
@@ -319,8 +325,13 @@ SELECT run_id, @json(backend_json, '{}'), deleted, attempts, next_attempt_at, la
 FROM legacy.remote_cleanups;
 
 INSERT INTO hosts (alias, auth, reachable, tools_found, missing_tools, test_error, tested_at)
-SELECT h.alias, @json(a.state_json), t.reachable, t.tools_found, t.missing_tools, t.error,
-    t.tested_at
+SELECT h.alias, @json(a.state_json), t.reachable, t.tools_found,
+    CASE WHEN t.host IS NOT NULL THEN (
+        SELECT jsonb(json_group_array(value))
+        FROM json_each('[' || replace(json_quote(t.missing_tools), ',', '\",\"') || ']')
+        WHERE value != ''
+    ) END,
+    t.error, t.tested_at
 FROM (SELECT alias FROM legacy.engine_host_auth
     UNION SELECT alias FROM legacy.engine_hosts
     UNION SELECT host FROM legacy.ssh_host_tests
@@ -381,13 +392,59 @@ FROM legacy.swarm_members WHERE swarm_id IN (SELECT id FROM swarms);
 INSERT INTO swarm_posts SELECT id, swarm_id, author_kind, author_member_id, reply_to_post_id,
     body, @json(meta_json), created_at
 FROM legacy.swarm_posts WHERE swarm_id IN (SELECT id FROM swarms);
-INSERT INTO swarm_mentions SELECT post_id, swarm_id, target
+INSERT INTO swarm_mentions SELECT post_id, target
 FROM legacy.swarm_mentions WHERE post_id IN (SELECT id FROM swarm_posts);
 INSERT INTO swarm_run_posts SELECT swarm_id, run_id, phase, post_id
 FROM legacy.swarm_run_posts WHERE swarm_id IN (SELECT id FROM swarms);
 ";
 
-fn transfer(dir: &Path, source: &str, importing: &Path) -> Result<()> {
+fn unreadable_json(conn: &mut SqliteConnection, json: &regex::Regex) -> Result<Vec<String>> {
+    let mut report = Vec::new();
+    let mut count = |table: &str, column: &str, used: &str| -> Result<()> {
+        let rows: i64 = diesel::select(sql::<BigInt>(&format!(
+            "(SELECT COUNT(*) FROM legacy.{table} \
+             WHERE {column} IS NOT NULL AND NOT json_valid({column}))"
+        )))
+        .get_result(conn)?;
+        if rows > 0 {
+            report.push(format!(
+                "{rows} {table} rows have a {column} that is not valid JSON, and the import {used}"
+            ));
+        }
+        Ok(())
+    };
+    count(
+        "project_moves_in_flight",
+        "state_json",
+        "left those interrupted project moves out",
+    )?;
+    let legacy_table = regex::Regex::new(r"legacy\.(\w+)(?: (\w)\b)?")?;
+    for statement in TRANSFER_SQL.split(';') {
+        let tables: Vec<(&str, Option<&str>)> = legacy_table
+            .captures_iter(statement)
+            .filter_map(|table| Some((table.get(1)?.as_str(), table.get(2).map(|a| a.as_str()))))
+            .collect();
+        for found in json.captures_iter(statement) {
+            let (alias, column) = match found[1].split_once('.') {
+                Some((alias, column)) => (Some(alias), column),
+                None => (None, &found[1]),
+            };
+            let Some((table, _)) = tables.iter().find(|(_, known)| *known == alias) else {
+                bail!("internal: the import reads {} from no table", &found[0]);
+            };
+            let used = match found.get(2) {
+                Some(fallback) => {
+                    format!("used {} in its place", fallback.as_str().trim_matches('\''))
+                }
+                None => "left it empty".to_owned(),
+            };
+            count(table, column, &used)?;
+        }
+    }
+    Ok(report)
+}
+
+fn transfer(dir: &Path, source: &str, importing: &Path) -> Result<Vec<String>> {
     let mut conn = connect(importing)?;
     migrate(&mut conn, importing)?;
     conn.batch_execute("PRAGMA foreign_keys = OFF")?;
@@ -395,6 +452,7 @@ fn transfer(dir: &Path, source: &str, importing: &Path) -> Result<()> {
         .bind::<Text, _>(source)
         .execute(&mut conn)?;
     let json = regex::Regex::new(r"@json\(([\w.]+)(?:, ('[^']*'))?\)")?;
+    let unreadable = unreadable_json(&mut conn, &json)?;
     let transfer_sql = json.replace_all(TRANSFER_SQL, |found: &regex::Captures| {
         let column = &found[1];
         let converted = format!("CASE WHEN json_valid({column}) THEN jsonb({column}) END");
@@ -447,5 +505,5 @@ fn transfer(dir: &Path, source: &str, importing: &Path) -> Result<()> {
         ));
     }
     conn.batch_execute("PRAGMA journal_mode = DELETE")?;
-    Ok(())
+    Ok(unreadable)
 }

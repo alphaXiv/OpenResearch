@@ -4,12 +4,16 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use diesel::connection::{AnsiTransactionManager, SimpleConnection, TransactionManager};
+use diesel::dsl::sql;
+use diesel::migration::MigrationSource;
 use diesel::prelude::*;
 use diesel::result::{DatabaseErrorKind, Error as DieselError};
+use diesel::sql_types::{Bool, Text};
+use diesel::sqlite::Sqlite;
 use diesel_migrations::{embed_migrations, EmbeddedMigrations, MigrationHarness};
 
 use super::{data_dir, import, require_owner};
-use crate::error::{anyhow, Context, Result};
+use crate::error::{anyhow, bail, Context, Result};
 
 pub(crate) const STORE_FILE: &str = "store.db";
 pub(crate) const LEGACY_STORE_FILE: &str = "orx.db";
@@ -109,7 +113,48 @@ pub(super) fn connect(path: &Path) -> Result<SqliteConnection> {
     Ok(conn)
 }
 
+fn require_known_migrations(conn: &mut SqliteConnection, path: &Path) -> Result<()> {
+    let unread = |error: diesel::result::Error| {
+        anyhow!(
+            "Could not read which migrations {} has: {error}",
+            path.display()
+        )
+    };
+    let tracked: bool = diesel::select(sql::<Bool>(
+        "EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' \
+         AND name = '__diesel_schema_migrations')",
+    ))
+    .get_result(conn)
+    .map_err(unread)?;
+    if !tracked {
+        return Ok(());
+    }
+    let known: Vec<String> = MigrationSource::<Sqlite>::migrations(&MIGRATIONS)
+        .map_err(|error| anyhow!("internal: could not list this version's migrations: {error}"))?
+        .iter()
+        .map(|migration| migration.name().version().to_string())
+        .collect();
+    let unknown: Vec<String> = diesel::select(sql::<Text>(
+        "version FROM __diesel_schema_migrations ORDER BY version",
+    ))
+    .load::<String>(conn)
+    .map_err(unread)?
+    .into_iter()
+    .filter(|version| !known.contains(version))
+    .collect();
+    if !unknown.is_empty() {
+        let path = path.display();
+        bail!(
+            "{path} was written by a newer orx: it has migrations this version does not know \
+             ({}). Update orx, then start it again. {path} has not been changed.",
+            unknown.join(", ")
+        );
+    }
+    Ok(())
+}
+
 pub(super) fn migrate(conn: &mut SqliteConnection, path: &Path) -> Result<()> {
+    require_known_migrations(conn, path)?;
     conn.run_pending_migrations(MIGRATIONS).map_err(|error| {
         anyhow!(
             "Could not update the database at {}: {error}",
@@ -152,7 +197,9 @@ impl Store {
         if !exists {
             return Self::open_at(dir);
         }
-        Ok(Self::wrap(establish(&read_only_uri(&db)?, &db)?, dir))
+        let mut conn = establish(&read_only_uri(&db)?, &db)?;
+        require_known_migrations(&mut conn, &db)?;
+        Ok(Self::wrap(conn, dir))
     }
 
     pub fn open_at(dir: PathBuf) -> Result<Self> {

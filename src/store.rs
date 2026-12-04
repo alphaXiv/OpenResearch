@@ -2657,7 +2657,6 @@ impl Store {
                 local_experiments::title.eq(&e.title),
                 local_experiments::description.eq(&e.description),
                 local_experiments::run_command.eq(&e.run_command),
-                local_experiments::agent_status.eq(&e.agent_status),
                 local_experiments::updated_at.eq(now_ms()),
             ))
             .execute(&mut *self.conn())?;
@@ -3096,14 +3095,11 @@ impl Store {
         Ok(())
     }
 
-    pub fn project_moves_in_flight(&self) -> Result<Vec<(String, String)>> {
+    pub fn project_moves_in_flight(&self) -> Result<Vec<(String, serde_json::Value)>> {
         use schema::project_moves;
         Ok(project_moves::table
             .select((project_moves::project_id, project_moves::state))
-            .load::<(String, serde_json::Value)>(&mut *self.conn())?
-            .into_iter()
-            .map(|(project_id, state)| (project_id, state.to_string()))
-            .collect())
+            .load(&mut *self.conn())?)
     }
 
     pub fn set_chat_project_move(
@@ -4341,7 +4337,7 @@ impl Store {
             .set((
                 h::reachable.eq(t.reachable),
                 h::tools_found.eq(t.tools_found),
-                h::missing_tools.eq(t.missing_tools.join(",")),
+                h::missing_tools.eq(serde_json::to_value(&t.missing_tools)?),
                 h::test_error.eq(t.error.as_deref()),
                 h::tested_at.eq(t.tested_at),
             ))
@@ -4351,7 +4347,7 @@ impl Store {
 
     pub fn list_ssh_host_tests(&self) -> Result<Vec<SshHostTest>> {
         use schema::hosts as h;
-        let rows: Vec<(String, bool, bool, String, Option<String>, i64)> = h::table
+        let rows: Vec<(String, bool, bool, serde_json::Value, Option<String>, i64)> = h::table
             .filter(h::tested_at.is_not_null())
             .select((
                 h::alias,
@@ -4362,23 +4358,22 @@ impl Store {
                 h::tested_at.assume_not_null(),
             ))
             .load(&mut *self.conn())?;
-        Ok(rows
-            .into_iter()
+        rows.into_iter()
             .map(
-                |(host, reachable, tools_found, missing_tools, error, tested_at)| SshHostTest {
-                    host,
-                    reachable,
-                    tools_found,
-                    missing_tools: missing_tools
-                        .split(',')
-                        .filter(|tool| !tool.is_empty())
-                        .map(str::to_string)
-                        .collect(),
-                    error,
-                    tested_at,
+                |(host, reachable, tools_found, missing_tools, error, tested_at)| {
+                    Ok(SshHostTest {
+                        missing_tools: serde_json::from_value(missing_tools).with_context(
+                            || format!("read the missing tools of the SSH test of {host}"),
+                        )?,
+                        host,
+                        reachable,
+                        tools_found,
+                        error,
+                        tested_at,
+                    })
                 },
             )
-            .collect())
+            .collect()
     }
 }
 

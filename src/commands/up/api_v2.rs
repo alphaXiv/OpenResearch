@@ -19,6 +19,7 @@ use tokio::sync::broadcast;
 
 use super::ApiError;
 use crate::engine::bus::RunEvent;
+use crate::engine::handle::Handle;
 use crate::engine::{handle_of, Backend, ByteRange, Engine, LogFile, LogPage, Phase, WatchedRun};
 use crate::error::{anyhow, Context, Result};
 use crate::store::{Contact, Store, StoredRun};
@@ -1179,6 +1180,17 @@ async fn cleanup(State(api): State<Arc<Api>>, Path(id): Path<String>) -> ApiResu
             "This run never started, so there is nothing to clean up".into(),
         )
     })?;
+    if matches!(&handle, Handle::Legacy { descriptor }
+        if !matches!(descriptor.kind.as_str(), "ssh_job" | "slurm_job"))
+    {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            format!(
+                "Run {id} was started by orx 0.2.x, and this version of orx cannot clean up \
+                 what 0.2.x left for it. Nothing was removed."
+            ),
+        ));
+    }
     Ok(Json(
         api.commands.cleanup(&WatchedRun { id, handle }).await?,
     ))

@@ -650,7 +650,7 @@ pub fn recover_project_moves(store: &Store) {
         }
     };
     for (project_id, state) in moves {
-        let recovered = serde_json::from_str::<MoveInFlight>(&state)
+        let recovered = serde_json::from_value::<MoveInFlight>(state)
             .map_err(crate::error::Error::from)
             .and_then(|state| recover_move(store, &project_id, state));
         match recovered {

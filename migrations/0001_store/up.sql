@@ -31,7 +31,6 @@ CREATE TABLE local_experiments (
     title                TEXT,
     description          TEXT,
     run_command          TEXT NOT NULL,
-    agent_status         TEXT NOT NULL DEFAULT 'idle',
     chat_session_id      TEXT,
     archived             BOOLEAN NOT NULL DEFAULT 0,
     run_monitor_json     JSONB BLOB,
@@ -379,7 +378,7 @@ CREATE TABLE hosts (
     auth          JSONB BLOB,
     reachable     BOOLEAN,
     tools_found   BOOLEAN,
-    missing_tools TEXT,
+    missing_tools JSONB BLOB,
     test_error    TEXT,
     tested_at     BIGINT
 );
@@ -400,6 +399,8 @@ CREATE TABLE native_invocation_identities (
     created_at    BIGINT NOT NULL DEFAULT 0,
     PRIMARY KEY (harness, call_id)
 );
+CREATE INDEX idx_native_invocation_identities_session
+    ON native_invocation_identities(session_id);
 
 CREATE TABLE telemetry_pending_events (
     event_id     TEXT PRIMARY KEY NOT NULL,
@@ -543,9 +544,8 @@ CREATE TABLE swarm_posts (
 CREATE INDEX idx_swarm_posts_swarm ON swarm_posts(swarm_id, id ASC);
 
 CREATE TABLE swarm_mentions (
-    post_id  BIGINT NOT NULL REFERENCES swarm_posts(id) ON DELETE CASCADE,
-    swarm_id TEXT NOT NULL,
-    target   TEXT NOT NULL,
+    post_id BIGINT NOT NULL REFERENCES swarm_posts(id) ON DELETE CASCADE,
+    target  TEXT NOT NULL,
     PRIMARY KEY (post_id, target)
 );
 

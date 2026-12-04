@@ -832,7 +832,7 @@ impl Runtime {
                 .store()
                 .and_then(|store| store.retry_collections_now(kind, None))
             {
-                eprintln!("orx up: {} collection: {error:#}", kind.as_str());
+                eprintln!("orx up: {kind} collection: {error:#}");
             }
         }
         let mut events = self.engine.bus.subscribe();

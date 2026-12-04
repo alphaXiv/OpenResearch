@@ -56,9 +56,7 @@ impl LocalProject {
     }
 }
 
-#[derive(
-    Debug, Clone, Serialize, Deserialize, Queryable, QueryableByName, Selectable, Insertable,
-)]
+#[derive(Debug, Clone, Deserialize, Queryable, QueryableByName, Selectable, Insertable)]
 #[diesel(table_name = local_experiments, check_for_backend(diesel::sqlite::Sqlite))]
 #[serde(rename_all = "camelCase")]
 pub struct LocalExperiment {
@@ -70,11 +68,48 @@ pub struct LocalExperiment {
     pub title: Option<String>,
     pub description: Option<String>,
     pub run_command: String,
-    pub agent_status: String,
     pub created_at: i64,
     pub updated_at: i64,
     pub chat_session_id: Option<String>,
     pub archived: bool,
+}
+
+impl Serialize for LocalExperiment {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Wire<'a> {
+            id: &'a str,
+            project_id: &'a str,
+            parent_experiment_id: Option<&'a str>,
+            slug: &'a str,
+            branch_name: &'a str,
+            title: Option<&'a str>,
+            description: Option<&'a str>,
+            run_command: &'a str,
+            agent_status: &'static str,
+            created_at: i64,
+            updated_at: i64,
+            chat_session_id: Option<&'a str>,
+            archived: bool,
+        }
+        Wire {
+            id: &self.id,
+            project_id: &self.project_id,
+            parent_experiment_id: self.parent_experiment_id.as_deref(),
+            slug: &self.slug,
+            branch_name: &self.branch_name,
+            title: self.title.as_deref(),
+            description: self.description.as_deref(),
+            run_command: &self.run_command,
+            agent_status: "idle",
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+            chat_session_id: self.chat_session_id.as_deref(),
+            archived: self.archived,
+        }
+        .serialize(serializer)
+    }
 }
 
 impl LocalExperiment {

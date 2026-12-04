@@ -62,12 +62,13 @@ pub(super) async fn resolve(target: &SshTarget) -> Result<Resolved> {
 
 pub(super) async fn validate_configuration(resolved: &Resolved) -> Result<()> {
     if configuration_key(&resolved.target, &resolved.options).await? != resolved.key {
-        return Err(anyhow!(CONFIGURATION_CHANGED));
+        return Err(anyhow!(
+            "The SSH configuration for {} changed while orx was connecting to it. Try again.",
+            resolved.target.dest
+        ));
     }
     Ok(())
 }
-
-const CONFIGURATION_CHANGED: &str = "SSH configuration changed for this run's pinned connection. Restore its original route/authentication settings or start a new run with the new connection.";
 
 async fn configuration_key(target: &SshTarget, options: &[String]) -> Result<String> {
     let output = tokio::time::timeout(

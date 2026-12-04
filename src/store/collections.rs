@@ -19,11 +19,17 @@ pub(crate) enum CollectionKind {
 impl CollectionKind {
     pub(crate) const ALL: [Self; 2] = [Self::Log, Self::Signal];
 
-    pub(crate) fn as_str(self) -> &'static str {
+    fn as_str(self) -> &'static str {
         match self {
             Self::Log => "log",
             Self::Signal => "signal",
         }
+    }
+}
+
+impl std::fmt::Display for CollectionKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 

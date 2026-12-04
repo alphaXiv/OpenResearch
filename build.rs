@@ -5,6 +5,7 @@ fn main() {
         println!("cargo:rerun-if-changed=ui/dist");
     }
 
+    println!("cargo:rerun-if-changed=migrations");
     println!("cargo:rerun-if-env-changed=ORX_OFFICIAL_RELEASE_BUILD");
     println!("cargo:rerun-if-env-changed=ORX_DESKTOP_CANARY_TAG");
     println!("cargo:rerun-if-env-changed=ORX_DESKTOP_CANARY_SHA");

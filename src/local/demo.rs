@@ -452,7 +452,6 @@ fn seed_at(
                 .into(),
         ),
         run_command: project.run_command.clone().unwrap_or_default(),
-        agent_status: "idle".into(),
         created_at: ago(seeded_at, 240, 0),
         updated_at: ago(seeded_at, 9, 0),
         chat_session_id: Some(SESSION_ID.into()),
@@ -470,7 +469,6 @@ fn seed_at(
                     .into(),
             ),
             run_command: format!("{} && uv run --script scripts/demo_probe.py", probe_uv()),
-            agent_status: "idle".into(),
             created_at: ago(seeded_at, 8, 0),
             updated_at: ago(seeded_at, 8, 0),
             chat_session_id: None,
@@ -492,7 +490,6 @@ fn seed_at(
                 "{} && {PROBE_TOK_TRAIN} --vocab-size=8192 && printf '::orx:: %s\\n' '{{\"step\":1}}' && {PROBE_TRAIN}",
                 probe_setup(&vocab_probe_config)
             ),
-            agent_status: "idle".into(),
             created_at: ago(seeded_at, 6, 0),
             updated_at: ago(seeded_at, 6, 0),
             chat_session_id: None,

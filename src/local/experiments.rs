@@ -353,7 +353,6 @@ fn create_experiment_locked(
         title,
         description,
         run_command,
-        agent_status: "idle".to_string(),
         created_at: now,
         updated_at: now,
         chat_session_id,

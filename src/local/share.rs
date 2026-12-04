@@ -802,7 +802,6 @@ fn import_staged(
             title: experiment.title.clone(),
             description: experiment.description.clone(),
             run_command: experiment.run_command.clone(),
-            agent_status: "idle".into(),
             created_at: experiment.created_at,
             updated_at: experiment.updated_at,
             chat_session_id: chat(&experiment.chat_id),

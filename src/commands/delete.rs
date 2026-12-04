@@ -234,14 +234,18 @@ impl DeleteTargets {
             databases: if delete_database {
                 let dir = crate::store::data_dir();
                 let legacy = dir.join(crate::store::LEGACY_STORE_FILE);
-                let imported_from = legacy
-                    .try_exists()
-                    .with_context(|| format!("Could not read {}", legacy.display()))?;
-                imported_from
-                    .then_some(legacy)
-                    .into_iter()
-                    .chain([dir.join(crate::store::STORE_FILE)])
-                    .collect()
+                let importing = dir.join(format!("{}.import", crate::store::STORE_FILE));
+                let mut databases = Vec::new();
+                for leftover in [legacy, importing] {
+                    if leftover
+                        .try_exists()
+                        .with_context(|| format!("Could not read {}", leftover.display()))?
+                    {
+                        databases.push(leftover);
+                    }
+                }
+                databases.push(dir.join(crate::store::STORE_FILE));
+                databases
             } else {
                 Vec::new()
             },

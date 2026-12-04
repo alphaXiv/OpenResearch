@@ -206,7 +206,7 @@ diesel::table! {
         auth -> Nullable<Jsonb>,
         reachable -> Nullable<Bool>,
         tools_found -> Nullable<Bool>,
-        missing_tools -> Nullable<Text>,
+        missing_tools -> Nullable<Jsonb>,
         test_error -> Nullable<Text>,
         tested_at -> Nullable<BigInt>,
     }
@@ -222,7 +222,6 @@ diesel::table! {
         title -> Nullable<Text>,
         description -> Nullable<Text>,
         run_command -> Text,
-        agent_status -> Text,
         chat_session_id -> Nullable<Text>,
         archived -> Bool,
         run_monitor_json -> Nullable<Jsonb>,
@@ -422,7 +421,6 @@ diesel::table! {
 diesel::table! {
     swarm_mentions (post_id, target) {
         post_id -> BigInt,
-        swarm_id -> Text,
         target -> Text,
     }
 }
