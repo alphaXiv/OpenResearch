@@ -2140,6 +2140,7 @@ export const Message = memo(({
   revealNonce,
   revealPartId,
   checkinAt,
+  latestCheckin,
 }: {
   message: ChatMessage;
   responseMessages?: ChatMessage[];
@@ -2173,6 +2174,7 @@ export const Message = memo(({
   revealNonce?: number;
   revealPartId?: string;
   checkinAt?: number;
+  latestCheckin?: boolean;
 }) => {
   const { chatAttachmentUrl } = useWorkspace().api;
   useLocale();
@@ -2356,7 +2358,7 @@ export const Message = memo(({
 
   return (
     <div className="msg-assistant group/turn text-base leading-relaxed text-text min-w-0">
-      {turns.length > 0 && <AssistantTurn messages={turns} response={response} checkinAt={checkinAt} foldAnswer={foldAnswer} footer={foldAnswer ? copyRow : null} options={{
+      {turns.length > 0 && <AssistantTurn messages={turns} response={response} checkinAt={checkinAt} latestCheckin={latestCheckin} foldAnswer={foldAnswer} footer={foldAnswer ? copyRow : null} options={{
         replies,
         expansionState,
         revealNonce,
@@ -2474,10 +2476,11 @@ function useTurnFigures(messages: ChatMessage[], finished: boolean): string[] {
   }, [artifacts, mentioned, messages, text]);
 }
 
-function AssistantTurn({ messages, response, checkinAt, foldAnswer, footer, options }: {
+function AssistantTurn({ messages, response, checkinAt, latestCheckin, foldAnswer, footer, options }: {
   messages: ChatMessage[];
   response: ReturnType<typeof splitResponseParts>;
   checkinAt?: number;
+  latestCheckin?: boolean;
   foldAnswer: boolean;
   footer: React.ReactNode;
   options: Parameters<typeof renderParts>[1];
@@ -2487,13 +2490,15 @@ function AssistantTurn({ messages, response, checkinAt, foldAnswer, footer, opti
   const message = messages[messages.length - 1];
   const answerOptions = { ...options, predictTextTail: streaming && answerMessageId === message.id };
   const key = messages[0].id;
-  const [expanded, setExpanded] = useState(() => options.expansionState?.get(key) ?? false);
-  const [hasOpened, setHasOpened] = useState(expanded);
+  const [chosen, setChosen] = useState(() => options.expansionState?.get(key));
+  const expanded = chosen ?? latestCheckin === true;
+  const [opened, setOpened] = useState(false);
+  const hasOpened = opened || expanded;
   useLayoutEffect(() => {
     if (options.revealNonce === undefined) return;
     options.expansionState?.set(key, true);
-    setHasOpened(true);
-    setExpanded(true);
+    setOpened(true);
+    setChosen(true);
   }, [options.revealNonce, options.expansionState, key]);
   const [, tick] = useState(0);
   const finished = !streaming || message.completedAt != null;
@@ -2529,7 +2534,7 @@ function AssistantTurn({ messages, response, checkinAt, foldAnswer, footer, opti
     </div>
   );
 
-  const toggle = () => { setHasOpened(true); options.expansionState?.set(key, !expanded); setExpanded(!expanded); };
+  const toggle = () => { setOpened(true); options.expansionState?.set(key, !expanded); setChosen(!expanded); };
   const update = checkinAt === undefined ? null : m.chat_director_update({ time: fmtClock(checkinAt) });
   const updateLabel = (
     <>
@@ -3443,6 +3448,7 @@ const Transcript = memo(({
   const headingPrefix = useId();
   let latestTurnRow = visibleMessages.length - 1;
   while (latestTurnRow > 0 && !visibleMessages[latestTurnRow].some(startsTurn)) latestTurnRow--;
+  const latestCheckinId = [...checkinTimes.keys()].pop();
   return (
     <>
       <span className="sr-only" role="status" aria-live="polite">
@@ -3525,6 +3531,7 @@ const Transcript = memo(({
             revealNonce={revealWork ? focusNonce : undefined}
             revealPartId={focusedPartId}
             checkinAt={checkinAt}
+            latestCheckin={group[0].id === latestCheckinId}
             responseMessages={group}
             replies={replies}
             forkCount={positions.get(m.id)?.count}
