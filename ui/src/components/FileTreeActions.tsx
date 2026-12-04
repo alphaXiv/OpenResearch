@@ -14,8 +14,9 @@ import { m } from "../paraglide/messages.js";
 import { ltr } from "../i18n";
 import { Input, MenuItem, showAlert } from "./ui";
 import { useFileManagerLabel } from "./useFileManagerLabel";
+import { isWindowsDrivePath } from "../markdownTarget";
 
-export function copyFilePath(root: string, path: string) {
+export function copyPathText(text: string) {
   const browser: Partial<Navigator> = navigator;
   const { clipboard } = browser;
   if (!clipboard) {
@@ -23,9 +24,14 @@ export function copyFilePath(root: string, path: string) {
     return;
   }
   void clipboard
-    .writeText(`${root.replace(/[\\/]+$/, "")}/${path}`)
+    .writeText(text)
     .then(() => showAlert(m.common_copied(), "success"))
     .catch((error) => showAlert(error instanceof Error ? error.message : String(error), "error"));
+}
+
+export function copyFilePath(root: string, path: string) {
+  const separator = isWindowsDrivePath(root) || root.startsWith("\\\\") ? "\\" : "/";
+  copyPathText(`${root.replace(/[\\/]+$/, "")}${separator}${path.replaceAll("/", separator)}`);
 }
 
 export function FileRenameInput({

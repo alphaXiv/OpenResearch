@@ -44,6 +44,15 @@ test('file citations in chat and experiment descriptions open existing artifacts
     await page.getByRole('menuitem', { name: /artifacts\/exp1/ }).click()
     await expect(page.getByText('0.42', { exact: true })).toBeVisible()
   })
+  await test.step('right-clicking a file link offers to reveal it and copies its absolute path', async () => {
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: orx.url })
+    await report.click({ button: 'right' })
+    const menu = page.getByRole('menu', { name: /report\.md/ })
+    await expect(menu.getByRole('menuitem', { name: /^Reveal in / })).toBeVisible()
+    await menu.getByRole('menuitem', { name: 'Copy path' }).click()
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(`${dir}/report.md`)
+    await expect(menu).toBeHidden()
+  })
   await test.step("an experiment's description opens the file it cites", async () => {
     await page.getByRole('button', { name: 'Experiments' }).click()
     await page.getByRole('list', { name: 'Experiments' }).getByRole('listitem').filter({ hasText: 'Baseline' }).click()

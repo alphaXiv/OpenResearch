@@ -4,8 +4,9 @@ import { DirectionProvider } from "@base-ui/react/direction-provider";
 import { Menu } from "@base-ui/react/menu";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, FileCode } from "lucide-react";
-import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import { ltr } from "../i18n";
+import { RuntimeContext } from "../RemoteRuntime";
 import { ARTIFACTS_PREFIX, artifactFiles, GLOB_CHARS, resolveArtifactReference, resolveFileReference, type FileResolution } from "../fileReferences";
 import { splitMentionPath } from "../fileMentions";
 import { isWindowsDrivePath, splitLineSuffix } from "../markdownTarget";
@@ -13,7 +14,8 @@ import { m } from "../paraglide/messages.js";
 import type { ProjectArtifacts } from "../api";
 
 import { tabOpenGestureHandlers, type TabOpenIntent } from "../tabPreview";
-import { MenuItem } from "./ui";
+import { copyFilePath, copyPathText, FileContextMenu, fileContextMenuTarget, type FileContextMenuEvent, type FileContextMenuTarget } from "./FileTreeActions";
+import { MenuItem, showAlert } from "./ui";
 
 export type OpenFile = (
   path: string,
@@ -25,6 +27,67 @@ export type OpenFile = (
 
 export const FileScopeContext = createContext<{ projectId: string; sessionId?: string | null } | undefined>(undefined);
 
+type ChipLocation =
+  | { kind: "checkout"; path: string }
+  | { kind: "artifact"; path: string }
+  | { kind: "absolute"; path: string };
+
+function chipLocation(path: string, exp: string | undefined): ChipLocation | null {
+  if (exp != null) return null;
+  const file = splitLineSuffix(path).path;
+  if (!file || GLOB_CHARS.test(file)) return null;
+  if (ARTIFACTS_PREFIX.test(file)) return { kind: "artifact", path: file.replace(ARTIFACTS_PREFIX, "") };
+  if (file.startsWith("/") || isWindowsDrivePath(file)) return { kind: "absolute", path: file };
+  if (file.startsWith("~")) return null;
+  return { kind: "checkout", path: file };
+}
+
+function useChipFileActions(path: string, exp: string | undefined) {
+  const workspace = useWorkspace();
+  const { queryClient } = workspace;
+  const { getCodeTreeQuery, getArtifactsQuery } = workspace.queries;
+  const { revealFileInManager, revealArtifactInManager } = workspace.api;
+  const scope = useContext(FileScopeContext);
+  const runtime = useContext(RuntimeContext);
+  const location = chipLocation(path, exp);
+  if (!location) return null;
+  if (location.kind === "absolute") return { prepare: () => {}, copyPath: () => copyPathText(location.path), reveal: undefined };
+  if (!scope) return null;
+  const { projectId } = scope;
+  const sessionId = scope.sessionId ?? undefined;
+  const fail = (error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error");
+  const artifact = location.kind === "artifact";
+  const artifactsQuery = getArtifactsQuery(projectId);
+  const treeQuery = getCodeTreeQuery(projectId, sessionId ? { sessionId } : {});
+  const copyFrom = (dir: string | undefined) => {
+    if (dir) copyFilePath(dir, location.path);
+    else fail(m.file_viewer_os_action_not_on_disk());
+  };
+  return {
+    prepare: () => void (artifact ? queryClient.prefetchQuery(artifactsQuery) : queryClient.prefetchQuery(treeQuery)),
+    copyPath: () => {
+      const cached = artifact
+        ? queryClient.getQueryData(artifactsQuery.queryKey)?.dir
+        : queryClient.getQueryData(treeQuery.queryKey)?.path;
+      if (cached) copyFrom(cached);
+      else {
+        const fetched = artifact
+          ? queryClient.fetchQuery(artifactsQuery).then((data) => data.dir)
+          : queryClient.fetchQuery(treeQuery).then((data) => data.path);
+        void fetched.then(copyFrom, fail);
+      }
+    },
+    reveal: runtime?.kind === "local"
+      ? () => {
+        void (location.kind === "artifact"
+          ? revealArtifactInManager(projectId, location.path)
+          : revealFileInManager(projectId, location.path, { sessionId })
+        ).catch(fail);
+      }
+      : undefined,
+  };
+}
+
 export function FileChip({ path, line, exp, onOpenFile }: {
   path: string;
   line?: number;
@@ -33,18 +96,53 @@ export function FileChip({ path, line, exp, onOpenFile }: {
 }) {
   const name = path.split("/").pop() || path;
   const label = line != null ? `${name}:${line}` : name;
+  if (onOpenFile) return <OpenableFileChip path={path} line={line} exp={exp} label={label} onOpenFile={onOpenFile} />;
   return (
-    <button
-      className="file-chip"
-      title={onOpenFile ? m.a11y_open_file_in_panel({ path: ltr(path) }) : path}
-      {...tabOpenGestureHandlers<HTMLButtonElement>((intent) =>
-        onOpenFile?.(path, line, exp, undefined, intent),
-      )}
-      disabled={!onOpenFile}
-    >
+    <button className="file-chip" title={path} disabled>
       <FileCode size={12} />
       <span className="file-chip-label">{label}</span>
     </button>
+  );
+}
+
+function OpenableFileChip({ path, line, exp, label, onOpenFile }: {
+  path: string;
+  line?: number;
+  exp?: string;
+  label: string;
+  onOpenFile: OpenFile;
+}) {
+  const actions = useChipFileActions(path, exp);
+  const [menu, setMenu] = useState<FileContextMenuTarget | null>(null);
+  return (
+    <>
+      <button
+        className="file-chip"
+        title={m.a11y_open_file_in_panel({ path: ltr(path) })}
+        {...tabOpenGestureHandlers<HTMLButtonElement>((intent) =>
+          onOpenFile(path, line, exp, undefined, intent),
+        )}
+        onContextMenu={actions
+          ? (event: FileContextMenuEvent) => {
+            event.preventDefault();
+            actions.prepare();
+            setMenu(fileContextMenuTarget(event, path));
+          }
+          : undefined}
+      >
+        <FileCode size={12} />
+        <span className="file-chip-label">{label}</span>
+      </button>
+      {menu && actions && (
+        <FileContextMenu
+          target={menu}
+          onOpen={() => onOpenFile(path, line, exp, undefined, "keepOpen")}
+          onReveal={actions.reveal}
+          onCopyPath={actions.copyPath}
+          onClose={() => setMenu(null)}
+        />
+      )}
+    </>
   );
 }
 
