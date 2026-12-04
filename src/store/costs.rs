@@ -119,25 +119,21 @@ struct LocalDay {
 
 impl Store {
     pub(crate) fn record_run_price(&self, run_id: &str, quote: &Quote) -> Result<bool> {
-        Ok(diesel::update(
-            runs::table
-                .find(run_id)
-                .filter(runs::price_json.is_null()),
+        Ok(
+            diesel::update(runs::table.find(run_id).filter(runs::price_json.is_null()))
+                .set(runs::price_json.eq(serde_json::to_value(quote)?))
+                .execute(&mut *self.conn())?
+                > 0,
         )
-        .set(runs::price_json.eq(serde_json::to_value(quote)?))
-        .execute(&mut *self.conn())?
-            > 0)
     }
 
     pub(crate) fn record_run_bill(&self, run_id: &str, billed: &Cost) -> Result<bool> {
-        Ok(diesel::update(
-            runs::table
-                .find(run_id)
-                .filter(runs::billed_json.is_null()),
+        Ok(
+            diesel::update(runs::table.find(run_id).filter(runs::billed_json.is_null()))
+                .set(runs::billed_json.eq(serde_json::to_value(billed)?))
+                .execute(&mut *self.conn())?
+                > 0,
         )
-        .set(runs::billed_json.eq(serde_json::to_value(billed)?))
-        .execute(&mut *self.conn())?
-            > 0)
     }
 
     pub(crate) fn unbilled_runs(&self, kind: &str, since: i64) -> Result<Vec<UnbilledRun>> {

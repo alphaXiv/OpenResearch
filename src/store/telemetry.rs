@@ -144,7 +144,11 @@ struct CumulativeBaseline {
 impl TokenUsage {
     pub fn validate(&self) -> Result<()> {
         const MAX: u64 = 9_007_199_254_740_991;
-        if self.counters().into_iter().flatten().any(|value| value > MAX)
+        if self
+            .counters()
+            .into_iter()
+            .flatten()
+            .any(|value| value > MAX)
             || self.total().is_some_and(|total| total > MAX)
             || self.input_tokens.is_some_and(|input| {
                 self.cache_read_tokens.unwrap_or(0) + self.cache_write_tokens.unwrap_or(0) > input
