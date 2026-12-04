@@ -150,6 +150,10 @@ impl Harness for OpenCode {
         Ok(self.one_shot_without_tools(request).await?.text)
     }
 
+    fn one_shot_needs_model(&self) -> bool {
+        true
+    }
+
     fn runs_without_tools(&self) -> bool {
         true
     }
@@ -718,7 +722,7 @@ fn provider_enabled(config: &Value, id: &str) -> bool {
 fn selected_generation_model(model: Option<&str>) -> Result<&str> {
     model
         .filter(|model| !model.trim().is_empty())
-        .ok_or_else(|| anyhow!("Select an OpenCode model before generating text."))
+        .ok_or_else(|| anyhow!("Select a model for OpenCode before generating text."))
 }
 
 fn opencode_variant(level: Option<&str>) -> Option<&str> {

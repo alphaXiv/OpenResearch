@@ -71,8 +71,8 @@ pub struct Agent {
 }
 
 impl Agent {
-    fn missing_opencode_model(&self) -> bool {
-        self.harness == "opencode"
+    fn missing_model(&self) -> bool {
+        super::harness::chat_harness(&self.harness).is_some_and(|h| h.one_shot_needs_model())
             && self
                 .model
                 .as_deref()
@@ -106,7 +106,7 @@ pub async fn prompts(project: &LocalProject, agent: &Agent, locale: &str) -> Sta
             let prompts = generate(brief, kind, project.paper_id.as_deref(), agent, locale).await;
             match (kind, prompts) {
                 (Kind::Blank, None) => Starter::Blank,
-                (_, None) if agent.missing_opencode_model() => Starter::Blank,
+                (_, None) if agent.missing_model() => Starter::Blank,
                 (_, prompts) => Starter::Generated(prompts),
             }
         }
@@ -192,7 +192,7 @@ async fn generate(
         }
         _ => {}
     }
-    if agent.missing_opencode_model() {
+    if agent.missing_model() {
         return None;
     }
     let prompts = generate_uncached(brief, kind, paper_id, agent, locale).await;
