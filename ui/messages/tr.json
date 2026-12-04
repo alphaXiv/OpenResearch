@@ -3131,5 +3131,9 @@
   "compute_catalog_cloud": "Bulut",
   "remote_setup_action": "Kur…",
   "remote_machine_needs_setup": "Kurulum gerekli",
-  "remote_back_to_local": "Yerel makineye dön"
+  "remote_back_to_local": "Yerel makineye dön",
+  "chat_next_steps": "Önerilen sonraki adımlar",
+  "chat_reply_suggestion_check_in": "Durum?",
+  "settings_next_steps": "Sonraki adımları öner",
+  "settings_next_steps_detail": "Her yanıttan sonra sohbetin ajanı tek tıkla gönderebileceğiniz en fazla üç sonraki adım önerir. Sohbetin sonu, projenizin son çalıştırmaları ve aynı ajanla yaptığınız sohbetlerdeki son mesajlarınız o ajanın sağlayıcısına gider."
 }

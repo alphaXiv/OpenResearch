@@ -58,6 +58,7 @@ export function QueryEvents() {
     listChatShownRunsQuery,
     getRunMonitorQuery,
     getChatReportQuery,
+    getChatSuggestionsQuery,
     refreshHarnesses,
     refreshHarness,
     getHarnessesQuery,
@@ -221,6 +222,11 @@ export function QueryEvents() {
         markLiveUpdate(queryClient, queryKey);
         queryClient.setQueryData(queryKey, (report) => report === undefined ? undefined : event.report);
       }
+      if (event.type === "suggestions") {
+        const { queryKey } = getChatSuggestionsQuery(event.sessionId);
+        markLiveUpdate(queryClient, queryKey);
+        queryClient.setQueryData(queryKey, (current) => current === undefined ? undefined : event.suggestions);
+      }
       if (event.type === "swarmUpdated") {
         refreshSwarm(true);
       }
@@ -264,6 +270,6 @@ export function QueryEvents() {
       queryClient.setQueryData(getUpdateStatusQuery().queryKey, status);
     });
     return () => { clearTimeout(activityTimer); clearTimeout(sidebarTimer); clearTimeout(swarmTimer); offActivity(); offMove(); offChat(); offAuth(); offCatalog(); offUpdate(); };
-  }, [scope, getChatReportQuery, listChatSessionsQuery, refreshHarnesses, onProjectActivityEvent, getHarnessesQuery, refreshHarness, getUpdateStatusQuery, invalidateFamilies, deletedSessionIds, dispatchChat, unread, removeSession, isCurrentScope, queryClient, onHarnessAuth, onDataDirMove, onUpdateStatus, onHarnessCatalog, listChatShownRunsQuery, onChatEvent]);
+  }, [scope, getChatReportQuery, getChatSuggestionsQuery, listChatSessionsQuery, refreshHarnesses, onProjectActivityEvent, getHarnessesQuery, refreshHarness, getUpdateStatusQuery, invalidateFamilies, deletedSessionIds, dispatchChat, unread, removeSession, isCurrentScope, queryClient, onHarnessAuth, onDataDirMove, onUpdateStatus, onHarnessCatalog, listChatShownRunsQuery, onChatEvent]);
   return null;
 }

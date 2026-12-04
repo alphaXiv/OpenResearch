@@ -146,6 +146,7 @@ import {
   X,
   Server,
   Zap,
+  CornerDownRight,
 } from "lucide-react";
 
 import { BrandMark } from "./Wordmark";
@@ -4668,6 +4669,7 @@ export function ChatPanel({
     getCodeTreeQuery,
     getChatMessagesQuery,
     getProjectStarterPromptsQuery,
+    getChatSuggestionsQuery,
     citedMessageQuery,
     getUsageQuery,
   } = useWorkspace().queries;
@@ -5944,6 +5946,11 @@ export function ChatPanel({
   const hasPendingTailTool = busy && streamTailTool(messages) != null;
   const hasStreamingText = busy && streamTailIsText(messages);
   const queueItems = activeId ? state.queuedBySession[activeId] : undefined;
+  const suggested = useQuery({
+    ...getChatSuggestionsQuery(activeId ?? ""),
+    enabled: Boolean(activeId),
+    subscribed: Boolean(activeId),
+  }).data;
   const [queued, unreadSteers] = useMemo(() => {
     const items = queueItems ?? [];
     return [
@@ -6141,6 +6148,11 @@ export function ChatPanel({
   if (launch && !launch.left && !launchHere) setLaunch({ ...launch, left: true });
   else if (launch?.sessionId && !launch.reached && activeId === launch.sessionId) setLaunch({ ...launch, reached: true });
   const launching = launch && !launch.left && launchHere ? launch : null;
+  const replyChips = suggested && uiState?.replySuggestions !== false && !busy && !launching && connection === null
+    && !draft.trim() && !attachments.length && !annotations.length && !goalArmed && !queueItems?.length
+    && messages[messages.length - 1]?.id === suggested.messageId
+    ? [...suggested.replies, ...suggested.checkIn ? [m.chat_reply_suggestion_check_in()] : []]
+    : [];
   const launchingMessage = launching?.message;
   const launchMessages = useMemo(() => launchingMessage ? [launchingMessage] : null, [launchingMessage]);
   const firstTurnStarting = launching !== null || (busy && allMessages.length === 1);
@@ -6236,6 +6248,12 @@ export function ChatPanel({
     observer.observe(inner);
     return () => observer.disconnect();
   }, [threadMounted]);
+
+  const chipsFor = replyChips.length > 0 ? suggested?.messageId : undefined;
+  useLayoutEffect(() => {
+    const el = threadRef.current;
+    if (chipsFor && el && el.scrollHeight - el.scrollTop - el.clientHeight < 200) pinTranscriptToBottom();
+  }, [chipsFor, pinTranscriptToBottom]);
 
   const scrollToTranscriptBottom = useCallback((event: ReactMouseEvent<HTMLButtonElement>) => {
     event.currentTarget.blur();
@@ -8165,6 +8183,24 @@ export function ChatPanel({
                   onLeaveFeed={leaveTranscriptFeed}
                 />
                 </ChatLinksContext>
+              {replyChips.length > 0 && (
+                <div className="-mt-7 flex flex-col border-t border-border-variant pt-3 pb-2" role="group" aria-label={m.chat_next_steps()}>
+                  {replyChips.map((text) => (
+                    <Button
+                      key={text}
+                      variant="ghost"
+                      className="h-auto min-h-8 justify-start gap-2.5 py-1 px-2 -mx-2 whitespace-normal text-start text-base font-normal"
+                      onClick={() => {
+                        void send({ starter: text });
+                        composerRef.current?.focus();
+                      }}
+                    >
+                      <CornerDownRight size={16} className="shrink-0 text-subtext" aria-hidden />
+                      <span dir="auto">{text}</span>
+                    </Button>
+                  ))}
+                </div>
+              )}
               {busy && awaitingInput && (
                 <div className="flex items-center gap-2 text-subtext text-sm pt-0.5 px-0 pb-2 italic">{m.chat_panel_waiting_for_your_input()}</div>
               )}

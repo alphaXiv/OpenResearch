@@ -192,6 +192,12 @@ export function createChatQueries(
     staleTime: Infinity,
   });
 
+  const getChatSuggestionsQuery = (sessionId: string) => queryOptions({
+    queryKey: workspaceKey("getChatSuggestions", sessionId),
+    queryFn: ({ signal, client, queryKey }) => readLiveSnapshot(client, queryKey, () => api.getChatSuggestions(sessionId, signal)),
+    staleTime: Infinity,
+  });
+
   const listChatReportModelsQuery = (sessionId: string) => queryOptions({
     queryKey: workspaceKey("listChatReportModels", sessionId),
     queryFn: ({ signal }) => api.listChatReportModels(sessionId, signal),
@@ -229,6 +235,7 @@ export function createChatQueries(
     listSidebarChatSessionsQuery,
     listChatShownRunsQuery,
     getChatReportQuery,
+    getChatSuggestionsQuery,
     listChatReportModelsQuery,
     getSessionSwarmQuery,
     getSwarmQuery,

@@ -3131,5 +3131,9 @@
   "compute_catalog_cloud": "ابر",
   "remote_setup_action": "راه‌اندازی…",
   "remote_machine_needs_setup": "نیاز به راه‌اندازی",
-  "remote_back_to_local": "بازگشت به محلی"
+  "remote_back_to_local": "بازگشت به محلی",
+  "chat_next_steps": "گام‌های بعدی پیشنهادی",
+  "chat_reply_suggestion_check_in": "وضعیت؟",
+  "settings_next_steps": "پیشنهاد گام‌های بعدی",
+  "settings_next_steps_detail": "پس از هر پاسخ، عامل گفتگو تا سه گام بعدی پیشنهاد می‌دهد که می‌توانید با یک کلیک بفرستید. انتهای گفتگو، اجراهای اخیر پروژه و پیام‌های اخیر شما در گفتگوهایی با همان عامل به ارائه‌دهندهٔ آن عامل فرستاده می‌شود."
 }

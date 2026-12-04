@@ -3131,5 +3131,9 @@
   "compute_catalog_cloud": "Nube",
   "remote_setup_action": "Configurar…",
   "remote_machine_needs_setup": "Requiere configuración",
-  "remote_back_to_local": "Volver a Local"
+  "remote_back_to_local": "Volver a Local",
+  "chat_next_steps": "Próximos pasos sugeridos",
+  "chat_reply_suggestion_check_in": "¿Estado?",
+  "settings_next_steps": "Sugerir próximos pasos",
+  "settings_next_steps_detail": "Después de cada respuesta, el agente del chat sugiere hasta tres próximos pasos que puedes enviar con un clic. El final del chat, las ejecuciones recientes del proyecto y tus mensajes recientes en chats con el mismo agente se envían al proveedor de ese agente."
 }

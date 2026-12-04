@@ -3131,5 +3131,9 @@
   "compute_catalog_cloud": "السحابة",
   "remote_setup_action": "إعداد…",
   "remote_machine_needs_setup": "يحتاج إلى إعداد",
-  "remote_back_to_local": "العودة إلى المحلي"
+  "remote_back_to_local": "العودة إلى المحلي",
+  "chat_next_steps": "الخطوات التالية المقترحة",
+  "chat_reply_suggestion_check_in": "الحالة؟",
+  "settings_next_steps": "اقتراح الخطوات التالية",
+  "settings_next_steps_detail": "بعد كل رد، يقترح وكيل المحادثة حتى ثلاث خطوات تالية يمكنك إرسالها بنقرة واحدة. تُرسَل نهاية المحادثة والتشغيلات الأخيرة لمشروعك ورسائلك الأخيرة في المحادثات مع الوكيل نفسه إلى مزوّد ذلك الوكيل."
 }

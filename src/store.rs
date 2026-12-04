@@ -1716,6 +1716,7 @@ impl Store {
             "ALTER TABLE ui_state ADD COLUMN status_for_new_chats INTEGER NOT NULL DEFAULT 1",
             "ALTER TABLE ui_state ADD COLUMN machine_icon TEXT",
             "ALTER TABLE ui_state ADD COLUMN machine_names TEXT",
+            "ALTER TABLE ui_state ADD COLUMN reply_suggestions INTEGER NOT NULL DEFAULT 1",
         ] {
             if let Err(error) = schema.execute(ddl, []) {
                 if !matches!(
@@ -1777,7 +1778,8 @@ impl Store {
              CREATE INDEX IF NOT EXISTS idx_runs_chat ON runs(chat_session_id, created_at);
              CREATE INDEX IF NOT EXISTS idx_run_notices_terminal ON run_notices(chat_session_id, delivered_at) WHERE kind = 'terminal' AND delivered_at IS NOT NULL;
              CREATE INDEX IF NOT EXISTS idx_chat_turns_completed ON chat_turns(session_id, updated_at) WHERE state = 'completed';
-             CREATE INDEX IF NOT EXISTS idx_run_monitor_flags ON run_monitor_events(run_id) WHERE kind = 'flag';"
+             CREATE INDEX IF NOT EXISTS idx_run_monitor_flags ON run_monitor_events(run_id) WHERE kind = 'flag';
+             CREATE INDEX IF NOT EXISTS idx_chat_messages_user ON chat_messages(created_at) WHERE role = 'user';"
         ))?;
         schema.execute_batch("CREATE TRIGGER IF NOT EXISTS delete_signal_collection AFTER DELETE ON runs BEGIN DELETE FROM signal_collections WHERE run_id = OLD.id; END;")?;
         let cleanup_guard_installed: bool = schema.query_row(
@@ -2059,7 +2061,7 @@ impl Store {
                     collapsed_model_sections, model_sightings, hidden_agents,
                     run_banner, run_watching, seen_nudges,
                     opencode_review_model, created_at, status_for_new_chats, machine_icon,
-                    machine_names
+                    machine_names, reply_suggestions
              FROM ui_state WHERE id = 1",
             [],
             |row| {
@@ -2114,6 +2116,7 @@ impl Store {
                         .get::<_, Option<String>>(24)?
                         .and_then(|json| serde_json::from_str(&json).ok())
                         .unwrap_or_default(),
+                    reply_suggestions: row.get(25)?,
                 })
             },
         )?)
@@ -2154,6 +2157,14 @@ impl Store {
         self.conn.execute(
             "UPDATE ui_state SET machine_icon = ?1 WHERE id = 1",
             params![json],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_reply_suggestions(&self, on: bool) -> Result<()> {
+        self.conn.execute(
+            "UPDATE ui_state SET reply_suggestions = ?1 WHERE id = 1",
+            [on],
         )?;
         Ok(())
     }
@@ -2546,6 +2557,14 @@ impl Store {
             "{SELECT_RUN} WHERE status IN ('starting', 'running') ORDER BY created_at DESC"
         ))?;
         let rows = stmt.query_map([], row_to_run)?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    pub fn recent_runs_by_project(&self, project_id: &str, limit: usize) -> Result<Vec<StoredRun>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "{SELECT_RUN} WHERE project_id = ?1 ORDER BY created_at DESC LIMIT ?2"
+        ))?;
+        let rows = stmt.query_map(params![project_id, limit as i64], row_to_run)?;
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
@@ -5961,8 +5980,40 @@ impl Store {
         }
     }
 
+    pub fn latest_chat_message_id(&self, session_id: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id FROM chat_messages WHERE session_id = ?1
+                 ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                params![session_id],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     pub fn list_chat_messages(&self, session_id: &str) -> Result<Vec<StoredChatMessage>> {
         self.list_chat_messages_since(session_id, i64::MIN)
+    }
+
+    pub fn recent_user_message_parts(
+        &self,
+        except_session: &str,
+        harness: &str,
+        profile_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT parts_json FROM chat_messages WHERE role = 'user' AND session_id != ?1
+             AND session_id IN (SELECT id FROM chat_sessions WHERE harness = ?2
+                 AND profile_id IS ?3 AND {TOP_LEVEL_CHATS})
+             ORDER BY created_at DESC LIMIT ?4"
+        ))?;
+        let rows = stmt.query_map(
+            params![except_session, harness, profile_id, limit as i64],
+            |row| row.get(0),
+        )?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
     pub fn unconfirmed_chat_replies(
@@ -6360,6 +6411,7 @@ pub struct StoredUiState {
     pub status_for_new_chats: bool,
     pub machine_icon: Option<serde_json::Value>,
     pub machine_names: std::collections::BTreeMap<String, String>,
+    pub reply_suggestions: bool,
 }
 
 #[derive(Debug, Clone)]

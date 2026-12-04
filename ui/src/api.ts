@@ -180,6 +180,7 @@ export interface UiState {
   opencodeFreeModels: boolean;
   runWatching?: boolean;
   statusForNewChats?: boolean;
+  replySuggestions?: boolean;
   opencodeReviewModel: string | null;
   favoriteModels: string[];
   hiddenModels: string[];
@@ -216,6 +217,12 @@ export interface ModelNudge {
 }
 
 export type RunBannerLevel = "line" | "strip";
+
+export interface ReplySuggestions {
+  messageId: string;
+  replies: string[];
+  checkIn: boolean;
+}
 
 export interface ChatReport {
   body: string | null;
@@ -2183,6 +2190,7 @@ export function createApi(
     runBanner?: RunBannerLevel;
     runWatching?: boolean;
     statusForNewChats?: boolean;
+    replySuggestions?: boolean;
     seenNudges?: string[];
     machineIcon?: AgentIcon | null;
     machineNames?: Record<string, string>;
@@ -3182,6 +3190,9 @@ export function createApi(
     return json<ChatReport | null>(response);
   };
 
+  const getChatSuggestions = (sessionId: string, signal?: AbortSignal) =>
+    get<ReplySuggestions | null>(`/api/chat/sessions/${sessionId}/suggestions`, signal);
+
   const listChatReportModels = (sessionId: string, signal?: AbortSignal) =>
     get<{ models: ChatReportRoute[] }>(`/api/chat/sessions/${sessionId}/report/models`, signal).then((r) => r.models);
 
@@ -3532,6 +3543,7 @@ export function createApi(
     listChatActiveRuns,
     listChatShownRuns,
     getChatReport,
+    getChatSuggestions,
     setChatReportEnabled,
     listChatReportModels,
     chooseChatReportModel,

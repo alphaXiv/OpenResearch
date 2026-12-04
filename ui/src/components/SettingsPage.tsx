@@ -422,6 +422,7 @@ function AgentsTab({ remote, onOpenEnvVar }: { remote: boolean; onOpenEnvVar: (n
       <AgentList remote={remote} onOpenEnvVar={onOpenEnvVar} />
       <NestedDelegationRow />
       <RunWatchingRow />
+      <ReplySuggestionsRow />
       <AutoReviewerRow />
       <ModelSettings heading={<h3 className={cn(SECTION_CLASS_NAME, "mt-8")}>{m.settings_models()}</h3>} />
     </>
@@ -1246,6 +1247,26 @@ export function RunWatchingRow() {
         </div>
       )}
     </>
+  );
+}
+
+function ReplySuggestionsRow() {
+  const workspace = useWorkspace();
+  const { data: uiState } = useQuery(workspace.queries.getUiStateQuery());
+  if (uiState?.replySuggestions === undefined) return null;
+  return (
+    <div className={cn(PROJECT_DEFAULT_ROW_CLASS_NAME, "mt-4")}>
+      <div>
+        <div className="project-default-title text-base font-medium">{m.settings_next_steps()}</div>
+        <p>{m.settings_next_steps_detail()}</p>
+      </div>
+      <Switch
+        type="button"
+        checked={uiState.replySuggestions}
+        aria-label={m.settings_next_steps()}
+        onClick={() => mutUpdateUiState.run(workspace, { replySuggestions: !uiState.replySuggestions })}
+      />
+    </div>
   );
 }
 

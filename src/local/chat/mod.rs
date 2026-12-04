@@ -6,6 +6,7 @@ pub mod instructions;
 pub mod news;
 pub mod project_move;
 pub(crate) mod subagent;
+pub(crate) mod suggestions;
 mod usage_hold;
 
 pub use adoption::{adopt_kept_work, stop_kept};
@@ -3013,6 +3014,7 @@ pub struct ChatHost {
     queue_dispatch_in_flight: std::sync::Mutex<HashMap<String, String>>,
     resumable: std::sync::Mutex<HashMap<String, adoption::Resumable>>,
     pub(crate) stopped: std::sync::Mutex<HashSet<String>>,
+    suggested: std::sync::Mutex<HashMap<String, suggestions::ReplySuggestions>>,
 }
 
 struct PendingClientTurnGuard {
@@ -3983,6 +3985,7 @@ impl ChatHost {
             queue_dispatch_in_flight: std::sync::Mutex::new(HashMap::new()),
             resumable: std::sync::Mutex::new(HashMap::new()),
             stopped: std::sync::Mutex::new(HashSet::new()),
+            suggested: Default::default(),
         }
     }
 
@@ -7725,6 +7728,16 @@ impl ChatHost {
                 .finish_turn(&ctx.session_id, Some(&ctx.assistant.id), true)
                 .await;
             ctx.host.drain_queue(&ctx.session_id).await;
+            if _terminal_won && usage_outcome == "done" {
+                ctx.host.spawn_reply_suggestions(suggestions::FinishedTurn {
+                    session_id: ctx.session_id.clone(),
+                    message_id: ctx.assistant.id.clone(),
+                    reply: delegation::wire_text(&ctx.assistant),
+                    harness: ctx.harness.clone(),
+                    model: ctx.model.clone(),
+                    profile: ctx.profile.clone(),
+                });
+            }
         });
         self.stopped.lock().unwrap().remove(&sid);
         turns.insert(
@@ -7735,6 +7748,7 @@ impl ChatHost {
                 turn_id: active_turn_id,
             }),
         );
+        self.clear_reply_suggestions(&sid);
         if let Some(seed) = title_seed {
             self.spawn_title_generation(sid, harness, seed, model, profile);
         }
@@ -8895,6 +8909,7 @@ impl ChatHost {
         Self::purge_native_history(&[session_id.to_string()]).await?;
         store.delete_chat_session(session_id)?;
         drop(native_deletion);
+        self.clear_reply_suggestions(session_id);
         self.claude.forget_session(session_id).await;
         self.emit("chat.session.deleted", json!({ "sessionId": session_id }));
         if let Some(companion_id) = preserved_companion_id {
