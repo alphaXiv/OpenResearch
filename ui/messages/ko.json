@@ -1035,6 +1035,7 @@
   "announcement_running_tool": "도구 실행 중",
   "announcement_tool_completed": "도구 작업 완료",
   "chat_worked_for": "{duration} 동안 작업함",
+  "chat_director_update": "{time} 업데이트",
   "chat_work_details": "작업 상세 정보",
   "chat_work_duration": "{minutes}분 {seconds}초",
   "chat_working": "작업 중…",

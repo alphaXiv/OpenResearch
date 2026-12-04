@@ -1035,6 +1035,7 @@
   "announcement_running_tool": "ఒక టూల్ రన్ అవుతోంది",
   "announcement_tool_completed": "టూల్ కార్యకలాపం పూర్తయింది",
   "chat_worked_for": "{duration} పాటు పని చేసింది",
+  "chat_director_update": "{time} అప్‌డేట్",
   "chat_work_details": "పని వివరాలు",
   "chat_work_duration": "{minutes}ని {seconds}సె",
   "chat_working": "పని చేస్తోంది…",

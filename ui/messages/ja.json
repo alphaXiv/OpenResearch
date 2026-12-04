@@ -1035,6 +1035,7 @@
   "announcement_running_tool": "ツールを実行中",
   "announcement_tool_completed": "ツールの処理が完了しました",
   "chat_worked_for": "{duration} 作業しました",
+  "chat_director_update": "{time} の更新",
   "chat_work_details": "作業の詳細",
   "chat_work_duration": "{minutes}分 {seconds}秒",
   "chat_working": "作業中…",

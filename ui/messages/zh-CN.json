@@ -1029,6 +1029,7 @@
   "announcement_running_tool": "正在运行工具",
   "announcement_tool_completed": "工具活动已完成",
   "chat_worked_for": "已工作 {duration}",
+  "chat_director_update": "{time} 的更新",
   "chat_work_details": "工作详情",
   "chat_work_duration": "{minutes}分{seconds}秒",
   "chat_working": "正在工作…",

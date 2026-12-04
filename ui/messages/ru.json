@@ -1035,6 +1035,7 @@
   "announcement_running_tool": "Выполняется инструмент",
   "announcement_tool_completed": "Инструмент завершил работу",
   "chat_worked_for": "Работал {duration}",
+  "chat_director_update": "Обновление: {time}",
   "chat_work_details": "Подробности работы",
   "chat_work_duration": "{minutes} мин {seconds} с",
   "chat_working": "Работаю…",

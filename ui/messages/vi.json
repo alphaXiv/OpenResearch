@@ -1035,6 +1035,7 @@
   "announcement_running_tool": "Đang chạy một công cụ",
   "announcement_tool_completed": "Hoạt động của công cụ đã hoàn tất",
   "chat_worked_for": "Đã làm việc trong {duration}",
+  "chat_director_update": "Cập nhật lúc {time}",
   "chat_work_details": "Chi tiết công việc",
   "chat_work_duration": "{minutes}m {seconds}s",
   "chat_working": "Đang làm việc…",

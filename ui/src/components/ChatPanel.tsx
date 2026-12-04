@@ -107,6 +107,7 @@ import {
   BookOpen,
   ChartSpline,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   CircleX,
@@ -2138,7 +2139,7 @@ export const Message = memo(({
   expansionState,
   revealNonce,
   revealPartId,
-  folded = false,
+  checkinAt,
 }: {
   message: ChatMessage;
   responseMessages?: ChatMessage[];
@@ -2171,7 +2172,7 @@ export const Message = memo(({
   expansionState?: Map<string, boolean>;
   revealNonce?: number;
   revealPartId?: string;
-  folded?: boolean;
+  checkinAt?: number;
 }) => {
   const { chatAttachmentUrl } = useWorkspace().api;
   useLocale();
@@ -2323,13 +2324,39 @@ export const Message = memo(({
   const turns = responseTurns.map((turn) => turn.message);
   const response = splitResponseParts(turns, predictTextTail, replies);
   const asking = response.answer.some((part) => part.type === "prompt" && !part.prompt?.resolved);
-  const foldAnswer = folded && !asking && response.answer.some((part) => partIsVisible(part, activePermissionId));
+  const steered = turns.some((turn) => turn.parts.some((part) => part.type === "steer" && !part.orx));
+  const foldAnswer = checkinAt !== undefined && !asking && !steered && response.answer.some((part) => partIsVisible(part, activePermissionId));
   const predictingAnswer = predictTextTail && response.answerMessageId === message.id;
   const copyText = predictingAnswer && !message.completedAt ? "" : responseText({ ...message, parts: response.answer });
   const answerRef = messageRef(response.answerMessageId ?? message.id);
+  const copyRow = copyText && (
+    <div className="mt-2 flex justify-end opacity-0 transition-opacity duration-80 ease-standard group-hover/turn:opacity-100 group-focus-within/turn:opacity-100">
+      <Tooltip interactive content={m.chat_copy_response()}>
+        <IconButton
+          size="small"
+          aria-label={m.chat_copy_response()}
+          onClick={() => void copyToClipboard(copyText)}
+        >
+          <Copy size={14} />
+        </IconButton>
+      </Tooltip>
+      {answerRef && (
+        <Tooltip interactive content={m.chat_copy_message_link()}>
+          <IconButton
+            size="small"
+            aria-label={m.chat_copy_message_link()}
+            onClick={() => void copyToClipboard(answerRef)}
+          >
+            <Link size={14} />
+          </IconButton>
+        </Tooltip>
+      )}
+    </div>
+  );
+
   return (
     <div className="msg-assistant group/turn text-base leading-relaxed text-text min-w-0">
-      {turns.length > 0 && <AssistantTurn messages={turns} response={response} folded={foldAnswer} options={{
+      {turns.length > 0 && <AssistantTurn messages={turns} response={response} checkinAt={checkinAt} foldAnswer={foldAnswer} footer={foldAnswer ? copyRow : null} options={{
         replies,
         expansionState,
         revealNonce,
@@ -2364,30 +2391,7 @@ export const Message = memo(({
           {cleanToolError(turn.parts[0]?.state?.error ?? "")}
         </div>
       ))}
-      {copyText && (
-        <div className="mt-2 flex justify-end opacity-0 transition-opacity duration-80 ease-standard group-hover/turn:opacity-100 group-focus-within/turn:opacity-100">
-          <Tooltip interactive content={m.chat_copy_response()}>
-            <IconButton
-              size="small"
-              aria-label={m.chat_copy_response()}
-              onClick={() => void copyToClipboard(copyText)}
-            >
-              <Copy size={14} />
-            </IconButton>
-          </Tooltip>
-          {answerRef && (
-            <Tooltip interactive content={m.chat_copy_message_link()}>
-              <IconButton
-                size="small"
-                aria-label={m.chat_copy_message_link()}
-                onClick={() => void copyToClipboard(answerRef)}
-              >
-                <Link size={14} />
-              </IconButton>
-            </Tooltip>
-          )}
-        </div>
-      )}
+      {!foldAnswer && copyRow}
     </div>
   );
 });
@@ -2470,10 +2474,12 @@ function useTurnFigures(messages: ChatMessage[], finished: boolean): string[] {
   }, [artifacts, mentioned, messages, text]);
 }
 
-function AssistantTurn({ messages, response, folded, options }: {
+function AssistantTurn({ messages, response, checkinAt, foldAnswer, footer, options }: {
   messages: ChatMessage[];
   response: ReturnType<typeof splitResponseParts>;
-  folded: boolean;
+  checkinAt?: number;
+  foldAnswer: boolean;
+  footer: React.ReactNode;
   options: Parameters<typeof renderParts>[1];
 }) {
   const streaming = options.predictTextTail ?? false;
@@ -2495,11 +2501,11 @@ function AssistantTurn({ messages, response, folded, options }: {
   const { artifactUrl } = useWorkspace().api;
   const projectId = useContext(FileScopeContext)?.projectId;
   useEffect(() => {
-    if (!streaming || message.completedAt != null || (work.length === 0 && !folded)) return;
+    if (!streaming || message.completedAt != null || work.length === 0 || checkinAt !== undefined) return;
     const timer = window.setInterval(() => tick((value) => value + 1), 1000);
     return () => window.clearInterval(timer);
-  }, [streaming, message.completedAt, work.length, folded]);
-  if (work.length === 0 && !folded) return <>{renderParts(answer, answerOptions)}</>;
+  }, [streaming, message.completedAt, work.length, checkinAt]);
+  if (work.length === 0 && checkinAt === undefined) return <>{renderParts(answer, answerOptions)}</>;
   const elapsed = messages.reduce<number | null>((total, turn) => {
     const end = turn.completedAt ?? (streaming && turn.id === message.id ? Date.now() : null);
     return end === null ? total : (total ?? 0) + Math.max(0, end - turn.createdAt);
@@ -2523,15 +2529,38 @@ function AssistantTurn({ messages, response, folded, options }: {
     </div>
   );
 
+  const toggle = () => { setHasOpened(true); options.expansionState?.set(key, !expanded); setExpanded(!expanded); };
+  const update = checkinAt === undefined ? null : m.chat_director_update({ time: fmtClock(checkinAt) });
+  const updateLabel = (
+    <>
+      <SwarmIcon size={16} className="shrink-0 text-accent-teal" />
+      <span className="min-w-0 truncate">{update}</span>
+    </>
+  );
+
   return (
     <>
-      <div className="turn-work mb-4">
+      <div className={`turn-work ${foldAnswer ? "" : "mb-4"}`}>
+        {update !== null ? (work.length > 0 || foldAnswer ? (
+          <button
+            type="button"
+            className="flex w-fit max-w-full items-center gap-2 rounded-full bg-panel py-1.5 ps-3 pe-2.5 text-start text-base text-subtext cursor-pointer hover:bg-surface hover:text-text focus-visible:outline-2 focus-visible:outline-focus"
+            aria-expanded={expanded}
+            data-work-toggle
+            onClick={toggle}
+          >
+            {updateLabel}
+            <ChevronDown size={14} aria-hidden="true" className={`shrink-0 text-muted transition-transform duration-200 ease-standard motion-reduce:transition-none ${expanded ? "rotate-180" : ""}`} />
+          </button>
+        ) : (
+          <div className="flex w-fit max-w-full items-center gap-2 rounded-full bg-panel py-1.5 ps-3 pe-3.5 text-base text-subtext">{updateLabel}</div>
+        )) : (
         <button
           type="button"
           className="flex w-full items-center gap-1.5 border-b border-border/50 pb-2 text-start text-base text-subtext cursor-pointer hover:text-text focus-visible:outline-2 focus-visible:outline-focus"
           aria-expanded={expanded}
           data-work-toggle
-          onClick={() => { setHasOpened(true); options.expansionState?.set(key, !expanded); setExpanded(!expanded); }}
+          onClick={toggle}
         >
           {receipt.length > 0 ? (
             <span className="min-w-0">
@@ -2547,6 +2576,7 @@ function AssistantTurn({ messages, response, folded, options }: {
           )}
           <ChevronRight size={16} className={`shrink-0 text-muted transition-transform duration-200 ease-standard motion-reduce:transition-none ${expanded ? "rotate-90" : ""}`} />
         </button>
+        )}
         <div className={`tool-group-disclosure ${expanded ? "open" : ""}`} aria-hidden={!expanded} inert={!expanded}>
           <div className="tool-group-disclosure-inner">
             <div className="turn-work-content flex flex-col gap-4 pt-4">
@@ -2562,12 +2592,12 @@ function AssistantTurn({ messages, response, folded, options }: {
                   expansionKey={`figures:${key}`}
                 />
               )}
-              {hasOpened && folded && answerBlock}
+              {hasOpened && foldAnswer && <div>{answerBlock}{footer}</div>}
             </div>
           </div>
         </div>
       </div>
-      {!folded && answerBlock}
+      {!foldAnswer && answerBlock}
     </>
   );
 }
@@ -3155,13 +3185,30 @@ const Transcript = memo(({
   const replies = useMemo(() => questionReplies(messages), [messages]);
   const activePermissionId = firstPendingPermission(messages)?.id ?? null;
   const responseGroups = useRef<ChatMessage[][]>([]);
-  const visibleMessages = useMemo(
+  const { visibleMessages, rowIds, checkinTimes } = useMemo(
     () => {
       responseGroups.current = groupResponseMessages(messages, responseGroups.current);
-      return responseGroups.current.filter((group) =>
+      const visible = responseGroups.current.filter((group) =>
         group.some((message) => messageHasVisibleContent(message, activePermissionId)));
+      const times = new Map<string, number>();
+      const promptIds = new Map<string, string>();
+      const rows = visible.filter((group, index) => {
+        const prompt = group[0];
+        const isCheckin = Boolean(checkinFrom) && prompt.role === "user"
+          && prompt.parts.some((part) => part.orx?.kind === "task" && part.orx.from === checkinFrom);
+        const reply = index + 1 < visible.length && visible[index + 1][0].role === "assistant" ? visible[index + 1][0] : undefined;
+        if (!isCheckin || !reply || !startsTurn(reply)) return true;
+        times.set(reply.id, prompt.createdAt);
+        promptIds.set(reply.id, prompt.id);
+        return false;
+      });
+      return {
+        visibleMessages: rows,
+        rowIds: rows.map((group) => promptIds.get(group[0].id) ?? group[0].id),
+        checkinTimes: times,
+      };
     },
-    [messages, activePermissionId],
+    [messages, activePermissionId, checkinFrom],
   );
   const delegatesByRow = useMemo(() => {
     const rows = new Map<number, DelegateRow[]>();
@@ -3193,9 +3240,10 @@ const Transcript = memo(({
   const [focusedRow, setFocusedRow] = useState<string | null>(null);
   const [jumping, setJumping] = useState(false);
   const feedRef = useRef<HTMLDivElement>(null);
-  const rowIndexes = useMemo(() => new Map(visibleMessages.flatMap((group, index) => group.map((message) => [message.id, index] as const))), [visibleMessages]);
+  const rowIndexes = useMemo(() => new Map(visibleMessages.flatMap((group, index) =>
+    [rowIds[index], ...group.map((message) => message.id)].map((id) => [id, index] as const))), [visibleMessages, rowIds]);
   const targetIndex = focusedRowId ? rowIndexes.get(focusedRowId) : undefined;
-  const getItemKey = useCallback((index: number) => visibleMessages[index][0].id, [visibleMessages]);
+  const getItemKey = useCallback((index: number) => rowIds[index], [rowIds]);
   const rangeExtractor = useCallback((range: VirtualRange) => {
     const indexes = new Set(defaultRangeExtractor(range));
     for (const id of [...selectedRows, ...(focusedRow ? [focusedRow] : [])]) {
@@ -3228,11 +3276,11 @@ const Transcript = memo(({
     estimates.current.set(group, size);
     return size;
   }, [visibleMessages, scrollRef]);
-  const [initialMeasurementsCache] = useState(() => visibleMessages.flatMap((group, index) => {
-    const remembered = transcriptRowSizes.get(group[0].id);
+  const [initialMeasurementsCache] = useState(() => rowIds.flatMap((rowId, index) => {
+    const remembered = transcriptRowSizes.get(rowId);
     if (!remembered || remembered.width !== scrollRef.current?.offsetWidth) return [];
     const { size } = remembered;
-    return [{ key: group[0].id, index, start: 0, end: size, size, lane: 0 }];
+    return [{ key: rowId, index, start: 0, end: size, size, lane: 0 }];
   }));
   const measuredWidths = useRef(new Map<string, number>());
   const transcriptColumn = scrollRef.current?.querySelector(".chat-thread-inner");
@@ -3255,7 +3303,7 @@ const Transcript = memo(({
     initialRect: { width: scrollRef.current?.clientWidth ?? 0, height: scrollRef.current?.clientHeight ?? 0 },
     initialOffset: () => {
       const remembered = new Map(initialMeasurementsCache.map((item) => [item.key, item.size]));
-      const estimated = visibleMessages.reduce((total, group, index) => total + (remembered.get(group[0].id) ?? estimateSize(index)), 0);
+      const estimated = rowIds.reduce((total, rowId, index) => total + (remembered.get(rowId) ?? estimateSize(index)), 0);
       return Math.max(0, estimated - (scrollRef.current?.clientHeight ?? 0));
     },
     anchorTo: stickToBottom.current ? "end" : "start",
@@ -3418,25 +3466,23 @@ const Transcript = memo(({
           }
           const step = event.ctrlKey ? 0 : event.key === "PageDown" ? 1 : event.key === "PageUp" ? -1 : 0;
           const article = target.closest<HTMLElement>("[role=article]");
-          const next = step && article ? visibleMessages[Number(article.dataset.index) + step] : undefined;
+          const nextIndex = Number(article?.dataset.index) + step;
+          const next = step && article && nextIndex >= 0 && nextIndex < rowIds.length ? rowIds[nextIndex] : undefined;
           if (!next) return;
           event.preventDefault();
-          setFocusedRow(next[0].id);
+          setFocusedRow(next);
         }}
       >
       {virtualItems.map((item) => {
         const group = visibleMessages[item.index];
         const m = group[group.length - 1];
-        const rowId = group[0].id;
+        const rowId = rowIds[item.index];
         const headingId = `${headingPrefix}${rowId}`;
         let expansionState = disclosures.get(rowId);
         if (!expansionState) { expansionState = new Map(); disclosures.set(rowId, expansionState); }
-        const isTarget = group.some((message) => message.id === focusedRowId);
-        const prompt = item.index > 0 ? visibleMessages[item.index - 1][0] : undefined;
-        const userSteered = group.some((message) => message.parts.some((part) => part.type === "steer" && !part.orx));
-        const checkin = Boolean(checkinFrom) && group[0].role === "assistant" && prompt?.role === "user" && !userSteered
-          && prompt.parts.some((part) => part.orx?.kind === "task" && part.orx.from === checkinFrom);
-        const answerText = isTarget && searchQuery && !checkin ? splitResponseParts(group, false).answer.map((part) => part.text ?? "").join("\n").toLowerCase() : "";
+        const isTarget = rowId === focusedRowId || group.some((message) => message.id === focusedRowId);
+        const checkinAt = checkinTimes.get(group[0].id);
+        const answerText = isTarget && searchQuery && checkinAt === undefined ?splitResponseParts(group, false).answer.map((part) => part.text ?? "").join("\n").toLowerCase() : "";
         const revealWork = isTarget && (jumping || handledFocusNonce !== focusNonce) && ((focusedPartId && splitResponseParts(group, false).work.some((turn) => findPartById(turn.parts, focusedPartId)))
           || searchQuery && !searchQuery.toLowerCase().split(/\s+/u).every((term) => answerText.includes(term)));
 
@@ -3478,7 +3524,7 @@ const Transcript = memo(({
             expansionState={expansionState}
             revealNonce={revealWork ? focusNonce : undefined}
             revealPartId={focusedPartId}
-            folded={checkin}
+            checkinAt={checkinAt}
             responseMessages={group}
             replies={replies}
             forkCount={positions.get(m.id)?.count}

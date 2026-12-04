@@ -1034,6 +1034,7 @@
   "announcement_running_tool": "جارٍ تشغيل أداة",
   "announcement_tool_completed": "اكتمل نشاط الأداة",
   "chat_worked_for": "عمل لمدة {duration}",
+  "chat_director_update": "تحديث في {time}",
   "chat_work_details": "تفاصيل العمل",
   "chat_work_duration": "{minutes}د {seconds}ث",
   "chat_working": "جارٍ العمل…",
