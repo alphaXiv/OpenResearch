@@ -360,9 +360,6 @@ async fn status(exp_id: &str, scheduler: bool, run_id: Option<&str>, json: bool)
                     if backend.job_id.is_some() {
                         println!("  {}", crate::local::slurm::status_resources(&backend));
                     }
-                    if let Some(error) = backend.monitoring_error.as_deref() {
-                        println!("  {error}");
-                    }
                     let scheduler = &status.scheduler;
                     if let Some(details) = scheduler.get("details") {
                         println!("  scheduler: {details}");
@@ -393,15 +390,6 @@ async fn status(exp_id: &str, scheduler: bool, run_id: Option<&str>, json: bool)
             {
                 println!("  run {}: {detail}", run.id);
             }
-        }
-        if !matches!(run.status.as_str(), "starting" | "running") {
-            continue;
-        }
-        if let Some(error) = backend(row)
-            .ok()
-            .and_then(|backend| backend.monitoring_error)
-        {
-            println!("  older live run {}: {error}", run.id);
         }
     }
     if let Some(text) = monitor["statusText"].as_str() {

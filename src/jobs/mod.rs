@@ -68,10 +68,6 @@ pub struct BackendDescriptor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssh_container: Option<ssh::ContainerRun>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub monitoring_error: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub cancellation_accepted: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rental_lease: Option<rental::Rental>,
     pub kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
