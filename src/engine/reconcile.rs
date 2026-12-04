@@ -576,8 +576,10 @@ impl Engine {
                             && !matches!(contact, Contact::Unreachable { .. }));
                     raise.then(|| {
                         let mut body = attention_body(run_id, &contact);
-                        if matches!(contact, Contact::NeedsAuth { .. } | Contact::Unreachable { .. })
-                            && matches!(super::handle_of(&run), Some(Handle::OpenResearch { .. }))
+                        if matches!(
+                            contact,
+                            Contact::NeedsAuth { .. } | Contact::Unreachable { .. }
+                        ) && matches!(super::handle_of(&run), Some(Handle::OpenResearch { .. }))
                         {
                             body.push(' ');
                             body.push_str(&crate::plane::LABELS["run_notice_rental_billing"]);

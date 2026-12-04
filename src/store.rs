@@ -1484,10 +1484,7 @@ impl Store {
              ORDER BY c.chat, r.id",
         )
         .load::<ChatRunRow>(&mut *self.conn())?;
-        Ok(rows
-            .into_iter()
-            .map(|row| (row.chat, row.run))
-            .collect())
+        Ok(rows.into_iter().map(|row| (row.chat, row.run)).collect())
     }
 
     pub fn chat_shown_runs(&self) -> Result<Vec<StoredChatShownRun>> {
@@ -2080,8 +2077,9 @@ impl Store {
         started: std::time::Instant,
         pass: &mut OrphanPass,
     ) -> Result<()> {
-        let runs = diesel::dsl::sql::<(Text, Text)>(&runs_past_newest(LOCAL_RUNS))
-            .load::<(String, String)>(&mut *self.conn())?;
+        let runs =
+            diesel::dsl::sql::<(Text, Text)>(&runs_past_newest(LOCAL_RUNS))
+                .load::<(String, String)>(&mut *self.conn())?;
         let mut remaining = runs.len();
         for (id, status) in runs {
             remaining -= 1;
@@ -2633,12 +2631,12 @@ impl Store {
         use schema::run_jobs;
         let mut jobs = unfinished_collections("signal");
         if due {
-            jobs = jobs
-                .filter(run_jobs::next_attempt_at.le(now_ms()))
-                .filter(run_jobs::refold.eq(true).or(diesel::dsl::sql::<Bool>(
+            jobs = jobs.filter(run_jobs::next_attempt_at.le(now_ms())).filter(
+                run_jobs::refold.eq(true).or(diesel::dsl::sql::<Bool>(
                     "NOT EXISTS (SELECT 1 FROM run_jobs l WHERE l.run_id = run_jobs.run_id
                      AND l.kind = 'log' AND l.done = 0 AND l.collected = 0)",
-                )));
+                )),
+            );
         }
         Ok(jobs
             .order(run_jobs::next_attempt_at)
@@ -2969,10 +2967,7 @@ impl Store {
             None => None,
         };
         diesel::insert_into(local_experiments::table)
-            .values((
-                e,
-                local_experiments::run_monitor_json.eq(monitor),
-            ))
+            .values((e, local_experiments::run_monitor_json.eq(monitor)))
             .execute(&mut *self.conn())?;
         tx.commit()
     }
@@ -3142,7 +3137,8 @@ impl Store {
     where
         V: AsChangeset<Target = schema::chat_sessions::table>,
         diesel::dsl::Update<diesel::dsl::Find<schema::chat_sessions::table, &'a str>, V>:
-            diesel::query_builder::AsQuery + diesel::query_dsl::methods::ExecuteDsl<SqliteConnection>,
+            diesel::query_builder::AsQuery
+                + diesel::query_dsl::methods::ExecuteDsl<SqliteConnection>,
     {
         diesel::update(schema::chat_sessions::table.find(id))
             .set(changes)
@@ -4545,9 +4541,8 @@ impl Store {
                 c::model.eq(model),
                 c::service_tier.eq(service_tier),
                 c::permission_mode.eq(permission_mode),
-                plan_state.map(|(mode, reset)| {
-                    (c::plan_mode.eq(mode), c::plan_reset_pending.eq(reset))
-                }),
+                plan_state
+                    .map(|(mode, reset)| (c::plan_mode.eq(mode), c::plan_reset_pending.eq(reset))),
                 c::reasoning_level.eq(reasoning_level),
                 c::updated_at.eq(now_ms()),
             ),

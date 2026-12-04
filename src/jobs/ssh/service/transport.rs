@@ -181,28 +181,25 @@ pub(super) async fn connect(resolved: &state::Resolved) -> Result<Arc<Session>> 
             }
         }
     });
-    let handshake = tokio::time::timeout(
-        Duration::from_secs(20),
-        async {
-            stdin.write_all(source.as_bytes()).await?;
-            stdin.flush().await?;
-            let mut banner = Vec::new();
-            loop {
-                banner.push(stdout.read_u8().await?);
-                if banner.ends_with(b"__ORX_SSH_HELPER_V1__\n") {
-                    break;
-                }
-                if banner.len() > 16384 {
-                    return Err(anyhow!("SSH startup output exceeds 16 KiB"));
-                }
+    let handshake = tokio::time::timeout(Duration::from_secs(20), async {
+        stdin.write_all(source.as_bytes()).await?;
+        stdin.flush().await?;
+        let mut banner = Vec::new();
+        loop {
+            banner.push(stdout.read_u8().await?);
+            if banner.ends_with(b"__ORX_SSH_HELPER_V1__\n") {
+                break;
             }
-            let hello: Value = wire::read(&mut stdout).await?;
-            if hello["version"] != 1 {
-                return Err(anyhow!("Unsupported SSH helper protocol"));
+            if banner.len() > 16384 {
+                return Err(anyhow!("SSH startup output exceeds 16 KiB"));
             }
-            Ok::<_, crate::error::Error>(())
-        },
-    )
+        }
+        let hello: Value = wire::read(&mut stdout).await?;
+        if hello["version"] != 1 {
+            return Err(anyhow!("Unsupported SSH helper protocol"));
+        }
+        Ok::<_, crate::error::Error>(())
+    })
     .await;
     if !matches!(handshake, Ok(Ok(()))) {
         let _ = child.kill().await;

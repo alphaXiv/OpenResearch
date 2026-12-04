@@ -265,10 +265,7 @@ impl Store {
                     .map(|part| part.text.as_str())
                     .collect::<Vec<_>>()
                     .join("\n");
-                if parts.is_empty()
-                    || scan
-                    || unindexed
-                    || indexed_terms.len() != query.terms.len()
+                if parts.is_empty() || scan || unindexed || indexed_terms.len() != query.terms.len()
                 {
                     let lower = text.to_lowercase();
                     if !lowered.iter().all(|term| lower.contains(term)) {
