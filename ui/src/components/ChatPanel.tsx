@@ -2138,6 +2138,7 @@ export const Message = memo(({
   expansionState,
   revealNonce,
   revealPartId,
+  folded = false,
 }: {
   message: ChatMessage;
   responseMessages?: ChatMessage[];
@@ -2170,6 +2171,7 @@ export const Message = memo(({
   expansionState?: Map<string, boolean>;
   revealNonce?: number;
   revealPartId?: string;
+  folded?: boolean;
 }) => {
   const { chatAttachmentUrl } = useWorkspace().api;
   useLocale();
@@ -2319,9 +2321,19 @@ export const Message = memo(({
   let latestResponse = sent.length - 1;
   while (latestResponse > 0 && !startsTurn(sent[latestResponse])) latestResponse--;
   const turns = responseTurns.map((turn) => turn.message);
-  const response = splitResponseParts(turns, predictTextTail, replies);
+  const split = splitResponseParts(turns, predictTextTail, replies);
+  const asking = split.answer.some((part) => part.type === "prompt" && !part.prompt?.resolved);
+  const foldedText = folded && !asking ? split.answer.filter((part) => part.type === "text") : [];
+  const answerTurn = split.answerMessageId ?? message.id;
+  const response = foldedText.length === 0 ? split : {
+    ...split,
+    answer: split.answer.filter((part) => part.type !== "text"),
+    work: split.work.some((turn) => turn.id === answerTurn)
+      ? split.work.map((turn) => (turn.id === answerTurn ? { ...turn, parts: [...turn.parts, ...foldedText] } : turn))
+      : [...split.work, { id: answerTurn, parts: foldedText }],
+  };
   const predictingAnswer = predictTextTail && response.answerMessageId === message.id;
-  const copyText = predictingAnswer && !message.completedAt ? "" : responseText({ ...message, parts: response.answer });
+  const copyText = predictingAnswer && !message.completedAt ? "" : responseText({ ...message, parts: split.answer });
   const answerRef = messageRef(response.answerMessageId ?? message.id);
   return (
     <div className="msg-assistant group/turn text-base leading-relaxed text-text min-w-0">
@@ -3095,6 +3107,7 @@ const Transcript = memo(({
   highlightName,
   assistantLabel,
   onLeaveFeed,
+  checkinFrom,
 }: {
   messages: ChatMessage[];
   scrollRef: React.RefObject<HTMLDivElement | null>;
@@ -3131,6 +3144,7 @@ const Transcript = memo(({
   highlightName: string;
   assistantLabel: string;
   onLeaveFeed: (forward: boolean) => void;
+  checkinFrom?: string | null;
 }) => {
   const { transcriptRowSizes, transcriptDisclosures: disclosures } = useWorkspace();
   useLocale();
@@ -3420,7 +3434,11 @@ const Transcript = memo(({
         let expansionState = disclosures.get(rowId);
         if (!expansionState) { expansionState = new Map(); disclosures.set(rowId, expansionState); }
         const isTarget = group.some((message) => message.id === focusedRowId);
-        const answerText = isTarget && searchQuery ? splitResponseParts(group, false).answer.map((part) => part.text ?? "").join("\n").toLowerCase() : "";
+        const prompt = item.index > 0 ? visibleMessages[item.index - 1][0] : undefined;
+        const userSteered = group.some((message) => message.parts.some((part) => part.type === "steer" && !part.orx));
+        const checkin = Boolean(checkinFrom) && group[0].role === "assistant" && prompt?.role === "user" && !userSteered
+          && prompt.parts.some((part) => part.orx?.kind === "task" && part.orx.from === checkinFrom);
+        const answerText = isTarget && searchQuery && !checkin ? splitResponseParts(group, false).answer.map((part) => part.text ?? "").join("\n").toLowerCase() : "";
         const revealWork = isTarget && (jumping || handledFocusNonce !== focusNonce) && ((focusedPartId && splitResponseParts(group, false).work.some((turn) => findPartById(turn.parts, focusedPartId)))
           || searchQuery && !searchQuery.toLowerCase().split(/\s+/u).every((term) => answerText.includes(term)));
 
@@ -3462,6 +3480,7 @@ const Transcript = memo(({
             expansionState={expansionState}
             revealNonce={revealWork ? focusNonce : undefined}
             revealPartId={focusedPartId}
+            folded={checkin}
             responseMessages={group}
             replies={replies}
             forkCount={positions.get(m.id)?.count}
@@ -8105,6 +8124,7 @@ export function ChatPanel({
                   programmaticScroll={programmaticScroll}
                   highlightName={embedded ? "side-chat-search" : "chat-search"}
                   assistantLabel={assistantLabel}
+                  checkinFrom={railActiveId === activeSessionId ? null : railActiveId}
                   onLeaveFeed={leaveTranscriptFeed}
                 />
                 </ChatLinksContext>
