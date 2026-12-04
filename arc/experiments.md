@@ -105,7 +105,7 @@ Agents are taught to end their turn after launching: a blocking wait would die w
 
 ### Runs from 0.2.x
 
-orx 0.2 launched runs under a detached `orx supervise`; orx no longer launches that way. Such a run stays with its supervisor until it ends and its supervisor locks are free ([storage](storage.md)), and the engine only reads it until then; afterwards it adopts the run, keeping its original descriptor and stop semantics (`src/engine/legacy.rs`).
+orx 0.2 launched runs under a detached `orx supervise`; orx no longer launches that way, and nothing watches those supervisors. Importing `orx.db` marks each 0.2.x run that had not finished as lost, with a reason that tells the user its process may still be running ([storage](storage.md)). Finished 0.2.x runs keep their original descriptor, so their logs and results read as before and their remote files are still cleaned up.
 
 ## Results
 

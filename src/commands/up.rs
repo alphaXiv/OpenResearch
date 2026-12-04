@@ -155,10 +155,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
     local::chat::set_up_auth_token(token.clone());
     local::chat::delegation::set_agent_key(lineage.agent_key);
     let remote_auth = persistent_host.then(|| RemoteAuth::new(&token));
-    {
-        let store = Store::open()?;
-        store.migrate_run_wakeups()?;
-    }
     let clock: Arc<dyn crate::engine::clock::Clock> =
         Arc::new(crate::engine::clock::SystemClock::new());
     let engine = Arc::new(crate::engine::Engine::new(Store::open()?, clock.clone()));
@@ -279,7 +275,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
     spawn_agent_updates(state.clone());
     model_feed::spawn_refresh(state.clone());
     announcement::spawn_refresh();
-    search::spawn_backfill(state.clone());
     let skip_demo_prewarm = cfg!(debug_assertions)
         && std::env::var_os("ORX_SKIP_DEMO_PREWARM")
             .is_some_and(|value| !value.is_empty() && value != "0");
@@ -10195,7 +10190,7 @@ async fn chat_shown_runs(Query(query): Query<ChatShownRunsQuery>) -> ApiResult {
 
 async fn dismiss_shown_run(Path((session_id, run_id)): Path<(String, String)>) -> ApiResult {
     blocking_api(move || {
-        let mut store = Store::open()?;
+        let store = Store::open()?;
         if store.get_chat_session(&session_id)?.is_none() {
             return Err(not_found("chat"));
         }

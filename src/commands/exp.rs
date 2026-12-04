@@ -8,7 +8,6 @@ use crate::error::{anyhow, Result};
 use crate::local::model::LocalExperiment;
 use crate::plane::local_plane::{api, ApiClient};
 use crate::plane::Run;
-use crate::store::Store;
 use crate::{ExpCommand, ViewCommand};
 
 pub async fn run(args: crate::ExpArgs) -> Result<()> {
@@ -1002,23 +1001,4 @@ pub(crate) fn exp_cancel_stop(
         ..crate::store::StopContext::by(by)
     };
     Ok((words, stop))
-}
-
-pub(crate) fn request_legacy_run_cancel(store: &Store, run_id: &str, reason: &str) -> Result<()> {
-    let lock_path =
-        crate::store::log_path(&crate::store::data_dir(), run_id).with_extension("cancel.lock");
-    let lock_file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(lock_path)?;
-    let mut cancel_lock = fd_lock::RwLock::new(lock_file);
-    let _cancel_guard = cancel_lock.write()?;
-    store.get_run(run_id)?.ok_or_else(|| {
-        crate::local::resolve::not_found(format!(
-            "Run {run_id} was not found. `orx runs` lists their ids."
-        ))
-    })?;
-    store.request_cancel(run_id, reason)?;
-    Ok(())
 }

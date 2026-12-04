@@ -1263,7 +1263,7 @@ pub struct DeleteArgs {
 
 #[derive(Subcommand, Debug, Clone, Copy)]
 pub enum DeleteCommand {
-    /// Delete only orx.db and its SQLite sidecars. Project folders are untouched.
+    /// Delete only the database (store.db, and the orx.db older versions used) and their SQLite sidecars. Project folders are untouched.
     #[command(alias = "db")]
     Database,
     /// Delete the running orx executable and its matching installer receipt.

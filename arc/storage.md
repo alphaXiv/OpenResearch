@@ -1,6 +1,6 @@
 # Where state lives
 
-orx keeps a researcher's work on their own machine. Projects, experiments, runs, chats and transcripts are kept nowhere else ([what leaves the machine](#what-leaves-the-machine) lists what is sent, and when), so the copy on disk is the only one. Many orx processes work with it at once: the dashboard and its run engine, the desktop app, a terminal `orx`, an agent's `orx`, a supervisor an older orx left watching a job.
+orx keeps a researcher's work on their own machine. Projects, experiments, runs, chats and transcripts are kept nowhere else ([what leaves the machine](#what-leaves-the-machine) lists what is sent, and when), so the copy on disk is the only one. Many orx processes work with it at once: the dashboard and its run engine, the desktop app, a terminal `orx`, an agent's `orx`.
 
 ## Three directories
 
@@ -56,9 +56,9 @@ Locks are advisory file locks; a holder that dies releases its lock with its fil
 
 | Lock | Held by | Guards |
 | --- | --- | --- |
-| lifecycle (config) | shared: `orx up` (in the app, its `orx up --app-window` child), commands that touch shared state without asking the server, each 0.2.x supervisor; exclusive: `orx delete`, a storage migration | destroying or relocating shared state while anything runs |
+| lifecycle (config) | shared: `orx up` (in the app, its `orx up --app-window` child), commands that touch shared state without asking the server; exclusive: `orx delete`, a storage migration | destroying or relocating shared state while anything runs |
 | engine (`.orx-remote-<hash>.lock`, beside the data directory) | exclusive: each `orx up` for its whole life | one server owns a data directory's runs |
-| run supervisor (`src/engine/locks.rs`) | a 0.2.x supervisor, or the engine once it adopts the run | one owner per run |
+| run supervisor (`src/engine/locks.rs`) | the engine, while it watches the run | one owner per run |
 | data-directory move (config) | exclusive: a move; shared: file-deleting sweeps, the 0.2.x SSH service | a move starting under them |
 | managed agents (config) | install, update and removal | shared runtimes and releases |
 | run artifacts (data) | shared: submission; exclusive: deletion, orphan sweeps | a run's files while it is submitted |
@@ -79,7 +79,7 @@ Leases live in the server's memory, since only it opens the store, and go with i
 
 **A move never destroys the old tree before the new one is proven.** Only the dashboard moves it (`src/local/datadir.rs`), and only while nothing is active: it refuses under an environment override or while any turn, run, project operation or project terminal runs, then holds the move lock and lease so none starts.
 
-The tree is renamed on the same filesystem, or copied and verified. Every absolute path recorded inside it is then rewritten (`src/local/storage.rs`), and the move fails if any reference to the old location survives. Only then does the persisted path swap. A copy keeps the old tree and reports it instead of deleting it, because a detached supervisor or a request that resolved the old path just before the swap may still be writing there.
+The tree is renamed on the same filesystem, or copied and verified. Every absolute path recorded inside it is then rewritten (`src/local/storage.rs`), and the move fails if any reference to the old location survives. Only then does the persisted path swap. A copy keeps the old tree and reports it instead of deleting it, because a request that resolved the old path just before the swap may still be writing there.
 
 ## Migrations follow paths
 

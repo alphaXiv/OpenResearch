@@ -7468,15 +7468,10 @@ impl ChatHost {
                 )?;
                 ctx.delivery_state = delivery;
                 ctx.continuation = continuation;
-                let admitted = Store::append_chat_turn(&tx, stored_user.as_ref(), &turn)?;
+                let admitted = store.append_chat_turn(stored_user.as_ref(), &turn)?;
                 if matches!(admitted, ChatTurnAdmission::Inserted) {
                     if let Some(previous) = previous_flag_turn {
-                        Store::reattach_flag_wakes(
-                            &tx,
-                            session_id,
-                            &previous,
-                            &turn.client_turn_id,
-                        )?;
+                        store.reattach_flag_wakes(session_id, &previous, &turn.client_turn_id)?;
                     }
                     tx.commit()?;
                 }

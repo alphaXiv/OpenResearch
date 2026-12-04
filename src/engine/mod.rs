@@ -4,7 +4,6 @@ pub mod clock;
 pub(crate) mod estimate;
 pub(crate) mod flags;
 pub mod handle;
-pub mod legacy;
 pub mod locks;
 pub(crate) mod media;
 pub(crate) mod monitor;
@@ -323,8 +322,6 @@ pub trait Backend: Send + Sync {
         ident: Option<&FileIdent>,
     ) -> Result<LogPage>;
 }
-
-pub(crate) const ORPHANED_RUN_SETTLE_MS: i64 = 5 * 60 * 1000;
 
 #[derive(Default)]
 struct Memory {

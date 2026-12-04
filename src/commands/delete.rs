@@ -63,7 +63,7 @@ pub async fn run(args: DeleteArgs) -> Result<()> {
         ));
     }
 
-    if let Some(database) = &targets.database {
+    for database in &targets.databases {
         remove_database(database)?;
         println!("✓ Deleted {} and its SQLite sidecars.", database.display());
     }
@@ -185,7 +185,7 @@ fn confirm(command: DeleteCommand) -> Result<()> {
 
 #[derive(Debug, PartialEq, Eq)]
 struct DeleteTargets {
-    database: Option<PathBuf>,
+    databases: Vec<PathBuf>,
     executable: Option<PathBuf>,
     receipt: Option<PathBuf>,
 }
@@ -228,7 +228,15 @@ impl DeleteTargets {
             None => None,
         };
         Ok(Self {
-            database: delete_database.then(|| crate::store::data_dir().join("orx.db")),
+            databases: if delete_database {
+                let dir = crate::store::data_dir();
+                vec![
+                    dir.join(crate::store::LEGACY_STORE_FILE),
+                    dir.join(crate::store::STORE_FILE),
+                ]
+            } else {
+                Vec::new()
+            },
             executable,
             receipt,
         })
@@ -236,8 +244,10 @@ impl DeleteTargets {
 
     fn print(&self) {
         println!("This permanently deletes:");
-        if let Some(database) = &self.database {
+        for database in &self.databases {
             println!("  Database: {}", database.display());
+        }
+        if !self.databases.is_empty() {
             println!("  External project folders will not be deleted.");
         }
         if let Some(executable) = &self.executable {

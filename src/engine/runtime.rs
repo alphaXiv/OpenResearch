@@ -427,7 +427,6 @@ impl Runtime {
     }
 
     fn tick(self: &Arc<Self>) -> Result<()> {
-        self.engine.scan_legacy()?;
         self.engine.check_outages()?;
         let store = self.store()?;
         let deleted = |run: &str| store.get_run(run).is_ok_and(|row| row.is_none());
@@ -545,8 +544,7 @@ impl Runtime {
         }
 
         drop(senders);
-        self.retire_boxes()?;
-        self.engine.store().migrate_run_wakeups()
+        self.retire_boxes()
     }
 
     fn retire_boxes(&self) -> Result<()> {
@@ -1547,6 +1545,11 @@ impl Commands for Runtime {
                 monitor_config: submission.monitor_config.as_deref(),
                 launch: &submission.launch,
             })?;
+            self.store()?.reserve_run_telemetry(
+                &submission.run_id,
+                submission.telemetry_identity.as_ref(),
+                submission.telemetry_report.as_ref(),
+            )?;
             drop(admission);
             let _ = durable.send(());
             self.engine
@@ -1582,16 +1585,6 @@ impl Commands for Runtime {
         reason: &str,
         stop: Option<&crate::store::StopContext>,
     ) -> Result<()> {
-        if !is_engine_row(run)
-            && !self.engine.holds(&run.id)
-            && !crate::local::is_terminal(&run.status)
-        {
-            return crate::commands::exp::request_legacy_run_cancel(
-                &*self.store()?,
-                &run.id,
-                reason,
-            );
-        }
         match self.key(run).and_then(|key| self.backend_for(&key)) {
             Ok(backend) => {
                 self.engine

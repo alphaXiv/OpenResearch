@@ -2457,7 +2457,12 @@ fn validated_roots(paths: &RemoteInstallPaths) -> Result<(String, String, String
         return Err(anyhow!("OpenResearch binary must end in /bin/orx"));
     }
     let cargo = posix_parent(cargo);
-    let data = storage_root(&paths.database, "orx.db", "Database")?;
+    let data = storage_root(&paths.database, crate::store::STORE_FILE, "Database").or_else(
+        |error| {
+            storage_root(&paths.database, crate::store::LEGACY_STORE_FILE, "Database")
+                .map_err(|_| error)
+        },
+    )?;
     let cache = storage_root(&paths.cache, "repos", "Repository storage path")?;
     Ok((cargo, data, cache))
 }
@@ -2530,7 +2535,7 @@ pub(crate) async fn remote_install_paths(
          data_root=${{ORX_DATA_DIR:-${{XDG_DATA_HOME:-$HOME/.local/share}}/openresearch}}; \
          cache_root=${{ORX_CACHE_DIR:-$HOME/.cache/openresearch}}; \
          settings_root=${{XDG_CONFIG_HOME:-$HOME/.config}}; \
-         printf '{REMOTE_USER_MARKER}%s\n{REMOTE_INSTALL_PATH_MARKER}%s/bin/orx\n{REMOTE_DATABASE_PATH_MARKER}%s/orx.db\n{REMOTE_CACHE_PATH_MARKER}%s/repos\n{REMOTE_SETTINGS_PATH_MARKER}%s/openresearch/settings.json\n' \
+         printf '{REMOTE_USER_MARKER}%s\n{REMOTE_INSTALL_PATH_MARKER}%s/bin/orx\n{REMOTE_DATABASE_PATH_MARKER}%s/store.db\n{REMOTE_CACHE_PATH_MARKER}%s/repos\n{REMOTE_SETTINGS_PATH_MARKER}%s/openresearch/settings.json\n' \
          \"$(id -un)\" \"$(abs_path \"$cargo_root\")\" \"$(abs_path \"$data_root\")\" \
          \"$(abs_path \"$cache_root\")\" \"$(abs_path \"$settings_root\")\"",
     ));
@@ -2557,7 +2562,7 @@ fn apply_remote_settings(
     }
     if let Some(data) = settings.get("dataDir").and_then(|value| value.as_str()) {
         if is_posix_absolute(data) {
-            paths.database = posix_join(data, "orx.db");
+            paths.database = posix_join(data, crate::store::STORE_FILE);
         }
     }
     if let Some(cache) = settings.get("cacheDir").and_then(|value| value.as_str()) {

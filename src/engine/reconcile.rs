@@ -1,9 +1,12 @@
 use std::mem::discriminant;
 use std::time::Duration;
 
+use diesel::prelude::*;
+
 use super::bus::RunEvent;
 use super::{load, phase_of, CancelOutcome, Engine, Handle, Observation, Phase};
 use crate::error::{anyhow, Result};
+use crate::store::schema::runs;
 use crate::store::{Contact, EngineRunState, StoredRun, ATTENTION, RECOVERED, TERMINAL};
 
 const OUTAGE_ATTENTION: Duration = Duration::from_secs(10 * 60);
@@ -398,16 +401,15 @@ impl Engine {
 
     pub(super) fn apply_cancel(&self, run: &StoredRun, outcome: CancelOutcome) -> Result<()> {
         let now = self.clock.wall_ms();
-        let legacy_note = super::legacy::cancel_note(run);
         self.commit(&run.id, |phase, _| match &outcome {
             CancelOutcome::Verified if phase.is_terminal() => Change::contact(Contact::Live),
-            CancelOutcome::Verified => Change::terminal(Phase::Cancelled, legacy_note.clone()),
+            CancelOutcome::Verified => Change::terminal(Phase::Cancelled, None),
             CancelOutcome::Survivors { count } => Change {
                 contact: Some(Contact::Stopping {
                     since: now,
                     count: *count,
                 }),
-                ..Change::terminal(Phase::Cancelled, legacy_note.clone())
+                ..Change::terminal(Phase::Cancelled, None)
             },
             CancelOutcome::Undelivered { .. } | CancelOutcome::Pending => Change::default(),
         })
@@ -488,12 +490,11 @@ impl Engine {
                         .cancel_unconfirmed
                         .as_ref()
                         .and_then(Option::as_ref)
-                        .map(serde_json::to_string)
+                        .map(serde_json::to_value)
                         .transpose()?;
-                    tx.execute(
-                        "UPDATE runs SET cancel_unconfirmed = ?2 WHERE id = ?1",
-                        rusqlite::params![run_id, unconfirmed],
-                    )?;
+                    diesel::update(runs::table.find(run_id))
+                        .set(runs::cancel_unconfirmed.eq(unconfirmed))
+                        .execute(&mut *store.conn())?;
                 }
                 if let Some(reason) = &change.reason {
                     store.set_result_markdown(run_id, reason)?;
@@ -521,10 +522,15 @@ impl Engine {
                     started_at,
                 )?;
             } else if is_tombstone(old_phase, &state.contact) && change.finished_at.is_some() {
-                tx.execute(
-                    "UPDATE runs SET ended_at = ?2, exit_code = COALESCE(?3, exit_code) WHERE id = ?1",
-                    rusqlite::params![run_id, ended_at, change.exit_code],
-                )?;
+                let target = runs::table.find(run_id);
+                match change.exit_code {
+                    Some(code) => diesel::update(target)
+                        .set((runs::ended_at.eq(ended_at), runs::exit_code.eq(code)))
+                        .execute(&mut *store.conn())?,
+                    None => diesel::update(target)
+                        .set(runs::ended_at.eq(ended_at))
+                        .execute(&mut *store.conn())?,
+                };
             }
 
             let waiting = match phase {
@@ -536,10 +542,9 @@ impl Engine {
             };
             let waiting_changed = waiting != state.waiting_reason;
             if waiting_changed {
-                tx.execute(
-                    "UPDATE runs SET waiting_reason = ?2 WHERE id = ?1",
-                    rusqlite::params![run_id, waiting],
-                )?;
+                diesel::update(runs::table.find(run_id))
+                    .set(runs::waiting_reason.eq(&waiting))
+                    .execute(&mut *store.conn())?;
             }
 
             let settled = phase.is_terminal() && !moved && state.contact == Contact::Live;

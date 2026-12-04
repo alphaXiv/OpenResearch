@@ -74,7 +74,7 @@ test('a pasted screenshot is a chip, and the agent reads it at a short path', as
     const served = (name: string) => page.request.get(`/api/chat/attachments/${name}`).then((response) => response.status())
     expect(await served(`${folder}%2Fimage.png`)).toBe(200)
     expect(await served('/etc/passwd')).toBe(400)
-    expect(await served(`${folder}/..%2F..%2Forx.db`)).toBe(400)
+    expect(await served(`${folder}/..%2F..%2Fstore.db`)).toBe(400)
   })
 })
 
