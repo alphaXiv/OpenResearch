@@ -219,6 +219,9 @@ fn detect_payload(
             "ready": ready.min(64),
         }),
     );
+    if duration_ms < contract::PROBE_MIN_DETECT_MS {
+        probes.clear();
+    }
     let template = payload["events"][0].clone();
     if let Some(events) = payload["events"].as_array_mut() {
         if probes.len() > 24 {
@@ -374,6 +377,7 @@ pub(crate) mod contract {
     ];
     pub(crate) const STAGES: &[&str] = &["detect", "command", "verify"];
     pub(crate) const DETECT_PASSES: &[&str] = &["snapshot", "full"];
+    pub(crate) const PROBE_MIN_DETECT_MS: u64 = 10_000;
     pub(crate) const REASONS: &[&str] = &[
         "not_eligible",
         "not_installed",
