@@ -422,7 +422,7 @@ export function createEvents(client: WorkspaceClient) {
         });
         es.addEventListener("chat.suggestions", (e) => {
           const d = parse<{ sessionId: string; suggestions?: ReplySuggestions | null }>(e);
-          if (d?.sessionId) emitChat({ type: "suggestions", sessionId: d.sessionId, suggestions: d.suggestions ?? null });
+          if (d?.sessionId && d.suggestions !== undefined) emitChat({ type: "suggestions", sessionId: d.sessionId, suggestions: d.suggestions });
         });
         es.addEventListener("chat.report", (e) => {
           const d = parse<{ sessionId: string; report?: ChatReport | null }>(e);

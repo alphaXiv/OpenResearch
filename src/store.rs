@@ -5978,15 +5978,20 @@ impl Store {
     pub fn recent_user_message_parts(
         &self,
         except_session: &str,
+        harness: &str,
+        profile_id: Option<&str>,
         limit: usize,
     ) -> Result<Vec<String>> {
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare(&format!(
             "SELECT parts_json FROM chat_messages WHERE role = 'user' AND session_id != ?1
-             AND session_id NOT IN (SELECT session_id FROM chat_delegates)
-             AND session_id NOT IN (SELECT session_id FROM swarm_members)
-             ORDER BY created_at DESC LIMIT ?2",
+             AND session_id IN (SELECT id FROM chat_sessions WHERE harness = ?2
+                 AND profile_id IS ?3 AND {TOP_LEVEL_CHATS})
+             ORDER BY created_at DESC LIMIT ?4"
+        ))?;
+        let rows = stmt.query_map(
+            params![except_session, harness, profile_id, limit as i64],
+            |row| row.get(0),
         )?;
-        let rows = stmt.query_map(params![except_session, limit as i64], |row| row.get(0))?;
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 

@@ -24,7 +24,7 @@ const VOICE_MESSAGES = 30
 const VOICE_MAX_CHARS = 140
 const TERMINAL = new Set(['done', 'failed', 'cancelled', 'lost'])
 
-const USAGE = `Usage: node scripts/suggestions-eval.mjs [options]
+const USAGE = `Usage: node scripts/suggestions-eval.mjs [options]   (Node 22.16 or later)
 
 Tunes the next-step suggestion prompt (src/local/chat/suggestions_prompt.md) on your own
 orx chats. It splits sampled turns into a training half and a held-out half, scores the
@@ -78,6 +78,16 @@ if (!['claude', 'codex'].includes(opts.agent)) {
   console.error(`Unknown agent ${opts.agent}. Pass --agent claude or --agent codex.`)
   process.exit(1)
 }
+const count = (name, min) => {
+  const n = Number(opts[name])
+  if (!Number.isInteger(n) || n < min) {
+    console.error(`--${name} must be a whole number of at least ${min}, not ${opts[name]}.`)
+    process.exit(1)
+  }
+  return n
+}
+const num = { cases: count('cases', 0), ends: count('ends', 0), perChat: count('per-chat', 1), seed: count('seed', 0),
+  rounds: count('rounds', 0), show: count('show', 0), jobs: count('jobs', 1) }
 
 function defaultDb() {
   const dir = process.env.ORX_DATA_DIR
@@ -92,21 +102,31 @@ if (!existsSync(dbPath)) {
 }
 
 const scratch = mkdtempSync(path.join(os.tmpdir(), 'orx-suggestions-eval-'))
+let db
+process.on('exit', () => {
+  db?.close()
+  rmSync(scratch, { recursive: true, force: true })
+})
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exit(130))
 const copy = path.join(scratch, 'orx.db')
 const live = new DatabaseSync(dbPath, { readOnly: true })
 await backup(live, copy)
 live.close()
-const db = new DatabaseSync(copy, { readOnly: true })
-process.on('exit', () => {
-  db.close()
-  rmSync(scratch, { recursive: true, force: true })
-})
+db = new DatabaseSync(copy, { readOnly: true })
 
-const textOf = (partsJson) => {
-  let parts
-  try { parts = JSON.parse(partsJson) } catch { return '' }
-  return parts.filter((p) => p.type === 'text' && p.text).map((p) => p.text).join('\n').trim()
+const partsOf = (partsJson) => { try { return JSON.parse(partsJson) } catch { return [] } }
+const join = (parts) => parts.filter((p) => p.type === 'text' && p.text).map((p) => p.text).join('\n').trim()
+const researcherText = (partsJson) => join(partsOf(partsJson).filter((p) => !p.orx))
+const answerText = (partsJson) => {
+  const parts = partsOf(partsJson)
+  const finals = parts.filter((p) => p.phase === 'final_answer')
+  if (finals.length) return join(finals)
+  const tail = []
+  for (let i = parts.length - 1; i >= 0 && ['text', 'reasoning'].includes(parts[i].type); i--) tail.unshift(parts[i])
+  return join(tail)
 }
+const SECRET = /-----BEGIN [A-Z ]*PRIVATE KEY-----|(?<![\w-])(sk-[\w-]{20,}|sk-ant-[\w-]{20,}|ghp_\w{20,}|github_pat_\w{20,}|hf_\w{20,}|xox[abp]-[\w-]{10,}|AKIA[0-9A-Z]{16}|AIza[\w-]{30,})/
+const secret = (text) => SECRET.test(text)
 const head = (s, n) => [...s].slice(0, n).join('')
 const tail = (s, n) => { const c = [...s]; return c.slice(Math.max(0, c.length - n)).join('') }
 const oneLine = (s, n) => head(s.split(/\s+/).filter(Boolean).join(' '), n)
@@ -115,7 +135,11 @@ const excluded = new Set([
   ...db.prepare('SELECT session_id FROM chat_delegates').all().map((r) => r.session_id),
   ...db.prepare('SELECT session_id FROM swarm_members').all().map((r) => r.session_id),
 ])
-const sessions = db.prepare('SELECT id, project_id, title FROM chat_sessions').all().filter((s) => !excluded.has(s.id))
+const companions = new Set(db.prepare('SELECT companion_session_id AS id FROM swarms WHERE companion_session_id IS NOT NULL').all().map((r) => r.id))
+const sessions = db.prepare('SELECT id, project_id, title, harness, profile_id, side_parent_session_id FROM chat_sessions').all()
+  .filter((s) => !excluded.has(s.id) && !companions.has(s.id) && !s.side_parent_session_id)
+const sessionById = new Map(sessions.map((s) => [s.id, s]))
+const unfinished = new Set(db.prepare("SELECT assistant_message_id AS id FROM chat_turns WHERE state != 'completed' AND assistant_message_id IS NOT NULL").all().map((r) => r.id))
 const projects = new Map(db.prepare('SELECT id, name FROM local_projects').all().map((r) => [r.id, r.name]))
 const experiments = new Map(db.prepare('SELECT id, slug, title FROM local_experiments').all().map((r) => [r.id, r.title || r.slug]))
 const runsByProject = new Map()
@@ -124,9 +148,9 @@ for (const run of db.prepare('SELECT experiment_id, project_id, status, created_
   runsByProject.get(run.project_id).push(run)
 }
 const userMessages = db.prepare("SELECT session_id, parts_json, created_at FROM chat_messages WHERE role = 'user' ORDER BY created_at DESC").all()
-  .filter((m) => !excluded.has(m.session_id))
-  .map((m) => ({ session: m.session_id, at: m.created_at, text: textOf(m.parts_json) }))
-  .filter((m) => m.text && [...m.text].length <= VOICE_MAX_CHARS)
+  .filter((m) => sessionById.has(m.session_id))
+  .map((m) => ({ session: sessionById.get(m.session_id), at: m.created_at, text: researcherText(m.parts_json) }))
+  .filter((m) => m.text && [...m.text].length <= VOICE_MAX_CHARS && !secret(m.text))
 
 const cases = []
 for (const session of sessions) {
@@ -135,22 +159,22 @@ for (const session of sessions) {
   const children = new Map()
   for (const m of messages) if (m.parent_id) children.set(m.parent_id, [...children.get(m.parent_id) ?? [], m])
   for (const m of messages) {
-    if (m.role !== 'assistant') continue
-    const reply = textOf(m.parts_json)
-    if (!reply) continue
+    if (m.role !== 'assistant' || unfinished.has(m.id)) continue
+    const reply = answerText(m.parts_json)
+    if (!reply || secret(reply)) continue
     const kids = children.get(m.id) ?? []
     if (kids.some((k) => k.role === 'assistant')) continue
     const next = kids.find((k) => k.role === 'user')
-    const nextText = next ? textOf(next.parts_json) : null
+    const nextText = next ? researcherText(next.parts_json) : null
     if (next && !nextText) continue
     cases.push({ session, message: m, reply, next: nextText, byId })
   }
 }
 
-let seed = Number(opts.seed) || 1
+let seed = num.seed || 1
 const rand = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648 }
 const shuffle = (xs) => { for (let i = xs.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [xs[i], xs[j]] = [xs[j], xs[i]] } return xs }
-const perChat = Number(opts['per-chat'])
+const perChat = num.perChat
 const pick = (pool, limit) => {
   const counts = new Map()
   return shuffle([...pool]).filter((c) => {
@@ -160,7 +184,7 @@ const pick = (pool, limit) => {
     return true
   }).slice(0, limit)
 }
-const sample = [...pick(cases.filter((c) => c.next), Number(opts.cases)), ...pick(cases.filter((c) => !c.next), Number(opts.ends))]
+const sample = [...pick(cases.filter((c) => c.next), num.cases), ...pick(cases.filter((c) => !c.next), num.ends)]
 if (sample.length === 0) {
   console.error('No finished agent turns found in this database.')
   process.exit(1)
@@ -171,18 +195,21 @@ function context(c) {
   const runs = (runsByProject.get(c.session.project_id) ?? []).filter((r) => r.created_at <= at).slice(0, RUNS_SHOWN)
   const runLines = runs.map((r) => {
     const finished = TERMINAL.has(r.status) && r.ended_at !== null && r.ended_at <= at
-    const result = finished && r.result_markdown ? ` — ${oneLine(r.result_markdown, 300)}` : ''
+    const result = finished && r.result_markdown && !secret(r.result_markdown) ? ` — ${oneLine(r.result_markdown, 300)}` : ''
     return `- ${experiments.get(r.experiment_id) ?? ''}: ${finished ? r.status : 'running'}${r.chat_session_id === c.session.id ? ' [this chat]' : ''}${result}`
   })
   const earlier = []
   let parent = c.message.parent_id ? c.byId.get(c.message.parent_id) : undefined
   while (parent && earlier.length < EARLIER_MESSAGES) {
-    const text = textOf(parent.parts_json)
-    if (text && parent.role !== 'system') earlier.push(`${parent.role === 'user' ? 'USER' : 'AGENT'}: ${head(text, EARLIER_CHARS)}`)
+    const human = parent.role === 'user' ? researcherText(parent.parts_json) : ''
+    const [who, text] = parent.role === 'assistant' ? ['AGENT', answerText(parent.parts_json)]
+      : parent.role === 'user' ? (human ? ['USER', human] : ['ORX', join(partsOf(parent.parts_json))]) : ['', '']
+    if (text && !secret(text)) earlier.push(`${who}: ${head(text, EARLIER_CHARS)}`)
     parent = parent.parent_id ? c.byId.get(parent.parent_id) : undefined
   }
   earlier.reverse()
-  const voice = userMessages.filter((m) => m.session !== c.session.id && m.at < at).slice(0, VOICE_MESSAGES).reverse().map((m) => `- ${m.text}`)
+  const voice = userMessages.filter((m) => m.session.id !== c.session.id && m.at < at
+    && m.session.harness === c.session.harness && m.session.profile_id === c.session.profile_id).slice(0, VOICE_MESSAGES).reverse().map((m) => `- ${m.text}`)
   const section = (lines) => lines.length ? lines.join('\n') : '(none)'
   const checkIn = runs.some((r) => r.chat_session_id === c.session.id && !(TERMINAL.has(r.status) && r.ended_at !== null && r.ended_at <= at))
   return {
@@ -227,7 +254,7 @@ function codex(system, prompt, effort) {
   const args = ['exec', '--ephemeral', '--json', '--skip-git-repo-check', '-c', `model_reasoning_effort="${effort}"`,
     ...NO_TOOLS.flatMap((c) => ['-c', c]), `${system}\n\n${prompt}`]
   return new Promise((resolve, reject) => {
-    const child = spawn('codex', args, { cwd: os.tmpdir(), stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NO_COLOR: '1' } })
+    const child = spawn('codex', args, { cwd: os.tmpdir(), stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, NO_COLOR: '1' } })
     let out = ''
     child.stdout.on('data', (d) => { out += d })
     child.on('error', (error) => reject(new Error(`Could not run Codex (codex): ${error.message}. Install it and sign in, then rerun.`)))
@@ -257,6 +284,7 @@ async function retrying(f) {
   for (let attempt = 1; ; attempt++) {
     try { return await f() } catch (error) {
       if (attempt === 3 || /Could not run/.test(error.message)) throw error
+      await new Promise((resolve) => setTimeout(resolve, 2000 * 4 ** (attempt - 1)))
     }
   }
 }
@@ -307,7 +335,7 @@ async function scoreCase(prompt, c) {
   }
   calls++
   process.stderr.write(`\r${phase}: scored ${calls}/${total}   `)
-  return { c, ctx: ctx.text, id: c.message.id, chat: c.session.title, reply: tail(c.reply, 300), next: c.next, chips, grades, predictable }
+  return { c, ctx: ctx.text, fullReply: c.reply, id: c.message.id, chat: c.session.title, reply: tail(c.reply, 300), next: c.next, chips, grades, predictable }
 }
 
 let phase = ''
@@ -317,7 +345,7 @@ async function evaluate(label, prompt, set) {
   total = set.length
   const results = new Array(set.length)
   let cursor = 0
-  await Promise.all(Array.from({ length: Math.max(1, Number(opts.jobs)) }, async () => {
+  await Promise.all(Array.from({ length: num.jobs }, async () => {
     while (cursor < set.length) {
       const i = cursor++
       results[i] = await scoreCase(prompt, set[i])
@@ -351,7 +379,7 @@ Return the new prompt between <prompt> and </prompt>, nothing else.`
 function optimizerInput(prompt, m, results, rejected) {
   const misses = shuffle(results.filter((r) => r.next && !good(r))).slice(0, 25)
   const silent = results.filter((r) => r.next && good(r)).slice(0, 5)
-  const example = (r) => `${head(r.ctx, 2500)}\n\nCHIPS: ${r.chips.length ? r.chips.map((s, i) => `${s} [${r.grades[i] ?? '?'}]`).join(' | ') : '(none)'}\nRESEARCHER ACTUALLY SENT: ${head(r.next, 400)}`
+  const example = (r) => `${head(r.ctx.slice(0, r.ctx.indexOf("AGENT'S LATEST REPLY")), 1500)}\n\nAGENT'S LATEST REPLY (end):\n${tail(r.fullReply, 1500)}\n\nCHIPS: ${r.chips.length ? r.chips.map((s, i) => `${s} [${r.grades[i] ?? '?'}]`).join(' | ') : '(none)'}\nRESEARCHER ACTUALLY SENT: ${head(r.next, 400)}`
   return `CURRENT PROMPT:\n${prompt}\n\n`
     + `ON TRAINING TURNS: score ${m.score.toFixed(2)}, chips shown on ${m.shown.length}/${m.replied.length}, a chip was useful or a match on ${m.replied.filter(good).length}/${m.replied.length}, chips at chat endings ${m.ends.filter((r) => r.chips.length).length}/${m.ends.length}.\n\n`
     + (rejected.length ? `EARLIER REWRITES THAT DID NOT BEAT IT ON HELD-OUT TURNS:\n${rejected.map((r) => `--- scored ${r.score.toFixed(2)}\n${r.prompt}`).join('\n')}\n\n` : '')
@@ -360,31 +388,33 @@ function optimizerInput(prompt, m, results, rejected) {
 }
 
 const words = (text) => text.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? []
-function leaks(candidate) {
-  const lower = candidate.toLowerCase()
+const sixes = (text) => { const w = words(text); return Array.from({ length: Math.max(0, w.length - 5) }, (_, i) => w.slice(i, i + 6).join(' ')) }
+const ownPhrases = new Set(sixes(PROMPT))
+const ownWords = new Set(words(PROMPT))
+function leaks(candidate, seen) {
+  const said = ` ${words(candidate).join(' ')} `
   const names = new Set()
   for (const c of sample) {
-    for (const name of [projects.get(c.session.project_id), c.session.title]) if (name && name.trim().length >= 4) names.add(name.trim().toLowerCase())
-    for (const r of runsByProject.get(c.session.project_id) ?? []) { const name = experiments.get(r.experiment_id); if (name && name.length >= 4) names.add(name.toLowerCase()) }
+    names.add(projects.get(c.session.project_id))
+    names.add(c.session.title)
+    for (const r of runsByProject.get(c.session.project_id) ?? []) names.add(experiments.get(r.experiment_id))
   }
-  for (const name of names) if (lower.includes(name)) return 'a name from your chats'
-  const shingles = new Set()
-  const add = (text) => { const w = words(text); for (let i = 0; i + 6 <= w.length; i++) shingles.add(w.slice(i, i + 6).join(' ')) }
-  for (const c of sample) { add(c.reply); if (c.next) add(c.next) }
-  for (const m of userMessages) add(m.text)
-  for (const p of [PROMPT]) for (let i = 0, w = words(p); i + 6 <= w.length; i++) shingles.delete(w.slice(i, i + 6).join(' '))
-  const w = words(candidate)
-  for (let i = 0; i + 6 <= w.length; i++) if (shingles.has(w.slice(i, i + 6).join(' '))) return 'a phrase from your chats'
-  return null
+  for (const name of names) {
+    const w = words(name ?? '')
+    if (w.join('').length < 4 || w.every((x) => ownWords.has(x))) continue
+    if (said.includes(` ${w.join(' ')} `)) return 'a name from your chats'
+  }
+  const phrases = new Set()
+  for (const r of seen) for (const text of [r.ctx, r.fullReply, r.next ?? '']) for (const p of sixes(text)) if (!ownPhrases.has(p)) phrases.add(p)
+  return sixes(candidate).some((p) => phrases.has(p)) ? 'a phrase from your chats' : null
 }
 
-const split = (xs) => [xs.filter((_, i) => i % 2 === 0), xs.filter((_, i) => i % 2 === 1)]
-const [trainReplied, heldReplied] = split(sample.filter((c) => c.next))
-const [trainEnds, heldEnds] = split(sample.filter((c) => !c.next))
-const train = [...trainReplied, ...trainEnds]
-const held = [...heldReplied, ...heldEnds]
+const chats = shuffle([...new Set(sample.map((c) => c.session.id))])
+const heldChats = new Set(chats.filter((_, i) => i % 2 === 1))
+const train = sample.filter((c) => !heldChats.has(c.session.id))
+const held = sample.filter((c) => heldChats.has(c.session.id))
 
-const rounds = Math.max(0, Number(opts.rounds))
+const rounds = num.rounds
 const log = []
 let best = { prompt: PROMPT }
 try {
@@ -401,11 +431,11 @@ try {
     const out = spend(await retrying(() => rewrite(OPTIMIZER, optimizerInput(best.prompt, metrics(best.train), best.train, rejected)))).text
     const candidate = out.match(/<prompt>([\s\S]*?)<\/prompt>/)?.[1]?.trim()
     if (!candidate || !candidate.includes('"suggestions"')) { log.push(`round ${round}        rewrite unusable, skipped`); continue }
-    const leak = leaks(candidate)
+    const leak = leaks(candidate, best.train)
     if (leak) { log.push(`round ${round}        rewrite quoted ${leak}, thrown away`); continue }
     const heldResults = await evaluate(`round ${round}: held-out`, `${candidate}\n`, held)
     const m = metrics(heldResults)
-    if (m.score > best.heldM.score + 0.03) {
+    if (m.score > best.heldM.score + 0.05) {
       log.push(`round ${round}        held-out score ${m.score.toFixed(2)}, kept`)
       best = { prompt: `${candidate}\n`, held: heldResults, heldM: m }
       if (round < rounds) best.train = await evaluate(`round ${round}: training`, best.prompt, train)
@@ -424,13 +454,15 @@ try {
 const m = best.heldM
 const pct = (a, b) => b ? `${a}/${b} (${Math.round((100 * a) / b)}%)` : 'n/a'
 const improved = best.prompt !== PROMPT
-if (improved && !opts['dry-run']) writeFileSync(PROMPT_FILE, best.prompt)
+const MIN_HELD = 30
+const tooFew = m.replied.length < MIN_HELD
+if (improved && !opts['dry-run'] && !tooFew) writeFileSync(PROMPT_FILE, best.prompt)
 
 console.log(`
 Next-step suggestion tuning  ${new Date().toISOString().slice(0, 10)}
 agent       ${opts.agent} (compare numbers only between runs with the same agent)
 prompt      ${sha(PROMPT)}${improved ? ` -> ${sha(best.prompt)}` : ' (unchanged)'}
-cases       ${sample.filter((c) => c.next).length} turns you replied to, ${sample.filter((c) => !c.next).length} chat endings, from ${new Set(sample.map((c) => c.session.id)).size} chats; half held out
+cases       ${sample.filter((c) => c.next).length} turns you replied to, ${sample.filter((c) => !c.next).length} chat endings, from ${new Set(sample.map((c) => c.session.id)).size} chats; half the chats held out
 
 ${log.join('\n')}
 
@@ -445,13 +477,13 @@ Silent when you did something unpredictable  ${pct(m.unpredictable.filter((r) =>
 Chips at a chat ending            ${pct(m.ends.filter((r) => r.chips.length).length, m.ends.length)}
 ${opts.agent === 'codex' ? `Tokens used                       ${tokens.toLocaleString('en-US')}` : `API-equivalent cost               $${cost.toFixed(2)}`}
 `)
-if (improved) console.log(opts['dry-run'] ? `New prompt (not written):\n\n${best.prompt}` : `Wrote the new prompt to ${path.relative(process.cwd(), PROMPT_FILE)}. Read the diff (git diff ${path.relative(process.cwd(), PROMPT_FILE)}) before you share it.`)
+if (improved) console.log(opts['dry-run'] || tooFew ? `New prompt (not written${tooFew ? `: only ${m.replied.length} held-out turns, and ${MIN_HELD} are needed to trust it; raise --cases` : ''}):\n\n${best.prompt}` : `Wrote the new prompt to ${path.relative(process.cwd(), PROMPT_FILE)}. Read the diff (git diff ${path.relative(process.cwd(), PROMPT_FILE)}) before you share it.`)
 
-const show = Number(opts.show)
+const show = num.show
 for (const r of m.replied.slice(0, show)) {
   console.log(`--- ${r.chat ?? ''}\nagent: …${r.reply.replace(/\s+/g, ' ')}\nchips: ${r.chips.map((s, i) => `${s} [${r.grades[i] ?? '?'}]`).join(' | ') || '(none)'}\nyou:   ${oneLine(r.next, 200)}\n`)
 }
 if (opts.out) {
-  writeFileSync(opts.out, JSON.stringify(best.held.map(({ c, ctx, ...r }) => r), null, 1))
+  writeFileSync(opts.out, JSON.stringify(best.held.map(({ c, ctx, fullReply, ...r }) => r), null, 1))
   console.log(`Per-case results, including chat text, are in ${opts.out}`)
 }

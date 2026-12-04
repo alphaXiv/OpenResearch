@@ -3134,5 +3134,5 @@
   "chat_next_steps": "Bước tiếp theo gợi ý",
   "chat_reply_suggestion_check_in": "Tình trạng?",
   "settings_next_steps": "Gợi ý bước tiếp theo",
-  "settings_next_steps_description": "Sau mỗi câu trả lời, một mô hình nhỏ gợi ý tối đa ba bước tiếp theo bạn có thể gửi bằng một cú nhấp. Nó đọc phần cuối cuộc trò chuyện, các lượt chạy gần đây của dự án và tin nhắn gần đây của bạn; những nội dung này được gửi đến nhà cung cấp của tác tử."
+  "settings_next_steps_sends": "Sau mỗi câu trả lời, một mô hình nhỏ gợi ý tối đa ba bước tiếp theo bạn có thể gửi bằng một cú nhấp. Nó gửi phần cuối cuộc trò chuyện, các lượt chạy gần đây của dự án và tin nhắn gần đây của bạn trong các cuộc trò chuyện với cùng tác tử đến nhà cung cấp của tác tử đó."
 }

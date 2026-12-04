@@ -6090,7 +6090,8 @@ export function ChatPanel({
   if (launch && !launch.left && !launchHere) setLaunch({ ...launch, left: true });
   else if (launch?.sessionId && !launch.reached && activeId === launch.sessionId) setLaunch({ ...launch, reached: true });
   const launching = launch && !launch.left && launchHere ? launch : null;
-  const replyChips = suggested && uiState?.replySuggestions !== false && !busy && !launching && !draft.trim() && !queueItems?.length
+  const replyChips = suggested && uiState?.replySuggestions !== false && !busy && !launching && connection === null
+    && !draft.trim() && !attachments.length && !annotations.length && !goalArmed && !queueItems?.length
     && messages[messages.length - 1]?.id === suggested.messageId
     ? [...suggested.replies, ...suggested.checkIn ? [m.chat_reply_suggestion_check_in()] : []]
     : [];
@@ -8130,7 +8131,10 @@ export function ChatPanel({
                       key={text}
                       variant="ghost"
                       className="h-auto min-h-8 justify-start gap-2.5 py-1 px-2 -mx-2 whitespace-normal text-start text-base font-normal"
-                      onClick={() => void send({ starter: text })}
+                      onClick={() => {
+                        void send({ starter: text });
+                        composerRef.current?.focus();
+                      }}
                     >
                       <CornerDownRight size={16} className="shrink-0 text-subtext" aria-hidden />
                       <span dir="auto">{text}</span>

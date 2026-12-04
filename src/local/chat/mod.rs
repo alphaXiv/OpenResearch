@@ -6,7 +6,7 @@ pub mod instructions;
 pub mod news;
 pub mod project_move;
 pub(crate) mod subagent;
-pub mod suggestions;
+pub(crate) mod suggestions;
 mod usage_hold;
 
 pub use adoption::{adopt_kept_work, stop_kept};
@@ -3014,7 +3014,7 @@ pub struct ChatHost {
     queue_dispatch_in_flight: std::sync::Mutex<HashMap<String, String>>,
     resumable: std::sync::Mutex<HashMap<String, adoption::Resumable>>,
     pub(crate) stopped: std::sync::Mutex<HashSet<String>>,
-    suggested: suggestions::Suggested,
+    suggested: std::sync::Mutex<HashMap<String, suggestions::ReplySuggestions>>,
 }
 
 struct PendingClientTurnGuard {
@@ -7732,7 +7732,7 @@ impl ChatHost {
                 ctx.host.spawn_reply_suggestions(suggestions::FinishedTurn {
                     session_id: ctx.session_id.clone(),
                     message_id: ctx.assistant.id.clone(),
-                    reply: suggestions::parts_text(&ctx.assistant.parts),
+                    reply: delegation::wire_text(&ctx.assistant),
                     harness: ctx.harness.clone(),
                     model: ctx.model.clone(),
                     profile: ctx.profile.clone(),
@@ -8857,7 +8857,7 @@ impl ChatHost {
         let _deleting = self
             .begin_session_delete(session_id)
             .ok_or_else(|| anyhow!("session deletion is already in progress"))?;
-        self.suggested.lock().unwrap().remove(session_id);
+        self.clear_reply_suggestions(session_id);
         let mut preserved_companion_id: Option<String> = None;
         if let Some(swarm) = Store::open()?.get_swarm_by_session(session_id)? {
             let (members, companion_id) = {

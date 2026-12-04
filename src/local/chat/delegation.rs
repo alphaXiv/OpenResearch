@@ -3,8 +3,8 @@ use sha2::{Digest as _, Sha256};
 use std::sync::OnceLock;
 
 use super::{
-    attachment_path, attachments_dir, stored_to_wire, MessagePhase, OrxKind, OrxSource, WirePart,
-    WirePrompt, ORX_MESSAGE_PREFIX,
+    attachment_path, attachments_dir, stored_to_wire, MessagePhase, OrxKind, OrxSource,
+    WireMessage, WirePart, WirePrompt, ORX_MESSAGE_PREFIX,
 };
 use crate::error::{anyhow, Result};
 use crate::local::harness::{self, PermissionMode};
@@ -188,7 +188,11 @@ pub fn delegate_session(
 }
 
 pub fn message_text(message: &StoredChatMessage) -> String {
-    let parts = stored_to_wire(message).parts;
+    wire_text(&stored_to_wire(message))
+}
+
+pub(crate) fn wire_text(message: &WireMessage) -> String {
+    let parts = &message.parts;
     let text = |part: &WirePart| part.text.clone().filter(|_| part.kind == "text");
     let chosen: Vec<String> = if message.role != "assistant" {
         parts.iter().filter_map(text).collect()
