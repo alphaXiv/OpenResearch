@@ -48,7 +48,9 @@ pub(crate) struct HostDescriptor {
     pub version: String,
     #[serde(default)]
     pub build_id: Option<String>,
+    #[serde(default)]
     pub dashboard_protocol: u32,
+    #[serde(default)]
     pub control_protocol: u32,
 }
 

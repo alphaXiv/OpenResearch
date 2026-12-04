@@ -178,7 +178,7 @@ function LeaveMachineDialog({
   const stopError = previewQuery.error?.message ?? null;
   const stopping = stopWorkspace !== null && stop && stopError === null;
   const preview = stopping ? previewQuery.data ?? null : null;
-  const attached = session?.status === "connected" || session?.status === "updating";
+  const attached = session?.status === "connected";
   const impacts = preview ? stopImpacts(preview, attached) : [];
   const description = forget
     ? stopping ? m.remote_forget_stop_description() : m.remote_forget_description()

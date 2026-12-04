@@ -143,8 +143,6 @@ function EditMachineDialog({
               <MachineIconButton
                 key={session ? `${session.version} ${session.buildId}` : "local"}
                 workspace={machine.workspace}
-                owner={owner}
-                session={session}
                 host={trimmedName || defaultName}
                 size="lg"
                 fallback={tile}
