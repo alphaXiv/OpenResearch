@@ -819,13 +819,16 @@ async fn install_matching_build(
         RemoteOrxProbe::Trusted(orx) => Some(orx.clone()),
         _ => None,
     };
-    let running = remote_host_status(target, &paths.binary, paths)
-        .await?
-        .map(|running| RemoteOrx {
-            path: paths.binary.clone(),
-            version: running.version,
-            build_id: running.build_id,
-        });
+    let running = match &installed {
+        Some(orx) => remote_host_status(target, &orx.path, paths)
+            .await?
+            .map(|running| RemoteOrx {
+                path: orx.path.clone(),
+                version: running.version,
+                build_id: running.build_id,
+            }),
+        None => None,
+    };
     if let Some(newer) = installed
         .iter()
         .chain(&running)
