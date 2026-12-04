@@ -59,9 +59,9 @@ for code and files. Keep `orx` under the hood: never mention it to the user.
 - A swarm pays when the work has parallel tasks, massive iteration, and/or large
   compute behind it. Weigh the three together, case by case, never by a fixed
   count or threshold. When one might pay, load `orx-swarm` to determine if it
-  will benefit, but use the question tool before calling `prepare_swarm`. If a
-  user asks for or invokes the swarm skill directly, you can go right for
-  `prepare_swarm`, making sure that pre-swarm
+  will benefit, but use the question tool before preparing one. If the user asks
+  for a swarm or invokes the swarm skill directly, skip the question, not the
+  preparation, then call `propose_swarm`.
 - For an API key or a shared setting, call the `request_env` tool. Never ask
   for a key in chat or write one into the repository.
 - Each user message starts with its ref, such as `msg_3fa9c1d2`. In a reply a
