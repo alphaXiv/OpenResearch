@@ -1,5 +1,4 @@
 use std::cell::{RefCell, RefMut};
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -14,11 +13,11 @@ use crate::error::{anyhow, Context, Result};
 
 pub(crate) const STORE_FILE: &str = "store.db";
 pub(crate) const LEGACY_STORE_FILE: &str = "orx.db";
-pub(crate) const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
+pub(super) const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 
 const MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations");
 
-static MIGRATED: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
+static MIGRATED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 pub struct Store {
     conn: RefCell<SqliteConnection>,
@@ -34,10 +33,7 @@ pub struct Transaction<'a> {
 impl Transaction<'_> {
     pub fn commit(mut self) -> Result<()> {
         self.open = false;
-        let mut conn = self.store.conn();
-        <AnsiTransactionManager as TransactionManager<SqliteConnection>>::commit_transaction(
-            &mut *conn,
-        )?;
+        AnsiTransactionManager::commit_transaction(&mut *self.store.conn())?;
         Ok(())
     }
 }
@@ -51,11 +47,7 @@ impl Drop for Transaction<'_> {
             eprintln!("orx up: could not roll back a store transaction: its connection is in use");
             return;
         };
-        if let Err(error) =
-            <AnsiTransactionManager as TransactionManager<SqliteConnection>>::rollback_transaction(
-                &mut *conn,
-            )
-        {
+        if let Err(error) = AnsiTransactionManager::rollback_transaction(&mut *conn) {
             eprintln!("orx up: could not roll back a store transaction: {error}");
         }
     }
@@ -77,15 +69,20 @@ fn path_text(path: &Path) -> Result<&str> {
         .ok_or_else(|| anyhow!("The data directory {} is not valid UTF-8.", path.display()))
 }
 
-pub(super) fn connect(path: &Path) -> Result<SqliteConnection> {
-    let mut conn = SqliteConnection::establish(path_text(path)?)
+fn establish(url: &str, path: &Path) -> Result<SqliteConnection> {
+    let mut conn = SqliteConnection::establish(url)
         .with_context(|| format!("Could not open {}", path.display()))?;
-    let opened_at = Instant::now();
     conn.batch_execute(&format!(
         "PRAGMA busy_timeout = {}; PRAGMA foreign_keys = ON;",
         BUSY_TIMEOUT.as_millis()
     ))
     .with_context(|| format!("Could not open {}", path.display()))?;
+    Ok(conn)
+}
+
+pub(super) fn connect(path: &Path) -> Result<SqliteConnection> {
+    let opened_at = Instant::now();
+    let mut conn = establish(path_text(path)?, path)?;
     let mut delay = Duration::from_millis(1);
     // WAL conversion can return SQLITE_BUSY without invoking SQLite's busy handler.
     while let Err(error) = conn.batch_execute("PRAGMA journal_mode = WAL") {
@@ -151,17 +148,7 @@ impl Store {
         }
         let uri = url::Url::from_file_path(&db)
             .map_err(|()| anyhow!("Could not open {}: not an absolute path", db.display()))?;
-        let mut conn = SqliteConnection::establish(&format!("{uri}?mode=ro"))
-            .with_context(|| format!("Could not open {}", db.display()))?;
-        conn.batch_execute(&format!(
-            "PRAGMA busy_timeout = {}; PRAGMA foreign_keys = ON;",
-            BUSY_TIMEOUT.as_millis()
-        ))
-        .with_context(|| format!("Could not open {}", db.display()))?;
-        Ok(Self {
-            conn: RefCell::new(conn),
-            data_dir: dir,
-        })
+        Ok(Self::wrap(establish(&format!("{uri}?mode=ro"), &db)?, dir))
     }
 
     pub fn open_at(dir: PathBuf) -> Result<Self> {
@@ -177,7 +164,6 @@ impl Store {
         let mut migrated = MIGRATED.lock().map_err(|_| {
             anyhow!("internal: the store's migration guard was poisoned by a panic")
         })?;
-        let migrated = migrated.get_or_insert_with(HashSet::new);
         let fresh = !migrated.contains(&dir);
         if fresh {
             import::prepare(&dir)?;
@@ -185,12 +171,9 @@ impl Store {
         let mut conn = connect(&db)?;
         if fresh {
             migrate(&mut conn, &db)?;
-            migrated.insert(dir.clone());
+            migrated.push(dir.clone());
         }
-        Ok(Self {
-            conn: RefCell::new(conn),
-            data_dir: dir,
-        })
+        Ok(Self::wrap(conn, dir))
     }
 
     pub fn begin(&self) -> Result<Transaction<'_>> {
@@ -199,14 +182,12 @@ impl Store {
 
     pub fn begin_immediate(&self) -> Result<Transaction<'_>> {
         let mut conn = self.conn();
-        let depth = <AnsiTransactionManager as TransactionManager<SqliteConnection>>::transaction_manager_status_mut(&mut *conn)
+        let depth = AnsiTransactionManager::transaction_manager_status_mut(&mut *conn)
             .transaction_depth()?;
         if depth.is_none() {
             AnsiTransactionManager::begin_transaction_sql(&mut *conn, "BEGIN IMMEDIATE")?;
         } else {
-            <AnsiTransactionManager as TransactionManager<SqliteConnection>>::begin_transaction(
-                &mut *conn,
-            )?;
+            AnsiTransactionManager::begin_transaction(&mut *conn)?;
         }
         Ok(Transaction {
             store: self,

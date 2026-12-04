@@ -52,20 +52,22 @@ impl Store {
     }
 
     pub fn acp_session_state(&self, session_id: &str) -> Result<Option<AcpSessionState>> {
-        let saved: Option<(Option<Value>, Option<Value>)> = chat_sessions::table
+        let saved: Option<(Value, Option<Value>)> = chat_sessions::table
             .filter(chat_sessions::id.eq(session_id))
-            .select((chat_sessions::acp_launch, chat_sessions::acp_configuration))
+            .filter(chat_sessions::acp_launch.is_not_null())
+            .select((
+                chat_sessions::acp_launch.assume_not_null(),
+                chat_sessions::acp_configuration,
+            ))
             .first(&mut *self.conn())
             .optional()?;
-        saved
-            .and_then(|(launch, configuration)| launch.map(|launch| (launch, configuration)))
-            .map(|(launch, configuration)| {
-                Ok(AcpSessionState {
-                    launch: serde_json::from_value(launch)?,
-                    configuration: configuration.unwrap_or_else(|| serde_json::json!([])),
-                })
-            })
-            .transpose()
+        let Some((launch, configuration)) = saved else {
+            return Ok(None);
+        };
+        Ok(Some(AcpSessionState {
+            launch: serde_json::from_value(launch)?,
+            configuration: configuration.unwrap_or_else(|| serde_json::json!([])),
+        }))
     }
 
     pub fn apply_acp_configuration_update(

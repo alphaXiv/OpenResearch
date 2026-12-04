@@ -66,8 +66,6 @@ impl Session {
         }
         let lane = match request["op"].as_str() {
             Some("ping") => 4,
-            Some("log") => 1,
-            Some("slurm") => 2,
             _ => match request["lane"].as_str() {
                 Some("control") => 0,
                 Some("status") => 2,

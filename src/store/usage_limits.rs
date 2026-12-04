@@ -1,5 +1,4 @@
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Nullable, Text};
 use diesel::OptionalExtension;
 
 use super::schema::{chat_sessions, usage_limits};
@@ -15,7 +14,7 @@ pub struct UsageLimit {
     pub since: i64,
 }
 
-#[derive(Queryable, QueryableByName, Selectable)]
+#[derive(Queryable, Selectable)]
 #[diesel(table_name = usage_limits, check_for_backend(diesel::sqlite::Sqlite))]
 struct UsageLimitRow {
     harness: String,
@@ -63,17 +62,18 @@ impl Store {
         profile: Option<&str>,
         reset_at: Option<i64>,
     ) -> Result<Option<UsageLimit>> {
-        Ok(diesel::sql_query(
-            "DELETE FROM usage_limits
-             WHERE harness = ?1 AND profile = ?2 AND (?3 IS NULL OR reset_at = ?3)
-             RETURNING harness, profile, reset_at, since",
-        )
-        .bind::<Text, _>(harness)
-        .bind::<Text, _>(profile.unwrap_or_default())
-        .bind::<Nullable<BigInt>, _>(reset_at)
-        .get_result::<UsageLimitRow>(&mut *self.conn())
-        .optional()?
-        .map(UsageLimit::from))
+        let mut limit = diesel::delete(usage_limits::table)
+            .filter(usage_limits::harness.eq(harness))
+            .filter(usage_limits::profile.eq(profile.unwrap_or_default()))
+            .into_boxed();
+        if let Some(reset_at) = reset_at {
+            limit = limit.filter(usage_limits::reset_at.eq(reset_at));
+        }
+        Ok(limit
+            .returning(UsageLimitRow::as_returning())
+            .get_result(&mut *self.conn())
+            .optional()?
+            .map(UsageLimit::from))
     }
 
     pub fn usage_limits(&self) -> Result<Vec<UsageLimit>> {

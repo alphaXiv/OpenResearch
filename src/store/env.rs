@@ -3,7 +3,8 @@ use diesel::prelude::*;
 use super::schema::{env_var_descriptions, project_env_vars};
 use super::*;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Queryable, Selectable)]
+#[diesel(table_name = project_env_vars, check_for_backend(diesel::sqlite::Sqlite))]
 pub struct ProjectEnvVar {
     pub key: String,
     pub value: String,
@@ -12,23 +13,11 @@ pub struct ProjectEnvVar {
 
 impl Store {
     pub fn project_env(&self, project_id: &str) -> Result<Vec<ProjectEnvVar>> {
-        let rows: Vec<(String, String, Option<String>)> = project_env_vars::table
+        Ok(project_env_vars::table
             .filter(project_env_vars::project_id.eq(project_id))
             .order((project_env_vars::created_at, project_env_vars::key))
-            .select((
-                project_env_vars::key,
-                project_env_vars::value,
-                project_env_vars::description,
-            ))
-            .load(&mut *self.conn())?;
-        Ok(rows
-            .into_iter()
-            .map(|(key, value, description)| ProjectEnvVar {
-                key,
-                value,
-                description,
-            })
-            .collect())
+            .select(ProjectEnvVar::as_select())
+            .load(&mut *self.conn())?)
     }
 
     pub fn set_project_env(&self, project_id: &str, key: &str, value: &str) -> Result<()> {

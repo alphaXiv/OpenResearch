@@ -1,3 +1,4 @@
+use diesel::dsl::sql;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Jsonb, Nullable, Text};
 use diesel::OptionalExtension;
@@ -73,14 +74,6 @@ struct UnbilledRow {
 }
 
 #[derive(QueryableByName)]
-struct UnpricedRow {
-    #[diesel(sql_type = Text)]
-    id: String,
-    #[diesel(sql_type = Text)]
-    status: String,
-}
-
-#[derive(QueryableByName)]
 struct BilledRow {
     #[diesel(sql_type = Text)]
     id: String,
@@ -128,7 +121,7 @@ impl Store {
     pub(crate) fn record_run_price(&self, run_id: &str, quote: &Quote) -> Result<bool> {
         Ok(diesel::update(
             runs::table
-                .filter(runs::id.eq(run_id))
+                .find(run_id)
                 .filter(runs::price_json.is_null()),
         )
         .set(runs::price_json.eq(serde_json::to_value(quote)?))
@@ -139,7 +132,7 @@ impl Store {
     pub(crate) fn record_run_bill(&self, run_id: &str, billed: &Cost) -> Result<bool> {
         Ok(diesel::update(
             runs::table
-                .filter(runs::id.eq(run_id))
+                .find(run_id)
                 .filter(runs::billed_json.is_null()),
         )
         .set(runs::billed_json.eq(serde_json::to_value(billed)?))
@@ -171,23 +164,25 @@ impl Store {
     }
 
     pub(crate) fn unpriced_finished(&self, kinds: &[&str]) -> Result<Vec<String>> {
-        let rows = diesel::sql_query(
-            "SELECT id, status FROM runs
-             WHERE price_json IS NULL AND started_at IS NOT NULL
-               AND json_extract(launch_spec, '$.kind') IN (SELECT value FROM json_each(?1))",
-        )
-        .bind::<Text, _>(serde_json::to_string(kinds)?)
-        .load::<UnpricedRow>(&mut *self.conn())?;
+        let rows: Vec<(String, String)> = runs::table
+            .filter(runs::price_json.is_null())
+            .filter(runs::started_at.is_not_null())
+            .filter(
+                sql::<Nullable<Text>>("json_extract(launch_spec, '$.kind')")
+                    .eq_any(kinds.iter().copied()),
+            )
+            .select((runs::id, runs::status))
+            .load(&mut *self.conn())?;
         Ok(rows
             .into_iter()
-            .filter(|row| crate::local::is_terminal(&row.status))
-            .map(|row| row.id)
+            .filter(|(_, status)| crate::local::is_terminal(status))
+            .map(|(id, _)| id)
             .collect())
     }
 
     pub(crate) fn unpriced_launch(&self, run_id: &str) -> Result<Option<LaunchSpec>> {
         let launch: Option<Value> = runs::table
-            .filter(runs::id.eq(run_id))
+            .find(run_id)
             .filter(runs::price_json.is_null())
             .select(runs::launch_spec)
             .first::<Option<Value>>(&mut *self.conn())

@@ -360,14 +360,8 @@ impl OpenResearch {
             descriptor.ssh_host = sandbox.ssh_hostname;
             descriptor.ssh_port = sandbox.ssh_port;
             descriptor.ssh_user = sandbox.ssh_username;
-            let handle = if matches!(watched.handle, Handle::OpenResearch { .. }) {
-                Handle::OpenResearch {
-                    descriptor: Box::new(descriptor.clone()),
-                }
-            } else {
-                Handle::Legacy {
-                    descriptor: Box::new(descriptor.clone()),
-                }
+            let handle = Handle::OpenResearch {
+                descriptor: Box::new(descriptor.clone()),
             };
             let metadata = BackendDescriptor::parse(&stored.backend_json)?;
             stored.backend_json = handle::backend_json(&stored.id, Some(&handle), &metadata)?;
@@ -377,40 +371,6 @@ impl OpenResearch {
         }
         let target = descriptor.openresearch_ssh_target().unwrap();
         let transport = (self.transport)(&target)?;
-        if matches!(watched.handle, Handle::Legacy { .. }) {
-            let directory = format!("~/{}", crate::jobs::openresearch::run_dir(&watched.id));
-            return match transport
-                .ssh
-                .request(Request::InspectLegacy { dir: directory })
-                .await?
-            {
-                Response::InspectLegacy { inspection } => {
-                    let observation = if let Some(code) = inspection.exit_code {
-                        Observation::Exited {
-                            started_at: None,
-                            finished_at: None,
-                            code: Some(code),
-                            signal: None,
-                        }
-                    } else if inspection.alive {
-                        Observation::Running { started_at: None }
-                    } else if inspection.pid.is_some() || inspection.receipt_unreadable {
-                        Observation::Unreconciled {
-                            detail: "Legacy process gone without a receipt".into(),
-                        }
-                    } else {
-                        Observation::Unreconciled {
-                            detail: format!(
-                                "orx 0.2 stopped before starting this run on its box. Run `orx exp abandon {}` to release the box.",
-                                watched.id
-                            ),
-                        }
-                    };
-                    Ok(vec![(watched.id.clone(), observation)])
-                }
-                _ => Err(anyhow!("Unexpected legacy inspection")),
-            };
-        }
         let _follow = transport.ssh.follow_logs(&watched.id);
         let mut summary = transport
             .ssh

@@ -129,8 +129,7 @@ impl Store {
                    WHERE r.id = w.run_id AND r.cancel_requested = 0 AND r.cancel_accepted_at IS NULL
                      AND r.status NOT IN ('cancelled', 'stopping') AND s.archived = 0
                      AND NOT EXISTS (SELECT 1 FROM run_notices n WHERE n.run_id = r.id
-                                     AND n.chat_session_id = s.id AND n.kind <> 'flag_wake'
-                                     AND n.dedupe = 'chat-done')
+                                     AND n.chat_session_id = s.id AND n.dedupe = 'chat-done')
                      AND CASE WHEN w.dedupe GLOB 'ask:*' THEN (
                          SELECT json_extract(e.body_json, '$.c') = 'ask'
                              AND json_extract(e.body_json, '$.by') = 'user'
@@ -386,7 +385,7 @@ impl Store {
                     AND (n.dedupe IN ('initial', 'remind', 'result') OR n.dedupe GLOB 'resume:*')
                     ORDER BY n.id DESC LIMIT 1)
                 AND NOT EXISTS (SELECT 1 FROM run_notices n WHERE n.run_id = r.id
-                    AND n.chat_session_id = s.id AND n.kind <> 'flag_wake' AND n.dedupe = 'chat-done')
+                    AND n.chat_session_id = s.id AND n.dedupe = 'chat-done')
                 AND NOT EXISTS (SELECT 1 FROM run_monitor_events e
                     WHERE e.run_id = r.id AND e.kind = 'choice'
                         AND json_extract(e.body_json, '$.flagId') = ?2)) AS found",

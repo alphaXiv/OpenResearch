@@ -1,129 +1,7 @@
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection};
 
-use crate::error::{anyhow, Context, Result};
+use crate::error::{Context, Result};
 use crate::store::now_ms;
-
-const LEGACY_TURN_LEASE_TTL_MS: i64 = 60 * 1000;
-
-const REMOTE_RUNS: &str = "CASE WHEN json_valid(backend_json) THEN
-    json_extract(backend_json, '$.kind') IN ('ssh_job', 'slurm_job')
-    OR json_extract(backend_json, '$.handle.type') IN ('Ssh', 'Slurm') END";
-
-const UNSETTLED_RUN: &str = "(status NOT IN ('done', 'failed', 'cancelled', 'lost')
-     OR cancel_unconfirmed IS NOT NULL
-     OR CASE WHEN json_valid(contact) THEN json_extract(contact, '$.type') END = 'stopping')";
-
-fn remote_collections_settled(run_id: &'static str) -> String {
-    format!(
-        "NOT EXISTS (SELECT 1 FROM log_collections WHERE run_id = {run_id} AND done = 0)
-        AND NOT EXISTS (SELECT 1 FROM signal_collections WHERE run_id = {run_id} AND done = 0)"
-    )
-}
-
-const SWARM_SCHEMA_SQL: &str = "
-    CREATE TABLE IF NOT EXISTS swarms (
-        id                     TEXT PRIMARY KEY,
-        project_id             TEXT NOT NULL,
-        session_id             TEXT NOT NULL UNIQUE,
-        title                  TEXT NOT NULL,
-        goal                   TEXT NOT NULL,
-        status                 TEXT NOT NULL DEFAULT 'running',
-        config_json            TEXT NOT NULL,
-        user_last_read_post_id INTEGER NOT NULL DEFAULT 0,
-        started_at             INTEGER NOT NULL,
-        ends_at                INTEGER,
-        ended_at               INTEGER,
-        stop_reason                 TEXT,
-        created_at                  INTEGER NOT NULL,
-        updated_at                  INTEGER NOT NULL,
-        companion_session_id        TEXT,
-        companion_last_read_post_id INTEGER NOT NULL DEFAULT 0,
-        checkin_interval_ms         INTEGER,
-        checkin_paused              INTEGER NOT NULL DEFAULT 0,
-        next_checkin_at             INTEGER,
-        last_checkin_at             INTEGER
-    );
-    CREATE INDEX IF NOT EXISTS idx_swarms_project
-        ON swarms(project_id, updated_at DESC);
-    CREATE TABLE IF NOT EXISTS swarm_members (
-        id                 TEXT PRIMARY KEY,
-        swarm_id           TEXT NOT NULL,
-        session_id         TEXT NOT NULL UNIQUE,
-        name               TEXT NOT NULL,
-        shape              TEXT NOT NULL,
-        tone               TEXT NOT NULL,
-        harness            TEXT NOT NULL,
-        profile_id         TEXT,
-        model              TEXT NOT NULL,
-        reasoning_level    TEXT,
-        status_line        TEXT NOT NULL DEFAULT '',
-        last_read_post_id  INTEGER NOT NULL DEFAULT 0,
-        last_woken_post_id INTEGER NOT NULL DEFAULT 0,
-        review_count       INTEGER NOT NULL DEFAULT 0,
-        last_reviewed_at   INTEGER,
-        created_at         INTEGER NOT NULL,
-        UNIQUE(swarm_id, name)
-    );
-    CREATE INDEX IF NOT EXISTS idx_swarm_members_swarm
-        ON swarm_members(swarm_id, created_at ASC);
-    CREATE TABLE IF NOT EXISTS swarm_posts (
-        id               INTEGER PRIMARY KEY AUTOINCREMENT,
-        swarm_id         TEXT NOT NULL,
-        author_kind      TEXT NOT NULL,
-        author_member_id TEXT,
-        reply_to_post_id INTEGER,
-        body             TEXT NOT NULL,
-        meta_json        TEXT,
-        created_at       INTEGER NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS idx_swarm_posts_swarm
-        ON swarm_posts(swarm_id, id ASC);
-    CREATE TABLE IF NOT EXISTS swarm_mentions (
-        post_id  INTEGER NOT NULL,
-        swarm_id TEXT NOT NULL,
-        target   TEXT NOT NULL,
-        PRIMARY KEY (post_id, target)
-    );
-    CREATE INDEX IF NOT EXISTS idx_swarm_mentions_target
-        ON swarm_mentions(swarm_id, target, post_id ASC);
-    CREATE TABLE IF NOT EXISTS swarm_run_posts (
-        swarm_id TEXT NOT NULL,
-        run_id   TEXT NOT NULL,
-        phase    TEXT NOT NULL,
-        post_id  INTEGER NOT NULL,
-        PRIMARY KEY (swarm_id, run_id, phase)
-    );
-    CREATE TRIGGER IF NOT EXISTS delete_swarm_on_session_delete
-    AFTER DELETE ON chat_sessions
-    BEGIN
-        DELETE FROM swarm_mentions WHERE swarm_id IN (SELECT id FROM swarms WHERE session_id = OLD.id);
-        DELETE FROM swarm_posts WHERE swarm_id IN (SELECT id FROM swarms WHERE session_id = OLD.id);
-        DELETE FROM swarm_run_posts WHERE swarm_id IN (SELECT id FROM swarms WHERE session_id = OLD.id);
-        DELETE FROM swarm_members WHERE swarm_id IN (SELECT id FROM swarms WHERE session_id = OLD.id);
-        DELETE FROM swarms WHERE session_id = OLD.id;
-    END;
-";
-
-fn check_reader_floor(conn: &Connection) -> Result<()> {
-    let has_floor: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'store_metadata')",
-        [],
-        |row| row.get(0),
-    )?;
-    if has_floor {
-        let floor: Option<i64> = conn
-            .query_row(
-                "SELECT value FROM store_metadata WHERE key = 'min_reader_version'",
-                [],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if let Some(floor) = floor.filter(|floor| *floor > 1) {
-            return Err(anyhow!("This database requires a newer OpenResearch reader (min_reader_version {floor}). Update orx before opening it."));
-        }
-    }
-    Ok(())
-}
 
 fn migrate_chat_spawns(tx: &rusqlite::Transaction<'_>) -> Result<()> {
     let exists: bool = tx.query_row(
@@ -152,15 +30,6 @@ fn migrate_chat_spawns(tx: &rusqlite::Transaction<'_>) -> Result<()> {
         rows.collect::<std::result::Result<Vec<_>, _>>()?
     };
     for (session_id, prompt, requested_at) in pending {
-        let leased: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM chat_turn_leases WHERE chat_session_id = ?1 AND heartbeat_at > ?2)",
-            params![session_id, now_ms() - LEGACY_TURN_LEASE_TTL_MS], |row| row.get(0),
-        )?;
-        if leased {
-            return Err(anyhow!(
-                "Stop the older OpenResearch process before migrating its pending agent chats."
-            ));
-        }
         let parts = {
             let mut statement = tx.prepare("SELECT role, parts_json FROM chat_messages WHERE session_id = ?1 ORDER BY created_at, rowid")?;
             let rows = statement.query_map(params![session_id], |row| {
@@ -197,21 +66,14 @@ fn migrate_chat_spawns(tx: &rusqlite::Transaction<'_>) -> Result<()> {
             params![message.id, message.session_id, message.client_turn_id, message.request_hash, message.payload_json, message.created_at],
         )?;
     }
-    tx.execute_batch("DROP TABLE chat_spawns")?;
     Ok(())
 }
 
 pub(super) fn upgrade(conn: &Connection) -> Result<()> {
-    check_reader_floor(conn)?;
     let schema =
         rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
     schema.execute_batch(
-        "CREATE TABLE IF NOT EXISTS store_metadata (
-            key TEXT PRIMARY KEY,
-            value INTEGER NOT NULL
-        );
-        INSERT OR IGNORE INTO store_metadata (key, value) VALUES ('min_reader_version', 1);
-        CREATE TABLE IF NOT EXISTS runs (
+        "CREATE TABLE IF NOT EXISTS runs (
             id           TEXT PRIMARY KEY,
             experiment_id TEXT NOT NULL,
             project_id   TEXT NOT NULL,
@@ -261,8 +123,6 @@ pub(super) fn upgrade(conn: &Connection) -> Result<()> {
             retired_at INTEGER,
             UNIQUE(run_id, chat_session_id, dedupe)
         );
-        CREATE INDEX IF NOT EXISTS idx_run_notices_pending
-            ON run_notices(chat_session_id, client_turn_id, id) WHERE delivered_at IS NULL;
         CREATE TABLE IF NOT EXISTS flag_wakes (
             id INTEGER PRIMARY KEY,
             run_id TEXT NOT NULL,
@@ -279,35 +139,6 @@ pub(super) fn upgrade(conn: &Connection) -> Result<()> {
             delivery_error TEXT,
             retired_at INTEGER,
             UNIQUE(run_id, chat_session_id, flag_id, dedupe)
-        );
-        CREATE INDEX IF NOT EXISTS idx_flag_wakes_pending
-            ON flag_wakes(chat_session_id, client_turn_id, id)
-            WHERE delivered_at IS NULL AND retired_at IS NULL;
-        CREATE VIEW IF NOT EXISTS pending_chat_run_outbox AS
-            SELECT id, run_id, chat_session_id, kind, dedupe, body, created_at,
-                   client_turn_id, next_delivery_at, 0 AS is_flag
-            FROM run_notices WHERE delivered_at IS NULL AND retired_at IS NULL
-            UNION ALL
-            SELECT id, run_id, chat_session_id, NULL, dedupe, body, created_at,
-                   client_turn_id, next_delivery_at, 1
-            FROM flag_wakes w WHERE delivered_at IS NULL AND retired_at IS NULL
-              AND w.dedupe NOT GLOB 'resume:*'
-              AND (w.client_turn_id IS NULL OR w.client_turn_id GLOB 'flag-wake:*')
-              AND (EXISTS (
-                  SELECT 1 FROM chat_turns t WHERE t.session_id = w.chat_session_id
-                    AND t.client_turn_id = w.client_turn_id
-              ) OR (NOT EXISTS (
-                  SELECT 1 FROM run_notices n
-                  WHERE n.run_id = w.run_id AND n.chat_session_id = w.chat_session_id
-                    AND n.kind = 'terminal' AND n.delivered_at IS NULL AND n.retired_at IS NULL
-              ) AND NOT EXISTS (
-                  SELECT 1 FROM legacy_watches l JOIN runs r ON r.id = l.run_id
-                  WHERE l.run_id = w.run_id AND r.status IN ('done', 'failed', 'lost')
-              )));
-        CREATE TABLE IF NOT EXISTS legacy_watches (
-            run_id TEXT PRIMARY KEY,
-            seen_status TEXT,
-            seen_updated_at INTEGER
         );
         CREATE TABLE IF NOT EXISTS native_invocation_identities (
             harness TEXT NOT NULL,
@@ -384,7 +215,6 @@ pub(super) fn upgrade(conn: &Connection) -> Result<()> {
             archived             INTEGER NOT NULL DEFAULT 0,
             UNIQUE(project_id, slug)
         );
-        DROP TABLE IF EXISTS local_reports;
         CREATE TABLE IF NOT EXISTS chat_sessions (
             id                TEXT PRIMARY KEY,
             project_id        TEXT NOT NULL,
@@ -401,7 +231,6 @@ pub(super) fn upgrade(conn: &Connection) -> Result<()> {
             archived          INTEGER NOT NULL DEFAULT 0,
             context_usage_json TEXT,
             bootstrap_context TEXT,
-            parent_session_id TEXT,
             created_at        INTEGER NOT NULL,
             updated_at        INTEGER NOT NULL
         );
@@ -415,8 +244,6 @@ pub(super) fn upgrade(conn: &Connection) -> Result<()> {
             base_native_session_id   TEXT,
             result_native_session_id TEXT
         );
-        CREATE INDEX IF NOT EXISTS idx_chat_messages_session
-            ON chat_messages(session_id, created_at);
         CREATE TABLE IF NOT EXISTS chat_turns (
             id                   TEXT PRIMARY KEY,
             session_id           TEXT NOT NULL,
@@ -438,8 +265,6 @@ pub(super) fn upgrade(conn: &Connection) -> Result<()> {
             updated_at           INTEGER NOT NULL,
             UNIQUE(session_id, client_turn_id)
         );
-        CREATE INDEX IF NOT EXISTS idx_chat_turns_session
-            ON chat_turns(session_id, created_at);
         CREATE TABLE IF NOT EXISTS chat_steer_receipts (
             session_id TEXT NOT NULL,
             client_turn_id TEXT NOT NULL,
@@ -456,8 +281,6 @@ pub(super) fn upgrade(conn: &Connection) -> Result<()> {
             created_at     INTEGER NOT NULL,
             UNIQUE(session_id, client_turn_id)
         );
-        CREATE INDEX IF NOT EXISTS idx_chat_queued_messages_session
-            ON chat_queued_messages(session_id, created_at);
         CREATE TABLE IF NOT EXISTS usage_limits (
             harness     TEXT NOT NULL,
             profile     TEXT NOT NULL DEFAULT '',
@@ -480,8 +303,6 @@ pub(super) fn upgrade(conn: &Connection) -> Result<()> {
             monitoring_alerted INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY(run_id, chat_session_id)
         );
-        CREATE INDEX IF NOT EXISTS idx_chat_run_wakeups_requested
-            ON chat_run_wakeups(requested_at);
         CREATE TABLE IF NOT EXISTS chat_delegates (
             session_id        TEXT PRIMARY KEY,
             parent_session_id TEXT NOT NULL,
@@ -499,8 +320,6 @@ pub(super) fn upgrade(conn: &Connection) -> Result<()> {
             claimed_at            INTEGER,
             PRIMARY KEY (subscriber_session_id, target_session_id)
         );
-        CREATE INDEX IF NOT EXISTS idx_chat_subscriptions_target
-            ON chat_subscriptions(target_session_id);
         CREATE TABLE IF NOT EXISTS chat_project_moves (
             session_id   TEXT PRIMARY KEY,
             name         TEXT NOT NULL,
@@ -511,33 +330,12 @@ pub(super) fn upgrade(conn: &Connection) -> Result<()> {
             project_id TEXT PRIMARY KEY,
             state_json TEXT NOT NULL
         );
-        CREATE TABLE IF NOT EXISTS chat_turn_leases (
-            chat_session_id TEXT PRIMARY KEY,
-            claim_token     TEXT NOT NULL,
-            heartbeat_at    INTEGER NOT NULL
-        );
         CREATE TABLE IF NOT EXISTS chat_turn_checkpoints (
             turn_id    TEXT PRIMARY KEY,
             keep_id    TEXT NOT NULL,
             offset     INTEGER NOT NULL,
             state_json TEXT NOT NULL,
             updated_at INTEGER NOT NULL
-        );
-        CREATE TRIGGER IF NOT EXISTS chat_turn_checkpoints_end
-        AFTER UPDATE OF state ON chat_turns
-        WHEN NEW.state NOT IN ('preparing', 'retrying', 'running')
-        BEGIN
-            DELETE FROM chat_turn_checkpoints WHERE turn_id = NEW.id;
-        END;
-        CREATE TRIGGER IF NOT EXISTS chat_turn_checkpoints_gone
-        AFTER DELETE ON chat_turns
-        BEGIN
-            DELETE FROM chat_turn_checkpoints WHERE turn_id = OLD.id;
-        END;
-        CREATE TABLE IF NOT EXISTS data_dir_move_lease (
-            id           INTEGER PRIMARY KEY CHECK (id = 1),
-            claim_token  TEXT NOT NULL,
-            heartbeat_at INTEGER NOT NULL
         );
         CREATE TABLE IF NOT EXISTS ssh_host_tests (
             host      TEXT PRIMARY KEY,
@@ -589,7 +387,6 @@ pub(super) fn upgrade(conn: &Connection) -> Result<()> {
             usage_json TEXT,
             error TEXT
         );
-        CREATE INDEX IF NOT EXISTS idx_watch_looks_chat ON watch_looks(chat_session_id, created_at);
         CREATE TABLE IF NOT EXISTS watch_look_runs (
             look_id INTEGER NOT NULL,
             run_id TEXT NOT NULL,
@@ -603,7 +400,6 @@ pub(super) fn upgrade(conn: &Connection) -> Result<()> {
             cursor_json TEXT,
             PRIMARY KEY(look_id, run_id)
         );
-        CREATE INDEX IF NOT EXISTS idx_watch_look_runs_run ON watch_look_runs(run_id, look_id);
         CREATE TABLE IF NOT EXISTS watch_auth_refusals (
             harness TEXT NOT NULL,
             profile TEXT NOT NULL,
@@ -668,8 +464,6 @@ pub(super) fn upgrade(conn: &Connection) -> Result<()> {
             written_at      INTEGER NOT NULL,
             body            TEXT NOT NULL
         );
-        CREATE INDEX IF NOT EXISTS idx_chat_report_versions_chat
-            ON chat_report_versions(chat_session_id, id);
         CREATE TABLE IF NOT EXISTS chat_reports (
             chat_session_id TEXT PRIMARY KEY,
             enabled         INTEGER,
@@ -687,8 +481,6 @@ pub(super) fn upgrade(conn: &Connection) -> Result<()> {
             chat_session_id TEXT NOT NULL,
             note            TEXT NOT NULL
         );
-        CREATE INDEX IF NOT EXISTS idx_chat_report_notes_chat
-            ON chat_report_notes(chat_session_id, id);
         CREATE TABLE IF NOT EXISTS ui_state (
             id                       INTEGER PRIMARY KEY CHECK (id = 1),
             onboarding_completed     INTEGER NOT NULL DEFAULT 0,
@@ -698,6 +490,70 @@ pub(super) fn upgrade(conn: &Connection) -> Result<()> {
             preferred_service_tier   TEXT,
             preferred_permission_mode TEXT,
             preferred_reasoning_level TEXT
+        );
+        CREATE TABLE IF NOT EXISTS swarms (
+            id                     TEXT PRIMARY KEY,
+            project_id             TEXT NOT NULL,
+            session_id             TEXT NOT NULL UNIQUE,
+            title                  TEXT NOT NULL,
+            goal                   TEXT NOT NULL,
+            status                 TEXT NOT NULL DEFAULT 'running',
+            config_json            TEXT NOT NULL,
+            user_last_read_post_id INTEGER NOT NULL DEFAULT 0,
+            started_at             INTEGER NOT NULL,
+            ends_at                INTEGER,
+            ended_at               INTEGER,
+            stop_reason                 TEXT,
+            created_at                  INTEGER NOT NULL,
+            updated_at                  INTEGER NOT NULL,
+            companion_session_id        TEXT,
+            companion_last_read_post_id INTEGER NOT NULL DEFAULT 0,
+            checkin_interval_ms         INTEGER,
+            checkin_paused              INTEGER NOT NULL DEFAULT 0,
+            next_checkin_at             INTEGER,
+            last_checkin_at             INTEGER
+        );
+        CREATE TABLE IF NOT EXISTS swarm_members (
+            id                 TEXT PRIMARY KEY,
+            swarm_id           TEXT NOT NULL,
+            session_id         TEXT NOT NULL UNIQUE,
+            name               TEXT NOT NULL,
+            shape              TEXT NOT NULL,
+            tone               TEXT NOT NULL,
+            harness            TEXT NOT NULL,
+            profile_id         TEXT,
+            model              TEXT NOT NULL,
+            reasoning_level    TEXT,
+            status_line        TEXT NOT NULL DEFAULT '',
+            last_read_post_id  INTEGER NOT NULL DEFAULT 0,
+            last_woken_post_id INTEGER NOT NULL DEFAULT 0,
+            review_count       INTEGER NOT NULL DEFAULT 0,
+            last_reviewed_at   INTEGER,
+            created_at         INTEGER NOT NULL,
+            UNIQUE(swarm_id, name)
+        );
+        CREATE TABLE IF NOT EXISTS swarm_posts (
+            id               INTEGER PRIMARY KEY AUTOINCREMENT,
+            swarm_id         TEXT NOT NULL,
+            author_kind      TEXT NOT NULL,
+            author_member_id TEXT,
+            reply_to_post_id INTEGER,
+            body             TEXT NOT NULL,
+            meta_json        TEXT,
+            created_at       INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS swarm_mentions (
+            post_id  INTEGER NOT NULL,
+            swarm_id TEXT NOT NULL,
+            target   TEXT NOT NULL,
+            PRIMARY KEY (post_id, target)
+        );
+        CREATE TABLE IF NOT EXISTS swarm_run_posts (
+            swarm_id TEXT NOT NULL,
+            run_id   TEXT NOT NULL,
+            phase    TEXT NOT NULL,
+            post_id  INTEGER NOT NULL,
+            PRIMARY KEY (swarm_id, run_id, phase)
         );",
     )?;
     for ddl in [
@@ -733,10 +589,6 @@ pub(super) fn upgrade(conn: &Connection) -> Result<()> {
         "ALTER TABLE ssh_host_tests ADD COLUMN tools_found INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE ssh_host_tests ADD COLUMN missing_tools TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE chat_run_wakeups ADD COLUMN state TEXT NOT NULL DEFAULT 'pending'",
-        "ALTER TABLE chat_run_wakeups ADD COLUMN claim_token TEXT",
-        "ALTER TABLE chat_run_wakeups ADD COLUMN claimed_at INTEGER",
-        "ALTER TABLE chat_run_wakeups ADD COLUMN delivered_at INTEGER",
-        "ALTER TABLE chat_run_wakeups ADD COLUMN monitoring_alerted INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE chat_run_wakeups ADD COLUMN engine_migrated INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE chat_messages ADD COLUMN parent_id TEXT",
         "ALTER TABLE chat_messages ADD COLUMN base_native_session_id TEXT",
@@ -745,15 +597,12 @@ pub(super) fn upgrade(conn: &Connection) -> Result<()> {
         "ALTER TABLE chat_messages ADD COLUMN result_native_message_id TEXT",
         "ALTER TABLE chat_sessions ADD COLUMN native_fork_at TEXT",
         "ALTER TABLE chat_sessions ADD COLUMN active_leaf_id TEXT",
-        "ALTER TABLE chat_sessions ADD COLUMN parent_session_id TEXT",
         "ALTER TABLE chat_sessions ADD COLUMN goal TEXT",
-        "ALTER TABLE chat_sessions ADD COLUMN autonomy TEXT",
         "ALTER TABLE chat_turns ADD COLUMN flag_input TEXT",
         "ALTER TABLE chat_sessions ADD COLUMN side_parent_session_id TEXT",
         "ALTER TABLE chat_sessions ADD COLUMN side_parent_leaf_id TEXT",
         "ALTER TABLE ui_state ADD COLUMN preferred_service_tier TEXT",
         "ALTER TABLE ui_state ADD COLUMN workspace_state_json TEXT",
-        "ALTER TABLE ui_state ADD COLUMN preferred_autonomy TEXT",
         "ALTER TABLE ui_state ADD COLUMN nested_delegation INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE ui_state ADD COLUMN run_banner TEXT NOT NULL DEFAULT 'strip'",
         "ALTER TABLE ui_state ADD COLUMN run_watching INTEGER NOT NULL DEFAULT 1",
@@ -804,59 +653,6 @@ pub(super) fn upgrade(conn: &Connection) -> Result<()> {
             }
         }
     }
-    schema.execute_batch(
-        "CREATE INDEX IF NOT EXISTS idx_chat_usage_samples_recorded
-             ON chat_usage_samples(recorded_at);
-         CREATE INDEX IF NOT EXISTS idx_chat_usage_executions_turn
-             ON chat_usage_executions(turn_id);
-         CREATE TRIGGER IF NOT EXISTS delete_run_outbox AFTER DELETE ON runs BEGIN
-             DELETE FROM run_notices WHERE run_id = OLD.id;
-             DELETE FROM run_subscriptions WHERE run_id = OLD.id;
-         END;
-         CREATE TRIGGER IF NOT EXISTS delete_chat_outbox AFTER DELETE ON chat_sessions BEGIN
-             DELETE FROM run_notices WHERE chat_session_id = OLD.id;
-             DELETE FROM run_subscriptions WHERE chat_session_id = OLD.id;
-         END;
-         CREATE TRIGGER IF NOT EXISTS delete_run_flag_wakes AFTER DELETE ON runs BEGIN
-             DELETE FROM flag_wakes WHERE run_id = OLD.id;
-         END;
-         CREATE TRIGGER IF NOT EXISTS delete_chat_flag_wakes AFTER DELETE ON chat_sessions BEGIN
-             DELETE FROM flag_wakes WHERE chat_session_id = OLD.id;
-         END;",
-    )?;
-    schema.execute_batch(
-        "CREATE TRIGGER IF NOT EXISTS delete_run_dismissals AFTER DELETE ON runs BEGIN
-             DELETE FROM run_dismissals WHERE run_id = OLD.id;
-         END;
-         CREATE TRIGGER IF NOT EXISTS delete_chat_run_dismissals AFTER DELETE ON chat_sessions BEGIN
-             DELETE FROM run_dismissals WHERE chat_session_id = OLD.id;
-         END;
-         CREATE TRIGGER IF NOT EXISTS delete_chat_report AFTER DELETE ON chat_sessions BEGIN
-             DELETE FROM chat_reports WHERE chat_session_id = OLD.id;
-             DELETE FROM chat_report_versions WHERE chat_session_id = OLD.id;
-             DELETE FROM chat_report_notes WHERE chat_session_id = OLD.id;
-         END;
-         CREATE TRIGGER IF NOT EXISTS delete_chat_watch_model AFTER DELETE ON chat_sessions BEGIN
-             DELETE FROM chat_watch_models WHERE chat_session_id = OLD.id;
-         END;",
-    )?;
-    schema.execute_batch(
-        "CREATE INDEX IF NOT EXISTS idx_chat_messages_native_ids
-         ON chat_messages(base_native_session_id, result_native_session_id, session_id);",
-    )?;
-    schema.execute_batch(
-        "CREATE INDEX IF NOT EXISTS idx_chat_messages_prompts
-         ON chat_messages(session_id) WHERE instr(parts_json, '\"prompt\"') > 0;",
-    )?;
-    schema.execute_batch(&format!(
-        "CREATE INDEX IF NOT EXISTS idx_runs_unsettled ON runs(chat_session_id, id) WHERE {UNSETTLED_RUN};
-         CREATE INDEX IF NOT EXISTS idx_runs_experiment ON runs(experiment_id, created_at);
-         CREATE INDEX IF NOT EXISTS idx_runs_chat ON runs(chat_session_id, created_at);
-         CREATE INDEX IF NOT EXISTS idx_run_notices_terminal ON run_notices(chat_session_id, delivered_at) WHERE kind = 'terminal' AND delivered_at IS NOT NULL;
-         CREATE INDEX IF NOT EXISTS idx_chat_turns_completed ON chat_turns(session_id, updated_at) WHERE state = 'completed';
-         CREATE INDEX IF NOT EXISTS idx_run_monitor_flags ON run_monitor_events(run_id) WHERE kind = 'flag';"
-    ))?;
-    schema.execute_batch("CREATE TRIGGER IF NOT EXISTS delete_signal_collection AFTER DELETE ON runs BEGIN DELETE FROM signal_collections WHERE run_id = OLD.id; END;")?;
     let cleanup_guard_installed: bool = schema.query_row(
         "SELECT EXISTS (SELECT 1 FROM sqlite_schema
                         WHERE type = 'trigger' AND name = 'protect_remote_cleanup')",
@@ -864,67 +660,21 @@ pub(super) fn upgrade(conn: &Connection) -> Result<()> {
         |row| row.get(0),
     )?;
     if !cleanup_guard_installed {
-        let enqueue_settled = remote_collections_settled("NEW.run_id");
-        let queued_settled = remote_collections_settled("remote_cleanups.run_id");
-        // Released writers queue the log before publishing the terminal phase. Triggers, so a
-        // writer that knows only `log_collections` still owes signals and cannot clean up first.
-        schema.execute_batch(&format!(
-            "CREATE TRIGGER IF NOT EXISTS queue_remote_signal_collection
-             AFTER INSERT ON log_collections WHEN NEW.done = 0 BEGIN
-                 INSERT INTO signal_collections (run_id)
-                 SELECT id FROM runs WHERE id = NEW.run_id AND {REMOTE_RUNS}
-                 ON CONFLICT(run_id) DO NOTHING;
-             END;
-             CREATE TRIGGER protect_remote_cleanup
-             BEFORE INSERT ON remote_cleanups
-             WHEN NEW.deleted = 0 AND NOT ({enqueue_settled}) BEGIN
-                 SELECT RAISE(IGNORE);
-             END;
-             INSERT INTO signal_collections (run_id)
+        schema.execute_batch(
+            "INSERT INTO signal_collections (run_id)
              SELECT runs.id FROM log_collections JOIN runs ON runs.id = log_collections.run_id
-             WHERE log_collections.done = 0 AND {REMOTE_RUNS}
+             WHERE log_collections.done = 0
+               AND CASE WHEN json_valid(backend_json) THEN
+                   json_extract(backend_json, '$.kind') IN ('ssh_job', 'slurm_job')
+                   OR json_extract(backend_json, '$.handle.type') IN ('Ssh', 'Slurm') END
              ON CONFLICT(run_id) DO NOTHING;
-             DELETE FROM remote_cleanups WHERE deleted = 0 AND NOT ({queued_settled});"
-        ))?;
+             DELETE FROM remote_cleanups WHERE deleted = 0 AND (
+                 EXISTS (SELECT 1 FROM log_collections
+                         WHERE run_id = remote_cleanups.run_id AND done = 0)
+                 OR EXISTS (SELECT 1 FROM signal_collections
+                            WHERE run_id = remote_cleanups.run_id AND done = 0));",
+        )?;
     }
-    schema.execute_batch("CREATE TRIGGER IF NOT EXISTS delete_run_monitor_state AFTER DELETE ON runs BEGIN DELETE FROM run_monitor_state WHERE run_id = OLD.id; END;")?;
-    schema.execute_batch("CREATE TRIGGER IF NOT EXISTS delete_run_monitor_events AFTER DELETE ON runs BEGIN DELETE FROM run_monitor_events WHERE run_id = OLD.id; END;")?;
-    schema.execute_batch("CREATE TRIGGER IF NOT EXISTS delete_run_watch_counts AFTER DELETE ON runs BEGIN DELETE FROM watch_counts WHERE run_id = OLD.id; END;")?;
-    schema.execute_batch(
-        "CREATE TRIGGER IF NOT EXISTS delete_run_watch_looks AFTER DELETE ON runs BEGIN
-             DELETE FROM watch_look_runs WHERE run_id = OLD.id;
-         END;
-         CREATE TRIGGER IF NOT EXISTS delete_chat_watch_looks AFTER DELETE ON chat_sessions BEGIN
-             DELETE FROM watch_look_runs WHERE look_id IN (SELECT id FROM watch_looks WHERE chat_session_id = OLD.id);
-             DELETE FROM watch_looks WHERE chat_session_id = OLD.id;
-         END;
-         CREATE TRIGGER IF NOT EXISTS delete_empty_watch_look AFTER DELETE ON watch_look_runs BEGIN
-             UPDATE watch_looks SET summary_template = NULL, summary_text = NULL WHERE id = OLD.look_id;
-             DELETE FROM watch_looks WHERE id = OLD.look_id
-               AND NOT EXISTS (SELECT 1 FROM watch_look_runs WHERE look_id = OLD.look_id);
-         END;",
-    )?;
-    schema.execute_batch("CREATE TRIGGER IF NOT EXISTS delete_project_env_vars AFTER DELETE ON local_projects BEGIN DELETE FROM project_env_vars WHERE project_id = OLD.id; END;")?;
-    // Released orx versions write a project's whole row from an earlier read; once a scratch
-    // repository (`scratch/<id>` in any data directory) has moved out, such a write would point
-    // the project back at a folder that is gone.
-    schema.execute_batch(
-        r"CREATE TRIGGER IF NOT EXISTS keep_promoted_repo_path
-         BEFORE UPDATE OF repo_path ON local_projects
-         WHEN substr(NEW.repo_path, -length(NEW.id) - 9) IN ('/scratch/' || NEW.id, '\scratch\' || NEW.id)
-          AND substr(OLD.repo_path, -length(OLD.id) - 9) NOT IN ('/scratch/' || OLD.id, '\scratch\' || OLD.id)
-         BEGIN
-             SELECT RAISE(ABORT, 'This project moved to its own folder while the change was being made. Run the command again to apply it there.');
-         END;",
-    )?;
-    schema.execute_batch("CREATE TRIGGER IF NOT EXISTS delete_log_collection AFTER DELETE ON runs BEGIN DELETE FROM log_collections WHERE run_id = OLD.id; END;")?;
-    schema.execute_batch("CREATE TRIGGER IF NOT EXISTS delete_chat_steer_receipts AFTER DELETE ON chat_sessions BEGIN DELETE FROM chat_steer_receipts WHERE session_id = OLD.id; END;")?;
-    schema.execute_batch("CREATE TRIGGER IF NOT EXISTS delete_chat_project_move AFTER DELETE ON chat_sessions BEGIN DELETE FROM chat_project_moves WHERE session_id = OLD.id; END;")?;
-    schema.execute_batch("CREATE TRIGGER IF NOT EXISTS delete_chat_invocation_identities AFTER DELETE ON chat_sessions BEGIN DELETE FROM native_invocation_identities WHERE session_id = OLD.id; END;")?;
-    schema.execute_batch("CREATE TRIGGER IF NOT EXISTS delete_acp_session AFTER DELETE ON chat_sessions BEGIN DELETE FROM acp_sessions WHERE session_id = OLD.id; END;")?;
-    schema.execute_batch("CREATE TRIGGER IF NOT EXISTS delete_chat_subscriptions AFTER DELETE ON chat_sessions BEGIN DELETE FROM chat_subscriptions WHERE subscriber_session_id = OLD.id OR target_session_id = OLD.id; END;")?;
-    schema.execute_batch("CREATE TRIGGER IF NOT EXISTS delete_chat_delegates AFTER DELETE ON chat_sessions BEGIN DELETE FROM chat_delegates WHERE session_id = OLD.id OR parent_session_id = OLD.id; END;")?;
-    schema.execute_batch(SWARM_SCHEMA_SQL)?;
     schema.execute(
         "DELETE FROM ssh_host_tests
          WHERE reachable = 1 AND tools_found = 0 AND missing_tools = ''",
@@ -957,12 +707,7 @@ pub(super) fn upgrade(conn: &Connection) -> Result<()> {
              )",
             [],
         )?;
-        schema.pragma_update(None, "user_version", 1)?;
     }
-    schema.execute(
-        "DROP INDEX IF EXISTS uidx_local_experiments_project_baseline",
-        [],
-    )?;
     schema.execute(
         "UPDATE chat_sessions
          SET plan_mode = 1, permission_mode = 'ask'

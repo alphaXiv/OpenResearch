@@ -327,9 +327,9 @@ async function replaceLive(seed: Seed) {
 
   if (seed.kind === 'copy') {
     const source = installedDataDir()
-    const databases = ['store.db', 'orx.db'].filter((name) => existsSync(path.join(source, name)))
-    if (!databases.length) throw new Error(`No database at ${source}`)
-    for (const name of databases) await backupDatabase(path.join(source, name), path.join(next, 'data', name))
+    const database = ['store.db', 'orx.db'].find((name) => existsSync(path.join(source, name)))
+    if (!database) throw new Error(`No database at ${source}`)
+    await backupDatabase(path.join(source, database), path.join(next, 'data', database))
     for (const runData of ['run-logs', 'run-signals']) {
       const from = path.join(source, runData)
       if (existsSync(from)) await copyState(from, path.join(next, 'data', runData))

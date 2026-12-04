@@ -398,24 +398,13 @@ impl Runtime {
     }
 
     async fn supervise(self: Arc<Self>) {
-        let home = crate::config::home_dir();
-        let mut retired = home.is_none();
-        let mut retire_after = tokio::time::Instant::now();
-        loop {
-            if !retired && tokio::time::Instant::now() >= retire_after {
-                match self
-                    .engine
-                    .retire_ssh_config(home.as_deref().unwrap_or(Path::new("/")))
-                {
-                    Ok(done) => retired = done,
-                    Err(error) => {
-                        retire_after = tokio::time::Instant::now() + Duration::from_secs(300);
-                        eprintln!(
-                            "orx up: could not retire the 0.2.x SSH configuration: {error:#}"
-                        );
-                    }
-                }
+        #[cfg(unix)]
+        if let Some(home) = crate::config::home_dir() {
+            if let Err(error) = crate::jobs::ssh::sharing::retire_legacy(&home) {
+                eprintln!("orx up: could not retire the 0.2.x SSH configuration: {error:#}");
             }
+        }
+        loop {
             if let Err(error) = self.tick() {
                 eprintln!("orx up: run engine: {error:#}");
             }
@@ -441,7 +430,7 @@ impl Runtime {
         #[cfg(windows)]
         let mut local_unfinished = false;
         for run in runs {
-            if !is_engine_row(&run) && !self.engine.holds(&run.id) {
+            if !is_engine_row(&run) {
                 continue;
             }
             let key = match self.key(&run) {
@@ -1637,19 +1626,7 @@ impl Commands for Runtime {
                     .default_host
                     .ok_or_else(|| anyhow!("Pass --host or configure a default host."))?,
             };
-            let supervised = || -> Result<bool> {
-                Ok(crate::compute::supervised_ssh_needed(
-                    &self.store()?.list_active_runs()?,
-                    &host,
-                    |id| self.engine.holds(id),
-                ))
-            };
-            let keep_master = supervised()?;
             let target = SshTarget::alias(&host);
-            #[cfg(unix)]
-            if keep_master && prompt.is_some() {
-                drop(crate::jobs::ssh::prepare_interactive_connection(&target, None, None).await?);
-            }
             self.ssh(&Self::host_key(&host, slurm)?)?;
             let connections: Vec<_> = lock(&self.conns)
                 .iter()
@@ -1659,7 +1636,7 @@ impl Commands for Runtime {
             let mut worst: Option<(u8, anyhow::Error)> = None;
             for conn in connections {
                 let result = match &prompt {
-                    Some(prompt) => conn.connect_interactive(prompt.clone(), keep_master).await,
+                    Some(prompt) => conn.connect_interactive(prompt.clone()).await,
                     None => conn.retry().await,
                 };
                 if let Err(error) = result {
@@ -1670,23 +1647,11 @@ impl Commands for Runtime {
                 }
             }
             if let Err(error) = crate::jobs::ssh::service::reset_existing_backoff(&target).await {
-                eprintln!("Host {host}: could not reset supervisor SSH backoff: {error:#}");
+                eprintln!("Host {host}: could not reset SSH service backoff: {error:#}");
             }
-            let connected = worst.map_or(Ok(()), |(_, error)| Err(error));
-            #[cfg(windows)]
-            let connected = if supervised()? {
-                let saved = super::transport::askpass::Saved::new(&host);
-                let prompt = prompt.clone().map(|user| saved.wrap(Some(user)));
-                let result = connect_supervised(connected, prompt.as_ref(), |operation| {
-                    crate::jobs::ssh::service::request(&target, operation)
-                })
-                .await;
-                saved.finish(result.is_ok()).await;
-                result
-            } else {
-                connected
-            };
-            connected?;
+            if let Some((_, error)) = worst {
+                return Err(error);
+            }
         }
         crate::commands::up::compute_settings::check(
             backend,
@@ -1746,54 +1711,6 @@ impl Commands for Runtime {
     fn collect_signals_now(&self) {
         self.collect_now.notify_one();
     }
-}
-
-#[cfg(windows)]
-async fn connect_supervised<F, Fut>(
-    connected: Result<()>,
-    prompt: Option<&Prompt>,
-    mut request: F,
-) -> Result<()>
-where
-    F: FnMut(Value) -> Fut,
-    Fut: std::future::Future<Output = Result<Value>>,
-{
-    let login = async {
-        if request(json!({"op": "status"})).await?["connected"] == true {
-            return Ok(());
-        }
-        let prompt = prompt.ok_or_else(|| {
-            anyhow!("SSH disconnected. Use Connect to authenticate; background login is disabled.")
-        })?;
-        let start = request(json!({"op": "connect_start"})).await?;
-        let attempt = start["attempt"].as_str().ok_or_else(|| {
-            anyhow!("SSH Connect returned no authentication attempt. Retry Connect.")
-        })?;
-        let result = async {
-            loop {
-                let status = request(json!({"op": "connect_status", "attempt": attempt})).await?;
-                if status["done"] == true {
-                    if let Some(error) = status["error"].as_str() {
-                        bail!("{error}");
-                    }
-                    return Ok(());
-                }
-                if let Some(question) = status["prompt"].as_str() {
-                    let answer = prompt(question.to_owned())
-                        .await?
-                        .ok_or_else(|| anyhow!("SSH authentication cancelled."))?;
-                    request(json!({"op": "connect_answer", "attempt": attempt, "answer": answer}))
-                        .await?;
-                }
-                tokio::time::sleep(Duration::from_millis(150)).await;
-            }
-        }
-        .await;
-        let _ = request(json!({"op": "connect_cancel", "attempt": attempt})).await;
-        result
-    }
-    .await;
-    connected.and(login)
 }
 
 pub(crate) fn hex(bytes: &[u8]) -> String {

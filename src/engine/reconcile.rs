@@ -292,13 +292,7 @@ impl Engine {
         {
             return Ok(());
         }
-        let hosted = match super::handle_of(&row) {
-            Some(Handle::Api { .. }) => true,
-            Some(Handle::Legacy { descriptor }) => {
-                super::adapters::api::provider(&descriptor.kind).is_ok()
-            }
-            _ => false,
-        };
+        let hosted = matches!(super::handle_of(&row), Some(Handle::Api { .. }));
         let now = self.clock.wall_ms();
         self.commit(run_id, |phase, state| {
             let verifying = self
@@ -594,8 +588,7 @@ impl Engine {
                     raise.then(|| {
                         let mut body = attention_body(run_id, &contact);
                         if matches!(contact, Contact::NeedsAuth { .. } | Contact::Unreachable { .. })
-                            && (matches!(super::handle_of(&run), Some(Handle::OpenResearch { .. }))
-                                || matches!(super::handle_of(&run), Some(Handle::Legacy { descriptor }) if descriptor.kind == "openresearch_job"))
+                            && matches!(super::handle_of(&run), Some(Handle::OpenResearch { .. }))
                         {
                             body.push(' ');
                             body.push_str(&crate::plane::LABELS["run_notice_rental_billing"]);

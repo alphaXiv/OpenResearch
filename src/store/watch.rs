@@ -4,13 +4,16 @@ use super::schema::{
     chat_sessions, runs, ui_state, watch_auth_refusals, watch_counts, watch_look_runs, watch_looks,
 };
 use super::*;
+use crate::local::harness::OneShotUsage;
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Nullable, Text};
+use diesel::sql_types::{BigInt, Jsonb, Nullable, Text};
+use diesel::sqlite::Sqlite;
 use diesel::OptionalExtension;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Queryable, Selectable)]
+#[diesel(table_name = watch_looks, check_for_backend(Sqlite))]
 pub(crate) struct WatchLook {
     pub id: i64,
     pub chat_session_id: String,
@@ -21,11 +24,13 @@ pub(crate) struct WatchLook {
     pub done_at: Option<i64>,
     pub summary_template: Option<String>,
     pub summary_text: Option<String>,
-    pub usage: Option<crate::local::harness::OneShotUsage>,
+    #[diesel(column_name = usage_json, deserialize_as = Lossy<Option<OneShotUsage>>)]
+    pub usage: Option<OneShotUsage>,
     pub error: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Queryable, Selectable)]
+#[diesel(table_name = watch_look_runs, check_for_backend(Sqlite))]
 pub(crate) struct WatchLookRun {
     pub run_id: String,
     pub key: String,
@@ -34,7 +39,9 @@ pub(crate) struct WatchLookRun {
     pub template: Option<String>,
     pub text: Option<String>,
     pub whole: Option<f64>,
+    #[diesel(column_name = basis_json, deserialize_as = Lossy<Value>)]
     pub basis: Value,
+    #[diesel(column_name = cursor_json, deserialize_as = Lossy<Value>)]
     pub cursor: Value,
 }
 
@@ -52,69 +59,28 @@ const TERMINAL_TRIES: i64 = 2;
 
 pub(crate) type WatchCount = (String, u64, u64, String);
 
-#[derive(Queryable, Selectable)]
-#[diesel(table_name = watch_looks, check_for_backend(diesel::sqlite::Sqlite))]
-struct LookRow {
-    id: i64,
-    chat_session_id: String,
-    kind: String,
-    state: String,
-    reason: String,
-    created_at: i64,
-    done_at: Option<i64>,
-    summary_template: Option<String>,
-    summary_text: Option<String>,
-    usage_json: Option<Value>,
-    error: Option<String>,
-}
+struct Lossy<T>(T);
 
-impl From<LookRow> for WatchLook {
-    fn from(row: LookRow) -> Self {
-        Self {
-            id: row.id,
-            chat_session_id: row.chat_session_id,
-            kind: row.kind,
-            state: row.state,
-            reason: row.reason,
-            created_at: row.created_at,
-            done_at: row.done_at,
-            summary_template: row.summary_template,
-            summary_text: row.summary_text,
-            usage: row
-                .usage_json
-                .and_then(|json| serde_json::from_value(json).ok()),
-            error: row.error,
-        }
+impl<T: serde::de::DeserializeOwned + Default> Queryable<Nullable<Jsonb>, Sqlite> for Lossy<T> {
+    type Row = Option<Value>;
+
+    fn build(json: Option<Value>) -> diesel::deserialize::Result<Self> {
+        Ok(Self(
+            json.and_then(|json| serde_json::from_value(json).ok())
+                .unwrap_or_default(),
+        ))
     }
 }
 
-#[derive(Queryable, Selectable)]
-#[diesel(table_name = watch_look_runs, check_for_backend(diesel::sqlite::Sqlite))]
-struct LookRunRow {
-    run_id: String,
-    key: String,
-    role: String,
-    result: Option<String>,
-    template: Option<String>,
-    text: Option<String>,
-    whole: Option<f64>,
-    basis_json: Option<Value>,
-    cursor_json: Option<Value>,
+impl From<Lossy<Value>> for Value {
+    fn from(json: Lossy<Value>) -> Self {
+        json.0
+    }
 }
 
-impl From<LookRunRow> for WatchLookRun {
-    fn from(row: LookRunRow) -> Self {
-        Self {
-            run_id: row.run_id,
-            key: row.key,
-            role: row.role,
-            result: row.result,
-            template: row.template,
-            text: row.text,
-            whole: row.whole,
-            basis: row.basis_json.unwrap_or(Value::Null),
-            cursor: row.cursor_json.unwrap_or(Value::Null),
-        }
+impl From<Lossy<Option<OneShotUsage>>> for Option<OneShotUsage> {
+    fn from(json: Lossy<Option<OneShotUsage>>) -> Self {
+        json.0
     }
 }
 
@@ -212,7 +178,7 @@ impl Store {
         id: i64,
         state: &str,
         now: i64,
-        usage: Option<&crate::local::harness::OneShotUsage>,
+        usage: Option<&OneShotUsage>,
         error: Option<&str>,
         summary: Option<(&str, &str, usize)>,
         results: &[LookResult],
@@ -305,22 +271,20 @@ impl Store {
             ))
             .execute(&mut *self.conn())?;
         tx.commit()?;
-        let rows = watch_looks::table
+        Ok(watch_looks::table
             .filter(watch_looks::state.eq("prepared"))
             .order(watch_looks::id)
-            .select(LookRow::as_select())
-            .load(&mut *self.conn())?;
-        Ok(rows.into_iter().map(WatchLook::from).collect())
+            .select(WatchLook::as_select())
+            .load(&mut *self.conn())?)
     }
 
     pub(crate) fn prepared_watch_looks(&self, chat_session_id: &str) -> Result<Vec<WatchLook>> {
-        let rows = watch_looks::table
+        Ok(watch_looks::table
             .filter(watch_looks::chat_session_id.eq(chat_session_id))
             .filter(watch_looks::state.eq("prepared"))
             .order(watch_looks::id)
-            .select(LookRow::as_select())
-            .load(&mut *self.conn())?;
-        Ok(rows.into_iter().map(WatchLook::from).collect())
+            .select(WatchLook::as_select())
+            .load(&mut *self.conn())?)
     }
 
     pub(crate) fn prepared_watch_looks_chats(&self) -> Result<Vec<String>> {
@@ -334,19 +298,17 @@ impl Store {
     pub(crate) fn watch_look(&self, id: i64) -> Result<Option<WatchLook>> {
         Ok(watch_looks::table
             .find(id)
-            .select(LookRow::as_select())
+            .select(WatchLook::as_select())
             .first(&mut *self.conn())
-            .optional()?
-            .map(WatchLook::from))
+            .optional()?)
     }
 
     pub(crate) fn watch_look_runs(&self, look_id: i64) -> Result<Vec<WatchLookRun>> {
-        let rows = watch_look_runs::table
+        Ok(watch_look_runs::table
             .filter(watch_look_runs::look_id.eq(look_id))
             .order(watch_look_runs::key)
-            .select(LookRunRow::as_select())
-            .load(&mut *self.conn())?;
-        Ok(rows.into_iter().map(WatchLookRun::from).collect())
+            .select(WatchLookRun::as_select())
+            .load(&mut *self.conn())?)
     }
 
     pub(crate) fn run_watch_looks(
@@ -354,17 +316,13 @@ impl Store {
         run_id: &str,
         limit: usize,
     ) -> Result<Vec<(WatchLook, WatchLookRun)>> {
-        let rows = watch_look_runs::table
+        let mut looks = watch_look_runs::table
             .inner_join(watch_looks::table)
             .filter(watch_look_runs::run_id.eq(run_id))
             .order(watch_looks::id.desc())
             .limit(i64::try_from(limit)?)
-            .select((LookRow::as_select(), LookRunRow::as_select()))
-            .load::<(LookRow, LookRunRow)>(&mut *self.conn())?;
-        let mut looks: Vec<_> = rows
-            .into_iter()
-            .map(|(look, run)| (look.into(), run.into()))
-            .collect();
+            .select((WatchLook::as_select(), WatchLookRun::as_select()))
+            .load(&mut *self.conn())?;
         looks.reverse();
         Ok(looks)
     }
@@ -415,7 +373,7 @@ impl Store {
         chat_session_id: &str,
         since: i64,
     ) -> Result<Vec<WatchLook>> {
-        let rows = watch_looks::table
+        Ok(watch_looks::table
             .filter(watch_looks::chat_session_id.eq(chat_session_id))
             .filter(
                 watch_looks::created_at
@@ -423,9 +381,8 @@ impl Store {
                     .or(watch_looks::state.eq_any(["prepared", "sent"])),
             )
             .order(watch_looks::id)
-            .select(LookRow::as_select())
-            .load(&mut *self.conn())?;
-        Ok(rows.into_iter().map(WatchLook::from).collect())
+            .select(WatchLook::as_select())
+            .load(&mut *self.conn())?)
     }
 
     pub(crate) fn watch_auth_refusal(
@@ -556,9 +513,7 @@ impl Store {
         .execute(&mut *self.conn())?;
         Ok(())
     }
-}
 
-impl Store {
     pub(crate) fn runs_ended_since(&self, since: i64) -> Result<Vec<StoredRun>> {
         let rows = runs::table
             .filter(runs::ended_at.ge(since))

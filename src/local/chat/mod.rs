@@ -7130,12 +7130,12 @@ impl ChatHost {
             session.reasoning_level = overrides.reasoning_level.clone();
         }
         if overrides.clear_model && session.model.is_some() {
-            store.set_chat_session_model_value(&session.id, None)?;
+            store.set_chat_session_model(&session.id, None)?;
             session.model = None;
         }
         if let Some(model) = overrides.model.filter(|m| !m.is_empty()) {
             if session.model.as_deref() != Some(model.as_str()) {
-                store.set_chat_session_model(&session.id, &model)?;
+                store.set_chat_session_model(&session.id, Some(&model))?;
                 session.model = Some(model);
             }
         }
@@ -7176,7 +7176,7 @@ impl ChatHost {
                     )
                 })
             });
-            store.set_chat_session_model_value(&session.id, model.as_deref())?;
+            store.set_chat_session_model(&session.id, model.as_deref())?;
             session.model = model;
         }
         if let Some(tier) = overrides.service_tier.filter(|tier| !tier.is_empty()) {

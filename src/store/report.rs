@@ -5,7 +5,7 @@ use super::schema::{
 use super::*;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Nullable, Text};
-use diesel::OptionalExtension;
+use diesel::{OptionalExtension, SqliteExpressionMethods};
 
 pub(crate) const NOTES_KEPT: usize = 20;
 
@@ -271,72 +271,54 @@ impl Store {
         taken: ReportTaken,
         now: i64,
     ) -> Result<bool> {
-        let settled = "due_at = CASE WHEN due_at = ?2 THEN NULL ELSE due_at END,
-                       turn_due_at = CASE WHEN turn_due_at = ?3 THEN NULL ELSE turn_due_at END";
+        let (error, error_at, confirmed_at) = match outcome {
+            ReportOutcome::Written(_) => (None, None, None),
+            ReportOutcome::Unchanged => (None, None, Some(taken.read_at)),
+            ReportOutcome::Failed(message) => (Some(message), Some(now), None),
+        };
         let tx = self.begin_immediate()?;
-        match outcome {
-            ReportOutcome::Written(body) => {
-                if let Some(version) = taken.unread_version {
-                    let read = chat_reports::table
-                        .find(chat)
-                        .select(chat_reports::read_version.ge(version))
-                        .first::<Option<bool>>(&mut *self.conn())
-                        .optional()?
-                        .flatten()
-                        .unwrap_or(false);
-                    if read {
-                        return Ok(false);
-                    }
-                }
-                let changed = diesel::sql_query(format!(
-                    "UPDATE chat_reports SET {settled}, error = NULL, error_at = NULL
-                     WHERE chat_session_id = ?1"
-                ))
-                .bind::<Text, _>(chat)
-                .bind::<Nullable<BigInt>, _>(taken.due_at)
-                .bind::<Nullable<BigInt>, _>(taken.turn_due_at)
-                .execute(&mut *self.conn())?;
-                if changed > 0 {
-                    diesel::insert_into(chat_report_versions::table)
-                        .values((
-                            chat_report_versions::chat_session_id.eq(chat),
-                            chat_report_versions::written_at.eq(taken.read_at),
-                            chat_report_versions::body.eq(body),
-                        ))
-                        .execute(&mut *self.conn())?;
-                }
-            }
-            ReportOutcome::Unchanged => {
-                diesel::sql_query(format!(
-                    "UPDATE chat_reports SET {settled}, error = NULL, error_at = NULL,
-                         confirmed_at = ?4
-                     WHERE chat_session_id = ?1"
-                ))
-                .bind::<Text, _>(chat)
-                .bind::<Nullable<BigInt>, _>(taken.due_at)
-                .bind::<Nullable<BigInt>, _>(taken.turn_due_at)
-                .bind::<BigInt, _>(taken.read_at)
-                .execute(&mut *self.conn())?;
-            }
-            ReportOutcome::Failed(message) => {
-                diesel::sql_query(format!(
-                    "UPDATE chat_reports SET {settled}, error = ?4, error_at = ?5
-                     WHERE chat_session_id = ?1"
-                ))
-                .bind::<Text, _>(chat)
-                .bind::<Nullable<BigInt>, _>(taken.due_at)
-                .bind::<Nullable<BigInt>, _>(taken.turn_due_at)
-                .bind::<Text, _>(message)
-                .bind::<BigInt, _>(now)
-                .execute(&mut *self.conn())?;
+        if let (ReportOutcome::Written(_), Some(version)) = (&outcome, taken.unread_version) {
+            let read = chat_reports::table
+                .find(chat)
+                .select(chat_reports::read_version.ge(version))
+                .first::<Option<bool>>(&mut *self.conn())
+                .optional()?
+                .flatten()
+                .unwrap_or(false);
+            if read {
+                return Ok(false);
             }
         }
-        if !matches!(outcome, ReportOutcome::Failed(_)) {
-            diesel::sql_query(
-                "DELETE FROM chat_report_notes WHERE chat_session_id = ?1 AND id <= ?2",
+        let changed = diesel::sql_query(
+            "UPDATE chat_reports
+             SET due_at = NULLIF(due_at, ?2), turn_due_at = NULLIF(turn_due_at, ?3),
+                 error = ?4, error_at = ?5, confirmed_at = COALESCE(?6, confirmed_at)
+             WHERE chat_session_id = ?1",
+        )
+        .bind::<Text, _>(chat)
+        .bind::<Nullable<BigInt>, _>(taken.due_at)
+        .bind::<Nullable<BigInt>, _>(taken.turn_due_at)
+        .bind::<Nullable<Text>, _>(error)
+        .bind::<Nullable<BigInt>, _>(error_at)
+        .bind::<Nullable<BigInt>, _>(confirmed_at)
+        .execute(&mut *self.conn())?;
+        if let ReportOutcome::Written(body) = outcome {
+            if changed > 0 {
+                diesel::insert_into(chat_report_versions::table)
+                    .values((
+                        chat_report_versions::chat_session_id.eq(chat),
+                        chat_report_versions::written_at.eq(taken.read_at),
+                        chat_report_versions::body.eq(body),
+                    ))
+                    .execute(&mut *self.conn())?;
+            }
+        }
+        if error.is_none() {
+            diesel::delete(
+                chat_report_notes::table
+                    .filter(chat_report_notes::chat_session_id.eq(chat))
+                    .filter(chat_report_notes::id.nullable().le(taken.last_note)),
             )
-            .bind::<Text, _>(chat)
-            .bind::<Nullable<BigInt>, _>(taken.last_note)
             .execute(&mut *self.conn())?;
         }
         tx.commit()?;
@@ -344,13 +326,15 @@ impl Store {
     }
 
     pub(crate) fn chat_report_blocked(&self, chat: &str, message: &str, now: i64) -> Result<bool> {
-        Ok(diesel::sql_query(
-            "UPDATE chat_reports SET error = ?2, error_at = ?3
-             WHERE chat_session_id = ?1 AND error IS NOT ?2",
+        Ok(diesel::update(
+            chat_reports::table
+                .find(chat)
+                .filter(chat_reports::error.is_not(message)),
         )
-        .bind::<Text, _>(chat)
-        .bind::<Text, _>(message)
-        .bind::<BigInt, _>(now)
+        .set((
+            chat_reports::error.eq(message),
+            chat_reports::error_at.eq(now),
+        ))
         .execute(&mut *self.conn())?
             > 0)
     }

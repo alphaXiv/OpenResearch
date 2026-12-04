@@ -12,7 +12,6 @@ pub mod process;
 pub mod reconcile;
 pub(crate) mod rules;
 pub mod runtime;
-pub mod ssh_config_cleanup;
 pub mod submit;
 pub mod transport;
 pub(crate) mod view;
@@ -380,8 +379,8 @@ impl Engine {
     }
 
     fn own(&self, run_id: &str) -> Result<bool> {
-        let paths = self.store().supervisor_lock_paths(run_id)?;
-        self.memory().locks.acquire(run_id, paths)
+        let path = self.store().supervisor_lock_path(run_id)?;
+        self.memory().locks.acquire(run_id, &path)
     }
 
     pub fn holds(&self, run_id: &str) -> bool {
@@ -440,8 +439,7 @@ impl Engine {
         let deliverable = matches!(
             state.contact,
             Contact::Live | Contact::Unreconciled { .. } | Contact::Stopping { .. }
-        ) || matches!(&handle, Handle::OpenResearch { .. })
-            || matches!(&handle, Handle::Legacy { descriptor } if descriptor.kind == "openresearch_job");
+        ) || matches!(&handle, Handle::OpenResearch { .. });
         if !wanted || !deliverable {
             return Ok(());
         }
