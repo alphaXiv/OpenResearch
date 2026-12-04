@@ -14,7 +14,7 @@ import { m } from "../paraglide/messages.js";
 import type { ProjectArtifacts } from "../api";
 
 import { tabOpenGestureHandlers, type TabOpenIntent } from "../tabPreview";
-import { copyFilePath, copyPathText, FileContextMenu, fileContextMenuTarget, type FileContextMenuEvent, type FileContextMenuTarget } from "./FileTreeActions";
+import { copyPathText, filePathIn, FileContextMenu, fileContextMenuTarget, type FileContextMenuEvent, type FileContextMenuTarget } from "./FileTreeActions";
 import { MenuItem, showAlert } from "./ui";
 
 export type OpenFile = (
@@ -51,31 +51,20 @@ function useChipFileActions(path: string, exp: string | undefined) {
   const runtime = useContext(RuntimeContext);
   const location = chipLocation(path, exp);
   if (!location) return null;
-  if (location.kind === "absolute") return { prepare: () => {}, copyPath: () => copyPathText(location.path), reveal: undefined };
+  if (location.kind === "absolute") return { copyPath: () => copyPathText(location.path), reveal: undefined };
   if (!scope) return null;
   const { projectId } = scope;
   const sessionId = scope.sessionId ?? undefined;
   const fail = (error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error");
-  const artifact = location.kind === "artifact";
-  const artifactsQuery = getArtifactsQuery(projectId);
-  const treeQuery = getCodeTreeQuery(projectId, sessionId ? { sessionId } : {});
-  const copyFrom = (dir: string | undefined) => {
-    if (dir) copyFilePath(dir, location.path);
-    else fail(m.file_viewer_os_action_not_on_disk());
-  };
   return {
-    prepare: () => void (artifact ? queryClient.prefetchQuery(artifactsQuery) : queryClient.prefetchQuery(treeQuery)),
     copyPath: () => {
-      const cached = artifact
-        ? queryClient.getQueryData(artifactsQuery.queryKey)?.dir
-        : queryClient.getQueryData(treeQuery.queryKey)?.path;
-      if (cached) copyFrom(cached);
-      else {
-        const fetched = artifact
-          ? queryClient.fetchQuery(artifactsQuery).then((data) => data.dir)
-          : queryClient.fetchQuery(treeQuery).then((data) => data.path);
-        void fetched.then(copyFrom, fail);
-      }
+      const root = location.kind === "artifact"
+        ? queryClient.fetchQuery(getArtifactsQuery(projectId)).then((data) => data.dir)
+        : queryClient.fetchQuery(getCodeTreeQuery(projectId, sessionId ? { sessionId } : {})).then((data) => data.path);
+      copyPathText(root.then((dir) => {
+        if (!dir) throw new Error(m.file_viewer_os_action_not_on_disk());
+        return filePathIn(dir, location.path);
+      }));
     },
     reveal: runtime?.kind === "local"
       ? () => {
@@ -125,7 +114,6 @@ function OpenableFileChip({ path, line, exp, label, onOpenFile }: {
         onContextMenu={actions
           ? (event: FileContextMenuEvent) => {
             event.preventDefault();
-            actions.prepare();
             setMenu(fileContextMenuTarget(event, path));
           }
           : undefined}
