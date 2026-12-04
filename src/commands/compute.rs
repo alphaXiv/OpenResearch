@@ -1,4 +1,3 @@
-use super::up::compute_settings as settings;
 use crate::error::anyhow;
 use clap::{Args, Subcommand, ValueEnum};
 use serde_json::{json, Map, Value};
@@ -6,6 +5,7 @@ use serde_json::{json, Map, Value};
 use crate::client::{list_catalog, list_cpu_catalog, Disk};
 use crate::error::{require_credentials, Result};
 use crate::output::print_table;
+use crate::plane::local_plane::api;
 
 pub async fn run(args: crate::ComputeArgs) -> Result<()> {
     if let Some(command) = args.command {
@@ -483,6 +483,28 @@ impl ConfigureArgs {
     }
 }
 
+async fn set_default(
+    backend: Option<&str>,
+    flavor: Option<String>,
+    machine: bool,
+) -> Result<Value> {
+    let mut body = json!({"backend": backend, "flavor": flavor});
+    if !machine {
+        body["projectId"] = json!(crate::local::resolve::CURRENT_PROJECT);
+    }
+    api(
+        reqwest::Method::POST,
+        "settings/compute/default",
+        Some(&body),
+    )
+    .await
+}
+
+async fn configure(backend: Backend, body: &Value) -> Result<Value> {
+    let path = format!("compute/configure/{}", backend.name());
+    api(reqwest::Method::POST, &path, Some(body)).await
+}
+
 async fn run_command(command: ComputeCommand, json_output: bool) -> Result<()> {
     if let ComputeCommand::Test(ref args) = command {
         validate_check(args)?;
@@ -506,22 +528,41 @@ async fn run_command(command: ComputeCommand, json_output: bool) -> Result<()> {
         ComputeCommand::Test(args) => check(&args, "test").await?,
         ComputeCommand::Connect(ConnectArgs { check: args }) => check(&args, "connect").await?,
         ComputeCommand::Catalog(a) => return catalog(a, json_output).await,
-        ComputeCommand::Status => settings::status().await?,
-        ComputeCommand::Show { backend } => settings::show(backend.name()).await?,
+        ComputeCommand::Status => {
+            api(
+                reqwest::Method::GET,
+                &format!(
+                    "settings/compute?projectId={}",
+                    crate::local::resolve::CURRENT_PROJECT
+                ),
+                None,
+            )
+            .await?
+        }
+        ComputeCommand::Show { backend } => {
+            api(
+                reqwest::Method::GET,
+                &format!("settings/{}", backend.name()),
+                None,
+            )
+            .await?
+        }
         ComputeCommand::Default { command } => match command {
             DefaultCommand::Set {
                 backend,
                 flavor,
                 machine,
-            } => settings::default(Some(backend.name().into()), flavor, machine).await?,
-            DefaultCommand::Clear { machine } => settings::default(None, None, machine).await?,
+            } => set_default(Some(backend.name()), flavor, machine).await?,
+            DefaultCommand::Clear { machine } => set_default(None, None, machine).await?,
         },
         ComputeCommand::Configure(args) => {
-            let backend = args.backend.name();
-            settings::configure(backend, (*args).body()?).await?
+            let backend = args.backend;
+            configure(backend, &(*args).body()?).await?
         }
         ComputeCommand::SshConfig { command } => match command {
-            SshConfigCommand::Show => settings::read_ssh_config().await?,
+            SshConfigCommand::Show => {
+                api(reqwest::Method::GET, "settings/ssh/config", None).await?
+            }
             SshConfigCommand::Set {
                 file,
                 previous_file,
@@ -529,7 +570,15 @@ async fn run_command(command: ComputeCommand, json_output: bool) -> Result<()> {
                 if file == "-" && previous_file == "-" {
                     return Err(anyhow!("Only one input can use stdin."));
                 }
-                settings::write_ssh_config(read_input(&file)?, read_input(&previous_file)?).await?
+                api(
+                    reqwest::Method::PUT,
+                    "settings/ssh/config",
+                    Some(&json!({
+                        "content": read_input(&file)?,
+                        "previousContent": read_input(&previous_file)?,
+                    })),
+                )
+                .await?
             }
         },
         ComputeCommand::Instructions { command } => {
@@ -568,7 +617,6 @@ async fn run_command(command: ComputeCommand, json_output: bool) -> Result<()> {
 
 async fn check(args: &CheckArgs, action: &str) -> Result<Value> {
     let body = json!({"backend":args.backend.name(), "host":args.host, "container":args.container, "noContainer":args.no_container, "address":args.address, "callerPythonOverrides":crate::jobs::caller_python_overrides()});
-    let client = crate::plane::local_plane::ApiClient::discover().await?;
     if action == "connect" && matches!(args.backend, Backend::Ssh | Backend::Slurm) {
         use std::io::IsTerminal as _;
         if !std::io::stdin().is_terminal() {
@@ -577,15 +625,14 @@ async fn check(args: &CheckArgs, action: &str) -> Result<Value> {
         let prompt: crate::engine::transport::Prompt = std::sync::Arc::new(|question| {
             Box::pin(async move { Ok(Some(secret_prompt(&question).await?)) })
         });
-        return client.connect(body, prompt).await;
+        return crate::plane::local_plane::connect(body, prompt).await;
     }
-    client
-        .json(
-            reqwest::Method::POST,
-            &format!("compute/{action}"),
-            Some(&body),
-        )
-        .await
+    api(
+        reqwest::Method::POST,
+        &format!("compute/{action}"),
+        Some(&body),
+    )
+    .await
 }
 
 fn validate_check(args: &CheckArgs) -> Result<()> {
@@ -670,12 +717,16 @@ async fn connect(args: &CheckArgs) -> Result<()> {
             }
         }
         Backend::Modal => {
-            settings::configure("modal", json!({"tokenId": secret_prompt("Modal token ID").await?, "tokenSecret": secret_prompt("Modal token secret").await?})).await?;
+            configure(
+                Backend::Modal,
+                &json!({"tokenId": secret_prompt("Modal token ID").await?, "tokenSecret": secret_prompt("Modal token secret").await?}),
+            )
+            .await?;
         }
         Backend::Tinker => {
-            settings::configure(
-                "tinker",
-                json!({"key": secret_prompt("Tinker API key").await?}),
+            configure(
+                Backend::Tinker,
+                &json!({"key": secret_prompt("Tinker API key").await?}),
             )
             .await?;
         }

@@ -3784,19 +3784,17 @@ function SessionRow({
         : null;
     if (detail) {
       let activeRunCount = 0;
-      const activeRunsBySession = new Map<string, number>();
       let latestActiveSlug: string | null = null;
       for (const item of detail.shownRuns) {
         if (["done", "failed", "cancelled", "lost"].includes(item.run.status)) continue;
         activeRunCount += 1;
-        activeRunsBySession.set(item.sessionId, (activeRunsBySession.get(item.sessionId) ?? 0) + 1);
         latestActiveSlug ??= item.experimentSlug || item.experimentName || null;
       }
       let working = 0;
       let experimenting = 0;
       for (const member of detail.members) {
         if (member.busy) working += 1;
-        else if ((activeRunsBySession.get(member.sessionId) ?? 0) > 0) experimenting += 1;
+        else if (member.activeRuns > 0) experimenting += 1;
       }
       let headline: string | null = null;
       for (let i = detail.posts.length - 1; i >= 0; i -= 1) {

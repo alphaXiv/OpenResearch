@@ -18,6 +18,7 @@ import { Button, Input, Tooltip } from "../ui";
 import { cn } from "../ui/cn";
 import { fmtMoney } from "../Usage";
 import { AgentShapeMark } from "./AgentShapeMark";
+import { isBreakthrough, mentionsOperator } from "./SwarmBoardContext";
 import { asAgentShape, defaultSwarmThinking, formatRemainingMs, jobKind, memberModelName, memberToneClasses, thinkingChoicesFor } from "./swarmConfig";
 import { SwarmComputePill } from "./SwarmComputePill";
 import { SwarmIcon } from "./SwarmIcon";
@@ -132,27 +133,17 @@ export function SwarmDock({
     [activeRunModels, activeRunNamed, now, trackerOpen],
   );
 
-  const activeRunsByMember = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const item of shownRuns) {
-      if (ENDED_RUN.includes(item.run.status)) continue;
-      const owner = membersBySession.get(item.sessionId);
-      if (owner) counts.set(owner.id, (counts.get(owner.id) ?? 0) + 1);
-    }
-    return counts;
-  }, [shownRuns, membersBySession]);
-
   const { workingCount, experimentingCount, idleCount } = useMemo(() => {
     let working = 0;
     let experimenting = 0;
     let idle = 0;
     for (const member of members) {
       if (member.busy) working += 1;
-      else if ((activeRunsByMember.get(member.id) ?? 0) > 0) experimenting += 1;
+      else if (member.activeRuns > 0) experimenting += 1;
       else idle += 1;
     }
     return { workingCount: working, experimentingCount: experimenting, idleCount: idle };
-  }, [members, activeRunsByMember]);
+  }, [members]);
 
   const rosterBreakdown = [
     workingCount > 0 ? m.swarm_working_count({ count: workingCount }) : null,
@@ -186,8 +177,8 @@ export function SwarmDock({
     return list;
   }, [members]);
 
-  const unreadCount = useMemo(
-    () => posts.filter((post) => post.id > swarm.userLastReadPostId && post.authorKind !== "user").length,
+  const unreadPings = useMemo(
+    () => posts.filter((post) => post.id > swarm.userLastReadPostId && (mentionsOperator(post) || isBreakthrough(post.meta))).length,
     [posts, swarm.userLastReadPostId],
   );
 
@@ -314,15 +305,15 @@ export function SwarmDock({
           variant="ghost"
           active={boardOpen}
           aria-pressed={boardOpen}
-          aria-label={unreadCount > 0 ? `${m.swarm_board_tab()} (${unreadCount})` : m.swarm_board_tab()}
+          aria-label={unreadPings > 0 ? m.swarm_board_tab_pings({ count: unreadPings }) : m.swarm_board_tab()}
           onClick={onToggleBoard}
           className={cn(PILL, "text-text")}
         >
           <SwarmIcon size={14} live={isRunning} className={isRunning ? "text-accent-teal" : "text-muted"} />
           <span>{m.swarm_board_tab()}</span>
-          {unreadCount > 0 && (
+          {unreadPings > 0 && (
             <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-accent-blue px-1 font-mono text-2xs font-semibold leading-none tabular-nums text-white">
-              {unreadCount > 99 ? "99+" : unreadCount}
+              {unreadPings > 99 ? "99+" : unreadPings}
             </span>
           )}
         </Button>
@@ -350,7 +341,7 @@ export function SwarmDock({
                     const tones = memberToneClasses(member.tone);
                     const state = member.failing
                       ? "failing"
-                      : member.busy ? "working" : (activeRunsByMember.get(member.id) ?? 0) > 0 ? "experimenting" : "idle";
+                      : member.busy ? "working" : member.activeRuns > 0 ? "experimenting" : "idle";
                     const stateLabel = {
                       failing: m.swarm_state_failing(),
                       working: m.swarm_state_working(),

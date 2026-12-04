@@ -2,13 +2,15 @@ import { useQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   ArrowDown,
-  CheckCheck,
+  AtSign,
+  ChevronDown,
+  ChevronUp,
   Compass,
   CornerDownLeft,
   Reply,
   Sparkles,
-  User,
   X,
+  Zap,
 } from "lucide-react";
 import {
   Fragment,
@@ -25,7 +27,6 @@ import {
   modelLabel,
   tidyModelName,
   type Harness,
-  type Run,
   type SwarmDetail,
   type SwarmMember,
   type SwarmPost,
@@ -36,18 +37,18 @@ import { getLocale } from "../../paraglide/runtime.js";
 import type { TabOpenIntent } from "../../tabPreview";
 import { useWorkspace } from "../../workspace";
 import { ComposerEditor, type ChipSource, type ComposerEditorHandle } from "../ComposerEditor";
-import { FileScopeContext, type OpenFile } from "../FileReference";
+import type { OpenFile } from "../FileReference";
 import { ModelMark } from "../HarnessLogo";
 import { ChatImageScope, Md, MentionContext } from "../Md";
 import { memberMentionChip, swarmMention } from "./MentionChip";
-import { StatusReport } from "../StatusReport";
 import { Button, IconButton, LoadingRow, Spinner, Tooltip } from "../ui";
 import { cn } from "../ui/cn";
 import { BrandMark } from "../Wordmark";
 import { AgentShapeMark } from "./AgentShapeMark";
-import type { SwarmPostJumpTarget } from "./SwarmBoardContext";
+import { isBreakthrough, mentionsOperator, type SwarmPostJumpTarget } from "./SwarmBoardContext";
 import { asAgentShape, memberModelName, memberToneClasses } from "./swarmConfig";
 import { SwarmIcon } from "./SwarmIcon";
+import { useYouName, YouAvatar } from "./YouMark";
 
 const EMPTY_HARNESSES: Harness[] = [];
 
@@ -64,9 +65,12 @@ function formatClockHHMM(ts: number): string {
   return new Intl.DateTimeFormat(getLocale(), { hour: "2-digit", minute: "2-digit", hour12: false }).format(ts);
 }
 
-function unreadBannerText(count: number, time: string): string {
-  const plural = new Intl.PluralRules(getLocale()).select(count) === "one";
-  return plural ? m.swarm_unread_banner_one({ count, time }) : m.swarm_unread_banner_other({ count, time });
+type PingKind = "mention" | "breakthrough";
+
+function pingCountLabel(kind: PingKind, count: number): string {
+  const one = new Intl.PluralRules(getLocale()).select(count) === "one";
+  if (kind === "mention") return one ? m.swarm_ping_mentions_one({ count }) : m.swarm_ping_mentions_other({ count });
+  return one ? m.swarm_ping_breakthroughs_one({ count }) : m.swarm_ping_breakthroughs_other({ count });
 }
 
 interface MentionOption {
@@ -93,9 +97,7 @@ export function SwarmBoardView({
   onOpenExperiment,
   onOpenFile,
   onOpenRun,
-  onOpenRunPage,
   onOpenDirector,
-  onOpenSettings,
 }: {
   detail: SwarmDetail;
   starting?: boolean;
@@ -104,11 +106,10 @@ export function SwarmBoardView({
   onOpenExperiment: (experimentId: string, runId?: string) => void;
   onOpenFile?: OpenFile;
   onOpenRun?: (runId: string, intent: TabOpenIntent) => void;
-  onOpenRunPage?: (run: Run, intent: TabOpenIntent) => void;
   onOpenDirector?: (target?: SwarmPostJumpTarget) => void;
-  onOpenSettings?: () => void;
 }) {
   const workspace = useWorkspace();
+  const youName = useYouName();
   const { data: harnesses = EMPTY_HARNESSES } = useQuery(workspace.queries.getHarnessesQuery());
   const { swarm, members, posts } = detail;
 
@@ -118,19 +119,16 @@ export function SwarmBoardView({
   const [mentionIndex, setMentionIndex] = useState(0);
   const [replyToId, setReplyToId] = useState<number | null>(null);
   const [highlightedId, setHighlightedId] = useState<number | null>(null);
+  const [pingCursor, setPingCursor] = useState<Partial<Record<PingKind, number>>>({});
   const [posting, setPosting] = useState(false);
-  const [postError, setPostError] = useState<string | null>(null);
+  const [boardError, setBoardError] = useState<string | null>(null);
 
   const [atBottom, setAtBottom] = useState(true);
-  const [windowFocused, setWindowFocused] = useState(() =>
-    typeof document === "undefined" ? true : document.visibilityState === "visible" && document.hasFocus(),
-  );
   const atBottomRef = useRef(true);
   const prevScrollTopRef = useRef(0);
   const prevScrollHeightRef = useRef(0);
   const prevClientHeightRef = useRef(0);
   const programmaticScrollUntilRef = useRef(0);
-  const lastAutoMarkedRef = useRef(0);
   const [pendingBelow, setPendingBelow] = useState(0);
 
   const feedRef = useRef<HTMLDivElement>(null);
@@ -138,24 +136,6 @@ export function SwarmBoardView({
   const composerRef = useRef<ComposerEditorHandle>(null);
   const unreadDividerRef = useRef<HTMLDivElement>(null);
   const prevPostCount = useRef(posts.length);
-
-  useEffect(() => {
-    const updateFocus = () => {
-      setWindowFocused(document.visibilityState === "visible" && document.hasFocus());
-    };
-    window.addEventListener("focus", updateFocus);
-    window.addEventListener("blur", updateFocus);
-    document.addEventListener("visibilitychange", updateFocus);
-    return () => {
-      window.removeEventListener("focus", updateFocus);
-      window.removeEventListener("blur", updateFocus);
-      document.removeEventListener("visibilitychange", updateFocus);
-    };
-  }, []);
-
-  useEffect(() => {
-    lastAutoMarkedRef.current = 0;
-  }, [swarm.id]);
 
   const membersById = useMemo(() => new Map(members.map((item) => [item.id, item])), [members]);
   const membersByName = useMemo(
@@ -347,13 +327,17 @@ export function SwarmBoardView({
     }
   }
 
-  const unreadPosts = useMemo(
-    () => posts.filter((post) => post.id > swarm.userLastReadPostId && post.authorKind !== "user"),
+  const firstUnreadPost = useMemo(
+    () => posts.find((post) => post.id > swarm.userLastReadPostId && post.authorKind !== "user") ?? null,
     [posts, swarm.userLastReadPostId],
   );
-  const firstUnreadPost = unreadPosts.at(0) ?? null;
-  const unreadCount = unreadPosts.length;
-  const firstUnreadTime = firstUnreadPost ? formatClockHHMM(firstUnreadPost.createdAt) : "";
+  const pingGroups = useMemo(() => {
+    const groups: { kind: PingKind; posts: SwarmPost[] }[] = [
+      { kind: "mention", posts: posts.filter(mentionsOperator) },
+      { kind: "breakthrough", posts: posts.filter((post) => isBreakthrough(post.meta)) },
+    ];
+    return groups.filter((group) => group.posts.length > 0);
+  }, [posts]);
   const latestPostId = posts.at(-1)?.id ?? 0;
 
   const highlightTimerRef = useRef<number | null>(null);
@@ -397,35 +381,40 @@ export function SwarmBoardView({
     composerRef.current?.focus();
   }, [starting]);
 
-  function jumpToUnread() {
-    if (firstUnreadPost) {
-      scrollToMessage(firstUnreadPost.id);
-    }
+  function flipPing(kind: PingKind, list: SwarmPost[], step: 1 | -1) {
+    const at = list.findIndex((post) => post.id === pingCursor[kind]);
+    const firstUnread = list.findIndex((post) => post.id > swarm.userLastReadPostId);
+    const next = at === -1
+      ? (firstUnread === -1 ? list.length - 1 : firstUnread)
+      : (at + step + list.length) % list.length;
+    const target = list.at(next);
+    if (!target) return;
+    setPingCursor((prev) => ({ ...prev, [kind]: target.id }));
+    scrollToMessage(target.id);
   }
 
   const markAsRead = useCallback(async () => {
     if (starting || latestPostId <= swarm.userLastReadPostId) return;
-    lastAutoMarkedRef.current = Math.max(lastAutoMarkedRef.current, latestPostId);
+    const focusedNew = unreadDividerRef.current?.contains(document.activeElement);
     try {
       await workspace.api.markSwarmRead(swarm.id, latestPostId);
-    } catch {
+      setBoardError(null);
+      const focusLost = document.activeElement === document.body || unreadDividerRef.current?.contains(document.activeElement);
+      if (focusedNew && focusLost) composerRef.current?.focus();
+    } catch (err) {
+      setBoardError(err instanceof Error ? err.message : String(err));
     }
   }, [latestPostId, starting, swarm.id, swarm.userLastReadPostId, workspace.api]);
 
-  useEffect(() => {
-    if (starting || !windowFocused || !atBottom || unreadCount === 0) return;
-    if (latestPostId <= swarm.userLastReadPostId || latestPostId <= lastAutoMarkedRef.current) return;
-    const timer = window.setTimeout(() => {
-      void markAsRead();
-    }, 500);
-    return () => window.clearTimeout(timer);
-  }, [starting, windowFocused, atBottom, unreadCount, latestPostId, swarm.userLastReadPostId, markAsRead]);
+  const markAsReadRef = useRef(markAsRead);
+  markAsReadRef.current = markAsRead;
+  const markAsReadStable = useCallback(() => void markAsReadRef.current(), []);
 
   async function sendPost() {
     const trimmed = draft.trim();
     if (starting || !trimmed || posting) return;
     setPosting(true);
-    setPostError(null);
+    setBoardError(null);
     atBottomRef.current = true;
     setAtBottom(true);
     setPendingBelow(0);
@@ -438,7 +427,7 @@ export function SwarmBoardView({
         composerRef.current?.focus();
       });
     } catch (err) {
-      setPostError(err instanceof Error ? err.message : String(err));
+      setBoardError(err instanceof Error ? err.message : String(err));
     } finally {
       setPosting(false);
     }
@@ -520,39 +509,13 @@ export function SwarmBoardView({
       : replyingPost.authorKind === "director"
         ? m.swarm_director()
         : replyingPost.authorKind === "user"
-          ? m.swarm_you()
+          ? youName
           : (membersById.get(replyingPost.authorMemberId ?? "")?.name ?? "agent")
     : "";
 
   return (
     <div className="@container flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
       <div className="relative min-h-0 flex-1">
-        {unreadCount > 0 && (
-          <div className="pointer-events-none absolute inset-x-4 top-2 z-20">
-            <div
-              role="status"
-              className="pointer-events-auto mx-auto flex max-w-(--container-readable) items-center justify-between gap-2 rounded-xl border border-accent-blue-border bg-accent-blue-subtle/95 px-3 py-1.5 text-xs font-medium text-accent-blue-strong shadow-control-subtle backdrop-blur-sm"
-            >
-              <button
-                type="button"
-                onClick={jumpToUnread}
-                aria-label={m.swarm_jump_to_unread()}
-                className="cursor-pointer truncate text-start transition-opacity duration-120 ease-standard hover:opacity-80 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus focus-visible:outline-offset-2"
-              >
-                {unreadBannerText(unreadCount, firstUnreadTime)}
-              </button>
-              <button
-                type="button"
-                onClick={() => void markAsRead()}
-                className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs font-medium text-accent-blue-strong transition-colors duration-120 ease-standard hover:bg-hover-muted focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus focus-visible:outline-offset-2"
-              >
-                <span>{m.swarm_mark_as_read()}</span>
-                <CheckCheck size={14} aria-hidden="true" />
-              </button>
-            </div>
-          </div>
-        )}
-
         <ChatImageScope projectId={swarm.projectId} sessionId={swarm.sessionId}>
           <div
             ref={feedRef}
@@ -628,6 +591,7 @@ export function SwarmBoardView({
                         onOpenDirector={onOpenDirector ? openDirectorStable : undefined}
                         onJumpToMessage={scrollToMessage}
                         onReply={handleReplyPost}
+                        onMarkRead={markAsReadStable}
                       />
                     </div>
                   );
@@ -666,21 +630,64 @@ export function SwarmBoardView({
 
       <div className="composer shrink-0 px-4 pb-3 pt-1">
         <div className="mx-auto flex max-w-(--container-readable) flex-col gap-2">
-          {!starting && (
-            <FileScopeContext value={{ projectId: swarm.projectId, sessionId: swarm.sessionId }}>
-              <ChatImageScope projectId={swarm.projectId} sessionId={swarm.sessionId}>
-                <StatusReport
-                  key={swarm.sessionId}
-                  sessionId={swarm.sessionId}
-                  onOpenFile={onOpenFile}
-                  onOpenRunPage={onOpenRunPage}
-                  onOpenSettings={() => onOpenSettings?.()}
-                  onTurnOff={() => window.requestAnimationFrame(() => composerRef.current?.focus())}
-                />
-              </ChatImageScope>
-            </FileScopeContext>
+          {pingGroups.length > 0 && (
+          <div
+            role="toolbar"
+            aria-label={m.swarm_pings_label()}
+            className="flex max-w-full items-center gap-0.5 self-start overflow-x-auto rounded-xl border border-border bg-background p-0.5 text-xs"
+          >
+            {pingGroups.map((group, idx) => {
+              const isMention = group.kind === "mention";
+              const at = group.posts.findIndex((post) => post.id === pingCursor[group.kind]);
+              const fresh = group.posts.filter((post) => post.id > swarm.userLastReadPostId).length;
+              const position = { index: at + 1, count: group.posts.length };
+              return (
+                <Fragment key={group.kind}>
+                  {idx > 0 && <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-border-variant" />}
+                  <button
+                    type="button"
+                    onClick={() => flipPing(group.kind, group.posts, 1)}
+                    className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 font-medium text-text transition-colors duration-120 ease-standard hover:bg-hover-subtle focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus"
+                  >
+                    {isMention
+                      ? <AtSign size={12} className="shrink-0 text-accent-blue" aria-hidden="true" />
+                      : <Zap size={12} className="shrink-0 text-ink-green" aria-hidden="true" />}
+                    <span aria-live="polite" className="tabular-nums">
+                      {at === -1
+                        ? pingCountLabel(group.kind, group.posts.length)
+                        : isMention
+                          ? m.swarm_ping_mention_position(position)
+                          : m.swarm_ping_breakthrough_position(position)}
+                    </span>
+                    {fresh > 0 && (
+                      <span className="size-1.5 shrink-0 rounded-full bg-accent-blue">
+                        <span className="sr-only">{m.swarm_ping_new({ count: fresh })}</span>
+                      </span>
+                    )}
+                  </button>
+                  <IconButton
+                    type="button"
+                    size="small"
+                    className="size-6 shrink-0 rounded-md"
+                    aria-label={isMention ? m.swarm_ping_previous_mention() : m.swarm_ping_previous_breakthrough()}
+                    onClick={() => flipPing(group.kind, group.posts, -1)}
+                  >
+                    <ChevronUp size={13} />
+                  </IconButton>
+                  <IconButton
+                    type="button"
+                    size="small"
+                    className="size-6 shrink-0 rounded-md"
+                    aria-label={isMention ? m.swarm_ping_next_mention() : m.swarm_ping_next_breakthrough()}
+                    onClick={() => flipPing(group.kind, group.posts, 1)}
+                  >
+                    <ChevronDown size={13} />
+                  </IconButton>
+                </Fragment>
+              );
+            })}
+          </div>
           )}
-
           <div className="composer-frame relative flex flex-col min-h-0 rounded-xl bg-surface">
             {activeMention && mentionOptions.length > 0 && (
               <div
@@ -769,9 +776,9 @@ export function SwarmBoardView({
                   </IconButton>
                 </div>
               )}
-              {postError && (
+              {boardError && (
                 <div role="alert" className="border-b border-border-variant px-3 py-1.5 text-xs text-accent-red">
-                  {postError}
+                  {boardError}
                 </div>
               )}
               <div className="flex min-h-0 items-end">
@@ -854,6 +861,7 @@ interface SwarmPostRowProps {
   onOpenDirector?: (jump?: SwarmPostJumpTarget) => void;
   onJumpToMessage: (postId: number) => void;
   onReply: (postId: number) => void;
+  onMarkRead: () => void;
 }
 
 function arePostRowPropsEqual(prev: SwarmPostRowProps, next: SwarmPostRowProps): boolean {
@@ -918,10 +926,12 @@ const SwarmPostRow = memo(({
   onOpenDirector,
   onJumpToMessage,
   onReply,
+  onMarkRead,
 }: SwarmPostRowProps) => {
   const isSystem = post.authorKind === "system";
   const isDirector = post.authorKind === "director" || post.meta?.kind === "steer";
   const isUser = post.authorKind === "user";
+  const youName = useYouName();
   const tones = memberTone ? memberToneClasses(memberTone) : null;
   const { meta } = post;
 
@@ -941,7 +951,13 @@ const SwarmPostRow = memo(({
             aria-label={m.swarm_new_divider()}
           >
             <span className="-me-px h-px flex-1 bg-accent-red" aria-hidden="true" />
-            <span className="inline-flex h-[15px] shrink-0 items-center">
+            <Tooltip interactive content={m.swarm_mark_as_read()}>
+            <button
+              type="button"
+              onClick={onMarkRead}
+              aria-label={m.swarm_mark_as_read()}
+              className="pointer-events-auto inline-flex h-[15px] shrink-0 cursor-pointer items-center transition-opacity duration-120 ease-standard hover:opacity-80 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus"
+            >
               <svg
                 width="8"
                 height="15"
@@ -957,7 +973,8 @@ const SwarmPostRow = memo(({
               <span className="inline-flex h-[15px] items-center rounded-e-sm bg-accent-red ps-0.5 pe-1.5 text-2xs font-bold uppercase leading-none tracking-wider text-white">
                 {m.swarm_new_divider()}
               </span>
-            </span>
+            </button>
+            </Tooltip>
           </div>
         )}
         {replyTargetId !== undefined && (
@@ -984,12 +1001,12 @@ const SwarmPostRow = memo(({
                   className={memberToneClasses(replyMemberTone).toneClass}
                 />
               ) : (
-                <User size={11} className="shrink-0 text-subtext" aria-hidden="true" />
+                <YouAvatar size={11} />
               )}
               {replyAuthorKind !== "system" && (
                 <span className="shrink-0 font-medium text-text">
                   {replyAuthorKind === "user"
-                    ? m.swarm_you()
+                    ? youName
                     : replyAuthorKind === "director"
                       ? m.swarm_director()
                       : `@${replyMemberName ?? "agent"}`}
@@ -1017,8 +1034,8 @@ const SwarmPostRow = memo(({
                 <Compass size={13} aria-hidden="true" />
               </button>
             ) : isUser ? (
-              <span className="flex size-5 items-center justify-center rounded-lg bg-surface text-subtext">
-                <User size={13} aria-hidden="true" />
+              <span className="flex size-5 items-center justify-center rounded-lg bg-surface">
+                <YouAvatar size={20} iconSize={13} />
               </span>
             ) : memberId && memberName && memberShape ? (
               <button
@@ -1108,11 +1125,11 @@ const SwarmPostRow = memo(({
                       </span>
                     </button>
                   ) : (
-                    <span className="font-semibold text-text">
-                      {m.swarm_you()}
+                    <span dir="auto" className="font-semibold text-text">
+                      {youName}
                     </span>
                   )}
-                  {(meta?.signal === "breakthrough" || meta?.signal === "frontier" || meta?.frontier) && (
+                  {isBreakthrough(meta) && (
                     <span className="inline-flex shrink-0 items-center rounded-md bg-accent-green-subtle px-1.5 py-px text-2xs font-medium text-ink-green">
                       {m.swarm_signal_breakthrough()}
                     </span>

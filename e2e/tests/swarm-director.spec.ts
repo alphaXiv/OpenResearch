@@ -26,7 +26,7 @@ test('starting a swarm compacts the planning chat into a fresh Director session 
   const acp = harnesses.find((h) => h.id.startsWith('acp:'))
   expect(acp?.defaultModel).toBeTruthy()
 
-  agent.script('You are **@quartz** in an OpenResearch Swarm', [{ say: 'Joined swarm lane.' }])
+  agent.script('You are **@blip** in an OpenResearch Swarm', [{ say: 'Joined swarm lane.' }])
   agent.script(
     /<orx-compacted-context>[\s\S]*Baseline abc123 verified[\s\S]*<\/orx-compacted-context>[\s\S]*Conversation \(oldest first\):\s*<\/orx-handoff>[\s\S]*act first, then report — do not ask permission for tactical steers/,
     [
@@ -110,7 +110,7 @@ test('starting a swarm while the planning reply is still running defers the Dire
   const acp = harnesses.find((h) => h.id.startsWith('acp:'))
   expect(acp?.defaultModel).toBeTruthy()
 
-  agent.script('You are **@quartz** in an OpenResearch Swarm', [{ say: 'Joined swarm lane.' }])
+  agent.script('You are **@blip** in an OpenResearch Swarm', [{ say: 'Joined swarm lane.' }])
   agent.script(
     /<orx-compacted-context>[\s\S]*Ready whenever you click Start\.[\s\S]*<\/orx-compacted-context>[\s\S]*act first, then report — do not ask permission for tactical steers/,
     [{ say: 'DEFERRED_DIRECTOR_OK' }],
