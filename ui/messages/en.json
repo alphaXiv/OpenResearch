@@ -2283,7 +2283,6 @@
   "chat_search_empty": "No results",
   "chat_search_position": "{position} of {count}",
   "chat_search_previous_branch": "Previous branch",
-  "chat_search_indexing": "Indexing older chats…",
   "chat_search_results": "Search results",
   "chat_search_other_branch": "Other branch",
   "chat_search_more": "Load more",

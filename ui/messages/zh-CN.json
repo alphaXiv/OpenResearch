@@ -2283,7 +2283,6 @@
   "chat_search_empty": "无结果",
   "chat_search_position": "第{position}项，共{count}项",
   "chat_search_previous_branch": "上一个分支",
-  "chat_search_indexing": "正在索引旧聊天…",
   "chat_search_results": "搜索结果",
   "chat_search_other_branch": "其他分支",
   "chat_search_more": "加载更多",

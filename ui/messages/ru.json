@@ -2283,7 +2283,6 @@
   "chat_search_empty": "Нет результатов",
   "chat_search_position": "{position} из {count}",
   "chat_search_previous_branch": "Предыдущая ветка",
-  "chat_search_indexing": "Индексация старых чатов…",
   "chat_search_results": "Результаты поиска",
   "chat_search_other_branch": "Другая ветка",
   "chat_search_more": "Загрузить ещё",

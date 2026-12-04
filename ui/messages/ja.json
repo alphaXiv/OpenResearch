@@ -2283,7 +2283,6 @@
   "chat_search_empty": "結果なし",
   "chat_search_position": "{count}件中{position}件目",
   "chat_search_previous_branch": "前の分岐",
-  "chat_search_indexing": "過去のチャットを索引に追加中…",
   "chat_search_results": "検索結果",
   "chat_search_other_branch": "別の分岐",
   "chat_search_more": "さらに読み込む",

@@ -204,7 +204,7 @@ fn migrate_chat_spawns(tx: &rusqlite::Transaction<'_>) -> Result<()> {
 pub(super) fn upgrade(conn: &Connection) -> Result<()> {
     check_reader_floor(conn)?;
     let schema =
-        rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
+        rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
     schema.execute_batch(
         "CREATE TABLE IF NOT EXISTS store_metadata (
             key TEXT PRIMARY KEY,

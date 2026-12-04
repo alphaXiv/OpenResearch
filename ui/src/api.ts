@@ -1814,7 +1814,6 @@ export interface ChatSearchHit {
 export interface ChatSearchPage {
   hits: ChatSearchHit[];
   cursor: string | null;
-  indexing: boolean;
   requiresLongerQuery: boolean;
 }
 export interface SidebarChatCursor { updatedAt: number; id: string }

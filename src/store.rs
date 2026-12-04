@@ -6445,7 +6445,8 @@ impl Store {
             if is_flag {
                 query = query.filter(n::retired_at.is_null());
             }
-            let rows: Vec<(i64, String, String, String, String, String, i64, String)> = query
+            type Row = (i64, String, String, String, String, String, i64, String);
+            let rows: Vec<Row> = query
                 .order(n::id)
                 .select((
                     n::id,

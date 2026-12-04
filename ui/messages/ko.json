@@ -2283,7 +2283,6 @@
   "chat_search_empty": "결과 없음",
   "chat_search_position": "{count}개 중 {position}번째",
   "chat_search_previous_branch": "이전 분기",
-  "chat_search_indexing": "이전 채팅 색인 생성 중…",
   "chat_search_results": "검색 결과",
   "chat_search_other_branch": "다른 분기",
   "chat_search_more": "더 불러오기",

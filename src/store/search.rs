@@ -109,7 +109,6 @@ impl SearchRequest {
 pub(crate) struct SearchPage {
     pub(crate) hits: Vec<SearchHit>,
     pub(crate) cursor: Option<String>,
-    pub(crate) indexing: bool,
     pub(crate) requires_longer_query: bool,
 }
 
@@ -184,7 +183,6 @@ fn search_chat_messages(snapshot: &mut SqliteConnection, query: &SearchQuery) ->
         let mut page = SearchPage {
             hits: Vec::new(),
             cursor: None,
-            indexing: false,
             requires_longer_query: false,
         };
         if query.terms.is_empty() {
