@@ -3589,6 +3589,14 @@ async fn delete_project_inner(state: AppState, id: String, query: DeleteProjectQ
         .iter()
         .map(|session| session.id.clone())
         .collect::<Vec<_>>();
+    let swarm_dispatch = local::swarm::lock_swarm_dispatch().await;
+    let mut ending_swarms = Vec::new();
+    for swarm in store.list_project_swarms(&id)? {
+        if matches!(swarm.status.as_str(), "running" | "paused") {
+            let members = store.list_swarm_members(&swarm.id)?.len();
+            ending_swarms.push((swarm.started_at, members));
+        }
+    }
     let project_id = id.clone();
     tokio::task::spawn_blocking(move || {
         let native_purge = (!session_ids.is_empty()).then_some(|| {
@@ -3598,6 +3606,14 @@ async fn delete_project_inner(state: AppState, id: String, query: DeleteProjectQ
     })
     .await
     .map_err(|error| anyhow!("project row deletion task failed: {error}"))??;
+    drop(swarm_dispatch);
+    for (started_at, members) in ending_swarms {
+        crate::telemetry::capture_swarm_ended(
+            "deleted",
+            crate::store::now_ms().saturating_sub(started_at),
+            members,
+        );
+    }
     for session in &sessions {
         state.chat.claude.forget_session(&session.id).await;
         local::chat::cleanup_session_transcript_artifacts(&session.id);
@@ -11122,7 +11138,7 @@ async fn update_chat_session(
                         &state.swarm_coordinator,
                         &swarm.id,
                         "stop",
-                        Some("Swarm archived."),
+                        Some(crate::local::swarm::ARCHIVED_REASON),
                         &crate::local::swarm::SwarmLimitChange::default(),
                     )
                     .await;
@@ -11719,7 +11735,7 @@ async fn stop_and_archive_chat(State(state): State<AppState>, Path(id): Path<Str
                     &swarm_coordinator,
                     &swarm.id,
                     "stop",
-                    Some("Swarm archived."),
+                    Some(crate::local::swarm::ARCHIVED_REASON),
                     &local::swarm::SwarmLimitChange::default(),
                 )
                 .await

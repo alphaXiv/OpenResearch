@@ -8852,6 +8852,13 @@ impl ChatHost {
                 let members = store.list_swarm_members(&fresh_swarm.id)?;
                 let member_ids: Vec<String> = members.iter().map(|m| m.id.clone()).collect();
                 store.update_swarm_status(&fresh_swarm.id, "stopped", Some("Swarm deleted."))?;
+                if matches!(fresh_swarm.status.as_str(), "running" | "paused") {
+                    crate::telemetry::capture_swarm_ended(
+                        "deleted",
+                        crate::store::now_ms().saturating_sub(fresh_swarm.started_at),
+                        members.len(),
+                    );
+                }
                 crate::local::swarm::forget_swarm_runtime(&fresh_swarm.id, &member_ids);
                 (members, fresh_swarm.companion_session_id)
             };
