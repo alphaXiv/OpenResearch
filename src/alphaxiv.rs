@@ -591,6 +591,7 @@ async fn get(path: &str, query: &[(&str, &str)]) -> Result<Value> {
         crate::client::http()
             .get(format!("{api}{path}"))
             .query(query)
+            .timeout(REQUEST_TIMEOUT)
     })
     .await?
     .json()
