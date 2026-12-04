@@ -95,7 +95,30 @@ pub enum ChatTurnAdmission {
 
 impl Store {
     pub fn write_chat_turn_checkpoint(&self, checkpoint: TurnCheckpointWrite<'_>) -> Result<()> {
-        write_turn_checkpoint(&mut self.conn(), checkpoint)
+        use schema::chat_turns;
+        let (turn_id, keep_id, offset, state) = match checkpoint {
+            TurnCheckpointWrite::Keep => return Ok(()),
+            TurnCheckpointWrite::Set {
+                turn_id,
+                keep_id,
+                offset,
+                state_json,
+            } => (
+                turn_id,
+                Some(keep_id),
+                Some(offset as i64),
+                Some(state_json),
+            ),
+            TurnCheckpointWrite::Clear { turn_id } => (turn_id, None, None, None),
+        };
+        diesel::update(chat_turns::table.find(turn_id))
+            .set((
+                chat_turns::checkpoint_keep_id.eq(keep_id),
+                chat_turns::checkpoint_offset.eq(offset),
+                chat_turns::checkpoint_state.eq(state),
+            ))
+            .execute(&mut *self.conn())?;
+        Ok(())
     }
 
     pub fn chat_turn_checkpoint(&self, turn_id: &str) -> Result<Option<StoredTurnCheckpoint>> {
@@ -175,7 +198,7 @@ impl Store {
     ) -> Result<Option<String>> {
         use schema::{chat_messages, chat_sessions};
         let tx = self.begin_immediate()?;
-        write_turn_checkpoint(&mut self.conn(), checkpoint)?;
+        self.write_chat_turn_checkpoint(checkpoint)?;
         let known: Option<Option<String>> = chat_messages::table
             .find(&m.id)
             .select(chat_messages::parent_id)
@@ -869,34 +892,4 @@ impl Store {
             .first(&mut *self.conn())
             .optional()?)
     }
-}
-
-fn write_turn_checkpoint(
-    conn: &mut SqliteConnection,
-    checkpoint: TurnCheckpointWrite<'_>,
-) -> Result<()> {
-    use schema::chat_turns;
-    let (turn_id, keep_id, offset, state) = match checkpoint {
-        TurnCheckpointWrite::Keep => return Ok(()),
-        TurnCheckpointWrite::Set {
-            turn_id,
-            keep_id,
-            offset,
-            state_json,
-        } => (
-            turn_id,
-            Some(keep_id),
-            Some(offset as i64),
-            Some(state_json),
-        ),
-        TurnCheckpointWrite::Clear { turn_id } => (turn_id, None, None, None),
-    };
-    diesel::update(chat_turns::table.find(turn_id))
-        .set((
-            chat_turns::checkpoint_keep_id.eq(keep_id),
-            chat_turns::checkpoint_offset.eq(offset),
-            chat_turns::checkpoint_state.eq(state),
-        ))
-        .execute(conn)?;
-    Ok(())
 }

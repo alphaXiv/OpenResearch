@@ -117,7 +117,7 @@ try:
     api('/api/settings/ui-state', {'tourCompleted':True,'workspace':workspace})
     stop()
     with sqlite3.connect(state/'data'/'store.db') as db:
-        db.execute('update ui_state set onboarding_completed=1, workspace_state_json=jsonb(?) where id=1', (json.dumps(workspace),))
+        db.execute('update ui_state set onboarding_completed=1 where id=1')
     if fault:
         assert (Path(fault_dir)/'libgstorxprobe.so').is_file(), 'Missing media fault fixture'
         # Run the external plugin's initializer inside the real media-check child.
