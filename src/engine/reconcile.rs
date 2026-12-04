@@ -516,15 +516,12 @@ impl Engine {
                     started_at,
                 )?;
             } else if is_tombstone(old_phase, &state.contact) && change.finished_at.is_some() {
-                let target = runs::table.find(run_id);
-                match change.exit_code {
-                    Some(code) => diesel::update(target)
-                        .set((runs::ended_at.eq(ended_at), runs::exit_code.eq(code)))
-                        .execute(&mut *store.conn())?,
-                    None => diesel::update(target)
-                        .set(runs::ended_at.eq(ended_at))
-                        .execute(&mut *store.conn())?,
-                };
+                diesel::update(runs::table.find(run_id))
+                    .set((
+                        runs::ended_at.eq(ended_at),
+                        change.exit_code.map(|code| runs::exit_code.eq(code)),
+                    ))
+                    .execute(&mut *store.conn())?;
             }
 
             let waiting = match phase {
