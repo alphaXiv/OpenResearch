@@ -47,7 +47,7 @@ test('projects, chats, runs and an unfinished turn survive the move from orx.db 
   await recovery.click()
   await expect(page.getByText('The loader spends most of its time decoding JPEGs.')).toBeVisible()
 
-  await page.goto(`${orx.url}/projects/88ea9225-75bb-466f-8c9d-6818ffc7ad38`)
+  await page.getByRole('navigation', { name: 'Workspace' }).getByRole('button', { name: 'Experiments' }).click()
   await expect(page.getByText('Baseline', { exact: true }).first()).toBeVisible()
 
   await orx.restart()
