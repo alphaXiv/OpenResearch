@@ -1870,23 +1870,6 @@ impl Store {
         })
     }
 
-    pub fn request_cancel(&self, run_id: &str, reason: &str) -> Result<bool> {
-        use schema::runs;
-        let changed = diesel::update(
-            runs::table
-                .find(run_id)
-                .filter(runs::cancel_requested.eq(false))
-                .filter(runs::status.eq_any(["starting", "running"])),
-        )
-        .set((
-            runs::cancel_requested.eq(true),
-            runs::cancel_reason.eq(reason),
-            runs::updated_at.eq(now_ms()),
-        ))
-        .execute(&mut *self.conn())?;
-        Ok(changed == 1)
-    }
-
     pub fn set_result_markdown(&self, run_id: &str, markdown: &str) -> Result<()> {
         use schema::runs;
         diesel::update(runs::table.find(run_id))
@@ -1896,14 +1879,6 @@ impl Store {
             ))
             .execute(&mut *self.conn())?;
         Ok(())
-    }
-
-    pub fn submission_handle(&self, run_id: &str) -> Result<Option<String>> {
-        match std::fs::read_to_string(self.run_artifact_path(SUBMISSION_HANDLE, run_id)) {
-            Ok(json) => Ok(Some(json)),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error.into()),
-        }
     }
 
     pub fn set_backend_json(&self, run_id: &str, backend_json: &str) -> Result<()> {
@@ -6812,11 +6787,6 @@ pub fn last_error(log: &str) -> Option<&str> {
         NAMES.iter().any(|name| lower.contains(name))
     })
 }
-
-const SELECT_RUN: &str = "SELECT id, experiment_id, project_id, status, backend_json, command,
-                                 created_at, updated_at, ended_at, exit_code,
-                                 commit_sha, result_markdown, cancel_requested,
-                                 chat_session_id, cancel_reason FROM runs";
 
 const UNSETTLED_RUN: &str = "(status NOT IN ('done', 'failed', 'cancelled', 'lost')
      OR cancel_unconfirmed IS NOT NULL
