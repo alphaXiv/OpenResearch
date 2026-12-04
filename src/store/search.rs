@@ -1,7 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
+use diesel::prelude::*;
+use diesel::sql_types::{BigInt, Bool, Nullable, Text};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -128,65 +129,62 @@ pub(crate) struct SearchHit {
     pub(crate) snippet: String,
 }
 
-impl Store {
-    pub(crate) fn backfill_chat_search(&self) -> Result<bool> {
-        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
-        let through: Option<i64> = tx
-            .query_row(
-                "SELECT through_rowid FROM chat_search_backfill WHERE id = 1",
-                [],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let Some(through) = through else {
-            return Ok(false);
-        };
-        let end: Option<i64> = tx.query_row(
-            "WITH pending AS (
-                SELECT rowid, octet_length(parts_json) AS bytes FROM chat_messages
-                WHERE rowid > ?1 ORDER BY rowid LIMIT 100
-             ), bounded AS (
-                SELECT rowid, sum(bytes) OVER (ORDER BY rowid) AS total FROM pending
-             ) SELECT coalesce(max(CASE WHEN total <= 131072 THEN rowid END), min(rowid)) FROM bounded",
-            [through], |row| row.get(0),
-        )?;
-        if let Some(end) = end {
-            tx.execute(
-                "DELETE FROM chat_search WHERE rowid > ?1 AND rowid <= ?2",
-                params![through, end],
-            )?;
-            tx.execute(
-                "INSERT INTO chat_search(rowid, text)
-                 SELECT t.message_rowid, t.text
-                 FROM chat_search_text t
-                 JOIN chat_messages m ON m.rowid = t.message_rowid
-                 WHERE t.message_rowid > ?1 AND t.message_rowid <= ?2
-                   AND (m.role != 'assistant' OR m.completed_at IS NOT NULL)",
-                params![through, end],
-            )?;
-            tx.execute(
-                "UPDATE chat_search_backfill SET through_rowid = ?1 WHERE id = 1",
-                [end],
-            )?;
-        } else {
-            tx.execute("DELETE FROM chat_search_backfill", [])?;
-            let version: i64 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-            tx.pragma_update(None, "user_version", version.max(2))?;
-        }
-        tx.commit()?;
-        Ok(end.is_some())
-    }
+#[derive(QueryableByName)]
+struct Bounds {
+    #[diesel(sql_type = Nullable<BigInt>)]
+    lower: Option<i64>,
+    #[diesel(sql_type = Nullable<BigInt>)]
+    upper: Option<i64>,
+}
 
+#[derive(QueryableByName)]
+struct Candidate {
+    #[diesel(sql_type = BigInt)]
+    rowid: i64,
+    #[diesel(sql_type = Text)]
+    id: String,
+    #[diesel(sql_type = Text)]
+    session_id: String,
+    #[diesel(sql_type = Text)]
+    project_id: String,
+    #[diesel(sql_type = Text)]
+    role: String,
+    #[diesel(sql_type = BigInt)]
+    created_at: i64,
+    #[diesel(sql_type = Nullable<Text>)]
+    title: Option<String>,
+    #[diesel(sql_type = Bool)]
+    archived: bool,
+}
+
+#[derive(QueryableByName)]
+struct SearchPart {
+    #[diesel(sql_type = Text)]
+    text: String,
+    #[diesel(sql_type = Nullable<Text>)]
+    part_id: Option<String>,
+    #[diesel(sql_type = Nullable<Text>)]
+    spawn_part_id: Option<String>,
+}
+
+#[derive(QueryableByName)]
+struct BranchMessage {
+    #[diesel(sql_type = Text)]
+    id: String,
+}
+
+impl Store {
     pub(crate) fn search_chat_messages(&self, query: &SearchQuery) -> Result<SearchPage> {
-        let snapshot = self.conn.unchecked_transaction()?;
+        self.conn()
+            .transaction(|snapshot| search_chat_messages(snapshot, query))
+    }
+}
+
+fn search_chat_messages(snapshot: &mut SqliteConnection, query: &SearchQuery) -> Result<SearchPage> {
         let mut page = SearchPage {
             hits: Vec::new(),
             cursor: None,
-            indexing: snapshot.query_row(
-                "SELECT EXISTS(SELECT 1 FROM chat_search_backfill)",
-                [],
-                |row| row.get(0),
-            )?,
+            indexing: false,
             requires_longer_query: false,
         };
         if query.terms.is_empty() {
@@ -217,12 +215,13 @@ impl Store {
             (i64::MIN, i64::MAX)
         } else {
             let sql = format!(
-                "SELECT min(m.rowid), max(m.rowid) FROM chat_messages m
+                "SELECT min(m.rowid) AS lower, max(m.rowid) AS upper FROM chat_messages m
                  JOIN chat_sessions s ON s.id = m.session_id WHERE {scope_column} = ?1"
             );
-            let bounds: (Option<i64>, Option<i64>) =
-                snapshot.query_row(&sql, [scope_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
-            let (Some(lower), Some(upper)) = bounds else {
+            let bounds = diesel::sql_query(sql)
+                .bind::<Nullable<Text>, _>(scope_id)
+                .get_result::<Bounds>(snapshot)?;
+            let (Some(lower), Some(upper)) = (bounds.lower, bounds.upper) else {
                 return Ok(page);
             };
             (lower, upper)
@@ -237,52 +236,45 @@ impl Store {
             )
         };
         let sql = format!(
-            "SELECT m.rowid, m.id, m.session_id, s.project_id, m.role, m.created_at, s.title, s.archived
+            "SELECT m.rowid AS rowid, m.id AS id, m.session_id AS session_id, s.project_id AS project_id, m.role AS role, m.created_at AS created_at, s.title AS title, s.archived AS archived
              FROM {source} JOIN chat_sessions s ON s.id = m.session_id
              WHERE {predicate} AND {scope_column} IS ?2
                AND {order} >= ?3 AND {order} <= ?4
              ORDER BY {order} DESC LIMIT ?5"
         );
         let streaming_sql = format!(
-            "SELECT m.rowid, m.id, m.session_id, s.project_id, m.role, m.created_at, s.title, s.archived
+            "SELECT m.rowid AS rowid, m.id AS id, m.session_id AS session_id, s.project_id AS project_id, m.role AS role, m.created_at AS created_at, s.title AS title, s.archived AS archived
              FROM chat_messages m JOIN chat_sessions s ON s.id = m.session_id
              WHERE m.role = 'assistant' AND m.completed_at IS NULL
                AND {scope_column} IS ?1
                AND m.rowid >= ?2 AND m.rowid <= ?3
              ORDER BY m.rowid DESC LIMIT ?4"
         );
-        let mut statement = snapshot.prepare(&sql)?;
-        let mut streaming_statement = (!scan)
-            .then(|| snapshot.prepare(&streaming_sql))
-            .transpose()?;
-        let mut text_statement = snapshot.prepare(
-            "SELECT text, part_id, spawn_part_id FROM chat_search_parts WHERE message_rowid = ?1",
-        )?;
         let mut after = query.after.clone();
         let mut last_hit = None;
         let mut branches: HashMap<String, HashSet<String>> = HashMap::new();
         let batch_size = query.limit + 1;
-        let map_row = |row: &rusqlite::Row<'_>, unindexed: bool| {
-            Ok((
+        let map_row = |row: Candidate, unindexed: bool| {
+            (
                 SearchCursor {
-                    rowid: row.get(0)?,
+                    rowid: row.rowid,
                     fingerprint: query.fingerprint.clone(),
                 },
                 SearchHit {
-                    message_id: row.get(1)?,
+                    message_id: row.id,
                     part_id: None,
                     spawn_part_id: None,
-                    session_id: row.get(2)?,
-                    project_id: row.get(3)?,
-                    role: row.get(4)?,
-                    created_at: row.get(5)?,
-                    chat_title: row.get(6)?,
-                    archived: row.get(7)?,
+                    session_id: row.session_id,
+                    project_id: row.project_id,
+                    role: row.role,
+                    created_at: row.created_at,
+                    chat_title: row.title,
+                    archived: row.archived,
                     on_active_branch: false,
                     snippet: String::new(),
                 },
                 unindexed,
-            ))
+            )
         };
         'pages: loop {
             if after.as_ref().is_some_and(|cursor| cursor.rowid <= lower) {
@@ -291,19 +283,27 @@ impl Store {
             let upper = after
                 .as_ref()
                 .map_or(upper, |cursor| upper.min(cursor.rowid - 1));
-            let mut candidates = statement
-                .query_map(
-                    params![expression, scope_id, lower, upper, batch_size],
-                    |row| map_row(row, scan),
-                )?
-                .collect::<std::result::Result<Vec<_>, _>>()?;
+            let mut candidates = diesel::sql_query(&sql)
+                .bind::<Text, _>(&expression)
+                .bind::<Nullable<Text>, _>(scope_id)
+                .bind::<BigInt, _>(lower)
+                .bind::<BigInt, _>(upper)
+                .bind::<BigInt, _>(batch_size as i64)
+                .load::<Candidate>(snapshot)?
+                .into_iter()
+                .map(|row| map_row(row, scan))
+                .collect::<Vec<_>>();
             let mut has_more = candidates.len() == batch_size;
-            if let Some(streaming) = streaming_statement.as_mut() {
-                let extra = streaming
-                    .query_map(params![scope_id, lower, upper, batch_size], |row| {
-                        map_row(row, true)
-                    })?
-                    .collect::<std::result::Result<Vec<_>, _>>()?;
+            if !scan {
+                let extra = diesel::sql_query(&streaming_sql)
+                    .bind::<Nullable<Text>, _>(scope_id)
+                    .bind::<BigInt, _>(lower)
+                    .bind::<BigInt, _>(upper)
+                    .bind::<BigInt, _>(batch_size as i64)
+                    .load::<Candidate>(snapshot)?
+                    .into_iter()
+                    .map(|row| map_row(row, true))
+                    .collect::<Vec<_>>();
                 has_more |= extra.len() == batch_size;
                 if !extra.is_empty() {
                     candidates.extend(extra);
@@ -318,15 +318,14 @@ impl Store {
             }
             for (cursor, mut hit, unindexed) in candidates {
                 after = Some(cursor.clone());
-                let parts = text_statement
-                    .query_map([cursor.rowid], |row| {
-                        Ok((
-                            row.get::<_, String>(0)?,
-                            row.get::<_, Option<String>>(1)?,
-                            row.get::<_, Option<String>>(2)?,
-                        ))
-                    })?
-                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                let parts: Vec<_> = diesel::sql_query(
+                    "SELECT text, part_id, spawn_part_id FROM chat_search_parts WHERE message_rowid = ?1",
+                )
+                .bind::<BigInt, _>(cursor.rowid)
+                .load::<SearchPart>(snapshot)?
+                .into_iter()
+                .map(|part| (part.text, part.part_id, part.spawn_part_id))
+                .collect();
                 let text = parts
                     .iter()
                     .map(|part| part.0.as_str())
@@ -359,7 +358,7 @@ impl Store {
                     hit.spawn_part_id.clone_from(&part.2);
                 }
                 if !branches.contains_key(&hit.session_id) {
-                    let mut stmt = snapshot.prepare(
+                    let ids = diesel::sql_query(
                         "WITH RECURSIVE branch(id, parent_id) AS (
                             SELECT id, parent_id FROM chat_messages WHERE session_id = ?1 AND id = coalesce(
                                 (SELECT active_leaf_id FROM chat_sessions WHERE id = ?1),
@@ -367,10 +366,12 @@ impl Store {
                             UNION
                             SELECT m.id, m.parent_id FROM chat_messages m JOIN branch b ON m.id = b.parent_id WHERE m.session_id = ?1
                          ) SELECT id FROM branch"
-                    )?;
-                    let ids = stmt
-                        .query_map([&hit.session_id], |row| row.get::<_, String>(0))?
-                        .collect::<std::result::Result<HashSet<_>, _>>()?;
+                    )
+                    .bind::<Text, _>(&hit.session_id)
+                    .load::<BranchMessage>(snapshot)?
+                    .into_iter()
+                    .map(|message| message.id)
+                    .collect::<HashSet<_>>();
                     branches.insert(hit.session_id.clone(), ids);
                 }
                 hit.on_active_branch = branches[&hit.session_id].contains(&hit.message_id);
@@ -386,7 +387,6 @@ impl Store {
             }
         }
         Ok(page)
-    }
 }
 
 fn snippet(text: &str, terms: &[String]) -> String {

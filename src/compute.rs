@@ -761,6 +761,8 @@ pub struct Submission {
     pub command: String,
     pub launch: LaunchSpec,
     pub monitor_config: Option<String>,
+    pub telemetry_identity: Option<crate::store::InvocationIdentity>,
+    pub telemetry_report: Option<(String, serde_json::Value)>,
 }
 
 pub async fn submit<F, Fut>(args: &crate::ExpRunArgs, insert: F) -> Result<String>
@@ -866,7 +868,6 @@ where
         .is_some_and(|seconds| seconds > 0);
     let monitor_config =
         crate::engine::rules::freeze(&experiment.id, settings.as_deref(), has_time_limit)?;
-    store.reserve_run_telemetry(&run_id, identity.as_ref(), report.as_ref())?;
     let branch = experiment.branch_name.clone();
     insert(Submission {
         run_id: run_id.clone(),
@@ -875,6 +876,8 @@ where
         command,
         launch,
         monitor_config,
+        telemetry_identity: identity,
+        telemetry_report: report,
     })
     .await?;
     if project.github_enabled() {

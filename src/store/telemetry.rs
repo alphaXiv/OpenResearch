@@ -1,5 +1,15 @@
-use super::*;
+use diesel::prelude::*;
+use diesel::sql_types::{BigInt, Bool, Jsonb, Nullable, Text};
+use diesel::OptionalExtension;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::schema::{
+    chat_sessions, chat_turns, chat_usage_executions, chat_usage_samples,
+    native_invocation_identities, native_usage_baselines, native_usage_totals, runs,
+    telemetry_pending_events,
+};
+use super::*;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -92,7 +102,7 @@ pub(crate) enum SampleCost<'a> {
 /// A chat's cost per currency: its turns' samples, then those of Codex sub-agents that outlived
 /// their turn under a `codex-late:<chat>:` turn of their own. Each arm reaches the samples
 /// through an index; an OR across both would scan the whole ledger.
-const CHAT_COST: &str = "SELECT cost_currency, SUM(cost_micros) FROM (
+const CHAT_COST: &str = "SELECT cost_currency, SUM(cost_micros) AS micros FROM (
          SELECT s.cost_currency, s.cost_micros FROM chat_turns t
          JOIN chat_usage_executions u ON u.turn_id = t.id
          JOIN chat_usage_samples s ON s.execution_id = u.execution_id
@@ -177,14 +187,77 @@ fn chat_attribution(
     }
 }
 
+#[derive(QueryableByName)]
+struct SampleRest {
+    #[diesel(sql_type = Text)]
+    rest: String,
+}
+
+#[derive(QueryableByName)]
+struct TerminalTurn {
+    #[diesel(sql_type = Text)]
+    id: String,
+    #[diesel(sql_type = Text)]
+    state: String,
+}
+
+#[derive(QueryableByName)]
+struct UsageTurn {
+    #[diesel(sql_type = Text)]
+    turn_id: String,
+}
+
+#[derive(QueryableByName)]
+struct ExecutionSample {
+    #[diesel(sql_type = Nullable<Text>)]
+    model: Option<String>,
+    #[diesel(sql_type = Nullable<Text>)]
+    provider: Option<String>,
+    #[diesel(sql_type = Jsonb)]
+    usage_json: Value,
+    #[diesel(sql_type = Bool)]
+    complete: bool,
+    #[diesel(sql_type = Nullable<Jsonb>)]
+    identity_json: Option<Value>,
+}
+
+#[derive(QueryableByName)]
+struct PendingEvent {
+    #[diesel(sql_type = Text)]
+    event_id: String,
+    #[diesel(sql_type = Jsonb)]
+    payload_json: Value,
+}
+
+#[derive(QueryableByName)]
+struct CurrencyCost {
+    #[diesel(sql_type = Text)]
+    cost_currency: String,
+    #[diesel(sql_type = BigInt)]
+    micros: i64,
+}
+
+#[derive(QueryableByName)]
+struct ReportedModel {
+    #[diesel(sql_type = Text)]
+    harness: String,
+    #[diesel(sql_type = Text)]
+    model: String,
+}
+
 impl Store {
     pub(crate) fn native_invocation_identity(
         &self,
         harness: &str,
         call_id: &str,
     ) -> Result<Option<InvocationIdentity>> {
-        let json: Option<String> = self.conn.query_row("SELECT identity_json FROM native_invocation_identities WHERE harness = ?1 AND call_id = ?2", params![harness, call_id], |row| row.get(0)).optional()?;
-        json.map(|json| serde_json::from_str(&json).map_err(Into::into))
+        let json: Option<Value> = native_invocation_identities::table
+            .filter(native_invocation_identities::harness.eq(harness))
+            .filter(native_invocation_identities::call_id.eq(call_id))
+            .select(native_invocation_identities::identity_json)
+            .first(&mut *self.conn())
+            .optional()?;
+        json.map(|json| serde_json::from_value(json).map_err(Into::into))
             .transpose()
     }
 
@@ -194,12 +267,15 @@ impl Store {
         session_id: &str,
         since: i64,
     ) -> Result<Vec<String>> {
-        let mut rows = self.conn.prepare("SELECT identity_json FROM native_invocation_identities WHERE harness = ?1 AND session_id = ?2 AND created_at >= ?3")?;
+        let rows: Vec<Value> = native_invocation_identities::table
+            .filter(native_invocation_identities::harness.eq(harness))
+            .filter(native_invocation_identities::session_id.eq(session_id))
+            .filter(native_invocation_identities::created_at.ge(since))
+            .select(native_invocation_identities::identity_json)
+            .load(&mut *self.conn())?;
         let mut models = std::collections::BTreeSet::new();
-        for json in rows.query_map(params![harness, session_id, since], |row| {
-            row.get::<_, String>(0)
-        })? {
-            models.insert(serde_json::from_str::<InvocationIdentity>(&json?)?.model);
+        for json in rows {
+            models.insert(serde_json::from_value::<InvocationIdentity>(json)?.model);
         }
         Ok(models.into_iter().collect())
     }
@@ -212,9 +288,34 @@ impl Store {
     ) -> Result<()> {
         identity.validate()?;
         let tx = self.begin_immediate()?;
-        let owner: Option<String> = self.conn.query_row("SELECT id FROM chat_sessions WHERE harness = ?1 AND (id = ?2 OR native_session_id = ?2)", params![identity.harness, session_id], |row| row.get(0)).optional()?;
+        let owner: Option<String> = match session_id {
+            Some(session_id) => chat_sessions::table
+                .filter(chat_sessions::harness.eq(&identity.harness))
+                .filter(
+                    chat_sessions::id
+                        .eq(session_id)
+                        .or(chat_sessions::native_session_id.eq(session_id)),
+                )
+                .select(chat_sessions::id)
+                .first(&mut *self.conn())
+                .optional()?,
+            None => None,
+        };
         self.prune_unowned_invocations()?;
-        self.conn.execute("INSERT INTO native_invocation_identities (harness, call_id, identity_json, session_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(harness, call_id) DO NOTHING", params![identity.harness, call_id, serde_json::to_string(identity)?, owner, now_ms()])?;
+        diesel::insert_into(native_invocation_identities::table)
+            .values((
+                native_invocation_identities::harness.eq(&identity.harness),
+                native_invocation_identities::call_id.eq(call_id),
+                native_invocation_identities::identity_json.eq(serde_json::to_value(identity)?),
+                native_invocation_identities::session_id.eq(owner),
+                native_invocation_identities::created_at.eq(now_ms()),
+            ))
+            .on_conflict((
+                native_invocation_identities::harness,
+                native_invocation_identities::call_id,
+            ))
+            .do_nothing()
+            .execute(&mut *self.conn())?;
         if self
             .native_invocation_identity(&identity.harness, call_id)?
             .as_ref()
@@ -233,15 +334,34 @@ impl Store {
     ) -> Result<()> {
         identity.validate()?;
         self.prune_unowned_invocations()?;
-        self.conn.execute("INSERT INTO native_invocation_identities (harness, call_id, identity_json, session_id, created_at) VALUES (?1, ?2, ?3, NULL, ?4) ON CONFLICT(harness, call_id) DO UPDATE SET identity_json = excluded.identity_json", params![identity.harness, call_id, serde_json::to_string(identity)?, now_ms()])?;
+        let json = serde_json::to_value(identity)?;
+        diesel::insert_into(native_invocation_identities::table)
+            .values((
+                native_invocation_identities::harness.eq(&identity.harness),
+                native_invocation_identities::call_id.eq(call_id),
+                native_invocation_identities::identity_json.eq(&json),
+                native_invocation_identities::session_id.eq(None::<String>),
+                native_invocation_identities::created_at.eq(now_ms()),
+            ))
+            .on_conflict((
+                native_invocation_identities::harness,
+                native_invocation_identities::call_id,
+            ))
+            .do_update()
+            .set(native_invocation_identities::identity_json.eq(&json))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     fn prune_unowned_invocations(&self) -> Result<()> {
-        self.conn.execute(
-            "DELETE FROM native_invocation_identities WHERE session_id IS NULL AND created_at < ?1",
-            [now_ms() - 7 * 24 * 60 * 60 * 1000],
-        )?;
+        diesel::delete(
+            native_invocation_identities::table
+                .filter(native_invocation_identities::session_id.is_null())
+                .filter(
+                    native_invocation_identities::created_at.lt(now_ms() - 7 * 24 * 60 * 60 * 1000),
+                ),
+        )
+        .execute(&mut *self.conn())?;
         Ok(())
     }
 
@@ -249,27 +369,30 @@ impl Store {
         &self,
         run_id: &str,
         identity: Option<&InvocationIdentity>,
-        report: Option<&(String, serde_json::Value)>,
+        report: Option<&(String, Value)>,
     ) -> Result<()> {
-        if let Some(identity) = identity {
-            identity.validate()?;
-        }
-        self.conn.execute("INSERT INTO run_telemetry (run_id, identity_json, report_json) VALUES (?1, ?2, ?3) ON CONFLICT(run_id) DO NOTHING", params![run_id, identity.map(serde_json::to_string).transpose()?, report.map(|(_, payload)| serde_json::to_string(payload)).transpose()?])?;
+        diesel::update(
+            runs::table
+                .filter(runs::id.eq(run_id))
+                .filter(runs::telemetry_identity.is_null())
+                .filter(runs::telemetry_report.is_null()),
+        )
+        .set((
+            runs::telemetry_identity.eq(identity.map(serde_json::to_value).transpose()?),
+            runs::telemetry_report.eq(report.map(|(_, payload)| payload)),
+        ))
+        .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub(super) fn stage_run_terminal(&self, run_id: &str, status: RunStatus) -> Result<()> {
-        let report: Option<String> = self
-            .conn
-            .query_row(
-                "SELECT report_json FROM run_telemetry WHERE run_id = ?1",
-                [run_id],
-                |row| row.get(0),
-            )
+        let report: Option<Value> = runs::table
+            .filter(runs::id.eq(run_id))
+            .select(runs::telemetry_report)
+            .first::<Option<Value>>(&mut *self.conn())
             .optional()?
             .flatten();
-        if let Some(report) = report {
-            let mut payload: serde_json::Value = serde_json::from_str(&report)?;
+        if let Some(mut payload) = report {
             payload["events"][0]["properties"]["status"] = serde_json::json!(status.as_str());
             payload["events"][0]["occurredAt"] =
                 serde_json::json!(crate::telemetry::iso8601_utc(now_ms()));
@@ -288,16 +411,29 @@ impl Store {
         native_scope: &str,
         native_turn: &str,
     ) -> Result<Option<CumulativeBaseline>> {
-        let shared: Option<String> = self.conn.query_row("SELECT totals_json FROM native_usage_baselines WHERE execution_id = ?1 AND prefix = ?2", params![harness, format!("cumulative:{native_scope}:{native_turn}")], |row| row.get(0)).optional()?.flatten();
+        let shared: Option<Value> = native_usage_baselines::table
+            .filter(native_usage_baselines::execution_id.eq(harness))
+            .filter(
+                native_usage_baselines::prefix
+                    .eq(format!("cumulative:{native_scope}:{native_turn}")),
+            )
+            .select(native_usage_baselines::totals_json)
+            .first::<Option<Value>>(&mut *self.conn())
+            .optional()?
+            .flatten();
         if let Some(json) = shared {
-            return Ok(Some(serde_json::from_str(&json)?));
+            return Ok(Some(serde_json::from_value(json)?));
         }
         let ids = format!("{native_scope}:{native_turn}:");
-        let mut stmt = self.conn.prepare("SELECT substr(sample_id, length(?2) + 1) FROM chat_usage_samples WHERE harness = ?1 AND substr(sample_id, 1, length(?2)) = ?2")?;
+        let rows = diesel::sql_query(
+            "SELECT substr(sample_id, length(?2) + 1) AS rest FROM chat_usage_samples WHERE harness = ?1 AND substr(sample_id, 1, length(?2)) = ?2",
+        )
+        .bind::<Text, _>(harness)
+        .bind::<Text, _>(ids)
+        .load::<SampleRest>(&mut *self.conn())?;
         let mut latest: Option<CumulativeBaseline> = None;
-        for rest in stmt.query_map(params![harness, ids], |row| row.get::<_, String>(0))? {
-            let rest = rest?;
-            let Some((generation, total)) = rest.split_once(':') else {
+        for row in rows {
+            let Some((generation, total)) = row.rest.split_once(':') else {
                 continue;
             };
             let recorded = CumulativeBaseline {
@@ -324,6 +460,43 @@ impl Store {
         Ok(self
             .cumulative_baseline(harness, native_scope, native_turn)?
             .is_some_and(|baseline| &baseline.usage == total))
+    }
+
+    fn mark_sample_complete(&self, execution_id: &str, sample_id: &str, complete: bool) -> Result<()> {
+        diesel::update(
+            chat_usage_samples::table
+                .filter(chat_usage_samples::execution_id.eq(execution_id))
+                .filter(chat_usage_samples::sample_id.eq(sample_id)),
+        )
+        .set(chat_usage_samples::complete.eq(complete))
+        .execute(&mut *self.conn())?;
+        Ok(())
+    }
+
+    fn save_native_baseline(&self, execution_id: &str, prefix: &str, totals: &Value) -> Result<()> {
+        diesel::insert_into(native_usage_baselines::table)
+            .values((
+                native_usage_baselines::execution_id.eq(execution_id),
+                native_usage_baselines::prefix.eq(prefix),
+                native_usage_baselines::totals_json.eq(totals),
+            ))
+            .on_conflict((
+                native_usage_baselines::execution_id,
+                native_usage_baselines::prefix,
+            ))
+            .do_update()
+            .set(native_usage_baselines::totals_json.eq(totals))
+            .execute(&mut *self.conn())?;
+        Ok(())
+    }
+
+    fn usage_execution_active(&self, execution_id: &str) -> Result<bool> {
+        Ok(diesel::select(diesel::dsl::exists(
+            chat_usage_executions::table
+                .filter(chat_usage_executions::execution_id.eq(execution_id))
+                .filter(chat_usage_executions::outcome.is_null()),
+        ))
+        .get_result(&mut *self.conn())?)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -388,13 +561,17 @@ impl Store {
                 &delta,
                 SampleCost::Unreported { one_request },
             )?;
-            tx.execute("UPDATE chat_usage_samples SET complete = ?3 WHERE execution_id = ?1 AND sample_id = ?2", params![execution_id, sample_id, delta.input_tokens.is_some() && delta.output_tokens.is_some()])?;
+            self.mark_sample_complete(
+                execution_id,
+                &sample_id,
+                delta.input_tokens.is_some() && delta.output_tokens.is_some(),
+            )?;
         }
         let baseline = CumulativeBaseline {
             usage: total.clone(),
             generation,
         };
-        tx.execute("INSERT INTO native_usage_baselines (execution_id, prefix, totals_json) VALUES (?1, ?2, ?3) ON CONFLICT(execution_id, prefix) DO UPDATE SET totals_json = excluded.totals_json", params![harness, prefix, serde_json::to_string(&baseline)?])?;
+        self.save_native_baseline(harness, &prefix, &serde_json::to_value(&baseline)?)?;
         tx.commit()?;
         Ok(())
     }
@@ -406,12 +583,28 @@ impl Store {
         harness: &str,
         native_scope: Option<&str>,
     ) -> Result<()> {
-        let baseline: Option<String> = if let Some(scope) = native_scope {
-            self.conn.query_row("SELECT totals_json FROM native_usage_totals WHERE harness = ?1 AND native_scope = ?2", params![harness, scope], |row| row.get(0)).optional()?
+        let baseline: Option<Value> = if let Some(scope) = native_scope {
+            native_usage_totals::table
+                .filter(native_usage_totals::harness.eq(harness))
+                .filter(native_usage_totals::native_scope.eq(scope))
+                .select(native_usage_totals::totals_json)
+                .first(&mut *self.conn())
+                .optional()?
         } else {
-            Some("{}".into())
+            Some(serde_json::json!({}))
         };
-        self.conn.execute("INSERT INTO native_usage_baselines (execution_id, prefix, totals_json) VALUES (?1, ?2, ?3) ON CONFLICT(execution_id, prefix) DO NOTHING", params![execution_id, prefix, baseline])?;
+        diesel::insert_into(native_usage_baselines::table)
+            .values((
+                native_usage_baselines::execution_id.eq(execution_id),
+                native_usage_baselines::prefix.eq(prefix),
+                native_usage_baselines::totals_json.eq(baseline),
+            ))
+            .on_conflict((
+                native_usage_baselines::execution_id,
+                native_usage_baselines::prefix,
+            ))
+            .do_nothing()
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
@@ -427,8 +620,14 @@ impl Store {
             usage.validate()?;
         }
         let tx = self.begin()?;
-        let active: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM chat_usage_executions WHERE execution_id = ?1 AND outcome IS NULL)", [execution_id], |row| row.get(0))?;
-        let baseline: Option<String> = tx.query_row("SELECT totals_json FROM native_usage_baselines WHERE execution_id = ?1 AND prefix = ?2", params![execution_id, prefix], |row| row.get(0)).optional()?.flatten();
+        let active = self.usage_execution_active(execution_id)?;
+        let baseline: Option<Value> = native_usage_baselines::table
+            .filter(native_usage_baselines::execution_id.eq(execution_id))
+            .filter(native_usage_baselines::prefix.eq(prefix))
+            .select(native_usage_baselines::totals_json)
+            .first::<Option<Value>>(&mut *self.conn())
+            .optional()?
+            .flatten();
         let totals: std::collections::BTreeMap<_, _> = samples
             .iter()
             .map(|(model, _, usage, cost)| {
@@ -444,7 +643,7 @@ impl Store {
         if active && !samples.is_empty() {
             if let Some(baseline) = baseline {
                 let mut baseline: std::collections::BTreeMap<String, NativeTotal> =
-                    serde_json::from_str(&baseline)?;
+                    serde_json::from_value(baseline)?;
                 let reset = samples.iter().any(|(model, _, usage, _)| {
                     baseline.get(model).map(|total| &total.usage).is_some_and(|previous| {
                         matches!((usage.input_tokens, previous.input_tokens), (Some(now), Some(before)) if now < before)
@@ -453,11 +652,25 @@ impl Store {
                 });
                 if reset {
                     baseline.clear();
-                    tx.execute("UPDATE native_usage_baselines SET totals_json = '{}' WHERE execution_id = ?1 AND prefix = ?2", params![execution_id, prefix])?;
+                    diesel::update(
+                        native_usage_baselines::table
+                            .filter(native_usage_baselines::execution_id.eq(execution_id))
+                            .filter(native_usage_baselines::prefix.eq(prefix)),
+                    )
+                    .set(native_usage_baselines::totals_json.eq(serde_json::json!({})))
+                    .execute(&mut *self.conn())?;
                 }
                 let models: Vec<_> = samples.iter().map(|(model, _, _, _)| model).collect();
-                tx.execute("DELETE FROM chat_usage_samples WHERE execution_id = ?1 AND substr(sample_id, 1, length(?2)) = ?2 AND (model IS NULL OR model IN (SELECT value FROM json_each(?3)))", params![execution_id, prefix, serde_json::to_string(&models)?])?;
-                tx.execute("UPDATE chat_usage_samples SET usage_json = ?3, complete = 0, cost_micros = NULL, cost_currency = NULL WHERE execution_id = ?1 AND substr(sample_id, 1, length(?2)) = ?2", params![execution_id, prefix, serde_json::to_string(&TokenUsage::default())?])?;
+                diesel::sql_query("DELETE FROM chat_usage_samples WHERE execution_id = ?1 AND substr(sample_id, 1, length(?2)) = ?2 AND (model IS NULL OR model IN (SELECT value FROM json_each(?3)))")
+                    .bind::<Text, _>(execution_id)
+                    .bind::<Text, _>(prefix)
+                    .bind::<Text, _>(serde_json::to_string(&models)?)
+                    .execute(&mut *self.conn())?;
+                diesel::sql_query("UPDATE chat_usage_samples SET usage_json = jsonb(?3), complete = 0, cost_micros = NULL, cost_currency = NULL WHERE execution_id = ?1 AND substr(sample_id, 1, length(?2)) = ?2")
+                    .bind::<Text, _>(execution_id)
+                    .bind::<Text, _>(prefix)
+                    .bind::<Text, _>(serde_json::to_string(&TokenUsage::default())?)
+                    .execute(&mut *self.conn())?;
                 for (model, provider, usage, cost) in samples {
                     let zero = NativeTotal {
                         usage: TokenUsage {
@@ -511,10 +724,24 @@ impl Store {
                             None => SampleCost::Unreported { one_request: false },
                         },
                     )?;
-                    tx.execute("UPDATE chat_usage_samples SET complete = ?3 WHERE execution_id = ?1 AND sample_id = ?2", params![execution_id, sample_id, delta.input_tokens.is_some() && delta.output_tokens.is_some()])?;
+                    self.mark_sample_complete(
+                        execution_id,
+                        &sample_id,
+                        delta.input_tokens.is_some() && delta.output_tokens.is_some(),
+                    )?;
                 }
             }
-            tx.execute("INSERT INTO native_usage_totals (harness, native_scope, totals_json) VALUES (?1, ?2, ?3) ON CONFLICT(harness, native_scope) DO UPDATE SET totals_json = excluded.totals_json", params![harness, native_scope, serde_json::to_string(&totals)?])?;
+            let totals = serde_json::to_value(&totals)?;
+            diesel::insert_into(native_usage_totals::table)
+                .values((
+                    native_usage_totals::harness.eq(harness),
+                    native_usage_totals::native_scope.eq(native_scope),
+                    native_usage_totals::totals_json.eq(&totals),
+                ))
+                .on_conflict((native_usage_totals::harness, native_usage_totals::native_scope))
+                .do_update()
+                .set(native_usage_totals::totals_json.eq(&totals))
+                .execute(&mut *self.conn())?;
         }
         tx.commit()?;
         Ok(())
@@ -526,21 +753,30 @@ impl Store {
         turn_id: &str,
         harness: &str,
     ) -> Result<()> {
-        self.conn.execute("INSERT INTO chat_usage_executions (execution_id, turn_id, harness, report_id, suppressed) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(execution_id) DO NOTHING", params![execution_id, turn_id, harness, uuid::Uuid::new_v4().to_string(), !crate::telemetry::accounting_reports_enabled()])?;
+        diesel::insert_into(chat_usage_executions::table)
+            .values((
+                chat_usage_executions::execution_id.eq(execution_id),
+                chat_usage_executions::turn_id.eq(turn_id),
+                chat_usage_executions::harness.eq(harness),
+                chat_usage_executions::report_id.eq(uuid::Uuid::new_v4().to_string()),
+                chat_usage_executions::suppressed
+                    .eq(!crate::telemetry::accounting_reports_enabled()),
+            ))
+            .on_conflict(chat_usage_executions::execution_id)
+            .do_nothing()
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
-    pub(crate) fn recover_terminal_usage(&self) -> Result<()> {
-        let mut stmt = self.conn.prepare("SELECT DISTINCT t.id, t.state FROM chat_usage_executions u JOIN chat_turns t ON t.id = u.turn_id WHERE u.outcome IS NULL AND t.state IN ('completed', 'failed', 'interrupted') AND NOT EXISTS (SELECT 1 FROM chat_turn_leases l WHERE l.chat_session_id = t.session_id)")?;
-        let rows = stmt
-            .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        for (turn_id, state) in rows {
+    pub(crate) fn recover_terminal_usage(&self, held: &[String]) -> Result<()> {
+        let leased = serde_json::to_string(&self.leased_chats(held)?)?;
+        let rows = diesel::sql_query("SELECT DISTINCT t.id, t.state FROM chat_usage_executions u JOIN chat_turns t ON t.id = u.turn_id WHERE u.outcome IS NULL AND t.state IN ('completed', 'failed', 'interrupted') AND t.session_id NOT IN (SELECT value FROM json_each(?1))")
+            .bind::<Text, _>(leased)
+            .load::<TerminalTurn>(&mut *self.conn())?;
+        for turn in rows {
             self.finalize_turn_usage(
-                &turn_id,
-                match state.as_str() {
+                &turn.id,
+                match turn.state.as_str() {
                     "completed" => "done",
                     "interrupted" => "cancelled",
                     _ => "failed",
@@ -551,53 +787,47 @@ impl Store {
     }
 
     pub(crate) fn finalize_usage_turns(&self, turn_prefix: &str, outcome: &str) -> Result<()> {
-        let turns: Vec<String> = self
-            .conn
-            .prepare("SELECT DISTINCT turn_id FROM chat_usage_executions WHERE outcome IS NULL AND substr(turn_id, 1, length(?1)) = ?1")?
-            .query_map([turn_prefix], |row| row.get(0))?
-            .collect::<std::result::Result<_, _>>()?;
+        let turns = diesel::sql_query("SELECT DISTINCT turn_id FROM chat_usage_executions WHERE outcome IS NULL AND substr(turn_id, 1, length(?1)) = ?1")
+            .bind::<Text, _>(turn_prefix)
+            .load::<UsageTurn>(&mut *self.conn())?;
         for turn in turns {
-            self.finalize_turn_usage(&turn, outcome)?;
+            self.finalize_turn_usage(&turn.turn_id, outcome)?;
         }
         Ok(())
     }
 
     pub(crate) fn finalize_turn_usage(&self, turn_id: &str, outcome: &str) -> Result<()> {
-        let mut stmt = self.conn.prepare("SELECT execution_id, harness, report_id, suppressed FROM chat_usage_executions WHERE turn_id = ?1 AND outcome IS NULL")?;
-        let rows = stmt
-            .query_map([turn_id], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, bool>(3)?,
-                ))
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let rows: Vec<(String, String, String, bool)> = chat_usage_executions::table
+            .filter(chat_usage_executions::turn_id.eq(turn_id))
+            .filter(chat_usage_executions::outcome.is_null())
+            .select((
+                chat_usage_executions::execution_id,
+                chat_usage_executions::harness,
+                chat_usage_executions::report_id,
+                chat_usage_executions::suppressed,
+            ))
+            .load(&mut *self.conn())?;
         for (execution_id, harness, report_id, suppressed) in rows {
             let tx = self.begin_immediate()?;
-            let mut samples = self.conn.prepare("SELECT s.model, s.provider, s.usage_json, s.complete, n.identity_json FROM chat_usage_samples s LEFT JOIN native_invocation_identities n ON n.harness = s.harness AND n.call_id = s.sample_id WHERE s.execution_id = ?1 AND substr(s.sample_id, 1, 5) != 'cost:' ORDER BY s.sample_id")?;
+            let samples = diesel::sql_query("SELECT s.model, s.provider, s.usage_json, s.complete, n.identity_json FROM chat_usage_samples s LEFT JOIN native_invocation_identities n ON n.harness = s.harness AND n.call_id = s.sample_id WHERE s.execution_id = ?1 AND substr(s.sample_id, 1, 5) != 'cost:' ORDER BY s.sample_id")
+                .bind::<Text, _>(&execution_id)
+                .load::<ExecutionSample>(&mut *self.conn())?;
             let mut grouped = std::collections::BTreeMap::<
                 (Option<String>, Option<String>, [bool; 5]),
                 Vec<(TokenUsage, bool)>,
             >::new();
-            for row in samples.query_map([&execution_id], |row| {
-                Ok((
-                    row.get::<_, Option<String>>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, bool>(3)?,
-                    row.get::<_, Option<String>>(4)?,
-                ))
-            })? {
-                let (model, provider, json, complete, identity) = row?;
-                let identity: Option<InvocationIdentity> = identity
-                    .map(|json| serde_json::from_str(&json))
+            for sample in samples {
+                let identity: Option<InvocationIdentity> = sample
+                    .identity_json
+                    .map(serde_json::from_value)
                     .transpose()?;
-                let model =
-                    model.or_else(|| identity.as_ref().map(|identity| identity.model.clone()));
-                let provider = provider.or_else(|| identity.and_then(|identity| identity.provider));
-                let usage: TokenUsage = serde_json::from_str(&json)?;
+                let model = sample
+                    .model
+                    .or_else(|| identity.as_ref().map(|identity| identity.model.clone()));
+                let provider = sample
+                    .provider
+                    .or_else(|| identity.and_then(|identity| identity.provider));
+                let usage: TokenUsage = serde_json::from_value(sample.usage_json)?;
                 let measured = [
                     usage.input_tokens,
                     usage.output_tokens,
@@ -609,7 +839,7 @@ impl Store {
                 grouped
                     .entry((model, provider, measured))
                     .or_default()
-                    .push((usage, complete));
+                    .push((usage, sample.complete));
             }
             let measured: Vec<(Option<String>, Option<String>)> = grouped
                 .keys()
@@ -624,14 +854,12 @@ impl Store {
             if grouped.is_empty() {
                 grouped.insert((None, None, [false; 5]), Vec::new());
             }
-            let (delivery, chat): (Option<String>, Option<String>) = self
-                .conn
-                .query_row(
-                    "SELECT delivery_state, session_id FROM chat_turns WHERE id = ?1",
-                    [turn_id],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
+            let (delivery, chat): (Option<String>, Option<String>) = chat_turns::table
+                .filter(chat_turns::id.eq(turn_id))
+                .select((chat_turns::delivery_state, chat_turns::session_id))
+                .first::<(String, String)>(&mut *self.conn())
                 .optional()?
+                .map(|(delivery, chat)| (Some(delivery), Some(chat)))
                 .unwrap_or_default();
             let mut reports = Vec::new();
             if !suppressed {
@@ -701,7 +929,6 @@ impl Store {
                     }
                 }
             }
-            drop(samples);
             self.finalize_usage_execution(&execution_id, outcome, reports)?;
             tx.commit()?;
         }
@@ -712,9 +939,17 @@ impl Store {
         &self,
         execution_id: &str,
         outcome: &str,
-        reports: Vec<(String, serde_json::Value)>,
+        reports: Vec<(String, Value)>,
     ) -> Result<()> {
-        let suppressed: Option<bool> = self.conn.query_row("UPDATE chat_usage_executions SET outcome = ?2 WHERE execution_id = ?1 AND outcome IS NULL RETURNING suppressed", params![execution_id, outcome], |row| row.get(0)).optional()?;
+        let suppressed: Option<bool> = diesel::update(
+            chat_usage_executions::table
+                .filter(chat_usage_executions::execution_id.eq(execution_id))
+                .filter(chat_usage_executions::outcome.is_null()),
+        )
+        .set(chat_usage_executions::outcome.eq(outcome))
+        .returning(chat_usage_executions::suppressed)
+        .get_result(&mut *self.conn())
+        .optional()?;
         if suppressed == Some(false) {
             for (id, payload) in reports {
                 self.stage_telemetry(&id, &payload)?;
@@ -723,45 +958,48 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn stage_telemetry(
-        &self,
-        event_id: &str,
-        payload: &serde_json::Value,
-    ) -> Result<()> {
-        self.conn.execute("INSERT INTO telemetry_pending_events (event_id, payload_json) VALUES (?1, ?2) ON CONFLICT(event_id) DO NOTHING", params![event_id, serde_json::to_string(payload)?])?;
+    pub(crate) fn stage_telemetry(&self, event_id: &str, payload: &Value) -> Result<()> {
+        diesel::insert_into(telemetry_pending_events::table)
+            .values((
+                telemetry_pending_events::event_id.eq(event_id),
+                telemetry_pending_events::payload_json.eq(payload),
+            ))
+            .on_conflict(telemetry_pending_events::event_id)
+            .do_nothing()
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
-    pub(crate) fn pending_telemetry(&self) -> Result<Vec<(String, serde_json::Value)>> {
-        let mut stmt = self.conn.prepare(
+    pub(crate) fn pending_telemetry(&self) -> Result<Vec<(String, Value)>> {
+        let rows = diesel::sql_query(
             "SELECT event_id, payload_json FROM telemetry_pending_events ORDER BY rowid LIMIT 100",
-        )?;
-        let rows = stmt.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?;
-        rows.map(|row| {
-            let (id, json) = row?;
-            Ok((id, serde_json::from_str(&json)?))
-        })
-        .collect()
+        )
+        .load::<PendingEvent>(&mut *self.conn())?;
+        Ok(rows
+            .into_iter()
+            .map(|row| (row.event_id, row.payload_json))
+            .collect())
     }
 
     pub(crate) fn acknowledge_pending_telemetry(&self, event_id: &str) -> Result<()> {
-        self.conn.execute(
-            "DELETE FROM telemetry_pending_events WHERE event_id = ?1",
-            [event_id],
-        )?;
+        diesel::delete(
+            telemetry_pending_events::table.filter(telemetry_pending_events::event_id.eq(event_id)),
+        )
+        .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub(crate) fn purge_pending_telemetry(&self) -> Result<()> {
         let tx = self.begin()?;
-        tx.execute("DELETE FROM telemetry_pending_events", [])?;
-        tx.execute("UPDATE run_telemetry SET report_json = NULL", [])?;
-        tx.execute(
-            "UPDATE chat_usage_executions SET suppressed = 1 WHERE outcome IS NULL",
-            [],
-        )?;
+        diesel::delete(telemetry_pending_events::table).execute(&mut *self.conn())?;
+        diesel::update(runs::table.filter(runs::telemetry_report.is_not_null()))
+            .set(runs::telemetry_report.eq(None::<Value>))
+            .execute(&mut *self.conn())?;
+        diesel::update(
+            chat_usage_executions::table.filter(chat_usage_executions::outcome.is_null()),
+        )
+        .set(chat_usage_executions::suppressed.eq(true))
+        .execute(&mut *self.conn())?;
         tx.commit()?;
         Ok(())
     }
@@ -784,12 +1022,15 @@ impl Store {
                 usage,
                 SampleCost::Unreported { one_request: false },
             )?;
-            tx.execute(
+            diesel::sql_query(
                 "UPDATE chat_usage_samples SET complete = ?3
                  WHERE execution_id = ?1 AND sample_id = ?2
                    AND EXISTS (SELECT 1 FROM chat_usage_executions WHERE execution_id = ?1 AND outcome IS NULL)",
-                params![execution_id, sample_id, complete],
-            )?;
+            )
+            .bind::<Text, _>(execution_id)
+            .bind::<Text, _>(&sample_id)
+            .bind::<Bool, _>(*complete)
+            .execute(&mut *self.conn())?;
         }
         tx.commit()?;
         Ok(())
@@ -809,21 +1050,34 @@ impl Store {
         usage.validate()?;
         let model = model.filter(|label| valid_model_label(label));
         let provider = provider.filter(|label| valid_model_label(label));
-        let written = self.conn.execute("INSERT INTO chat_usage_samples (execution_id, sample_id, harness, model, provider, usage_json, recorded_at) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?8 WHERE EXISTS (SELECT 1 FROM chat_usage_executions WHERE execution_id = ?1 AND outcome IS NULL) ON CONFLICT(execution_id, sample_id) DO UPDATE SET model = COALESCE(excluded.model, model), provider = COALESCE(excluded.provider, provider), usage_json = CASE WHEN ?7 THEN excluded.usage_json ELSE usage_json END, recorded_at = COALESCE(recorded_at, excluded.recorded_at)", params![execution_id, sample_id, harness, model, provider, serde_json::to_string(usage)?, usage != &TokenUsage::default(), now_ms()])?;
+        let written = diesel::sql_query("INSERT INTO chat_usage_samples (execution_id, sample_id, harness, model, provider, usage_json, recorded_at) SELECT ?1, ?2, ?3, ?4, ?5, jsonb(?6), ?8 WHERE EXISTS (SELECT 1 FROM chat_usage_executions WHERE execution_id = ?1 AND outcome IS NULL) ON CONFLICT(execution_id, sample_id) DO UPDATE SET model = COALESCE(excluded.model, model), provider = COALESCE(excluded.provider, provider), usage_json = CASE WHEN ?7 THEN excluded.usage_json ELSE usage_json END, recorded_at = COALESCE(recorded_at, excluded.recorded_at)")
+            .bind::<Text, _>(execution_id)
+            .bind::<Text, _>(sample_id)
+            .bind::<Text, _>(harness)
+            .bind::<Nullable<Text>, _>(model)
+            .bind::<Nullable<Text>, _>(provider)
+            .bind::<Text, _>(serde_json::to_string(usage)?)
+            .bind::<Bool, _>(usage != &TokenUsage::default())
+            .bind::<BigInt, _>(now_ms())
+            .execute(&mut *self.conn())?;
         if written == 0 {
             return Ok(());
         }
+        let sample = chat_usage_samples::table
+            .filter(chat_usage_samples::execution_id.eq(execution_id))
+            .filter(chat_usage_samples::sample_id.eq(sample_id));
         let cost = match cost {
             SampleCost::Reported(cost) => Some(cost.clone()),
             SampleCost::Unreported { .. } if reports_own_cost(harness) => None,
             SampleCost::Unreported { one_request } => {
-                let (model, provider, usage): (Option<String>, Option<String>, String) =
-                    self.conn.query_row(
-                        "SELECT model, provider, usage_json FROM chat_usage_samples WHERE execution_id = ?1 AND sample_id = ?2",
-                        params![execution_id, sample_id],
-                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-                    )?;
-                let usage: TokenUsage = serde_json::from_str(&usage)?;
+                let (model, provider, usage): (Option<String>, Option<String>, Value) = sample
+                    .select((
+                        chat_usage_samples::model,
+                        chat_usage_samples::provider,
+                        chat_usage_samples::usage_json,
+                    ))
+                    .first(&mut *self.conn())?;
+                let usage: TokenUsage = serde_json::from_value(usage)?;
                 match model {
                     Some(model) if usage.total().is_some_and(|total| total > 0) => {
                         crate::local::prices::current().and_then(|list| {
@@ -834,15 +1088,12 @@ impl Store {
                 }
             }
         };
-        self.conn.execute(
-            "UPDATE chat_usage_samples SET cost_micros = ?3, cost_currency = ?4 WHERE execution_id = ?1 AND sample_id = ?2",
-            params![
-                execution_id,
-                sample_id,
-                cost.as_ref().map(|cost| cost.micros as i64),
-                cost.as_ref().map(|cost| &cost.currency)
-            ],
-        )?;
+        diesel::update(sample)
+            .set((
+                chat_usage_samples::cost_micros.eq(cost.as_ref().map(|cost| cost.micros as i64)),
+                chat_usage_samples::cost_currency.eq(cost.as_ref().map(|cost| &cost.currency)),
+            ))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
@@ -855,20 +1106,18 @@ impl Store {
         restored: bool,
     ) -> Result<()> {
         let tx = self.begin_immediate()?;
-        let active: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM chat_usage_executions WHERE execution_id = ?1 AND outcome IS NULL)", [execution_id], |row| row.get(0))?;
-        if !active {
+        if !self.usage_execution_active(execution_id)? {
             return Ok(());
         }
         let prefix = format!("acp-cost:{native_session}");
-        let stored: Option<AcpCostBaseline> = tx
-            .query_row(
-                "SELECT totals_json FROM native_usage_baselines WHERE execution_id = ?1 AND prefix = ?2",
-                params![harness, prefix],
-                |row| row.get::<_, Option<String>>(0),
-            )
+        let stored: Option<AcpCostBaseline> = native_usage_baselines::table
+            .filter(native_usage_baselines::execution_id.eq(harness))
+            .filter(native_usage_baselines::prefix.eq(&prefix))
+            .select(native_usage_baselines::totals_json)
+            .first::<Option<Value>>(&mut *self.conn())
             .optional()?
             .flatten()
-            .map(|json| serde_json::from_str(&json))
+            .map(serde_json::from_value)
             .transpose()?;
         let before = match stored {
             Some(stored) if stored.execution == execution_id => stored.before,
@@ -887,7 +1136,7 @@ impl Store {
             total: total.clone(),
             before,
         };
-        tx.execute("INSERT INTO native_usage_baselines (execution_id, prefix, totals_json) VALUES (?1, ?2, ?3) ON CONFLICT(execution_id, prefix) DO UPDATE SET totals_json = excluded.totals_json", params![harness, prefix, serde_json::to_string(&baseline)?])?;
+        self.save_native_baseline(harness, &prefix, &serde_json::to_value(&baseline)?)?;
         if let Some(spent) = spent {
             self.record_usage_sample(
                 execution_id,
@@ -898,46 +1147,52 @@ impl Store {
                 &TokenUsage::default(),
                 SampleCost::Reported(&spent),
             )?;
-            tx.execute(
-                "UPDATE chat_usage_samples SET cost_micros = 0, cost_currency = ?2 WHERE execution_id = ?1 AND sample_id != 'cost:acp'",
-                params![execution_id, spent.currency],
-            )?;
+            diesel::update(
+                chat_usage_samples::table
+                    .filter(chat_usage_samples::execution_id.eq(execution_id))
+                    .filter(chat_usage_samples::sample_id.ne("cost:acp")),
+            )
+            .set((
+                chat_usage_samples::cost_micros.eq(0i64),
+                chat_usage_samples::cost_currency.eq(&spent.currency),
+            ))
+            .execute(&mut *self.conn())?;
         }
         tx.commit()?;
         Ok(())
     }
 
     pub(crate) fn chat_cost(&self, session_id: &str) -> Result<Vec<Cost>> {
-        let mut statement = self.conn.prepare(CHAT_COST)?;
         let late = format!("codex-late:{session_id}:");
         let after_late = format!("codex-late:{session_id};");
-        let costs = statement
-            .query_map(params![session_id, late, after_late], |row| {
-                Ok(Cost {
-                    currency: row.get(0)?,
-                    micros: row.get::<_, i64>(1)? as u64,
-                })
-            })?
-            .collect::<std::result::Result<_, _>>()?;
-        Ok(costs)
+        let costs = diesel::sql_query(CHAT_COST)
+            .bind::<Text, _>(session_id)
+            .bind::<Text, _>(late)
+            .bind::<Text, _>(after_late)
+            .load::<CurrencyCost>(&mut *self.conn())?;
+        Ok(costs
+            .into_iter()
+            .map(|cost| Cost {
+                currency: cost.cost_currency,
+                micros: cost.micros as u64,
+            })
+            .collect())
     }
 
     pub(crate) fn last_reported_chat_model(&self, session_id: &str) -> Result<Option<String>> {
-        let latest: Option<(String, String)> = self
-            .conn
-            .query_row(
-                "SELECT s.harness, s.model FROM chat_usage_samples s
-                 JOIN chat_usage_executions u ON u.execution_id = s.execution_id
-                 JOIN chat_turns t ON t.id = u.turn_id
-                 WHERE t.session_id = ?1 AND s.model IS NOT NULL
-                 ORDER BY s.rowid DESC LIMIT 1",
-                [session_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-        Ok(latest.and_then(|(harness, model)| {
-            let (attribution, _) = chat_attribution(&harness, Some(&model), true, None);
-            (attribution == "exact").then_some(model)
+        let latest = diesel::sql_query(
+            "SELECT s.harness, s.model FROM chat_usage_samples s
+             JOIN chat_usage_executions u ON u.execution_id = s.execution_id
+             JOIN chat_turns t ON t.id = u.turn_id
+             WHERE t.session_id = ?1 AND s.model IS NOT NULL
+             ORDER BY s.rowid DESC LIMIT 1",
+        )
+        .bind::<Text, _>(session_id)
+        .get_result::<ReportedModel>(&mut *self.conn())
+        .optional()?;
+        Ok(latest.and_then(|latest| {
+            let (attribution, _) = chat_attribution(&latest.harness, Some(&latest.model), true, None);
+            (attribution == "exact").then_some(latest.model)
         }))
     }
 }

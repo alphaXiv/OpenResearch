@@ -111,11 +111,15 @@ fn transfer_sql(now: i64) -> String {
         "
 INSERT INTO local_projects (id, name, slug, github_owner, github_repo, github_sync_enabled,
     baseline_branch, repo_path, run_command, paper_id, workspace_state_json, icon_json,
-    settings_json, proposal_id, move_in_flight, created_at, updated_at)
+    settings_json, proposal_id, created_at, updated_at)
 SELECT p.id, p.name, p.slug, p.github_owner, p.github_repo, p.github_sync_enabled,
-    p.baseline_branch, p.repo_path, p.run_command, p.paper_id, {}, {}, {}, p.proposal_id, {},
+    p.baseline_branch, p.repo_path, p.run_command, p.paper_id, {}, {}, {}, p.proposal_id,
     p.created_at, p.updated_at
-FROM legacy.local_projects p LEFT JOIN legacy.project_moves_in_flight m ON m.project_id = p.id;
+FROM legacy.local_projects p;
+
+INSERT INTO project_moves (project_id, state)
+SELECT project_id, jsonb(state_json) FROM legacy.project_moves_in_flight
+WHERE json_valid(state_json);
 
 INSERT INTO local_experiments (id, project_id, parent_experiment_id, slug, branch_name, title,
     description, run_command, agent_status, chat_session_id, archived, run_monitor_json,
@@ -345,7 +349,6 @@ WHERE m.role != 'assistant' OR m.completed_at IS NOT NULL;
         j("p.workspace_state_json"),
         j("p.icon_json"),
         j("p.settings_json"),
-        j("m.state_json"),
         j("run_monitor_json"),
         json_or("baseline", "{}"),
         j("s.context_usage_json"),

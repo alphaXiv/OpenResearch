@@ -250,7 +250,6 @@ diesel::table! {
         icon_json -> Nullable<Jsonb>,
         settings_json -> Nullable<Jsonb>,
         proposal_id -> Nullable<Text>,
-        move_in_flight -> Nullable<Jsonb>,
         created_at -> BigInt,
         updated_at -> BigInt,
     }
@@ -301,6 +300,13 @@ diesel::table! {
         value -> Text,
         description -> Nullable<Text>,
         created_at -> BigInt,
+    }
+}
+
+diesel::table! {
+    project_moves (project_id) {
+        project_id -> Text,
+        state -> Jsonb,
     }
 }
 
@@ -618,6 +624,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     native_usage_totals,
     overleaf_links,
     project_env_vars,
+    project_moves,
     remote_cleanups,
     run_jobs,
     run_monitor_events,

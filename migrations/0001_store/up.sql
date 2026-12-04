@@ -13,9 +13,13 @@ CREATE TABLE local_projects (
     icon_json           JSONB BLOB,
     settings_json       JSONB BLOB,
     proposal_id         TEXT,
-    move_in_flight      JSONB BLOB,
     created_at          BIGINT NOT NULL,
     updated_at          BIGINT NOT NULL
+);
+
+CREATE TABLE project_moves (
+    project_id TEXT PRIMARY KEY NOT NULL,
+    state      JSONB BLOB NOT NULL
 );
 
 CREATE TABLE local_experiments (

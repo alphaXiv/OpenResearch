@@ -1115,7 +1115,7 @@ async fn pass(state: &mut State) -> Result<()> {
                     .iter()
                     .map(|(run, key, role)| (run.as_str(), key.as_str(), *role))
                     .collect();
-                Store::prepare_watch_look(&tx, &chat, planned.kind, &planned.reason, &rows, now)?;
+                store.prepare_watch_look(&chat, planned.kind, &planned.reason, &rows, now)?;
             }
         }
         tx.commit()?;
@@ -2094,9 +2094,10 @@ pub(crate) fn look_now(store: &Store, run: &StoredRun) -> std::result::Result<Va
     {
         return Err(LookNow::TooSoon(floor));
     }
-    let id = Store::prepare_watch_look(&tx, &chat.id, "manual", "You asked for a look", &rows, now)
+    let id = store
+        .prepare_watch_look(&chat.id, "manual", "You asked for a look", &rows, now)
         .map_err(LookNow::Failed)?;
-    tx.commit().map_err(|error| LookNow::Failed(error.into()))?;
+    tx.commit().map_err(LookNow::Failed)?;
     wake().notify_one();
     Ok(json!({"lookId": id, "state": "prepared"}))
 }

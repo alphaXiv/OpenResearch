@@ -37,4 +37,5 @@ DROP TABLE overleaf_links;
 DROP TABLE env_var_descriptions;
 DROP TABLE project_env_vars;
 DROP TABLE local_experiments;
+DROP TABLE project_moves;
 DROP TABLE local_projects;

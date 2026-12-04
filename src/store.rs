@@ -36,7 +36,9 @@ pub(crate) use watch::{LookResult, WatchCount, WatchLook, WatchLookRun};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rusqlite::{params, Connection, OptionalExtension};
+use diesel::prelude::*;
+use diesel::sql_types::{BigInt, Bool, Jsonb, Nullable, Text};
+use rows::{ChatSessionRow, ExperimentRow, NewProject, RunRow};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{anyhow, Context, Result};
@@ -312,8 +314,6 @@ pub struct LaunchSpec {
     pub options: serde_json::Value,
 }
 
-pub type SeenRow = (String, i64);
-
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct NotifyCursor {
     pub ident: orx_host_proto::FileIdent,
@@ -430,44 +430,26 @@ impl RunNotice {
     }
 
     pub(crate) fn is_flag_wake(&self) -> bool {
-        matches!(
-            NoticeOutbox::for_turn(&self.client_turn_id),
-            NoticeOutbox::Flag
-        )
+        self.client_turn_id.starts_with(FLAG_WAKE_TURN)
     }
 }
 
-/// Flag wakes have a table of their own because older servers drain `run_notices` and would
-/// deliver a wake they cannot read.
-#[derive(Clone, Copy)]
-enum NoticeOutbox {
-    Run,
-    Flag,
-}
+const RUN_NOTICE_TURN: &str = "run-notice:";
+const FLAG_WAKE_TURN: &str = "flag-wake:";
 
-impl NoticeOutbox {
-    fn table(self) -> &'static str {
-        match self {
-            Self::Run => "run_notices",
-            Self::Flag => "flag_wakes",
-        }
-    }
-
-    fn turn_prefix(self) -> &'static str {
-        match self {
-            Self::Run => "run-notice:",
-            Self::Flag => "flag-wake:",
-        }
-    }
-
-    fn for_turn(client_turn_id: &str) -> Self {
-        if client_turn_id.starts_with(Self::Flag.turn_prefix()) {
-            Self::Flag
-        } else {
-            Self::Run
-        }
-    }
-}
+const PENDING_NOTICE: &str = "n.delivered_at IS NULL AND n.retired_at IS NULL
+    AND (n.kind != 'flag_wake' OR (
+        n.dedupe NOT GLOB 'resume:*'
+        AND (n.client_turn_id IS NULL OR n.client_turn_id GLOB 'flag-wake:*')
+        AND (EXISTS (
+            SELECT 1 FROM chat_turns t WHERE t.session_id = n.chat_session_id
+              AND t.client_turn_id = n.client_turn_id
+        ) OR NOT EXISTS (
+            SELECT 1 FROM run_notices p
+            WHERE p.run_id = n.run_id AND p.chat_session_id = n.chat_session_id
+              AND p.kind = 'terminal' AND p.delivered_at IS NULL AND p.retired_at IS NULL
+        ))
+    ))";
 
 pub fn public_backend(value: &str, launch: Option<&LaunchSpec>) -> Option<serde_json::Value> {
     let mut backend = serde_json::from_str::<serde_json::Value>(value).ok()?;
@@ -662,12 +644,17 @@ pub struct Delegation {
     pub may_delegate: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, QueryableByName)]
 pub struct ChatSubscription {
+    #[diesel(sql_type = Text)]
     pub subscriber_session_id: String,
+    #[diesel(sql_type = Text)]
     pub target_session_id: String,
+    #[diesel(sql_type = Bool)]
     pub paused: bool,
+    #[diesel(sql_type = Nullable<Text>)]
     pub told_prompt_id: Option<String>,
+    #[diesel(sql_type = Bool)]
     pub outstanding: bool,
 }
 
@@ -677,20 +664,27 @@ pub enum ToldEvent<'a> {
     Prompt(&'a str),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, QueryableByName)]
 pub struct ReadyChatSubscription {
+    #[diesel(sql_type = Text)]
     pub subscriber_session_id: String,
+    #[diesel(sql_type = Text)]
     pub target_session_id: String,
+    #[diesel(sql_type = Text)]
     pub turn_id: String,
+    #[diesel(sql_type = Text)]
     pub turn_state: String,
+    #[diesel(sql_type = Text)]
     pub assistant_message_id: String,
+    #[diesel(sql_type = BigInt)]
     subscribed_at: i64,
+    #[diesel(sql_type = Nullable<Text>)]
     told_turn_id: Option<String>,
 }
 
 const LATEST_SUBSCRIBED_TURNS: &str = "subscribed AS (
     SELECT s.subscriber_session_id, s.target_session_id, s.paused, s.told_turn_id,
-           s.told_prompt_id, s.claim_token, s.claimed_at, s.created_at,
+           s.told_prompt_id, s.created_at,
            t.id AS turn_id, t.state,
            t.assistant_message_id, t.updated_at,
            t.state IN ('completed', 'failed', 'interrupted') AND NOT EXISTS (
@@ -715,9 +709,8 @@ pub(crate) const QUIT_ERROR_KIND: &str = "server_quit";
 const RESTART_RETRY_SQL: &str =
     "delivery_state IN ('not_sent', 'rejected') AND restart_retried = 0";
 
-fn expired_before(ttl: std::time::Duration) -> i64 {
-    now_ms() - crate::config::paced(ttl).as_millis() as i64
-}
+const UNFINISHED_TURN_STATES: [&str; 3] = ["preparing", "retrying", "running"];
+
 
 
 pub(crate) const RUN_ARTIFACTS_WAIT: Duration = Duration::from_secs(60);
@@ -780,10 +773,10 @@ pub(crate) struct RemoteCleanup {
     pub deleted: bool,
 }
 
-const LOCAL_RUNS: &str = "CASE WHEN json_valid(backend_json) THEN
+const LOCAL_RUNS: &str = "CASE WHEN json_valid(backend_json, 9) THEN
     json_extract(backend_json, '$.kind') IN ('local_job', 'tinker_job')
     OR json_extract(backend_json, '$.handle.type') IN ('Local', 'Tinker') END";
-const REMOTE_RUNS: &str = "CASE WHEN json_valid(backend_json) THEN
+const REMOTE_RUNS: &str = "CASE WHEN json_valid(backend_json, 9) THEN
     json_extract(backend_json, '$.kind') IN ('ssh_job', 'slurm_job')
     OR json_extract(backend_json, '$.handle.type') IN ('Ssh', 'Slurm') END";
 
@@ -825,8 +818,8 @@ fn runs_past_newest(runs: &'static str) -> String {
 
 fn remote_collections_settled(run_id: &'static str) -> String {
     format!(
-        "NOT EXISTS (SELECT 1 FROM log_collections WHERE run_id = {run_id} AND done = 0)
-        AND NOT EXISTS (SELECT 1 FROM signal_collections WHERE run_id = {run_id} AND done = 0)"
+        "NOT EXISTS (SELECT 1 FROM run_jobs WHERE run_id = {run_id}
+                     AND kind IN ('log', 'signal') AND done = 0)"
     )
 }
 
@@ -842,24 +835,26 @@ fn remote_cleanup_eligibility() -> String {
 }
 
 fn queue_remote_cleanups(
-    conn: &Connection,
+    conn: &mut SqliteConnection,
     column: &'static str,
     value: &str,
     deleted: bool,
 ) -> Result<()> {
-    conn.execute(
-        &format!(
-            "INSERT INTO remote_cleanups (run_id, backend_json, deleted, next_attempt_at)
-             SELECT id, CASE WHEN json_extract(launch_spec, '$.options.container') IS NULL
-                 THEN backend_json ELSE json_set(backend_json, '$.sshContainer',
-                   json(json_extract(launch_spec, '$.options.container'))) END, ?2, ?3
-             FROM runs WHERE {column} = ?1 AND {REMOTE_RUNS}
-             ON CONFLICT(run_id) DO UPDATE SET backend_json = excluded.backend_json,
-               deleted = MAX(deleted, excluded.deleted), attempts = 0,
-               next_attempt_at = excluded.next_attempt_at"
-        ),
-        params![value, deleted, now_ms()],
-    )?;
+    let settled = remote_collections_settled("runs.id");
+    diesel::sql_query(format!(
+        "INSERT INTO remote_cleanups (run_id, backend_json, deleted, next_attempt_at)
+         SELECT id, CASE WHEN json_extract(launch_spec, '$.options.container') IS NULL
+             THEN backend_json ELSE jsonb_set(backend_json, '$.sshContainer',
+               json(json_extract(launch_spec, '$.options.container'))) END, ?2, ?3
+         FROM runs WHERE {column} = ?1 AND {REMOTE_RUNS} AND (?2 OR {settled})
+         ON CONFLICT(run_id) DO UPDATE SET backend_json = excluded.backend_json,
+           deleted = MAX(deleted, excluded.deleted), attempts = 0,
+           next_attempt_at = excluded.next_attempt_at"
+    ))
+    .bind::<Text, _>(value)
+    .bind::<Bool, _>(deleted)
+    .bind::<BigInt, _>(now_ms())
+    .execute(conn)?;
     Ok(())
 }
 
@@ -915,146 +910,154 @@ fn require_owner() -> Result<()> {
 
 impl Store {
     pub fn ui_state(&self) -> Result<StoredUiState> {
-        Ok(self.conn.query_row(
-            "SELECT onboarding_completed, tour_completed, preferred_harness,
-                    preferred_model, preferred_service_tier,
-                    preferred_permission_mode, preferred_reasoning_level, workspace_state_json,
-                    nested_delegation, opencode_free_models, preferred_profile,
-                    favorite_models, hidden_models, model_section_order,
-                    collapsed_model_sections, model_sightings, hidden_agents,
-                    run_banner, run_watching, seen_nudges,
-                    opencode_review_model, created_at, status_for_new_chats, machine_icon,
-                    machine_names
-             FROM ui_state WHERE id = 1",
-            [],
-            |row| {
-                let profile: Option<String> = row.get(10)?;
-                let harness = row.get::<_, Option<String>>(2)?;
-                let model = row.get::<_, Option<String>>(3)?;
-                let service_tier = row.get::<_, Option<String>>(4)?;
-                let permission_mode = row.get::<_, Option<String>>(5)?;
-                let reasoning_level = row.get::<_, Option<String>>(6)?;
-                let workspace_json = row.get::<_, Option<String>>(7)?;
-                let list = |index| -> rusqlite::Result<Vec<String>> {
-                    Ok(row
-                        .get::<_, Option<String>>(index)?
-                        .and_then(|json| serde_json::from_str(&json).ok())
-                        .unwrap_or_default())
-                };
-                Ok(StoredUiState {
-                    onboarding_completed: row.get(0)?,
-                    tour_completed: row.get(1)?,
-                    preferred_agent: harness.map(|harness| StoredAgentSelection {
-                        profile,
-                        harness,
-                        model,
-                        service_tier,
-                        permission_mode,
-                        reasoning_level,
-                    }),
-                    workspace: workspace_json
-                        .as_deref()
-                        .and_then(GlobalWorkspaceState::from_stored),
-                    nested_delegation: row.get(8)?,
-                    opencode_free_models: row.get(9)?,
-                    opencode_review_model: row.get(20)?,
-                    favorite_models: list(11)?,
-                    hidden_models: list(12)?,
-                    hidden_agents: list(16)?,
-                    model_section_order: list(13)?,
-                    collapsed_model_sections: list(14)?,
-                    model_sightings: row
-                        .get::<_, Option<String>>(15)?
-                        .and_then(|json| serde_json::from_str(&json).ok()),
-                    run_banner: RunBannerLevel::parse(&row.get::<_, String>(17)?)
-                        .unwrap_or(RunBannerLevel::Strip),
-                    run_watching: row.get(18)?,
-                    seen_nudges: list(19)?,
-                    created_at: row.get(21)?,
-                    status_for_new_chats: row.get(22)?,
-                    machine_icon: row
-                        .get::<_, Option<String>>(23)?
-                        .and_then(|json| serde_json::from_str(&json).ok()),
-                    machine_names: row
-                        .get::<_, Option<String>>(24)?
-                        .and_then(|json| serde_json::from_str(&json).ok())
-                        .unwrap_or_default(),
-                })
-            },
-        )?)
+        use schema::ui_state;
+
+        #[derive(Queryable, Selectable)]
+        #[diesel(table_name = ui_state, check_for_backend(diesel::sqlite::Sqlite))]
+        struct UiStateRow {
+            onboarding_completed: bool,
+            tour_completed: bool,
+            preferred_harness: Option<String>,
+            preferred_model: Option<String>,
+            preferred_service_tier: Option<String>,
+            preferred_permission_mode: Option<String>,
+            preferred_reasoning_level: Option<String>,
+            preferred_profile: Option<String>,
+            workspace_state_json: Option<serde_json::Value>,
+            nested_delegation: bool,
+            opencode_free_models: bool,
+            opencode_review_model: Option<String>,
+            favorite_models: Option<serde_json::Value>,
+            hidden_models: Option<serde_json::Value>,
+            hidden_agents: Option<serde_json::Value>,
+            model_section_order: Option<serde_json::Value>,
+            collapsed_model_sections: Option<serde_json::Value>,
+            model_sightings: Option<serde_json::Value>,
+            run_banner: String,
+            run_watching: bool,
+            seen_nudges: Option<serde_json::Value>,
+            created_at: Option<i64>,
+            status_for_new_chats: bool,
+            machine_icon: Option<serde_json::Value>,
+            machine_names: Option<serde_json::Value>,
+        }
+
+        let row = ui_state::table
+            .find(1)
+            .select(UiStateRow::as_select())
+            .first(&mut *self.conn())?;
+        let list = |json: Option<serde_json::Value>| -> Vec<String> {
+            json.and_then(|json| serde_json::from_value(json).ok())
+                .unwrap_or_default()
+        };
+        Ok(StoredUiState {
+            onboarding_completed: row.onboarding_completed,
+            tour_completed: row.tour_completed,
+            preferred_agent: row.preferred_harness.map(|harness| StoredAgentSelection {
+                profile: row.preferred_profile,
+                harness,
+                model: row.preferred_model,
+                service_tier: row.preferred_service_tier,
+                permission_mode: row.preferred_permission_mode,
+                reasoning_level: row.preferred_reasoning_level,
+            }),
+            workspace: row
+                .workspace_state_json
+                .and_then(|json| GlobalWorkspaceState::from_stored(&json.to_string())),
+            nested_delegation: row.nested_delegation,
+            opencode_free_models: row.opencode_free_models,
+            opencode_review_model: row.opencode_review_model,
+            favorite_models: list(row.favorite_models),
+            hidden_models: list(row.hidden_models),
+            hidden_agents: list(row.hidden_agents),
+            model_section_order: list(row.model_section_order),
+            collapsed_model_sections: list(row.collapsed_model_sections),
+            model_sightings: row.model_sightings,
+            run_banner: RunBannerLevel::parse(&row.run_banner).unwrap_or(RunBannerLevel::Strip),
+            run_watching: row.run_watching,
+            seen_nudges: list(row.seen_nudges),
+            created_at: row.created_at,
+            status_for_new_chats: row.status_for_new_chats,
+            machine_icon: row.machine_icon,
+            machine_names: row
+                .machine_names
+                .and_then(|json| serde_json::from_value(json).ok())
+                .unwrap_or_default(),
+        })
     }
 
     pub fn dismiss_announcement(&self, id: &str) -> Result<()> {
-        self.conn.execute(
-            "INSERT OR IGNORE INTO dismissed_announcements (id) VALUES (?1)",
-            [id],
-        )?;
+        use schema::dismissed_announcements;
+        diesel::insert_or_ignore_into(dismissed_announcements::table)
+            .values(dismissed_announcements::id.eq(id))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn announcement_dismissed(&self, id: &str) -> Result<bool> {
-        Ok(self.conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM dismissed_announcements WHERE id = ?1)",
-            [id],
-            |row| row.get(0),
-        )?)
+        use schema::dismissed_announcements;
+        Ok(diesel::select(diesel::dsl::exists(
+            dismissed_announcements::table.find(id),
+        ))
+        .get_result(&mut *self.conn())?)
     }
 
     pub fn set_run_banner(&self, level: RunBannerLevel) -> Result<()> {
-        self.conn.execute(
-            "UPDATE ui_state SET run_banner = ?1 WHERE id = 1",
-            [level.as_str()],
-        )?;
+        use schema::ui_state;
+        diesel::update(ui_state::table.find(1))
+            .set(ui_state::run_banner.eq(level.as_str()))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn set_run_watching(&self, on: bool) -> Result<()> {
-        self.conn
-            .execute("UPDATE ui_state SET run_watching = ?1 WHERE id = 1", [on])?;
+        use schema::ui_state;
+        diesel::update(ui_state::table.find(1))
+            .set(ui_state::run_watching.eq(on))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn set_machine_icon(&self, icon: Option<&serde_json::Value>) -> Result<()> {
-        let json = icon.map(serde_json::to_string).transpose()?;
-        self.conn.execute(
-            "UPDATE ui_state SET machine_icon = ?1 WHERE id = 1",
-            params![json],
-        )?;
+        use schema::ui_state;
+        diesel::update(ui_state::table.find(1))
+            .set(ui_state::machine_icon.eq(icon))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn set_status_for_new_chats(&self, on: bool) -> Result<()> {
-        self.conn.execute(
-            "UPDATE ui_state SET status_for_new_chats = ?1 WHERE id = 1",
-            [on],
-        )?;
+        use schema::ui_state;
+        diesel::update(ui_state::table.find(1))
+            .set(ui_state::status_for_new_chats.eq(on))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn set_onboarding_completed(&self, completed: bool) -> Result<()> {
-        self.conn.execute(
-            "UPDATE ui_state SET onboarding_completed = ?1 WHERE id = 1",
-            params![completed],
-        )?;
+        use schema::ui_state;
+        diesel::update(ui_state::table.find(1))
+            .set(ui_state::onboarding_completed.eq(completed))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn set_global_workspace_state(&self, workspace: &GlobalWorkspaceState) -> Result<()> {
+        use schema::ui_state;
         workspace.validate()?;
-        self.conn.execute(
-            "UPDATE ui_state SET workspace_state_json = ?1 WHERE id = 1",
-            params![serde_json::to_string(workspace)?],
-        )?;
+        diesel::update(ui_state::table.find(1))
+            .set(ui_state::workspace_state_json.eq(serde_json::to_value(workspace)?))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn project_workspace_state(&self, id: &str) -> Result<Option<WorkspaceState>> {
-        let json: Option<String> = self.conn.query_row(
-            "SELECT workspace_state_json FROM local_projects WHERE id = ?1",
-            params![id],
-            |row| row.get(0),
-        )?;
-        Ok(json.as_deref().and_then(WorkspaceState::from_stored))
+        use schema::local_projects;
+        let json: Option<serde_json::Value> = local_projects::table
+            .find(id)
+            .select(local_projects::workspace_state_json)
+            .first(&mut *self.conn())?;
+        Ok(json.and_then(|json| WorkspaceState::from_stored(&json.to_string())))
     }
 
     pub fn set_project_workspace_state(
@@ -1062,25 +1065,24 @@ impl Store {
         id: &str,
         workspace: &WorkspaceState,
     ) -> Result<bool> {
+        use schema::local_projects;
         workspace.validate()?;
-        Ok(self.conn.execute(
-            "UPDATE local_projects SET workspace_state_json = ?2 WHERE id = ?1",
-            params![id, serde_json::to_string(workspace)?],
-        )? > 0)
+        Ok(diesel::update(local_projects::table.find(id))
+            .set(local_projects::workspace_state_json.eq(serde_json::to_value(workspace)?))
+            .execute(&mut *self.conn())?
+            > 0)
     }
 
     pub fn chat_lit_sources(&self, id: &str) -> Result<Option<Vec<String>>> {
-        let json: Option<String> = self
-            .conn
-            .query_row(
-                "SELECT lit_sources_json FROM chat_sessions WHERE id = ?1",
-                params![id],
-                |row| row.get(0),
-            )
+        use schema::chat_sessions;
+        let json: Option<serde_json::Value> = chat_sessions::table
+            .find(id)
+            .select(chat_sessions::lit_sources_json)
+            .first(&mut *self.conn())
             .optional()?
             .flatten();
         json.map(|json| {
-            serde_json::from_str(&json).with_context(|| {
+            serde_json::from_value(json).with_context(|| {
                 format!("The literature sources saved for chat {id} are unreadable.")
             })
         })
@@ -1088,25 +1090,24 @@ impl Store {
     }
 
     pub fn set_chat_lit_sources(&self, id: &str, disabled: Option<&[String]>) -> Result<bool> {
-        let json = disabled.map(serde_json::to_string).transpose()?;
-        Ok(self.conn.execute(
-            "UPDATE chat_sessions SET lit_sources_json = ?2 WHERE id = ?1",
-            params![id, json],
-        )? > 0)
+        use schema::chat_sessions;
+        let json = disabled.map(serde_json::to_value).transpose()?;
+        Ok(diesel::update(chat_sessions::table.find(id))
+            .set(chat_sessions::lit_sources_json.eq(json))
+            .execute(&mut *self.conn())?
+            > 0)
     }
 
     pub fn project_settings(&self, id: &str) -> Result<ProjectSettings> {
-        let json: Option<String> = self
-            .conn
-            .query_row(
-                "SELECT settings_json FROM local_projects WHERE id = ?1",
-                params![id],
-                |row| row.get(0),
-            )
+        use schema::local_projects;
+        let json: Option<serde_json::Value> = local_projects::table
+            .find(id)
+            .select(local_projects::settings_json)
+            .first(&mut *self.conn())
             .optional()?
             .flatten();
         json.map_or(Ok(ProjectSettings::default()), |json| {
-            serde_json::from_str(&json)
+            serde_json::from_value(json)
                 .with_context(|| format!("The settings saved for project {id} are unreadable."))
         })
     }
@@ -1122,116 +1123,89 @@ impl Store {
         }
         let mut settings = self.project_settings(id)?;
         edit(&mut settings);
-        self.conn.execute(
-            "UPDATE local_projects SET settings_json = ?2 WHERE id = ?1",
-            params![id, serde_json::to_string(&settings)?],
-        )?;
+        diesel::update(schema::local_projects::table.find(id))
+            .set(schema::local_projects::settings_json.eq(serde_json::to_value(&settings)?))
+            .execute(&mut *self.conn())?;
         tx.commit()?;
         Ok(settings)
     }
 
     pub fn set_tour_completed(&self, completed: bool) -> Result<()> {
-        self.conn.execute(
-            "UPDATE ui_state SET tour_completed = ?1 WHERE id = 1",
-            params![completed],
-        )?;
+        use schema::ui_state;
+        diesel::update(ui_state::table.find(1))
+            .set(ui_state::tour_completed.eq(completed))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn set_nested_delegation(&self, allowed: bool) -> Result<()> {
-        self.conn.execute(
-            "UPDATE ui_state SET nested_delegation = ?1 WHERE id = 1",
-            params![allowed],
-        )?;
+        use schema::ui_state;
+        diesel::update(ui_state::table.find(1))
+            .set(ui_state::nested_delegation.eq(allowed))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn set_ui_json(&self, column: &'static str, value: &impl Serialize) -> Result<()> {
-        self.conn.execute(
-            &format!("UPDATE ui_state SET {column} = ?1 WHERE id = 1"),
-            params![serde_json::to_string(value)?],
-        )?;
+        diesel::sql_query(format!("UPDATE ui_state SET {column} = ?1 WHERE id = 1"))
+            .bind::<Jsonb, _>(serde_json::to_value(value)?)
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn set_opencode_review_model(&self, model: Option<&str>) -> Result<()> {
-        self.conn.execute(
-            "UPDATE ui_state SET opencode_review_model = ?1 WHERE id = 1",
-            params![model],
-        )?;
+        use schema::ui_state;
+        diesel::update(ui_state::table.find(1))
+            .set(ui_state::opencode_review_model.eq(model))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn set_opencode_free_models(&self, offered: bool) -> Result<()> {
-        self.conn.execute(
-            "UPDATE ui_state SET opencode_free_models = ?1 WHERE id = 1",
-            params![offered],
-        )?;
+        use schema::ui_state;
+        diesel::update(ui_state::table.find(1))
+            .set(ui_state::opencode_free_models.eq(offered))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn set_preferred_agent(&self, selection: &StoredAgentSelection) -> Result<()> {
-        self.conn.execute(
-            "UPDATE ui_state
-             SET preferred_harness = ?1, preferred_model = ?2,
-                 preferred_service_tier = ?3,
-                 preferred_permission_mode = ?4, preferred_reasoning_level = ?5, preferred_profile = ?6
-             WHERE id = 1",
-            params![
-                selection.harness,
-                selection.model,
-                selection.service_tier,
-                selection.permission_mode,
-                selection.reasoning_level,
-                selection.profile,
-            ],
-        )?;
+        use schema::ui_state;
+        diesel::update(ui_state::table.find(1))
+            .set((
+                ui_state::preferred_harness.eq(&selection.harness),
+                ui_state::preferred_model.eq(&selection.model),
+                ui_state::preferred_service_tier.eq(&selection.service_tier),
+                ui_state::preferred_permission_mode.eq(&selection.permission_mode),
+                ui_state::preferred_reasoning_level.eq(&selection.reasoning_level),
+                ui_state::preferred_profile.eq(&selection.profile),
+            ))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn upsert_run(&self, run: &StoredRun) -> Result<()> {
         let status = RunStatus::parse(&run.status)
             .ok_or_else(|| anyhow!("Unknown run status: {}", run.status))?;
-        let tx = self
-            .conn
-            .is_autocommit()
-            .then(|| self.begin())
-            .transpose()?;
-        self.conn.execute(
-            "INSERT INTO runs (id, experiment_id, project_id, status, backend_json, command,
-                               created_at, updated_at, ended_at, exit_code,
-                               commit_sha, result_markdown, cancel_requested,
-                               chat_session_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
-             ON CONFLICT(id) DO UPDATE SET
-               backend_json = excluded.backend_json,
-               commit_sha = excluded.commit_sha",
-            params![
-                run.id,
-                run.experiment_id,
-                run.project_id,
-                run.status,
-                run.backend_json,
-                run.command,
-                run.created_at,
-                run.updated_at,
-                run.ended_at,
-                run.exit_code,
-                run.commit_sha,
-                run.result_markdown,
-                run.cancel_requested,
-                run.chat_session_id,
-            ],
-        )?;
+        let tx = self.begin()?;
+        diesel::insert_into(schema::runs::table)
+            .values(NewRun::from_stored(run)?)
+            .on_conflict(schema::runs::id)
+            .do_update()
+            .set((
+                schema::runs::backend_json.eq(diesel::upsert::excluded(schema::runs::backend_json)),
+                schema::runs::commit_sha.eq(diesel::upsert::excluded(schema::runs::commit_sha)),
+            ))
+            .execute(&mut *self.conn())?;
         if self.update_status(&run.id, status, run.ended_at, run.exit_code)? {
-            self.conn.execute(
-                "UPDATE runs SET result_markdown = ?2, updated_at = ?3 WHERE id = ?1",
-                params![run.id, run.result_markdown, run.updated_at],
-            )?;
+            diesel::update(schema::runs::table.find(&run.id))
+                .set((
+                    schema::runs::result_markdown.eq(&run.result_markdown),
+                    schema::runs::updated_at.eq(run.updated_at),
+                ))
+                .execute(&mut *self.conn())?;
         }
-        if let Some(tx) = tx {
-            tx.commit()?;
-        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -1242,127 +1216,158 @@ impl Store {
         ended_at: Option<i64>,
         exit_code: Option<i64>,
     ) -> Result<bool> {
-        let tx = self
-            .conn
-            .is_autocommit()
-            .then(|| self.begin())
-            .transpose()?;
-        let applied = self.conn.execute(
+        let tx = self.begin()?;
+        let applied = diesel::sql_query(
             "UPDATE runs SET status = ?2, updated_at = ?3, ended_at = COALESCE(?4, ended_at),
                              exit_code = COALESCE(?5, exit_code)
              WHERE id = ?1 AND ((status = 'starting' AND ?6) OR (status = 'running' AND ?7))",
-            params![
-                run_id,
-                status.as_str(),
-                now_ms(),
-                ended_at,
-                exit_code,
-                RunStatus::Starting.can_transition_to(status),
-                RunStatus::Running.can_transition_to(status),
-            ],
-        )?;
+        )
+        .bind::<Text, _>(run_id)
+        .bind::<Text, _>(status.as_str())
+        .bind::<BigInt, _>(now_ms())
+        .bind::<Nullable<BigInt>, _>(ended_at)
+        .bind::<Nullable<BigInt>, _>(exit_code)
+        .bind::<Bool, _>(RunStatus::Starting.can_transition_to(status))
+        .bind::<Bool, _>(RunStatus::Running.can_transition_to(status))
+        .execute(&mut *self.conn())?;
         if applied == 1 && status.is_terminal() {
             self.stage_run_terminal(run_id, status)?;
         }
-        if let Some(tx) = tx {
-            tx.commit()?;
-        }
+        tx.commit()?;
         Ok(applied == 1)
     }
 
     pub fn get_run(&self, run_id: &str) -> Result<Option<StoredRun>> {
-        let run = self
-            .conn
-            .query_row(
-                &format!("{SELECT_RUN} WHERE id = ?1"),
-                params![run_id],
-                row_to_run,
-            )
+        let run = schema::runs::table
+            .find(run_id)
+            .select(RunRow::as_select())
+            .first(&mut *self.conn())
             .optional()?;
-        Ok(run)
+        Ok(run.map(StoredRun::from))
     }
 
     pub fn latest_chat_run(&self, session_id: &str) -> Result<Option<StoredRun>> {
-        Ok(self
-            .conn
-            .query_row(
-                &format!("{SELECT_RUN} WHERE chat_session_id = ?1 ORDER BY created_at DESC, id DESC LIMIT 1"),
-                params![session_id],
-                row_to_run,
-            )
-            .optional()?)
+        use schema::runs;
+        let run = runs::table
+            .filter(runs::chat_session_id.eq(session_id))
+            .order((runs::created_at.desc(), runs::id.desc()))
+            .select(RunRow::as_select())
+            .first(&mut *self.conn())
+            .optional()?;
+        Ok(run.map(StoredRun::from))
     }
 
     pub fn list_runs(&self, limit: usize) -> Result<Vec<StoredRun>> {
-        let mut stmt = self
-            .conn
-            .prepare(&format!("{SELECT_RUN} ORDER BY created_at DESC LIMIT ?1"))?;
-        let rows = stmt.query_map(params![limit as i64], row_to_run)?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        use schema::runs;
+        let rows = runs::table
+            .order(runs::created_at.desc())
+            .limit(limit as i64)
+            .select(RunRow::as_select())
+            .load(&mut *self.conn())?;
+        Ok(rows.into_iter().map(StoredRun::from).collect())
     }
 
     pub(crate) fn pending_work(&self, working: &[String]) -> Result<PendingWork> {
-        let mut statement = self.conn.prepare(
-            "SELECT s.project_id, p.name, s.id, s.side_parent_session_id, s.harness, NULLIF(TRIM(s.title), '')
+        #[derive(QueryableByName)]
+        struct AgentRow {
+            #[diesel(sql_type = Text)]
+            project_id: String,
+            #[diesel(sql_type = Nullable<Text>)]
+            project: Option<String>,
+            #[diesel(sql_type = Text)]
+            session_id: String,
+            #[diesel(sql_type = Nullable<Text>)]
+            side_parent_id: Option<String>,
+            #[diesel(sql_type = Text)]
+            harness: String,
+            #[diesel(sql_type = Nullable<Text>)]
+            title: Option<String>,
+        }
+
+        #[derive(QueryableByName)]
+        struct RunWorkRow {
+            #[diesel(sql_type = Text)]
+            status: String,
+            #[diesel(sql_type = Text)]
+            project_id: String,
+            #[diesel(sql_type = Nullable<Text>)]
+            project: Option<String>,
+            #[diesel(sql_type = Text)]
+            experiment_id: String,
+            #[diesel(sql_type = Text)]
+            run_id: String,
+            #[diesel(sql_type = Nullable<Text>)]
+            session_id: Option<String>,
+            #[diesel(sql_type = Text)]
+            name: String,
+            #[diesel(sql_type = Nullable<Text>)]
+            backend: Option<String>,
+            #[diesel(sql_type = Bool)]
+            engine_owned: bool,
+            #[diesel(sql_type = Bool)]
+            unreported: bool,
+        }
+
+        let agents = diesel::sql_query(
+            "SELECT s.project_id, p.name AS project, s.id AS session_id,
+                    s.side_parent_session_id AS side_parent_id, s.harness,
+                    NULLIF(TRIM(s.title), '') AS title
              FROM chat_sessions s LEFT JOIN local_projects p ON p.id = s.project_id
              WHERE s.id IN (SELECT value FROM json_each(?1))
              ORDER BY s.updated_at DESC",
-        )?;
-        let agents = statement
-            .query_map([serde_json::to_string(working)?], |row| {
-                Ok(PendingAgent {
-                    project_id: row.get(0)?,
-                    project: row.get(1)?,
-                    session_id: row.get(2)?,
-                    side_parent_id: row.get(3)?,
-                    harness: row.get(4)?,
-                    title: row.get(5)?,
-                    resumes_after_restart: false,
-                })
-            })?
-            .collect::<std::result::Result<_, _>>()?;
+        )
+        .bind::<Text, _>(serde_json::to_string(working)?)
+        .load::<AgentRow>(&mut *self.conn())?
+        .into_iter()
+        .map(|row| PendingAgent {
+            project_id: row.project_id,
+            project: row.project,
+            session_id: row.session_id,
+            side_parent_id: row.side_parent_id,
+            harness: row.harness,
+            title: row.title,
+            resumes_after_restart: false,
+        })
+        .collect();
 
-        let mut statement = self.conn.prepare(
-            "SELECT r.status, r.project_id, p.name, r.experiment_id, r.id,
-                    COALESCE(r.chat_session_id, e.chat_session_id),
-                    COALESCE(NULLIF(e.title, ''), e.slug, r.id),
+        let rows = diesel::sql_query(
+            "SELECT r.status, r.project_id, p.name AS project, r.experiment_id, r.id AS run_id,
+                    COALESCE(r.chat_session_id, e.chat_session_id) AS session_id,
+                    COALESCE(NULLIF(e.title, ''), e.slug, r.id) AS name,
                     COALESCE(json_extract(r.launch_spec, '$.kind'),
                              json_extract(r.backend_json, '$.handle.descriptor.kind'),
-                             json_extract(r.backend_json, '$.kind')),
+                             json_extract(r.backend_json, '$.kind')) AS backend,
                     r.launch_spec IS NOT NULL
-                        AND json_extract(r.backend_json, '$.handle.type') IS NOT 'Legacy',
-                    (EXISTS(SELECT 1 FROM run_notices n WHERE n.run_id = r.id
-                           AND n.delivered_at IS NULL AND n.retired_at IS NULL)
-                     OR EXISTS(SELECT 1 FROM flag_wakes w WHERE w.run_id = r.id
-                               AND w.delivered_at IS NULL AND w.retired_at IS NULL))
+                        AND json_extract(r.backend_json, '$.handle.type') IS NOT 'Legacy'
+                        AS engine_owned,
+                    EXISTS(SELECT 1 FROM run_notices n WHERE n.run_id = r.id
+                           AND n.delivered_at IS NULL AND n.retired_at IS NULL) AS unreported
              FROM runs r
              LEFT JOIN local_experiments e ON e.id = r.experiment_id
              LEFT JOIN local_projects p ON p.id = r.project_id
              ORDER BY r.created_at",
-        )?;
-        let mut rows = statement.query([])?;
+        )
+        .load::<RunWorkRow>(&mut *self.conn())?;
         let mut runs = Vec::new();
-        while let Some(row) = rows.next()? {
-            let status: String = row.get(0)?;
-            let backend: Option<String> = row.get(7)?;
-            let engine_owned: bool = row.get(8)?;
-            let unreported: bool = row.get(9)?;
+        for row in rows {
+            let status = row.status;
+            let backend = row.backend;
             let phase = crate::engine::Phase::parse(&status)
                 .ok_or_else(|| anyhow!("Unknown run status: {status}"))?;
-            let after_quit = match (phase.is_terminal(), backend.as_deref(), engine_owned) {
-                (true, _, _) if unreported => AfterQuit::Reports,
+            let after_quit = match (phase.is_terminal(), backend.as_deref(), row.engine_owned) {
+                (true, _, _) if row.unreported => AfterQuit::Reports,
                 (true, _, _) => continue,
                 (false, Some("local_job" | "tinker_job"), _)
                 | (false, Some("vercel_job" | "openresearch_job"), true) => AfterQuit::NeedsApp,
                 (false, _, _) => AfterQuit::Continues,
             };
             runs.push(PendingRun {
-                project_id: row.get(1)?,
-                project: row.get(2)?,
-                experiment_id: row.get(3)?,
-                run_id: row.get(4)?,
-                session_id: row.get(5)?,
-                name: row.get(6)?,
+                project_id: row.project_id,
+                project: row.project,
+                experiment_id: row.experiment_id,
+                run_id: row.run_id,
+                session_id: row.session_id,
+                name: row.name,
                 backend,
                 after_quit,
             });
@@ -1371,12 +1376,13 @@ impl Store {
     }
 
     pub fn count_active_runs(&self) -> Result<usize> {
-        let mut statement = self
-            .conn
-            .prepare("SELECT id FROM runs WHERE status IN ('submitting', 'starting', 'running')")?;
-        let active = statement
-            .query_map([], |row| row.get::<_, String>(0))?
-            .collect::<std::result::Result<std::collections::HashSet<_>, _>>()?;
+        use schema::runs;
+        let active = runs::table
+            .filter(runs::status.eq_any(["submitting", "starting", "running"]))
+            .select(runs::id)
+            .load::<String>(&mut *self.conn())?
+            .into_iter()
+            .collect::<std::collections::HashSet<_>>();
         let mut count = active.len();
         let entries = match std::fs::read_dir(self.data_dir.join("local-runs")) {
             Ok(entries) => entries,
@@ -1399,95 +1405,145 @@ impl Store {
     }
 
     pub fn list_engine_runs(&self) -> Result<Vec<StoredRun>> {
-        let mut stmt = self.conn.prepare(&format!(
-            "{SELECT_RUN} WHERE status IN ('submitting', 'starting', 'running') OR contact IS NOT NULL"
-        ))?;
-        let rows = stmt.query_map([], row_to_run)?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        use schema::runs;
+        let rows = runs::table
+            .filter(
+                runs::status
+                    .eq_any(["submitting", "starting", "running"])
+                    .or(runs::contact.is_not_null()),
+            )
+            .select(RunRow::as_select())
+            .load(&mut *self.conn())?;
+        Ok(rows.into_iter().map(StoredRun::from).collect())
     }
 
     pub fn list_active_runs(&self) -> Result<Vec<StoredRun>> {
-        let mut stmt = self.conn.prepare(&format!(
-            "{SELECT_RUN} WHERE status IN ('starting', 'running') ORDER BY created_at DESC"
-        ))?;
-        let rows = stmt.query_map([], row_to_run)?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        use schema::runs;
+        let rows = runs::table
+            .filter(runs::status.eq_any(["starting", "running"]))
+            .order(runs::created_at.desc())
+            .select(RunRow::as_select())
+            .load(&mut *self.conn())?;
+        Ok(rows.into_iter().map(StoredRun::from).collect())
     }
 
     pub fn list_runs_by_project(&self, project_id: &str) -> Result<Vec<StoredRun>> {
-        let mut stmt = self.conn.prepare(&format!(
-            "{SELECT_RUN} WHERE project_id = ?1 ORDER BY created_at DESC"
-        ))?;
-        let rows = stmt.query_map(params![project_id], row_to_run)?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        use schema::runs;
+        let rows = runs::table
+            .filter(runs::project_id.eq(project_id))
+            .order(runs::created_at.desc())
+            .select(RunRow::as_select())
+            .load(&mut *self.conn())?;
+        Ok(rows.into_iter().map(StoredRun::from).collect())
     }
 
     pub fn list_runs_by_experiment(&self, experiment_id: &str) -> Result<Vec<StoredRun>> {
-        let mut stmt = self.conn.prepare(&format!(
-            "{SELECT_RUN} WHERE experiment_id = ?1 ORDER BY created_at DESC"
-        ))?;
-        let rows = stmt.query_map(params![experiment_id], row_to_run)?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        use schema::runs;
+        let rows = runs::table
+            .filter(runs::experiment_id.eq(experiment_id))
+            .order(runs::created_at.desc())
+            .select(RunRow::as_select())
+            .load(&mut *self.conn())?;
+        Ok(rows.into_iter().map(StoredRun::from).collect())
     }
 
     pub fn latest_run_for_experiment(&self, experiment_id: &str) -> Result<Option<StoredRun>> {
-        let run = self
-            .conn
-            .query_row(
-                &format!("{SELECT_RUN} WHERE experiment_id = ?1 ORDER BY created_at DESC LIMIT 1"),
-                params![experiment_id],
-                row_to_run,
-            )
+        use schema::runs;
+        let run = runs::table
+            .filter(runs::experiment_id.eq(experiment_id))
+            .order(runs::created_at.desc())
+            .select(RunRow::as_select())
+            .first(&mut *self.conn())
             .optional()?;
-        Ok(run)
+        Ok(run.map(StoredRun::from))
     }
 
     pub fn chat_active_runs(&self) -> Result<Vec<(String, StoredRun)>> {
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT * FROM (
-                 SELECT chat_session_id AS chat, r.* FROM ({SELECT_RUN}) r
+        #[derive(QueryableByName)]
+        struct ChatRunRow {
+            #[diesel(sql_type = Text)]
+            chat: String,
+            #[diesel(embed)]
+            run: RunRow,
+        }
+
+        let rows = diesel::sql_query(
+            "SELECT c.chat, r.* FROM (
+                 SELECT chat_session_id AS chat, id AS run FROM runs
                  WHERE chat_session_id IS NOT NULL
-                 UNION SELECT s.chat_session_id AS chat, r.* FROM run_subscriptions s
-                 JOIN ({SELECT_RUN}) r ON r.id = s.run_id
-             ) WHERE status IN ('submitting', 'starting', 'running')
-             ORDER BY chat, id"
-        ))?;
-        let rows = stmt.query_map([], |row| {
-            let chat: String = row.get(0)?;
-            let run = row_to_run_at(row, 1)?;
-            Ok((chat, run))
-        })?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+                 UNION SELECT chat_session_id, run_id FROM chat_runs
+                 WHERE subscribed_at IS NOT NULL
+             ) c JOIN runs r ON r.id = c.run
+             WHERE r.status IN ('submitting', 'starting', 'running')
+             ORDER BY c.chat, r.id",
+        )
+        .load::<ChatRunRow>(&mut *self.conn())?;
+        Ok(rows
+            .into_iter()
+            .map(|row| (row.chat, StoredRun::from(row.run)))
+            .collect())
     }
 
     pub fn chat_shown_runs(&self) -> Result<Vec<StoredChatShownRun>> {
-        let mut stmt = self.conn.prepare(&shown_runs_sql())?;
-        let rows = stmt.query_map([], |row| {
-            Ok(StoredChatShownRun {
-                session_id: row.get(0)?,
-                experiment_name: row.get(1)?,
-                experiment_slug: row.get(2)?,
-                run_no: row.get(3)?,
-                run_count: row.get(4)?,
-                run: row_to_run_at(row, 5)?,
+        #[derive(QueryableByName)]
+        struct ShownRunRow {
+            #[diesel(sql_type = Text)]
+            chat: String,
+            #[diesel(sql_type = Nullable<Text>)]
+            experiment_name: Option<String>,
+            #[diesel(sql_type = Text)]
+            experiment_slug: String,
+            #[diesel(sql_type = BigInt)]
+            run_no: i64,
+            #[diesel(sql_type = BigInt)]
+            run_count: i64,
+            #[diesel(embed)]
+            run: RunRow,
+        }
+
+        let rows = diesel::sql_query(shown_runs_sql()).load::<ShownRunRow>(&mut *self.conn())?;
+        Ok(rows
+            .into_iter()
+            .map(|row| StoredChatShownRun {
+                session_id: row.chat,
+                experiment_name: row.experiment_name,
+                experiment_slug: row.experiment_slug,
+                run_no: row.run_no,
+                run_count: row.run_count,
+                run: row.run.into(),
             })
-        })?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+            .collect())
     }
 
-    pub fn dismiss_chat_run(&mut self, session_id: &str, run_id: &str) -> Result<RunDismissal> {
-        let tx = self
-            .conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let state = tx.query_row(
+    pub fn dismiss_chat_run(&self, session_id: &str, run_id: &str) -> Result<RunDismissal> {
+        use schema::chat_runs;
+        #[derive(QueryableByName)]
+        struct RunState {
+            #[diesel(sql_type = Text)]
+            status: String,
+            #[diesel(sql_type = Nullable<Jsonb>)]
+            contact: Option<serde_json::Value>,
+            #[diesel(sql_type = Nullable<Jsonb>)]
+            cancel_unconfirmed: Option<serde_json::Value>,
+        }
+        let tx = self.begin_immediate()?;
+        let state = diesel::sql_query(
             "SELECT status, contact, cancel_unconfirmed FROM runs r WHERE id = ?2
              AND EXISTS (SELECT 1 FROM chat_sessions WHERE id = ?1)
              AND (chat_session_id = ?1 OR EXISTS (
-                 SELECT 1 FROM run_subscriptions s WHERE s.run_id = r.id AND s.chat_session_id = ?1))",
-            params![session_id, run_id],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?, row.get::<_, Option<String>>(2)?)),
-        ).optional()?;
-        let Some((status, contact, unconfirmed)) = state else {
+                 SELECT 1 FROM chat_runs s WHERE s.run_id = r.id AND s.chat_session_id = ?1
+                   AND s.subscribed_at IS NOT NULL))",
+        )
+        .bind::<Text, _>(session_id)
+        .bind::<Text, _>(run_id)
+        .get_result::<RunState>(&mut *self.conn())
+        .optional()?;
+        let Some(RunState {
+            status,
+            contact,
+            cancel_unconfirmed,
+        }) = state
+        else {
             return Ok(RunDismissal::NotAssociated);
         };
         if !is_terminal_status(&status) {
@@ -1496,8 +1552,7 @@ impl Store {
             ));
         }
         let Ok(contact) = contact
-            .as_deref()
-            .map(serde_json::from_str::<Contact>)
+            .map(serde_json::from_value::<Contact>)
             .transpose()
         else {
             return Ok(RunDismissal::Refused(
@@ -1507,16 +1562,21 @@ impl Store {
         if matches!(contact, Some(Contact::Stopping { .. })) {
             return Ok(RunDismissal::Refused("This run has processes that are still stopping. Wait for them to stop before dismissing it."));
         }
-        if unconfirmed.is_some() {
+        if cancel_unconfirmed.is_some() {
             return Ok(RunDismissal::Refused(
                 "This run's stop is not confirmed. Check its processes before dismissing it.",
             ));
         }
-        tx.execute(
-            "INSERT INTO run_dismissals (chat_session_id, run_id) VALUES (?1, ?2)
-             ON CONFLICT(chat_session_id, run_id) DO NOTHING",
-            params![session_id, run_id],
-        )?;
+        diesel::insert_into(chat_runs::table)
+            .values((
+                chat_runs::chat_session_id.eq(session_id),
+                chat_runs::run_id.eq(run_id),
+                chat_runs::dismissed.eq(true),
+            ))
+            .on_conflict((chat_runs::chat_session_id, chat_runs::run_id))
+            .do_update()
+            .set(chat_runs::dismissed.eq(true))
+            .execute(&mut *self.conn())?;
         tx.commit()?;
         Ok(RunDismissal::Dismissed)
     }
@@ -1527,50 +1587,73 @@ impl Store {
         parent: &str,
         may_delegate: bool,
     ) -> Result<()> {
-        self.conn.execute(
-            "INSERT OR IGNORE INTO chat_delegates (session_id, parent_session_id, may_delegate, created_at)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![child, parent, may_delegate, now_ms()],
-        )?;
+        diesel::sql_query(
+            "UPDATE chat_sessions SET delegate_parent_id = ?2, may_delegate = ?3, delegated_at = ?4
+             WHERE id = ?1 AND delegate_parent_id IS NULL
+               AND EXISTS (SELECT 1 FROM chat_sessions WHERE id = ?2)",
+        )
+        .bind::<Text, _>(child)
+        .bind::<Text, _>(parent)
+        .bind::<Bool, _>(may_delegate)
+        .bind::<BigInt, _>(now_ms())
+        .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn remove_chat_delegate(&self, id: &str) -> Result<bool> {
-        Ok(self
-            .conn
-            .execute("DELETE FROM chat_delegates WHERE session_id = ?1", [id])?
+        use schema::chat_sessions;
+        Ok(diesel::update(
+            chat_sessions::table
+                .filter(chat_sessions::id.eq(id))
+                .filter(chat_sessions::delegate_parent_id.is_not_null()),
+        )
+        .set((
+            chat_sessions::delegate_parent_id.eq(None::<String>),
+            chat_sessions::may_delegate.eq(None::<bool>),
+            chat_sessions::delegated_at.eq(None::<i64>),
+        ))
+        .execute(&mut *self.conn())?
             == 1)
     }
 
     pub fn chat_delegates_of(&self, parent: &str) -> Result<Vec<String>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT session_id FROM chat_delegates WHERE parent_session_id = ?1
-             ORDER BY created_at, session_id",
-        )?;
-        let rows = stmt.query_map([parent], |row| row.get(0))?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        use schema::chat_sessions;
+        Ok(chat_sessions::table
+            .filter(chat_sessions::delegate_parent_id.eq(parent))
+            .order((chat_sessions::delegated_at, chat_sessions::id))
+            .select(chat_sessions::id)
+            .load(&mut *self.conn())?)
     }
 
     pub fn delegation(&self, id: &str) -> Result<Delegation> {
-        Ok(self.conn.query_row(
+        #[derive(QueryableByName)]
+        struct Chain {
+            #[diesel(sql_type = BigInt)]
+            depth: i64,
+            #[diesel(sql_type = Nullable<Text>)]
+            parent: Option<String>,
+            #[diesel(sql_type = Bool)]
+            may_delegate: bool,
+        }
+        let chain = diesel::sql_query(
             "WITH RECURSIVE chain(id, depth) AS (
                  SELECT ?1, 0
                  UNION ALL
-                 SELECT d.parent_session_id, chain.depth + 1 FROM chain
-                 JOIN chat_delegates d ON d.session_id = chain.id
+                 SELECT d.delegate_parent_id, chain.depth + 1 FROM chain
+                 JOIN chat_sessions d ON d.id = chain.id AND d.delegate_parent_id IS NOT NULL
              )
-             SELECT (SELECT MAX(depth) FROM chain), d.parent_session_id,
-                    COALESCE(d.may_delegate, 1)
-             FROM (SELECT 1) LEFT JOIN chat_delegates d ON d.session_id = ?1",
-            params![id],
-            |row| {
-                Ok(Delegation {
-                    depth: row.get(0)?,
-                    parent: row.get(1)?,
-                    may_delegate: row.get(2)?,
-                })
-            },
-        )?)
+             SELECT (SELECT MAX(depth) FROM chain) AS depth, d.delegate_parent_id AS parent,
+                    CASE WHEN d.delegate_parent_id IS NULL THEN 1
+                         ELSE COALESCE(d.may_delegate, 1) END AS may_delegate
+             FROM (SELECT 1) LEFT JOIN chat_sessions d ON d.id = ?1",
+        )
+        .bind::<Text, _>(id)
+        .get_result::<Chain>(&mut *self.conn())?;
+        Ok(Delegation {
+            depth: u32::try_from(chain.depth)?,
+            parent: chain.parent,
+            may_delegate: chain.may_delegate,
+        })
     }
 
     pub fn subscribe_chat(
@@ -1579,88 +1662,92 @@ impl Store {
         target: &str,
         told_turn_id: Option<&str>,
     ) -> Result<()> {
-        self.conn.execute(
-            "INSERT OR IGNORE INTO chat_subscriptions
+        diesel::sql_query(
+            "INSERT INTO chat_subscriptions
              (subscriber_session_id, target_session_id, told_turn_id, created_at)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![subscriber, target, told_turn_id, now_ms()],
-        )?;
+             SELECT ?1, ?2, ?3, ?4
+             WHERE EXISTS (SELECT 1 FROM chat_sessions WHERE id = ?1)
+               AND EXISTS (SELECT 1 FROM chat_sessions WHERE id = ?2)
+             ON CONFLICT DO NOTHING",
+        )
+        .bind::<Text, _>(subscriber)
+        .bind::<Text, _>(target)
+        .bind::<Nullable<Text>, _>(told_turn_id)
+        .bind::<BigInt, _>(now_ms())
+        .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn pause_chat_subscription(&self, subscriber: &str, target: &str) -> Result<bool> {
-        Ok(self.conn.execute(
-            "UPDATE chat_subscriptions SET paused = 1
-             WHERE subscriber_session_id = ?1 AND target_session_id = ?2",
-            params![subscriber, target],
-        )? == 1)
+        use schema::chat_subscriptions as s;
+        Ok(diesel::update(s::table.find((subscriber, target)))
+            .set(s::paused.eq(true))
+            .execute(&mut *self.conn())?
+            == 1)
     }
 
     pub fn unsubscribe_chat(&self, subscriber: &str, target: &str) -> Result<bool> {
-        Ok(self.conn.execute(
-            "DELETE FROM chat_subscriptions
-             WHERE subscriber_session_id = ?1 AND target_session_id = ?2 AND paused = 0",
-            params![subscriber, target],
-        )? == 1)
+        use schema::chat_subscriptions as s;
+        Ok(
+            diesel::delete(s::table.find((subscriber, target)).filter(s::paused.eq(false)))
+                .execute(&mut *self.conn())?
+                == 1,
+        )
     }
 
     pub fn list_chat_subscriptions(
         &self,
         subscriber: Option<&str>,
     ) -> Result<Vec<ChatSubscription>> {
-        let mut stmt = self.conn.prepare(&format!(
+        Ok(diesel::sql_query(format!(
             "WITH {LATEST_SUBSCRIBED_TURNS}
-             SELECT subscriber_session_id, target_session_id, paused, told_prompt_id, pending
+             SELECT subscriber_session_id, target_session_id, paused, told_prompt_id,
+                    pending AS outstanding
              FROM latest
              WHERE ?1 IS NULL OR subscriber_session_id = ?1
              ORDER BY created_at, target_session_id"
-        ))?;
-        let rows = stmt.query_map([subscriber], |row| {
-            Ok(ChatSubscription {
-                subscriber_session_id: row.get(0)?,
-                target_session_id: row.get(1)?,
-                paused: row.get(2)?,
-                told_prompt_id: row.get(3)?,
-                outstanding: row.get(4)?,
-            })
-        })?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        ))
+        .bind::<Nullable<Text>, _>(subscriber)
+        .load(&mut *self.conn())?)
     }
 
     pub fn list_ready_chat_subscriptions(&self) -> Result<Vec<ReadyChatSubscription>> {
-        let mut stmt = self.conn.prepare(&format!(
+        let ready = diesel::sql_query(format!(
             "WITH {LATEST_SUBSCRIBED_TURNS}
-             SELECT subscriber_session_id, target_session_id, turn_id, state,
-                    assistant_message_id, created_at, told_turn_id
+             SELECT subscriber_session_id, target_session_id, turn_id, state AS turn_state,
+                    assistant_message_id, created_at AS subscribed_at, told_turn_id
              FROM latest l
              WHERE l.idle AND l.paused = 0
                AND l.told_turn_id IS NOT l.turn_id
-               AND (l.claim_token IS NULL OR l.claimed_at < ?1)
                AND NOT EXISTS (
                    SELECT 1 FROM latest own
-                   JOIN chat_delegates d ON d.session_id = own.target_session_id
-                       AND d.parent_session_id = own.subscriber_session_id
+                   JOIN chat_sessions d ON d.id = own.target_session_id
+                       AND d.delegate_parent_id = own.subscriber_session_id
                    WHERE own.subscriber_session_id = l.target_session_id
                      AND own.pending
                )
              ORDER BY l.updated_at"
-        ))?;
-        let rows = stmt.query_map([expired_before(CHAT_SUBSCRIPTION_CLAIM_TTL)], |row| {
-            Ok(ReadyChatSubscription {
-                subscriber_session_id: row.get(0)?,
-                target_session_id: row.get(1)?,
-                turn_id: row.get(2)?,
-                turn_state: row.get(3)?,
-                assistant_message_id: row.get(4)?,
-                subscribed_at: row.get(5)?,
-                told_turn_id: row.get(6)?,
-            })
-        })?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        ))
+        .load::<ReadyChatSubscription>(&mut *self.conn())?;
+        let mut unclaimed = Vec::with_capacity(ready.len());
+        for subscription in ready {
+            if !self.chat_subscription_claimed(
+                &subscription.subscriber_session_id,
+                &subscription.target_session_id,
+            )? {
+                unclaimed.push(subscription);
+            }
+        }
+        Ok(unclaimed)
     }
 
     pub fn untold_chat_answers(&self, ready: &ReadyChatSubscription) -> Result<Vec<String>> {
-        let mut stmt = self.conn.prepare(
+        #[derive(QueryableByName)]
+        struct Answer {
+            #[diesel(sql_type = Text)]
+            assistant_message_id: String,
+        }
+        let answers = diesel::sql_query(
             "SELECT e.assistant_message_id FROM chat_turns e
              JOIN chat_turns now ON now.id = ?2
              WHERE e.session_id = ?1 AND e.id != now.id
@@ -1672,17 +1759,16 @@ impl Store {
                      AND (e.created_at, e.rowid) <= (told.created_at, told.rowid)
                )
              ORDER BY e.created_at, e.rowid",
-        )?;
-        let rows = stmt.query_map(
-            params![
-                ready.target_session_id,
-                ready.turn_id,
-                ready.subscribed_at,
-                ready.told_turn_id
-            ],
-            |row| row.get(0),
-        )?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        )
+        .bind::<Text, _>(&ready.target_session_id)
+        .bind::<Text, _>(&ready.turn_id)
+        .bind::<BigInt, _>(ready.subscribed_at)
+        .bind::<Nullable<Text>, _>(ready.told_turn_id.as_deref())
+        .load::<Answer>(&mut *self.conn())?;
+        Ok(answers
+            .into_iter()
+            .map(|answer| answer.assistant_message_id)
+            .collect())
     }
 
     pub fn claim_chat_subscription(
@@ -1691,7 +1777,11 @@ impl Store {
         target: &str,
         event: ToldEvent,
     ) -> Result<Option<String>> {
-        let token = uuid::Uuid::new_v4().to_string();
+        #[derive(QueryableByName)]
+        struct Untold {
+            #[diesel(sql_type = Bool)]
+            untold: bool,
+        }
         let (told, id, newer) = match event {
             ToldEvent::Turn(id) => (
                 "told_turn_id",
@@ -1703,23 +1793,25 @@ impl Store {
             ),
             ToldEvent::Prompt(id) => ("told_prompt_id", id, ""),
         };
-        let claimed = self.conn.execute(
-            &format!(
-                "UPDATE chat_subscriptions SET claim_token = ?4, claimed_at = ?5
+        let tx = self.begin_immediate()?;
+        let untold = diesel::sql_query(format!(
+            "SELECT EXISTS (
+                 SELECT 1 FROM chat_subscriptions
                  WHERE subscriber_session_id = ?1 AND target_session_id = ?2
                    AND {told} IS NOT ?3 {newer}
-                   AND (claim_token IS NULL OR claimed_at < ?6)"
-            ),
-            params![
-                subscriber,
-                target,
-                id,
-                token,
-                now_ms(),
-                expired_before(CHAT_SUBSCRIPTION_CLAIM_TTL)
-            ],
-        )?;
-        Ok((claimed == 1).then_some(token))
+             ) AS untold"
+        ))
+        .bind::<Text, _>(subscriber)
+        .bind::<Text, _>(target)
+        .bind::<Text, _>(id)
+        .get_result::<Untold>(&mut *self.conn())?
+        .untold;
+        if !untold {
+            return Ok(None);
+        }
+        let token = self.claim_chat_subscription_lease(subscriber, target)?;
+        tx.commit()?;
+        Ok(token)
     }
 
     pub fn settle_chat_subscription(
@@ -1734,52 +1826,75 @@ impl Store {
             Some(ToldEvent::Prompt(id)) => (None, Some(id)),
             None => (None, None),
         };
-        let settled = self.conn.execute(
+        let tx = self.begin_immediate()?;
+        let settled = diesel::sql_query(
             "UPDATE chat_subscriptions
-             SET claim_token = NULL, claimed_at = NULL,
-                 told_turn_id = COALESCE(?4, told_turn_id),
-                 told_prompt_id = COALESCE(?5, told_prompt_id)
-             WHERE subscriber_session_id = ?1 AND target_session_id = ?2 AND claim_token = ?3",
-            params![subscriber, target, token, turn, prompt],
-        )?;
+             SET told_turn_id = COALESCE(?3, told_turn_id),
+                 told_prompt_id = COALESCE(?4, told_prompt_id)
+             WHERE subscriber_session_id = ?1 AND target_session_id = ?2",
+        )
+        .bind::<Text, _>(subscriber)
+        .bind::<Text, _>(target)
+        .bind::<Nullable<Text>, _>(turn)
+        .bind::<Nullable<Text>, _>(prompt)
+        .execute(&mut *self.conn())?;
+        if !self.release_chat_subscription_lease(subscriber, target, token)? {
+            return Ok(false);
+        }
+        tx.commit()?;
         Ok(settled == 1)
     }
 
     pub fn write_chat_turn_checkpoint(&self, checkpoint: TurnCheckpointWrite<'_>) -> Result<()> {
-        write_turn_checkpoint(&self.conn, checkpoint)
+        write_turn_checkpoint(&mut self.conn(), checkpoint)
     }
 
     pub fn chat_turn_checkpoint(&self, turn_id: &str) -> Result<Option<StoredTurnCheckpoint>> {
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT keep_id, offset, state_json FROM chat_turn_checkpoints WHERE turn_id = ?1",
-                params![turn_id],
-                |row| {
-                    Ok(StoredTurnCheckpoint {
-                        keep_id: row.get(0)?,
-                        offset: row.get::<_, i64>(1)? as u64,
-                        state_json: row.get(2)?,
-                    })
-                },
-            )
-            .optional()?)
+        use schema::chat_turns;
+        let checkpoint = chat_turns::table
+            .find(turn_id)
+            .select((
+                chat_turns::checkpoint_keep_id,
+                chat_turns::checkpoint_offset,
+                chat_turns::checkpoint_state,
+            ))
+            .first::<(Option<String>, Option<i64>, Option<serde_json::Value>)>(&mut *self.conn())
+            .optional()?;
+        Ok(match checkpoint {
+            Some((Some(keep_id), Some(offset), Some(state))) => Some(StoredTurnCheckpoint {
+                keep_id,
+                offset: offset as u64,
+                state_json: state.to_string(),
+            }),
+            _ => None,
+        })
     }
 
     pub fn request_cancel(&self, run_id: &str, reason: &str) -> Result<bool> {
-        let changed = self.conn.execute(
-            "UPDATE runs SET cancel_requested = 1, cancel_reason = ?2, updated_at = ?3
-             WHERE id = ?1 AND cancel_requested = 0 AND status IN ('starting', 'running')",
-            params![run_id, reason, now_ms()],
-        )?;
+        use schema::runs;
+        let changed = diesel::update(
+            runs::table
+                .find(run_id)
+                .filter(runs::cancel_requested.eq(false))
+                .filter(runs::status.eq_any(["starting", "running"])),
+        )
+        .set((
+            runs::cancel_requested.eq(true),
+            runs::cancel_reason.eq(reason),
+            runs::updated_at.eq(now_ms()),
+        ))
+        .execute(&mut *self.conn())?;
         Ok(changed == 1)
     }
 
     pub fn set_result_markdown(&self, run_id: &str, markdown: &str) -> Result<()> {
-        self.conn.execute(
-            "UPDATE runs SET result_markdown = ?2, updated_at = ?3 WHERE id = ?1",
-            params![run_id, markdown, now_ms()],
-        )?;
+        use schema::runs;
+        diesel::update(runs::table.find(run_id))
+            .set((
+                runs::result_markdown.eq(markdown),
+                runs::updated_at.eq(now_ms()),
+            ))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
@@ -1792,10 +1907,13 @@ impl Store {
     }
 
     pub fn set_backend_json(&self, run_id: &str, backend_json: &str) -> Result<()> {
-        self.conn.execute(
-            "UPDATE runs SET backend_json = ?2, updated_at = ?3 WHERE id = ?1",
-            params![run_id, backend_json, now_ms()],
-        )?;
+        use schema::runs;
+        diesel::update(runs::table.find(run_id))
+            .set((
+                runs::backend_json.eq(jsonb(backend_json)?),
+                runs::updated_at.eq(now_ms()),
+            ))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
@@ -1807,192 +1925,113 @@ impl Store {
         sessions: &[StoredChatSession],
         messages: &[StoredChatMessage],
     ) -> Result<bool> {
+        use schema::chat_sessions;
         let tx = self.begin()?;
-        let inserted = tx.execute(
-            &format!("INSERT OR IGNORE INTO local_projects ({PROJECT_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"),
-            params![
-                project.id,
-                project.name,
-                project.slug,
-                project.github_owner,
-                project.github_repo,
-                project.github_sync_enabled,
-                project.baseline_branch,
-                project.repo_path,
-                project.run_command,
-                project.paper_id,
-                project.created_at,
-                project.updated_at,
-                project.icon.as_ref().map(std::string::ToString::to_string),
-                project.proposal,
-            ],
-        )?;
+        let inserted = diesel::insert_or_ignore_into(schema::local_projects::table)
+            .values(NewProject::from(project))
+            .execute(&mut *self.conn())?;
         if inserted == 0 {
             tx.commit()?;
             return Ok(false);
         }
         for experiment in experiments {
-            tx.execute(
-                &format!("INSERT INTO local_experiments ({EXPERIMENT_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"),
-                params![
-                    experiment.id,
-                    experiment.project_id,
-                    experiment.parent_experiment_id,
-                    experiment.slug,
-                    experiment.branch_name,
-                    experiment.title,
-                    experiment.description,
-                    experiment.run_command,
-                    experiment.agent_status,
-                    experiment.created_at,
-                    experiment.updated_at,
-                    experiment.chat_session_id,
-                    experiment.archived,
-                ],
-            )?;
+            diesel::insert_into(schema::local_experiments::table)
+                .values(ExperimentRow::from(experiment))
+                .execute(&mut *self.conn())?;
         }
-        tx.execute(
-            "INSERT INTO runs (id, experiment_id, project_id, status, backend_json, command,
-                               created_at, updated_at, ended_at, exit_code, commit_sha,
-                               result_markdown, cancel_requested, chat_session_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
-            params![
-                run.id,
-                run.experiment_id,
-                run.project_id,
-                run.status,
-                run.backend_json,
-                run.command,
-                run.created_at,
-                run.updated_at,
-                run.ended_at,
-                run.exit_code,
-                run.commit_sha,
-                run.result_markdown,
-                run.cancel_requested,
-                run.chat_session_id,
-            ],
-        )?;
+        diesel::insert_into(schema::runs::table)
+            .values(NewRun::from_stored(run)?)
+            .execute(&mut *self.conn())?;
         for session in sessions {
-            tx.execute(
-                "INSERT INTO chat_sessions (id, project_id, harness, native_session_id, title,
-                                            title_source, model, service_tier, permission_mode, plan_mode,
-                                            plan_reset_pending, reasoning_level,
-                                            archived, context_usage_json, bootstrap_context,
-                                            active_leaf_id, created_at, updated_at, side_parent_session_id, side_parent_leaf_id, profile_id)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
-                params![
-                    session.id,
-                    session.project_id,
-                    session.harness,
-                    session.native_session_id,
-                    session.title,
-                    session.title_source,
-                    session.model,
-                    session.service_tier,
-                    session.permission_mode,
-                    session.plan_mode,
-                    session.plan_reset_pending,
-                    session.reasoning_level,
-                    session.archived,
-                    session.context_usage_json,
-                    session.bootstrap_context,
-                    session.active_leaf_id,
-                    session.created_at,
-                    session.updated_at,
-                    session.side_parent_session_id,
-                    session.side_parent_leaf_id,
-                    session.profile_id,
-                ],
-            )?;
+            diesel::insert_into(chat_sessions::table)
+                .values((
+                    chat_sessions::id.eq(&session.id),
+                    chat_sessions::project_id.eq(&session.project_id),
+                    chat_sessions::harness.eq(&session.harness),
+                    chat_sessions::native_session_id.eq(&session.native_session_id),
+                    chat_sessions::title.eq(&session.title),
+                    chat_sessions::title_source.eq(&session.title_source),
+                    chat_sessions::model.eq(&session.model),
+                    chat_sessions::service_tier.eq(&session.service_tier),
+                    chat_sessions::permission_mode.eq(&session.permission_mode),
+                    chat_sessions::plan_mode.eq(session.plan_mode),
+                    chat_sessions::plan_reset_pending.eq(session.plan_reset_pending),
+                    chat_sessions::reasoning_level.eq(&session.reasoning_level),
+                    chat_sessions::archived.eq(session.archived),
+                    chat_sessions::context_usage_json
+                        .eq(jsonb_opt(session.context_usage_json.as_deref())?),
+                    chat_sessions::bootstrap_context.eq(&session.bootstrap_context),
+                    chat_sessions::active_leaf_id.eq(&session.active_leaf_id),
+                    chat_sessions::created_at.eq(session.created_at),
+                    chat_sessions::updated_at.eq(session.updated_at),
+                    chat_sessions::side_parent_session_id.eq(&session.side_parent_session_id),
+                    chat_sessions::side_parent_leaf_id.eq(&session.side_parent_leaf_id),
+                    chat_sessions::profile_id.eq(&session.profile_id),
+                ))
+                .execute(&mut *self.conn())?;
             if let Some(state) = self.acp_launch_for_session(session)? {
                 self.save_acp_session_state(&session.id, &state)?;
             }
         }
         for message in messages {
-            tx.execute(
+            diesel::sql_query(
                 "INSERT INTO chat_messages (id, session_id, role, parts_json, created_at,
                                             parent_id, base_native_session_id,
                                             result_native_session_id, completed_at, native_harness)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
+                 VALUES (?1, ?2, ?3, jsonb(?4), ?5, ?6, ?7, ?8, ?9,
                          COALESCE(?10, (SELECT harness FROM chat_sessions WHERE id = ?2
                              AND (?7 IS NOT NULL OR ?8 IS NOT NULL))))",
-                params![
-                    message.id,
-                    message.session_id,
-                    message.role,
-                    message.parts_json,
-                    message.created_at,
-                    message.parent_id,
-                    message.base_native_session_id,
-                    message.result_native_session_id,
-                    message.completed_at,
-                    message.native_harness,
-                ],
-            )?;
+            )
+            .bind::<Text, _>(&message.id)
+            .bind::<Text, _>(&message.session_id)
+            .bind::<Text, _>(&message.role)
+            .bind::<Text, _>(&message.parts_json)
+            .bind::<BigInt, _>(message.created_at)
+            .bind::<Nullable<Text>, _>(&message.parent_id)
+            .bind::<Nullable<Text>, _>(&message.base_native_session_id)
+            .bind::<Nullable<Text>, _>(&message.result_native_session_id)
+            .bind::<Nullable<BigInt>, _>(message.completed_at)
+            .bind::<Nullable<Text>, _>(&message.native_harness)
+            .execute(&mut *self.conn())?;
         }
         tx.commit()?;
         Ok(true)
     }
 
     pub fn create_local_project(&self, p: &LocalProject) -> Result<()> {
-        insert_local_project(&self.conn, p)
-    }
-
-    fn has_column(&self, table: &str, column: &str) -> Result<bool> {
-        Ok(self.conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
-            params![table, column],
-            |row| row.get(0),
-        )?)
-    }
-
-    fn project_cols(&self) -> Result<String> {
-        Ok(if self.has_column("local_projects", "proposal_id")? {
-            PROJECT_COLS.to_string()
-        } else {
-            PROJECT_COLS.replace("proposal_id", "NULL AS proposal_id")
-        })
+        insert_local_project(&mut self.conn(), p)
     }
 
     pub fn get_local_project(&self, id: &str) -> Result<Option<LocalProject>> {
-        let p = self
-            .conn
-            .query_row(
-                &format!(
-                    "SELECT {} FROM local_projects WHERE id = ?1",
-                    self.project_cols()?
-                ),
-                params![id],
-                LocalProject::from_row,
-            )
-            .optional()?;
-        Ok(p)
+        use schema::local_projects;
+        Ok(local_projects::table
+            .find(id)
+            .select(rows::ProjectRow::as_select())
+            .first(&mut *self.conn())
+            .optional()?
+            .map(LocalProject::from))
     }
 
     #[allow(dead_code)]
     pub fn get_local_project_by_slug(&self, slug: &str) -> Result<Option<LocalProject>> {
-        let p = self
-            .conn
-            .query_row(
-                &format!(
-                    "SELECT {} FROM local_projects WHERE slug = ?1",
-                    self.project_cols()?
-                ),
-                params![slug],
-                LocalProject::from_row,
-            )
-            .optional()?;
-        Ok(p)
+        use schema::local_projects;
+        Ok(local_projects::table
+            .filter(local_projects::slug.eq(slug))
+            .select(rows::ProjectRow::as_select())
+            .first(&mut *self.conn())
+            .optional()?
+            .map(LocalProject::from))
     }
 
     pub fn list_local_projects(&self) -> Result<Vec<LocalProject>> {
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {} FROM local_projects ORDER BY updated_at DESC",
-            self.project_cols()?
-        ))?;
-        let rows = stmt.query_map([], LocalProject::from_row)?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        use schema::local_projects;
+        Ok(local_projects::table
+            .order(local_projects::updated_at.desc())
+            .select(rows::ProjectRow::as_select())
+            .load(&mut *self.conn())?
+            .into_iter()
+            .map(LocalProject::from)
+            .collect())
     }
 
     pub(crate) fn run_artifacts_lock(&self) -> Result<fd_lock::RwLock<std::fs::File>> {
@@ -2072,14 +2111,17 @@ impl Store {
         started: std::time::Instant,
         pass: &mut OrphanPass,
     ) -> Result<()> {
-        let mut statement = self.conn.prepare(&runs_past_newest(LOCAL_RUNS))?;
-        let runs = statement
-            .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+        #[derive(QueryableByName)]
+        struct PastNewest {
+            #[diesel(sql_type = diesel::sql_types::Text)]
+            id: String,
+            #[diesel(sql_type = diesel::sql_types::Text)]
+            status: String,
+        }
+        let runs = diesel::sql_query(runs_past_newest(LOCAL_RUNS))
+            .load::<PastNewest>(&mut *self.conn())?;
         let mut remaining = runs.len();
-        for (id, status) in runs {
+        for PastNewest { id, status } in runs {
             remaining -= 1;
             if !is_terminal_status(&status) || uuid::Uuid::parse_str(&id).is_err() {
                 continue;
@@ -2131,17 +2173,16 @@ impl Store {
         let mut retained_snapshots = std::collections::HashSet::new();
         let mut deleted_runs = std::collections::HashSet::new();
         let mut retain_all_snapshots = false;
-        let mut statement = self.conn.prepare("SELECT id, backend_json FROM runs")?;
-        for row in statement.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })? {
-            let (id, json) = row?;
+        let stored = schema::runs::table
+            .select((schema::runs::id, schema::runs::backend_json))
+            .load::<(String, serde_json::Value)>(&mut *self.conn())?;
+        for (id, json) in stored {
             if deleting_runs.is_some_and(|ids| ids.contains(&id)) {
                 deleted_runs.insert(id);
                 continue;
             }
             retained_runs.insert(id);
-            match crate::jobs::BackendDescriptor::parse(&json) {
+            match crate::jobs::BackendDescriptor::parse(&json.to_string()) {
                 Ok(descriptor) => retained_snapshots.extend(descriptor.source_digest),
                 Err(_) => retain_all_snapshots = true,
             }
@@ -2284,11 +2325,13 @@ impl Store {
         if dir.exists() && crate::jobs::localbox::orphaned_job_is_running(&dir)? {
             return live("still has running processes");
         }
-        let forgetting_kill = deleting && self.conn.query_row(
-            &format!("SELECT EXISTS(SELECT 1 FROM runs WHERE id = ?1 AND contact IS NOT NULL AND {REMOTE_RUNS})"),
-            [id],
-            |row| row.get::<_, bool>(0),
-        )?;
+        let forgetting_kill = deleting
+            && diesel::sql_query(format!(
+                "SELECT EXISTS(SELECT 1 FROM runs WHERE id = ?1 AND contact IS NOT NULL AND {REMOTE_RUNS}) AS holds"
+            ))
+            .bind::<diesel::sql_types::Text, _>(id)
+            .get_result::<Holds>(&mut *self.conn())?
+            .holds;
         if !forgetting_kill && self.supervisor_is_held(id)? {
             return live("still has a supervisor");
         }
@@ -2396,11 +2439,10 @@ impl Store {
         if self.get_local_experiment(id)?.is_none() {
             return Err(anyhow!("Experiment {id} not found."));
         }
-        let children: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM local_experiments WHERE parent_experiment_id = ?1",
-            params![id],
-            |row| row.get(0),
-        )?;
+        let children: i64 = schema::local_experiments::table
+            .filter(schema::local_experiments::parent_experiment_id.eq(id))
+            .count()
+            .get_result(&mut *self.conn())?;
         if children > 0 {
             return Err(anyhow!(
                 "Experiment {id} has {children} child experiment(s); delete them or move them with `orx exp move` first."
@@ -2423,27 +2465,31 @@ impl Store {
         before_rows()?;
         self.cleanup_deleted_run_artifacts(&runs, "experiment")?;
         let tx = self.begin()?;
-        queue_remote_cleanups(&tx, "experiment_id", id, true)?;
-        tx.execute("DELETE FROM runs WHERE experiment_id = ?1", params![id])?;
-        tx.execute("DELETE FROM local_experiments WHERE id = ?1", params![id])?;
+        queue_remote_cleanups(&mut self.conn(), "experiment_id", id, true)?;
+        diesel::delete(schema::runs::table.filter(schema::runs::experiment_id.eq(id)))
+            .execute(&mut *self.conn())?;
+        diesel::delete(schema::local_experiments::table.find(id)).execute(&mut *self.conn())?;
         tx.commit()?;
         Ok(())
     }
 
     pub(crate) fn queue_signal_collection(&self, run_id: &str) -> Result<()> {
-        self.conn.execute(
-            "INSERT OR IGNORE INTO signal_collections (run_id) VALUES (?1)",
-            [run_id],
-        )?;
+        diesel::sql_query(
+            "INSERT INTO run_jobs (run_id, kind) SELECT id, 'signal' FROM runs WHERE id = ?1
+             ON CONFLICT(run_id, kind) DO NOTHING",
+        )
+        .bind::<diesel::sql_types::Text, _>(run_id)
+        .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub(crate) fn finish_signal_collection(&self, run_id: &str) -> Result<()> {
-        self.conn.execute(
-            "INSERT INTO signal_collections (run_id, done) VALUES (?1, 1)
-             ON CONFLICT(run_id) DO UPDATE SET done = 1",
-            [run_id],
-        )?;
+        diesel::sql_query(
+            "INSERT INTO run_jobs (run_id, kind, done) SELECT id, 'signal', 1 FROM runs WHERE id = ?1
+             ON CONFLICT(run_id, kind) DO UPDATE SET done = 1",
+        )
+        .bind::<diesel::sql_types::Text, _>(run_id)
+        .execute(&mut *self.conn())?;
         Ok(())
     }
 
@@ -2452,31 +2498,32 @@ impl Store {
     }
 
     pub(crate) fn run_monitor_json(&self, experiment: &str) -> Result<Option<String>> {
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT run_monitor_json FROM local_experiments WHERE id = ?1",
-                [experiment],
-                |r| r.get(0),
-            )
+        use schema::local_experiments;
+        Ok(local_experiments::table
+            .find(experiment)
+            .select(local_experiments::run_monitor_json)
+            .first::<Option<serde_json::Value>>(&mut *self.conn())
             .optional()?
-            .flatten())
+            .flatten()
+            .map(|json| json.to_string()))
     }
 
     pub(crate) fn run_patterns(&self, run: &str) -> Result<orx_signals::Config> {
-        let settings: Option<(String, Option<String>)> = self
-            .conn
-            .query_row(
-                "SELECT r.experiment_id, e.run_monitor_json FROM runs r
-                 LEFT JOIN local_experiments e ON e.id = r.experiment_id WHERE r.id = ?1",
-                [run],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
+        use schema::{local_experiments, runs};
+        let settings = runs::table
+            .left_join(local_experiments::table.on(local_experiments::id.eq(runs::experiment_id)))
+            .filter(runs::id.eq(run))
+            .select((
+                runs::experiment_id,
+                local_experiments::run_monitor_json.nullable(),
+            ))
+            .first::<(String, Option<serde_json::Value>)>(&mut *self.conn())
             .optional()?;
         match settings {
-            Some((experiment, raw)) => {
-                crate::engine::view::stored_patterns(&experiment, raw.as_deref())
-            }
+            Some((experiment, raw)) => crate::engine::view::stored_patterns(
+                &experiment,
+                raw.map(|json| json.to_string()).as_deref(),
+            ),
             None => Ok(orx_signals::Config::default()),
         }
     }
@@ -2493,35 +2540,41 @@ impl Store {
             return Ok(None);
         }
         let next = patch(current.as_deref())?;
-        tx.execute(
-            "UPDATE local_experiments SET run_monitor_json = ?2, updated_at = MAX(updated_at + 1, ?3) WHERE id = ?1",
-            params![experiment, next, now_ms()],
-        )?;
+        diesel::sql_query(
+            "UPDATE local_experiments SET run_monitor_json = jsonb(?2), updated_at = MAX(updated_at + 1, ?3) WHERE id = ?1",
+        )
+        .bind::<diesel::sql_types::Text, _>(experiment)
+        .bind::<diesel::sql_types::Text, _>(&next)
+        .bind::<diesel::sql_types::BigInt, _>(now_ms())
+        .execute(&mut *self.conn())?;
         let desired = crate::engine::view::stored_patterns(experiment, Some(&next))?;
         if !crate::engine::view::stored_patterns(experiment, current.as_deref())
             .is_ok_and(|old| old == desired)
         {
-            tx.execute(
-                "INSERT INTO signal_collections (run_id, done, refold)
-                 SELECT id, 1, 1 FROM runs WHERE experiment_id = ?1
+            diesel::sql_query(
+                "INSERT INTO run_jobs (run_id, kind, done, refold)
+                 SELECT id, 'signal', 1, 1 FROM runs WHERE experiment_id = ?1
                    AND status IN ('done', 'failed', 'cancelled', 'lost')
-                   AND json_type(CASE WHEN json_valid(backend_json) THEN backend_json END, '$.jobId') = 'text'
-                 ON CONFLICT(run_id) DO UPDATE SET refold = 1, attempts = 0, next_attempt_at = 0",
-                [experiment],
-            )?;
+                   AND json_type(backend_json, '$.jobId') = 'text'
+                 ON CONFLICT(run_id, kind) DO UPDATE SET refold = 1, attempts = 0, next_attempt_at = 0",
+            )
+            .bind::<diesel::sql_types::Text, _>(experiment)
+            .execute(&mut *self.conn())?;
         }
         tx.commit()?;
         Ok(Some(next))
     }
 
     pub(crate) fn signal_refold_ready(&self, run: &str) -> Result<bool> {
-        Ok(self.conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM signal_collections WHERE run_id = ?1 AND refold = 1)
-             AND NOT EXISTS(SELECT 1 FROM log_collections
-                 WHERE run_id = ?1 AND done = 0 AND next_attempt_at <= ?2)",
-            params![run, now_ms()],
-            |row| row.get(0),
-        )?)
+        Ok(diesel::sql_query(
+            "SELECT EXISTS(SELECT 1 FROM run_jobs WHERE run_id = ?1 AND kind = 'signal' AND refold = 1)
+             AND NOT EXISTS(SELECT 1 FROM run_jobs
+                 WHERE run_id = ?1 AND kind = 'log' AND done = 0 AND next_attempt_at <= ?2) AS holds",
+        )
+        .bind::<diesel::sql_types::Text, _>(run)
+        .bind::<diesel::sql_types::BigInt, _>(now_ms())
+        .get_result::<Holds>(&mut *self.conn())?
+        .holds)
     }
 
     pub(crate) fn finish_signal_refold(
@@ -2529,31 +2582,29 @@ impl Store {
         run: &str,
         config: &orx_signals::Config,
     ) -> Result<()> {
+        use schema::run_jobs;
         let tx = self.begin_immediate()?;
         if self.run_patterns(run)? == *config {
-            tx.execute(
-                "UPDATE signal_collections SET refold = 0 WHERE run_id = ?1",
-                [run],
-            )?;
+            diesel::update(
+                run_jobs::table
+                    .filter(run_jobs::run_id.eq(run))
+                    .filter(run_jobs::kind.eq("signal")),
+            )
+            .set(run_jobs::refold.eq(false))
+            .execute(&mut *self.conn())?;
         }
         tx.commit()?;
         Ok(())
     }
 
     pub(crate) fn run_monitor_state(&self, run_id: &str) -> Result<Option<serde_json::Value>> {
-        let text: Option<String> = self
-            .conn
-            .query_row(
-                "SELECT state_json FROM run_monitor_state WHERE run_id = ?1",
-                [run_id],
-                |r| r.get(0),
-            )
-            .optional()?;
-        text.map(|text| {
-            serde_json::from_str(&text)
-                .map_err(|e| anyhow!("Run {run_id}'s monitor state is unreadable: {e}"))
-        })
-        .transpose()
+        use schema::runs;
+        Ok(runs::table
+            .find(run_id)
+            .select(runs::monitor_state)
+            .first::<Option<serde_json::Value>>(&mut *self.conn())
+            .optional()?
+            .flatten())
     }
 
     pub(crate) fn set_run_monitor_published(
@@ -2578,23 +2629,21 @@ impl Store {
         }
 
         state.insert("published".into(), published.clone());
-        tx.execute(
-            "INSERT INTO run_monitor_state (run_id, state_json) VALUES (?1, ?2)
-             ON CONFLICT(run_id) DO UPDATE SET state_json = excluded.state_json",
-            params![run_id, serde_json::Value::Object(state).to_string()],
-        )?;
+        diesel::update(schema::runs::table.find(run_id))
+            .set(schema::runs::monitor_state.eq(serde_json::Value::Object(state)))
+            .execute(&mut *self.conn())?;
         tx.commit()?;
         Ok(true)
     }
 
     pub(crate) fn signal_collection_retry_at(&self, run_id: &str) -> Result<Option<i64>> {
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT next_attempt_at FROM signal_collections WHERE run_id=?1 AND (done=0 OR refold=1)",
-                [run_id],
-                |r| r.get(0),
-            )
+        use schema::run_jobs;
+        Ok(run_jobs::table
+            .filter(run_jobs::run_id.eq(run_id))
+            .filter(run_jobs::kind.eq("signal"))
+            .filter(run_jobs::done.eq(false).or(run_jobs::refold.eq(true)))
+            .select(run_jobs::next_attempt_at)
+            .first(&mut *self.conn())
             .optional()?)
     }
 
@@ -2603,77 +2652,95 @@ impl Store {
         due: bool,
         limit: usize,
     ) -> Result<Vec<String>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT run_id FROM signal_collections
-             WHERE (done = 0 OR refold = 1) AND (?1 = 0 OR (next_attempt_at <= ?2 AND (refold = 1 OR NOT EXISTS (
-                 SELECT 1 FROM log_collections l WHERE l.run_id = signal_collections.run_id
+        Ok(diesel::sql_query(
+            "SELECT s.run_id FROM run_jobs s
+             WHERE s.kind = 'signal' AND (s.done = 0 OR s.refold = 1)
+               AND (?1 = 0 OR (s.next_attempt_at <= ?2 AND (s.refold = 1 OR NOT EXISTS (
+                 SELECT 1 FROM run_jobs l WHERE l.run_id = s.run_id AND l.kind = 'log'
                  AND l.done = 0 AND l.collected = 0
              ))))
-             ORDER BY next_attempt_at LIMIT ?3",
-        )?;
-        let rows = stmt.query_map(params![due, now_ms(), limit as i64], |r| r.get(0))?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+             ORDER BY s.next_attempt_at LIMIT ?3",
+        )
+        .bind::<diesel::sql_types::Bool, _>(due)
+        .bind::<diesel::sql_types::BigInt, _>(now_ms())
+        .bind::<diesel::sql_types::BigInt, _>(limit as i64)
+        .load::<JobRun>(&mut *self.conn())?
+        .into_iter()
+        .map(|job| job.run_id)
+        .collect())
     }
 
     pub(crate) fn retry_signal_collections_now(&self, run_id: Option<&str>) -> Result<()> {
-        self.conn.execute(
-            "UPDATE signal_collections SET next_attempt_at = 0
-             WHERE (done = 0 OR refold = 1) AND (?1 IS NULL OR run_id = ?1)",
-            [run_id],
-        )?;
+        diesel::sql_query(
+            "UPDATE run_jobs SET next_attempt_at = 0
+             WHERE kind = 'signal' AND (done = 0 OR refold = 1) AND (?1 IS NULL OR run_id = ?1)",
+        )
+        .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(run_id)
+        .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub(crate) fn defer_signal_collection(&self, run_id: &str) -> Result<bool> {
-        let attempts: u32 = self.conn.query_row(
-            "UPDATE signal_collections SET attempts = attempts + 1,
+        let deferred = diesel::sql_query(
+            "UPDATE run_jobs SET attempts = attempts + 1,
              next_attempt_at = ?2 + MIN(?3 * (1 << MIN(attempts, 10)), ?4)
-             WHERE run_id = ?1 RETURNING attempts",
-            params![
-                run_id,
-                now_ms(),
-                LOG_COLLECTION_RETRY_MS,
-                LOG_COLLECTION_MAX_RETRY_MS
-            ],
-            |r| r.get(0),
-        )?;
-        Ok(attempts >= LOG_COLLECTION_FAILED_AFTER)
+             WHERE run_id = ?1 AND kind = 'signal' RETURNING attempts",
+        )
+        .bind::<diesel::sql_types::Text, _>(run_id)
+        .bind::<diesel::sql_types::BigInt, _>(now_ms())
+        .bind::<diesel::sql_types::BigInt, _>(LOG_COLLECTION_RETRY_MS)
+        .bind::<diesel::sql_types::BigInt, _>(LOG_COLLECTION_MAX_RETRY_MS)
+        .get_result::<JobAttempts>(&mut *self.conn())?;
+        Ok(deferred.attempts >= i64::from(LOG_COLLECTION_FAILED_AFTER))
     }
 
     pub(crate) fn queue_log_collection(&self, run_id: &str) -> Result<()> {
-        self.conn.execute(
-            "INSERT OR IGNORE INTO log_collections (run_id, next_attempt_at) VALUES (?1, ?2)",
-            params![run_id, now_ms()],
-        )?;
-        Ok(())
+        let tx = self.begin_immediate()?;
+        let queued = diesel::sql_query(
+            "INSERT INTO run_jobs (run_id, kind, next_attempt_at)
+             SELECT id, 'log', ?2 FROM runs WHERE id = ?1
+             ON CONFLICT(run_id, kind) DO NOTHING",
+        )
+        .bind::<diesel::sql_types::Text, _>(run_id)
+        .bind::<diesel::sql_types::BigInt, _>(now_ms())
+        .execute(&mut *self.conn())?;
+        if queued > 0 {
+            diesel::sql_query(format!(
+                "INSERT INTO run_jobs (run_id, kind)
+                 SELECT id, 'signal' FROM runs WHERE id = ?1 AND {REMOTE_RUNS}
+                 ON CONFLICT(run_id, kind) DO NOTHING"
+            ))
+            .bind::<diesel::sql_types::Text, _>(run_id)
+            .execute(&mut *self.conn())?;
+        }
+        tx.commit()
     }
 
     pub(crate) fn log_output_collected(&self, run_id: &str) -> Result<bool> {
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT collected FROM log_collections WHERE run_id = ?1",
-                [run_id],
-                |row| row.get(0),
-            )
+        use schema::run_jobs;
+        Ok(run_jobs::table
+            .find((run_id, "log"))
+            .select(run_jobs::collected)
+            .first(&mut *self.conn())
             .optional()?
             .unwrap_or(false))
     }
 
     pub(crate) fn checkpoint_log_collection(&self, run_id: &str) -> Result<()> {
-        self.conn.execute(
-            "UPDATE log_collections SET collected = 1 WHERE run_id = ?1",
-            [run_id],
-        )?;
+        use schema::run_jobs;
+        diesel::update(run_jobs::table.find((run_id, "log")))
+            .set(run_jobs::collected.eq(true))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub(crate) fn finish_log_collection(&self, run_id: &str) -> Result<()> {
-        self.conn.execute(
-            "INSERT INTO log_collections (run_id, done, collected) VALUES (?1, 1, 1)
-             ON CONFLICT(run_id) DO UPDATE SET done = 1, collected = 1, last_error = NULL",
-            params![run_id],
-        )?;
+        diesel::sql_query(
+            "INSERT INTO run_jobs (run_id, kind, done, collected) SELECT id, 'log', 1, 1 FROM runs WHERE id = ?1
+             ON CONFLICT(run_id, kind) DO UPDATE SET done = 1, collected = 1, last_error = NULL",
+        )
+        .bind::<diesel::sql_types::Text, _>(run_id)
+        .execute(&mut *self.conn())?;
         Ok(())
     }
 
@@ -2682,92 +2749,115 @@ impl Store {
     }
 
     pub(crate) fn log_collection(&self, run_id: &str) -> Result<Option<(bool, Option<String>)>> {
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT attempts >= ?2, last_error FROM log_collections
-                 WHERE run_id = ?1 AND done = 0",
-                params![run_id, LOG_COLLECTION_FAILED_AFTER],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?)
+        use schema::run_jobs;
+        Ok(run_jobs::table
+            .find((run_id, "log"))
+            .filter(run_jobs::done.eq(false))
+            .select((run_jobs::attempts, run_jobs::last_error))
+            .first::<(i64, Option<String>)>(&mut *self.conn())
+            .optional()?
+            .map(|(attempts, error)| {
+                (attempts >= i64::from(LOG_COLLECTION_FAILED_AFTER), error)
+            }))
     }
 
     pub(crate) fn due_log_collections(&self, limit: usize) -> Result<Vec<String>> {
-        let mut statement = self.conn.prepare(
-            "SELECT run_id FROM log_collections WHERE done = 0 AND next_attempt_at <= ?1
-             ORDER BY next_attempt_at LIMIT ?2",
-        )?;
-        let rows = statement.query_map(params![now_ms(), limit as i64], |row| row.get(0))?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        use schema::run_jobs;
+        Ok(run_jobs::table
+            .filter(run_jobs::kind.eq("log"))
+            .filter(run_jobs::done.eq(false))
+            .filter(run_jobs::next_attempt_at.le(now_ms()))
+            .order(run_jobs::next_attempt_at)
+            .limit(limit as i64)
+            .select(run_jobs::run_id)
+            .load(&mut *self.conn())?)
     }
 
     pub(crate) fn pending_log_collections(&self) -> Result<Vec<String>> {
-        let mut statement = self
-            .conn
-            .prepare("SELECT run_id FROM log_collections WHERE done = 0")?;
-        let rows = statement.query_map([], |row| row.get(0))?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        use schema::run_jobs;
+        Ok(run_jobs::table
+            .filter(run_jobs::kind.eq("log"))
+            .filter(run_jobs::done.eq(false))
+            .select(run_jobs::run_id)
+            .load(&mut *self.conn())?)
     }
 
     pub(crate) fn retry_log_collections_now(&self, run_id: Option<&str>) -> Result<()> {
-        self.conn.execute(
-            "UPDATE log_collections SET next_attempt_at = 0
-             WHERE done = 0 AND (?1 IS NULL OR run_id = ?1)",
-            [run_id],
-        )?;
+        diesel::sql_query(
+            "UPDATE run_jobs SET next_attempt_at = 0
+             WHERE kind = 'log' AND done = 0 AND (?1 IS NULL OR run_id = ?1)",
+        )
+        .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(run_id)
+        .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub(crate) fn defer_log_collection(&self, run_id: &str, error: &str) -> Result<bool> {
-        let attempts: u32 = self.conn.query_row(
-            "UPDATE log_collections SET attempts = attempts + 1, last_error = ?2,
+        let deferred = diesel::sql_query(
+            "UPDATE run_jobs SET attempts = attempts + 1, last_error = ?2,
                next_attempt_at = ?3 + MIN(?4 * (1 << MIN(attempts, 10)), ?5)
-             WHERE run_id = ?1 RETURNING attempts",
-            params![
-                run_id,
-                error,
-                now_ms(),
-                LOG_COLLECTION_RETRY_MS,
-                LOG_COLLECTION_MAX_RETRY_MS
-            ],
-            |row| row.get(0),
-        )?;
-        Ok(attempts == LOG_COLLECTION_FAILED_AFTER)
+             WHERE run_id = ?1 AND kind = 'log' RETURNING attempts",
+        )
+        .bind::<diesel::sql_types::Text, _>(run_id)
+        .bind::<diesel::sql_types::Text, _>(error)
+        .bind::<diesel::sql_types::BigInt, _>(now_ms())
+        .bind::<diesel::sql_types::BigInt, _>(LOG_COLLECTION_RETRY_MS)
+        .bind::<diesel::sql_types::BigInt, _>(LOG_COLLECTION_MAX_RETRY_MS)
+        .get_result::<JobAttempts>(&mut *self.conn())?;
+        Ok(deferred.attempts == i64::from(LOG_COLLECTION_FAILED_AFTER))
     }
 
     pub(crate) fn queue_finished_remote_cleanup(&self, run_id: &str) -> Result<()> {
-        queue_remote_cleanups(&self.conn, "id", run_id, false)
+        queue_remote_cleanups(&mut self.conn(), "id", run_id, false)
     }
 
     pub(crate) fn due_remote_cleanups(&self, limit: usize) -> Result<Vec<RemoteCleanup>> {
-        let mut statement = self.conn.prepare(&format!(
+        #[derive(QueryableByName)]
+        struct Due {
+            #[diesel(sql_type = diesel::sql_types::Text)]
+            run_id: String,
+            #[diesel(sql_type = diesel::sql_types::Jsonb)]
+            backend_json: serde_json::Value,
+            #[diesel(sql_type = diesel::sql_types::Bool)]
+            deleted: bool,
+        }
+        Ok(diesel::sql_query(format!(
             "SELECT run_id, backend_json, deleted FROM remote_cleanups
              WHERE next_attempt_at <= ?1 AND {}
              ORDER BY next_attempt_at LIMIT ?2",
             remote_cleanup_eligibility()
-        ))?;
-        let rows = statement.query_map(params![now_ms(), limit as i64], |row| {
-            Ok(RemoteCleanup {
-                run_id: row.get(0)?,
-                backend_json: row.get(1)?,
-                deleted: row.get(2)?,
-            })
-        })?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        ))
+        .bind::<diesel::sql_types::BigInt, _>(now_ms())
+        .bind::<diesel::sql_types::BigInt, _>(limit as i64)
+        .load::<Due>(&mut *self.conn())?
+        .into_iter()
+        .map(|due| RemoteCleanup {
+            run_id: due.run_id,
+            backend_json: due.backend_json.to_string(),
+            deleted: due.deleted,
+        })
+        .collect())
     }
 
     pub(crate) fn remote_cleanup_eligible(&self, run_id: &str, deleted: bool) -> Result<bool> {
-        Ok(self.conn.query_row(&format!(
-            "SELECT EXISTS(SELECT 1 FROM remote_cleanups WHERE run_id = ?1 AND deleted = ?2 AND {})",
-            remote_cleanup_eligibility()), params![run_id, deleted], |row| row.get(0))?)
+        Ok(diesel::sql_query(format!(
+            "SELECT EXISTS(SELECT 1 FROM remote_cleanups WHERE run_id = ?1 AND deleted = ?2 AND {}) AS holds",
+            remote_cleanup_eligibility()
+        ))
+        .bind::<diesel::sql_types::Text, _>(run_id)
+        .bind::<diesel::sql_types::Bool, _>(deleted)
+        .get_result::<Holds>(&mut *self.conn())?
+        .holds)
     }
 
     pub(crate) fn finish_remote_cleanup(&self, run_id: &str, deleted: bool) -> Result<()> {
-        self.conn.execute(
-            "DELETE FROM remote_cleanups WHERE run_id = ?1 AND deleted = ?2",
-            params![run_id, deleted],
-        )?;
+        use schema::remote_cleanups;
+        diesel::delete(
+            remote_cleanups::table
+                .filter(remote_cleanups::run_id.eq(run_id))
+                .filter(remote_cleanups::deleted.eq(deleted)),
+        )
+        .execute(&mut *self.conn())?;
         Ok(())
     }
 
@@ -2777,52 +2867,63 @@ impl Store {
         deleted: bool,
         error: &str,
     ) -> Result<()> {
-        self.conn.execute(
+        diesel::sql_query(
             "UPDATE remote_cleanups SET attempts = attempts + 1, last_error = ?3,
                next_attempt_at = ?4 + MIN(?5 * (1 << MIN(attempts, 10)), ?6)
              WHERE run_id = ?1 AND deleted = ?2",
-            params![
-                run_id,
-                deleted,
-                error,
-                now_ms(),
-                REMOTE_CLEANUP_RETRY_MS,
-                REMOTE_CLEANUP_MAX_RETRY_MS
-            ],
-        )?;
+        )
+        .bind::<diesel::sql_types::Text, _>(run_id)
+        .bind::<diesel::sql_types::Bool, _>(deleted)
+        .bind::<diesel::sql_types::Text, _>(error)
+        .bind::<diesel::sql_types::BigInt, _>(now_ms())
+        .bind::<diesel::sql_types::BigInt, _>(REMOTE_CLEANUP_RETRY_MS)
+        .bind::<diesel::sql_types::BigInt, _>(REMOTE_CLEANUP_MAX_RETRY_MS)
+        .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub(crate) fn schedule_source_sweep(&self, host: &str, root: Option<&str>) -> Result<()> {
-        self.conn.execute(
-            "INSERT INTO remote_source_sweeps (host, root, due_at) VALUES (?1, ?2, ?3)
-             ON CONFLICT(host, root) DO UPDATE SET due_at = excluded.due_at",
-            params![
-                host,
-                root.unwrap_or_default(),
-                now_ms() + SOURCE_SWEEP_DELAY_MS
-            ],
-        )?;
-        Ok(())
+        use schema::{host_roots, hosts};
+        let due_at = now_ms() + SOURCE_SWEEP_DELAY_MS;
+        let tx = self.begin_immediate()?;
+        diesel::insert_into(hosts::table)
+            .values(hosts::alias.eq(host))
+            .on_conflict_do_nothing()
+            .execute(&mut *self.conn())?;
+        diesel::insert_into(host_roots::table)
+            .values((
+                host_roots::alias.eq(host),
+                host_roots::root.eq(root.unwrap_or_default()),
+                host_roots::sweep_due_at.eq(due_at),
+            ))
+            .on_conflict((host_roots::alias, host_roots::root))
+            .do_update()
+            .set(host_roots::sweep_due_at.eq(due_at))
+            .execute(&mut *self.conn())?;
+        tx.commit()
     }
 
     pub(crate) fn due_source_sweeps(&self) -> Result<Vec<(String, Option<String>)>> {
-        let mut statement = self
-            .conn
-            .prepare("SELECT host, root FROM remote_source_sweeps WHERE due_at <= ?1")?;
-        let rows = statement.query_map(params![now_ms()], |row| {
-            let root: String = row.get(1)?;
-            Ok((row.get(0)?, Some(root).filter(|root| !root.is_empty())))
-        })?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        use schema::host_roots;
+        Ok(host_roots::table
+            .filter(host_roots::sweep_due_at.le(now_ms()))
+            .select((host_roots::alias, host_roots::root))
+            .load::<(String, String)>(&mut *self.conn())?
+            .into_iter()
+            .map(|(host, root)| (host, Some(root).filter(|root| !root.is_empty())))
+            .collect())
     }
 
     pub(crate) fn finish_source_sweep(&self, host: &str, root: Option<&str>) -> Result<()> {
-        self.conn.execute(
-            "DELETE FROM remote_source_sweeps WHERE host = ?1 AND root = ?2",
-            params![host, root.unwrap_or_default()],
-        )?;
-        Ok(())
+        use schema::host_roots;
+        let key = (host, root.unwrap_or_default());
+        let tx = self.begin_immediate()?;
+        diesel::update(host_roots::table.find(key))
+            .set(host_roots::sweep_due_at.eq(None::<i64>))
+            .execute(&mut *self.conn())?;
+        diesel::delete(host_roots::table.find(key).filter(host_roots::state.is_null()))
+            .execute(&mut *self.conn())?;
+        tx.commit()
     }
 
     pub fn delete_local_project_with(
@@ -2853,69 +2954,50 @@ impl Store {
         let attachments = self
             .chat_attachment_names_where(
                 "m.session_id IN (SELECT id FROM chat_sessions WHERE project_id = ?1)",
-                [id],
+                Some(id),
             )
             .unwrap_or_default();
-        tx.execute(
-            "DELETE FROM overleaf_links WHERE project_id = ?1",
-            params![id],
-        )?;
-        tx.execute(
-            "DELETE FROM chat_queued_messages WHERE session_id IN
-               (SELECT id FROM chat_sessions WHERE project_id = ?1)",
-            params![id],
-        )?;
-        tx.execute(
-            "DELETE FROM chat_turns WHERE session_id IN
-               (SELECT id FROM chat_sessions WHERE project_id = ?1)",
-            params![id],
-        )?;
-        tx.execute(
-            "DELETE FROM chat_messages WHERE session_id IN
-               (SELECT id FROM chat_sessions WHERE project_id = ?1)",
-            params![id],
-        )?;
-        tx.execute(
-            "DELETE FROM chat_sessions WHERE project_id = ?1",
-            params![id],
-        )?;
-        queue_remote_cleanups(&tx, "project_id", id, true)?;
-        tx.execute("DELETE FROM runs WHERE project_id = ?1", params![id])?;
-        tx.execute(
-            "DELETE FROM local_experiments WHERE project_id = ?1",
-            params![id],
-        )?;
-        tx.execute("DELETE FROM local_projects WHERE id = ?1", params![id])?;
+        diesel::delete(
+            schema::overleaf_links::table.filter(schema::overleaf_links::project_id.eq(id)),
+        )
+        .execute(&mut *self.conn())?;
+        diesel::delete(
+            schema::chat_sessions::table.filter(schema::chat_sessions::project_id.eq(id)),
+        )
+        .execute(&mut *self.conn())?;
+        queue_remote_cleanups(&mut self.conn(), "project_id", id, true)?;
+        diesel::delete(schema::runs::table.filter(schema::runs::project_id.eq(id)))
+            .execute(&mut *self.conn())?;
+        diesel::delete(
+            schema::local_experiments::table
+                .filter(schema::local_experiments::project_id.eq(id)),
+        )
+        .execute(&mut *self.conn())?;
+        diesel::delete(schema::local_projects::table.find(id)).execute(&mut *self.conn())?;
         tx.commit()?;
         self.remove_unreferenced_chat_attachments(attachments);
         Ok(())
     }
 
     pub fn promote_local_project(&self, p: &LocalProject) -> Result<()> {
-        let changed = self.conn.execute(
-            "UPDATE local_projects SET name = ?2, repo_path = ?3, created_at = ?4, updated_at = ?5,
-                    proposal_id = ?6
-             WHERE id = ?1",
-            params![
-                p.id,
-                p.name,
-                p.repo_path,
-                p.created_at,
-                p.updated_at,
-                p.proposal
-            ],
-        )?;
-        if changed == 0 {
-            return Err(anyhow!("Project {} was not found.", p.id));
-        }
-        Ok(())
+        use schema::local_projects;
+        let changed = diesel::update(local_projects::table.find(&p.id))
+            .set((
+                local_projects::name.eq(&p.name),
+                local_projects::repo_path.eq(&p.repo_path),
+                local_projects::created_at.eq(p.created_at),
+                local_projects::updated_at.eq(p.updated_at),
+                local_projects::proposal_id.eq(&p.proposal),
+            ))
+            .execute(&mut *self.conn())?;
+        project_found(&p.id, changed)
     }
 
     pub fn touch_local_project(&self, id: &str) -> Result<()> {
-        self.conn.execute(
-            "UPDATE local_projects SET updated_at = ?2 WHERE id = ?1",
-            params![id, now_ms()],
-        )?;
+        use schema::local_projects;
+        diesel::update(local_projects::table.find(id))
+            .set(local_projects::updated_at.eq(now_ms()))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
@@ -2926,109 +3008,116 @@ impl Store {
         run_command: Option<Option<&str>>,
         icon: Option<Option<&serde_json::Value>>,
     ) -> Result<()> {
-        let changed = self.conn.execute(
-            "UPDATE local_projects SET name = COALESCE(?2, name),
-                    run_command = CASE WHEN ?3 THEN ?4 ELSE run_command END,
-                    icon_json = CASE WHEN ?5 THEN ?6 ELSE icon_json END,
-                    updated_at = ?7
-             WHERE id = ?1",
-            params![
-                id,
-                name,
-                run_command.is_some(),
-                run_command.flatten(),
-                icon.is_some(),
-                icon.flatten().map(std::string::ToString::to_string),
-                now_ms(),
-            ],
-        )?;
+        use schema::local_projects;
+        let changed = diesel::update(local_projects::table.find(id))
+            .set((
+                name.map(|name| local_projects::name.eq(name)),
+                run_command.map(|command| local_projects::run_command.eq(command)),
+                icon.map(|icon| local_projects::icon_json.eq(icon)),
+                local_projects::updated_at.eq(now_ms()),
+            ))
+            .execute(&mut *self.conn())?;
         project_found(id, changed)
     }
 
     pub fn set_project_baseline_branch(&self, id: &str, branch: &str) -> Result<()> {
-        let changed = self.conn.execute(
-            "UPDATE local_projects SET baseline_branch = ?2, updated_at = ?3 WHERE id = ?1",
-            params![id, branch, now_ms()],
-        )?;
+        use schema::local_projects;
+        let changed = diesel::update(local_projects::table.find(id))
+            .set((
+                local_projects::baseline_branch.eq(branch),
+                local_projects::updated_at.eq(now_ms()),
+            ))
+            .execute(&mut *self.conn())?;
         project_found(id, changed)
     }
 
     pub fn set_project_github_repository(&self, id: &str, owner: &str, repo: &str) -> Result<()> {
-        let changed = self.conn.execute(
-            "UPDATE local_projects SET github_owner = ?2, github_repo = ?3,
-                    github_sync_enabled = 0, updated_at = ?4
-             WHERE id = ?1",
-            params![id, owner, repo, now_ms()],
-        )?;
+        use schema::local_projects;
+        let changed = diesel::update(local_projects::table.find(id))
+            .set((
+                local_projects::github_owner.eq(owner),
+                local_projects::github_repo.eq(repo),
+                local_projects::github_sync_enabled.eq(false),
+                local_projects::updated_at.eq(now_ms()),
+            ))
+            .execute(&mut *self.conn())?;
         project_found(id, changed)
     }
 
     pub fn set_project_github_sync(&self, id: &str, enabled: bool) -> Result<()> {
-        let changed = self.conn.execute(
-            "UPDATE local_projects SET github_sync_enabled = ?2, updated_at = ?3 WHERE id = ?1",
-            params![id, enabled, now_ms()],
-        )?;
+        use schema::local_projects;
+        let changed = diesel::update(local_projects::table.find(id))
+            .set((
+                local_projects::github_sync_enabled.eq(enabled),
+                local_projects::updated_at.eq(now_ms()),
+            ))
+            .execute(&mut *self.conn())?;
         project_found(id, changed)
     }
 
     pub fn create_local_experiment(&self, e: &LocalExperiment) -> Result<()> {
-        self.conn.execute(
-            &format!(
-                "INSERT INTO local_experiments ({EXPERIMENT_COLS}, run_monitor_json)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
-                         (SELECT run_monitor_json FROM local_experiments WHERE id = ?3))"
-            ),
-            params![
-                e.id,
-                e.project_id,
-                e.parent_experiment_id,
-                e.slug,
-                e.branch_name,
-                e.title,
-                e.description,
-                e.run_command,
-                e.agent_status,
-                e.created_at,
-                e.updated_at,
-                e.chat_session_id,
-                e.archived,
-            ],
-        )?;
-        Ok(())
+        use schema::local_experiments;
+        let tx = self.begin_immediate()?;
+        let monitor = match &e.parent_experiment_id {
+            Some(parent) => local_experiments::table
+                .find(parent)
+                .select(local_experiments::run_monitor_json)
+                .first::<Option<serde_json::Value>>(&mut *self.conn())
+                .optional()?
+                .flatten(),
+            None => None,
+        };
+        diesel::insert_into(local_experiments::table)
+            .values((
+                rows::ExperimentRow::from(e),
+                local_experiments::run_monitor_json.eq(monitor),
+            ))
+            .execute(&mut *self.conn())?;
+        tx.commit()
     }
 
     pub fn get_local_experiment(&self, id: &str) -> Result<Option<LocalExperiment>> {
-        let e = self
-            .conn
-            .query_row(
-                &format!("SELECT {EXPERIMENT_COLS} FROM local_experiments WHERE id = ?1"),
-                params![id],
-                LocalExperiment::from_row,
-            )
-            .optional()?;
-        Ok(e)
+        use schema::local_experiments;
+        Ok(local_experiments::table
+            .find(id)
+            .select(rows::ExperimentRow::as_select())
+            .first(&mut *self.conn())
+            .optional()?
+            .map(LocalExperiment::from))
     }
 
     pub fn list_experiments_by_project(&self, project_id: &str) -> Result<Vec<LocalExperiment>> {
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {EXPERIMENT_COLS} FROM local_experiments WHERE project_id = ?1 ORDER BY created_at ASC"
-        ))?;
-        let rows = stmt.query_map(params![project_id], LocalExperiment::from_row)?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        use schema::local_experiments;
+        Ok(local_experiments::table
+            .filter(local_experiments::project_id.eq(project_id))
+            .order(local_experiments::created_at.asc())
+            .select(rows::ExperimentRow::as_select())
+            .load(&mut *self.conn())?
+            .into_iter()
+            .map(LocalExperiment::from)
+            .collect())
     }
 
     pub fn list_experiments_by_chat_session(
         &self,
         session_id: &str,
     ) -> Result<Vec<SessionExperiment>> {
-        let mut stmt = self.conn.prepare(&format!(
+        #[derive(QueryableByName)]
+        struct Related {
+            #[diesel(embed)]
+            experiment: rows::ExperimentRow,
+            #[diesel(sql_type = diesel::sql_types::Text)]
+            project_name: String,
+            #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Text>)]
+            current_run_id: Option<String>,
+        }
+        let related = diesel::sql_query(
             "WITH related AS (
                  SELECT id AS related_id FROM local_experiments WHERE chat_session_id = ?1
                  UNION SELECT experiment_id FROM runs WHERE chat_session_id = ?1
-                 UNION SELECT runs.experiment_id FROM chat_run_wakeups w
-                       JOIN runs ON runs.id = w.run_id WHERE w.chat_session_id = ?1
-                 UNION SELECT runs.experiment_id FROM run_subscriptions s
-                       JOIN runs ON runs.id = s.run_id WHERE s.chat_session_id = ?1
+                 UNION SELECT runs.experiment_id FROM chat_runs c
+                       JOIN runs ON runs.id = c.run_id WHERE c.chat_session_id = ?1
+                       AND (c.subscribed_at IS NOT NULL OR c.woken_at IS NOT NULL)
              ), headline AS (
                  SELECT experiment_id AS current_experiment_id, id AS current_run_id, status AS current_status,
                         created_at AS current_created_at, ended_at AS current_ended_at,
@@ -3038,7 +3127,7 @@ impl Store {
                         ) AS current_rank
                  FROM runs WHERE experiment_id IN (SELECT related_id FROM related)
              )
-             SELECT {EXPERIMENT_COLS}, project_name, current_run_id
+             SELECT e.*, project_name, current_run_id
              FROM local_experiments e
              JOIN related ON related_id = e.id
              JOIN (SELECT id AS owner_id, name AS project_name FROM local_projects)
@@ -3047,22 +3136,21 @@ impl Store {
              ORDER BY COALESCE(current_status IN ('submitting', 'starting', 'running'), 0) DESC,
                       e.archived ASC,
                       COALESCE(current_ended_at, current_created_at, e.created_at) DESC,
-                      e.id ASC"
-        ))?;
-        let rows = stmt.query_map(params![session_id], |row| {
-            Ok((
-                LocalExperiment::from_row(row)?,
-                row.get::<_, String>(13)?,
-                row.get::<_, Option<String>>(14)?,
-            ))
-        })?;
-        let rows = rows.collect::<std::result::Result<Vec<_>, _>>()?;
-        rows.into_iter()
-            .map(|(experiment, project_name, run_id)| {
-                let current_run = run_id.map(|id| self.get_run(&id)).transpose()?.flatten();
+                      e.id ASC",
+        )
+        .bind::<diesel::sql_types::Text, _>(session_id)
+        .load::<Related>(&mut *self.conn())?;
+        related
+            .into_iter()
+            .map(|row| {
+                let current_run = row
+                    .current_run_id
+                    .map(|id| self.get_run(&id))
+                    .transpose()?
+                    .flatten();
                 Ok(SessionExperiment {
-                    experiment,
-                    project_name,
+                    experiment: row.experiment.into(),
+                    project_name: row.project_name,
                     current_run,
                 })
             })
@@ -3070,40 +3158,43 @@ impl Store {
     }
 
     pub fn update_local_experiment(&self, e: &LocalExperiment) -> Result<()> {
-        self.conn.execute(
-            "UPDATE local_experiments SET slug = ?2, branch_name = ?3,
-                    title = ?4, description = ?5, run_command = ?6, agent_status = ?7, updated_at = ?8
-             WHERE id = ?1",
-            params![
-                e.id, e.slug, e.branch_name,
-                e.title, e.description, e.run_command, e.agent_status, now_ms(),
-            ],
-        )?;
+        use schema::local_experiments;
+        diesel::update(local_experiments::table.find(&e.id))
+            .set((
+                local_experiments::slug.eq(&e.slug),
+                local_experiments::branch_name.eq(&e.branch_name),
+                local_experiments::title.eq(&e.title),
+                local_experiments::description.eq(&e.description),
+                local_experiments::run_command.eq(&e.run_command),
+                local_experiments::agent_status.eq(&e.agent_status),
+                local_experiments::updated_at.eq(now_ms()),
+            ))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn set_experiment_parent(&self, id: &str, parent: Option<&str>) -> Result<()> {
-        self.conn.execute(
+        diesel::sql_query(
             "UPDATE local_experiments SET parent_experiment_id = ?2, updated_at = MAX(updated_at + 1, ?3) WHERE id = ?1",
-            params![id, parent, now_ms()],
-        )?;
+        )
+        .bind::<diesel::sql_types::Text, _>(id)
+        .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(parent)
+        .bind::<diesel::sql_types::BigInt, _>(now_ms())
+        .execute(&mut *self.conn())?;
         Ok(())
     }
 
-    pub fn set_experiments_archived(
-        &mut self,
-        ids: &[String],
-        archived: bool,
-    ) -> Result<Vec<String>> {
-        let tx = self
-            .conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    pub fn set_experiments_archived(&self, ids: &[String], archived: bool) -> Result<Vec<String>> {
+        let tx = self.begin_immediate()?;
         let mut changed = Vec::new();
         for id in ids {
-            let rows = tx.execute(
+            let rows = diesel::sql_query(
                 "UPDATE local_experiments SET archived = ?2, updated_at = MAX(updated_at + 1, ?3) WHERE id = ?1 AND archived != ?2",
-                params![id, archived, now_ms()],
-            )?;
+            )
+            .bind::<diesel::sql_types::Text, _>(id)
+            .bind::<diesel::sql_types::Bool, _>(archived)
+            .bind::<diesel::sql_types::BigInt, _>(now_ms())
+            .execute(&mut *self.conn())?;
             if rows > 0 {
                 changed.push(id.clone());
             }
@@ -3113,41 +3204,36 @@ impl Store {
     }
 
     pub fn create_chat_session(&self, s: &StoredChatSession) -> Result<()> {
+        use schema::chat_sessions as c;
         let acp_state = self.acp_launch_for_session(s)?;
-        let transaction = if acp_state.is_some() && self.conn.is_autocommit() {
-            Some(self.begin_immediate()?)
-        } else {
-            None
-        };
-        self.conn.execute(
-            "INSERT INTO chat_sessions (id, project_id, harness, native_session_id, title, title_source, model,
-                                        service_tier, permission_mode, plan_mode, plan_reset_pending, reasoning_level, archived, bootstrap_context,
-                                        active_leaf_id, created_at, updated_at,
-                                        side_parent_session_id, side_parent_leaf_id, profile_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
-            params![
-                s.id,
-                s.project_id,
-                s.harness,
-                s.native_session_id,
-                s.title,
-                s.title_source,
-                s.model,
-                s.service_tier,
-                s.permission_mode,
-                s.plan_mode,
-                s.plan_reset_pending,
-                s.reasoning_level,
-                s.archived,
-                s.bootstrap_context,
-                s.active_leaf_id,
-                s.created_at,
-                s.updated_at,
-                s.side_parent_session_id,
-                s.side_parent_leaf_id,
-                s.profile_id,
-            ],
-        )?;
+        let transaction = acp_state
+            .is_some()
+            .then(|| self.begin_immediate())
+            .transpose()?;
+        diesel::insert_into(c::table)
+            .values((
+                c::id.eq(&s.id),
+                c::project_id.eq(&s.project_id),
+                c::harness.eq(&s.harness),
+                c::native_session_id.eq(&s.native_session_id),
+                c::title.eq(&s.title),
+                c::title_source.eq(&s.title_source),
+                c::model.eq(&s.model),
+                c::service_tier.eq(&s.service_tier),
+                c::permission_mode.eq(&s.permission_mode),
+                c::plan_mode.eq(s.plan_mode),
+                c::plan_reset_pending.eq(s.plan_reset_pending),
+                c::reasoning_level.eq(&s.reasoning_level),
+                c::archived.eq(s.archived),
+                c::bootstrap_context.eq(&s.bootstrap_context),
+                c::active_leaf_id.eq(&s.active_leaf_id),
+                c::created_at.eq(s.created_at),
+                c::updated_at.eq(s.updated_at),
+                c::side_parent_session_id.eq(&s.side_parent_session_id),
+                c::side_parent_leaf_id.eq(&s.side_parent_leaf_id),
+                c::profile_id.eq(&s.profile_id),
+            ))
+            .execute(&mut *self.conn())?;
         if let Some(state) = acp_state {
             self.save_acp_session_state(&s.id, &state)?;
         }
@@ -3158,39 +3244,51 @@ impl Store {
     }
 
     pub fn get_chat_session(&self, id: &str) -> Result<Option<StoredChatSession>> {
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {CHAT_SESSION_COLS} FROM chat_sessions WHERE id = ?1"
-        ))?;
-        let mut rows = stmt.query_map(params![id], row_to_chat_session)?;
-        Ok(rows.next().transpose()?)
+        use schema::chat_sessions;
+        Ok(chat_sessions::table
+            .find(id)
+            .select(ChatSessionRow::as_select())
+            .first(&mut *self.conn())
+            .optional()?
+            .map(StoredChatSession::from))
     }
 
     pub fn get_sidebar_chat_session(&self, id: &str) -> Result<Option<StoredChatSession>> {
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {CHAT_SESSION_COLS} FROM chat_sessions WHERE id = ?1 AND {TOP_LEVEL_CHATS}"
-        ))?;
-        let mut rows = stmt.query_map(params![id], row_to_chat_session)?;
-        Ok(rows.next().transpose()?)
+        Ok(diesel::sql_query(format!(
+            "SELECT * FROM chat_sessions WHERE id = ?1 AND {TOP_LEVEL_CHATS}"
+        ))
+        .bind::<Text, _>(id)
+        .get_result::<ChatSessionRow>(&mut *self.conn())
+        .optional()?
+        .map(StoredChatSession::from))
     }
 
     pub fn chat_session_awaiting_input(&self, session_id: &str, busy: bool) -> Result<bool> {
-        Ok(self
-            .conn
-            .query_row(AWAITING_INPUT_SQL, params![session_id, busy], |row| {
-                row.get(0)
-            })?)
+        #[derive(QueryableByName)]
+        struct Awaiting {
+            #[diesel(sql_type = Bool)]
+            awaiting: bool,
+        }
+        Ok(diesel::sql_query(AWAITING_INPUT_SQL)
+            .bind::<Text, _>(session_id)
+            .bind::<Bool, _>(busy)
+            .get_result::<Awaiting>(&mut *self.conn())?
+            .awaiting)
     }
 
     pub fn list_chat_sessions_by_project(
         &self,
         project_id: &str,
     ) -> Result<Vec<StoredChatSession>> {
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {CHAT_SESSION_COLS} FROM chat_sessions WHERE project_id = ?1
-             ORDER BY updated_at DESC"
-        ))?;
-        let rows = stmt.query_map(params![project_id], row_to_chat_session)?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        use schema::chat_sessions;
+        Ok(chat_sessions::table
+            .filter(chat_sessions::project_id.eq(project_id))
+            .order(chat_sessions::updated_at.desc())
+            .select(ChatSessionRow::as_select())
+            .load(&mut *self.conn())?
+            .into_iter()
+            .map(StoredChatSession::from)
+            .collect())
     }
 
     pub fn chat_session_ids_for_agent(
@@ -3198,22 +3296,28 @@ impl Store {
         harness: &str,
         executable: &str,
     ) -> Result<Vec<String>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT c.id FROM chat_sessions c LEFT JOIN acp_sessions a ON a.session_id = c.id
-             WHERE c.harness IN (?1, ?2)
-                OR (c.harness LIKE 'acp:%' AND json_extract(a.launch_json, '$.executable') = ?2)",
-        )?;
-        let rows = stmt.query_map(params![harness, executable], |row| row.get(0))?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        Ok(diesel::sql_query(
+            "SELECT id FROM chat_sessions
+             WHERE harness IN (?1, ?2)
+                OR (harness LIKE 'acp:%' AND json_extract(acp_launch, '$.executable') = ?2)",
+        )
+        .bind::<Text, _>(harness)
+        .bind::<Text, _>(executable)
+        .load::<ChatIdRow>(&mut *self.conn())?
+        .into_iter()
+        .map(|row| row.id)
+        .collect())
     }
 
     pub fn list_all_chat_sessions(&self) -> Result<Vec<StoredChatSession>> {
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {CHAT_SESSION_COLS} FROM chat_sessions WHERE {TOP_LEVEL_CHATS}
+        Ok(diesel::sql_query(format!(
+            "SELECT * FROM chat_sessions WHERE {TOP_LEVEL_CHATS}
              ORDER BY updated_at DESC LIMIT 500"
-        ))?;
-        let rows = stmt.query_map([], row_to_chat_session)?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        ))
+        .load::<ChatSessionRow>(&mut *self.conn())?
+        .into_iter()
+        .map(StoredChatSession::from)
+        .collect())
     }
 
     pub fn list_sidebar_chat_sessions(
@@ -3221,32 +3325,34 @@ impl Store {
         archived: Option<bool>,
         before: Option<(i64, &str)>,
     ) -> Result<Vec<StoredChatSession>> {
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {CHAT_SESSION_COLS} FROM chat_sessions
+        Ok(diesel::sql_query(format!(
+            "SELECT * FROM chat_sessions
              WHERE {TOP_LEVEL_CHATS} AND (?1 IS NULL OR archived = ?1)
                AND (?2 IS NULL OR updated_at < ?2 OR (updated_at = ?2 AND id < ?3))
              ORDER BY updated_at DESC, id DESC LIMIT 51"
-        ))?;
-        let rows = stmt.query_map(
-            params![
-                archived,
-                before.map(|cursor| cursor.0),
-                before.map(|cursor| cursor.1)
-            ],
-            row_to_chat_session,
-        )?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        ))
+        .bind::<Nullable<Bool>, _>(archived)
+        .bind::<Nullable<BigInt>, _>(before.map(|cursor| cursor.0))
+        .bind::<Nullable<Text>, _>(before.map(|cursor| cursor.1))
+        .load::<ChatSessionRow>(&mut *self.conn())?
+        .into_iter()
+        .map(StoredChatSession::from)
+        .collect())
     }
 
     pub fn count_sidebar_chat_sessions(&self, archived: Option<bool>) -> Result<i64> {
-        Ok(self.conn.query_row(
-            &format!(
-                "SELECT COUNT(*) FROM chat_sessions
-                 WHERE {TOP_LEVEL_CHATS} AND (?1 IS NULL OR archived = ?1)"
-            ),
-            params![archived],
-            |row| row.get(0),
-        )?)
+        #[derive(QueryableByName)]
+        struct Count {
+            #[diesel(sql_type = BigInt)]
+            count: i64,
+        }
+        Ok(diesel::sql_query(format!(
+            "SELECT COUNT(*) AS count FROM chat_sessions
+             WHERE {TOP_LEVEL_CHATS} AND (?1 IS NULL OR archived = ?1)"
+        ))
+        .bind::<Nullable<Bool>, _>(archived)
+        .get_result::<Count>(&mut *self.conn())?
+        .count)
     }
 
     pub fn sidebar_chat_sessions_at_work(
@@ -3254,35 +3360,39 @@ impl Store {
         archived: Option<bool>,
         live: &[&str],
     ) -> Result<Vec<StoredChatSession>> {
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {CHAT_SESSION_COLS} FROM chat_sessions
+        Ok(diesel::sql_query(format!(
+            "SELECT * FROM chat_sessions
              WHERE {TOP_LEVEL_CHATS} AND (?1 IS NULL OR archived = ?1)
                AND (id IN (
                  SELECT chat_session_id FROM runs
                  WHERE status IN ('submitting', 'starting', 'running')
-                 UNION SELECT s.chat_session_id FROM run_subscriptions s
+                 UNION SELECT s.chat_session_id FROM chat_runs s
                  JOIN runs r ON r.id = s.run_id
-                 WHERE r.status IN ('submitting', 'starting', 'running')
+                 WHERE s.subscribed_at IS NOT NULL
+                   AND r.status IN ('submitting', 'starting', 'running')
                  UNION SELECT session_id FROM swarms
                  WHERE status = 'running'
                ) OR id IN (SELECT value FROM json_each(?2)))
              ORDER BY updated_at DESC, id DESC"
-        ))?;
-        let live = serde_json::to_string(live)?;
-        let rows = stmt.query_map(params![archived, live], row_to_chat_session)?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        ))
+        .bind::<Nullable<Bool>, _>(archived)
+        .bind::<Text, _>(serde_json::to_string(live)?)
+        .load::<ChatSessionRow>(&mut *self.conn())?
+        .into_iter()
+        .map(StoredChatSession::from)
+        .collect())
     }
 
     pub fn side_chats_of(&self, parent_id: &str) -> Result<Vec<String>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT id FROM chat_sessions WHERE side_parent_session_id = ?1")?;
-        let rows = stmt.query_map(params![parent_id], |row| row.get(0))?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        use schema::chat_sessions;
+        Ok(chat_sessions::table
+            .filter(chat_sessions::side_parent_session_id.eq(parent_id))
+            .select(chat_sessions::id)
+            .load(&mut *self.conn())?)
     }
 
     pub fn chat_worktree_owner(&self, id: &str) -> Result<String> {
-        Ok(self.conn.query_row(
+        Ok(diesel::sql_query(
             "WITH RECURSIVE chain(id, depth) AS (
                  SELECT ?1, 0
                  UNION ALL
@@ -3291,21 +3401,28 @@ impl Store {
                  JOIN chat_sessions parent ON parent.id = side.side_parent_session_id
              )
              SELECT id FROM chain ORDER BY depth DESC LIMIT 1",
-            params![id],
-            |row| row.get(0),
-        )?)
+        )
+        .bind::<Text, _>(id)
+        .get_result::<ChatIdRow>(&mut *self.conn())?
+        .id)
     }
 
     pub fn list_chat_session_project_ids(&self) -> Result<Vec<(String, String)>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT id, project_id FROM chat_sessions")?;
-        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        use schema::chat_sessions;
+        Ok(chat_sessions::table
+            .select((chat_sessions::id, chat_sessions::project_id))
+            .load(&mut *self.conn())?)
     }
 
     pub fn chat_agents_used(&self) -> Result<Vec<(String, Option<String>)>> {
-        let mut stmt = self.conn.prepare(
+        #[derive(QueryableByName)]
+        struct AgentUsed {
+            #[diesel(sql_type = Text)]
+            harness: String,
+            #[diesel(sql_type = Nullable<Text>)]
+            profile_id: Option<String>,
+        }
+        Ok(diesel::sql_query(
             "SELECT harness, profile_id FROM chat_sessions AS s
              WHERE native_session_id IS NOT NULL
                 OR EXISTS (SELECT 1 FROM chat_turns WHERE session_id = s.id)
@@ -3313,14 +3430,31 @@ impl Store {
              SELECT m.native_harness, NULL FROM chat_messages AS m
              JOIN chat_sessions AS s ON s.id = m.session_id
              WHERE m.native_harness IS NOT NULL AND m.native_harness != s.harness",
-        )?;
-        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        )
+        .load::<AgentUsed>(&mut *self.conn())?
+        .into_iter()
+        .map(|agent| (agent.harness, agent.profile_id))
+        .collect())
     }
 
     pub fn list_project_activity_summaries(&self) -> Result<Vec<ProjectActivitySummary>> {
-        let mut stmt = self.conn.prepare(
-            &format!(
+        #[derive(QueryableByName)]
+        struct Summary {
+            #[diesel(sql_type = Text)]
+            project_id: String,
+            #[diesel(sql_type = BigInt)]
+            total_agents: i64,
+            #[diesel(sql_type = BigInt)]
+            running_experiments: i64,
+            #[diesel(sql_type = BigInt)]
+            total_experiments: i64,
+            #[diesel(sql_type = Nullable<BigInt>)]
+            last_message_at: Option<i64>,
+            #[diesel(sql_type = BigInt)]
+            last_activity_at: i64,
+        }
+        let summaries = diesel::sql_query(
+            format!(
                 "WITH agent_counts AS (
                  SELECT project_id, COUNT(*) AS total_agents
                  FROM chat_sessions
@@ -3359,12 +3493,13 @@ impl Store {
                      FROM chat_messages JOIN chat_sessions ON chat_sessions.id = chat_messages.session_id
                  ) GROUP BY project_id
              )
-             SELECT local_projects.id,
-                    COALESCE(agent_counts.total_agents, 0),
-                    COALESCE(running_experiment_counts.running_experiments, 0),
-                    COALESCE(experiment_counts.total_experiments, 0),
-                    latest_messages.last_message_at,
-                    latest_activity.last_activity_at
+             SELECT local_projects.id AS project_id,
+                    COALESCE(agent_counts.total_agents, 0) AS total_agents,
+                    COALESCE(running_experiment_counts.running_experiments, 0)
+                        AS running_experiments,
+                    COALESCE(experiment_counts.total_experiments, 0) AS total_experiments,
+                    latest_messages.last_message_at AS last_message_at,
+                    latest_activity.last_activity_at AS last_activity_at
              FROM local_projects
              LEFT JOIN agent_counts ON agent_counts.project_id = local_projects.id
              LEFT JOIN experiment_counts ON experiment_counts.project_id = local_projects.id
@@ -3373,31 +3508,32 @@ impl Store {
              LEFT JOIN latest_messages ON latest_messages.project_id = local_projects.id
              JOIN latest_activity ON latest_activity.project_id = local_projects.id"
             ),
-        )?;
-        let rows = stmt.query_map([], |row| {
-            Ok(ProjectActivitySummary {
-                project_id: row.get(0)?,
-                total_agents: row.get::<_, i64>(1)? as usize,
-                running_experiments: row.get::<_, i64>(2)? as usize,
-                total_experiments: row.get::<_, i64>(3)? as usize,
-                last_message_at: row.get(4)?,
-                last_activity_at: row.get(5)?,
+        )
+        .load::<Summary>(&mut *self.conn())?;
+        Ok(summaries
+            .into_iter()
+            .map(|summary| ProjectActivitySummary {
+                project_id: summary.project_id,
+                total_agents: summary.total_agents as usize,
+                running_experiments: summary.running_experiments as usize,
+                total_experiments: summary.total_experiments as usize,
+                last_message_at: summary.last_message_at,
+                last_activity_at: summary.last_activity_at,
             })
-        })?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+            .collect())
     }
 
     pub fn lock_native_deletion(&self) -> Result<crate::file_lock::FileLock> {
-        let path = self
-            .conn
-            .path()
-            .ok_or_else(|| anyhow!("Store has no database path"))?;
         let lock = std::fs::OpenOptions::new()
             .create(true)
             .truncate(false)
             .read(true)
             .write(true)
-            .open(Path::new(path).with_extension("native-deletion.lock"))?;
+            .open(
+                self.data_dir
+                    .join(LEGACY_STORE_FILE)
+                    .with_extension("native-deletion.lock"),
+            )?;
         lock.try_lock().map_err(|error| {
             anyhow!(
                 "Could not lock native chat deletion; retry when other deletions finish: {error}"
@@ -3414,7 +3550,16 @@ impl Store {
         std::collections::BTreeSet<String>,
         std::collections::BTreeSet<String>,
     )> {
-        let mut query = self.conn.prepare(
+        #[derive(QueryableByName)]
+        struct NativeRef {
+            #[diesel(sql_type = Text)]
+            native_id: String,
+            #[diesel(sql_type = Bool)]
+            belongs_to_chat: bool,
+            #[diesel(sql_type = Bool)]
+            shared: bool,
+        }
+        let refs = diesel::sql_query(
             "WITH refs AS (
                 SELECT id AS chat_id, native_session_id AS native_id FROM chat_sessions
                 WHERE harness IN (SELECT value FROM json_each(?2))
@@ -3425,26 +3570,22 @@ impl Store {
                 SELECT s.id, m.result_native_session_id FROM chat_sessions s JOIN chat_messages m
                 ON m.session_id = s.id WHERE COALESCE(m.native_harness, s.harness) IN (SELECT value FROM json_each(?2))
              )
-             SELECT native_id, MAX(chat_id IN (SELECT value FROM json_each(?1))),
-                 MAX(chat_id NOT IN (SELECT value FROM json_each(?1))) FROM refs
+             SELECT native_id,
+                 MAX(chat_id IN (SELECT value FROM json_each(?1))) AS belongs_to_chat,
+                 MAX(chat_id NOT IN (SELECT value FROM json_each(?1))) AS shared FROM refs
              WHERE native_id IS NOT NULL GROUP BY native_id",
-        )?;
+        )
+        .bind::<Text, _>(serde_json::to_string(chat_ids)?)
+        .bind::<Text, _>(serde_json::to_string(harnesses)?)
+        .load::<NativeRef>(&mut *self.conn())?;
         let mut deleting = std::collections::BTreeSet::new();
         let mut retained = std::collections::BTreeSet::new();
-        for row in query.query_map(
-            [
-                serde_json::to_string(chat_ids)?,
-                serde_json::to_string(harnesses)?,
-            ],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, bool>(1)?,
-                    row.get::<_, bool>(2)?,
-                ))
-            },
-        )? {
-            let (native_id, belongs_to_chat, shared) = row?;
+        for NativeRef {
+            native_id,
+            belongs_to_chat,
+            shared,
+        } in refs
+        {
             if shared {
                 retained.insert(native_id);
             } else if belongs_to_chat {
@@ -3461,46 +3602,51 @@ impl Store {
         session_id: &str,
         requested_at: i64,
     ) -> Result<bool> {
+        use diesel::sql_types::{BigInt, Text};
+        use schema::project_moves;
+        let state = jsonb(state_json)?;
         let tx = self.begin_immediate()?;
-        let unfinished: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM project_moves_in_flight WHERE project_id = ?1)",
-            params![project_id],
-            |row| row.get(0),
-        )?;
+        let unfinished = diesel::select(diesel::dsl::exists(project_moves::table.find(project_id)))
+            .get_result::<bool>(&mut *self.conn())?;
         if unfinished {
             return Err(anyhow!(
                 "An earlier move of this project didn't finish. Restart OpenResearch to finish or undo it, then try again."
             ));
         }
-        let taken = tx.execute(
-            "DELETE FROM chat_project_moves WHERE session_id = ?1 AND requested_at = ?2",
-            params![session_id, requested_at],
-        )?;
+        let taken = diesel::sql_query(
+            "UPDATE chat_sessions SET project_move = NULL
+             WHERE id = ?1 AND project_move ->> '$.requested_at' = ?2",
+        )
+        .bind::<Text, _>(session_id)
+        .bind::<BigInt, _>(requested_at)
+        .execute(&mut *self.conn())?;
         if taken == 0 {
             return Ok(false);
         }
-        tx.execute(
-            "INSERT INTO project_moves_in_flight (project_id, state_json) VALUES (?1, ?2)",
-            params![project_id, state_json],
-        )?;
+        diesel::insert_into(project_moves::table)
+            .values((
+                project_moves::project_id.eq(project_id),
+                project_moves::state.eq(&state),
+            ))
+            .execute(&mut *self.conn())?;
         tx.commit()?;
         Ok(true)
     }
 
     pub fn end_project_move(&self, project_id: &str) -> Result<()> {
-        self.conn.execute(
-            "DELETE FROM project_moves_in_flight WHERE project_id = ?1",
-            params![project_id],
-        )?;
+        use schema::project_moves;
+        diesel::delete(project_moves::table.find(project_id)).execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn project_moves_in_flight(&self) -> Result<Vec<(String, String)>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT project_id, state_json FROM project_moves_in_flight")?;
-        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        use schema::project_moves;
+        Ok(project_moves::table
+            .select((project_moves::project_id, project_moves::state))
+            .load::<(String, serde_json::Value)>(&mut *self.conn())?
+            .into_iter()
+            .map(|(project_id, state)| (project_id, state.to_string()))
+            .collect())
     }
 
     pub fn set_chat_project_move(
@@ -3523,42 +3669,36 @@ impl Store {
                 break next;
             }
         };
-        self.conn.execute(
-            "INSERT OR REPLACE INTO chat_project_moves (session_id, name, path, requested_at, proposal_id, scratch)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![session_id, name, path, requested_at, proposal, scratch],
-        )?;
+        diesel::update(schema::chat_sessions::table.find(session_id))
+            .set(schema::chat_sessions::project_move.eq(serde_json::json!({
+                "name": name,
+                "path": path,
+                "requested_at": requested_at,
+                "proposal_id": proposal,
+                "scratch": scratch,
+            })))
+            .execute(&mut *self.conn())?;
         Ok(requested_at)
     }
 
     pub fn chat_project_move(&self, session_id: &str) -> Result<Option<ChatProjectMove>> {
-        Ok(self
-            .conn
-            .query_row(
-                &format!(
-                    "SELECT name, path, {} FROM chat_project_moves WHERE session_id = ?1",
-                    self.project_move_cols()?
-                ),
-                params![session_id],
-                ChatProjectMove::from_row,
-            )
-            .optional()?)
-    }
-
-    fn project_move_cols(&self) -> Result<&'static str> {
-        Ok(if self.has_column("chat_project_moves", "scratch")? {
-            "proposal_id, requested_at, scratch"
-        } else {
-            "NULL, requested_at, NULL"
-        })
+        use schema::chat_sessions;
+        chat_sessions::table
+            .find(session_id)
+            .select(chat_sessions::project_move)
+            .first::<Option<serde_json::Value>>(&mut *self.conn())
+            .optional()?
+            .flatten()
+            .map(ChatProjectMove::from_json)
+            .transpose()
     }
 
     pub fn chat_project_move_sessions(&self) -> Result<Vec<String>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT session_id FROM chat_project_moves")?;
-        let rows = stmt.query_map([], |row| row.get(0))?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        use schema::chat_sessions;
+        Ok(chat_sessions::table
+            .filter(chat_sessions::project_move.is_not_null())
+            .select(chat_sessions::id)
+            .load(&mut *self.conn())?)
     }
 
     pub fn take_chat_project_move(
@@ -3566,14 +3706,18 @@ impl Store {
         session_id: &str,
         requested_at: Option<i64>,
     ) -> Result<Option<ChatProjectMove>> {
-        let mut stmt = self.conn.prepare(
-            "DELETE FROM chat_project_moves WHERE session_id = ?1 AND (?2 IS NULL OR requested_at = ?2)
-             RETURNING name, path, proposal_id, requested_at, scratch",
-        )?;
-        let rows = stmt
-            .query_map(params![session_id, requested_at], ChatProjectMove::from_row)?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        Ok(rows.into_iter().next())
+        let tx = self.begin_immediate()?;
+        let Some(taken) = self
+            .chat_project_move(session_id)?
+            .filter(|taken| requested_at.is_none_or(|at| at == taken.requested_at))
+        else {
+            return Ok(None);
+        };
+        diesel::update(schema::chat_sessions::table.find(session_id))
+            .set(schema::chat_sessions::project_move.eq(None::<serde_json::Value>))
+            .execute(&mut *self.conn())?;
+        tx.commit()?;
+        Ok(Some(taken))
     }
 
     pub fn create_local_project_for_chats(
@@ -3581,45 +3725,29 @@ impl Store {
         p: &LocalProject,
         session_ids: &[String],
     ) -> Result<()> {
+        use schema::chat_sessions;
         let tx = self.begin_immediate()?;
-        insert_local_project(&tx, p)?;
-        for id in session_ids {
-            tx.execute(
-                "UPDATE chat_sessions SET project_id = ?2 WHERE id = ?1",
-                params![id, p.id],
-            )?;
-        }
-        tx.commit()?;
-        Ok(())
+        insert_local_project(&mut self.conn(), p)?;
+        diesel::update(chat_sessions::table.filter(chat_sessions::id.eq_any(session_ids)))
+            .set(chat_sessions::project_id.eq(&p.id))
+            .execute(&mut *self.conn())?;
+        tx.commit()
     }
 
     pub fn delete_chat_session(&self, id: &str) -> Result<()> {
+        use schema::chat_sessions;
         let tx = self.begin_immediate()?;
-        let has_children: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM chat_sessions WHERE side_parent_session_id = ?1)",
-            [id],
-            |row| row.get(0),
-        )?;
+        let has_children = diesel::select(diesel::dsl::exists(
+            chat_sessions::table.filter(chat_sessions::side_parent_session_id.eq(id)),
+        ))
+        .get_result::<bool>(&mut *self.conn())?;
         if has_children {
             return Err(anyhow!("delete side chats before deleting their parent"));
         }
         let attachments = self
-            .chat_attachment_names_where("m.session_id = ?1", [id])
+            .chat_attachment_names_where("m.session_id = ?1", Some(id))
             .unwrap_or_default();
-        tx.execute(
-            "DELETE FROM chat_queued_messages WHERE session_id = ?1",
-            params![id],
-        )?;
-        tx.execute(
-            "DELETE FROM chat_limit_timer_stops WHERE session_id = ?1",
-            params![id],
-        )?;
-        tx.execute("DELETE FROM chat_turns WHERE session_id = ?1", params![id])?;
-        tx.execute(
-            "DELETE FROM chat_messages WHERE session_id = ?1",
-            params![id],
-        )?;
-        tx.execute("DELETE FROM chat_sessions WHERE id = ?1", params![id])?;
+        diesel::delete(chat_sessions::table.find(id)).execute(&mut *self.conn())?;
         tx.commit()?;
         self.remove_unreferenced_chat_attachments(attachments);
         Ok(())
@@ -3628,18 +3756,28 @@ impl Store {
     fn chat_attachment_names_where(
         &self,
         filter: &'static str,
-        params: impl rusqlite::Params,
+        id: Option<&str>,
     ) -> Result<std::collections::HashSet<String>> {
-        let mut query = self.conn.prepare(&format!(
-            "SELECT DISTINCT json_extract(p.value, '$.text')
+        #[derive(QueryableByName)]
+        struct Attachment {
+            #[diesel(sql_type = Text)]
+            name: String,
+        }
+        let mut query = diesel::sql_query(format!(
+            "SELECT DISTINCT json_extract(p.value, '$.text') AS name
              FROM chat_messages m, json_each(m.parts_json) p
              WHERE m.role = 'user' AND json_extract(p.value, '$.type') = 'image'
                AND json_extract(p.value, '$.text') IS NOT NULL AND {filter}"
-        ))?;
-        let names = query
-            .query_map(params, |row| row.get::<_, String>(0))?
-            .collect::<std::result::Result<_, _>>()?;
-        Ok(names)
+        ))
+        .into_boxed();
+        if let Some(id) = id {
+            query = query.bind::<Text, _>(id);
+        }
+        Ok(query
+            .load::<Attachment>(&mut *self.conn())?
+            .into_iter()
+            .map(|attachment| attachment.name)
+            .collect())
     }
 
     fn remove_unreferenced_chat_attachments(&self, names: std::collections::HashSet<String>) {
@@ -3649,7 +3787,7 @@ impl Store {
         let Ok(Some(_move_hold)) = self.hold_off_data_dir_move() else {
             return;
         };
-        let Ok(referenced) = self.chat_attachment_names_where("1", []) else {
+        let Ok(referenced) = self.chat_attachment_names_where("1", None) else {
             return;
         };
         let dir = self.data_dir.join(crate::local::chat::ATTACHMENTS_DIR);
@@ -3702,7 +3840,7 @@ impl Store {
             }
             let referenced = match &mut referenced {
                 Some(referenced) => referenced,
-                None => referenced.insert(self.chat_attachment_names_where("1", [])?),
+                None => referenced.insert(self.chat_attachment_names_where("1", None)?),
             };
             if referenced.contains(&name) {
                 continue;
@@ -3732,8 +3870,13 @@ impl Store {
         &self,
         chat_ids: &[String],
     ) -> Result<std::collections::HashSet<String>> {
-        let mut query = self.conn.prepare(
-            "SELECT native_session_id FROM chat_sessions
+        #[derive(QueryableByName)]
+        struct NativeId {
+            #[diesel(sql_type = Text)]
+            native_id: String,
+        }
+        let ids = diesel::sql_query(
+            "SELECT native_session_id AS native_id FROM chat_sessions
              WHERE native_session_id IS NOT NULL AND id NOT IN (SELECT value FROM json_each(?1))
              UNION SELECT base_native_session_id FROM chat_messages
              WHERE base_native_session_id IS NOT NULL
@@ -3741,13 +3884,10 @@ impl Store {
              UNION SELECT result_native_session_id FROM chat_messages
              WHERE result_native_session_id IS NOT NULL
                AND session_id NOT IN (SELECT value FROM json_each(?1))",
-        )?;
-        let ids = query
-            .query_map([serde_json::to_string(chat_ids)?], |row| {
-                row.get::<_, String>(0)
-            })?
-            .collect::<std::result::Result<_, _>>()?;
-        Ok(ids)
+        )
+        .bind::<Text, _>(serde_json::to_string(chat_ids)?)
+        .load::<NativeId>(&mut *self.conn())?;
+        Ok(ids.into_iter().map(|id| id.native_id).collect())
     }
 
     pub fn set_chat_session_native_id(&self, id: &str, native_id: Option<&str>) -> Result<()> {
@@ -3760,11 +3900,14 @@ impl Store {
         native_id: Option<&str>,
         fork_at: Option<&str>,
     ) -> Result<()> {
-        self.conn.execute(
-            "UPDATE chat_sessions SET native_session_id = ?2, native_fork_at = ?3, updated_at = ?4
-             WHERE id = ?1",
-            params![id, native_id, fork_at, now_ms()],
-        )?;
+        use schema::chat_sessions;
+        diesel::update(chat_sessions::table.find(id))
+            .set((
+                chat_sessions::native_session_id.eq(native_id),
+                chat_sessions::native_fork_at.eq(fork_at),
+                chat_sessions::updated_at.eq(now_ms()),
+            ))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
@@ -3777,48 +3920,43 @@ impl Store {
         marker: &StoredChatMessage,
         plan_mode: bool,
     ) -> Result<()> {
-        let tx = rusqlite::Transaction::new_unchecked(
-            &self.conn,
-            rusqlite::TransactionBehavior::Immediate,
-        )?;
-        tx.execute(
+        use schema::chat_sessions;
+        let tx = self.begin_immediate()?;
+        diesel::sql_query(
             "UPDATE chat_messages SET native_harness = (SELECT harness FROM chat_sessions WHERE id = ?1)
              WHERE session_id = ?1 AND native_harness IS NULL
                AND (role = 'user' OR base_native_session_id IS NOT NULL OR result_native_session_id IS NOT NULL)",
-            [id],
-        )?;
-        upsert_chat_message_with(&tx, marker)?;
-        tx.execute(
-            "UPDATE chat_sessions SET harness = ?2, model = ?3, service_tier = ?4,
-             permission_mode = ?5, reasoning_level = ?6, native_session_id = ?7,
-             context_usage_json = NULL, active_leaf_id = ?8,
-             plan_mode = ?9,
-             plan_reset_pending = (?2 = 'codex' AND ?7 IS NOT NULL AND NOT ?9),
-             updated_at = ?10, native_fork_at = ?11, profile_id = ?12 WHERE id = ?1",
-            params![
-                id,
-                agent.harness,
-                agent.model,
-                agent.service_tier,
-                agent.permission_mode,
-                agent.reasoning_level,
-                native_id,
-                marker.id,
-                plan_mode,
-                now_ms(),
-                fork_at,
-                agent.profile,
-            ],
-        )?;
+        )
+        .bind::<diesel::sql_types::Text, _>(id)
+        .execute(&mut *self.conn())?;
+        upsert_chat_message_with(&mut self.conn(), marker)?;
+        diesel::update(chat_sessions::table.find(id))
+            .set((
+                chat_sessions::harness.eq(&agent.harness),
+                chat_sessions::model.eq(agent.model.as_deref()),
+                chat_sessions::service_tier.eq(agent.service_tier.as_deref()),
+                chat_sessions::permission_mode.eq(agent.permission_mode.as_deref()),
+                chat_sessions::reasoning_level.eq(agent.reasoning_level.as_deref()),
+                chat_sessions::native_session_id.eq(native_id),
+                chat_sessions::context_usage_json.eq(None::<serde_json::Value>),
+                chat_sessions::active_leaf_id.eq(&marker.id),
+                chat_sessions::plan_mode.eq(plan_mode),
+                chat_sessions::plan_reset_pending
+                    .eq(agent.harness == "codex" && native_id.is_some() && !plan_mode),
+                chat_sessions::updated_at.eq(now_ms()),
+                chat_sessions::native_fork_at.eq(fork_at),
+                chat_sessions::profile_id.eq(agent.profile.as_deref()),
+            ))
+            .execute(&mut *self.conn())?;
         tx.commit()?;
         Ok(())
     }
 
     pub fn set_chat_session_active_leaf(&self, id: &str, leaf_id: Option<&str>) -> Result<()> {
-        self.conn.execute(
-            "UPDATE chat_sessions SET active_leaf_id = ?2 WHERE id = ?1",
-            params![id, leaf_id],
-        )?;
+        use schema::chat_sessions;
+        diesel::update(chat_sessions::table.find(id))
+            .set(chat_sessions::active_leaf_id.eq(leaf_id))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
@@ -3827,53 +3965,64 @@ impl Store {
     }
 
     pub fn set_chat_session_model_value(&self, id: &str, model: Option<&str>) -> Result<()> {
-        self.conn.execute(
-            "UPDATE chat_sessions SET model = ?2, updated_at = ?3 WHERE id = ?1",
-            params![id, model, now_ms()],
-        )?;
+        use schema::chat_sessions;
+        diesel::update(chat_sessions::table.find(id))
+            .set((
+                chat_sessions::model.eq(model),
+                chat_sessions::updated_at.eq(now_ms()),
+            ))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn set_chat_session_service_tier(&self, id: &str, tier: Option<&str>) -> Result<()> {
-        self.conn.execute(
-            "UPDATE chat_sessions SET service_tier = ?2, updated_at = ?3 WHERE id = ?1",
-            params![id, tier, now_ms()],
-        )?;
+        use schema::chat_sessions;
+        diesel::update(chat_sessions::table.find(id))
+            .set((
+                chat_sessions::service_tier.eq(tier),
+                chat_sessions::updated_at.eq(now_ms()),
+            ))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn set_chat_session_context_usage(&self, id: &str, json: &str) -> Result<()> {
-        self.conn.execute(
-            "UPDATE chat_sessions SET context_usage_json = ?2 WHERE id = ?1",
-            params![id, json],
-        )?;
+        use schema::chat_sessions;
+        diesel::update(chat_sessions::table.find(id))
+            .set(chat_sessions::context_usage_json.eq(jsonb(json)?))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn chat_session_for_native_id(&self, native_id: &str) -> Result<Option<StoredChatSession>> {
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {CHAT_SESSION_COLS} FROM chat_sessions WHERE native_session_id = ?1
+        Ok(diesel::sql_query(
+            "SELECT * FROM chat_sessions WHERE native_session_id = ?1
              OR id IN (SELECT session_id FROM chat_messages
                  WHERE base_native_session_id = ?1 OR result_native_session_id = ?1)
-             ORDER BY created_at LIMIT 1"
-        ))?;
-        let mut rows = stmt.query_map(params![native_id], row_to_chat_session)?;
-        Ok(rows.next().transpose()?)
+             ORDER BY created_at LIMIT 1",
+        )
+        .bind::<diesel::sql_types::Text, _>(native_id)
+        .get_result::<rows::ChatSessionRow>(&mut *self.conn())
+        .optional()?
+        .map(StoredChatSession::from))
     }
 
     pub fn set_chat_session_goal(&self, id: &str, goal: Option<&str>) -> Result<()> {
-        self.conn.execute(
-            "UPDATE chat_sessions SET goal = ?2, updated_at = ?3 WHERE id = ?1",
-            params![id, goal, now_ms()],
-        )?;
+        use schema::chat_sessions;
+        diesel::update(chat_sessions::table.find(id))
+            .set((
+                chat_sessions::goal.eq(goal),
+                chat_sessions::updated_at.eq(now_ms()),
+            ))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn clear_chat_session_context_usage(&self, id: &str) -> Result<()> {
-        self.conn.execute(
-            "UPDATE chat_sessions SET context_usage_json = NULL WHERE id = ?1",
-            params![id],
-        )?;
+        use schema::chat_sessions;
+        diesel::update(chat_sessions::table.find(id))
+            .set(chat_sessions::context_usage_json.eq(None::<serde_json::Value>))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
@@ -3882,10 +4031,10 @@ impl Store {
         id: &str,
         context: Option<&str>,
     ) -> Result<()> {
-        self.conn.execute(
-            "UPDATE chat_sessions SET bootstrap_context = ?2 WHERE id = ?1",
-            params![id, context],
-        )?;
+        use schema::chat_sessions;
+        diesel::update(chat_sessions::table.find(id))
+            .set(chat_sessions::bootstrap_context.eq(context))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
@@ -3898,10 +4047,13 @@ impl Store {
         id: &str,
         mode: Option<&str>,
     ) -> Result<()> {
-        self.conn.execute(
-            "UPDATE chat_sessions SET permission_mode = ?2, updated_at = ?3 WHERE id = ?1",
-            params![id, mode, now_ms()],
-        )?;
+        use schema::chat_sessions;
+        diesel::update(chat_sessions::table.find(id))
+            .set((
+                chat_sessions::permission_mode.eq(mode),
+                chat_sessions::updated_at.eq(now_ms()),
+            ))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
@@ -3911,20 +4063,22 @@ impl Store {
         plan_mode: bool,
         reset_pending: bool,
     ) -> Result<()> {
-        self.conn.execute(
-            "UPDATE chat_sessions
-             SET plan_mode = ?2, plan_reset_pending = ?3, updated_at = ?4
-             WHERE id = ?1",
-            params![id, plan_mode, reset_pending, now_ms()],
-        )?;
+        use schema::chat_sessions;
+        diesel::update(chat_sessions::table.find(id))
+            .set((
+                chat_sessions::plan_mode.eq(plan_mode),
+                chat_sessions::plan_reset_pending.eq(reset_pending),
+                chat_sessions::updated_at.eq(now_ms()),
+            ))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn clear_chat_session_plan_reset(&self, id: &str) -> Result<()> {
-        self.conn.execute(
-            "UPDATE chat_sessions SET plan_reset_pending = 0 WHERE id = ?1",
-            params![id],
-        )?;
+        use schema::chat_sessions;
+        diesel::update(chat_sessions::table.find(id))
+            .set(chat_sessions::plan_reset_pending.eq(false))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
@@ -3937,48 +4091,58 @@ impl Store {
         id: &str,
         level: Option<&str>,
     ) -> Result<()> {
-        self.conn.execute(
-            "UPDATE chat_sessions SET reasoning_level = ?2, updated_at = ?3 WHERE id = ?1",
-            params![id, level, now_ms()],
-        )?;
+        use schema::chat_sessions;
+        diesel::update(chat_sessions::table.find(id))
+            .set((
+                chat_sessions::reasoning_level.eq(level),
+                chat_sessions::updated_at.eq(now_ms()),
+            ))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn set_chat_session_archived(&self, id: &str, archived: bool) -> Result<()> {
-        self.conn.execute(
-            "UPDATE chat_sessions SET archived = ?2 WHERE id = ?1",
-            params![id, archived],
-        )?;
+        use schema::chat_sessions;
+        diesel::update(chat_sessions::table.find(id))
+            .set(chat_sessions::archived.eq(archived))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn set_chat_session_title(&self, id: &str, title: &str, source: &str) -> Result<()> {
-        self.conn.execute(
-            "UPDATE chat_sessions SET title = ?2, title_source = ?3, updated_at = ?4 WHERE id = ?1",
-            params![id, title, source, now_ms()],
-        )?;
+        use schema::chat_sessions;
+        diesel::update(chat_sessions::table.find(id))
+            .set((
+                chat_sessions::title.eq(title),
+                chat_sessions::title_source.eq(source),
+                chat_sessions::updated_at.eq(now_ms()),
+            ))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn set_chat_session_title_if_placeholder(&self, id: &str, title: &str) -> Result<bool> {
-        let n = self.conn.execute(
+        let n = diesel::sql_query(
             "UPDATE chat_sessions SET title = ?2, title_source = 'generated', updated_at = ?3 \
              WHERE id = ?1 AND (title IS NULL OR trim(title) = '' OR title_source = 'fallback')",
-            params![id, title, now_ms()],
-        )?;
+        )
+        .bind::<Text, _>(id)
+        .bind::<Text, _>(title)
+        .bind::<BigInt, _>(now_ms())
+        .execute(&mut *self.conn())?;
         Ok(n > 0)
     }
 
     pub fn touch_chat_session(&self, id: &str) -> Result<()> {
-        self.conn.execute(
-            "UPDATE chat_sessions SET updated_at = ?2 WHERE id = ?1",
-            params![id, now_ms()],
-        )?;
+        use schema::chat_sessions;
+        diesel::update(chat_sessions::table.find(id))
+            .set(chat_sessions::updated_at.eq(now_ms()))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn upsert_chat_message(&self, m: &StoredChatMessage) -> Result<()> {
-        upsert_chat_message_with(&self.conn, m)
+        upsert_chat_message_with(&mut self.conn(), m)
     }
 
     pub fn upsert_chat_message_on_branch(&self, m: &StoredChatMessage) -> Result<Option<String>> {
@@ -3990,58 +4154,52 @@ impl Store {
         m: &StoredChatMessage,
         checkpoint: TurnCheckpointWrite<'_>,
     ) -> Result<Option<String>> {
-        let tx = rusqlite::Transaction::new_unchecked(
-            &self.conn,
-            rusqlite::TransactionBehavior::Immediate,
-        )?;
-        write_turn_checkpoint(&tx, checkpoint)?;
-        let known: Option<Option<String>> = tx
-            .query_row(
-                "SELECT parent_id FROM chat_messages WHERE id = ?1",
-                params![m.id],
-                |row| row.get(0),
-            )
+        use schema::{chat_messages, chat_sessions};
+        let tx = self.begin_immediate()?;
+        write_turn_checkpoint(&mut self.conn(), checkpoint)?;
+        let known: Option<Option<String>> = chat_messages::table
+            .find(&m.id)
+            .select(chat_messages::parent_id)
+            .first(&mut *self.conn())
             .optional()?;
         let parent = match &known {
             Some(parent) => parent.clone(),
-            None => tx
-                .query_row(
-                    "SELECT active_leaf_id FROM chat_sessions WHERE id = ?1",
-                    params![m.session_id],
-                    |row| row.get(0),
-                )
+            None => chat_sessions::table
+                .find(&m.session_id)
+                .select(chat_sessions::active_leaf_id)
+                .first::<Option<String>>(&mut *self.conn())
                 .optional()?
                 .flatten(),
         };
         upsert_chat_message_with(
-            &tx,
+            &mut self.conn(),
             &StoredChatMessage {
                 parent_id: parent.clone(),
                 ..m.clone()
             },
         )?;
         if known.is_none() {
-            tx.execute(
-                "UPDATE chat_sessions SET active_leaf_id = ?2 WHERE id = ?1",
-                params![m.session_id, m.id],
-            )?;
+            diesel::update(chat_sessions::table.find(&m.session_id))
+                .set(chat_sessions::active_leaf_id.eq(&m.id))
+                .execute(&mut *self.conn())?;
         }
         tx.commit()?;
         Ok(parent)
     }
 
     pub fn reattach_root_recovery_cards(&self) -> Result<()> {
-        self.conn.execute(
-            r#"UPDATE chat_messages AS m SET parent_id = (
+        diesel::sql_query(
+            "UPDATE chat_messages AS m SET parent_id = (
                    SELECT p.id FROM chat_messages p
                    WHERE p.session_id = m.session_id
                      AND (p.created_at, p.rowid) < (m.created_at, m.rowid)
                    ORDER BY p.created_at DESC, p.rowid DESC LIMIT 1
                )
                WHERE m.parent_id IS NULL AND m.role = 'assistant'
-                 AND instr(m.parts_json, '"id":"turn-recovery"') > 0"#,
-            [],
-        )?;
+                 AND EXISTS (SELECT 1 FROM json_each(m.parts_json)
+                     WHERE value ->> '$.id' = 'turn-recovery')",
+        )
+        .execute(&mut *self.conn())?;
         Ok(())
     }
 
@@ -4050,31 +4208,25 @@ impl Store {
         turn_id: &str,
         message: &StoredChatMessage,
     ) -> Result<bool> {
-        let transaction = rusqlite::Transaction::new_unchecked(
-            &self.conn,
-            rusqlite::TransactionBehavior::Immediate,
-        )?;
-        let actionable = transaction.query_row(
-            "SELECT EXISTS(
-               SELECT 1 FROM chat_turns
-               WHERE id = ?1 AND state = 'failed' AND recovery_action IS NOT NULL
-                 AND recovered_by_turn_id IS NULL
-             )",
-            params![turn_id],
-            |row| row.get::<_, bool>(0),
-        )?;
+        use schema::{chat_messages, chat_sessions, chat_turns};
+        let transaction = self.begin_immediate()?;
+        let actionable: bool = diesel::select(diesel::dsl::exists(
+            chat_turns::table
+                .find(turn_id)
+                .filter(chat_turns::state.eq("failed"))
+                .filter(chat_turns::recovery_action.is_not_null())
+                .filter(chat_turns::recovered_by_turn_id.is_null()),
+        ))
+        .get_result(&mut *self.conn())?;
         if actionable {
-            let exists = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM chat_messages WHERE id = ?1)",
-                params![message.id],
-                |row| row.get::<_, bool>(0),
-            )?;
-            upsert_chat_message_with(&transaction, message)?;
+            let exists: bool =
+                diesel::select(diesel::dsl::exists(chat_messages::table.find(&message.id)))
+                    .get_result(&mut *self.conn())?;
+            upsert_chat_message_with(&mut self.conn(), message)?;
             if !exists {
-                transaction.execute(
-                    "UPDATE chat_sessions SET active_leaf_id = ?2 WHERE id = ?1",
-                    params![message.session_id, message.id],
-                )?;
+                diesel::update(chat_sessions::table.find(&message.session_id))
+                    .set(chat_sessions::active_leaf_id.eq(&message.id))
+                    .execute(&mut *self.conn())?;
             }
         }
         transaction.commit()?;
@@ -4082,116 +4234,92 @@ impl Store {
     }
 
     pub(crate) fn append_chat_turn(
-        tx: &rusqlite::Transaction<'_>,
+        &self,
         user_message: Option<&StoredChatMessage>,
         turn: &StoredChatTurn,
     ) -> Result<ChatTurnAdmission> {
-        let session_exists = tx
-            .query_row(
-                "SELECT 1 FROM chat_sessions WHERE id = ?1",
-                params![turn.session_id],
-                |_| Ok(()),
-            )
-            .optional()?
-            .is_some();
+        use schema::{chat_sessions, chat_steer_receipts, chat_turns};
+        let session_exists: bool =
+            diesel::select(diesel::dsl::exists(chat_sessions::table.find(&turn.session_id)))
+                .get_result(&mut *self.conn())?;
         if !session_exists {
             return Err(anyhow!("chat session not found"));
         }
-        let existing = tx
-            .query_row(
-                &format!(
-                    "SELECT {CHAT_TURN_COLS} FROM chat_turns
-                     WHERE session_id = ?1 AND client_turn_id = ?2"
-                ),
-                params![turn.session_id, turn.client_turn_id],
-                row_to_chat_turn,
-            )
-            .optional()?;
-        if let Some(existing) = existing {
+        if let Some(existing) =
+            self.get_chat_turn_by_client_id(&turn.session_id, &turn.client_turn_id)?
+        {
             return Ok(if existing.request_hash == turn.request_hash {
                 ChatTurnAdmission::Existing(Box::new(existing))
             } else {
                 ChatTurnAdmission::Conflict
             });
         }
-        let steer_exists: bool = tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM chat_steer_receipts WHERE session_id = ?1 AND client_turn_id = ?2)",
-            params![turn.session_id, turn.client_turn_id],
-            |row| row.get(0),
-        )?;
+        let steer_exists: bool = diesel::select(diesel::dsl::exists(
+            chat_steer_receipts::table.find((&turn.session_id, &turn.client_turn_id)),
+        ))
+        .get_result(&mut *self.conn())?;
         if steer_exists {
             return Ok(ChatTurnAdmission::Conflict);
         }
         if let Some(message) = user_message {
-            tx.execute(
+            diesel::sql_query(
                 "INSERT INTO chat_messages
                  (id, session_id, role, parts_json, created_at, parent_id,
                   base_native_session_id, result_native_session_id, completed_at, native_harness)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
                          COALESCE(?10, (SELECT harness FROM chat_sessions WHERE id = ?2
                              AND (?7 IS NOT NULL OR ?8 IS NOT NULL))))",
-                params![
-                    message.id,
-                    message.session_id,
-                    message.role,
-                    message.parts_json,
-                    message.created_at,
-                    message.parent_id,
-                    message.base_native_session_id,
-                    message.result_native_session_id,
-                    message.completed_at,
-                    message.native_harness,
-                ],
-            )?;
-            tx.execute(
-                "UPDATE chat_sessions SET active_leaf_id = ?2 WHERE id = ?1",
-                params![message.session_id, message.id],
-            )?;
+            )
+            .bind::<Text, _>(&message.id)
+            .bind::<Text, _>(&message.session_id)
+            .bind::<Text, _>(&message.role)
+            .bind::<Jsonb, _>(jsonb(&message.parts_json)?)
+            .bind::<BigInt, _>(message.created_at)
+            .bind::<Nullable<Text>, _>(message.parent_id.as_deref())
+            .bind::<Nullable<Text>, _>(message.base_native_session_id.as_deref())
+            .bind::<Nullable<Text>, _>(message.result_native_session_id.as_deref())
+            .bind::<Nullable<BigInt>, _>(message.completed_at)
+            .bind::<Nullable<Text>, _>(message.native_harness.as_deref())
+            .execute(&mut *self.conn())?;
+            diesel::update(chat_sessions::table.find(&message.session_id))
+                .set(chat_sessions::active_leaf_id.eq(&message.id))
+                .execute(&mut *self.conn())?;
         }
-        tx.execute(
-            "INSERT INTO chat_turns
-             (id, session_id, user_message_id, assistant_message_id, client_turn_id,
-              request_hash, prepared_input, settings_json, state, delivery_state,
-              attempt_count, next_retry_at, error_kind, error_message, recovery_action,
-              recovered_by_turn_id, created_at, updated_at, flag_input)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
-                     ?14, ?15, ?16, ?17, ?18, ?19)",
-            params![
-                turn.id,
-                turn.session_id,
-                turn.user_message_id,
-                turn.assistant_message_id,
-                turn.client_turn_id,
-                turn.request_hash,
-                turn.prepared_input,
-                turn.settings_json,
-                turn.state,
-                turn.delivery_state,
-                turn.attempt_count,
-                turn.next_retry_at,
-                turn.error_kind,
-                turn.error_message,
-                turn.recovery_action,
-                turn.recovered_by_turn_id,
-                turn.created_at,
-                turn.updated_at,
-                turn.flag_input,
-            ],
-        )?;
+        diesel::insert_into(chat_turns::table)
+            .values((
+                chat_turns::id.eq(&turn.id),
+                chat_turns::session_id.eq(&turn.session_id),
+                chat_turns::user_message_id.eq(turn.user_message_id.as_deref()),
+                chat_turns::assistant_message_id.eq(&turn.assistant_message_id),
+                chat_turns::client_turn_id.eq(&turn.client_turn_id),
+                chat_turns::request_hash.eq(&turn.request_hash),
+                chat_turns::prepared_input.eq(&turn.prepared_input),
+                chat_turns::settings_json.eq(jsonb(&turn.settings_json)?),
+                chat_turns::state.eq(&turn.state),
+                chat_turns::delivery_state.eq(&turn.delivery_state),
+                chat_turns::attempt_count.eq(turn.attempt_count),
+                chat_turns::next_retry_at.eq(turn.next_retry_at),
+                chat_turns::error_kind.eq(turn.error_kind.as_deref()),
+                chat_turns::error_message.eq(turn.error_message.as_deref()),
+                chat_turns::recovery_action.eq(turn.recovery_action.as_deref()),
+                chat_turns::recovered_by_turn_id.eq(turn.recovered_by_turn_id.as_deref()),
+                chat_turns::created_at.eq(turn.created_at),
+                chat_turns::updated_at.eq(turn.updated_at),
+                chat_turns::flag_input.eq(turn.flag_input.as_deref()),
+            ))
+            .execute(&mut *self.conn())?;
         Ok(ChatTurnAdmission::Inserted)
     }
 
     pub fn get_chat_turn(&self, session_id: &str, turn_id: &str) -> Result<Option<StoredChatTurn>> {
-        Ok(self
-            .conn
-            .query_row(
-                &format!(
-                    "SELECT {CHAT_TURN_COLS} FROM chat_turns WHERE id = ?1 AND session_id = ?2"
-                ),
-                params![turn_id, session_id],
-                row_to_chat_turn,
-            )
-            .optional()?)
+        use schema::chat_turns;
+        Ok(chat_turns::table
+            .find(turn_id)
+            .filter(chat_turns::session_id.eq(session_id))
+            .select(rows::ChatTurnRow::as_select())
+            .first(&mut *self.conn())
+            .optional()?
+            .map(StoredChatTurn::from))
     }
 
     pub fn chat_turn_for_user_message(
@@ -4199,41 +4327,33 @@ impl Store {
         session_id: &str,
         message_id: &str,
     ) -> Result<Option<StoredChatTurn>> {
-        Ok(self
-            .conn
-            .query_row(
-                &format!(
-                    "SELECT {CHAT_TURN_COLS} FROM chat_turns
-                     WHERE session_id = ?1 AND user_message_id = ?2
-                     ORDER BY created_at, rowid LIMIT 1"
-                ),
-                params![session_id, message_id],
-                row_to_chat_turn,
-            )
-            .optional()?)
+        Ok(diesel::sql_query(
+            "SELECT * FROM chat_turns
+             WHERE session_id = ?1 AND user_message_id = ?2
+             ORDER BY created_at, rowid LIMIT 1",
+        )
+        .bind::<Text, _>(session_id)
+        .bind::<Text, _>(message_id)
+        .get_result::<rows::ChatTurnRow>(&mut *self.conn())
+        .optional()?
+        .map(StoredChatTurn::from))
     }
 
     pub fn recent_chat_turns(&self, session_id: &str, limit: usize) -> Result<Vec<StoredChatTurn>> {
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {CHAT_TURN_COLS} FROM chat_turns WHERE session_id = ?1
-             ORDER BY created_at DESC, rowid DESC LIMIT ?2"
-        ))?;
-        let rows = stmt.query_map(params![session_id, limit as i64], row_to_chat_turn)?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        Ok(diesel::sql_query(
+            "SELECT * FROM chat_turns WHERE session_id = ?1
+             ORDER BY created_at DESC, rowid DESC LIMIT ?2",
+        )
+        .bind::<Text, _>(session_id)
+        .bind::<BigInt, _>(limit as i64)
+        .load::<rows::ChatTurnRow>(&mut *self.conn())?
+        .into_iter()
+        .map(StoredChatTurn::from)
+        .collect())
     }
 
     pub fn latest_chat_turn(&self, session_id: &str) -> Result<Option<StoredChatTurn>> {
-        Ok(self
-            .conn
-            .query_row(
-                &format!(
-                    "SELECT {CHAT_TURN_COLS} FROM chat_turns WHERE session_id = ?1
-                     ORDER BY created_at DESC, rowid DESC LIMIT 1"
-                ),
-                params![session_id],
-                row_to_chat_turn,
-            )
-            .optional()?)
+        Ok(self.recent_chat_turns(session_id, 1)?.pop())
     }
 
     pub(crate) fn steer_receipt(
@@ -4241,11 +4361,15 @@ impl Store {
         session_id: &str,
         client_turn_id: &str,
     ) -> Result<Option<(String, bool)>> {
-        Ok(self.conn.query_row(
-            "SELECT request_hash, delivered FROM chat_steer_receipts WHERE session_id = ?1 AND client_turn_id = ?2",
-            params![session_id, client_turn_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        ).optional()?)
+        use schema::chat_steer_receipts;
+        Ok(chat_steer_receipts::table
+            .find((session_id, client_turn_id))
+            .select((
+                chat_steer_receipts::request_hash,
+                chat_steer_receipts::delivered,
+            ))
+            .first(&mut *self.conn())
+            .optional()?)
     }
 
     pub(crate) fn claim_steer(
@@ -4254,22 +4378,35 @@ impl Store {
         client_turn_id: &str,
         request_hash: &str,
     ) -> Result<bool> {
-        Ok(self.conn.execute(
+        Ok(diesel::sql_query(
             "INSERT OR IGNORE INTO chat_steer_receipts (session_id, client_turn_id, request_hash)
              SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM chat_sessions WHERE id = ?1)
              AND NOT EXISTS (SELECT 1 FROM chat_turns WHERE session_id = ?1 AND client_turn_id = ?2)
              AND NOT EXISTS (SELECT 1 FROM chat_queued_messages WHERE session_id = ?1 AND client_turn_id = ?2)",
-            params![session_id, client_turn_id, request_hash],
-        )? == 1)
+        )
+        .bind::<Text, _>(session_id)
+        .bind::<Text, _>(client_turn_id)
+        .bind::<Text, _>(request_hash)
+        .execute(&mut *self.conn())?
+            == 1)
     }
 
     pub(crate) fn finish_steer(&self, session_id: &str, client_turn_id: &str) -> Result<()> {
-        self.conn.execute("UPDATE chat_steer_receipts SET delivered = 1 WHERE session_id = ?1 AND client_turn_id = ?2", params![session_id, client_turn_id])?;
+        use schema::chat_steer_receipts;
+        diesel::update(chat_steer_receipts::table.find((session_id, client_turn_id)))
+            .set(chat_steer_receipts::delivered.eq(true))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub(crate) fn discard_steer(&self, session_id: &str, client_turn_id: &str) -> Result<()> {
-        self.conn.execute("DELETE FROM chat_steer_receipts WHERE session_id = ?1 AND client_turn_id = ?2 AND delivered = 0", params![session_id, client_turn_id])?;
+        use schema::chat_steer_receipts;
+        diesel::delete(
+            chat_steer_receipts::table
+                .find((session_id, client_turn_id))
+                .filter(chat_steer_receipts::delivered.eq(false)),
+        )
+        .execute(&mut *self.conn())?;
         Ok(())
     }
 
@@ -4278,27 +4415,37 @@ impl Store {
         session_id: &str,
         client_turn_id: &str,
     ) -> Result<Option<StoredChatTurn>> {
-        Ok(self
-            .conn
-            .query_row(
-                &format!(
-                    "SELECT {CHAT_TURN_COLS} FROM chat_turns
-                     WHERE session_id = ?1 AND client_turn_id = ?2"
-                ),
-                params![session_id, client_turn_id],
-                row_to_chat_turn,
-            )
-            .optional()?)
+        use schema::chat_turns;
+        Ok(chat_turns::table
+            .filter(chat_turns::session_id.eq(session_id))
+            .filter(chat_turns::client_turn_id.eq(client_turn_id))
+            .select(rows::ChatTurnRow::as_select())
+            .first(&mut *self.conn())
+            .optional()?
+            .map(StoredChatTurn::from))
     }
 
     pub fn has_chat_submission(&self, session_id: &str, client_turn_id: &str) -> Result<bool> {
-        Ok(self.conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM chat_queued_messages WHERE session_id = ?1 AND client_turn_id = ?2)
-                 OR EXISTS(SELECT 1 FROM chat_turns WHERE session_id = ?1 AND client_turn_id = ?2)
-                 OR EXISTS(SELECT 1 FROM chat_steer_receipts WHERE session_id = ?1 AND client_turn_id = ?2 AND delivered = 1)",
-            params![session_id, client_turn_id],
-            |row| row.get(0),
-        )?)
+        use diesel::dsl::exists;
+        use schema::{chat_queued_messages, chat_steer_receipts, chat_turns};
+        Ok(diesel::select(
+            exists(
+                chat_queued_messages::table
+                    .filter(chat_queued_messages::session_id.eq(session_id))
+                    .filter(chat_queued_messages::client_turn_id.eq(client_turn_id)),
+            )
+            .or(exists(
+                chat_turns::table
+                    .filter(chat_turns::session_id.eq(session_id))
+                    .filter(chat_turns::client_turn_id.eq(client_turn_id)),
+            ))
+            .or(exists(
+                chat_steer_receipts::table
+                    .find((session_id, client_turn_id))
+                    .filter(chat_steer_receipts::delivered.eq(true)),
+            )),
+        )
+        .get_result(&mut *self.conn())?)
     }
 
     pub fn chat_native_thread_has_named_model(
@@ -4306,34 +4453,37 @@ impl Store {
         session_id: &str,
         native_session_id: &str,
     ) -> Result<bool> {
-        Ok(self.conn.query_row(
-            "SELECT EXISTS (
-                SELECT 1 FROM chat_turns t
-                JOIN chat_messages m ON m.id = t.assistant_message_id
-                WHERE t.session_id = ?1 AND m.result_native_session_id = ?2
-                  AND json_extract(t.settings_json, '$.model') IS NOT NULL
-            )",
-            params![session_id, native_session_id],
-            |row| row.get(0),
-        )?)
+        use diesel::dsl::sql;
+        use schema::{chat_messages, chat_turns};
+        Ok(diesel::select(diesel::dsl::exists(
+            chat_turns::table
+                .inner_join(
+                    chat_messages::table.on(chat_messages::id.eq(chat_turns::assistant_message_id)),
+                )
+                .filter(chat_turns::session_id.eq(session_id))
+                .filter(chat_messages::result_native_session_id.eq(native_session_id))
+                .filter(sql::<Bool>(
+                    "json_extract(chat_turns.settings_json, '$.model') IS NOT NULL",
+                )),
+        ))
+        .get_result(&mut *self.conn())?)
     }
 
     pub fn insert_queued_chat_message(&self, message: &StoredQueuedChatMessage) -> Result<()> {
-        let changed = self.conn.execute(
+        let changed = diesel::sql_query(
             "INSERT INTO chat_queued_messages
              (id, session_id, client_turn_id, request_hash, payload_json, created_at)
              SELECT ?1, ?2, ?3, ?4, ?5, ?6
              WHERE EXISTS (SELECT 1 FROM chat_sessions WHERE id = ?2)
              AND NOT EXISTS (SELECT 1 FROM chat_steer_receipts WHERE session_id = ?2 AND client_turn_id = ?3)",
-            params![
-                message.id,
-                message.session_id,
-                message.client_turn_id,
-                message.request_hash,
-                message.payload_json,
-                message.created_at,
-            ],
-        )?;
+        )
+        .bind::<Text, _>(&message.id)
+        .bind::<Text, _>(&message.session_id)
+        .bind::<Text, _>(&message.client_turn_id)
+        .bind::<Text, _>(&message.request_hash)
+        .bind::<Jsonb, _>(jsonb(&message.payload_json)?)
+        .bind::<BigInt, _>(message.created_at)
+        .execute(&mut *self.conn())?;
         if changed == 0 {
             return Err(anyhow!(
                 "chat session not found or message already admitted as steering"
@@ -4343,84 +4493,67 @@ impl Store {
     }
 
     pub fn update_queued_chat_message(&self, id: &str, payload_json: &str) -> Result<()> {
-        self.conn.execute(
-            "UPDATE chat_queued_messages SET payload_json = ?2 WHERE id = ?1",
-            params![id, payload_json],
-        )?;
+        use schema::chat_queued_messages;
+        diesel::update(chat_queued_messages::table.find(id))
+            .set(chat_queued_messages::payload_json.eq(jsonb(payload_json)?))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn delete_queued_chat_message(&self, id: &str) -> Result<()> {
-        self.conn.execute(
-            "DELETE FROM chat_queued_messages WHERE id = ?1",
-            params![id],
-        )?;
+        use schema::chat_queued_messages;
+        diesel::delete(chat_queued_messages::table.find(id)).execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn consume_queued_steer_message(&self, id: &str) -> Result<()> {
+        use schema::chat_queued_messages;
         let tx = self.begin_immediate()?;
-        tx.execute(
+        diesel::sql_query(
             "INSERT OR IGNORE INTO chat_steer_receipts (session_id, client_turn_id, request_hash, delivered)
              SELECT session_id, client_turn_id, request_hash, 1
              FROM chat_queued_messages
              WHERE id = ?1",
-            params![id],
-        )?;
-        tx.execute(
-            "DELETE FROM chat_queued_messages WHERE id = ?1",
-            params![id],
-        )?;
+        )
+        .bind::<diesel::sql_types::Text, _>(id)
+        .execute(&mut *self.conn())?;
+        diesel::delete(chat_queued_messages::table.find(id)).execute(&mut *self.conn())?;
         tx.commit()?;
         Ok(())
     }
 
     pub fn delete_queued_chat_messages_for_session(&self, session_id: &str) -> Result<()> {
-        self.conn.execute(
-            "DELETE FROM chat_queued_messages WHERE session_id = ?1",
-            params![session_id],
-        )?;
+        use schema::chat_queued_messages;
+        diesel::delete(
+            chat_queued_messages::table.filter(chat_queued_messages::session_id.eq(session_id)),
+        )
+        .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn list_queued_chat_messages(&self) -> Result<Vec<StoredQueuedChatMessage>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, session_id, client_turn_id, request_hash, payload_json, created_at
-             FROM chat_queued_messages ORDER BY created_at ASC, rowid ASC",
-        )?;
-        let rows = stmt.query_map([], |row| {
-            Ok(StoredQueuedChatMessage {
-                id: row.get(0)?,
-                session_id: row.get(1)?,
-                client_turn_id: row.get(2)?,
-                request_hash: row.get(3)?,
-                payload_json: row.get(4)?,
-                created_at: row.get(5)?,
-            })
-        })?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        Ok(diesel::sql_query(
+            "SELECT * FROM chat_queued_messages ORDER BY created_at ASC, rowid ASC",
+        )
+        .load::<QueuedChatMessageRow>(&mut *self.conn())?
+        .into_iter()
+        .map(StoredQueuedChatMessage::from)
+        .collect())
     }
 
     pub fn list_queued_chat_messages_for_session(
         &self,
         session_id: &str,
     ) -> Result<Vec<StoredQueuedChatMessage>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, session_id, client_turn_id, request_hash, payload_json, created_at
-             FROM chat_queued_messages WHERE session_id = ?1
+        Ok(diesel::sql_query(
+            "SELECT * FROM chat_queued_messages WHERE session_id = ?1
              ORDER BY created_at ASC, rowid ASC",
-        )?;
-        let rows = stmt.query_map(params![session_id], |row| {
-            Ok(StoredQueuedChatMessage {
-                id: row.get(0)?,
-                session_id: row.get(1)?,
-                client_turn_id: row.get(2)?,
-                request_hash: row.get(3)?,
-                payload_json: row.get(4)?,
-                created_at: row.get(5)?,
-            })
-        })?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        )
+        .bind::<diesel::sql_types::Text, _>(session_id)
+        .load::<QueuedChatMessageRow>(&mut *self.conn())?
+        .into_iter()
+        .map(StoredQueuedChatMessage::from)
+        .collect())
     }
 
     pub fn update_chat_turn_progress(
@@ -4431,25 +4564,27 @@ impl Store {
         attempt_count: i64,
         next_retry_at: Option<i64>,
     ) -> Result<()> {
-        let tx = self
-            .conn
-            .is_autocommit()
-            .then(|| self.begin_immediate())
-            .transpose()?;
+        use schema::chat_turns;
+        let tx = self.begin_immediate()?;
         let now = now_ms();
-        let changed = self.conn.execute(
-            "UPDATE chat_turns SET state = ?2, delivery_state = ?3, attempt_count = ?4,
-                 next_retry_at = ?5, updated_at = ?6
-             WHERE id = ?1 AND state IN ('preparing', 'retrying', 'running')",
-            params![id, state, delivery_state, attempt_count, next_retry_at, now],
-        )?;
+        let changed = diesel::update(
+            chat_turns::table
+                .find(id)
+                .filter(chat_turns::state.eq_any(UNFINISHED_TURN_STATES)),
+        )
+        .set((
+            chat_turns::state.eq(state),
+            chat_turns::delivery_state.eq(delivery_state),
+            chat_turns::attempt_count.eq(attempt_count),
+            chat_turns::next_retry_at.eq(next_retry_at),
+            chat_turns::updated_at.eq(now),
+        ))
+        .execute(&mut *self.conn())?;
         let accepted = changed != 0 && state == "running" && delivery_state == "accepted";
         if accepted {
             self.confirm_flag_wake_delivery(id, now)?;
         }
-        if let Some(tx) = tx {
-            tx.commit()?;
-        }
+        tx.commit()?;
         if accepted {
             crate::commands::up::api_v2::flag_turn_changed(self, id);
         }
@@ -4457,25 +4592,28 @@ impl Store {
     }
 
     pub fn complete_chat_turn(&self, id: &str) -> Result<bool> {
-        let tx = self
-            .conn
-            .is_autocommit()
-            .then(|| self.begin_immediate())
-            .transpose()?;
+        use schema::chat_turns;
+        let tx = self.begin_immediate()?;
         let now = now_ms();
-        let changed = self.conn.execute(
-            "UPDATE chat_turns SET state = 'completed', delivery_state = 'accepted', next_retry_at = NULL,
-                 error_kind = NULL, error_message = NULL, recovery_action = NULL,
-                 updated_at = ?2 WHERE id = ?1
-                   AND state IN ('preparing', 'retrying', 'running')",
-            params![id, now],
-        )?;
+        let changed = diesel::update(
+            chat_turns::table
+                .find(id)
+                .filter(chat_turns::state.eq_any(UNFINISHED_TURN_STATES)),
+        )
+        .set((
+            chat_turns::state.eq("completed"),
+            chat_turns::delivery_state.eq("accepted"),
+            chat_turns::next_retry_at.eq(None::<i64>),
+            chat_turns::error_kind.eq(None::<String>),
+            chat_turns::error_message.eq(None::<String>),
+            chat_turns::recovery_action.eq(None::<String>),
+            chat_turns::updated_at.eq(now),
+        ))
+        .execute(&mut *self.conn())?;
         if changed != 0 {
             self.confirm_flag_wake_delivery(id, now)?;
         }
-        if let Some(tx) = tx {
-            tx.commit()?;
-        }
+        tx.commit()?;
         Ok(changed > 0)
     }
 
@@ -4487,41 +4625,58 @@ impl Store {
         error_message: &str,
         recovery_action: Option<&str>,
     ) -> Result<bool> {
-        let changed = self.conn.execute(
-            "UPDATE chat_turns SET state = 'failed', delivery_state = ?2,
-                 next_retry_at = NULL, error_kind = ?3, error_message = ?4,
-                 recovery_action = ?5, updated_at = ?6 WHERE id = ?1
-                   AND state IN ('preparing', 'retrying', 'running')",
-            params![
-                id,
-                delivery_state,
-                error_kind,
-                error_message,
-                recovery_action,
-                now_ms(),
-            ],
-        )?;
+        use schema::chat_turns;
+        let changed = diesel::update(
+            chat_turns::table
+                .find(id)
+                .filter(chat_turns::state.eq_any(UNFINISHED_TURN_STATES)),
+        )
+        .set((
+            chat_turns::state.eq("failed"),
+            chat_turns::delivery_state.eq(delivery_state),
+            chat_turns::next_retry_at.eq(None::<i64>),
+            chat_turns::error_kind.eq(error_kind),
+            chat_turns::error_message.eq(error_message),
+            chat_turns::recovery_action.eq(recovery_action),
+            chat_turns::updated_at.eq(now_ms()),
+        ))
+        .execute(&mut *self.conn())?;
         Ok(changed > 0)
     }
 
     pub fn interrupt_chat_turn(&self, id: &str) -> Result<()> {
-        self.conn.execute(
-            "UPDATE chat_turns SET state = 'interrupted', next_retry_at = NULL,
-                 recovery_action = NULL, error_kind = 'cancelled', updated_at = ?2
-             WHERE id = ?1 AND state IN ('preparing', 'retrying', 'running', 'failed')
-               AND recovered_by_turn_id IS NULL",
-            params![id, now_ms()],
-        )?;
+        use schema::chat_turns;
+        diesel::update(
+            chat_turns::table
+                .find(id)
+                .filter(chat_turns::state.eq_any(["preparing", "retrying", "running", "failed"]))
+                .filter(chat_turns::recovered_by_turn_id.is_null()),
+        )
+        .set((
+            chat_turns::state.eq("interrupted"),
+            chat_turns::next_retry_at.eq(None::<i64>),
+            chat_turns::recovery_action.eq(None::<String>),
+            chat_turns::error_kind.eq("cancelled"),
+            chat_turns::updated_at.eq(now_ms()),
+        ))
+        .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn mark_chat_turn_recovered(&self, id: &str, recovered_by: &str) -> Result<bool> {
-        let changed = self.conn.execute(
-            "UPDATE chat_turns SET recovered_by_turn_id = ?2, recovery_action = NULL,
-                 updated_at = ?3
-             WHERE id = ?1 AND recovered_by_turn_id IS NULL AND state = 'failed'",
-            params![id, recovered_by, now_ms()],
-        )?;
+        use schema::chat_turns;
+        let changed = diesel::update(
+            chat_turns::table
+                .find(id)
+                .filter(chat_turns::recovered_by_turn_id.is_null())
+                .filter(chat_turns::state.eq("failed")),
+        )
+        .set((
+            chat_turns::recovered_by_turn_id.eq(recovered_by),
+            chat_turns::recovery_action.eq(None::<String>),
+            chat_turns::updated_at.eq(now_ms()),
+        ))
+        .execute(&mut *self.conn())?;
         Ok(changed > 0)
     }
 
@@ -4532,45 +4687,62 @@ impl Store {
         message: &StoredChatMessage,
     ) -> Result<bool> {
         let transaction = self.begin_immediate()?;
-        let changed = transaction.execute(
-            "UPDATE chat_turns SET recovered_by_turn_id = ?2, recovery_action = NULL,
-                 updated_at = ?3
-             WHERE id = ?1 AND recovered_by_turn_id IS NULL AND state = 'failed'",
-            params![id, recovered_by, now_ms()],
-        )?;
-        if changed > 0 {
-            upsert_chat_message_with(&transaction, message)?;
+        let changed = self.mark_chat_turn_recovered(id, recovered_by)?;
+        if changed {
+            upsert_chat_message_with(&mut self.conn(), message)?;
         }
         transaction.commit()?;
-        Ok(changed > 0)
+        Ok(changed)
     }
 
     pub fn reset_chat_turn_for_retry(&self, id: &str, started_at: i64) -> Result<bool> {
+        use schema::{chat_messages, chat_turns};
         let transaction = self.begin_immediate()?;
-        let changed = transaction.execute(
-            "UPDATE chat_turns SET state = 'preparing', delivery_state = 'not_sent',
-                 attempt_count = 0, next_retry_at = NULL, error_kind = NULL,
-                 error_message = NULL, recovery_action = NULL, updated_at = ?2
-             WHERE id = ?1 AND state = 'failed' AND recovery_action = 'retry'
-                   AND recovered_by_turn_id IS NULL",
-            params![id, started_at],
-        )?;
+        let changed = diesel::update(
+            chat_turns::table
+                .find(id)
+                .filter(chat_turns::state.eq("failed"))
+                .filter(chat_turns::recovery_action.eq("retry"))
+                .filter(chat_turns::recovered_by_turn_id.is_null()),
+        )
+        .set((
+            chat_turns::state.eq("preparing"),
+            chat_turns::delivery_state.eq("not_sent"),
+            chat_turns::attempt_count.eq(0),
+            chat_turns::next_retry_at.eq(None::<i64>),
+            chat_turns::error_kind.eq(None::<String>),
+            chat_turns::error_message.eq(None::<String>),
+            chat_turns::recovery_action.eq(None::<String>),
+            chat_turns::updated_at.eq(started_at),
+        ))
+        .execute(&mut *self.conn())?;
         if changed > 0 {
-            transaction.execute(
-                "UPDATE chat_messages SET completed_at = NULL, created_at = ?2 WHERE id =
-                 (SELECT assistant_message_id FROM chat_turns WHERE id = ?1)",
-                params![id, started_at],
-            )?;
+            diesel::update(
+                chat_messages::table.filter(
+                    chat_messages::id.nullable().eq(chat_turns::table
+                        .find(id)
+                        .select(chat_turns::assistant_message_id)
+                        .single_value()),
+                ),
+            )
+            .set((
+                chat_messages::completed_at.eq(None::<i64>),
+                chat_messages::created_at.eq(started_at),
+            ))
+            .execute(&mut *self.conn())?;
         }
         transaction.commit()?;
         Ok(changed > 0)
     }
 
     pub fn set_chat_turn_settings(&self, id: &str, settings_json: &str) -> Result<()> {
-        self.conn.execute(
-            "UPDATE chat_turns SET settings_json = ?2, updated_at = ?3 WHERE id = ?1",
-            params![id, settings_json, now_ms()],
-        )?;
+        use schema::chat_turns;
+        diesel::update(chat_turns::table.find(id))
+            .set((
+                chat_turns::settings_json.eq(jsonb(settings_json)?),
+                chat_turns::updated_at.eq(now_ms()),
+            ))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
@@ -4583,51 +4755,48 @@ impl Store {
         plan_state: Option<(bool, bool)>,
         reasoning_level: Option<&str>,
     ) -> Result<()> {
-        let transaction = self.begin_immediate()?;
         let (plan_mode, plan_reset_pending) = plan_state
             .map(|(mode, reset)| (Some(mode), Some(reset)))
             .unwrap_or((None, None));
-        transaction.execute(
+        diesel::sql_query(
             "UPDATE chat_sessions
              SET model = ?2, service_tier = ?3, permission_mode = ?4,
                  plan_mode = COALESCE(?5, plan_mode),
                  plan_reset_pending = COALESCE(?6, plan_reset_pending),
                  reasoning_level = ?7, updated_at = ?8
              WHERE id = ?1",
-            params![
-                id,
-                model,
-                service_tier,
-                permission_mode,
-                plan_mode,
-                plan_reset_pending,
-                reasoning_level,
-                now_ms()
-            ],
-        )?;
-        transaction.commit()?;
+        )
+        .bind::<Text, _>(id)
+        .bind::<Nullable<Text>, _>(model)
+        .bind::<Nullable<Text>, _>(service_tier)
+        .bind::<Nullable<Text>, _>(permission_mode)
+        .bind::<Nullable<Bool>, _>(plan_mode)
+        .bind::<Nullable<Bool>, _>(plan_reset_pending)
+        .bind::<Nullable<Text>, _>(reasoning_level)
+        .bind::<BigInt, _>(now_ms())
+        .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn fail_chat_turn_for_quit(&self, turn_id: &str) -> Result<()> {
-        self.conn.execute(
-            &format!(
-                "UPDATE chat_turns
-                 SET state = 'failed', error_kind = '{QUIT_ERROR_KIND}',
-                     error_message = 'OpenResearch quit before this turn finished.',
-                     recovery_action = {RECOVERY_ACTION_SQL},
-                     next_retry_at = NULL, updated_at = ?1
-                 WHERE state IN ('preparing', 'retrying', 'running')
-                   AND id = ?2"
-            ),
-            params![now_ms(), turn_id],
-        )?;
+        diesel::sql_query(format!(
+            "UPDATE chat_turns
+             SET state = 'failed', error_kind = '{QUIT_ERROR_KIND}',
+                 error_message = 'OpenResearch quit before this turn finished.',
+                 recovery_action = {RECOVERY_ACTION_SQL},
+                 next_retry_at = NULL, updated_at = ?1
+             WHERE state IN ('preparing', 'retrying', 'running')
+               AND id = ?2"
+        ))
+        .bind::<BigInt, _>(now_ms())
+        .bind::<Text, _>(turn_id)
+        .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn chat_turns_to_resume(&self) -> Result<Vec<StoredChatTurn>> {
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {CHAT_TURN_COLS} FROM chat_turns
+        Ok(diesel::sql_query(format!(
+            "SELECT * FROM chat_turns
              WHERE state = 'failed' AND error_kind = '{QUIT_ERROR_KIND}'
                AND recovery_action IS NOT NULL AND recovered_by_turn_id IS NULL
                AND NOT EXISTS (
@@ -4636,9 +4805,11 @@ impl Store {
                    AND (later.created_at, later.rowid) > (chat_turns.created_at, chat_turns.rowid)
                )
              ORDER BY created_at ASC"
-        ))?;
-        let rows = stmt.query_map([], row_to_chat_turn)?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        ))
+        .load::<rows::ChatTurnRow>(&mut *self.conn())?
+        .into_iter()
+        .map(StoredChatTurn::from)
+        .collect())
     }
 
     pub fn reconcile_unfinished_chat_turns(&self) -> Result<Vec<StoredChatTurn>> {
@@ -4658,54 +4829,47 @@ impl Store {
         include_existing_failures: bool,
         held: &[String],
     ) -> Result<Vec<StoredChatTurn>> {
+        use schema::chat_turns;
         let now = now_ms();
+        let leased = self.leased_chats(held)?;
         let transaction = self.begin_immediate()?;
-        expire_turn_leases(&transaction, held)?;
-        let newly_reconciled = {
-            let mut statement = transaction.prepare(
-                "SELECT id FROM chat_turns
-                 WHERE state IN ('preparing', 'retrying', 'running')
-                   AND NOT EXISTS (
-                     SELECT 1 FROM chat_turn_leases
-                     WHERE chat_turn_leases.chat_session_id = chat_turns.session_id
-                   )",
-            )?;
-            let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
-            rows.collect::<std::result::Result<std::collections::HashSet<_>, _>>()?
-        };
-        transaction.execute(
-            &format!(
-                "UPDATE chat_turns
-                 SET state = 'failed',
-                     error_kind = CASE WHEN {RESTART_RETRY_SQL}
-                         THEN 'server_quit' ELSE 'server_restarted' END,
-                     restart_retried = restart_retried OR ({RESTART_RETRY_SQL}),
-                     error_message = 'OpenResearch restarted before this turn finished.',
-                     recovery_action = {RECOVERY_ACTION_SQL},
-                     next_retry_at = NULL, updated_at = ?1
-                 WHERE state IN ('preparing', 'retrying', 'running')
-                   AND NOT EXISTS (
-                     SELECT 1 FROM chat_turn_leases
-                     WHERE chat_turn_leases.chat_session_id = chat_turns.session_id
-                   )"
-            ),
-            params![now],
-        )?;
+        let newly_reconciled: std::collections::HashSet<String> = chat_turns::table
+            .filter(chat_turns::state.eq_any(UNFINISHED_TURN_STATES))
+            .filter(chat_turns::session_id.ne_all(&leased))
+            .select(chat_turns::id)
+            .load::<String>(&mut *self.conn())?
+            .into_iter()
+            .collect();
+        diesel::sql_query(format!(
+            "UPDATE chat_turns
+             SET state = 'failed',
+                 error_kind = CASE WHEN {RESTART_RETRY_SQL}
+                     THEN 'server_quit' ELSE 'server_restarted' END,
+                 restart_retried = restart_retried OR ({RESTART_RETRY_SQL}),
+                 error_message = 'OpenResearch restarted before this turn finished.',
+                 recovery_action = {RECOVERY_ACTION_SQL},
+                 next_retry_at = NULL, updated_at = ?1
+             WHERE state IN ('preparing', 'retrying', 'running')
+               AND session_id NOT IN (SELECT value FROM json_each(?2))"
+        ))
+        .bind::<diesel::sql_types::BigInt, _>(now)
+        .bind::<diesel::sql_types::Text, _>(serde_json::to_string(&leased)?)
+        .execute(&mut *self.conn())?;
         transaction.commit()?;
-        self.recover_terminal_usage()?;
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {CHAT_TURN_COLS} FROM chat_turns
-             WHERE state = 'failed' AND recovery_action IS NOT NULL
-               AND recovered_by_turn_id IS NULL
-             ORDER BY created_at ASC"
-        ))?;
-        let rows = stmt.query_map([], row_to_chat_turn)?;
-        let rows = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+        self.recover_terminal_usage(held)?;
+        let failed = chat_turns::table
+            .filter(chat_turns::state.eq("failed"))
+            .filter(chat_turns::recovery_action.is_not_null())
+            .filter(chat_turns::recovered_by_turn_id.is_null())
+            .order(chat_turns::created_at.asc())
+            .select(rows::ChatTurnRow::as_select())
+            .load(&mut *self.conn())?
+            .into_iter()
+            .map(StoredChatTurn::from);
         if include_existing_failures {
-            Ok(rows)
+            Ok(failed.collect())
         } else {
-            Ok(rows
-                .into_iter()
+            Ok(failed
                 .filter(|turn| newly_reconciled.contains(&turn.id))
                 .collect())
         }
@@ -4719,14 +4883,15 @@ impl Store {
         &self,
         session_id: &str,
     ) -> Result<std::collections::HashSet<String>> {
-        let mut query = self.conn.prepare(
-            "SELECT assistant_message_id FROM chat_turns WHERE session_id = ?1
-             AND state != 'completed' AND delivery_state != 'accepted'",
-        )?;
-        let replies = query
-            .query_map([session_id], |row| row.get(0))?
-            .collect::<std::result::Result<_, _>>()?;
-        Ok(replies)
+        use schema::chat_turns;
+        Ok(chat_turns::table
+            .filter(chat_turns::session_id.eq(session_id))
+            .filter(chat_turns::state.ne("completed"))
+            .filter(chat_turns::delivery_state.ne("accepted"))
+            .select(chat_turns::assistant_message_id)
+            .load::<String>(&mut *self.conn())?
+            .into_iter()
+            .collect())
     }
 
     pub fn list_chat_messages_since(
@@ -4734,98 +4899,66 @@ impl Store {
         session_id: &str,
         since: i64,
     ) -> Result<Vec<StoredChatMessage>> {
-        let mut stmt = self.conn.prepare(
+        Ok(diesel::sql_query(
             // rowid tiebreak: a user message and its reply can share a millisecond.
-            "SELECT id, session_id, role, parts_json, created_at, parent_id,
-                    base_native_session_id, result_native_session_id, completed_at, native_harness,
-                    result_native_message_id
-             FROM chat_messages
+            "SELECT * FROM chat_messages
              WHERE session_id = ?1 AND created_at >= ?2 ORDER BY created_at ASC, rowid ASC",
-        )?;
-        let rows = stmt.query_map(params![session_id, since], |row| {
-            Ok(StoredChatMessage {
-                id: row.get(0)?,
-                session_id: row.get(1)?,
-                role: row.get(2)?,
-                parts_json: row.get(3)?,
-                created_at: row.get(4)?,
-                completed_at: row.get(8)?,
-                parent_id: row.get(5)?,
-                base_native_session_id: row.get(6)?,
-                result_native_session_id: row.get(7)?,
-                native_harness: row.get(9)?,
-                result_native_message_id: row.get(10)?,
-            })
-        })?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        )
+        .bind::<diesel::sql_types::Text, _>(session_id)
+        .bind::<diesel::sql_types::BigInt, _>(since)
+        .load::<rows::ChatMessageRow>(&mut *self.conn())?
+        .into_iter()
+        .map(StoredChatMessage::from)
+        .collect())
     }
 
     pub fn has_chat_messages(&self, session_id: &str) -> Result<bool> {
-        Ok(self.conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM chat_messages WHERE session_id = ?1)",
-            params![session_id],
-            |row| row.get(0),
-        )?)
+        use schema::chat_messages;
+        Ok(diesel::select(diesel::dsl::exists(
+            chat_messages::table.filter(chat_messages::session_id.eq(session_id)),
+        ))
+        .get_result(&mut *self.conn())?)
     }
 
     pub fn chat_message_ids_with_prefix(&self, hex: &str) -> Result<Vec<String>> {
+        use schema::chat_messages;
         if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Ok(Vec::new());
         }
-        let mut stmt = self
-            .conn
-            .prepare("SELECT id FROM chat_messages WHERE id GLOB ?1 LIMIT 2")?;
-        let rows = stmt.query_map([format!("msg_{hex}*")], |row| row.get(0))?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        Ok(chat_messages::table
+            .filter(diesel::dsl::sql::<Bool>("id GLOB ").bind::<Text, _>(format!("msg_{hex}*")))
+            .select(chat_messages::id)
+            .limit(2)
+            .load(&mut *self.conn())?)
     }
 
     pub fn get_chat_message(&self, id: &str) -> Result<Option<StoredChatMessage>> {
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT id, session_id, role, parts_json, created_at, parent_id,
-                        base_native_session_id, result_native_session_id, completed_at, native_harness,
-                        result_native_message_id
-                 FROM chat_messages WHERE id = ?1",
-                params![id],
-                |row| {
-                    Ok(StoredChatMessage {
-                        id: row.get(0)?,
-                        session_id: row.get(1)?,
-                        role: row.get(2)?,
-                        parts_json: row.get(3)?,
-                        created_at: row.get(4)?,
-                        completed_at: row.get(8)?,
-                        parent_id: row.get(5)?,
-                        base_native_session_id: row.get(6)?,
-                        result_native_session_id: row.get(7)?,
-                        native_harness: row.get(9)?,
-                        result_native_message_id: row.get(10)?,
-                    })
-                },
-            )
-            .optional()?)
+        use schema::chat_messages;
+        Ok(chat_messages::table
+            .find(id)
+            .select(rows::ChatMessageRow::as_select())
+            .first(&mut *self.conn())
+            .optional()?
+            .map(StoredChatMessage::from))
     }
 
     pub fn overleaf_link(&self, project_id: &str, tex_path: &str) -> Result<Option<OverleafLink>> {
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT overleaf_project_id, host, head, baseline, root FROM overleaf_links
-                 WHERE project_id = ?1 AND tex_path = ?2",
-                params![project_id, tex_path],
-                |row| {
-                    let baseline: String = row.get(3)?;
-                    Ok(OverleafLink {
-                        overleaf_project_id: row.get(0)?,
-                        host: row.get(1)?,
-                        head: row.get(2)?,
-                        root: row.get(4)?,
-                        baseline: serde_json::from_str(&baseline).unwrap_or_default(),
-                    })
-                },
-            )
-            .optional()?)
+        use schema::overleaf_links as o;
+        let row: Option<(String, String, String, serde_json::Value, String)> = o::table
+            .filter(o::project_id.eq(project_id))
+            .filter(o::tex_path.eq(tex_path))
+            .select((o::overleaf_project_id, o::host, o::head, o::baseline, o::root))
+            .first(&mut *self.conn())
+            .optional()?;
+        Ok(row.map(
+            |(overleaf_project_id, host, head, baseline, root)| OverleafLink {
+                overleaf_project_id,
+                host,
+                head,
+                root,
+                baseline: serde_json::from_value(baseline).unwrap_or_default(),
+            },
+        ))
     }
 
     pub fn set_overleaf_link(
@@ -4834,81 +4967,97 @@ impl Store {
         tex_path: &str,
         link: &OverleafLink,
     ) -> Result<()> {
-        self.conn.execute(
-            "INSERT INTO overleaf_links
-               (project_id, tex_path, overleaf_project_id, host, head, baseline, root)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-             ON CONFLICT(project_id, tex_path) DO UPDATE SET
-               overleaf_project_id = excluded.overleaf_project_id,
-               host = excluded.host,
-               head = excluded.head,
-               baseline = excluded.baseline,
-               root = excluded.root",
-            params![
-                project_id,
-                tex_path,
-                link.overleaf_project_id,
-                link.host,
-                link.head,
-                serde_json::to_string(&link.baseline)?,
-                link.root
-            ],
-        )?;
+        use diesel::upsert::excluded;
+        use schema::overleaf_links as o;
+        diesel::insert_into(o::table)
+            .values((
+                o::project_id.eq(project_id),
+                o::tex_path.eq(tex_path),
+                o::overleaf_project_id.eq(&link.overleaf_project_id),
+                o::host.eq(&link.host),
+                o::head.eq(&link.head),
+                o::baseline.eq(serde_json::to_value(&link.baseline)?),
+                o::root.eq(&link.root),
+            ))
+            .on_conflict((o::project_id, o::tex_path))
+            .do_update()
+            .set((
+                o::overleaf_project_id.eq(excluded(o::overleaf_project_id)),
+                o::host.eq(excluded(o::host)),
+                o::head.eq(excluded(o::head)),
+                o::baseline.eq(excluded(o::baseline)),
+                o::root.eq(excluded(o::root)),
+            ))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn clear_overleaf_link(&self, project_id: &str, tex_path: &str) -> Result<()> {
-        self.conn.execute(
-            "DELETE FROM overleaf_links WHERE project_id = ?1 AND tex_path = ?2",
-            params![project_id, tex_path],
-        )?;
+        use schema::overleaf_links as o;
+        diesel::delete(
+            o::table
+                .filter(o::project_id.eq(project_id))
+                .filter(o::tex_path.eq(tex_path)),
+        )
+        .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn upsert_ssh_host_test(&self, t: &SshHostTest) -> Result<()> {
-        self.conn.execute(
-            "INSERT INTO ssh_host_tests (host, reachable, git_found, tools_found, missing_tools, error, tested_at)
-             VALUES (?1, ?2, 0, ?3, ?4, ?5, ?6)
-             ON CONFLICT(host) DO UPDATE SET
-               reachable = excluded.reachable,
-               tools_found = excluded.tools_found,
-               missing_tools = excluded.missing_tools,
-               error = excluded.error,
-               tested_at = excluded.tested_at",
-            params![
-                t.host,
-                t.reachable,
-                t.tools_found,
-                t.missing_tools.join(","),
-                t.error,
-                t.tested_at
-            ],
-        )?;
+        use diesel::upsert::excluded;
+        use schema::hosts as h;
+        diesel::insert_into(h::table)
+            .values((
+                h::alias.eq(&t.host),
+                h::reachable.eq(t.reachable),
+                h::tools_found.eq(t.tools_found),
+                h::missing_tools.eq(t.missing_tools.join(",")),
+                h::test_error.eq(t.error.as_deref()),
+                h::tested_at.eq(t.tested_at),
+            ))
+            .on_conflict(h::alias)
+            .do_update()
+            .set((
+                h::reachable.eq(excluded(h::reachable)),
+                h::tools_found.eq(excluded(h::tools_found)),
+                h::missing_tools.eq(excluded(h::missing_tools)),
+                h::test_error.eq(excluded(h::test_error)),
+                h::tested_at.eq(excluded(h::tested_at)),
+            ))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn list_ssh_host_tests(&self) -> Result<Vec<SshHostTest>> {
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT host, reachable, tools_found, missing_tools, error, tested_at FROM ssh_host_tests",
-            )?;
-        let rows = stmt.query_map([], |row| {
-            let missing_tools = row.get::<_, String>(3)?;
-            Ok(SshHostTest {
-                host: row.get(0)?,
-                reachable: row.get(1)?,
-                tools_found: row.get(2)?,
-                missing_tools: missing_tools
-                    .split(',')
-                    .filter(|tool| !tool.is_empty())
-                    .map(str::to_string)
-                    .collect(),
-                error: row.get(4)?,
-                tested_at: row.get(5)?,
-            })
-        })?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        use schema::hosts as h;
+        let rows: Vec<(String, bool, bool, String, Option<String>, i64)> = h::table
+            .filter(h::tested_at.is_not_null())
+            .select((
+                h::alias,
+                h::reachable.assume_not_null(),
+                h::tools_found.assume_not_null(),
+                h::missing_tools.assume_not_null(),
+                h::test_error,
+                h::tested_at.assume_not_null(),
+            ))
+            .load(&mut *self.conn())?;
+        Ok(rows
+            .into_iter()
+            .map(
+                |(host, reachable, tools_found, missing_tools, error, tested_at)| SshHostTest {
+                    host,
+                    reachable,
+                    tools_found,
+                    missing_tools: missing_tools
+                        .split(',')
+                        .filter(|tool| !tool.is_empty())
+                        .map(str::to_string)
+                        .collect(),
+                    error,
+                    tested_at,
+                },
+            )
+            .collect())
     }
 }
 
@@ -5067,13 +5216,23 @@ pub struct ChatProjectMove {
 }
 
 impl ChatProjectMove {
-    fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+    fn from_json(value: serde_json::Value) -> Result<Self> {
+        #[derive(Deserialize)]
+        struct Stored {
+            name: String,
+            path: String,
+            requested_at: i64,
+            proposal_id: Option<String>,
+            scratch: Option<bool>,
+        }
+        let stored: Stored = serde_json::from_value(value)
+            .context("internal: a chat's pending project move in the store is malformed")?;
         Ok(Self {
-            name: row.get(0)?,
-            path: row.get(1)?,
-            proposal: row.get(2)?,
-            requested_at: row.get(3)?,
-            scratch: row.get(4)?,
+            name: stored.name,
+            path: stored.path,
+            proposal: stored.proposal_id,
+            requested_at: stored.requested_at,
+            scratch: stored.scratch,
         })
     }
 }
@@ -5147,7 +5306,11 @@ pub enum TurnCheckpointWrite<'a> {
     },
 }
 
-fn write_turn_checkpoint(conn: &Connection, checkpoint: TurnCheckpointWrite<'_>) -> Result<()> {
+fn write_turn_checkpoint(
+    conn: &mut SqliteConnection,
+    checkpoint: TurnCheckpointWrite<'_>,
+) -> Result<()> {
+    use schema::chat_turns;
     match checkpoint {
         TurnCheckpointWrite::Keep => {}
         TurnCheckpointWrite::Set {
@@ -5156,33 +5319,39 @@ fn write_turn_checkpoint(conn: &Connection, checkpoint: TurnCheckpointWrite<'_>)
             offset,
             state_json,
         } => {
-            conn.execute(
-                "INSERT INTO chat_turn_checkpoints (turn_id, keep_id, offset, state_json, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT(turn_id) DO UPDATE SET keep_id = ?2, offset = ?3, state_json = ?4,
-                     updated_at = ?5",
-                params![turn_id, keep_id, offset as i64, state_json, now_ms()],
-            )?;
+            diesel::update(chat_turns::table.find(turn_id))
+                .set((
+                    chat_turns::checkpoint_keep_id.eq(keep_id),
+                    chat_turns::checkpoint_offset.eq(offset as i64),
+                    chat_turns::checkpoint_state.eq(jsonb(state_json)?),
+                    chat_turns::checkpoint_updated_at.eq(now_ms()),
+                ))
+                .execute(conn)?;
         }
         TurnCheckpointWrite::Clear { turn_id } => {
-            conn.execute(
-                "DELETE FROM chat_turn_checkpoints WHERE turn_id = ?1",
-                params![turn_id],
-            )?;
+            diesel::update(chat_turns::table.find(turn_id))
+                .set((
+                    chat_turns::checkpoint_keep_id.eq(None::<String>),
+                    chat_turns::checkpoint_offset.eq(None::<i64>),
+                    chat_turns::checkpoint_state.eq(None::<serde_json::Value>),
+                    chat_turns::checkpoint_updated_at.eq(None::<i64>),
+                ))
+                .execute(conn)?;
         }
     }
     Ok(())
 }
 
-fn upsert_chat_message_with(conn: &Connection, m: &StoredChatMessage) -> Result<()> {
-    conn.execute(
+fn upsert_chat_message_with(conn: &mut SqliteConnection, m: &StoredChatMessage) -> Result<()> {
+    diesel::sql_query(
         "INSERT INTO chat_messages
                  (id, session_id, role, parts_json, created_at, parent_id,
                   base_native_session_id, result_native_session_id, completed_at, native_harness,
                   result_native_message_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
                      COALESCE(?10, (SELECT harness FROM chat_sessions WHERE id = ?2
-                         AND (?7 IS NOT NULL OR ?8 IS NOT NULL))), ?11)
+                         AND (?7 IS NOT NULL OR ?8 IS NOT NULL))), ?11
+             WHERE EXISTS (SELECT 1 FROM chat_sessions WHERE id = ?2)
              ON CONFLICT(id) DO UPDATE SET
                  parts_json = excluded.parts_json,
                  completed_at = COALESCE(excluded.completed_at, completed_at),
@@ -5191,20 +5360,19 @@ fn upsert_chat_message_with(conn: &Connection, m: &StoredChatMessage) -> Result<
                  result_native_message_id = COALESCE(
                      excluded.result_native_message_id, result_native_message_id),
                  native_harness = COALESCE(excluded.native_harness, native_harness)",
-        params![
-            m.id,
-            m.session_id,
-            m.role,
-            m.parts_json,
-            m.created_at,
-            m.parent_id,
-            m.base_native_session_id,
-            m.result_native_session_id,
-            m.completed_at,
-            m.native_harness,
-            m.result_native_message_id
-        ],
-    )?;
+    )
+    .bind::<Text, _>(&m.id)
+    .bind::<Text, _>(&m.session_id)
+    .bind::<Text, _>(&m.role)
+    .bind::<Jsonb, _>(jsonb(&m.parts_json)?)
+    .bind::<BigInt, _>(m.created_at)
+    .bind::<Nullable<Text>, _>(m.parent_id.as_deref())
+    .bind::<Nullable<Text>, _>(m.base_native_session_id.as_deref())
+    .bind::<Nullable<Text>, _>(m.result_native_session_id.as_deref())
+    .bind::<Nullable<BigInt>, _>(m.completed_at)
+    .bind::<Nullable<Text>, _>(m.native_harness.as_deref())
+    .bind::<Nullable<Text>, _>(m.result_native_message_id.as_deref())
+    .execute(conn)?;
     Ok(())
 }
 
@@ -5243,6 +5411,30 @@ pub struct StoredQueuedChatMessage {
     pub created_at: i64,
 }
 
+#[derive(QueryableByName)]
+#[diesel(table_name = schema::chat_queued_messages, check_for_backend(diesel::sqlite::Sqlite))]
+struct QueuedChatMessageRow {
+    id: String,
+    session_id: String,
+    client_turn_id: String,
+    request_hash: String,
+    payload_json: serde_json::Value,
+    created_at: i64,
+}
+
+impl From<QueuedChatMessageRow> for StoredQueuedChatMessage {
+    fn from(row: QueuedChatMessageRow) -> Self {
+        Self {
+            id: row.id,
+            session_id: row.session_id,
+            client_turn_id: row.client_turn_id,
+            request_hash: row.request_hash,
+            payload_json: row.payload_json.to_string(),
+            created_at: row.created_at,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChatTurnAdmission {
     Inserted,
@@ -5250,75 +5442,16 @@ pub enum ChatTurnAdmission {
     Conflict,
 }
 
-const CHAT_TURN_COLS: &str = "id, session_id, user_message_id, assistant_message_id, \
-    client_turn_id, request_hash, prepared_input, settings_json, state, delivery_state, \
-    attempt_count, next_retry_at, error_kind, error_message, recovery_action, \
-    recovered_by_turn_id, created_at, updated_at, flag_input";
-
-fn row_to_chat_turn(
-    row: &rusqlite::Row<'_>,
-) -> std::result::Result<StoredChatTurn, rusqlite::Error> {
-    Ok(StoredChatTurn {
-        id: row.get(0)?,
-        session_id: row.get(1)?,
-        user_message_id: row.get(2)?,
-        assistant_message_id: row.get(3)?,
-        client_turn_id: row.get(4)?,
-        request_hash: row.get(5)?,
-        prepared_input: row.get(6)?,
-        flag_input: row.get(18)?,
-        settings_json: row.get(7)?,
-        state: row.get(8)?,
-        delivery_state: row.get(9)?,
-        attempt_count: row.get(10)?,
-        next_retry_at: row.get(11)?,
-        error_kind: row.get(12)?,
-        error_message: row.get(13)?,
-        recovery_action: row.get(14)?,
-        recovered_by_turn_id: row.get(15)?,
-        created_at: row.get(16)?,
-        updated_at: row.get(17)?,
-    })
-}
 
 const TOP_LEVEL_CHATS: &str = "side_parent_session_id IS NULL
-     AND id NOT IN (SELECT session_id FROM chat_delegates)
+     AND delegate_parent_id IS NULL
      AND id NOT IN (SELECT session_id FROM swarm_members)
      AND id NOT IN (SELECT companion_session_id FROM swarms WHERE companion_session_id IS NOT NULL)";
 
-const CHAT_SESSION_COLS: &str = "id, project_id, harness, native_session_id, title, model, service_tier, \
-     permission_mode, plan_mode, plan_reset_pending, reasoning_level, archived, context_usage_json, \
-     created_at, updated_at, title_source, bootstrap_context, active_leaf_id, \
-     goal, side_parent_session_id, side_parent_leaf_id, native_fork_at, profile_id";
-
-fn row_to_chat_session(
-    row: &rusqlite::Row<'_>,
-) -> std::result::Result<StoredChatSession, rusqlite::Error> {
-    Ok(StoredChatSession {
-        id: row.get(0)?,
-        project_id: row.get(1)?,
-        harness: row.get(2)?,
-        native_session_id: row.get(3)?,
-        title: row.get(4)?,
-        model: row.get(5)?,
-        service_tier: row.get(6)?,
-        permission_mode: row.get(7)?,
-        plan_mode: row.get(8)?,
-        plan_reset_pending: row.get(9)?,
-        reasoning_level: row.get(10)?,
-        archived: row.get(11)?,
-        context_usage_json: row.get(12)?,
-        created_at: row.get(13)?,
-        updated_at: row.get(14)?,
-        title_source: row.get(15)?,
-        bootstrap_context: row.get(16)?,
-        active_leaf_id: row.get(17)?,
-        goal: row.get(18)?,
-        side_parent_session_id: row.get(19)?,
-        side_parent_leaf_id: row.get(20)?,
-        native_fork_at: row.get(21)?,
-        profile_id: row.get(22)?,
-    })
+#[derive(QueryableByName)]
+struct ChatIdRow {
+    #[diesel(sql_type = Text)]
+    id: String,
 }
 
 const RUN_NOTICE_RETRY_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
@@ -5328,17 +5461,17 @@ impl Store {
         &self,
         alias: &str,
     ) -> Result<crate::engine::transport::AuthState> {
-        let json: Option<String> = self
-            .conn
-            .query_row(
-                "SELECT state_json FROM engine_host_auth WHERE alias = ?1",
-                [alias],
-                |row| row.get(0),
-            )
+        use schema::hosts as h;
+        let auth: Option<Option<serde_json::Value>> = h::table
+            .find(alias)
+            .select(h::auth)
+            .first(&mut *self.conn())
             .optional()?;
-        json.map(|json| serde_json::from_str(&json).map_err(Into::into))
-            .transpose()
-            .map(Option::unwrap_or_default)
+        Ok(auth
+            .flatten()
+            .map(serde_json::from_value)
+            .transpose()?
+            .unwrap_or_default())
     }
 
     pub(crate) fn save_engine_host_auth(
@@ -5346,28 +5479,33 @@ impl Store {
         alias: &str,
         state: &crate::engine::transport::AuthState,
     ) -> Result<()> {
-        self.conn.execute(
-            "INSERT INTO engine_host_auth (alias, state_json) VALUES (?1, ?2) ON CONFLICT(alias) DO UPDATE SET state_json = excluded.state_json",
-            params![alias, serde_json::to_string(state)?],
-        )?;
+        use diesel::upsert::excluded;
+        use schema::hosts as h;
+        diesel::insert_into(h::table)
+            .values((h::alias.eq(alias), h::auth.eq(serde_json::to_value(state)?)))
+            .on_conflict(h::alias)
+            .do_update()
+            .set(h::auth.eq(excluded(h::auth)))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn engine_hosts(
         &self,
     ) -> Result<Vec<(String, String, crate::engine::transport::HostState)>> {
-        let mut query = self
-            .conn
-            .prepare("SELECT alias, root FROM engine_hosts ORDER BY alias, root")?;
-        let rows = query.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?;
-        rows.map(|row| {
-            let (alias, root) = row?;
-            let state = self.engine_host(&alias, &root)?.unwrap();
-            Ok((alias, root, state))
-        })
-        .collect()
+        use schema::host_roots as r;
+        let roots: Vec<(String, String)> = r::table
+            .filter(r::state.is_not_null())
+            .order((r::alias, r::root))
+            .select((r::alias, r::root))
+            .load(&mut *self.conn())?;
+        roots
+            .into_iter()
+            .map(|(alias, root)| {
+                let state = self.engine_host(&alias, &root)?.unwrap();
+                Ok((alias, root, state))
+            })
+            .collect()
     }
 
     pub(crate) fn engine_root(
@@ -5375,16 +5513,13 @@ impl Store {
         alias: &str,
         root: &str,
     ) -> Result<Option<crate::engine::transport::HostState>> {
-        let json: Option<String> = self
-            .conn
-            .query_row(
-                "SELECT state_json FROM engine_hosts WHERE alias = ?1 AND root = ?2",
-                params![alias, root],
-                |row| row.get(0),
-            )
+        use schema::host_roots as r;
+        let state: Option<Option<serde_json::Value>> = r::table
+            .find((alias, root))
+            .select(r::state)
+            .first(&mut *self.conn())
             .optional()?;
-        json.map(|json| serde_json::from_str(&json).map_err(Into::into))
-            .transpose()
+        Ok(state.flatten().map(serde_json::from_value).transpose()?)
     }
 
     pub fn engine_host(
@@ -5419,88 +5554,126 @@ impl Store {
             "next_retry_ms": state.next_retry_ms,
             "cause": if blocked { None } else { state.cause.as_ref() },
         });
-        self.conn.execute(
-            "INSERT INTO engine_hosts (alias, root, state_json) VALUES (?1, ?2, ?3) ON CONFLICT(alias, root) DO UPDATE SET state_json = excluded.state_json",
-            params![alias, root, json.to_string()],
-        )?;
+        let tx = self.begin_immediate()?;
+        {
+            use diesel::upsert::excluded;
+            use schema::{host_roots as r, hosts as h};
+            let mut conn = self.conn();
+            diesel::insert_into(h::table)
+                .values(h::alias.eq(alias))
+                .on_conflict_do_nothing()
+                .execute(&mut *conn)?;
+            diesel::insert_into(r::table)
+                .values((r::alias.eq(alias), r::root.eq(root), r::state.eq(json)))
+                .on_conflict((r::alias, r::root))
+                .do_update()
+                .set(r::state.eq(excluded(r::state)))
+                .execute(&mut *conn)?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
     pub(crate) fn forget_engine_host(&self, alias: &str) -> Result<()> {
-        self.conn
-            .execute("DELETE FROM engine_hosts WHERE alias = ?1", params![alias])?;
-        self.conn.execute(
-            "DELETE FROM engine_host_auth WHERE alias = ?1",
-            params![alias],
-        )?;
+        use schema::{host_roots as r, hosts as h};
+        let tx = self.begin_immediate()?;
+        {
+            let mut conn = self.conn();
+            diesel::update(r::table.filter(r::alias.eq(alias)))
+                .set(r::state.eq(None::<serde_json::Value>))
+                .execute(&mut *conn)?;
+            diesel::delete(
+                r::table
+                    .filter(r::alias.eq(alias))
+                    .filter(r::sweep_due_at.is_null()),
+            )
+            .execute(&mut *conn)?;
+            diesel::update(h::table.find(alias))
+                .set(h::auth.eq(None::<serde_json::Value>))
+                .execute(&mut *conn)?;
+            diesel::delete(
+                h::table
+                    .filter(h::alias.eq(alias))
+                    .filter(h::tested_at.is_null())
+                    .filter(diesel::dsl::not(diesel::dsl::exists(
+                        r::table.filter(r::alias.eq(alias)),
+                    ))),
+            )
+            .execute(&mut *conn)?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
     pub fn insert_submitting_run(&self, run: SubmittingRun<'_>) -> Result<()> {
         let backend_json = crate::engine::handle::backend_json(run.id, None, run.metadata)?;
-        self.conn.execute(
-            "INSERT INTO runs (id, experiment_id, project_id, status, backend_json, command,
-                               created_at, updated_at, commit_sha, chat_session_id, spec_digest,
-                               launch_spec, monitor_config_json)
-             VALUES (?1, ?2, ?3, 'submitting', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-            params![
-                run.id,
-                run.experiment_id,
-                run.project_id,
-                backend_json,
-                run.command,
-                run.created_at,
-                run.created_at,
-                run.commit_sha,
-                run.chat_session_id,
-                run.spec_digest,
-                serde_json::to_string(run.launch)?,
-                run.monitor_config,
-            ],
-        )?;
+        diesel::insert_into(schema::runs::table)
+            .values((
+                schema::runs::id.eq(run.id),
+                schema::runs::experiment_id.eq(run.experiment_id),
+                schema::runs::project_id.eq(run.project_id),
+                schema::runs::status.eq("submitting"),
+                schema::runs::backend_json.eq(jsonb(&backend_json)?),
+                schema::runs::command.eq(run.command),
+                schema::runs::created_at.eq(run.created_at),
+                schema::runs::updated_at.eq(run.created_at),
+                schema::runs::commit_sha.eq(run.commit_sha),
+                schema::runs::chat_session_id.eq(run.chat_session_id),
+                schema::runs::spec_digest.eq(run.spec_digest),
+                schema::runs::launch_spec.eq(serde_json::to_value(run.launch)?),
+                schema::runs::monitor_config_json.eq(jsonb_opt(run.monitor_config)?),
+            ))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub(crate) fn run_monitor_config(&self, run_id: &str) -> Result<Option<String>> {
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT monitor_config_json FROM runs WHERE id = ?1",
-                [run_id],
-                |row| row.get(0),
-            )
-            .optional()?
-            .flatten())
+        let config: Option<Option<serde_json::Value>> = schema::runs::table
+            .find(run_id)
+            .select(schema::runs::monitor_config_json)
+            .first(&mut *self.conn())
+            .optional()?;
+        Ok(json_text(config.flatten()))
     }
 
     pub fn engine_run_state(&self, run_id: &str) -> Result<Option<EngineRunState>> {
-        fn json<T: serde::de::DeserializeOwned>(value: Option<String>) -> Result<Option<T>> {
-            Ok(value.map(|json| serde_json::from_str(&json)).transpose()?)
+        use schema::runs as r;
+        type Row = (
+            Option<serde_json::Value>,
+            Option<String>,
+            i64,
+            Option<serde_json::Value>,
+            Option<i64>,
+            Option<serde_json::Value>,
+            Option<serde_json::Value>,
+            Option<serde_json::Value>,
+            Option<i64>,
+            String,
+            Option<String>,
+        );
+
+        fn json<T: serde::de::DeserializeOwned>(
+            value: Option<serde_json::Value>,
+        ) -> Result<Option<T>> {
+            Ok(value.map(serde_json::from_value).transpose()?)
         }
 
-        let row = self
-            .conn
-            .query_row(
-                "SELECT contact, spec_digest, submission_attempt, submission_fence,
-                        cancel_accepted_at, launch_spec, notify_cursor, cancel_unconfirmed, started_at,
-                        CASE WHEN status IN ('submitting', 'starting') THEN waiting_reason END
-                 FROM runs WHERE id = ?1",
-                [run_id],
-                |row| {
-                    Ok((
-                        row.get::<_, Option<String>>(0)?,
-                        row.get::<_, Option<String>>(1)?,
-                        row.get::<_, u32>(2)?,
-                        row.get::<_, Option<String>>(3)?,
-                        row.get::<_, Option<i64>>(4)?,
-                        row.get::<_, Option<String>>(5)?,
-                        row.get::<_, Option<String>>(6)?,
-                        row.get::<_, Option<String>>(7)?,
-                        row.get::<_, Option<i64>>(8)?,
-                        row.get::<_, Option<String>>(9)?,
-                    ))
-                },
-            )
+        let row: Option<Row> = r::table
+            .find(run_id)
+            .select((
+                r::contact,
+                r::spec_digest,
+                r::submission_attempt,
+                r::submission_fence,
+                r::cancel_accepted_at,
+                r::launch_spec,
+                r::notify_cursor,
+                r::cancel_unconfirmed,
+                r::started_at,
+                r::status,
+                r::waiting_reason,
+            ))
+            .first(&mut *self.conn())
             .optional()?;
         let Some((
             contact,
@@ -5512,16 +5685,21 @@ impl Store {
             notify,
             cancel_unconfirmed,
             started_at,
+            status,
             waiting_reason,
         )) = row
         else {
             return Ok(None);
         };
+        let submission_attempt = u32::try_from(submission_attempt).with_context(|| {
+            format!("Run {run_id}'s submission attempt {submission_attempt} is out of range")
+        })?;
         Ok(Some(EngineRunState {
             started_at,
             contact: json(contact)?.unwrap_or(Contact::Live),
             cancel_unconfirmed: json(cancel_unconfirmed)?,
-            waiting_reason,
+            waiting_reason: waiting_reason
+                .filter(|_| matches!(status.as_str(), "submitting" | "starting")),
             spec_digest,
             submission_attempt,
             submission_fence: json(fence)?,
@@ -5532,61 +5710,32 @@ impl Store {
     }
 
     pub fn set_notify_cursor(&self, run_id: &str, cursor: &NotifyCursor) -> Result<()> {
-        self.conn.execute(
-            "UPDATE runs SET notify_cursor = ?2 WHERE id = ?1",
-            params![run_id, serde_json::to_string(cursor)?],
-        )?;
-        Ok(())
-    }
-
-    pub fn legacy_watches(&self) -> Result<Vec<(String, Option<SeenRow>)>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT run_id, seen_status, seen_updated_at FROM legacy_watches ORDER BY run_id",
-        )?;
-        let rows = stmt.query_map([], |row| {
-            let seen = match (row.get(1)?, row.get(2)?) {
-                (Some(status), Some(updated_at)) => Some((status, updated_at)),
-                _ => None,
-            };
-            Ok((row.get(0)?, seen))
-        })?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
-    }
-
-    pub fn watch_legacy_run(&self, run_id: &str, seen: Option<(&str, i64)>) -> Result<()> {
-        self.conn.execute(
-            "INSERT INTO legacy_watches (run_id, seen_status, seen_updated_at) VALUES (?1, ?2, ?3)
-             ON CONFLICT(run_id) DO UPDATE SET
-               seen_status = COALESCE(excluded.seen_status, seen_status),
-               seen_updated_at = COALESCE(excluded.seen_updated_at, seen_updated_at)",
-            params![run_id, seen.map(|seen| seen.0), seen.map(|seen| seen.1)],
-        )?;
-        Ok(())
-    }
-
-    pub fn unwatch_legacy_run(&self, run_id: &str) -> Result<()> {
-        self.conn
-            .execute("DELETE FROM legacy_watches WHERE run_id = ?1", [run_id])?;
+        use schema::runs as r;
+        diesel::update(r::table.find(run_id))
+            .set(r::notify_cursor.eq(serde_json::to_value(cursor)?))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn last_notice_at(&self, run_id: &str, kind: &str) -> Result<Option<i64>> {
-        Ok(self.conn.query_row(
-            "SELECT MAX(created_at) FROM run_notices WHERE run_id = ?1 AND kind = ?2",
-            params![run_id, kind],
-            |row| row.get(0),
-        )?)
+        use schema::run_notices as n;
+        Ok(n::table
+            .filter(n::run_id.eq(run_id))
+            .filter(n::kind.eq(kind))
+            .select(diesel::dsl::max(n::created_at))
+            .first(&mut *self.conn())?)
     }
 
     pub fn set_run_contact(&self, run_id: &str, contact: &Contact) -> Result<bool> {
+        use schema::runs as r;
         let json = match contact {
             Contact::Live => None,
-            _ => Some(serde_json::to_string(contact)?),
+            _ => Some(serde_json::to_value(contact)?),
         };
-        Ok(self.conn.execute(
-            "UPDATE runs SET contact = ?2 WHERE id = ?1",
-            params![run_id, json],
-        )? == 1)
+        Ok(diesel::update(r::table.find(run_id))
+            .set(r::contact.eq(json))
+            .execute(&mut *self.conn())?
+            == 1)
     }
 
     pub fn set_submission_fence(
@@ -5595,29 +5744,49 @@ impl Store {
         attempt: u32,
         fence: &SubmissionFence,
     ) -> Result<bool> {
-        Ok(self.conn.execute(
-            "UPDATE runs SET submission_fence = ?3
-             WHERE id = ?1 AND status = 'submitting' AND submission_attempt = ?2
-               AND submission_fence IS NULL AND cancel_accepted_at IS NULL",
-            params![run_id, attempt, serde_json::to_string(fence)?],
-        )? == 1)
+        use schema::runs as r;
+        Ok(diesel::update(
+            r::table
+                .filter(r::id.eq(run_id))
+                .filter(r::status.eq("submitting"))
+                .filter(r::submission_attempt.eq(i64::from(attempt)))
+                .filter(r::submission_fence.is_null())
+                .filter(r::cancel_accepted_at.is_null()),
+        )
+        .set(r::submission_fence.eq(serde_json::to_value(fence)?))
+        .execute(&mut *self.conn())?
+            == 1)
     }
 
     pub fn clear_submission_fence(&self, run_id: &str, attempt: u32) -> Result<bool> {
-        Ok(self.conn.execute(
-            "UPDATE runs SET submission_fence = NULL
-             WHERE id = ?1 AND status = 'submitting' AND submission_attempt = ?2",
-            params![run_id, attempt],
-        )? == 1)
+        use schema::runs as r;
+        Ok(diesel::update(
+            r::table
+                .filter(r::id.eq(run_id))
+                .filter(r::status.eq("submitting"))
+                .filter(r::submission_attempt.eq(i64::from(attempt))),
+        )
+        .set(r::submission_fence.eq(None::<serde_json::Value>))
+        .execute(&mut *self.conn())?
+            == 1)
     }
 
     pub fn advance_submission_attempt(&self, run_id: &str, attempt: u32) -> Result<bool> {
-        Ok(self.conn.execute(
-            "UPDATE runs SET submission_attempt = submission_attempt + 1, submission_fence = NULL
-             WHERE id = ?1 AND status = 'submitting' AND submission_attempt = ?2
-               AND submission_attempt < ?3 AND cancel_accepted_at IS NULL",
-            params![run_id, attempt, u32::MAX],
-        )? == 1)
+        use schema::runs as r;
+        Ok(diesel::update(
+            r::table
+                .filter(r::id.eq(run_id))
+                .filter(r::status.eq("submitting"))
+                .filter(r::submission_attempt.eq(i64::from(attempt)))
+                .filter(r::submission_attempt.lt(i64::from(u32::MAX)))
+                .filter(r::cancel_accepted_at.is_null()),
+        )
+        .set((
+            r::submission_attempt.eq(r::submission_attempt + 1),
+            r::submission_fence.eq(None::<serde_json::Value>),
+        ))
+        .execute(&mut *self.conn())?
+            == 1)
     }
 
     pub fn record_run_handle(
@@ -5626,17 +5795,14 @@ impl Store {
         attempt: u32,
         handle: &crate::engine::handle::Handle,
     ) -> Result<bool> {
-        let tx = self
-            .conn
-            .is_autocommit()
-            .then(|| self.begin_immediate())
-            .transpose()?;
+        use diesel::sql_types::{BigInt, Jsonb, Text};
+        let tx = self.begin_immediate()?;
         let run = self
             .get_run(run_id)?
             .ok_or_else(|| anyhow!("Run {run_id} not found"))?;
         let metadata = crate::jobs::BackendDescriptor::parse(&run.backend_json)?;
         let json = crate::engine::handle::backend_json(run_id, Some(handle), &metadata)?;
-        let changed = self.conn.execute(
+        let changed = diesel::sql_query(
             "UPDATE runs SET backend_json = ?3,
                status = CASE WHEN status = 'submitting' THEN 'starting' ELSE status END,
                updated_at = ?4
@@ -5644,8 +5810,12 @@ impl Store {
                AND json_extract(backend_json, '$.handle') IS NULL
                AND (status = 'submitting' OR
                  (status IN ('done','failed','cancelled','lost') AND contact IS NOT NULL))",
-            params![run_id, attempt, json, now_ms()],
-        )?;
+        )
+        .bind::<Text, _>(run_id)
+        .bind::<BigInt, _>(i64::from(attempt))
+        .bind::<Jsonb, _>(jsonb(&json)?)
+        .bind::<BigInt, _>(now_ms())
+        .execute(&mut *self.conn())?;
         if changed == 1
             && crate::engine::Phase::parse(&run.status)
                 .is_some_and(crate::engine::Phase::is_terminal)
@@ -5653,9 +5823,7 @@ impl Store {
             self.queue_log_collection(run_id)?;
             self.queue_signal_collection(run_id)?;
         }
-        if let Some(tx) = tx {
-            tx.commit()?;
-        }
+        tx.commit()?;
         Ok(changed == 1)
     }
 
@@ -5665,12 +5833,17 @@ impl Store {
         attempt: u32,
         fence: &SubmissionFence,
     ) -> Result<bool> {
-        Ok(self.conn.execute(
-            "UPDATE runs SET submission_fence = ?3
-             WHERE id = ?1 AND status = 'submitting' AND submission_attempt = ?2
-               AND submission_fence IS NOT NULL",
-            params![run_id, attempt, serde_json::to_string(fence)?],
-        )? == 1)
+        use schema::runs as r;
+        Ok(diesel::update(
+            r::table
+                .filter(r::id.eq(run_id))
+                .filter(r::status.eq("submitting"))
+                .filter(r::submission_attempt.eq(i64::from(attempt)))
+                .filter(r::submission_fence.is_not_null()),
+        )
+        .set(r::submission_fence.eq(serde_json::to_value(fence)?))
+        .execute(&mut *self.conn())?
+            == 1)
     }
 
     pub fn set_engine_phase(
@@ -5682,13 +5855,22 @@ impl Store {
         exit_code: Option<i64>,
         started_at: Option<i64>,
     ) -> Result<bool> {
-        let changed = self.conn.execute(
+        use diesel::sql_types::{BigInt, Nullable, Text};
+        let changed = diesel::sql_query(
             "UPDATE runs SET status = ?3, updated_at = ?4, ended_at = COALESCE(?5, ended_at),
                              exit_code = COALESCE(?6, exit_code),
                              started_at = COALESCE(started_at, ?7)
              WHERE id = ?1 AND status = ?2",
-            params![run_id, from, to, now_ms(), ended_at, exit_code, started_at],
-        )? == 1;
+        )
+        .bind::<Text, _>(run_id)
+        .bind::<Text, _>(from)
+        .bind::<Text, _>(to)
+        .bind::<BigInt, _>(now_ms())
+        .bind::<Nullable<BigInt>, _>(ended_at)
+        .bind::<Nullable<BigInt>, _>(exit_code)
+        .bind::<Nullable<BigInt>, _>(started_at)
+        .execute(&mut *self.conn())?
+            == 1;
         if let Some(status) = RunStatus::parse(to).filter(|status| changed && status.is_terminal())
         {
             self.stage_run_terminal(run_id, status)?;
@@ -5715,24 +5897,36 @@ impl Store {
     }
 
     pub fn settle_outage_notice(&self, run_id: &str, chat: &str) -> Result<bool> {
+        use schema::run_notices as n;
         let dedupe = self.outage_dedupe(run_id, chat, ATTENTION)?;
-        let withdrawn = self.conn.execute(
-            "DELETE FROM run_notices WHERE run_id = ?1 AND chat_session_id = ?2 AND dedupe = ?3
-               AND client_turn_id IS NULL",
-            params![run_id, chat, dedupe],
-        )?;
-        self.conn.execute(
+        let mut conn = self.conn();
+        let withdrawn = diesel::delete(
+            n::table
+                .filter(n::run_id.eq(run_id))
+                .filter(n::chat_session_id.eq(chat))
+                .filter(n::kind.ne("flag_wake"))
+                .filter(n::dedupe.eq(&dedupe))
+                .filter(n::client_turn_id.is_null()),
+        )
+        .execute(&mut *conn)?;
+        diesel::sql_query(
             "UPDATE run_notices SET dedupe = 'retired:' || client_turn_id || ':' || dedupe
-             WHERE run_id = ?1 AND chat_session_id = ?2 AND dedupe = ?3 AND retired_at IS NOT NULL",
-            params![run_id, chat, dedupe],
-        )?;
+             WHERE run_id = ?1 AND chat_session_id = ?2 AND dedupe = ?3 AND retired_at IS NOT NULL
+               AND kind != 'flag_wake'",
+        )
+        .bind::<diesel::sql_types::Text, _>(run_id)
+        .bind::<diesel::sql_types::Text, _>(chat)
+        .bind::<diesel::sql_types::Text, _>(&dedupe)
+        .execute(&mut *conn)?;
         Ok(withdrawn == 0
-            && self.conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM run_notices
-                   WHERE run_id = ?1 AND chat_session_id = ?2 AND dedupe = ?3)",
-                params![run_id, chat, dedupe],
-                |row| row.get(0),
-            )?)
+            && diesel::select(diesel::dsl::exists(
+                n::table
+                    .filter(n::run_id.eq(run_id))
+                    .filter(n::chat_session_id.eq(chat))
+                    .filter(n::kind.ne("flag_wake"))
+                    .filter(n::dedupe.eq(&dedupe)),
+            ))
+            .get_result::<bool>(&mut *conn)?)
     }
 
     pub fn accept_run_cancel(&self, run_id: &str, reason: Option<&str>) -> Result<Option<i64>> {
@@ -5757,9 +5951,17 @@ impl Store {
         reason: Option<&str>,
         stop: Option<&StopContext>,
     ) -> Result<Option<i64>> {
+        use diesel::sql_types::{BigInt, Jsonb, Nullable, Text};
+
+        #[derive(QueryableByName)]
+        struct Accepted {
+            #[diesel(sql_type = BigInt)]
+            cancel_accepted_at: i64,
+        }
+
         let now = now_ms();
-        let stop = stop.map(serde_json::to_string).transpose()?;
-        Ok(self.conn.query_row(
+        let stop = stop.map(serde_json::to_value).transpose()?;
+        let accepted = diesel::sql_query(
             "UPDATE runs SET cancel_accepted_at = COALESCE(cancel_accepted_at, ?2),
                              updated_at = CASE WHEN cancel_accepted_at IS NULL THEN ?2
                                                ELSE updated_at END,
@@ -5771,9 +5973,14 @@ impl Store {
              WHERE id = ?1 AND status IN ('submitting', 'starting', 'running')
                AND (cancel_requested = 1 OR cancel_accepted_at IS NOT NULL OR ?3 IS NOT NULL)
              RETURNING cancel_accepted_at",
-            params![run_id, now, reason, stop],
-            |row| row.get(0),
-        ).optional()?)
+        )
+        .bind::<Text, _>(run_id)
+        .bind::<BigInt, _>(now)
+        .bind::<Nullable<Text>, _>(reason)
+        .bind::<Nullable<Jsonb>, _>(stop)
+        .get_result::<Accepted>(&mut *self.conn())
+        .optional()?;
+        Ok(accepted.map(|row| row.cancel_accepted_at))
     }
 
     pub(crate) fn record_rules(
@@ -5795,20 +6002,19 @@ impl Store {
             .transpose()?;
         let _guard = lock.as_mut().map(fd_lock::RwLock::write).transpose()?;
         let tx = self.begin_immediate()?;
-        let contact = tx
-            .query_row(
-                "SELECT contact FROM runs WHERE id = ?1 AND status = 'running'
-             AND cancel_requested = 0 AND cancel_accepted_at IS NULL",
-                [run_id],
-                |row| row.get::<_, Option<String>>(0),
-            )
+        let contact: Option<Option<serde_json::Value>> = schema::runs::table
+            .filter(schema::runs::id.eq(run_id))
+            .filter(schema::runs::status.eq("running"))
+            .filter(schema::runs::cancel_requested.eq(false))
+            .filter(schema::runs::cancel_accepted_at.is_null())
+            .select(schema::runs::contact)
+            .first(&mut *self.conn())
             .optional()?;
         let Some(contact) = contact else {
             return Ok(None);
         };
         if contact
-            .as_deref()
-            .map(serde_json::from_str::<Contact>)
+            .map(serde_json::from_value::<Contact>)
             .transpose()?
             .is_some_and(|contact| contact != Contact::Live)
             || self.run_monitor_json(&run.experiment_id)? != settings
@@ -5827,90 +6033,92 @@ impl Store {
             _ => serde_json::Map::new(),
         };
         state.insert("ruleState".into(), counts.clone());
-        tx.execute(
-            "INSERT INTO run_monitor_state (run_id, state_json) VALUES (?1, ?2)
-             ON CONFLICT(run_id) DO UPDATE SET state_json = excluded.state_json",
-            params![run_id, serde_json::Value::Object(state).to_string()],
-        )?;
+        diesel::update(schema::runs::table.find(run_id))
+            .set(schema::runs::monitor_state.eq(serde_json::Value::Object(state)))
+            .execute(&mut *self.conn())?;
         self.append_flags(flags, now)?;
         tx.commit()?;
         Ok(accepted)
     }
 
     pub(crate) fn record_revision(&self, run_id: &str, turn: &str) -> Result<()> {
+        use diesel::sql_types::{BigInt, Jsonb, Text};
         let tx = self.begin_immediate()?;
         let now = now_ms();
         let body = serde_json::json!({"turnId": turn});
-        tx.execute(
+        diesel::sql_query(
             "INSERT INTO run_monitor_events (run_id, seq, kind, created_at, body_json)
              VALUES (?1, (SELECT COALESCE(MAX(seq), 0) + 1 FROM run_monitor_events WHERE run_id = ?1),
                      'revision', ?2, ?3)",
-            params![run_id, now, body.to_string()],
-        )?;
+        )
+        .bind::<Text, _>(run_id)
+        .bind::<BigInt, _>(now)
+        .bind::<Jsonb, _>(body)
+        .execute(&mut *self.conn())?;
         tx.commit()?;
         Ok(())
     }
 
     pub(crate) fn run_revising(&self, run: &StoredRun) -> Result<bool> {
+        use diesel::sql_types::{BigInt, Bool, Text};
+        use schema::run_monitor_events as e;
+
+        #[derive(QueryableByName)]
+        struct Revising {
+            #[diesel(sql_type = Bool)]
+            revising: bool,
+        }
+
         if run.status != "cancelled" {
             return Ok(false);
         }
-        let revision: Option<String> = self
-            .conn
-            .query_row(
-                "SELECT body_json FROM run_monitor_events WHERE run_id = ?1 AND kind = 'revision'
-                 ORDER BY seq DESC LIMIT 1",
-                [&run.id],
-                |row| row.get(0),
-            )
+        let revision: Option<serde_json::Value> = e::table
+            .filter(e::run_id.eq(&run.id))
+            .filter(e::kind.eq("revision"))
+            .order(e::seq.desc())
+            .select(e::body_json)
+            .first(&mut *self.conn())
             .optional()?;
         let Some(revision) = revision else {
             return Ok(false);
         };
-        let revision: serde_json::Value = serde_json::from_str(&revision)
-            .map_err(|e| anyhow!("Run {}'s revision is unreadable: {e}", run.id))?;
         let turn = revision["turnId"].as_str().unwrap_or_default();
-        Ok(self.conn.query_row(
+        Ok(diesel::sql_query(
             "SELECT EXISTS(SELECT 1 FROM chat_turns WHERE id = ?1
                              AND state IN ('preparing', 'retrying', 'running'))
                     AND NOT EXISTS(SELECT 1 FROM runs WHERE experiment_id = ?2 AND id != ?3
-                                     AND created_at >= ?4)",
-            params![turn, run.experiment_id, run.id, run.created_at],
-            |row| row.get(0),
-        )?)
+                                     AND created_at >= ?4) AS revising",
+        )
+        .bind::<Text, _>(turn)
+        .bind::<Text, _>(&run.experiment_id)
+        .bind::<Text, _>(&run.id)
+        .bind::<BigInt, _>(run.created_at)
+        .get_result::<Revising>(&mut *self.conn())?
+        .revising)
     }
 
     pub(crate) fn active_chat_turn(&self, chat: &str) -> Result<Option<String>> {
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT id FROM chat_turns WHERE session_id = ?1
-                   AND state IN ('preparing', 'retrying', 'running')
-                 ORDER BY created_at DESC LIMIT 1",
-                [chat],
-                |row| row.get(0),
-            )
+        use schema::chat_turns as t;
+        Ok(t::table
+            .filter(t::session_id.eq(chat))
+            .filter(t::state.eq_any(["preparing", "retrying", "running"]))
+            .order(t::created_at.desc())
+            .select(t::id)
+            .first(&mut *self.conn())
             .optional()?)
     }
 
     pub(crate) fn run_stop(&self, run_id: &str) -> Result<Option<StopContext>> {
-        let row = self
-            .conn
-            .query_row(
-                "SELECT stop_context_json, cancel_accepted_at FROM runs WHERE id = ?1",
-                [run_id],
-                |row| {
-                    Ok((
-                        row.get::<_, Option<String>>(0)?,
-                        row.get::<_, Option<i64>>(1)?,
-                    ))
-                },
-            )
+        use schema::runs as r;
+        let row: Option<(Option<serde_json::Value>, Option<i64>)> = r::table
+            .find(run_id)
+            .select((r::stop_context_json, r::cancel_accepted_at))
+            .first(&mut *self.conn())
             .optional()?;
-        let Some((Some(text), at)) = row else {
+        let Some((Some(value), at)) = row else {
             return Ok(None);
         };
-        let mut stop: StopContext = serde_json::from_str(&text)
+        let mut stop: StopContext = serde_json::from_value(value)
             .map_err(|e| anyhow!("Run {run_id}'s record of who stopped it is unreadable: {e}"))?;
         stop.at = at.with_context(|| format!("Run {run_id}'s stop has no acceptance time"))?;
         Ok(Some(stop))
@@ -5922,22 +6130,38 @@ impl Store {
         chat_session_id: &str,
         created_at: i64,
     ) -> Result<()> {
-        self.conn.execute(
-            "INSERT INTO run_subscriptions (run_id, chat_session_id, created_at) VALUES (?1, ?2, ?3)
-             ON CONFLICT(run_id, chat_session_id) DO NOTHING",
-            params![run_id, chat_session_id, created_at],
-        )?;
+        use diesel::sql_types::{BigInt, Text};
+        diesel::sql_query(
+            "INSERT INTO chat_runs (chat_session_id, run_id, subscribed_at)
+             SELECT ?2, ?1, ?3
+             WHERE EXISTS (SELECT 1 FROM runs WHERE id = ?1)
+               AND EXISTS (SELECT 1 FROM chat_sessions WHERE id = ?2)
+             ON CONFLICT(chat_session_id, run_id) DO UPDATE SET
+               subscribed_at = COALESCE(chat_runs.subscribed_at, excluded.subscribed_at)",
+        )
+        .bind::<Text, _>(run_id)
+        .bind::<Text, _>(chat_session_id)
+        .bind::<BigInt, _>(created_at)
+        .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn run_subscribers(&self, run_id: &str) -> Result<Vec<String>> {
-        let mut stmt = self.conn.prepare(
+        #[derive(QueryableByName)]
+        struct Subscriber {
+            #[diesel(sql_type = diesel::sql_types::Text)]
+            chat_session_id: String,
+        }
+
+        let rows = diesel::sql_query(
             "SELECT chat_session_id FROM runs WHERE id = ?1 AND chat_session_id IS NOT NULL
-             UNION SELECT chat_session_id FROM run_subscriptions WHERE run_id = ?1
+             UNION SELECT chat_session_id FROM chat_runs
+                   WHERE run_id = ?1 AND subscribed_at IS NOT NULL
              ORDER BY chat_session_id",
-        )?;
-        let rows = stmt.query_map([run_id], |row| row.get(0))?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        )
+        .bind::<diesel::sql_types::Text, _>(run_id)
+        .load::<Subscriber>(&mut *self.conn())?;
+        Ok(rows.into_iter().map(|row| row.chat_session_id).collect())
     }
 
     pub fn insert_run_notice(
@@ -5949,47 +6173,85 @@ impl Store {
         body: &str,
         created_at: i64,
     ) -> Result<bool> {
-        Ok(self.conn.execute(
+        use diesel::sql_types::{BigInt, Text};
+        Ok(diesel::sql_query(
             "INSERT INTO run_notices (run_id, chat_session_id, kind, dedupe, body, created_at)
              SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE NOT EXISTS (
                 SELECT 1 FROM run_notices WHERE run_id = ?1 AND chat_session_id = ?2 AND dedupe = 'chat-done'
-             ) ON CONFLICT(run_id, chat_session_id, dedupe) DO NOTHING",
-            params![run_id, chat_session_id, kind, dedupe, body, created_at],
-        )? == 1)
+             ) AND EXISTS (SELECT 1 FROM runs WHERE id = ?1)
+               AND EXISTS (SELECT 1 FROM chat_sessions WHERE id = ?2)
+             ON CONFLICT(run_id, chat_session_id, flag_id, dedupe) DO NOTHING",
+        )
+        .bind::<Text, _>(run_id)
+        .bind::<Text, _>(chat_session_id)
+        .bind::<Text, _>(kind)
+        .bind::<Text, _>(dedupe)
+        .bind::<Text, _>(body)
+        .bind::<BigInt, _>(created_at)
+        .execute(&mut *self.conn())?
+            == 1)
     }
 
     pub(crate) fn dismiss_run_notices(&self, run_id: &str, chat: &str, now: i64) -> Result<()> {
+        use diesel::sql_types::{BigInt, Text};
+        use schema::run_notices as n;
         let tx = self.begin_immediate()?;
-        tx.execute(
-            "INSERT INTO run_notices (run_id, chat_session_id, kind, dedupe, body, created_at, delivered_at)
-             VALUES (?1, ?2, 'chat-done', 'chat-done', '', ?3, ?3)
-             ON CONFLICT(run_id, chat_session_id, dedupe) DO NOTHING",
-            params![run_id, chat, now],
-        )?;
-        tx.execute(
-            "DELETE FROM run_notices WHERE run_id = ?1 AND chat_session_id = ?2
-             AND delivered_at IS NULL AND client_turn_id IS NULL",
-            params![run_id, chat],
-        )?;
-        tx.execute(
-            "UPDATE run_notices SET retired_at = ?3, next_delivery_at = NULL, delivery_error = NULL
-             WHERE run_id = ?1 AND chat_session_id = ?2
-             AND delivered_at IS NULL AND retired_at IS NULL",
-            params![run_id, chat, now],
-        )?;
+        {
+            let mut conn = self.conn();
+            diesel::sql_query(
+                "INSERT INTO run_notices (run_id, chat_session_id, kind, dedupe, body, created_at, delivered_at)
+                 SELECT ?1, ?2, 'chat-done', 'chat-done', '', ?3, ?3
+                 WHERE EXISTS (SELECT 1 FROM runs WHERE id = ?1)
+                   AND EXISTS (SELECT 1 FROM chat_sessions WHERE id = ?2)
+                 ON CONFLICT(run_id, chat_session_id, flag_id, dedupe) DO NOTHING",
+            )
+            .bind::<Text, _>(run_id)
+            .bind::<Text, _>(chat)
+            .bind::<BigInt, _>(now)
+            .execute(&mut *conn)?;
+            diesel::delete(
+                n::table
+                    .filter(n::run_id.eq(run_id))
+                    .filter(n::chat_session_id.eq(chat))
+                    .filter(n::kind.ne("flag_wake"))
+                    .filter(n::delivered_at.is_null())
+                    .filter(n::client_turn_id.is_null()),
+            )
+            .execute(&mut *conn)?;
+            diesel::update(
+                n::table
+                    .filter(n::run_id.eq(run_id))
+                    .filter(n::chat_session_id.eq(chat))
+                    .filter(n::kind.ne("flag_wake"))
+                    .filter(n::delivered_at.is_null())
+                    .filter(n::retired_at.is_null()),
+            )
+            .set((
+                n::retired_at.eq(now),
+                n::next_delivery_at.eq(None::<i64>),
+                n::delivery_error.eq(None::<String>),
+            ))
+            .execute(&mut *conn)?;
+        }
         tx.commit()?;
         Ok(())
     }
 
     pub(crate) fn result_read_by_agent(&self, run_id: &str, chat: &str, now: i64) -> Result<bool> {
-        Ok(self.conn.execute(
+        use diesel::sql_types::{BigInt, Text};
+        Ok(diesel::sql_query(
             "UPDATE run_notices SET delivered_at = ?3, next_delivery_at = NULL
              WHERE run_id = ?1 AND chat_session_id = ?2 AND kind = ?4 AND delivered_at IS NULL
                AND client_turn_id IS NULL AND retired_at IS NULL
                AND EXISTS (SELECT 1 FROM runs WHERE id = ?1
                            AND status IN ('done', 'failed', 'cancelled', 'lost'))",
-            params![run_id, chat, now, TERMINAL],
-        )? > 0)
+        )
+        .bind::<Text, _>(run_id)
+        .bind::<Text, _>(chat)
+        .bind::<BigInt, _>(now)
+        .bind::<Text, _>(TERMINAL)
+        .execute(&mut *self.conn())?
+            > 0)
     }
 
     pub(crate) fn queue_cancel_settled_notice(
@@ -5998,12 +6260,14 @@ impl Store {
         chat: &str,
         now: i64,
     ) -> Result<bool> {
-        let notified: bool = self.conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM run_notices WHERE run_id = ?1 AND chat_session_id = ?2
-             AND kind = ?3)",
-            params![run_id, chat, TERMINAL],
-            |row| row.get(0),
-        )?;
+        use schema::run_notices as n;
+        let notified: bool = diesel::select(diesel::dsl::exists(
+            n::table
+                .filter(n::run_id.eq(run_id))
+                .filter(n::chat_session_id.eq(chat))
+                .filter(n::kind.eq(TERMINAL)),
+        ))
+        .get_result(&mut *self.conn())?;
         if !notified {
             return Ok(false);
         }
@@ -6028,12 +6292,21 @@ impl Store {
     }
 
     pub fn pending_run_notice_sessions(&self) -> Result<Vec<String>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT DISTINCT chat_session_id FROM pending_chat_run_outbox
-             WHERE next_delivery_at IS NULL OR next_delivery_at <= ?1 ORDER BY chat_session_id",
-        )?;
-        let rows = stmt.query_map([now_ms()], |row| row.get(0))?;
-        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        #[derive(QueryableByName)]
+        struct Session {
+            #[diesel(sql_type = diesel::sql_types::Text)]
+            chat_session_id: String,
+        }
+
+        let rows = diesel::sql_query(format!(
+            "SELECT DISTINCT n.chat_session_id FROM run_notices n
+             WHERE {PENDING_NOTICE}
+               AND (n.next_delivery_at IS NULL OR n.next_delivery_at <= ?1)
+             ORDER BY n.chat_session_id"
+        ))
+        .bind::<diesel::sql_types::BigInt, _>(now_ms())
+        .load::<Session>(&mut *self.conn())?;
+        Ok(rows.into_iter().map(|row| row.chat_session_id).collect())
     }
 
     pub fn record_run_notice_failure(
@@ -6044,18 +6317,15 @@ impl Store {
         permanent: bool,
         now: i64,
     ) -> Result<Option<i64>> {
+        use schema::run_notices as n;
         let tx = self.begin_immediate()?;
-        let table = NoticeOutbox::for_turn(client_turn_id).table();
-        let prior: Option<(i64, Option<i64>)> = tx
-            .query_row(
-                &format!(
-                    "SELECT delivery_failures, first_failure_at FROM {table}
-             WHERE chat_session_id = ?1 AND client_turn_id = ?2
-             AND delivered_at IS NULL AND retired_at IS NULL LIMIT 1"
-                ),
-                params![chat, client_turn_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
+        let prior: Option<(i64, Option<i64>)> = n::table
+            .filter(n::chat_session_id.eq(chat))
+            .filter(n::client_turn_id.eq(client_turn_id))
+            .filter(n::delivered_at.is_null())
+            .filter(n::retired_at.is_null())
+            .select((n::delivery_failures, n::first_failure_at))
+            .first(&mut *self.conn())
             .optional()?;
         let Some((failures, first)) = prior else {
             tx.commit()?;
@@ -6078,45 +6348,49 @@ impl Store {
         } else {
             reason.to_string()
         };
-        tx.execute(
-            &format!("UPDATE {table} SET delivery_failures = ?3, first_failure_at = ?4,
-             next_delivery_at = ?5, delivery_error = ?6, retired_at = ?7
-             WHERE chat_session_id = ?1 AND client_turn_id = ?2 AND delivered_at IS NULL AND retired_at IS NULL"),
-            params![chat, client_turn_id, failures + 1, first, next, reason, retired],
-        )?;
+        diesel::update(
+            n::table
+                .filter(n::chat_session_id.eq(chat))
+                .filter(n::client_turn_id.eq(client_turn_id))
+                .filter(n::delivered_at.is_null())
+                .filter(n::retired_at.is_null()),
+        )
+        .set((
+            n::delivery_failures.eq(failures + 1),
+            n::first_failure_at.eq(first),
+            n::next_delivery_at.eq(next),
+            n::delivery_error.eq(&reason),
+            n::retired_at.eq(retired),
+        ))
+        .execute(&mut *self.conn())?;
         tx.commit()?;
         Ok(Some(failures + 1))
     }
 
     pub(crate) fn run_notice_error(&self, run_id: &str) -> Result<Option<String>> {
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT delivery_error FROM (
-                     SELECT delivery_error, retired_at, id FROM run_notices WHERE run_id = ?1
-                     UNION ALL
-                     SELECT delivery_error, retired_at, id FROM flag_wakes WHERE run_id = ?1
-                 ) WHERE retired_at IS NOT NULL AND delivery_error IS NOT NULL
-                 ORDER BY retired_at DESC, id DESC LIMIT 1",
-                [run_id],
-                |row| row.get(0),
-            )
-            .optional()?)
+        use schema::run_notices as n;
+        let error: Option<Option<String>> = n::table
+            .filter(n::run_id.eq(run_id))
+            .filter(n::retired_at.is_not_null())
+            .filter(n::delivery_error.is_not_null())
+            .order((n::retired_at.desc(), n::id.desc()))
+            .select(n::delivery_error)
+            .first(&mut *self.conn())
+            .optional()?;
+        Ok(error.flatten())
     }
 
     pub fn expire_run_notice_batches(&self, now: i64) -> Result<()> {
-        for outbox in [NoticeOutbox::Run, NoticeOutbox::Flag] {
-            let table = outbox.table();
-            self.conn.execute(
-                &format!(
-                    "UPDATE {table} SET retired_at = ?1, next_delivery_at = NULL,
+        use diesel::sql_types::BigInt;
+        diesel::sql_query(
+            "UPDATE run_notices SET retired_at = ?1, next_delivery_at = NULL,
              delivery_error = 'Retry window expired after 24 hours: ' || delivery_error
              WHERE delivered_at IS NULL AND retired_at IS NULL
-             AND first_failure_at <= ?1 - ?2"
-                ),
-                params![now, RUN_NOTICE_RETRY_WINDOW_MS],
-            )?;
-        }
+             AND first_failure_at <= ?1 - ?2",
+        )
+        .bind::<BigInt, _>(now)
+        .bind::<BigInt, _>(RUN_NOTICE_RETRY_WINDOW_MS)
+        .execute(&mut *self.conn())?;
         Ok(())
     }
 
@@ -6125,75 +6399,105 @@ impl Store {
     }
 
     pub fn run_notice_batch_at(&self, chat_session_id: &str, now: i64) -> Result<Vec<RunNotice>> {
+        use diesel::sql_types::{BigInt, Bool, Nullable, Text};
+        use schema::run_notices as n;
+
+        #[derive(QueryableByName)]
+        struct Next {
+            #[diesel(sql_type = Bool)]
+            is_flag: bool,
+            #[diesel(sql_type = Nullable<Text>)]
+            client_turn_id: Option<String>,
+        }
+
         let tx = self.begin_immediate()?;
         self.expire_run_notice_batches(now)?;
         self.retire_unadmitted_flag_wakes(now)?;
-        let next: Option<(bool, Option<String>)> = tx
-            .query_row(
-                "SELECT is_flag, client_turn_id FROM (
-                     SELECT is_flag, client_turn_id, created_at, id,
-                            ROW_NUMBER() OVER (
-                                PARTITION BY is_flag ORDER BY client_turn_id IS NULL, id
-                            ) AS oldest
-                     FROM pending_chat_run_outbox
-                     WHERE chat_session_id = ?1 AND (next_delivery_at IS NULL OR next_delivery_at <= ?2)
-                 ) WHERE oldest = 1
-                 ORDER BY client_turn_id IS NULL, created_at, id, is_flag LIMIT 1",
-                params![chat_session_id, now],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-        let Some((is_flag, assigned)) = next else {
+        let next = diesel::sql_query(format!(
+            "SELECT is_flag, client_turn_id FROM (
+                 SELECT n.kind = 'flag_wake' AS is_flag, n.client_turn_id, n.created_at, n.id,
+                        ROW_NUMBER() OVER (
+                            PARTITION BY n.kind = 'flag_wake' ORDER BY n.client_turn_id IS NULL, n.id
+                        ) AS oldest
+                 FROM run_notices n
+                 WHERE n.chat_session_id = ?1 AND {PENDING_NOTICE}
+                   AND (n.next_delivery_at IS NULL OR n.next_delivery_at <= ?2)
+             ) WHERE oldest = 1
+             ORDER BY client_turn_id IS NULL, created_at, id, is_flag LIMIT 1"
+        ))
+        .bind::<Text, _>(chat_session_id)
+        .bind::<BigInt, _>(now)
+        .get_result::<Next>(&mut *self.conn())
+        .optional()?;
+        let Some(Next {
+            is_flag,
+            client_turn_id: assigned,
+        }) = next
+        else {
             tx.commit()?;
             return Ok(Vec::new());
         };
-        let outbox = if is_flag {
-            NoticeOutbox::Flag
-        } else {
-            NoticeOutbox::Run
-        };
-        let table = outbox.table();
         let client_turn_id = match assigned {
             Some(id) => id,
             None => {
-                let id = format!("{}{}", outbox.turn_prefix(), uuid::Uuid::new_v4());
-                tx.execute(
-                    &format!(
-                        "UPDATE {table} SET client_turn_id = ?2 WHERE id IN (
-                         SELECT id FROM pending_chat_run_outbox WHERE chat_session_id = ?1
-                           AND is_flag = ?3 AND client_turn_id IS NULL
+                let prefix = if is_flag {
+                    FLAG_WAKE_TURN
+                } else {
+                    RUN_NOTICE_TURN
+                };
+                let id = format!("{prefix}{}", uuid::Uuid::new_v4());
+                diesel::sql_query(format!(
+                    "UPDATE run_notices SET client_turn_id = ?2 WHERE id IN (
+                         SELECT n.id FROM run_notices n WHERE n.chat_session_id = ?1
+                           AND (n.kind = 'flag_wake') = ?3 AND n.client_turn_id IS NULL
+                           AND {PENDING_NOTICE}
                      )"
-                    ),
-                    params![chat_session_id, id, is_flag],
-                )?;
+                ))
+                .bind::<Text, _>(chat_session_id)
+                .bind::<Text, _>(&id)
+                .bind::<Bool, _>(is_flag)
+                .execute(&mut *self.conn())?;
                 id
             }
         };
         let notices = {
-            let mut stmt = tx.prepare(match outbox {
-                NoticeOutbox::Run => "SELECT id, run_id, chat_session_id, kind, dedupe, body, created_at, client_turn_id
-                     FROM run_notices WHERE chat_session_id = ?1 AND client_turn_id = ?2 AND delivered_at IS NULL ORDER BY id",
-                NoticeOutbox::Flag => "SELECT id, run_id, chat_session_id, NULL, dedupe, body, created_at, client_turn_id
-                     FROM flag_wakes WHERE chat_session_id = ?1 AND client_turn_id = ?2
-                     AND delivered_at IS NULL AND retired_at IS NULL ORDER BY id",
-            })?;
-            let rows = stmt.query_map(params![chat_session_id, client_turn_id], |row| {
-                Ok(RunNotice {
-                    id: row.get(0)?,
-                    run_id: row.get(1)?,
-                    chat_session_id: row.get(2)?,
-                    kind: if is_flag {
-                        WATCH_FLAG.to_owned()
-                    } else {
-                        row.get(3)?
+            let mut query = n::table
+                .filter(n::chat_session_id.eq(chat_session_id))
+                .filter(n::client_turn_id.eq(&client_turn_id))
+                .filter(n::delivered_at.is_null())
+                .into_boxed();
+            if is_flag {
+                query = query.filter(n::retired_at.is_null());
+            }
+            let rows: Vec<(i64, String, String, String, String, String, i64, String)> = query
+                .order(n::id)
+                .select((
+                    n::id,
+                    n::run_id,
+                    n::chat_session_id,
+                    n::kind,
+                    n::dedupe,
+                    n::body,
+                    n::created_at,
+                    n::client_turn_id.assume_not_null(),
+                ))
+                .load(&mut *self.conn())?;
+            rows.into_iter()
+                .map(
+                    |(id, run_id, chat_session_id, kind, dedupe, body, created_at, client_turn_id)| {
+                        RunNotice {
+                            id,
+                            run_id,
+                            chat_session_id,
+                            kind: if is_flag { WATCH_FLAG.to_owned() } else { kind },
+                            dedupe,
+                            body,
+                            created_at,
+                            client_turn_id,
+                        }
                     },
-                    dedupe: row.get(4)?,
-                    body: row.get(5)?,
-                    created_at: row.get(6)?,
-                    client_turn_id: row.get(7)?,
-                })
-            })?;
-            rows.collect::<std::result::Result<Vec<_>, _>>()?
+                )
+                .collect::<Vec<_>>()
         };
         let mut uncovered = Vec::with_capacity(notices.len());
         for notice in notices {
@@ -6214,20 +6518,25 @@ impl Store {
         client_turn_id: &str,
         delivered_at: i64,
     ) -> Result<()> {
-        let table = NoticeOutbox::for_turn(client_turn_id).table();
-        self.conn.execute(
-            &format!(
-                "UPDATE {table} SET delivered_at = ?3, next_delivery_at = NULL
-             WHERE chat_session_id = ?1 AND client_turn_id = ?2 AND delivered_at IS NULL"
-            ),
-            params![chat_session_id, client_turn_id, delivered_at],
-        )?;
+        use schema::run_notices as n;
+        diesel::update(
+            n::table
+                .filter(n::chat_session_id.eq(chat_session_id))
+                .filter(n::client_turn_id.eq(client_turn_id))
+                .filter(n::delivered_at.is_null()),
+        )
+        .set((
+            n::delivered_at.eq(delivered_at),
+            n::next_delivery_at.eq(None::<i64>),
+        ))
+        .execute(&mut *self.conn())?;
         Ok(())
     }
 
     fn acknowledge_covered_signal_notice(&self, notice: &RunNotice, cause: &str) -> Result<bool> {
+        use diesel::sql_types::{BigInt, Text};
         let details = RunNotice::terminal_signal_details(&notice.run_id, cause);
-        Ok(self.conn.execute(
+        Ok(diesel::sql_query(
             "UPDATE run_notices AS pending SET delivered_at = ?2, next_delivery_at = NULL
              WHERE pending.id = ?1 AND pending.delivered_at IS NULL
                AND NOT EXISTS (
@@ -6241,93 +6550,22 @@ impl Store {
                      AND n.dedupe = 'terminal' AND t.delivery_state = 'accepted'
                      AND instr(t.prepared_input, ?3) > 0
                )",
-            params![
-                notice.id,
-                now_ms(),
-                format!("{SIGNAL_AVAILABILITY_PREFIX}{details}"),
-            ],
-        )? == 1)
-    }
-
-    pub fn migrate_run_wakeups(&self) -> Result<()> {
-        let needed: bool = self.conn.query_row(
-            "SELECT user_version != 2 OR EXISTS (
-                SELECT 1 FROM chat_run_wakeups WHERE engine_migrated = 0
-             ) FROM pragma_user_version",
-            [],
-            |row| row.get(0),
-        )?;
-        if !needed {
-            return Ok(());
-        }
-
-        let tx = self.begin_immediate()?;
-        let wakeups = {
-            let mut stmt = tx.prepare(
-                "SELECT run_id, chat_session_id, state, requested_at, delivered_at, monitoring_alerted
-                 FROM chat_run_wakeups WHERE engine_migrated = 0 ORDER BY run_id, chat_session_id",
-            )?;
-            let rows = stmt.query_map([], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, i64>(3)?,
-                    row.get::<_, Option<i64>>(4)?,
-                    row.get::<_, bool>(5)?,
-                ))
-            })?;
-            rows.collect::<std::result::Result<Vec<_>, _>>()?
-        };
-        for (run_id, chat, state, requested_at, delivered_at, alerted) in wakeups {
-            let Some(run) = self.get_run(&run_id)? else {
-                continue;
-            };
-            if matches!(state.as_str(), "pending" | "claimed") {
-                if !is_terminal_status(&run.status) {
-                    self.subscribe_run(&run_id, &chat, requested_at)?;
-                } else if matches!(run.status.as_str(), "done" | "failed" | "lost") {
-                    let body = self.terminal_notice_body(&run)?;
-                    self.insert_run_notice(
-                        &run_id,
-                        &chat,
-                        TERMINAL,
-                        TERMINAL,
-                        &body,
-                        requested_at,
-                    )?;
-                }
-            } else if state == "delivered" {
-                self.insert_run_notice(&run_id, &chat, TERMINAL, TERMINAL, "", requested_at)?;
-                tx.execute(
-                    "UPDATE run_notices SET delivered_at = ?4 WHERE run_id = ?1 AND chat_session_id = ?2 AND dedupe = ?3",
-                    params![run_id, chat, TERMINAL, delivered_at.unwrap_or(requested_at)],
-                )?;
-            }
-            if alerted {
-                let dedupe = self.outage_dedupe(&run_id, &chat, ATTENTION)?;
-                self.insert_run_notice(&run_id, &chat, ATTENTION, &dedupe, "", requested_at)?;
-                tx.execute(
-                    "UPDATE run_notices SET delivered_at = ?4 WHERE run_id = ?1 AND chat_session_id = ?2 AND dedupe = ?3",
-                    params![run_id, chat, dedupe, delivered_at.unwrap_or(requested_at)],
-                )?;
-            }
-            tx.execute(
-                "UPDATE chat_run_wakeups SET engine_migrated = 1
-                 WHERE run_id = ?1 AND chat_session_id = ?2",
-                params![run_id, chat],
-            )?;
-        }
-        tx.pragma_update(None, "user_version", 2)?;
-        tx.commit()?;
-        Ok(())
+        )
+        .bind::<BigInt, _>(notice.id)
+        .bind::<BigInt, _>(now_ms())
+        .bind::<Text, _>(format!("{SIGNAL_AVAILABILITY_PREFIX}{details}"))
+        .execute(&mut *self.conn())?
+            == 1)
     }
 
     pub fn outage_dedupe(&self, run_id: &str, chat: &str, kind: &str) -> Result<String> {
-        let generation: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM run_notices WHERE run_id = ?1 AND chat_session_id = ?2 AND kind = ?3",
-            params![run_id, chat, RECOVERED], |row| row.get(0),
-        )?;
+        use schema::run_notices as n;
+        let generation: i64 = n::table
+            .filter(n::run_id.eq(run_id))
+            .filter(n::chat_session_id.eq(chat))
+            .filter(n::kind.eq(RECOVERED))
+            .count()
+            .get_result(&mut *self.conn())?;
         Ok(format!("{kind}:{generation}"))
     }
 
@@ -6581,7 +6819,7 @@ const SELECT_RUN: &str = "SELECT id, experiment_id, project_id, status, backend_
 
 const UNSETTLED_RUN: &str = "(status NOT IN ('done', 'failed', 'cancelled', 'lost')
      OR cancel_unconfirmed IS NOT NULL
-     OR CASE WHEN json_valid(contact) THEN json_extract(contact, '$.type') END = 'stopping')";
+     OR contact ->> '$.type' = 'stopping')";
 
 const OPEN_FLAG: &str = "(f.kind = 'flag' AND r.cancel_requested = 0
      AND NOT EXISTS (SELECT 1 FROM run_monitor_events c WHERE c.run_id = r.id AND c.kind = 'choice'
@@ -6592,7 +6830,7 @@ const OPEN_FLAG: &str = "(f.kind = 'flag' AND r.cancel_requested = 0
 /// chat that has one; the `instr` must match the index's condition for the index to apply.
 const AWAITING_INPUT_SQL: &str = "WITH RECURSIVE open_cards(id) AS (
         SELECT m.id FROM chat_messages m, json_each(m.parts_json) p
-        WHERE m.session_id = ?1 AND instr(m.parts_json, '\"prompt\"') > 0
+        WHERE m.session_id = ?1 AND instr(m.parts_json, 'prompt') > 0
           AND json_extract(p.value, '$.type') = 'prompt'
           AND COALESCE(json_extract(p.value, '$.prompt.resolved'), 0) = 0
           AND CASE WHEN json_extract(p.value, '$.prompt.nativeId') IS NOT NULL
@@ -6608,7 +6846,7 @@ const AWAITING_INPUT_SQL: &str = "WITH RECURSIVE open_cards(id) AS (
         SELECT m.id, m.parent_id FROM chat_messages m
         JOIN active a ON a.parent_id = m.id WHERE m.session_id = ?1
      )
-     SELECT EXISTS (SELECT 1 FROM active WHERE id IN open_cards)";
+     SELECT EXISTS (SELECT 1 FROM active WHERE id IN open_cards) AS awaiting";
 
 fn shown_runs_sql() -> String {
     format!(
@@ -6623,14 +6861,16 @@ fn shown_runs_sql() -> String {
          ), candidates(chat, run) AS (
              SELECT chat_session_id, id FROM runs
              WHERE chat_session_id IS NOT NULL AND {UNSETTLED_RUN}
-             UNION SELECT s.chat_session_id, s.run_id FROM run_subscriptions s
-                   WHERE s.run_id IN (SELECT id FROM runs WHERE {UNSETTLED_RUN})
+             UNION SELECT s.chat_session_id, s.run_id FROM chat_runs s
+                   WHERE s.subscribed_at IS NOT NULL
+                     AND s.run_id IN (SELECT id FROM runs WHERE {UNSETTLED_RUN})
              UNION SELECT r.chat_session_id, r.id FROM run_monitor_events f
                    JOIN runs r ON r.id = f.run_id
                    WHERE r.chat_session_id IS NOT NULL AND {OPEN_FLAG}
              UNION SELECT s.chat_session_id, s.run_id FROM run_monitor_events f
                    JOIN runs r ON r.id = f.run_id
-                   JOIN run_subscriptions s ON s.run_id = r.id WHERE {OPEN_FLAG}
+                   JOIN chat_runs s ON s.run_id = r.id AND s.subscribed_at IS NOT NULL
+                   WHERE {OPEN_FLAG}
              UNION SELECT chat, run FROM notices n
                    WHERE NOT EXISTS (
                        SELECT 1 FROM chat_turns own
@@ -6664,13 +6904,15 @@ fn shown_runs_sql() -> String {
                              9223372036854775807)
              WHERE {kept_in_s}
          )
-         SELECT a.chat, COALESCE(e.title, e.slug), COALESCE(e.slug, r.experiment_id),
+         SELECT a.chat, COALESCE(e.title, e.slug) AS experiment_name,
+                COALESCE(e.slug, r.experiment_id) AS experiment_slug,
                 (SELECT COUNT(*) FROM runs o WHERE o.experiment_id = r.experiment_id
-                    AND (o.created_at, o.id) <= (r.created_at, r.id)),
-                (SELECT COUNT(*) FROM runs o WHERE o.experiment_id = r.experiment_id),
+                    AND (o.created_at, o.id) <= (r.created_at, r.id)) AS run_no,
+                (SELECT COUNT(*) FROM runs o WHERE o.experiment_id = r.experiment_id) AS run_count,
                 r.id, r.experiment_id, r.project_id, r.status, r.backend_json, r.command,
                 r.created_at, r.updated_at, r.ended_at, r.exit_code, r.commit_sha,
-                CASE WHEN r.status IN ('failed', 'lost') THEN r.result_markdown END,
+                CASE WHEN r.status IN ('failed', 'lost') THEN r.result_markdown END
+                    AS result_markdown,
                 r.cancel_requested, r.chat_session_id, r.cancel_reason
          FROM together a
          JOIN runs r ON r.id = a.run
@@ -6685,16 +6927,18 @@ fn shown_runs_sql() -> String {
 fn followed(run: &str, chat: &str) -> String {
     format!(
         "({run}.chat_session_id = {chat}
-          OR EXISTS (SELECT 1 FROM run_subscriptions sub
-                     WHERE sub.run_id = {run}.id AND sub.chat_session_id = {chat}))"
+          OR EXISTS (SELECT 1 FROM chat_runs sub
+                     WHERE sub.run_id = {run}.id AND sub.chat_session_id = {chat}
+                       AND sub.subscribed_at IS NOT NULL))"
     )
 }
 
 fn kept(run: &str, chat: &str) -> String {
     format!(
         "({followed}
-          AND NOT EXISTS (SELECT 1 FROM run_dismissals d
-                          WHERE d.run_id = {run}.id AND d.chat_session_id = {chat})
+          AND NOT EXISTS (SELECT 1 FROM chat_runs d
+                          WHERE d.run_id = {run}.id AND d.chat_session_id = {chat}
+                            AND d.dismissed)
           AND NOT EXISTS (SELECT 1 FROM runs newer
                           WHERE newer.experiment_id = {run}.experiment_id
                             AND (newer.created_at, newer.id) > ({run}.created_at, {run}.id)
@@ -6711,10 +6955,6 @@ fn launched_in(chat: &str, run: &str) -> String {
     )
 }
 
-const PROJECT_COLS: &str = "id, name, slug, github_owner, github_repo, github_sync_enabled, \
-                            baseline_branch, repo_path, run_command, paper_id, created_at, updated_at, icon_json, \
-                            proposal_id";
-
 fn project_found(id: &str, changed: usize) -> Result<()> {
     if changed == 0 {
         return Err(anyhow!("Project {id} was not found."));
@@ -6722,47 +6962,69 @@ fn project_found(id: &str, changed: usize) -> Result<()> {
     Ok(())
 }
 
-fn insert_local_project(conn: &rusqlite::Connection, p: &LocalProject) -> Result<()> {
-    conn.execute(
-        &format!("INSERT INTO local_projects ({PROJECT_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"),
-        params![
-            p.id, p.name, p.slug, p.github_owner, p.github_repo,
-            p.github_sync_enabled, p.baseline_branch, p.repo_path, p.run_command, p.paper_id,
-            p.created_at, p.updated_at, p.icon.as_ref().map(std::string::ToString::to_string), p.proposal,
-        ],
-    )?;
+fn insert_local_project(conn: &mut SqliteConnection, p: &LocalProject) -> Result<()> {
+    diesel::insert_into(schema::local_projects::table)
+        .values(rows::NewProject::from(p))
+        .execute(conn)?;
     Ok(())
 }
 
-const EXPERIMENT_COLS: &str = "id, project_id, parent_experiment_id, slug, branch_name, \
-                               title, description, run_command, agent_status, created_at, \
-                               updated_at, chat_session_id, archived";
-
-fn row_to_run(row: &rusqlite::Row<'_>) -> std::result::Result<StoredRun, rusqlite::Error> {
-    row_to_run_at(row, 0)
+#[derive(QueryableByName)]
+struct Holds {
+    #[diesel(sql_type = diesel::sql_types::Bool)]
+    holds: bool,
 }
 
-fn row_to_run_at(
-    row: &rusqlite::Row<'_>,
-    first: usize,
-) -> std::result::Result<StoredRun, rusqlite::Error> {
-    Ok(StoredRun {
-        id: row.get(first)?,
-        experiment_id: row.get(first + 1)?,
-        project_id: row.get(first + 2)?,
-        status: row.get(first + 3)?,
-        backend_json: row.get(first + 4)?,
-        command: row.get(first + 5)?,
-        created_at: row.get(first + 6)?,
-        updated_at: row.get(first + 7)?,
-        ended_at: row.get(first + 8)?,
-        exit_code: row.get(first + 9)?,
-        commit_sha: row.get(first + 10)?,
-        result_markdown: row.get(first + 11)?,
-        cancel_requested: row.get(first + 12)?,
-        chat_session_id: row.get(first + 13)?,
-        cancel_reason: row.get(first + 14)?,
-    })
+#[derive(QueryableByName)]
+struct JobRun {
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    run_id: String,
+}
+
+#[derive(QueryableByName)]
+struct JobAttempts {
+    #[diesel(sql_type = diesel::sql_types::BigInt)]
+    attempts: i64,
+}
+
+#[derive(Insertable)]
+#[diesel(table_name = schema::runs)]
+struct NewRun<'a> {
+    id: &'a str,
+    experiment_id: &'a str,
+    project_id: &'a str,
+    status: &'a str,
+    backend_json: serde_json::Value,
+    command: &'a str,
+    created_at: i64,
+    updated_at: i64,
+    ended_at: Option<i64>,
+    exit_code: Option<i64>,
+    commit_sha: Option<&'a str>,
+    result_markdown: Option<&'a str>,
+    cancel_requested: bool,
+    chat_session_id: Option<&'a str>,
+}
+
+impl<'a> NewRun<'a> {
+    fn from_stored(run: &'a StoredRun) -> Result<Self> {
+        Ok(Self {
+            id: &run.id,
+            experiment_id: &run.experiment_id,
+            project_id: &run.project_id,
+            status: &run.status,
+            backend_json: jsonb(&run.backend_json)?,
+            command: &run.command,
+            created_at: run.created_at,
+            updated_at: run.updated_at,
+            ended_at: run.ended_at,
+            exit_code: run.exit_code,
+            commit_sha: run.commit_sha.as_deref(),
+            result_markdown: run.result_markdown.as_deref(),
+            cancel_requested: run.cancel_requested,
+            chat_session_id: run.chat_session_id.as_deref(),
+        })
+    }
 }
 
 pub fn now_ms() -> i64 {
