@@ -2618,7 +2618,7 @@ impl Store {
                         ) AS current_rank
                  FROM runs WHERE experiment_id IN (SELECT related_id FROM related)
              )
-             SELECT e.*, project_name, current_run_id
+             SELECT e.*, 'idle' AS agent_status, project_name, current_run_id
              FROM local_experiments e
              JOIN related ON related_id = e.id
              JOIN (SELECT id AS owner_id, name AS project_name FROM local_projects)

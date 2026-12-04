@@ -441,6 +441,7 @@ fn seed_at(
         updated_at: ago(seeded_at, 6, 0),
     };
     let experiment = LocalExperiment {
+        agent_status: "idle".into(),
         id: EXPERIMENT_ID.into(),
         project_id: PROJECT_ID.into(),
         parent_experiment_id: None,
@@ -458,6 +459,7 @@ fn seed_at(
         archived: false,
     };
     let lr_probe = LocalExperiment {
+            agent_status: "idle".into(),
             id: LR_PROBE_EXPERIMENT_ID.into(),
             project_id: PROJECT_ID.into(),
             parent_experiment_id: Some(EXPERIMENT_ID.into()),
@@ -476,6 +478,7 @@ fn seed_at(
         };
     let vocab_probe_config = probe_config()?;
     let vocab_probe = LocalExperiment {
+            agent_status: "idle".into(),
             id: VOCAB_PROBE_EXPERIMENT_ID.into(),
             project_id: PROJECT_ID.into(),
             parent_experiment_id: Some(EXPERIMENT_ID.into()),

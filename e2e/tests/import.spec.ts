@@ -84,3 +84,31 @@ for (const [title, change, refusal] of [
     rmSync(root, { recursive: true, force: true })
   })
 }
+
+test('an import reports legacy rows whose JSON it could not read', async ({ launchOrx }) => {
+  const orx = await launchOrx({ seed: (root) => void seedLegacyStore(root, "UPDATE chat_messages SET parts_json = '{broken' WHERE rowid = (SELECT MIN(rowid) FROM chat_messages);") })
+  const legacy = path.join(orx.data, 'orx.db')
+  await expect
+    .poll(() => readFileSync(path.join(orx.root, 'orx.log'), 'utf8'))
+    .toContain(`orx up: imported ${legacy}, where 1 chat_messages rows have a parts_json that is not valid JSON, and the import used [] in its place. ${legacy} is unchanged.`)
+})
+
+test('a store.db migrated by a newer orx is refused and left alone', async ({ launchOrx }) => {
+  const orx = await launchOrx()
+  const store = path.join(orx.data, 'store.db')
+  let before = ''
+  await expect(
+    orx.restart('SIGTERM', {
+      meanwhile: async () => {
+        const db = new DatabaseSync(store)
+        db.exec("INSERT INTO __diesel_schema_migrations (version) VALUES ('9999')")
+        db.close()
+        before = digest(store)
+      },
+    }),
+  ).rejects.toThrow('orx up exited (1) before serving')
+  await expect
+    .poll(() => readFileSync(path.join(orx.root, 'orx.log'), 'utf8').trimEnd().split('\n').at(-1))
+    .toBe(`${store} was written by a newer orx: it has migrations this version does not know (9999). Update orx, then start it again. ${store} has not been changed.`)
+  expect(digest(store)).toBe(before)
+})

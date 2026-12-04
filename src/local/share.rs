@@ -790,6 +790,7 @@ fn import_staged(
     }
     for experiment in &manifest.experiments {
         store.create_local_experiment(&LocalExperiment {
+            agent_status: "idle".into(),
             id: experiment_ids[experiment.id.as_str()].clone(),
             project_id: project.id.clone(),
             parent_experiment_id: experiment
