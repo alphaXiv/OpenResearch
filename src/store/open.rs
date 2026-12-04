@@ -12,7 +12,8 @@ use diesel::sql_types::{Bool, Text};
 use diesel::sqlite::Sqlite;
 use diesel_migrations::{embed_migrations, EmbeddedMigrations, MigrationHarness};
 
-use super::{data_dir, import, require_owner};
+use super::data_dir::require_owner;
+use super::{data_dir, import};
 use crate::error::{anyhow, bail, Context, Result};
 
 pub(crate) const STORE_FILE: &str = "store.db";

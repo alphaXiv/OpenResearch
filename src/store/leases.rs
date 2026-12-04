@@ -3,11 +3,12 @@ use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use super::{data_dir_move_lock_path, open_lifecycle_lock_at, Store};
+use super::data_dir::data_dir_move_lock_path;
+use super::{open_lifecycle_lock_at, Store};
 use crate::error::{anyhow, Result};
 
 pub(crate) const CHAT_TURN_LEASE_TTL: Duration = Duration::from_secs(60);
-pub(super) const CHAT_SUBSCRIPTION_CLAIM_TTL: Duration = Duration::from_secs(60);
+const CHAT_SUBSCRIPTION_CLAIM_TTL: Duration = Duration::from_secs(60);
 
 struct Lease {
     token: String,
@@ -122,7 +123,7 @@ impl Store {
         })
     }
 
-    pub(super) fn clear_stale_data_dir_move_lease(&self) -> Result<()> {
+    fn clear_stale_data_dir_move_lease(&self) -> Result<()> {
         let Some(token) = self.leases(|leases| leases.data_dir_move.clone())? else {
             return Ok(());
         };
@@ -148,8 +149,22 @@ impl Store {
         self.data_dir_move_lease_exists()
     }
 
-    pub(super) fn data_dir_move_lease_exists(&self) -> Result<bool> {
+    fn data_dir_move_lease_exists(&self) -> Result<bool> {
         self.leases(|leases| leases.data_dir_move.is_some())
+    }
+
+    pub(super) fn hold_off_data_dir_move(&self) -> Result<Option<crate::file_lock::FileLock>> {
+        if self.data_dir_move_claimed()? {
+            return Ok(None);
+        }
+        let hold = open_lifecycle_lock_at(&data_dir_move_lock_path())?.into_inner();
+        match hold.try_lock_shared() {
+            Ok(()) => {}
+            Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
+            Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
+        }
+        let hold = crate::file_lock::FileLock::new(hold);
+        Ok((!self.data_dir_move_lease_exists()?).then_some(hold))
     }
 
     pub(super) fn chat_subscription_claimed(&self, subscriber: &str, target: &str) -> Result<bool> {

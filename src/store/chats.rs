@@ -2,14 +2,12 @@ use std::time::Duration;
 
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Nullable, Text};
+use serde::{Deserialize, Serialize};
 
 use super::artifacts::ORPHAN_PASS_BUDGET;
-use super::data_dir::data_dir_move_lock_path;
+use super::rows::ChatIdRow;
 use super::turns::upsert_chat_message_with;
-use super::{
-    now_ms, open_lifecycle_lock_at, schema, ChatIdRow, Store, StoredAgentSelection,
-    StoredChatMessage, LEGACY_STORE_FILE,
-};
+use super::{now_ms, schema, Store, StoredAgentSelection, StoredChatMessage, LEGACY_STORE_FILE};
 use crate::error::{anyhow, Context, Result};
 
 const CHAT_ATTACHMENT_SETTLE: Duration = Duration::from_secs(24 * 60 * 60);
@@ -73,6 +71,45 @@ const AWAITING_INPUT_SQL: &str = "WITH RECURSIVE open_cards(id) AS (
      )
      SELECT EXISTS (SELECT 1 FROM active WHERE id IN open_cards) AS awaiting";
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatProjectMove {
+    pub name: String,
+    pub path: String,
+    pub proposal: Option<String>,
+    pub requested_at: i64,
+    pub scratch: Option<bool>,
+}
+
+impl ChatProjectMove {
+    fn from_json(value: serde_json::Value) -> Result<Self> {
+        #[derive(Deserialize)]
+        struct Stored {
+            name: String,
+            path: String,
+            requested_at: i64,
+            proposal_id: Option<String>,
+            scratch: Option<bool>,
+        }
+        let stored: Stored = serde_json::from_value(value)
+            .context("internal: a chat's pending project move in the store is malformed")?;
+        Ok(Self {
+            name: stored.name,
+            path: stored.path,
+            proposal: stored.proposal_id,
+            requested_at: stored.requested_at,
+            scratch: stored.scratch,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Delegation {
+    pub depth: u32,
+    pub parent: Option<String>,
+    pub may_delegate: bool,
+}
+
 impl Store {
     pub fn chat_lit_sources(&self, id: &str) -> Result<Option<Vec<String>>> {
         use schema::chat_sessions;
@@ -133,7 +170,7 @@ impl Store {
         tx.commit()
     }
 
-    pub(super) fn update_chat_session<'a, V>(&self, id: &'a str, changes: V) -> Result<()>
+    fn update_chat_session<'a, V>(&self, id: &'a str, changes: V) -> Result<()>
     where
         V: AsChangeset<Target = schema::chat_sessions::table>,
         diesel::dsl::Update<diesel::dsl::Find<schema::chat_sessions::table, &'a str>, V>:
@@ -463,20 +500,6 @@ impl Store {
         }
     }
 
-    fn hold_off_data_dir_move(&self) -> Result<Option<crate::file_lock::FileLock>> {
-        if self.data_dir_move_claimed()? {
-            return Ok(None);
-        }
-        let hold = open_lifecycle_lock_at(&data_dir_move_lock_path())?.into_inner();
-        match hold.try_lock_shared() {
-            Ok(()) => {}
-            Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
-            Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
-        }
-        let hold = crate::file_lock::FileLock::new(hold);
-        Ok((!self.data_dir_move_lease_exists()?).then_some(hold))
-    }
-
     pub(crate) fn cleanup_orphaned_chat_attachments(&self) -> Result<bool> {
         let Some(_move_hold) = self.hold_off_data_dir_move()? else {
             return Ok(false);
@@ -753,6 +776,154 @@ impl Store {
                 c::updated_at.eq(now_ms()),
             ),
         )
+    }
+
+    pub fn set_chat_project_move(
+        &self,
+        session_id: &str,
+        name: &str,
+        path: &str,
+        proposal: Option<&str>,
+        scratch: Option<bool>,
+    ) -> Result<i64> {
+        use std::sync::atomic::{AtomicI64, Ordering};
+        static LAST: AtomicI64 = AtomicI64::new(0);
+        let requested_at = loop {
+            let last = LAST.load(Ordering::SeqCst);
+            let next = now_ms().max(last + 1);
+            if LAST
+                .compare_exchange(last, next, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                break next;
+            }
+        };
+        self.update_chat_session(
+            session_id,
+            schema::chat_sessions::project_move.eq(serde_json::json!({
+                "name": name,
+                "path": path,
+                "requested_at": requested_at,
+                "proposal_id": proposal,
+                "scratch": scratch,
+            })),
+        )?;
+        Ok(requested_at)
+    }
+
+    pub fn chat_project_move(&self, session_id: &str) -> Result<Option<ChatProjectMove>> {
+        use schema::chat_sessions;
+        chat_sessions::table
+            .find(session_id)
+            .select(chat_sessions::project_move)
+            .first::<Option<serde_json::Value>>(&mut *self.conn())
+            .optional()?
+            .flatten()
+            .map(ChatProjectMove::from_json)
+            .transpose()
+    }
+
+    pub fn chat_project_move_sessions(&self) -> Result<Vec<String>> {
+        use schema::chat_sessions;
+        Ok(chat_sessions::table
+            .filter(chat_sessions::project_move.is_not_null())
+            .select(chat_sessions::id)
+            .load(&mut *self.conn())?)
+    }
+
+    pub fn take_chat_project_move(
+        &self,
+        session_id: &str,
+        requested_at: Option<i64>,
+    ) -> Result<Option<ChatProjectMove>> {
+        let tx = self.begin_immediate()?;
+        let Some(taken) = self
+            .chat_project_move(session_id)?
+            .filter(|taken| requested_at.is_none_or(|at| at == taken.requested_at))
+        else {
+            return Ok(None);
+        };
+        self.update_chat_session(
+            session_id,
+            schema::chat_sessions::project_move.eq(None::<serde_json::Value>),
+        )?;
+        tx.commit()?;
+        Ok(Some(taken))
+    }
+
+    pub fn record_chat_delegate(
+        &self,
+        child: &str,
+        parent: &str,
+        may_delegate: bool,
+    ) -> Result<()> {
+        diesel::sql_query(
+            "UPDATE chat_sessions SET delegate_parent_id = ?2, may_delegate = ?3, delegated_at = ?4
+             WHERE id = ?1 AND delegate_parent_id IS NULL
+               AND EXISTS (SELECT 1 FROM chat_sessions WHERE id = ?2)",
+        )
+        .bind::<Text, _>(child)
+        .bind::<Text, _>(parent)
+        .bind::<Bool, _>(may_delegate)
+        .bind::<BigInt, _>(now_ms())
+        .execute(&mut *self.conn())?;
+        Ok(())
+    }
+
+    pub fn remove_chat_delegate(&self, id: &str) -> Result<bool> {
+        use schema::chat_sessions;
+        Ok(diesel::update(
+            chat_sessions::table
+                .filter(chat_sessions::id.eq(id))
+                .filter(chat_sessions::delegate_parent_id.is_not_null()),
+        )
+        .set((
+            chat_sessions::delegate_parent_id.eq(None::<String>),
+            chat_sessions::may_delegate.eq(None::<bool>),
+            chat_sessions::delegated_at.eq(None::<i64>),
+        ))
+        .execute(&mut *self.conn())?
+            == 1)
+    }
+
+    pub fn chat_delegates_of(&self, parent: &str) -> Result<Vec<String>> {
+        use schema::chat_sessions;
+        Ok(chat_sessions::table
+            .filter(chat_sessions::delegate_parent_id.eq(parent))
+            .order((chat_sessions::delegated_at, chat_sessions::id))
+            .select(chat_sessions::id)
+            .load(&mut *self.conn())?)
+    }
+
+    pub fn delegation(&self, id: &str) -> Result<Delegation> {
+        #[derive(QueryableByName)]
+        struct Chain {
+            #[diesel(sql_type = BigInt)]
+            depth: i64,
+            #[diesel(sql_type = Nullable<Text>)]
+            parent: Option<String>,
+            #[diesel(sql_type = Bool)]
+            may_delegate: bool,
+        }
+        let chain = diesel::sql_query(
+            "WITH RECURSIVE chain(id, depth) AS (
+                 SELECT ?1, 0
+                 UNION ALL
+                 SELECT d.delegate_parent_id, chain.depth + 1 FROM chain
+                 JOIN chat_sessions d ON d.id = chain.id AND d.delegate_parent_id IS NOT NULL
+             )
+             SELECT (SELECT MAX(depth) FROM chain) AS depth, d.delegate_parent_id AS parent,
+                    CASE WHEN d.delegate_parent_id IS NULL THEN 1
+                         ELSE COALESCE(d.may_delegate, 1) END AS may_delegate
+             FROM (SELECT 1) LEFT JOIN chat_sessions d ON d.id = ?1",
+        )
+        .bind::<Text, _>(id)
+        .get_result::<Chain>(&mut *self.conn())?;
+        Ok(Delegation {
+            depth: u32::try_from(chain.depth)?,
+            parent: chain.parent,
+            may_delegate: chain.may_delegate,
+        })
     }
 }
 

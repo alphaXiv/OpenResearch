@@ -1,7 +1,8 @@
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Jsonb, Nullable, Text};
 
-use super::{now_ms, schema, ChatIdRow, Store};
+use super::rows::ChatIdRow;
+use super::{now_ms, schema, Store};
 use crate::error::{anyhow, Result};
 
 const RECOVERY_ACTION_SQL: &str =

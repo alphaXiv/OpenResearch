@@ -2,10 +2,12 @@ use diesel::dsl::sql;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Jsonb, Nullable, Text};
 use diesel::OptionalExtension;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::schema::runs;
-use super::*;
+use super::{Cost, LaunchSpec, Store, TokenUsage};
+use crate::error::Result;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -27,7 +27,7 @@ pub(super) const CANCEL_LOCK: (&str, &str) = ("run-logs", ".cancel.lock");
 
 const SHARED_SSH_LOCK: (&str, &str) = ("run-logs", ".supervisor.shared-ssh.lock");
 
-pub(super) const TAIL_LOG: (&str, &str) = ("run-logs", ".tail.log");
+const TAIL_LOG: (&str, &str) = ("run-logs", ".tail.log");
 
 const RUN_ARTIFACTS: [(&str, &str); 25] = [
     ("local-runs", ""),
@@ -81,8 +81,57 @@ impl Store {
         open_lifecycle_lock_at(&self.data_dir.join("run-artifacts.lock"))
     }
 
-    pub(super) fn run_artifact_path(&self, (root, suffix): (&str, &str), run_id: &str) -> PathBuf {
+    fn run_artifact_path(&self, (root, suffix): (&str, &str), run_id: &str) -> PathBuf {
         self.data_dir.join(root).join(format!("{run_id}{suffix}"))
+    }
+
+    pub(super) fn run_lock_path(&self, artifact: (&str, &str), run_id: &str) -> Result<PathBuf> {
+        if run_id.is_empty()
+            || !run_id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            return Err(anyhow!("Invalid run id: {run_id}"));
+        }
+        Ok(self.run_artifact_path(artifact, run_id))
+    }
+
+    pub fn recent_log(&self, run_id: &str, bytes: u64) -> Result<String> {
+        use std::io::{Read, Seek, SeekFrom};
+
+        let mut read = Vec::new();
+        let ranges = crate::commands::up::api_v2::kept_ranges(&self.data_dir, run_id)?;
+        let tail = self.run_artifact_path(TAIL_LOG, run_id);
+        let current = if let Some(range) = ranges.iter().max_by_key(|range| range.offset) {
+            let file = std::fs::File::open(&range.file)?;
+            Ok((file, range.file.clone(), range.len))
+        } else if tail.exists() {
+            let file = std::fs::File::open(&tail)?;
+            let size = file.metadata()?.len();
+            Ok((file, tail, size))
+        } else {
+            crate::jobs::ssh::service::logs::open_current(
+                self.run_artifact_path(("run-logs", ".log"), run_id),
+            )
+        };
+        match current {
+            Ok((mut file, _, size)) => {
+                let start = size.saturating_sub(bytes);
+                file.seek(SeekFrom::Start(start))?;
+                read.resize(usize::try_from(size - start)?, 0);
+                file.read_exact(&mut read)?;
+            }
+            Err(error)
+                if error
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) => {}
+            Err(error) => return Err(error),
+        }
+        let first_character = read
+            .iter()
+            .position(|byte| byte & 0xc0 != 0x80)
+            .unwrap_or(read.len());
+        Ok(String::from_utf8_lossy(&read[first_character..]).into_owned())
     }
 
     pub(super) fn validate_run_artifact_roots(&self) -> Result<()> {
@@ -450,6 +499,14 @@ impl Store {
         }
         delete()
     }
+}
+
+pub fn log_path(data_dir: &Path, run_id: &str) -> PathBuf {
+    let safe: String = run_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    data_dir.join("run-logs").join(format!("{safe}.log"))
 }
 
 pub(super) fn runs_past_newest(runs: &'static str) -> String {

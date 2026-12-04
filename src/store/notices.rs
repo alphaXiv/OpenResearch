@@ -1,8 +1,8 @@
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Nullable, Text};
 
-use super::artifacts::TAIL_LOG;
-use super::{now_ms, schema, ChatIdRow, StopBy, Store, StoredRun, WATCH_FLAG};
+use super::rows::ChatIdRow;
+use super::{now_ms, schema, StopBy, Store, StoredRun, WATCH_FLAG};
 use crate::error::{anyhow, Result};
 
 pub(crate) struct TerminalEvidence {
@@ -484,44 +484,6 @@ impl Store {
             .count()
             .get_result(&mut *self.conn())?;
         Ok(format!("{kind}:{generation}"))
-    }
-
-    pub fn recent_log(&self, run_id: &str, bytes: u64) -> Result<String> {
-        use std::io::{Read, Seek, SeekFrom};
-
-        let mut read = Vec::new();
-        let ranges = crate::commands::up::api_v2::kept_ranges(&self.data_dir, run_id)?;
-        let tail = self.run_artifact_path(TAIL_LOG, run_id);
-        let current = if let Some(range) = ranges.iter().max_by_key(|range| range.offset) {
-            let file = std::fs::File::open(&range.file)?;
-            Ok((file, range.file.clone(), range.len))
-        } else if tail.exists() {
-            let file = std::fs::File::open(&tail)?;
-            let size = file.metadata()?.len();
-            Ok((file, tail, size))
-        } else {
-            crate::jobs::ssh::service::logs::open_current(
-                self.run_artifact_path(("run-logs", ".log"), run_id),
-            )
-        };
-        match current {
-            Ok((mut file, _, size)) => {
-                let start = size.saturating_sub(bytes);
-                file.seek(SeekFrom::Start(start))?;
-                read.resize(usize::try_from(size - start)?, 0);
-                file.read_exact(&mut read)?;
-            }
-            Err(error)
-                if error
-                    .downcast_ref::<std::io::Error>()
-                    .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) => {}
-            Err(error) => return Err(error),
-        }
-        let first_character = read
-            .iter()
-            .position(|byte| byte & 0xc0 != 0x80)
-            .unwrap_or(read.len());
-        Ok(String::from_utf8_lossy(&read[first_character..]).into_owned())
     }
 
     pub fn terminal_notice_body(&self, run: &StoredRun) -> Result<String> {

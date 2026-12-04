@@ -1,5 +1,8 @@
+use super::artifacts::CANCEL_LOCK;
+use super::rows::Exists;
 use super::schema::{run_monitor_events, run_notices, runs};
-use super::*;
+use super::{now_ms, open_lifecycle_lock_at, schema, StopContext, Store, StoredRun};
+use crate::error::{anyhow, Context, Result};
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Jsonb, Nullable, Text};
 use serde_json::Value;
@@ -60,9 +63,9 @@ pub(crate) struct FlagNotice {
 }
 
 #[derive(QueryableByName)]
-pub(super) struct RunId {
+struct RunId {
     #[diesel(sql_type = Text)]
-    pub(super) run_id: String,
+    run_id: String,
 }
 
 #[derive(QueryableByName)]
@@ -77,12 +80,6 @@ struct Admitted {
     body: String,
     #[diesel(sql_type = Bool)]
     ended: bool,
-}
-
-#[derive(QueryableByName)]
-pub(super) struct Exists {
-    #[diesel(sql_type = Bool)]
-    pub(super) found: bool,
 }
 
 pub(crate) struct FlagChoice {
@@ -246,6 +243,41 @@ impl Store {
         .bind::<Jsonb, _>(body)
         .execute(&mut *self.conn())?;
         Ok(())
+    }
+
+    pub(crate) fn record_revision(&self, run_id: &str, turn: &str) -> Result<()> {
+        let body = serde_json::json!({"turnId": turn});
+        self.append_monitor_event(run_id, "revision", now_ms(), &body)
+    }
+
+    pub(crate) fn run_revising(&self, run: &StoredRun) -> Result<bool> {
+        use schema::run_monitor_events as e;
+        if run.status != "cancelled" {
+            return Ok(false);
+        }
+        let revision: Option<serde_json::Value> = e::table
+            .filter(e::run_id.eq(&run.id))
+            .filter(e::kind.eq("revision"))
+            .order(e::seq.desc())
+            .select(e::body_json)
+            .first(&mut *self.conn())
+            .optional()?;
+        let Some(revision) = revision else {
+            return Ok(false);
+        };
+        let turn = revision["turnId"].as_str().unwrap_or_default();
+        Ok(diesel::sql_query(
+            "SELECT EXISTS(SELECT 1 FROM chat_turns WHERE id = ?1
+                             AND state IN ('preparing', 'retrying', 'running'))
+                    AND NOT EXISTS(SELECT 1 FROM runs WHERE experiment_id = ?2 AND id != ?3
+                                     AND created_at >= ?4) AS found",
+        )
+        .bind::<Text, _>(turn)
+        .bind::<Text, _>(&run.experiment_id)
+        .bind::<Text, _>(&run.id)
+        .bind::<BigInt, _>(run.created_at)
+        .get_result::<Exists>(&mut *self.conn())?
+        .found)
     }
 
     pub(crate) fn run_flag_notices(&self, run_id: &str) -> Result<Vec<FlagNotice>> {

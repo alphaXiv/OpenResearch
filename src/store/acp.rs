@@ -4,7 +4,8 @@ use diesel::OptionalExtension;
 use serde_json::Value;
 
 use super::schema::chat_sessions;
-use super::*;
+use super::{Store, StoredChatSession};
+use crate::error::{anyhow, Result};
 use crate::local::acp::Definition;
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]

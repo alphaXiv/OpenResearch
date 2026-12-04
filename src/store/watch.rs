@@ -1,9 +1,9 @@
-use super::flags::Exists;
-use super::rows::Lossy;
+use super::rows::{Exists, Lossy};
 use super::schema::{
     chat_sessions, runs, ui_state, watch_auth_refusals, watch_counts, watch_look_runs, watch_looks,
 };
-use super::*;
+use super::{NewFlag, Raise, Store, StoredRun};
+use crate::error::{anyhow, Result};
 use crate::local::harness::OneShotUsage;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Nullable, Text};

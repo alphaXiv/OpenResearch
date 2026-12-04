@@ -1,8 +1,10 @@
 use diesel::prelude::*;
 use diesel::OptionalExtension;
+use serde::Serialize;
 
 use super::schema::{chat_sessions, usage_limits};
-use super::*;
+use super::{now_ms, Store};
+use crate::error::Result;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

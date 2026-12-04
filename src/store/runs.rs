@@ -1,14 +1,9 @@
-use std::path::PathBuf;
-
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Jsonb, Nullable, Text};
 use serde::{Deserialize, Serialize};
 
 use super::artifacts::CANCEL_LOCK;
-use super::{
-    bumped_updated_at, flags, now_ms, open_lifecycle_lock_at, schema, InvocationIdentity, NewFlag,
-    Store,
-};
+use super::{now_ms, open_lifecycle_lock_at, schema, InvocationIdentity, NewFlag, Store};
 use crate::error::{anyhow, Context, Result};
 
 #[derive(
@@ -526,63 +521,6 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn run_monitor_json(&self, experiment: &str) -> Result<Option<serde_json::Value>> {
-        use schema::local_experiments;
-        Ok(local_experiments::table
-            .find(experiment)
-            .select(local_experiments::run_monitor_json)
-            .first::<Option<serde_json::Value>>(&mut *self.conn())
-            .optional()?
-            .flatten())
-    }
-
-    pub(crate) fn run_patterns(&self, run: &str) -> Result<orx_signals::Config> {
-        use schema::{local_experiments, runs};
-        let settings = runs::table
-            .left_join(local_experiments::table.on(local_experiments::id.eq(runs::experiment_id)))
-            .filter(runs::id.eq(run))
-            .select((
-                runs::experiment_id,
-                local_experiments::run_monitor_json.nullable(),
-            ))
-            .first::<(String, Option<serde_json::Value>)>(&mut *self.conn())
-            .optional()?;
-        match settings {
-            Some((experiment, raw)) => {
-                crate::engine::view::stored_patterns(&experiment, raw.as_ref())
-            }
-            None => Ok(orx_signals::Config::default()),
-        }
-    }
-
-    pub(crate) fn patch_run_monitor_json(
-        &self,
-        experiment: &str,
-        expected: &str,
-        patch: impl FnOnce(Option<&serde_json::Value>) -> Result<serde_json::Value>,
-    ) -> Result<Option<serde_json::Value>> {
-        let tx = self.begin_immediate()?;
-        let current = self.run_monitor_json(experiment)?;
-        if crate::engine::view::etag(current.as_ref()) != expected {
-            return Ok(None);
-        }
-        let next = patch(current.as_ref())?;
-        diesel::update(schema::local_experiments::table.find(experiment))
-            .set((
-                schema::local_experiments::run_monitor_json.eq(&next),
-                schema::local_experiments::updated_at.eq(bumped_updated_at()),
-            ))
-            .execute(&mut *self.conn())?;
-        let desired = crate::engine::view::stored_patterns(experiment, Some(&next))?;
-        if !crate::engine::view::stored_patterns(experiment, current.as_ref())
-            .is_ok_and(|old| old == desired)
-        {
-            self.queue_signal_refolds(experiment)?;
-        }
-        tx.commit()?;
-        Ok(Some(next))
-    }
-
     pub(crate) fn run_monitor_state(&self, run_id: &str) -> Result<Option<serde_json::Value>> {
         use schema::runs;
         Ok(runs::table
@@ -888,17 +826,6 @@ impl Store {
         Ok(changed)
     }
 
-    pub(super) fn run_lock_path(&self, artifact: (&str, &str), run_id: &str) -> Result<PathBuf> {
-        if run_id.is_empty()
-            || !run_id
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-        {
-            return Err(anyhow!("Invalid run id: {run_id}"));
-        }
-        Ok(self.run_artifact_path(artifact, run_id))
-    }
-
     pub fn accept_run_cancel(&self, run_id: &str, reason: Option<&str>) -> Result<Option<i64>> {
         self.accept_run_stop(run_id, reason, None)
     }
@@ -1007,41 +934,6 @@ impl Store {
         self.append_flags(flags, now)?;
         tx.commit()?;
         Ok(accepted)
-    }
-
-    pub(crate) fn record_revision(&self, run_id: &str, turn: &str) -> Result<()> {
-        let body = serde_json::json!({"turnId": turn});
-        self.append_monitor_event(run_id, "revision", now_ms(), &body)
-    }
-
-    pub(crate) fn run_revising(&self, run: &StoredRun) -> Result<bool> {
-        use schema::run_monitor_events as e;
-        if run.status != "cancelled" {
-            return Ok(false);
-        }
-        let revision: Option<serde_json::Value> = e::table
-            .filter(e::run_id.eq(&run.id))
-            .filter(e::kind.eq("revision"))
-            .order(e::seq.desc())
-            .select(e::body_json)
-            .first(&mut *self.conn())
-            .optional()?;
-        let Some(revision) = revision else {
-            return Ok(false);
-        };
-        let turn = revision["turnId"].as_str().unwrap_or_default();
-        Ok(diesel::sql_query(
-            "SELECT EXISTS(SELECT 1 FROM chat_turns WHERE id = ?1
-                             AND state IN ('preparing', 'retrying', 'running'))
-                    AND NOT EXISTS(SELECT 1 FROM runs WHERE experiment_id = ?2 AND id != ?3
-                                     AND created_at >= ?4) AS found",
-        )
-        .bind::<Text, _>(turn)
-        .bind::<Text, _>(&run.experiment_id)
-        .bind::<Text, _>(&run.id)
-        .bind::<BigInt, _>(run.created_at)
-        .get_result::<flags::Exists>(&mut *self.conn())?
-        .found)
     }
 
     pub(crate) fn run_stop(&self, run_id: &str) -> Result<Option<StopContext>> {

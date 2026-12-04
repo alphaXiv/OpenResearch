@@ -1,7 +1,8 @@
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Nullable, Text};
 
-use super::{now_ms, runs_past_newest, schema, Store, REMOTE_RUNS};
+use super::artifacts::{runs_past_newest, REMOTE_RUNS};
+use super::{now_ms, schema, Store};
 use crate::error::Result;
 
 const COLLECTION_RETRY_MS: i64 = 60 * 1000;
