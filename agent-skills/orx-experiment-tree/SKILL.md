@@ -48,7 +48,8 @@ dependency updates.
    read its result from the file `orx logs <runId>` reports (`orx-results`
    interprets it), then **repair**, **refill**, **promote** the winner, or **stop**.
    Once a run answers a node, add what it taught to the node's description
-   (references/notes.md).
+   (references/notes.md). Outside a swarm, weigh the playbook's swarm rule before
+   forming the next round.
 
 Stop when the goal is met, or after ~3 consecutive failed or regressed runs.
 When you stop, write up the tree as a descriptively named project artifact (see
