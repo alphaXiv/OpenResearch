@@ -536,7 +536,7 @@ impl Backend for Local {
             };
         }
         let finished = localbox::exit_code_state(&dir).is_some();
-        let result = tokio::task::spawn_blocking(move || -> Result<CancelOutcome> {
+        let result = tokio::task::spawn_blocking(move || -> Result<usize> {
             localbox::cancel_job(&dir)?;
             #[cfg(unix)]
             {
@@ -546,7 +546,7 @@ impl Backend for Local {
                 }
                 for poll in 0..110 {
                     if !localbox::process_group_alive(&dir) {
-                        return Ok(CancelOutcome::Verified);
+                        return Ok(0);
                     }
                     if poll == 100 {
                         // The still-existing group retains its id after its leader exits.
@@ -564,27 +564,23 @@ impl Backend for Local {
                 if !output.status.success() {
                     bail!("Could not inspect the local process group");
                 }
-                let remaining = String::from_utf8_lossy(&output.stdout)
+                Ok(String::from_utf8_lossy(&output.stdout)
                     .lines()
                     .filter(|line| {
                         let mut fields = line.split_whitespace();
                         fields.next().and_then(|group| group.parse::<i32>().ok()) == Some(pid)
                             && fields.next().is_some_and(|state| !state.starts_with('Z'))
                     })
-                    .count();
-                Ok(if remaining == 0 {
-                    CancelOutcome::Verified
-                } else {
-                    CancelOutcome::Survivors { count: remaining }
-                })
+                    .count())
             }
             #[cfg(windows)]
-            Ok(CancelOutcome::Verified)
+            Ok(0)
         })
         .await;
         match result {
             Ok(Ok(_)) if finished => CancelOutcome::Pending,
-            Ok(Ok(outcome)) => outcome,
+            Ok(Ok(0)) => CancelOutcome::Verified,
+            Ok(Ok(count)) => CancelOutcome::Survivors { count },
             Ok(Err(error)) => CancelOutcome::Undelivered {
                 detail: format!("Local cancel: {error}"),
             },
