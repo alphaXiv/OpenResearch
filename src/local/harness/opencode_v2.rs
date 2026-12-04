@@ -1328,7 +1328,7 @@ pub(super) async fn reply(
     let mut values = serde_json::Map::new();
     let messages = crate::store::Store::open()?.list_chat_messages(&ctx.session_id)?;
     for message in messages {
-        let parts: Vec<WirePart> = serde_json::from_str(&message.parts_json)?;
+        let parts = Vec::<WirePart>::deserialize(&message.parts_json)?;
         saved_form_answers(&form_id, fields, &parts, &mut values)?;
     }
     let field = fields

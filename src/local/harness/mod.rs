@@ -57,8 +57,7 @@ pub(crate) fn native_recovery_snapshot(session_id: &str, current_turn_id: &str) 
         .and_then(|turn| turn.user_message_id);
     let window = session
         .context_usage_json
-        .as_deref()
-        .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
+        .as_ref()
         .and_then(|usage| usage["contextWindow"].as_u64());
     crate::local::chat::handoff::context(&store, &session, current_user_id.as_deref(), None, window)
 }

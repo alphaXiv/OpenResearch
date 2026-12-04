@@ -69,7 +69,13 @@ fn path_text(path: &Path) -> Result<&str> {
         .ok_or_else(|| anyhow!("The data directory {} is not valid UTF-8.", path.display()))
 }
 
-fn establish(url: &str, path: &Path) -> Result<SqliteConnection> {
+pub(super) fn read_only_uri(db: &Path) -> Result<String> {
+    let uri = url::Url::from_file_path(db)
+        .map_err(|()| anyhow!("Could not open {}: not an absolute path", db.display()))?;
+    Ok(format!("{uri}?mode=ro"))
+}
+
+pub(super) fn establish(url: &str, path: &Path) -> Result<SqliteConnection> {
     let mut conn = SqliteConnection::establish(url)
         .with_context(|| format!("Could not open {}", path.display()))?;
     conn.batch_execute(&format!(
@@ -146,9 +152,7 @@ impl Store {
         if !exists {
             return Self::open_at(dir);
         }
-        let uri = url::Url::from_file_path(&db)
-            .map_err(|()| anyhow!("Could not open {}: not an absolute path", db.display()))?;
-        Ok(Self::wrap(establish(&format!("{uri}?mode=ro"), &db)?, dir))
+        Ok(Self::wrap(establish(&read_only_uri(&db)?, &db)?, dir))
     }
 
     pub fn open_at(dir: PathBuf) -> Result<Self> {

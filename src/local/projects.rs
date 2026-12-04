@@ -292,7 +292,7 @@ fn begin_move(store: &Store, project_id: &str, state: &MoveInFlight) -> Result<(
     | MoveInFlight::Split {
         requester, request, ..
     }) = state;
-    let json = serde_json::to_string(state)?;
+    let json = serde_json::to_value(state)?;
     if !store.begin_project_move(project_id, &json, requester, request.requested_at)? {
         return Err(crate::error::anyhow!(MOVE_CANCELLED));
     }

@@ -116,6 +116,10 @@ impl BackendDescriptor {
         serde_json::from_str(json).map_err(|e| anyhow!("Unreadable backend descriptor: {e}"))
     }
 
+    pub fn from_value(json: &serde_json::Value) -> Result<Self> {
+        Self::deserialize(json).map_err(|e| anyhow!("Unreadable backend descriptor: {e}"))
+    }
+
     pub fn k8s_ref(&self) -> Result<(&str, &str)> {
         if self.kind != "k8s_job" {
             return Err(anyhow!("Unsupported backend kind: {}", self.kind));

@@ -64,7 +64,7 @@ pub fn plan(store: &Store) -> Result<(Vec<HostBatch>, Failures)> {
 fn active_source_digests(store: &Store, host: &str) -> Result<BTreeSet<String>> {
     let mut digests = BTreeSet::new();
     for run in store.list_engine_runs()? {
-        let Ok(descriptor) = BackendDescriptor::parse(&run.backend_json) else {
+        let Ok(descriptor) = BackendDescriptor::from_value(&run.backend_json) else {
             continue;
         };
         let target = match crate::engine::is_engine_row(&run) {

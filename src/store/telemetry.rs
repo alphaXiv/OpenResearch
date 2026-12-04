@@ -361,26 +361,6 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn reserve_run_telemetry(
-        &self,
-        run_id: &str,
-        identity: Option<&InvocationIdentity>,
-        report: Option<&(String, Value)>,
-    ) -> Result<()> {
-        diesel::update(
-            runs::table
-                .find(run_id)
-                .filter(runs::telemetry_identity.is_null())
-                .filter(runs::telemetry_report.is_null()),
-        )
-        .set((
-            runs::telemetry_identity.eq(identity.map(serde_json::to_value).transpose()?),
-            runs::telemetry_report.eq(report.map(|(_, payload)| payload)),
-        ))
-        .execute(&mut *self.conn())?;
-        Ok(())
-    }
-
     pub(super) fn stage_run_terminal(&self, run_id: &str, status: RunStatus) -> Result<()> {
         let report: Option<Value> = runs::table
             .find(run_id)

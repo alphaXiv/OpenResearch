@@ -24,7 +24,7 @@ pub(crate) fn estimate(mut args: crate::ExpRunArgs) -> Result<String> {
     let store = &Store::open()?;
     let experiment = crate::local::resolve::resolve_experiment(store, &args.exp_id)?;
     let settings = store.run_monitor_json(&experiment.id)?;
-    let plan = view::stored_plan(&experiment.id, settings.as_deref())?;
+    let plan = view::stored_plan(&experiment.id, settings.as_ref())?;
     let project = crate::local::resolve::resolve_project(store, &experiment.project_id)?;
     let command = crate::local::experiments::effective_run_command(
         &experiment,
@@ -93,8 +93,7 @@ pub(crate) fn estimate(mut args: crate::ExpRunArgs) -> Result<String> {
                     None
                 }
             };
-            let ran = crate::store::public_backend(&run.backend_json, launch.as_ref())
-                .unwrap_or_default();
+            let ran = crate::store::public_backend(&run.backend_json, launch.as_ref());
             let gpu = launch.as_ref().and_then(|launch| launch.options["gpu"].as_str());
             let ran_on = match ran["kind"].as_str() {
                 Some(kind) => flags(

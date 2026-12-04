@@ -1067,7 +1067,7 @@ fn abandon_run(api: &Api, id: &str) -> ApiResult<()> {
     let elsewhere = || {
         ApiError(
             StatusCode::CONFLICT,
-            format!("Run {id} is supervised by another orx process, such as an orx 0.2 run, so it can't be abandoned. Cancel it instead: `orx exp cancel --run {id}`."),
+            format!("OpenResearch isn't watching run {id}, so it can't be abandoned. Cancel it instead: `orx exp cancel --run {id}`."),
         )
     };
 
@@ -1479,7 +1479,7 @@ fn save_view(
     body: ViewBody,
 ) -> std::result::Result<Value, crate::engine::view::Refusal> {
     let store = api.store();
-    let current = crate::engine::view::etag(store.run_monitor_json(id)?.as_deref());
+    let current = crate::engine::view::etag(store.run_monitor_json(id)?.as_ref());
     let source = crate::engine::view::Source {
         file: body.file.as_deref(),
         patterns: body.pattern_file.as_deref(),
@@ -1540,7 +1540,7 @@ async fn edit_chart(
                 .get_run(&id)?
                 .ok_or_else(|| Refusal::Missing(format!("Run {id} not found.")))?;
             let raw = store.run_monitor_json(&run.experiment_id)?;
-            let matches = match view::stored(&run.experiment_id, raw.as_deref())? {
+            let matches = match view::stored(raw.as_ref()) {
                 Some(markup) => !body.is_default && markup == body.markup,
                 None if body.is_default => {
                     let (_, monitor) = monitor::monitor(&store, &run)?;
@@ -1552,7 +1552,7 @@ async fn edit_chart(
             if !matches {
                 return Err(changed());
             }
-            (run.experiment_id, view::etag(raw.as_deref()))
+            (run.experiment_id, view::etag(raw.as_ref()))
         };
         let markup = view::edit_chart(&body.markup, body.block, body.edit)?;
         save_view(
@@ -1662,7 +1662,7 @@ async fn inspect_view(api: Arc<Api>, id: String, body: CheckBody, show: bool) ->
             None => {
                 let raw = store.run_monitor_json(&row.experiment_id)?;
                 json!(
-                    crate::engine::view::stored_patterns(&row.experiment_id, raw.as_deref())?
+                    crate::engine::view::stored_patterns(&row.experiment_id, raw.as_ref())?
                         .patterns
                 )
             }
@@ -1729,9 +1729,9 @@ async fn inspect_view(api: Arc<Api>, id: String, body: CheckBody, show: bool) ->
                 crate::engine::monitor::checkpoint(&store, &id)?
             } else { None };
             let snapshot = projection.snapshot().or(kept.as_deref());
-            let configured = crate::engine::view::stored_plan(&run.experiment_id, raw.as_deref())?;
+            let configured = crate::engine::view::stored_plan(&run.experiment_id, raw.as_ref())?;
             let plan = snapshot.and_then(|snapshot| snapshot.plan.as_deref()).unwrap_or(&configured);
-            let pattern_hash = crate::engine::view::stored_patterns(&run.experiment_id, raw.as_deref())?.hash();
+            let pattern_hash = crate::engine::view::stored_patterns(&run.experiment_id, raw.as_ref())?.hash();
             let folded = folded.as_ref().filter(|folded| {
                 let log_changed = generation.as_deref() != snapshot.map(|snapshot| snapshot.generation.as_str());
                 if log_changed {
@@ -1864,7 +1864,8 @@ async fn read_log_summary(
         let store = Store::open_at(api.data_dir.clone())?;
         let run = crate::local::resolve::resolve_run(&store, &id)?;
         if let Some(chat) = &caller.chat_session_id {
-            if crate::local::is_terminal(&run.status) && !store.log_collection_pending(&run.id)? {
+            if crate::local::is_terminal(&run.status) && !store.collection_pending(&run.id, crate::store::CollectionKind::Log)?
+            {
                 store.result_read_by_agent(&run.id, chat, crate::store::now_ms())?;
             }
         }
@@ -1887,7 +1888,9 @@ async fn read_log(
     }
     let run = api.run(id)?;
     let terminal = Phase::parse(&run.status).is_some_and(Phase::is_terminal)
-        && !api.store().log_collection_pending(id)?;
+        && !api
+            .store()
+            .collection_pending(id, crate::store::CollectionKind::Log)?;
     let kept = kept_log(&api.data_dir, id)?;
     match kept_page(&kept, &range, expected.as_ref())? {
         Some(LogPage::Data {

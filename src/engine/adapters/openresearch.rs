@@ -363,7 +363,7 @@ impl OpenResearch {
             let handle = Handle::OpenResearch {
                 descriptor: Box::new(descriptor.clone()),
             };
-            let metadata = BackendDescriptor::parse(&stored.backend_json)?;
+            let metadata = BackendDescriptor::from_value(&stored.backend_json)?;
             stored.backend_json = handle::backend_json(&stored.id, Some(&handle), &metadata)?;
             self.engine
                 .store()
@@ -597,8 +597,8 @@ impl OpenResearch {
 #[async_trait]
 impl Backend for OpenResearch {
     async fn launch(&self, intent: &RunIntent, _fence: &Fence<'_>) -> Result<Handle, LaunchError> {
-        let mut descriptor =
-            BackendDescriptor::parse(&intent.run.backend_json).map_err(super::api::rejected)?;
+        let mut descriptor = BackendDescriptor::from_value(&intent.run.backend_json)
+            .map_err(super::api::rejected)?;
         descriptor.kind = "openresearch_job".into();
         let org = intent
             .launch

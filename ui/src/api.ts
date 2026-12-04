@@ -1617,7 +1617,7 @@ export interface ChatPart {
 }
 
 export interface OrxSource {
-  kind: "task" | "message" | "answer" | "question" | "run" | "monitoring";
+  kind: "task" | "message" | "answer" | "question" | "run";
   from?: string;
   status?: string;
   postIds?: number[];

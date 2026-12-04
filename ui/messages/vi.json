@@ -353,7 +353,6 @@
   "agent_message_other_chat": "Một cuộc trò chuyện khác",
   "agent_message_from": "từ {sender}:",
   "agent_message_openresearch": "OpenResearch",
-  "agent_message_runs_unmonitored": "Mất liên lạc với những lượt chạy này",
   "run_done_in": "Hoàn thành trong {duration}",
   "run_failed_after": "Không thành công sau {duration}",
   "chat_cited_message": "Tin nhắn {ref}",

@@ -353,7 +353,6 @@
   "agent_message_other_chat": "다른 채팅",
   "agent_message_from": "{sender}에서:",
   "agent_message_openresearch": "OpenResearch",
-  "agent_message_runs_unmonitored": "이 실행과의 연결이 끊겼습니다",
   "run_done_in": "{duration} 만에 완료",
   "run_failed_after": "{duration} 후 실패",
   "chat_cited_message": "메시지 {ref}",

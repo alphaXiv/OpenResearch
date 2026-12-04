@@ -165,7 +165,8 @@ impl Local {
             let payload = match options.run_sh {
                 Some(script) => script,
                 None => {
-                    let metadata = crate::jobs::BackendDescriptor::parse(&intent.run.backend_json)?;
+                    let metadata =
+                        crate::jobs::BackendDescriptor::from_value(&intent.run.backend_json)?;
                     match metadata.source_path {
                         Some(path) => crate::compute::snapshot_script(
                             &crate::local::bash::bash_path(Path::new(&path)),

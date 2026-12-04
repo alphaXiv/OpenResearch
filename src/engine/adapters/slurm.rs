@@ -58,11 +58,9 @@ impl Slurm {
             .map_err(|error| LaunchError::Rejected {
                 reason: error.to_string(),
             })?;
-        let metadata =
-            crate::jobs::BackendDescriptor::parse(&intent.run.backend_json).map_err(|error| {
-                LaunchError::Rejected {
-                    reason: error.to_string(),
-                }
+        let metadata = crate::jobs::BackendDescriptor::from_value(&intent.run.backend_json)
+            .map_err(|error| LaunchError::Rejected {
+                reason: error.to_string(),
             })?;
         if payload_options.cancel_sh.is_some()
             || payload_options.container.is_some()

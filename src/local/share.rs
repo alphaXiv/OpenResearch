@@ -212,7 +212,7 @@ fn stage(
             .into_iter()
             .map(|message| {
                 Ok(SharedMessage {
-                    parts: serde_json::from_str(&message.parts_json)?,
+                    parts: message.parts_json,
                     id: message.id,
                     parent_id: message.parent_id,
                     role: message.role,
@@ -264,7 +264,7 @@ fn stage(
                     }
                 }
             }
-            let backend = crate::jobs::BackendDescriptor::parse(&run.backend_json).ok();
+            let backend = crate::jobs::BackendDescriptor::from_value(&run.backend_json).ok();
             Ok(SharedRun {
                 backend: backend.as_ref().map(|b| b.kind.clone()),
                 flavor: backend.and_then(|b| b.flavor),
@@ -823,8 +823,7 @@ fn import_staged(
             experiment_id: experiment_id.clone(),
             project_id: project.id.clone(),
             status: run.status.clone(),
-            backend_json: serde_json::json!({ "kind": "imported", "flavor": run.flavor })
-                .to_string(),
+            backend_json: serde_json::json!({ "kind": "imported", "flavor": run.flavor }),
             command: run.command.clone(),
             created_at: run.created_at,
             updated_at: run.ended_at.unwrap_or(now),
@@ -912,9 +911,8 @@ fn shared_session(
                     }
                 }
             }
-            let mut parts = serde_json::to_string(&parts)?;
             if let Some((from, to)) = artifact_links {
-                parts = parts.replace(from.as_str(), to);
+                parts = serde_json::from_str(&parts.to_string().replace(from.as_str(), to))?;
             }
             Ok(StoredChatMessage {
                 id: message_ids[message.id.as_str()].1.clone(),

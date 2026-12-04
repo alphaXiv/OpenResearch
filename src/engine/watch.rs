@@ -477,7 +477,6 @@ impl Now {
         let experiment = store.get_local_experiment(&run.experiment_id)?;
         let settings = store
             .run_monitor_json(&run.experiment_id)?
-            .and_then(|raw| serde_json::from_str(&raw).ok())
             .unwrap_or(Value::Null);
         let looks = store.run_watch_looks(&run.id, JOURNAL)?;
         let weighed = looks
@@ -622,7 +621,7 @@ const RELAUNCH: &str = "You may cancel and relaunch on your own, or ask the user
 
 struct Instrumentation {
     chat: String,
-    settings: Option<String>,
+    settings: Option<Value>,
     problems: String,
 }
 
@@ -715,15 +714,10 @@ async fn instrumentation(
             .or(store.run_subscribers(&run.run.id)?.into_iter().next());
         let Some(chat) = chat else { return Ok(None) };
         let raw = store.run_monitor_json(&run.run.experiment_id)?;
-        let current: Value = raw
-            .as_deref()
-            .map(serde_json::from_str)
-            .transpose()?
-            .unwrap_or(Value::Null);
-        if current != run.settings {
+        if raw.as_ref().unwrap_or(&Value::Null) != &run.settings {
             return Ok(None);
         }
-        let patterns = super::view::stored_patterns(&run.run.experiment_id, raw.as_deref())?;
+        let patterns = super::view::stored_patterns(&run.run.experiment_id, raw.as_ref())?;
         let snapshot = super::monitor::checkpoint(&store, &run.run.id)?;
         (chat, raw, patterns, snapshot)
     };
@@ -1869,7 +1863,7 @@ fn due(store: &Store, state: &State, owned: &Owned, now: i64) -> Result<Vec<Plan
     for (run, _) in owned.runs.iter().filter(|(run, _)| !run.live()) {
         let ended_at = run.run.ended_at.unwrap_or(run.run.updated_at);
         let collected = now - ended_at >= paced_ms(TERMINAL_WAIT_S)
-            || !store.log_collection_pending(&run.run.id)?;
+            || !store.collection_pending(&run.run.id, crate::store::CollectionKind::Log)?;
         let rested = failed_at(run).is_none_or(|at| now - at >= gaps(&run.settings).0);
         if collected && rested {
             ended.push((ended_at, run));
@@ -2029,7 +2023,6 @@ fn chat_min_gap<'a>(store: &Store, runs: impl IntoIterator<Item = &'a StoredRun>
     for run in runs {
         let settings = store
             .run_monitor_json(&run.experiment_id)?
-            .and_then(|raw| serde_json::from_str(&raw).ok())
             .unwrap_or(Value::Null);
         gap = gap.max(gaps(&settings).0);
     }

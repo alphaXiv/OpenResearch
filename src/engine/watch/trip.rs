@@ -320,7 +320,7 @@ pub(super) async fn check(store: &std::sync::Mutex<Store>, seen: &mut Seen, run:
     }
     let config = super::lock(store).run_monitor_config(&run.run.id);
     let covered: BTreeSet<(&str, String)> = config
-        .and_then(|config| super::super::rules::frozen(&run.run.id, config.as_deref()))
+        .and_then(|config| super::super::rules::frozen(&run.run.id, config.as_ref()))
         .unwrap_or_default()
         .into_iter()
         .filter_map(|rule| match rule.when {
@@ -337,14 +337,12 @@ pub(super) async fn check(store: &std::sync::Mutex<Store>, seen: &mut Seen, run:
             .as_array()
             .is_some_and(|patterns| !patterns.is_empty())
     {
-        let patterns = super::super::view::stored_patterns(
-            &run.run.experiment_id,
-            Some(&run.settings.to_string()),
-        )
-        .and_then(|config| {
-            orx_signals::Patterns::compile(&config)
-                .map_err(|error| anyhow!("Pattern {}: {}", error.index + 1, error.reason))
-        });
+        let patterns =
+            super::super::view::stored_patterns(&run.run.experiment_id, Some(&run.settings))
+                .and_then(|config| {
+                    orx_signals::Patterns::compile(&config)
+                        .map_err(|error| anyhow!("Pattern {}: {}", error.index + 1, error.reason))
+                });
         match patterns {
             Ok(patterns) => Some(patterns),
             Err(error) => {

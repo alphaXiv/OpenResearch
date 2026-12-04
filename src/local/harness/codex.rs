@@ -2083,7 +2083,7 @@ pub(crate) fn reconcile_interrupted_items(
     settle_interrupted_parts(&mut message.parts);
     store
         .upsert_chat_message(&StoredChatMessage {
-            parts_json: serde_json::to_string(&message.parts).ok()?,
+            parts_json: serde_json::to_value(&message.parts).ok()?,
             ..stored
         })
         .ok()?;

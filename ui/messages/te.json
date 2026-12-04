@@ -353,7 +353,6 @@
   "agent_message_other_chat": "మరో చాట్",
   "agent_message_from": "{sender} నుండి:",
   "agent_message_openresearch": "OpenResearch",
-  "agent_message_runs_unmonitored": "ఈ రన్‌లతో సంబంధం తెగిపోయింది",
   "run_done_in": "{duration}లో పూర్తయింది",
   "run_failed_after": "{duration} తర్వాత విఫలమైంది",
   "chat_cited_message": "సందేశం {ref}",

@@ -353,7 +353,6 @@
   "agent_message_other_chat": "Inny czat",
   "agent_message_from": "od {sender}:",
   "agent_message_openresearch": "OpenResearch",
-  "agent_message_runs_unmonitored": "Utracono kontakt z tymi uruchomieniami",
   "run_done_in": "Gotowe w {duration}",
   "run_failed_after": "Niepowodzenie po {duration}",
   "chat_cited_message": "Wiadomość {ref}",

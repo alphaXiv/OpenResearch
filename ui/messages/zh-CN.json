@@ -353,7 +353,6 @@
   "agent_message_other_chat": "另一个对话",
   "agent_message_from": "来自 {sender}：",
   "agent_message_openresearch": "OpenResearch",
-  "agent_message_runs_unmonitored": "与这些运行失去联系",
   "run_done_in": "用时 {duration} 完成",
   "run_failed_after": "{duration} 后失败",
   "chat_cited_message": "消息 {ref}",

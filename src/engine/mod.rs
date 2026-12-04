@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use serde::Deserialize;
 use tokio::sync::OwnedMutexGuard;
 
 use crate::error::{anyhow, Result};
@@ -498,16 +499,14 @@ fn phase_of(run: &StoredRun) -> Result<Phase> {
 }
 
 pub fn is_engine_row(run: &StoredRun) -> bool {
-    serde_json::from_str::<serde_json::Value>(&run.backend_json)
-        .is_ok_and(|value| value["kind"] == "engine")
+    run.backend_json["kind"] == "engine"
 }
 
 pub fn handle_of(run: &StoredRun) -> Option<Handle> {
-    let value: serde_json::Value = serde_json::from_str(&run.backend_json).ok()?;
-    if value["kind"] == "engine" {
-        return serde_json::from_value(value.get("handle")?.clone()).ok();
+    if is_engine_row(run) {
+        return Handle::deserialize(run.backend_json.get("handle")?).ok();
     }
-    let descriptor = BackendDescriptor::parse(&run.backend_json).ok()?;
+    let descriptor = BackendDescriptor::from_value(&run.backend_json).ok()?;
     descriptor.job_id.is_some().then(|| Handle::Legacy {
         descriptor: Box::new(descriptor),
     })

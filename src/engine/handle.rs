@@ -52,7 +52,7 @@ pub fn backend_json(
     run_id: &str,
     handle: Option<&Handle>,
     metadata: &BackendDescriptor,
-) -> Result<String> {
+) -> Result<serde_json::Value> {
     let metadata = match handle {
         Some(Handle::Legacy { descriptor } | Handle::OpenResearch { descriptor }) => {
             descriptor.as_ref()
@@ -97,5 +97,5 @@ pub fn backend_json(
         value["handle"] = serde_json::to_value(handle)?;
     }
 
-    Ok(serde_json::to_string(&value)?)
+    Ok(value)
 }

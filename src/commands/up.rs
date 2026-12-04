@@ -1775,8 +1775,7 @@ struct ApiRun {
     #[serde(flatten)]
     run: crate::plane::Run,
     project_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    backend: Option<Value>,
+    backend: Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     command: Option<String>,
     lost_reason: Option<String>,
@@ -4058,7 +4057,7 @@ struct LogsQuery {
 async fn run_logs(Path(id): Path<String>, Query(q): Query<LogsQuery>) -> ApiResult {
     let store = Store::open()?;
     let run = store.get_run(&id)?.ok_or_else(|| not_found("run"))?;
-    let complete = is_terminal(&run.status) && !store.log_collection_pending(&id)?;
+    let complete = is_terminal(&run.status) && !store.collection_pending(&id, crate::store::CollectionKind::Log)?;
     let snapshot = crate::jobs::ssh::service::logs::read(
         &run.id,
         q.cursor.unwrap_or(0),

@@ -24,7 +24,8 @@ use crate::commands::up::api_v2::{Commands, KeptRange};
 use crate::error::{anyhow, bail, Result};
 use crate::jobs::ssh::SshTarget;
 use crate::store::{
-    LaunchSpec, RunNotice, Store, StoredRun, SubmittingRun, INCOMPLETE_SIGNAL_NOTICE,
+    CollectionKind, LaunchSpec, RunNotice, Store, StoredRun, SubmittingRun,
+    INCOMPLETE_SIGNAL_NOTICE,
 };
 use orx_host_proto::LogInfo;
 
@@ -547,7 +548,7 @@ impl Runtime {
         for run in store.list_engine_runs()? {
             needed.extend(box_of(&run));
         }
-        for run_id in store.pending_log_collections()? {
+        for run_id in store.pending_collections(CollectionKind::Log, false, i64::MAX)? {
             needed.extend(store.get_run(&run_id)?.as_ref().and_then(box_of));
         }
         retired.extend(store.engine_hosts()?.into_iter().map(|(alias, ..)| alias));
@@ -814,7 +815,8 @@ impl Runtime {
                     && local_exit
                     && self.engine.read_notify(backend, &run.id, true).await?
                 {
-                    self.store()?.finish_log_collection(&run.id)?;
+                    self.store()?
+                        .finish_collection(&run.id, CollectionKind::Log)?;
                 }
                 Ok::<_, crate::error::Error>(())
             };
@@ -825,23 +827,21 @@ impl Runtime {
     }
 
     async fn collect_pending(self: Arc<Self>) {
-        if let Err(error) = self
-            .store()
-            .and_then(|store| store.retry_log_collections_now(None))
-        {
-            eprintln!("orx up: log collection: {error:#}");
-        }
-        if let Err(error) = self
-            .store()
-            .and_then(|store| store.retry_signal_collections_now(None))
-        {
-            eprintln!("orx up: signal collection: {error:#}");
+        for kind in CollectionKind::ALL {
+            if let Err(error) = self
+                .store()
+                .and_then(|store| store.retry_collections_now(kind, None))
+            {
+                eprintln!("orx up: {} collection: {error:#}", kind.as_str());
+            }
         }
         let mut events = self.engine.bus.subscribe();
         loop {
             let due = self.store().and_then(|store| {
-                let mut due = store.due_log_collections(10)?;
-                due.extend(store.pending_signal_collections(true, 10)?);
+                let mut due = Vec::new();
+                for kind in CollectionKind::ALL {
+                    due.extend(store.pending_collections(kind, true, 10)?);
+                }
                 due.sort();
                 due.dedup();
                 Ok(due)
@@ -859,7 +859,9 @@ impl Runtime {
                     if full
                         && self
                             .store()
-                            .and_then(|store| store.due_log_collections(10))
+                            .and_then(|store| {
+                                store.pending_collections(CollectionKind::Log, true, 10)
+                            })
                             .is_ok_and(|next| due.iter().any(|id| !next.contains(id)))
                     {
                         continue;
@@ -895,8 +897,9 @@ impl Runtime {
         let collected = async {
             let Some(handle) = handle_of(&run) else {
                 let store = self.store()?;
-                store.finish_signal_collection(run_id)?;
-                store.finish_log_collection(run_id)?;
+                for kind in CollectionKind::ALL {
+                    store.finish_collection(run_id, kind)?;
+                }
                 if store.signal_refold_ready(run_id)? {
                     store.finish_signal_refold(run_id, &store.run_patterns(run_id)?)?;
                 }
@@ -924,8 +927,13 @@ impl Runtime {
                 }
                 self.store()?.checkpoint_log_collection(run_id)?;
             }
-            let signals_pending = self.store()?.signal_collection_pending(run_id)?;
-            if self.store()?.log_collection_pending(run_id)? {
+            let signals_pending = self
+                .store()?
+                .collection_pending(run_id, CollectionKind::Signal)?;
+            if self
+                .store()?
+                .collection_pending(run_id, CollectionKind::Log)?
+            {
                 if signals_pending {
                     let deadline = tokio::time::Instant::now() + crate::config::paced(EARLY_COLLECTION_BUDGET);
                     let attempt = self.drive_signals(backend.as_ref(), &run, false, &SignalHost::Has, data_as_of, deadline);
@@ -945,7 +953,7 @@ impl Runtime {
                 {
                     let store = self.store()?;
                     let tx = store.begin_immediate()?;
-                    store.finish_log_collection(run_id)?;
+                    store.finish_collection(run_id, CollectionKind::Log)?;
                     store.queue_finished_remote_cleanup(run_id)?;
                     tx.commit()?;
                 }
@@ -964,8 +972,12 @@ impl Runtime {
         if let Err(error) = &collected {
             let error = format!("{error:#}");
             if !refold
-                && self.store()?.log_collection_pending(run_id)?
-                && self.store()?.defer_log_collection(run_id, &error)?
+                && self
+                    .store()?
+                    .collection_pending(run_id, CollectionKind::Log)?
+                && self
+                    .store()?
+                    .defer_collection(run_id, CollectionKind::Log, Some(&error))?
             {
                 let body = format!(
                     "[orx] Run `{run_id}`'s output collection could not finish ({error}). orx keeps retrying hourly, and at once when its host reconnects."
@@ -974,7 +986,8 @@ impl Runtime {
             }
         }
         if !refold && self.store()?.signal_refold_ready(run_id)? {
-            self.store()?.retry_signal_collections_now(Some(run_id))?;
+            self.store()?
+                .retry_collections_now(CollectionKind::Signal, Some(run_id))?;
             self.collect_now.notify_one();
         }
         self.engine
@@ -1025,7 +1038,8 @@ impl Runtime {
         let reason = match pass.await {
             Ok(Some(true)) => None,
             Ok(Some(false)) => {
-                self.store()?.retry_signal_collections_now(Some(&run.id))?;
+                self.store()?
+                    .retry_collections_now(CollectionKind::Signal, Some(&run.id))?;
                 self.collect_now.notify_one();
                 return Ok(());
             }
@@ -1040,7 +1054,8 @@ impl Runtime {
                     if store.run_patterns(&run.id)? != config {
                         return Ok(());
                     }
-                    let notify = store.defer_signal_collection(&run.id)?;
+                    let notify =
+                        store.defer_collection(&run.id, CollectionKind::Signal, None)?;
                     tx.commit()?;
                     notify
                 };
@@ -1180,7 +1195,8 @@ impl Runtime {
         };
         let cause = match next {
             SignalNext::AskHost | SignalNext::FoldKept => {
-                self.store()?.retry_signal_collections_now(Some(&run.id))?;
+                self.store()?
+                    .retry_collections_now(CollectionKind::Signal, Some(&run.id))?;
                 self.collect_now.notify_one();
                 return Ok(());
             }
@@ -1210,14 +1226,17 @@ impl Runtime {
         }
         let store = self.store()?;
         let tx = store.begin_immediate()?;
-        store.finish_signal_collection(&run.id)?;
+        store.finish_collection(&run.id, CollectionKind::Signal)?;
         store.queue_finished_remote_cleanup(&run.id)?;
         tx.commit()?;
         Ok(())
     }
 
     fn defer_signals(&self, run: &WatchedRun, cause: &str) -> Result<()> {
-        if self.store()?.defer_signal_collection(&run.id)? {
+        if self
+            .store()?
+            .defer_collection(&run.id, CollectionKind::Signal, None)?
+        {
             let host = match Key::of_handle(&run.handle) {
                 Ok(Key::Ssh { host, .. } | Key::Slurm { host, .. }) => host,
                 Ok(Key::Local) => "this computer".into(),
@@ -1277,8 +1296,10 @@ impl Runtime {
 
     fn host_returned(&self, alias: &str, root: &str) -> Result<()> {
         let store = self.store()?;
-        let mut pending = store.pending_log_collections()?;
-        pending.extend(store.pending_signal_collections(false, usize::MAX / 2)?);
+        let mut pending = Vec::new();
+        for kind in CollectionKind::ALL {
+            pending.extend(store.pending_collections(kind, false, i64::MAX)?);
+        }
         pending.sort();
         pending.dedup();
         for run_id in pending {
@@ -1294,8 +1315,9 @@ impl Runtime {
                         }),
                 });
             if on_host {
-                store.retry_log_collections_now(Some(&run_id))?;
-                store.retry_signal_collections_now(Some(&run_id))?;
+                for kind in CollectionKind::ALL {
+                    store.retry_collections_now(kind, Some(&run_id))?;
+                }
                 self.collect_now.notify_one();
             }
         }
@@ -1531,14 +1553,11 @@ impl Commands for Runtime {
                 commit_sha: Some(&submission.source.revision),
                 chat_session_id: chat_session.as_deref(),
                 spec_digest: &digest,
-                monitor_config: submission.monitor_config.as_deref(),
+                monitor_config: submission.monitor_config.as_ref(),
                 launch: &submission.launch,
+                telemetry_identity: submission.telemetry_identity.as_ref(),
+                telemetry_report: submission.telemetry_report.as_ref(),
             })?;
-            self.store()?.reserve_run_telemetry(
-                &submission.run_id,
-                submission.telemetry_identity.as_ref(),
-                submission.telemetry_report.as_ref(),
-            )?;
             drop(admission);
             let _ = durable.send(());
             self.engine

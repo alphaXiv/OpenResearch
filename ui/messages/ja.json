@@ -353,7 +353,6 @@
   "agent_message_other_chat": "別のチャット",
   "agent_message_from": "{sender} から：",
   "agent_message_openresearch": "OpenResearch",
-  "agent_message_runs_unmonitored": "これらの実行との接続が切れました",
   "run_done_in": "{duration}で完了",
   "run_failed_after": "{duration}後に失敗",
   "chat_cited_message": "メッセージ {ref}",

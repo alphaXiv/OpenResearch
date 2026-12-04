@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { FAKE_AGENT } from '../src/orx.ts'
@@ -8,7 +8,7 @@ import { expect, test } from '../src/test.ts'
 
 const fixture = path.join(import.meta.dirname, '../fixtures/orx-0.2.32.sql')
 
-function seedLegacyStore(root: string) {
+function seedLegacyStore(root: string, change = '') {
   const home = path.join(root, 'home')
   const repo = path.join(home, 'projects', 'imported')
   mkdirSync(repo, { recursive: true })
@@ -19,7 +19,7 @@ function seedLegacyStore(root: string) {
   mkdirSync(data, { recursive: true, mode: 0o700 })
   const sql = readFileSync(fixture, 'utf8').replaceAll('@ROOT@', root).replaceAll('@NODE@', process.execPath).replaceAll('@AGENT@', FAKE_AGENT)
   const db = new DatabaseSync(path.join(data, 'orx.db'))
-  db.exec(sql)
+  db.exec(sql + change)
   db.close()
   return digest(path.join(data, 'orx.db'))
 }
@@ -57,3 +57,30 @@ test('projects, chats, runs and an unfinished turn survive the move from orx.db 
   expect(search.hits.map((hit: { sessionId: string }) => hit.sessionId)).toContain('chat_5fea1b94-19f7-4556-be95-35bd67d5a110')
   expect(digest(legacy)).toBe(seeded)
 })
+
+for (const [title, change, refusal] of [
+  [
+    'an orx.db older than 0.2.32 is refused and left alone',
+    'PRAGMA user_version = 1;',
+    (legacy: string) =>
+      `${legacy} was last updated by an orx older than 0.2.32 (schema version 1), and this version of orx imports only what orx 0.2.32 writes (schema version 2). Install orx 0.2.32, start it once so it updates ${legacy}, then start this version again. ${legacy} has not been changed.`,
+  ],
+  [
+    'an orx.db newer than 0.2.32 is refused and left alone',
+    "UPDATE store_metadata SET value = 2 WHERE key = 'min_reader_version';",
+    (legacy: string) =>
+      `${legacy} was written by an orx newer than 0.2.32 (schema version 2, minimum reader version 2), and this version of orx imports only what orx 0.2.32 writes (schema version 2). Update orx, then start it again. ${legacy} has not been changed.`,
+  ],
+] as const) {
+  test(title, async ({ launchOrx }) => {
+    let root = ''
+    let seeded = ''
+    await expect(launchOrx({ seed: (dir) => void (seeded = seedLegacyStore((root = dir), change)) })).rejects.toThrow('orx up exited (1) before serving')
+    const data = path.join(root, 'home', '.local', 'share', 'openresearch')
+    const legacy = path.join(data, 'orx.db')
+    await expect.poll(() => readFileSync(path.join(root, 'orx.log'), 'utf8').trimEnd().split('\n').at(-1)).toBe(refusal(legacy))
+    expect(digest(legacy)).toBe(seeded)
+    expect(existsSync(path.join(data, 'store.db'))).toBe(false)
+    rmSync(root, { recursive: true, force: true })
+  })
+}

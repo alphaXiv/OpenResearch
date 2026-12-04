@@ -290,7 +290,7 @@ pub trait ComputeBackend: Send + Sync {
 }
 
 pub fn remove_hf_staging(run: &StoredRun) -> Result<()> {
-    let descriptor = BackendDescriptor::parse(&run.backend_json)?;
+    let descriptor = BackendDescriptor::from_value(&run.backend_json)?;
     if !matches!(descriptor.kind.as_str(), "hf_job" | "engine") {
         return Ok(());
     }
@@ -760,9 +760,9 @@ pub struct Submission {
     pub source: SourceSnapshot,
     pub command: String,
     pub launch: LaunchSpec,
-    pub monitor_config: Option<String>,
+    pub monitor_config: Option<serde_json::Value>,
     pub telemetry_identity: Option<crate::store::InvocationIdentity>,
-    pub telemetry_report: Option<(String, serde_json::Value)>,
+    pub telemetry_report: Option<serde_json::Value>,
 }
 
 pub async fn submit<F, Fut>(args: &crate::ExpRunArgs, insert: F) -> Result<String>
@@ -834,7 +834,8 @@ where
                 ),
             )
         })
-        .flatten();
+        .flatten()
+        .map(|(_, payload)| payload);
 
     let dir = crate::store::data_dir().join("submission-locks");
     std::fs::create_dir_all(&dir)?;
@@ -867,7 +868,7 @@ where
         .as_i64()
         .is_some_and(|seconds| seconds > 0);
     let monitor_config =
-        crate::engine::rules::freeze(&experiment.id, settings.as_deref(), has_time_limit)?;
+        crate::engine::rules::freeze(&experiment.id, settings.as_ref(), has_time_limit)?;
     let branch = experiment.branch_name.clone();
     insert(Submission {
         run_id: run_id.clone(),

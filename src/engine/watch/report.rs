@@ -792,21 +792,10 @@ fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Resul
                     || message.completed_at.is_some_and(|at| at > since)
                     || message.completed_at.is_none() && Some(&message.id) == last.as_ref()
             })
-            .filter_map(|message| {
-                let mut parts: Value = match serde_json::from_str(&message.parts_json) {
-                    Ok(parts) => parts,
-                    Err(error) => {
-                        eprintln!(
-                            "orx up: report: chat {}: leaving out message {}, whose parts don't parse: {error}",
-                            chat.id, message.id
-                        );
-                        return None;
-                    }
-                };
-                digest::scrub(&mut parts, &mut |_| {});
+            .map(|message| {
                 let mut message = message.clone();
-                message.parts_json = parts.to_string();
-                Some(message)
+                digest::scrub(&mut message.parts_json, &mut |_| {});
+                message
             })
             .collect();
         let conversation = crate::local::chat::handoff::snapshot(&fresh, CONVERSATION_BYTES);

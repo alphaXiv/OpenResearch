@@ -353,7 +353,6 @@
   "agent_message_other_chat": "दूसरी चैट",
   "agent_message_from": "{sender} से:",
   "agent_message_openresearch": "OpenResearch",
-  "agent_message_runs_unmonitored": "इन रन से संपर्क टूट गया",
   "run_done_in": "{duration} में पूरा हुआ",
   "run_failed_after": "{duration} बाद विफल हुआ",
   "chat_cited_message": "संदेश {ref}",

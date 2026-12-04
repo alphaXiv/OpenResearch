@@ -353,7 +353,6 @@
   "agent_message_other_chat": "گفت‌وگوی دیگر",
   "agent_message_from": "از {sender}:",
   "agent_message_openresearch": "OpenResearch",
-  "agent_message_runs_unmonitored": "ارتباط با این اجراها قطع شد",
   "run_done_in": "در {duration} انجام شد",
   "run_failed_after": "پس از {duration} ناموفق شد",
   "chat_cited_message": "پیام {ref}",

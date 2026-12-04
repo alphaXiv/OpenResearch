@@ -1126,34 +1126,24 @@ pub(crate) fn markup(tree: &Value) -> String {
     lines.join("\n") + "\n"
 }
 
-pub(crate) fn etag(raw: Option<&str>) -> String {
+pub(crate) fn etag(raw: Option<&Value>) -> String {
     use sha2::{Digest, Sha256};
-    let digest = Sha256::digest(raw.unwrap_or_default().as_bytes());
+    let digest = Sha256::digest(raw.map(Value::to_string).unwrap_or_default().as_bytes());
     format!("\"{}\"", &format!("{digest:x}")[..16])
 }
 
-pub(crate) fn stored(experiment: &str, raw: Option<&str>) -> crate::error::Result<Option<String>> {
-    let Some(raw) = raw else {
-        return Ok(None);
-    };
-    let settings: Value = serde_json::from_str(raw).map_err(|error| {
-        crate::error::anyhow!("Experiment {experiment}'s run view settings are unreadable: {error}")
-    })?;
-    Ok(settings["view"].as_str().map(str::to_owned))
+pub(crate) fn stored(raw: Option<&Value>) -> Option<String> {
+    raw?["view"].as_str().map(str::to_owned)
 }
 
 pub(crate) fn stored_patterns(
     experiment: &str,
-    raw: Option<&str>,
+    raw: Option<&Value>,
 ) -> crate::error::Result<orx_signals::Config> {
-    let Some(raw) = raw else {
+    let Some(patterns) = raw.and_then(|settings| settings.get("patterns")) else {
         return Ok(orx_signals::Config::default());
     };
-    let settings: Value = serde_json::from_str(raw).map_err(|error| {
-        crate::error::anyhow!("Experiment {experiment}'s run view settings are unreadable: {error}")
-    })?;
-    let patterns = serde_json::from_value(settings.get("patterns").cloned().unwrap_or(json!([])))
-        .map_err(|error| {
+    let patterns = serde_json::from_value(patterns.clone()).map_err(|error| {
         crate::error::anyhow!("Experiment {experiment}'s patterns are unreadable: {error}")
     })?;
     Ok(orx_signals::Config {
@@ -1164,15 +1154,9 @@ pub(crate) fn stored_patterns(
 
 pub(crate) fn stored_plan(
     experiment: &str,
-    raw: Option<&str>,
+    raw: Option<&Value>,
 ) -> crate::error::Result<Vec<orx_signals::Stage>> {
-    let Some(raw) = raw else {
-        return Ok(Vec::new());
-    };
-    let settings: Value = serde_json::from_str(raw).map_err(|error| {
-        crate::error::anyhow!("Experiment {experiment}'s run view settings are unreadable: {error}")
-    })?;
-    match settings.get("plan") {
+    match raw.and_then(|settings| settings.get("plan")) {
         None => Ok(Vec::new()),
         Some(plan) => orx_signals::plan(plan, false).map_err(|error| {
             crate::error::anyhow!("Experiment {experiment}'s plan is unreadable: {error}")
@@ -1476,18 +1460,15 @@ fn experiment_of(
 pub(crate) fn described(store: &crate::store::Store, id: &str) -> Result<Value, Refusal> {
     experiment_of(store, id)?;
     let raw = store.run_monitor_json(id)?;
-    let mut described = view_of(store, id, raw.as_deref())?;
-    described["patterns"] = json!(stored_patterns(id, raw.as_deref())?.patterns);
-    described["plan"] = json!(stored_plan(id, raw.as_deref())?);
-    let rules = super::rules::stored(id, raw.as_deref())?;
+    let mut described = view_of(store, id, raw.as_ref())?;
+    described["patterns"] = json!(stored_patterns(id, raw.as_ref())?.patterns);
+    described["plan"] = json!(stored_plan(id, raw.as_ref())?);
+    let rules = super::rules::stored(id, raw.as_ref())?;
     described["rules"] = json!(rules
         .iter()
         .map(super::rules::Rule::json)
         .collect::<Vec<_>>());
-    let settings: Value = raw
-        .as_deref()
-        .and_then(|raw| serde_json::from_str(raw).ok())
-        .unwrap_or(Value::Null);
+    let settings = raw.unwrap_or(Value::Null);
     for key in ["brief", "watch"] {
         if settings[key].is_object() {
             described[key] = settings[key].clone();
@@ -1496,9 +1477,9 @@ pub(crate) fn described(store: &crate::store::Store, id: &str) -> Result<Value, 
     Ok(described)
 }
 
-fn view_of(store: &crate::store::Store, id: &str, raw: Option<&str>) -> Result<Value, Refusal> {
+fn view_of(store: &crate::store::Store, id: &str, raw: Option<&Value>) -> Result<Value, Refusal> {
     let etag = etag(raw);
-    if let Some(markup) = stored(id, raw)? {
+    if let Some(markup) = stored(raw) {
         let tree = compile(&markup)
             .map_err(|problem| {
                 Refusal::Failed(problem.text(
@@ -1596,10 +1577,10 @@ pub(crate) fn set(
         None => Config::default(),
     };
     let saved = store.patch_run_monitor_json(id, expected, |raw| {
-        let mut settings = match raw.map(serde_json::from_str::<Value>).transpose() {
-            Ok(Some(Value::Object(settings))) => settings,
-            Ok(None) => Map::new(),
-            Ok(Some(_)) | Err(_) => {
+        let mut settings = match raw {
+            Some(Value::Object(settings)) => settings.clone(),
+            None => Map::new(),
+            Some(_) => {
                 return Err(crate::error::anyhow!(
                     "Experiment {id}'s run view settings are unreadable; they are left as they are"
                 ))
@@ -1641,15 +1622,14 @@ pub(crate) fn set(
                 None => {}
             }
         }
-        Ok(Value::Object(settings).to_string())
+        Ok(Value::Object(settings))
     })?;
     let Some(saved) = saved else {
         return Err(Refusal::Changed(format!(
             "Experiment {id} changed while saving its view. Run `orx exp view get {id}` and retry."
         )));
     };
-    let mut settings: Map<String, Value> =
-        serde_json::from_str(&saved).expect("saved run settings serialize a JSON object");
+    let mut settings = saved.as_object().cloned().unwrap_or_default();
     let markup = settings.get("view").and_then(Value::as_str);
     let mut answer = json!({
         "markup": markup,
@@ -1681,7 +1661,7 @@ pub(crate) fn check(
 ) -> Result<Value, Refusal> {
     let row = crate::local::resolve::resolve_run(store, run)?;
     let experiment = &row.experiment_id;
-    let saved = stored(experiment, store.run_monitor_json(experiment)?.as_deref())?;
+    let saved = stored(store.run_monitor_json(experiment)?.as_ref());
     let (markup, name, fix) = match markup {
         Some(markup) => (
             Some(markup.to_owned()),

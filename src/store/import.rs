@@ -1,5 +1,3 @@
-mod legacy;
-
 use std::path::{Path, PathBuf};
 
 use diesel::connection::SimpleConnection;
@@ -7,10 +5,15 @@ use diesel::dsl::sql;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Nullable, Text};
 
-use super::open::{connect, migrate, Store, LEGACY_STORE_FILE, STORE_FILE};
+use super::open::{
+    connect, establish, migrate, read_only_uri, Store, LEGACY_STORE_FILE, STORE_FILE,
+};
 use super::schema::runs;
 use super::{now_ms, TERMINAL};
-use crate::error::{anyhow, Context, Result};
+use crate::error::{anyhow, bail, Context, Result};
+
+const LAST_LEGACY_VERSION: &str = "0.2.32";
+const LAST_LEGACY_SCHEMA: i64 = 2;
 
 const LEGACY_RUN_LOST: &str = "This run was started by orx 0.2.x. This version of orx \
      no longer watches the supervisors 0.2.x left behind, so it cannot tell how the run ended. \
@@ -60,45 +63,90 @@ pub(super) fn prepare(dir: &Path) -> Result<()> {
     {
         return Ok(());
     }
-    let copy = dir.join(format!("{LEGACY_STORE_FILE}.import"));
+    let source = read_only_uri(&legacy)?;
+    require_last_schema(&legacy, &source)?;
     let importing = dir.join(format!("{STORE_FILE}.import"));
-    remove_with_sidecars(&copy)?;
     remove_with_sidecars(&importing)?;
-    copy_legacy(&legacy, &copy)?;
-    let imported = (|| -> Result<()> {
-        legacy::upgrade(&rusqlite::Connection::open(&copy)?)?;
-        transfer(dir, &copy, &importing)?;
-        std::fs::rename(&importing, &store).with_context(|| {
-            format!(
-                "Could not move {} to {}",
-                importing.display(),
-                store.display()
-            )
+    let imported = transfer(dir, &source, &importing)
+        .and_then(|()| {
+            std::fs::rename(&importing, &store).with_context(|| {
+                format!(
+                    "Could not move {} to {}",
+                    importing.display(),
+                    store.display()
+                )
+            })
         })
-    })()
-    .with_context(|| {
-        format!(
-            "Could not import {} into {}. {} is unchanged; start orx again to retry the import.",
-            legacy.display(),
-            store.display(),
-            legacy.display()
-        )
-    });
-    let cleaned = remove_with_sidecars(&copy).and(remove_with_sidecars(&importing));
+        .map_err(|error| {
+            anyhow!(
+                "Could not import {} into {}, and {} is unchanged. Start orx again to retry \
+                 the import. The error was: {error:#}",
+                legacy.display(),
+                store.display(),
+                legacy.display()
+            )
+        });
+    let cleaned = remove_with_sidecars(&importing);
     imported?;
     cleaned
 }
 
-fn copy_legacy(legacy: &Path, copy: &Path) -> Result<()> {
-    let source =
-        rusqlite::Connection::open_with_flags(legacy, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .with_context(|| format!("Could not open {}", legacy.display()))?;
-    source.busy_timeout(super::open::BUSY_TIMEOUT)?;
-    let mut target = rusqlite::Connection::open(copy)
-        .with_context(|| format!("Could not create {}", copy.display()))?;
-    rusqlite::backup::Backup::new(&source, &mut target)?
-        .run_to_completion(256, std::time::Duration::ZERO, None)
-        .with_context(|| format!("Could not copy {}", legacy.display()))?;
+#[derive(QueryableByName)]
+struct UserVersion {
+    #[diesel(sql_type = BigInt)]
+    user_version: i64,
+}
+
+fn require_last_schema(legacy: &Path, source: &str) -> Result<()> {
+    let unread = |error: diesel::result::Error| {
+        anyhow!(
+            "Could not read {}, so it was not imported: {error}",
+            legacy.display()
+        )
+    };
+    let mut conn = establish(source, legacy)?;
+    let version = diesel::sql_query("PRAGMA user_version")
+        .get_result::<UserVersion>(&mut conn)
+        .map_err(unread)?
+        .user_version;
+    let complete: bool = diesel::select(sql::<Bool>(
+        "EXISTS (SELECT 1 FROM pragma_table_info('ui_state') WHERE name = 'machine_names')",
+    ))
+    .get_result(&mut conn)
+    .map_err(unread)?;
+    let reader: Option<i64> = if complete {
+        diesel::select(sql::<Nullable<BigInt>>(
+            "(SELECT value FROM store_metadata WHERE key = 'min_reader_version')",
+        ))
+        .get_result(&mut conn)
+        .map_err(unread)?
+    } else {
+        None
+    };
+    let path = legacy.display();
+    if version > LAST_LEGACY_SCHEMA || reader.is_some_and(|reader| reader > 1) {
+        bail!(
+            "{path} was written by an orx newer than {LAST_LEGACY_VERSION} (schema version \
+             {version}, minimum reader version {}), and this version of orx imports only what \
+             orx {LAST_LEGACY_VERSION} writes (schema version {LAST_LEGACY_SCHEMA}). Update orx, \
+             then start it again. {path} has not been changed.",
+            reader.unwrap_or(1)
+        );
+    }
+    if version < LAST_LEGACY_SCHEMA || !complete {
+        let missing = if complete {
+            ""
+        } else {
+            ", without the ui_state.machine_names column"
+        };
+        bail!(
+            "{path} was last updated by an orx older than {LAST_LEGACY_VERSION} (schema version \
+             {version}{missing}), and this version of orx imports only what orx \
+             {LAST_LEGACY_VERSION} writes (schema version {LAST_LEGACY_SCHEMA}). Install orx \
+             {LAST_LEGACY_VERSION}, start it once so it updates {path}, then start this version \
+             again. {path} has not been changed."
+        );
+    }
     Ok(())
 }
 
@@ -349,25 +397,12 @@ INSERT INTO swarm_run_posts SELECT swarm_id, run_id, phase, post_id
 FROM legacy.swarm_run_posts WHERE swarm_id IN (SELECT id FROM swarms);
 ";
 
-#[derive(QueryableByName)]
-struct Wakeup {
-    #[diesel(sql_type = Text)]
-    run_id: String,
-    #[diesel(sql_type = Text)]
-    chat_session_id: String,
-    #[diesel(sql_type = BigInt)]
-    requested_at: i64,
-}
-
-fn transfer(dir: &Path, copy: &Path, importing: &Path) -> Result<()> {
+fn transfer(dir: &Path, source: &str, importing: &Path) -> Result<()> {
     let mut conn = connect(importing)?;
     migrate(&mut conn, importing)?;
     conn.batch_execute("PRAGMA foreign_keys = OFF")?;
     diesel::sql_query("ATTACH DATABASE ? AS legacy")
-        .bind::<Text, _>(
-            copy.to_str()
-                .ok_or_else(|| anyhow!("{} is not valid UTF-8", copy.display()))?,
-        )
+        .bind::<Text, _>(source)
         .execute(&mut conn)?;
     let json = regex::Regex::new(r"@json\(([\w.]+)(?:, ('[^']*'))?\)")?;
     let transfer_sql = json.replace_all(TRANSFER_SQL, |found: &regex::Captures| {
@@ -382,7 +417,7 @@ fn transfer(dir: &Path, copy: &Path, importing: &Path) -> Result<()> {
     let store = Store::wrap(conn, dir.to_path_buf());
     let tx = store.begin_immediate()?;
     store.conn().batch_execute(&transfer_sql)?;
-    let mut finished: Vec<String> = diesel::update(
+    let lost: Vec<String> = diesel::update(
         runs::table
             .filter(runs::status.eq_any(["submitting", "starting", "running"]))
             .filter(sql::<Bool>(
@@ -399,26 +434,10 @@ fn transfer(dir: &Path, copy: &Path, importing: &Path) -> Result<()> {
     ))
     .returning(runs::id)
     .get_results(&mut *store.conn())?;
-    let wakeups: Vec<Wakeup> = diesel::sql_query(
-        "SELECT run_id, chat_session_id, requested_at FROM legacy.chat_run_wakeups
-         WHERE engine_migrated = 0 AND state IN ('pending', 'claimed')
-           AND run_id IN (SELECT id FROM runs)
-           AND chat_session_id IN (SELECT id FROM chat_sessions)",
-    )
-    .load(&mut *store.conn())?;
-    for wakeup in wakeups {
-        store.subscribe_run(&wakeup.run_id, &wakeup.chat_session_id, wakeup.requested_at)?;
-        finished.push(wakeup.run_id);
-    }
-    finished.sort();
-    finished.dedup();
-    for run_id in finished {
+    for run_id in lost {
         let Some(run) = store.get_run(&run_id)? else {
             continue;
         };
-        if !matches!(run.status.as_str(), "done" | "failed" | "lost") {
-            continue;
-        }
         let body = store.terminal_notice_body(&run)?;
         for chat in store.run_subscribers(&run.id)? {
             store.insert_run_notice(&run.id, &chat, TERMINAL, TERMINAL, &body, now)?;

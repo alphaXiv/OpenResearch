@@ -353,7 +353,6 @@
   "agent_message_other_chat": "محادثة أخرى",
   "agent_message_from": "من {sender}:",
   "agent_message_openresearch": "OpenResearch",
-  "agent_message_runs_unmonitored": "انقطع الاتصال بعمليات التشغيل هذه",
   "run_done_in": "اكتمل خلال {duration}",
   "run_failed_after": "فشل بعد {duration}",
   "chat_cited_message": "الرسالة {ref}",
