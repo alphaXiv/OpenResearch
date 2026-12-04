@@ -944,21 +944,6 @@ fn run_attribution(
     })
 }
 
-pub(crate) fn supervised_ssh_needed(
-    runs: &[StoredRun],
-    host: &str,
-    held: impl Fn(&str) -> bool,
-) -> bool {
-    runs.iter().any(|run| {
-        !crate::local::is_terminal(&run.status)
-            && !held(&run.id)
-            && BackendDescriptor::parse(&run.backend_json).is_ok_and(|descriptor| {
-                matches!(descriptor.kind.as_str(), "ssh_job" | "slurm_job")
-                    && descriptor.namespace.as_deref() == Some(host)
-            })
-    })
-}
-
 fn not_ready(detail: impl Into<String>) -> Preflight {
     Preflight {
         ready: false,

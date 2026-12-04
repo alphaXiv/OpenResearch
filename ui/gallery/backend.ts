@@ -53,7 +53,7 @@ function experiments(specimen: Specimen): Experiment[] {
 function hosts(specimen: Specimen): EngineHost[] {
   return specimen.retryHost ? [{
     alias: "lab-gpu", root: "/runs", class: "key", status: "backoff",
-    connectRequired: false, sinceMs: now - 4 * 60_000, nextRetryMs: now + 2 * 60_000,
+    sinceMs: now - 4 * 60_000, nextRetryMs: now + 2 * 60_000,
     cause: "The SSH connection timed out.",
   }] : [];
 }

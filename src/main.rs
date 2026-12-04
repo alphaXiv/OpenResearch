@@ -1328,12 +1328,6 @@ async fn run_cli() {
         }
         return;
     }
-    if std::env::var_os("ORX_SSH_ASKPASS_ENDPOINT").is_some() {
-        if jobs::ssh::service::askpass().await.is_err() {
-            std::process::exit(1);
-        }
-        return;
-    }
     if std::env::args().nth(1).as_deref() == Some("ssh-service") {
         let result = if std::env::args().nth(2).as_deref() == Some("stop") {
             jobs::ssh::service::shutdown_idle().await

@@ -176,10 +176,6 @@ impl Store {
         Ok(Self::wrap(conn, dir))
     }
 
-    pub fn begin(&self) -> Result<Transaction<'_>> {
-        self.begin_immediate()
-    }
-
     pub fn begin_immediate(&self) -> Result<Transaction<'_>> {
         let mut conn = self.conn();
         let depth = AnsiTransactionManager::transaction_manager_status_mut(&mut *conn)
@@ -197,7 +193,7 @@ impl Store {
 
     pub(crate) fn relocate_project_paths(&self, paths: &[(String, String)]) -> Result<()> {
         use super::schema::local_projects;
-        let tx = self.begin()?;
+        let tx = self.begin_immediate()?;
         for (old, new) in paths {
             diesel::update(local_projects::table.filter(local_projects::repo_path.eq(old)))
                 .set(local_projects::repo_path.eq(new))

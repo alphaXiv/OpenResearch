@@ -10,17 +10,8 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot, watch, Mutex, Semaphore};
 
-use super::{state, wire, Endpoint};
+use super::{state, wire};
 use crate::error::{anyhow, Result};
-
-#[cfg(windows)]
-struct AskpassBridge(std::path::PathBuf);
-#[cfg(windows)]
-impl Drop for AskpassBridge {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
 
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value>>>>>;
 
@@ -106,13 +97,8 @@ impl Session {
     }
 }
 
-pub(super) async fn connect(
-    resolved: &state::Resolved,
-    interactive: Option<(&Endpoint, &str)>,
-) -> Result<Arc<Session>> {
+pub(super) async fn connect(resolved: &state::Resolved) -> Result<Arc<Session>> {
     state::validate_configuration(resolved).await?;
-    #[cfg(windows)]
-    let mut _bridge = None;
     let mut command = crate::process::tokio_command("ssh");
     command.env("ORX_SSH_PROBE", "1");
     if let Some(agent) = &resolved.target.auth_agent {
@@ -143,29 +129,10 @@ pub(super) async fn connect(
                 );
         }
         #[cfg(windows)]
-        {
-            let (endpoint, attempt) = interactive.ok_or_else(|| {
-                anyhow!(
-                    "SSH disconnected. Use Connect to authenticate; background login is disabled."
-                )
-            })?;
-            let path = state::root().join(format!("auth-{attempt}.json"));
-            crate::local::git::atomic_write_with_mode(
-                &path,
-                &serde_json::to_vec(&json!({"endpoint":endpoint, "attempt":attempt}))?,
-                Some(0o600),
-            )?;
-            _bridge = Some(AskpassBridge(path.clone()));
-            command
-                .args(["-oBatchMode=no", "-oControlPath=none"])
-                .env("SSH_ASKPASS", crate::paths::spawnable_exe()?)
-                .env("SSH_ASKPASS_REQUIRE", "force")
-                .env("DISPLAY", "orx-ssh-connect")
-                .env("ORX_SSH_ASKPASS_ENDPOINT", path);
-        }
+        return Err(anyhow!(
+            "SSH disconnected. Use Connect to authenticate; background login is disabled."
+        ));
     }
-    #[cfg(not(windows))]
-    let _ = interactive;
     let source = include_str!("../helper.py");
     let bootstrap = format!(
         "import sys; exec(compile(sys.stdin.buffer.read({}), '<orx-ssh-helper>', 'exec'))",
@@ -215,7 +182,7 @@ pub(super) async fn connect(
         }
     });
     let handshake = tokio::time::timeout(
-        Duration::from_secs(if interactive.is_some() { 300 } else { 20 }),
+        Duration::from_secs(20),
         async {
             stdin.write_all(source.as_bytes()).await?;
             stdin.flush().await?;

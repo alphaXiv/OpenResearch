@@ -320,7 +320,6 @@ export interface EngineHost {
   root: string;
   status: HostStatus;
   class: "key" | "interactive" | null;
-  connectRequired: boolean;
   sinceMs: number;
   nextRetryMs: number | null;
   cause: string | null;

@@ -1,6 +1,6 @@
 # The dashboard
 
-`orx up` is the long-lived web server behind the dashboard, with a React app in front of it. The app's API has no accounts and no login, so its safety rests on who can reach it. The server is also one writer among many: CLI commands, agents and supervisors change the same store while it runs, and the page has to show their changes as they happen.
+`orx up` is the long-lived web server behind the dashboard, with a React app in front of it. The app's API has no accounts and no login, so its safety rests on who can reach it. The server is the store's only writer, but not the only actor: CLI commands and agents change state through it while the page is open, and the page has to show their changes as they happen.
 
 ## What `orx up` hosts
 

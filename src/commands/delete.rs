@@ -64,7 +64,7 @@ pub async fn run(args: DeleteArgs) -> Result<()> {
     }
 
     for database in &targets.databases {
-        remove_database(database)?;
+        crate::store::remove_with_sidecars(database)?;
         println!("✓ Deleted {} and its SQLite sidecars.", database.display());
     }
     if let Some(executable) = &targets.executable {
@@ -257,14 +257,6 @@ impl DeleteTargets {
             println!("  Installer receipt: {}", receipt.display());
         }
     }
-}
-
-fn remove_database(database: &Path) -> Result<()> {
-    remove_if_exists(database)?;
-    remove_if_exists(&database.with_extension("db-wal"))?;
-    remove_if_exists(&database.with_extension("db-shm"))?;
-    remove_if_exists(&database.with_extension("db-journal"))?;
-    Ok(())
 }
 
 fn remove_if_exists(path: &Path) -> Result<()> {

@@ -41,8 +41,11 @@ impl Engine {
         };
         let (run, state) = self.load(run_id)?;
         let terminal = exit_observed || phase_of(&run)?.is_terminal();
-        if !terminal && (!self.notify_window_open(run_id)? || !self.own(run_id)?) {
-            return Ok(false);
+        if !terminal {
+            if !self.notify_window_open(run_id)? {
+                return Ok(false);
+            }
+            super::locks::hold(run_id);
         }
         let Some(handle) = handle_of(&run) else {
             return Ok(true);

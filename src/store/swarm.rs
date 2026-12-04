@@ -1,10 +1,10 @@
-use diesel::deserialize::{self, FromSql, FromSqlRow};
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Bool, Jsonb, Nullable, Text};
-use diesel::sqlite::{Sqlite, SqliteValue};
+use diesel::sql_types::{BigInt, Bool, Nullable, Text};
+use diesel::sqlite::Sqlite;
 use diesel::OptionalExtension;
 use serde_json::Value;
 
+use super::rows::Lossy;
 use super::schema::{
     chat_sessions, chat_turns, swarm_members, swarm_mentions, swarm_posts, swarm_run_posts, swarms,
 };
@@ -22,8 +22,7 @@ pub struct SwarmAgentConfig {
     pub count: u32,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, FromSqlRow)]
-#[diesel(sql_type = Jsonb)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SwarmConfig {
     #[serde(default)]
@@ -72,10 +71,9 @@ impl Default for SwarmConfig {
     }
 }
 
-impl FromSql<Jsonb, Sqlite> for SwarmConfig {
-    fn from_sql(value: SqliteValue<'_, '_, '_>) -> deserialize::Result<Self> {
-        let value = <Value as FromSql<Jsonb, Sqlite>>::from_sql(value)?;
-        Ok(serde_json::from_value(value).unwrap_or_default())
+impl From<Lossy<Self>> for SwarmConfig {
+    fn from(json: Lossy<Self>) -> Self {
+        json.0
     }
 }
 
@@ -89,7 +87,7 @@ pub struct StoredSwarm {
     pub title: String,
     pub goal: String,
     pub status: String,
-    #[diesel(column_name = config_json)]
+    #[diesel(column_name = config_json, deserialize_as = Lossy<SwarmConfig>)]
     pub config: SwarmConfig,
     pub user_last_read_post_id: i64,
     pub started_at: i64,
@@ -294,7 +292,7 @@ const SWARM_MEMBER_FROM: &str = "swarm_members m LEFT JOIN chat_sessions s ON s.
 
 impl Store {
     pub fn create_swarm(&self, swarm: &StoredSwarm, members: &[StoredSwarmMember]) -> Result<()> {
-        let tx = self.begin()?;
+        let tx = self.begin_immediate()?;
         diesel::insert_into(swarms::table)
             .values((
                 swarms::id.eq(&swarm.id),
@@ -563,7 +561,7 @@ impl Store {
         let mentions = parse_mentions(body, &member_names);
         let now = now_ms();
         let meta_json = meta.map(serde_json::to_value).transpose()?;
-        let tx = self.begin()?;
+        let tx = self.begin_immediate()?;
         let post_id: i64 = diesel::insert_into(swarm_posts::table)
             .values((
                 swarm_posts::swarm_id.eq(swarm_id),

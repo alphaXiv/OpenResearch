@@ -1,12 +1,12 @@
 use super::flags::Exists;
-use super::rows::RunRow;
+use super::rows::Lossy;
 use super::schema::{
     chat_sessions, runs, ui_state, watch_auth_refusals, watch_counts, watch_look_runs, watch_looks,
 };
 use super::*;
 use crate::local::harness::OneShotUsage;
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Jsonb, Nullable, Text};
+use diesel::sql_types::{BigInt, Nullable, Text};
 use diesel::sqlite::Sqlite;
 use diesel::OptionalExtension;
 use serde_json::Value;
@@ -59,25 +59,6 @@ const TERMINAL_TRIES: i64 = 2;
 
 pub(crate) type WatchCount = (String, u64, u64, String);
 
-pub(crate) struct Lossy<T>(T);
-
-impl<T: serde::de::DeserializeOwned + Default> Queryable<Nullable<Jsonb>, Sqlite> for Lossy<T> {
-    type Row = Option<Value>;
-
-    fn build(json: Option<Value>) -> diesel::deserialize::Result<Self> {
-        Ok(Self(
-            json.and_then(|json| serde_json::from_value(json).ok())
-                .unwrap_or_default(),
-        ))
-    }
-}
-
-impl From<Lossy<Value>> for Value {
-    fn from(json: Lossy<Value>) -> Self {
-        json.0
-    }
-}
-
 impl From<Lossy<Option<OneShotUsage>>> for Option<OneShotUsage> {
     fn from(json: Lossy<Option<OneShotUsage>>) -> Self {
         json.0
@@ -113,6 +94,7 @@ impl Store {
         runs: &[(&str, &str, &str)],
         now: i64,
     ) -> Result<i64> {
+        let tx = self.begin_immediate()?;
         let chat_exists = diesel::select(diesel::dsl::exists(
             chat_sessions::table.find(chat_session_id),
         ))
@@ -153,6 +135,7 @@ impl Store {
                 ))
                 .execute(&mut *self.conn())?;
         }
+        tx.commit()?;
         Ok(id)
     }
 
@@ -519,9 +502,9 @@ impl Store {
             .filter(runs::ended_at.ge(since))
             .order(runs::ended_at.desc())
             .limit(256)
-            .select(RunRow::as_select())
+            .select(StoredRun::as_select())
             .load(&mut *self.conn())?;
-        Ok(rows.into_iter().map(StoredRun::from).collect())
+        Ok(rows)
     }
 
     pub(crate) fn run_followers(&self, run_id: &str) -> Result<Vec<String>> {

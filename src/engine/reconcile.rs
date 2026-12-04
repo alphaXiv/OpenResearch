@@ -265,10 +265,8 @@ impl Engine {
             }
             return Ok(());
         }
+        super::locks::hold(run_id);
         if let Observation::Lingering { pids } = observation {
-            if !self.own(run_id)? {
-                return Ok(());
-            }
             if pids.is_empty() {
                 return self.commit(run_id, |phase, state| {
                     if is_tombstone(phase, &state.contact) {
@@ -280,9 +278,6 @@ impl Engine {
             }
             let body = format!("[orx] Run `{run_id}` finished with lingering processes {pids:?}. Cleanup can stop them.");
             return self.attention(run_id, "lingering", &body);
-        }
-        if !self.own(run_id)? {
-            return Ok(());
         }
         let (row, state) = load(&self.store(), run_id)?;
         if matches!(observation, Observation::Running { .. })
@@ -351,9 +346,7 @@ impl Engine {
     }
 
     pub fn unreconciled(&self, run_id: &str, error: &crate::error::Error) -> Result<()> {
-        if !self.own(run_id)? {
-            return Ok(());
-        }
+        super::locks::hold(run_id);
         let since = self.clock.wall_ms();
         let detail = format!("{error:#}");
         self.commit(run_id, |phase, _| {
@@ -504,8 +497,7 @@ impl Engine {
             if moved && !recorded {
                 let started_at = change.started_at.filter(|_| super::is_engine_row(&run));
                 if phase.is_terminal() && super::handle_of(&run).is_some() {
-                    store.queue_log_collection(run_id)?;
-                    store.queue_signal_collection(run_id)?;
+                    store.queue_collections(run_id)?;
                 }
                 store.set_engine_phase(
                     run_id,
@@ -637,7 +629,7 @@ impl Engine {
                 memory.cancels_sent.remove(run_id);
                 memory.cancel_errors.remove(run_id);
                 memory.verifying.remove(run_id);
-                memory.locks.release(run_id);
+                super::locks::release(run_id);
             }
         }
         if changed {

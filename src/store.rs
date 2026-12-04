@@ -20,6 +20,7 @@ pub(crate) use flags::{
     flag_ask_dedupe, Chosen, FlagChoice, FlagEvent, FlagNotice, NewFlag, Raise,
     FLAG_DELIVERY_UNCONFIRMED, WATCH_FLAG,
 };
+pub(crate) use import::remove_with_sidecars;
 pub(crate) use leases::CHAT_TURN_LEASE_TTL;
 pub use open::Store;
 pub(crate) use open::{is_db_locked, LEGACY_STORE_FILE, STORE_FILE};
@@ -37,7 +38,7 @@ use std::time::Duration;
 
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Jsonb, Nullable, Text};
-use rows::{ChatSessionRow, ExperimentRow, NewProject, RunRow};
+use rows::JsonText;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{anyhow, Context, Result};
@@ -253,7 +254,8 @@ pub fn log_path(data_dir: &Path, run_id: &str) -> PathBuf {
     data_dir.join("run-logs").join(format!("{safe}.log"))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Queryable, QueryableByName, Selectable)]
+#[diesel(table_name = schema::runs, check_for_backend(diesel::sqlite::Sqlite))]
 #[serde(rename_all = "camelCase")]
 pub struct StoredRun {
     pub id: String,
@@ -261,6 +263,7 @@ pub struct StoredRun {
     pub project_id: String,
     pub status: String,
     #[serde(serialize_with = "serialize_public_backend")]
+    #[diesel(deserialize_as = JsonText<String>)]
     pub backend_json: String,
     pub command: String,
     pub created_at: i64,
@@ -1190,7 +1193,7 @@ impl Store {
     pub fn upsert_run(&self, run: &StoredRun) -> Result<()> {
         let status = RunStatus::parse(&run.status)
             .ok_or_else(|| anyhow!("Unknown run status: {}", run.status))?;
-        let tx = self.begin()?;
+        let tx = self.begin_immediate()?;
         diesel::insert_into(schema::runs::table)
             .values(NewRun::from_stored(run)?)
             .on_conflict(schema::runs::id)
@@ -1219,7 +1222,7 @@ impl Store {
         ended_at: Option<i64>,
         exit_code: Option<i64>,
     ) -> Result<bool> {
-        let tx = self.begin()?;
+        let tx = self.begin_immediate()?;
         let applied = diesel::sql_query(
             "UPDATE runs SET status = ?2, updated_at = ?3, ended_at = COALESCE(?4, ended_at),
                              exit_code = COALESCE(?5, exit_code)
@@ -1243,10 +1246,10 @@ impl Store {
     pub fn get_run(&self, run_id: &str) -> Result<Option<StoredRun>> {
         let run = schema::runs::table
             .find(run_id)
-            .select(RunRow::as_select())
+            .select(StoredRun::as_select())
             .first(&mut *self.conn())
             .optional()?;
-        Ok(run.map(StoredRun::from))
+        Ok(run)
     }
 
     pub fn latest_chat_run(&self, session_id: &str) -> Result<Option<StoredRun>> {
@@ -1254,10 +1257,10 @@ impl Store {
         let run = runs::table
             .filter(runs::chat_session_id.eq(session_id))
             .order((runs::created_at.desc(), runs::id.desc()))
-            .select(RunRow::as_select())
+            .select(StoredRun::as_select())
             .first(&mut *self.conn())
             .optional()?;
-        Ok(run.map(StoredRun::from))
+        Ok(run)
     }
 
     pub fn list_runs(&self, limit: usize) -> Result<Vec<StoredRun>> {
@@ -1265,9 +1268,9 @@ impl Store {
         let rows = runs::table
             .order(runs::created_at.desc())
             .limit(limit as i64)
-            .select(RunRow::as_select())
+            .select(StoredRun::as_select())
             .load(&mut *self.conn())?;
-        Ok(rows.into_iter().map(StoredRun::from).collect())
+        Ok(rows)
     }
 
     pub(crate) fn pending_work(&self, working: &[String]) -> Result<PendingWork> {
@@ -1415,9 +1418,9 @@ impl Store {
                     .eq_any(["submitting", "starting", "running"])
                     .or(runs::contact.is_not_null()),
             )
-            .select(RunRow::as_select())
+            .select(StoredRun::as_select())
             .load(&mut *self.conn())?;
-        Ok(rows.into_iter().map(StoredRun::from).collect())
+        Ok(rows)
     }
 
     pub fn list_active_runs(&self) -> Result<Vec<StoredRun>> {
@@ -1425,9 +1428,9 @@ impl Store {
         let rows = runs::table
             .filter(runs::status.eq_any(["starting", "running"]))
             .order(runs::created_at.desc())
-            .select(RunRow::as_select())
+            .select(StoredRun::as_select())
             .load(&mut *self.conn())?;
-        Ok(rows.into_iter().map(StoredRun::from).collect())
+        Ok(rows)
     }
 
     pub fn list_runs_by_project(&self, project_id: &str) -> Result<Vec<StoredRun>> {
@@ -1435,9 +1438,9 @@ impl Store {
         let rows = runs::table
             .filter(runs::project_id.eq(project_id))
             .order(runs::created_at.desc())
-            .select(RunRow::as_select())
+            .select(StoredRun::as_select())
             .load(&mut *self.conn())?;
-        Ok(rows.into_iter().map(StoredRun::from).collect())
+        Ok(rows)
     }
 
     pub fn list_runs_by_experiment(&self, experiment_id: &str) -> Result<Vec<StoredRun>> {
@@ -1445,9 +1448,9 @@ impl Store {
         let rows = runs::table
             .filter(runs::experiment_id.eq(experiment_id))
             .order(runs::created_at.desc())
-            .select(RunRow::as_select())
+            .select(StoredRun::as_select())
             .load(&mut *self.conn())?;
-        Ok(rows.into_iter().map(StoredRun::from).collect())
+        Ok(rows)
     }
 
     pub fn latest_run_for_experiment(&self, experiment_id: &str) -> Result<Option<StoredRun>> {
@@ -1455,10 +1458,10 @@ impl Store {
         let run = runs::table
             .filter(runs::experiment_id.eq(experiment_id))
             .order(runs::created_at.desc())
-            .select(RunRow::as_select())
+            .select(StoredRun::as_select())
             .first(&mut *self.conn())
             .optional()?;
-        Ok(run.map(StoredRun::from))
+        Ok(run)
     }
 
     pub fn chat_active_runs(&self) -> Result<Vec<(String, StoredRun)>> {
@@ -1467,7 +1470,7 @@ impl Store {
             #[diesel(sql_type = Text)]
             chat: String,
             #[diesel(embed)]
-            run: RunRow,
+            run: StoredRun,
         }
 
         let rows = diesel::sql_query(
@@ -1483,7 +1486,7 @@ impl Store {
         .load::<ChatRunRow>(&mut *self.conn())?;
         Ok(rows
             .into_iter()
-            .map(|row| (row.chat, StoredRun::from(row.run)))
+            .map(|row| (row.chat, row.run))
             .collect())
     }
 
@@ -1501,7 +1504,7 @@ impl Store {
             #[diesel(sql_type = BigInt)]
             run_count: i64,
             #[diesel(embed)]
-            run: RunRow,
+            run: StoredRun,
         }
 
         let rows = diesel::sql_query(shown_runs_sql()).load::<ShownRunRow>(&mut *self.conn())?;
@@ -1513,7 +1516,7 @@ impl Store {
                 experiment_slug: row.experiment_slug,
                 run_no: row.run_no,
                 run_count: row.run_count,
-                run: row.run.into(),
+                run: row.run,
             })
             .collect())
     }
@@ -1895,9 +1898,9 @@ impl Store {
         messages: &[StoredChatMessage],
     ) -> Result<bool> {
         use schema::chat_sessions;
-        let tx = self.begin()?;
+        let tx = self.begin_immediate()?;
         let inserted = diesel::insert_or_ignore_into(schema::local_projects::table)
-            .values(NewProject::from(project))
+            .values(project)
             .execute(&mut *self.conn())?;
         if inserted == 0 {
             tx.commit()?;
@@ -1905,7 +1908,7 @@ impl Store {
         }
         for experiment in experiments {
             diesel::insert_into(schema::local_experiments::table)
-                .values(ExperimentRow::from(experiment))
+                .values(experiment)
                 .execute(&mut *self.conn())?;
         }
         diesel::insert_into(schema::runs::table)
@@ -1969,7 +1972,7 @@ impl Store {
 
     pub fn create_local_project(&self, p: &LocalProject) -> Result<()> {
         diesel::insert_into(schema::local_projects::table)
-            .values(NewProject::from(p))
+            .values(p)
             .execute(&mut *self.conn())?;
         Ok(())
     }
@@ -1978,31 +1981,26 @@ impl Store {
         use schema::local_projects;
         Ok(local_projects::table
             .find(id)
-            .select(rows::ProjectRow::as_select())
+            .select(LocalProject::as_select())
             .first(&mut *self.conn())
-            .optional()?
-            .map(LocalProject::from))
+            .optional()?)
     }
 
     pub fn get_local_project_by_slug(&self, slug: &str) -> Result<Option<LocalProject>> {
         use schema::local_projects;
         Ok(local_projects::table
             .filter(local_projects::slug.eq(slug))
-            .select(rows::ProjectRow::as_select())
+            .select(LocalProject::as_select())
             .first(&mut *self.conn())
-            .optional()?
-            .map(LocalProject::from))
+            .optional()?)
     }
 
     pub fn list_local_projects(&self) -> Result<Vec<LocalProject>> {
         use schema::local_projects;
         Ok(local_projects::table
             .order(local_projects::updated_at.desc())
-            .select(rows::ProjectRow::as_select())
-            .load(&mut *self.conn())?
-            .into_iter()
-            .map(LocalProject::from)
-            .collect())
+            .select(LocalProject::as_select())
+            .load(&mut *self.conn())?)
     }
 
     pub(crate) fn run_artifacts_lock(&self) -> Result<fd_lock::RwLock<std::fs::File>> {
@@ -2116,7 +2114,7 @@ impl Store {
             return Ok(false);
         }
         if crate::jobs::localbox::orphaned_job_is_running(&root.join(id))?
-            || self.supervisor_is_held(id)?
+            || crate::engine::locks::held(id)
         {
             return Ok(false);
         }
@@ -2297,26 +2295,10 @@ impl Store {
                     .filter(diesel::dsl::sql::<Nullable<Bool>>(REMOTE_RUNS)),
             ))
             .get_result(&mut *self.conn())?;
-        if !forgetting_kill && self.supervisor_is_held(id)? {
+        if !forgetting_kill && crate::engine::locks::held(id) {
             return live("still has a supervisor");
         }
         Ok(fate)
-    }
-
-    fn supervisor_is_held(&self, id: &str) -> Result<bool> {
-        let path = self.run_artifact_path(SUPERVISOR_LOCK, id);
-        match std::fs::symlink_metadata(&path) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-            Err(error) => return Err(error.into()),
-            Ok(_) => {}
-        }
-        let mut supervisor = open_lifecycle_lock_at(&path)?;
-        let probe = supervisor.try_write().map(drop);
-        match probe {
-            Ok(()) => Ok(false),
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(true),
-            Err(error) => Err(error.into()),
-        }
     }
 
     fn cleanup_deleted_run_artifacts(&self, runs: &[StoredRun], noun: &str) -> Result<()> {
@@ -2429,7 +2411,7 @@ impl Store {
         }
         before_rows()?;
         self.cleanup_deleted_run_artifacts(&runs, "experiment")?;
-        let tx = self.begin()?;
+        let tx = self.begin_immediate()?;
         queue_remote_cleanups(&mut self.conn(), "experiment_id", id, true)?;
         diesel::delete(schema::runs::table.filter(schema::runs::experiment_id.eq(id)))
             .execute(&mut *self.conn())?;
@@ -2438,15 +2420,15 @@ impl Store {
         Ok(())
     }
 
-    fn queue_collection(&self, run_id: &str, kind: &str, next_attempt_at: i64) -> Result<()> {
+    pub(crate) fn queue_collections(&self, run_id: &str) -> Result<()> {
         diesel::sql_query(
             "INSERT INTO run_jobs (run_id, kind, next_attempt_at)
-             SELECT id, ?2, ?3 FROM runs WHERE id = ?1
+             SELECT id, 'log', ?2 FROM runs WHERE id = ?1
+             UNION ALL SELECT id, 'signal', 0 FROM runs WHERE id = ?1
              ON CONFLICT(run_id, kind) DO NOTHING",
         )
         .bind::<Text, _>(run_id)
-        .bind::<Text, _>(kind)
-        .bind::<BigInt, _>(next_attempt_at)
+        .bind::<BigInt, _>(now_ms())
         .execute(&mut *self.conn())?;
         Ok(())
     }
@@ -2488,10 +2470,6 @@ impl Store {
             ))
             .returning(run_jobs::attempts)
             .get_result(&mut *self.conn())?)
-    }
-
-    pub(crate) fn queue_signal_collection(&self, run_id: &str) -> Result<()> {
-        self.queue_collection(run_id, "signal", 0)
     }
 
     pub(crate) fn finish_signal_collection(&self, run_id: &str) -> Result<()> {
@@ -2677,10 +2655,6 @@ impl Store {
         Ok(self.defer_collection(run_id, "signal", None)? >= LOG_COLLECTION_FAILED_AFTER)
     }
 
-    pub(crate) fn queue_log_collection(&self, run_id: &str) -> Result<()> {
-        self.queue_collection(run_id, "log", now_ms())
-    }
-
     pub(crate) fn log_output_collected(&self, run_id: &str) -> Result<bool> {
         use schema::run_jobs;
         Ok(run_jobs::table
@@ -2814,13 +2788,10 @@ impl Store {
     }
 
     pub(crate) fn schedule_source_sweep(&self, host: &str, root: Option<&str>) -> Result<()> {
-        use schema::{host_roots, hosts};
+        use schema::host_roots;
         let due_at = now_ms() + SOURCE_SWEEP_DELAY_MS;
         let tx = self.begin_immediate()?;
-        diesel::insert_into(hosts::table)
-            .values(hosts::alias.eq(host))
-            .on_conflict_do_nothing()
-            .execute(&mut *self.conn())?;
+        self.ensure_host(host)?;
         diesel::insert_into(host_roots::table)
             .values((
                 host_roots::alias.eq(host),
@@ -2847,17 +2818,11 @@ impl Store {
 
     pub(crate) fn finish_source_sweep(&self, host: &str, root: Option<&str>) -> Result<()> {
         use schema::host_roots;
-        let key = (host, root.unwrap_or_default());
         let tx = self.begin_immediate()?;
-        diesel::update(host_roots::table.find(key))
+        diesel::update(host_roots::table.find((host, root.unwrap_or_default())))
             .set(host_roots::sweep_due_at.eq(None::<i64>))
             .execute(&mut *self.conn())?;
-        diesel::delete(
-            host_roots::table
-                .find(key)
-                .filter(host_roots::state.is_null()),
-        )
-        .execute(&mut *self.conn())?;
+        self.prune_host(host)?;
         tx.commit()
     }
 
@@ -2896,10 +2861,11 @@ impl Store {
             schema::overleaf_links::table.filter(schema::overleaf_links::project_id.eq(id)),
         )
         .execute(&mut *self.conn())?;
-        diesel::delete(
+        let chats: Vec<String> = diesel::delete(
             schema::chat_sessions::table.filter(schema::chat_sessions::project_id.eq(id)),
         )
-        .execute(&mut *self.conn())?;
+        .returning(schema::chat_sessions::id)
+        .get_results(&mut *self.conn())?;
         queue_remote_cleanups(&mut self.conn(), "project_id", id, true)?;
         diesel::delete(schema::runs::table.filter(schema::runs::project_id.eq(id)))
             .execute(&mut *self.conn())?;
@@ -2909,6 +2875,7 @@ impl Store {
         .execute(&mut *self.conn())?;
         diesel::delete(schema::local_projects::table.find(id)).execute(&mut *self.conn())?;
         tx.commit()?;
+        self.drop_chat_turn_leases(&chats)?;
         self.remove_unreferenced_chat_attachments(attachments);
         Ok(())
     }
@@ -3003,7 +2970,7 @@ impl Store {
         };
         diesel::insert_into(local_experiments::table)
             .values((
-                rows::ExperimentRow::from(e),
+                e,
                 local_experiments::run_monitor_json.eq(monitor),
             ))
             .execute(&mut *self.conn())?;
@@ -3014,10 +2981,9 @@ impl Store {
         use schema::local_experiments;
         Ok(local_experiments::table
             .find(id)
-            .select(rows::ExperimentRow::as_select())
+            .select(LocalExperiment::as_select())
             .first(&mut *self.conn())
-            .optional()?
-            .map(LocalExperiment::from))
+            .optional()?)
     }
 
     pub fn list_experiments_by_project(&self, project_id: &str) -> Result<Vec<LocalExperiment>> {
@@ -3025,11 +2991,8 @@ impl Store {
         Ok(local_experiments::table
             .filter(local_experiments::project_id.eq(project_id))
             .order(local_experiments::created_at.asc())
-            .select(rows::ExperimentRow::as_select())
-            .load(&mut *self.conn())?
-            .into_iter()
-            .map(LocalExperiment::from)
-            .collect())
+            .select(LocalExperiment::as_select())
+            .load(&mut *self.conn())?)
     }
 
     pub fn list_experiments_by_chat_session(
@@ -3039,7 +3002,7 @@ impl Store {
         #[derive(QueryableByName)]
         struct Related {
             #[diesel(embed)]
-            experiment: rows::ExperimentRow,
+            experiment: LocalExperiment,
             #[diesel(sql_type = Text)]
             project_name: String,
             #[diesel(sql_type = Nullable<Text>)]
@@ -3083,7 +3046,7 @@ impl Store {
                     .transpose()?
                     .flatten();
                 Ok(SessionExperiment {
-                    experiment: row.experiment.into(),
+                    experiment: row.experiment,
                     project_name: row.project_name,
                     current_run,
                 })
@@ -3191,10 +3154,9 @@ impl Store {
         use schema::chat_sessions;
         Ok(chat_sessions::table
             .find(id)
-            .select(ChatSessionRow::as_select())
+            .select(StoredChatSession::as_select())
             .first(&mut *self.conn())
-            .optional()?
-            .map(StoredChatSession::from))
+            .optional()?)
     }
 
     pub fn get_sidebar_chat_session(&self, id: &str) -> Result<Option<StoredChatSession>> {
@@ -3202,9 +3164,8 @@ impl Store {
             "SELECT * FROM chat_sessions WHERE id = ?1 AND {TOP_LEVEL_CHATS}"
         ))
         .bind::<Text, _>(id)
-        .get_result::<ChatSessionRow>(&mut *self.conn())
-        .optional()?
-        .map(StoredChatSession::from))
+        .get_result::<StoredChatSession>(&mut *self.conn())
+        .optional()?)
     }
 
     pub fn chat_session_awaiting_input(&self, session_id: &str, busy: bool) -> Result<bool> {
@@ -3228,11 +3189,8 @@ impl Store {
         Ok(chat_sessions::table
             .filter(chat_sessions::project_id.eq(project_id))
             .order(chat_sessions::updated_at.desc())
-            .select(ChatSessionRow::as_select())
-            .load(&mut *self.conn())?
-            .into_iter()
-            .map(StoredChatSession::from)
-            .collect())
+            .select(StoredChatSession::as_select())
+            .load(&mut *self.conn())?)
     }
 
     pub fn chat_session_ids_for_agent(
@@ -3258,10 +3216,7 @@ impl Store {
             "SELECT * FROM chat_sessions WHERE {TOP_LEVEL_CHATS}
              ORDER BY updated_at DESC LIMIT 500"
         ))
-        .load::<ChatSessionRow>(&mut *self.conn())?
-        .into_iter()
-        .map(StoredChatSession::from)
-        .collect())
+        .load::<StoredChatSession>(&mut *self.conn())?)
     }
 
     pub fn list_sidebar_chat_sessions(
@@ -3278,10 +3233,7 @@ impl Store {
         .bind::<Nullable<Bool>, _>(archived)
         .bind::<Nullable<BigInt>, _>(before.map(|cursor| cursor.0))
         .bind::<Nullable<Text>, _>(before.map(|cursor| cursor.1))
-        .load::<ChatSessionRow>(&mut *self.conn())?
-        .into_iter()
-        .map(StoredChatSession::from)
-        .collect())
+        .load::<StoredChatSession>(&mut *self.conn())?)
     }
 
     pub fn count_sidebar_chat_sessions(&self, archived: Option<bool>) -> Result<i64> {
@@ -3318,10 +3270,7 @@ impl Store {
         ))
         .bind::<Nullable<Bool>, _>(archived)
         .bind::<Text, _>(serde_json::to_string(live)?)
-        .load::<ChatSessionRow>(&mut *self.conn())?
-        .into_iter()
-        .map(StoredChatSession::from)
-        .collect())
+        .load::<StoredChatSession>(&mut *self.conn())?)
     }
 
     pub fn side_chats_of(&self, parent_id: &str) -> Result<Vec<String>> {
@@ -3665,6 +3614,7 @@ impl Store {
             .unwrap_or_default();
         diesel::delete(chat_sessions::table.find(id)).execute(&mut *self.conn())?;
         tx.commit()?;
+        self.drop_chat_turn_leases(&[id.to_owned()])?;
         self.remove_unreferenced_chat_attachments(attachments);
         Ok(())
     }
@@ -3892,9 +3842,8 @@ impl Store {
              ORDER BY created_at LIMIT 1",
         )
         .bind::<Text, _>(native_id)
-        .get_result::<ChatSessionRow>(&mut *self.conn())
-        .optional()?
-        .map(StoredChatSession::from))
+        .get_result::<StoredChatSession>(&mut *self.conn())
+        .optional()?)
     }
 
     pub fn set_chat_session_goal(&self, id: &str, goal: Option<&str>) -> Result<()> {
@@ -4156,10 +4105,9 @@ impl Store {
         Ok(chat_turns::table
             .find(turn_id)
             .filter(chat_turns::session_id.eq(session_id))
-            .select(rows::ChatTurnRow::as_select())
+            .select(StoredChatTurn::as_select())
             .first(&mut *self.conn())
-            .optional()?
-            .map(StoredChatTurn::from))
+            .optional()?)
     }
 
     pub fn chat_turn_for_user_message(
@@ -4174,9 +4122,8 @@ impl Store {
         )
         .bind::<Text, _>(session_id)
         .bind::<Text, _>(message_id)
-        .get_result::<rows::ChatTurnRow>(&mut *self.conn())
-        .optional()?
-        .map(StoredChatTurn::from))
+        .get_result::<StoredChatTurn>(&mut *self.conn())
+        .optional()?)
     }
 
     pub fn recent_chat_turns(&self, session_id: &str, limit: usize) -> Result<Vec<StoredChatTurn>> {
@@ -4186,10 +4133,7 @@ impl Store {
         )
         .bind::<Text, _>(session_id)
         .bind::<BigInt, _>(limit as i64)
-        .load::<rows::ChatTurnRow>(&mut *self.conn())?
-        .into_iter()
-        .map(StoredChatTurn::from)
-        .collect())
+        .load::<StoredChatTurn>(&mut *self.conn())?)
     }
 
     pub fn latest_chat_turn(&self, session_id: &str) -> Result<Option<StoredChatTurn>> {
@@ -4259,10 +4203,9 @@ impl Store {
         Ok(chat_turns::table
             .filter(chat_turns::session_id.eq(session_id))
             .filter(chat_turns::client_turn_id.eq(client_turn_id))
-            .select(rows::ChatTurnRow::as_select())
+            .select(StoredChatTurn::as_select())
             .first(&mut *self.conn())
-            .optional()?
-            .map(StoredChatTurn::from))
+            .optional()?)
     }
 
     pub fn has_chat_submission(&self, session_id: &str, client_turn_id: &str) -> Result<bool> {
@@ -4639,10 +4582,7 @@ impl Store {
                )
              ORDER BY created_at ASC"
         ))
-        .load::<rows::ChatTurnRow>(&mut *self.conn())?
-        .into_iter()
-        .map(StoredChatTurn::from)
-        .collect())
+        .load::<StoredChatTurn>(&mut *self.conn())?)
     }
 
     pub fn reconcile_unfinished_chat_turns(&self) -> Result<Vec<StoredChatTurn>> {
@@ -4691,10 +4631,9 @@ impl Store {
             .filter(chat_turns::recovery_action.is_not_null())
             .filter(chat_turns::recovered_by_turn_id.is_null())
             .order(chat_turns::created_at.asc())
-            .select(rows::ChatTurnRow::as_select())
+            .select(StoredChatTurn::as_select())
             .load(&mut *self.conn())?
-            .into_iter()
-            .map(StoredChatTurn::from);
+            .into_iter();
         if include_existing_failures {
             Ok(failed.collect())
         } else {
@@ -4735,10 +4674,7 @@ impl Store {
         )
         .bind::<diesel::sql_types::Text, _>(session_id)
         .bind::<diesel::sql_types::BigInt, _>(since)
-        .load::<rows::ChatMessageRow>(&mut *self.conn())?
-        .into_iter()
-        .map(StoredChatMessage::from)
-        .collect())
+        .load::<StoredChatMessage>(&mut *self.conn())?)
     }
 
     pub fn has_chat_messages(&self, session_id: &str) -> Result<bool> {
@@ -4765,10 +4701,9 @@ impl Store {
         use schema::chat_messages;
         Ok(chat_messages::table
             .find(id)
-            .select(rows::ChatMessageRow::as_select())
+            .select(StoredChatMessage::as_select())
             .first(&mut *self.conn())
-            .optional()?
-            .map(StoredChatMessage::from))
+            .optional()?)
     }
 
     pub fn overleaf_link(&self, project_id: &str, tex_path: &str) -> Result<Option<OverleafLink>> {
@@ -4833,28 +4768,19 @@ impl Store {
     }
 
     pub fn upsert_ssh_host_test(&self, t: &SshHostTest) -> Result<()> {
-        use diesel::upsert::excluded;
         use schema::hosts as h;
-        diesel::insert_into(h::table)
-            .values((
-                h::alias.eq(&t.host),
+        let tx = self.begin_immediate()?;
+        self.ensure_host(&t.host)?;
+        diesel::update(h::table.find(&t.host))
+            .set((
                 h::reachable.eq(t.reachable),
                 h::tools_found.eq(t.tools_found),
                 h::missing_tools.eq(t.missing_tools.join(",")),
                 h::test_error.eq(t.error.as_deref()),
                 h::tested_at.eq(t.tested_at),
             ))
-            .on_conflict(h::alias)
-            .do_update()
-            .set((
-                h::reachable.eq(excluded(h::reachable)),
-                h::tools_found.eq(excluded(h::tools_found)),
-                h::missing_tools.eq(excluded(h::missing_tools)),
-                h::test_error.eq(excluded(h::test_error)),
-                h::tested_at.eq(excluded(h::tested_at)),
-            ))
             .execute(&mut *self.conn())?;
-        Ok(())
+        tx.commit()
     }
 
     pub fn list_ssh_host_tests(&self) -> Result<Vec<SshHostTest>> {
@@ -4920,7 +4846,8 @@ pub struct SshHostTest {
     pub tested_at: i64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Queryable, QueryableByName, Selectable)]
+#[diesel(table_name = schema::chat_sessions, check_for_backend(diesel::sqlite::Sqlite))]
 pub struct StoredChatSession {
     pub profile_id: Option<String>,
     pub id: String,
@@ -4939,6 +4866,7 @@ pub struct StoredChatSession {
     pub plan_reset_pending: bool,
     pub reasoning_level: Option<String>,
     pub archived: bool,
+    #[diesel(deserialize_as = JsonText<Option<String>>)]
     pub context_usage_json: Option<String>,
     pub bootstrap_context: Option<String>,
     pub goal: Option<String>,
@@ -5100,11 +5028,13 @@ pub struct StoredUiState {
     pub machine_names: std::collections::BTreeMap<String, String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Queryable, QueryableByName, Selectable)]
+#[diesel(table_name = schema::chat_messages, check_for_backend(diesel::sqlite::Sqlite))]
 pub struct StoredChatMessage {
     pub id: String,
     pub session_id: String,
     pub role: String,
+    #[diesel(deserialize_as = JsonText<String>)]
     pub parts_json: String,
     pub created_at: i64,
     pub completed_at: Option<i64>,
@@ -5140,7 +5070,7 @@ fn write_turn_checkpoint(
     checkpoint: TurnCheckpointWrite<'_>,
 ) -> Result<()> {
     use schema::chat_turns;
-    let (turn_id, keep_id, offset, state, updated_at) = match checkpoint {
+    let (turn_id, keep_id, offset, state) = match checkpoint {
         TurnCheckpointWrite::Keep => return Ok(()),
         TurnCheckpointWrite::Set {
             turn_id,
@@ -5152,16 +5082,14 @@ fn write_turn_checkpoint(
             Some(keep_id),
             Some(offset as i64),
             Some(jsonb(state_json)?),
-            Some(now_ms()),
         ),
-        TurnCheckpointWrite::Clear { turn_id } => (turn_id, None, None, None, None),
+        TurnCheckpointWrite::Clear { turn_id } => (turn_id, None, None, None),
     };
     diesel::update(chat_turns::table.find(turn_id))
         .set((
             chat_turns::checkpoint_keep_id.eq(keep_id),
             chat_turns::checkpoint_offset.eq(offset),
             chat_turns::checkpoint_state.eq(state),
-            chat_turns::checkpoint_updated_at.eq(updated_at),
         ))
         .execute(conn)?;
     Ok(())
@@ -5201,7 +5129,8 @@ fn upsert_chat_message_with(conn: &mut SqliteConnection, m: &StoredChatMessage) 
     Ok(())
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, Queryable, QueryableByName, Selectable)]
+#[diesel(table_name = schema::chat_turns, check_for_backend(diesel::sqlite::Sqlite))]
 #[serde(rename_all = "camelCase")]
 pub struct StoredChatTurn {
     pub id: String,
@@ -5213,6 +5142,7 @@ pub struct StoredChatTurn {
     pub prepared_input: String,
     #[serde(skip)]
     pub flag_input: Option<String>,
+    #[diesel(deserialize_as = JsonText<String>)]
     pub settings_json: String,
     pub state: String,
     pub delivery_state: String,
@@ -5303,14 +5233,41 @@ impl Store {
         alias: &str,
         state: &crate::engine::transport::AuthState,
     ) -> Result<()> {
-        use diesel::upsert::excluded;
+        use schema::hosts as h;
+        let tx = self.begin_immediate()?;
+        self.ensure_host(alias)?;
+        diesel::update(h::table.find(alias))
+            .set(h::auth.eq(serde_json::to_value(state)?))
+            .execute(&mut *self.conn())?;
+        tx.commit()
+    }
+
+    fn ensure_host(&self, alias: &str) -> Result<()> {
         use schema::hosts as h;
         diesel::insert_into(h::table)
-            .values((h::alias.eq(alias), h::auth.eq(serde_json::to_value(state)?)))
-            .on_conflict(h::alias)
-            .do_update()
-            .set(h::auth.eq(excluded(h::auth)))
+            .values(h::alias.eq(alias))
+            .on_conflict_do_nothing()
             .execute(&mut *self.conn())?;
+        Ok(())
+    }
+
+    fn prune_host(&self, alias: &str) -> Result<()> {
+        use schema::{host_roots as r, hosts as h};
+        let roots = r::table.filter(r::alias.eq(alias));
+        diesel::delete(
+            roots
+                .filter(r::state.is_null())
+                .filter(r::sweep_due_at.is_null()),
+        )
+        .execute(&mut *self.conn())?;
+        diesel::delete(
+            h::table
+                .find(alias)
+                .filter(h::auth.is_null())
+                .filter(h::tested_at.is_null())
+                .filter(diesel::dsl::not(diesel::dsl::exists(roots))),
+        )
+        .execute(&mut *self.conn())?;
         Ok(())
     }
 
@@ -5362,7 +5319,7 @@ impl Store {
     ) -> Result<()> {
         use crate::engine::transport::Status;
         use diesel::upsert::excluded;
-        use schema::{host_roots as r, hosts as h};
+        use schema::host_roots as r;
         let mut state = state.clone();
         if state.status == Status::NeedsAuth {
             state.status = Status::Idle;
@@ -5370,10 +5327,7 @@ impl Store {
         }
         let state = serde_json::to_value(state)?;
         let tx = self.begin_immediate()?;
-        diesel::insert_into(h::table)
-            .values(h::alias.eq(alias))
-            .on_conflict_do_nothing()
-            .execute(&mut *self.conn())?;
+        self.ensure_host(alias)?;
         diesel::insert_into(r::table)
             .values((r::alias.eq(alias), r::root.eq(root), r::state.eq(state)))
             .on_conflict((r::alias, r::root))
@@ -5385,22 +5339,14 @@ impl Store {
 
     pub(crate) fn forget_engine_host(&self, alias: &str) -> Result<()> {
         use schema::{host_roots as r, hosts as h};
-        let roots = r::table.filter(r::alias.eq(alias));
         let tx = self.begin_immediate()?;
-        diesel::delete(roots.filter(r::sweep_due_at.is_null())).execute(&mut *self.conn())?;
-        diesel::update(roots)
+        diesel::update(r::table.filter(r::alias.eq(alias)))
             .set(r::state.eq(None::<serde_json::Value>))
             .execute(&mut *self.conn())?;
         diesel::update(h::table.find(alias))
             .set(h::auth.eq(None::<serde_json::Value>))
             .execute(&mut *self.conn())?;
-        diesel::delete(
-            h::table
-                .find(alias)
-                .filter(h::tested_at.is_null())
-                .filter(diesel::dsl::not(diesel::dsl::exists(roots))),
-        )
-        .execute(&mut *self.conn())?;
+        self.prune_host(alias)?;
         tx.commit()
     }
 
@@ -5618,8 +5564,7 @@ impl Store {
             && crate::engine::Phase::parse(&run.status)
                 .is_some_and(crate::engine::Phase::is_terminal)
         {
-            self.queue_log_collection(run_id)?;
-            self.queue_signal_collection(run_id)?;
+            self.queue_collections(run_id)?;
         }
         tx.commit()?;
         Ok(changed == 1)
@@ -5673,10 +5618,6 @@ impl Store {
             self.stage_run_terminal(run_id, status)?;
         }
         Ok(changed)
-    }
-
-    pub fn supervisor_lock_path(&self, run_id: &str) -> Result<PathBuf> {
-        self.run_lock_path(SUPERVISOR_LOCK, run_id)
     }
 
     fn run_lock_path(&self, artifact: (&str, &str), run_id: &str) -> Result<PathBuf> {

@@ -145,7 +145,6 @@ CREATE TABLE chat_turns (
     checkpoint_keep_id    TEXT,
     checkpoint_offset     BIGINT,
     checkpoint_state      JSONB BLOB,
-    checkpoint_updated_at BIGINT,
     created_at            BIGINT NOT NULL,
     updated_at            BIGINT NOT NULL,
     UNIQUE(session_id, client_turn_id)
@@ -156,7 +155,7 @@ CREATE TRIGGER chat_turn_checkpoint_end AFTER UPDATE OF state ON chat_turns
 WHEN NEW.state NOT IN ('preparing', 'retrying', 'running')
 BEGIN
     UPDATE chat_turns SET checkpoint_keep_id = NULL, checkpoint_offset = NULL,
-        checkpoint_state = NULL, checkpoint_updated_at = NULL
+        checkpoint_state = NULL
     WHERE id = NEW.id;
 END;
 
@@ -284,7 +283,8 @@ CREATE TABLE run_notices (
     next_delivery_at  BIGINT,
     delivery_error    TEXT,
     retired_at        BIGINT,
-    UNIQUE(run_id, chat_session_id, flag_id, dedupe)
+    UNIQUE(run_id, chat_session_id, flag_id, dedupe),
+    CHECK ((kind = 'flag_wake') = (flag_id <> ''))
 );
 CREATE INDEX idx_run_notices_pending
     ON run_notices(chat_session_id, client_turn_id, id)

@@ -147,7 +147,6 @@ diesel::table! {
         checkpoint_keep_id -> Nullable<Text>,
         checkpoint_offset -> Nullable<BigInt>,
         checkpoint_state -> Nullable<Jsonb>,
-        checkpoint_updated_at -> Nullable<BigInt>,
         created_at -> BigInt,
         updated_at -> BigInt,
     }

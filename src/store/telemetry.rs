@@ -367,9 +367,6 @@ impl Store {
         identity: Option<&InvocationIdentity>,
         report: Option<&(String, Value)>,
     ) -> Result<()> {
-        if let Some(identity) = identity {
-            identity.validate()?;
-        }
         diesel::update(
             runs::table
                 .find(run_id)
@@ -515,7 +512,7 @@ impl Store {
         total.validate()?;
         last.validate()?;
         let prefix = format!("cumulative:{native_scope}:{native_turn}");
-        let tx = self.begin()?;
+        let tx = self.begin_immediate()?;
         let previous = self.cumulative_baseline(harness, native_scope, native_turn)?;
         if previous
             .as_ref()
@@ -594,7 +591,7 @@ impl Store {
         for (_, _, usage, _) in samples {
             usage.validate()?;
         }
-        let tx = self.begin()?;
+        let tx = self.begin_immediate()?;
         if self.usage_execution_active(execution_id)? && !samples.is_empty() {
             if let Some(baseline) = self.native_baseline(execution_id, prefix)? {
                 let mut baseline: std::collections::BTreeMap<String, NativeTotal> =
@@ -924,7 +921,7 @@ impl Store {
     }
 
     pub(crate) fn purge_pending_telemetry(&self) -> Result<()> {
-        let tx = self.begin()?;
+        let tx = self.begin_immediate()?;
         diesel::delete(telemetry_pending_events::table).execute(&mut *self.conn())?;
         diesel::update(runs::table.filter(runs::telemetry_report.is_not_null()))
             .set(runs::telemetry_report.eq(None::<Value>))

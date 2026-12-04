@@ -32,7 +32,7 @@ fn sidecars(path: &Path) -> [PathBuf; 4] {
     ]
 }
 
-fn remove_with_sidecars(path: &Path) -> Result<()> {
+pub(crate) fn remove_with_sidecars(path: &Path) -> Result<()> {
     for file in sidecars(path) {
         match std::fs::remove_file(&file) {
             Ok(()) => {}
@@ -169,12 +169,12 @@ INSERT INTO chat_turns (rowid, id, session_id, user_message_id, assistant_messag
     client_turn_id, request_hash, prepared_input, flag_input, settings_json, state,
     delivery_state, attempt_count, next_retry_at, error_kind, error_message, recovery_action,
     recovered_by_turn_id, restart_retried, checkpoint_keep_id, checkpoint_offset,
-    checkpoint_state, checkpoint_updated_at, created_at, updated_at)
+    checkpoint_state, created_at, updated_at)
 SELECT t.rowid, t.id, t.session_id, t.user_message_id, t.assistant_message_id, t.client_turn_id,
     t.request_hash, t.prepared_input, t.flag_input, @json(t.settings_json, '{}'), t.state,
     t.delivery_state, t.attempt_count, t.next_retry_at, t.error_kind, t.error_message,
     t.recovery_action, t.recovered_by_turn_id, t.restart_retried, c.keep_id, c.offset,
-    @json(c.state_json), c.updated_at, t.created_at, t.updated_at
+    @json(c.state_json), t.created_at, t.updated_at
 FROM legacy.chat_turns t
 LEFT JOIN legacy.chat_turn_checkpoints c ON c.turn_id = t.id
     AND t.state IN ('preparing', 'retrying', 'running')
@@ -221,6 +221,7 @@ SELECT r.id, r.experiment_id, r.project_id, r.chat_session_id, r.status,
 FROM legacy.runs r
 LEFT JOIN legacy.run_monitor_state m ON m.run_id = r.id
 LEFT JOIN legacy.run_telemetry t ON t.run_id = r.id;
+UPDATE runs SET contact = NULL WHERE json_extract(backend_json, '$.kind') IS NOT 'engine';
 
 INSERT INTO chat_runs (chat_session_id, run_id, subscribed_at, dismissed, woken_at)
 SELECT chat_session_id, run_id, MAX(subscribed_at), MAX(dismissed), MAX(woken_at) FROM (
@@ -238,6 +239,7 @@ SELECT id, run_id, chat_session_id, kind, '', dedupe, body, created_at, client_t
     delivered_at, delivery_failures, first_failure_at, next_delivery_at, delivery_error, retired_at
 FROM legacy.run_notices
 WHERE chat_session_id IN (SELECT id FROM chat_sessions) AND run_id IN (SELECT id FROM runs)
+  AND kind <> 'flag_wake'
 ORDER BY id;
 
 INSERT INTO run_notices (run_id, chat_session_id, kind, flag_id, dedupe, body, created_at,
@@ -247,6 +249,7 @@ SELECT run_id, chat_session_id, 'flag_wake', flag_id, dedupe, body, created_at, 
     delivered_at, delivery_failures, first_failure_at, next_delivery_at, delivery_error, retired_at
 FROM legacy.flag_wakes
 WHERE chat_session_id IN (SELECT id FROM chat_sessions) AND run_id IN (SELECT id FROM runs)
+  AND flag_id <> ''
 ORDER BY id;
 
 INSERT INTO run_jobs (run_id, kind, done, collected, attempts, next_attempt_at, last_error)

@@ -710,9 +710,7 @@ impl Backend for OpenResearch {
     async fn observe(&self, runs: &[WatchedRun], budget: Duration) -> Vec<(String, Observation)> {
         let mut observations = Vec::new();
         for watched in runs {
-            if !matches!(self.engine.own(&watched.id), Ok(true)) {
-                continue;
-            }
+            crate::engine::locks::hold(&watched.id);
             let result = self.inspect(watched, budget).await;
             match result {
                 Ok(mut changes) => observations.append(&mut changes),

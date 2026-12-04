@@ -1,4 +1,3 @@
-use super::rows::RunRow;
 use super::schema::{
     chat_report_notes, chat_report_versions, chat_reports, chat_turns, run_notices,
 };
@@ -362,8 +361,8 @@ impl Store {
         .bind::<Text, _>(chat)
         .bind::<BigInt, _>(since)
         .bind::<BigInt, _>(i64::try_from(limit)?)
-        .load::<RunRow>(&mut *self.conn())?;
-        Ok(rows.into_iter().map(StoredRun::from).collect())
+        .load::<StoredRun>(&mut *self.conn())?;
+        Ok(rows)
     }
 
     pub(crate) fn chat_report_notices(

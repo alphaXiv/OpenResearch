@@ -1,6 +1,12 @@
+use diesel::prelude::*;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+use crate::store::schema::{local_experiments, local_projects};
+
+#[derive(
+    Debug, Clone, Serialize, Deserialize, Queryable, QueryableByName, Selectable, Insertable,
+)]
+#[diesel(table_name = local_projects, check_for_backend(diesel::sqlite::Sqlite))]
 #[serde(rename_all = "camelCase")]
 pub struct LocalProject {
     pub id: String,
@@ -14,8 +20,10 @@ pub struct LocalProject {
     pub run_command: Option<String>,
     pub paper_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[diesel(column_name = icon_json)]
     pub icon: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[diesel(column_name = proposal_id)]
     pub proposal: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -48,7 +56,10 @@ impl LocalProject {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Serialize, Deserialize, Queryable, QueryableByName, Selectable, Insertable,
+)]
+#[diesel(table_name = local_experiments, check_for_backend(diesel::sqlite::Sqlite))]
 #[serde(rename_all = "camelCase")]
 pub struct LocalExperiment {
     pub id: String,

@@ -30,7 +30,6 @@ use crate::store::{Contact, EngineRunState, LaunchSpec, Quote, Store, StoredRun,
 use bus::Bus;
 use clock::Clock;
 use handle::Handle;
-use locks::RunLocks;
 pub use orx_host_proto::{ByteRange, FileIdent, LogFile, LogPage};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -324,7 +323,6 @@ pub trait Backend: Send + Sync {
 
 #[derive(Default)]
 struct Memory {
-    locks: RunLocks,
     gates: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
     outages: HashMap<String, Duration>,
     retries: HashMap<String, (u32, Duration)>,
@@ -378,15 +376,6 @@ impl Engine {
         self.gate(run_id).try_lock_owned().ok()
     }
 
-    fn own(&self, run_id: &str) -> Result<bool> {
-        let path = self.store().supervisor_lock_path(run_id)?;
-        self.memory().locks.acquire(run_id, &path)
-    }
-
-    pub fn holds(&self, run_id: &str) -> bool {
-        self.memory().locks.holds(run_id)
-    }
-
     pub async fn apply_observations(
         &self,
         backend: &dyn Backend,
@@ -425,9 +414,7 @@ impl Engine {
     }
 
     pub async fn deliver_cancel(&self, backend: &dyn Backend, run_id: &str) -> Result<()> {
-        if !self.own(run_id)? {
-            return Ok(());
-        }
+        locks::hold(run_id);
         let (run, state) = self.load(run_id)?;
         let phase = phase_of(&run)?;
         let wanted = reconcile::is_tombstone(phase, &state.contact)

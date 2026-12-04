@@ -3,9 +3,6 @@ use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use diesel::prelude::*;
-
-use super::schema::chat_sessions;
 use super::{data_dir_move_lock_path, open_lifecycle_lock_at, Store};
 use crate::error::{anyhow, Result};
 
@@ -67,13 +64,7 @@ impl Store {
         held: &[String],
     ) -> Result<bool> {
         self.clear_stale_data_dir_move_lease()?;
-        let leased: Vec<String> = self.leases(|leases| leases.turns.keys().cloned().collect())?;
-        let existing: Vec<String> = chat_sessions::table
-            .filter(chat_sessions::id.eq_any(&leased))
-            .select(chat_sessions::id)
-            .load(&mut *self.conn())?;
         self.leases(|leases| {
-            leases.turns.retain(|chat, _| existing.contains(chat));
             expire_turn_leases(leases, held);
             if leases.data_dir_move.is_some() || leases.turns.contains_key(chat_session_id) {
                 return false;
@@ -101,6 +92,10 @@ impl Store {
 
     pub fn clear_chat_turn_leases(&self) -> Result<()> {
         self.leases(|leases| leases.turns.clear())
+    }
+
+    pub(super) fn drop_chat_turn_leases(&self, chats: &[String]) -> Result<()> {
+        self.leases(|leases| leases.turns.retain(|chat, _| !chats.contains(chat)))
     }
 
     pub fn release_chat_turn(&self, chat_session_id: &str, token: &str) -> Result<()> {
