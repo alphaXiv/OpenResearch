@@ -1723,6 +1723,7 @@ impl Store {
             "ALTER TABLE ui_state ADD COLUMN status_for_new_chats INTEGER NOT NULL DEFAULT 1",
             "ALTER TABLE ui_state ADD COLUMN machine_icon TEXT",
             "ALTER TABLE ui_state ADD COLUMN machine_names TEXT",
+            "ALTER TABLE ui_state ADD COLUMN reply_suggestions INTEGER NOT NULL DEFAULT 1",
         ] {
             if let Err(error) = schema.execute(ddl, []) {
                 if !matches!(
@@ -2067,7 +2068,7 @@ impl Store {
                     collapsed_model_sections, model_sightings, hidden_agents,
                     run_banner, run_watching, seen_nudges,
                     opencode_review_model, created_at, status_for_new_chats, machine_icon,
-                    machine_names
+                    machine_names, reply_suggestions
              FROM ui_state WHERE id = 1",
             [],
             |row| {
@@ -2122,6 +2123,7 @@ impl Store {
                         .get::<_, Option<String>>(24)?
                         .and_then(|json| serde_json::from_str(&json).ok())
                         .unwrap_or_default(),
+                    reply_suggestions: row.get(25)?,
                 })
             },
         )?)
@@ -2162,6 +2164,14 @@ impl Store {
         self.conn.execute(
             "UPDATE ui_state SET machine_icon = ?1 WHERE id = 1",
             params![json],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_reply_suggestions(&self, on: bool) -> Result<()> {
+        self.conn.execute(
+            "UPDATE ui_state SET reply_suggestions = ?1 WHERE id = 1",
+            [on],
         )?;
         Ok(())
     }
@@ -5977,6 +5987,21 @@ impl Store {
         self.list_chat_messages_since(session_id, i64::MIN)
     }
 
+    pub fn recent_user_message_parts(
+        &self,
+        except_session: &str,
+        limit: usize,
+    ) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT parts_json FROM chat_messages WHERE role = 'user' AND session_id != ?1
+             AND session_id NOT IN (SELECT session_id FROM chat_delegates)
+             AND session_id NOT IN (SELECT session_id FROM swarm_members)
+             ORDER BY created_at DESC LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![except_session, limit as i64], |row| row.get(0))?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
     pub fn unconfirmed_chat_replies(
         &self,
         session_id: &str,
@@ -6372,6 +6397,7 @@ pub struct StoredUiState {
     pub status_for_new_chats: bool,
     pub machine_icon: Option<serde_json::Value>,
     pub machine_names: std::collections::BTreeMap<String, String>,
+    pub reply_suggestions: bool,
 }
 
 #[derive(Debug, Clone)]

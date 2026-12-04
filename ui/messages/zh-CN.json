@@ -3120,5 +3120,9 @@
   "compute_catalog_cloud": "云端",
   "remote_setup_action": "设置…",
   "remote_machine_needs_setup": "需要设置",
-  "remote_back_to_local": "返回本地"
+  "remote_back_to_local": "返回本地",
+  "chat_next_steps": "建议的下一步",
+  "chat_reply_suggestion_check_in": "进展如何？",
+  "settings_next_steps": "建议下一步",
+  "settings_next_steps_description": "每次回复后，一个小模型会建议最多三个可一键发送的下一步。它会读取对话末尾、项目最近的运行和你最近的消息，这些内容会发送给你的智能体提供商。"
 }

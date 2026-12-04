@@ -3120,5 +3120,9 @@
   "compute_catalog_cloud": "クラウド",
   "remote_setup_action": "セットアップ…",
   "remote_machine_needs_setup": "要セットアップ",
-  "remote_back_to_local": "ローカルに戻る"
+  "remote_back_to_local": "ローカルに戻る",
+  "chat_next_steps": "次のステップの候補",
+  "chat_reply_suggestion_check_in": "状況は？",
+  "settings_next_steps": "次のステップを提案",
+  "settings_next_steps_description": "返信のたびに、小さなモデルがワンクリックで送れる次のステップを最大3つ提案します。チャットの終わり、プロジェクトの最近の実行、あなたの最近のメッセージを読み取り、それらはエージェントのプロバイダーに送信されます。"
 }

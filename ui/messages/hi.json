@@ -3120,5 +3120,9 @@
   "compute_catalog_cloud": "क्लाउड",
   "remote_setup_action": "सेटअप करें…",
   "remote_machine_needs_setup": "सेटअप आवश्यक",
-  "remote_back_to_local": "लोकल पर लौटें"
+  "remote_back_to_local": "लोकल पर लौटें",
+  "chat_next_steps": "सुझाए गए अगले कदम",
+  "chat_reply_suggestion_check_in": "स्थिति?",
+  "settings_next_steps": "अगले कदम सुझाएँ",
+  "settings_next_steps_description": "हर जवाब के बाद एक छोटा मॉडल तीन तक अगले कदम सुझाता है, जिन्हें आप एक क्लिक में भेज सकते हैं। यह चैट का आख़िरी हिस्सा, आपके प्रोजेक्ट के हाल के रन और आपके हाल के संदेश पढ़ता है, जो आपके एजेंट के प्रदाता को जाते हैं।"
 }

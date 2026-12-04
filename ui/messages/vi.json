@@ -3120,5 +3120,9 @@
   "compute_catalog_cloud": "Đám mây",
   "remote_setup_action": "Thiết lập…",
   "remote_machine_needs_setup": "Cần thiết lập",
-  "remote_back_to_local": "Quay về Cục bộ"
+  "remote_back_to_local": "Quay về Cục bộ",
+  "chat_next_steps": "Bước tiếp theo gợi ý",
+  "chat_reply_suggestion_check_in": "Tình trạng?",
+  "settings_next_steps": "Gợi ý bước tiếp theo",
+  "settings_next_steps_description": "Sau mỗi câu trả lời, một mô hình nhỏ gợi ý tối đa ba bước tiếp theo bạn có thể gửi bằng một cú nhấp. Nó đọc phần cuối cuộc trò chuyện, các lượt chạy gần đây của dự án và tin nhắn gần đây của bạn; những nội dung này được gửi đến nhà cung cấp của tác tử."
 }

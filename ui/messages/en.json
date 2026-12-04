@@ -3120,5 +3120,9 @@
   "compute_catalog_cloud": "Cloud",
   "remote_setup_action": "Set up…",
   "remote_machine_needs_setup": "Needs setup",
-  "remote_back_to_local": "Return to Local"
+  "remote_back_to_local": "Return to Local",
+  "chat_next_steps": "Suggested next steps",
+  "chat_reply_suggestion_check_in": "Status?",
+  "settings_next_steps": "Suggest next steps",
+  "settings_next_steps_description": "After each reply, a small model suggests up to three next steps you can send with one click. It reads the end of the chat, your project's recent runs and your recent messages, which go to your agent's provider."
 }

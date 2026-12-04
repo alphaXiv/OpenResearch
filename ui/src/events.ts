@@ -5,6 +5,7 @@ import type {
   ChatMessage,
   ChatReport,
   ChatSession,
+  ReplySuggestions,
   ContextUsage,
   Experiment,
   HarnessId,
@@ -42,6 +43,7 @@ export type ChatEvent =
   | { type: "queued"; sessionId: string; items: QueuedMessage[] }
   | { type: "branch"; sessionId: string; activeLeafId: string | null }
   | { type: "report"; sessionId: string; report: ChatReport | null }
+  | { type: "suggestions"; sessionId: string; suggestions: ReplySuggestions | null }
   | { type: "swarmUpdated"; swarmId: string; sessionId: string; projectId: string; status: string }
   | { type: "reconnected" };
 
@@ -415,6 +417,10 @@ export function createEvents(client: WorkspaceClient) {
           const d = parse<{ sessionId: string; activeLeafId: string | null }>(e);
           if (d?.sessionId)
             emitChat({ type: "branch", sessionId: d.sessionId, activeLeafId: d.activeLeafId ?? null });
+        });
+        es.addEventListener("chat.suggestions", (e) => {
+          const d = parse<{ sessionId: string; suggestions?: ReplySuggestions | null }>(e);
+          if (d?.sessionId) emitChat({ type: "suggestions", sessionId: d.sessionId, suggestions: d.suggestions ?? null });
         });
         es.addEventListener("chat.report", (e) => {
           const d = parse<{ sessionId: string; report?: ChatReport | null }>(e);

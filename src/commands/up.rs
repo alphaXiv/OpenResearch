@@ -1470,6 +1470,7 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>, reach: up_remote::Re
             post(compact_chat_session),
         )
         .route("/api/chat/sessions/{id}/report", get(chat_report))
+        .route("/api/chat/sessions/{id}/suggestions", get(chat_suggestions))
         .route(
             "/api/chat/sessions/{id}/report/refresh",
             post(refresh_chat_report),
@@ -7323,6 +7324,7 @@ struct SetUiStateReq {
     run_banner: Option<String>,
     run_watching: Option<bool>,
     status_for_new_chats: Option<bool>,
+    reply_suggestions: Option<bool>,
     seen_nudges: Option<Vec<String>>,
     #[serde(default, deserialize_with = "double_option")]
     machine_icon: Option<Option<Value>>,
@@ -7537,6 +7539,9 @@ async fn set_ui_state(
         }
         if let Some(on) = req.status_for_new_chats {
             store.set_status_for_new_chats(on)?;
+        }
+        if let Some(on) = req.reply_suggestions {
+            store.set_reply_suggestions(on)?;
         }
         if let Some(icon) = &req.machine_icon {
             store.set_machine_icon(icon.as_ref())?;
@@ -10404,6 +10409,10 @@ async fn get_chat_session(State(state): State<AppState>, Path(id): Path<String>)
     Ok(Json(
         json!({ "session": state.chat.session_json(&session, busy).await }),
     ))
+}
+
+async fn chat_suggestions(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
+    Ok(Json(json!(state.chat.reply_suggestions(&id))))
 }
 
 async fn chat_report(Path(id): Path<String>) -> ApiResult {

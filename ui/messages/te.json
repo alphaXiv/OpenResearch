@@ -3120,5 +3120,9 @@
   "compute_catalog_cloud": "క్లౌడ్",
   "remote_setup_action": "సెటప్ చేయండి…",
   "remote_machine_needs_setup": "సెటప్ అవసరం",
-  "remote_back_to_local": "స్థానికానికి తిరిగి వెళ్ళండి"
+  "remote_back_to_local": "స్థానికానికి తిరిగి వెళ్ళండి",
+  "chat_next_steps": "సూచించిన తదుపరి దశలు",
+  "chat_reply_suggestion_check_in": "స్థితి?",
+  "settings_next_steps": "తదుపరి దశలు సూచించు",
+  "settings_next_steps_description": "ప్రతి సమాధానం తర్వాత, ఒక చిన్న మోడల్ ఒక్క క్లిక్‌తో పంపగల మూడు వరకు తదుపరి దశలను సూచిస్తుంది. ఇది చాట్ చివరి భాగం, మీ ప్రాజెక్ట్ ఇటీవలి రన్‌లు, మీ ఇటీవలి సందేశాలను చదువుతుంది, అవి మీ ఏజెంట్ ప్రొవైడర్‌కు వెళ్తాయి."
 }
