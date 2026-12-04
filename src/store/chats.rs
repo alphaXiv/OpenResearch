@@ -5,8 +5,7 @@ use diesel::sql_types::{BigInt, Bool, Nullable, Text};
 use serde::{Deserialize, Serialize};
 
 use super::artifacts::ORPHAN_PASS_BUDGET;
-use super::rows::ChatIdRow;
-use super::turns::upsert_chat_message_with;
+use super::rows::{Exists, IdRow};
 use super::{now_ms, schema, Store, StoredAgentSelection, StoredChatMessage, LEGACY_STORE_FILE};
 use crate::error::{anyhow, Context, Result};
 
@@ -69,7 +68,7 @@ const AWAITING_INPUT_SQL: &str = "WITH RECURSIVE open_cards(id) AS (
         SELECT m.id, m.parent_id FROM chat_messages m
         JOIN active a ON a.parent_id = m.id WHERE m.session_id = ?1
      )
-     SELECT EXISTS (SELECT 1 FROM active WHERE id IN open_cards) AS awaiting";
+     SELECT EXISTS (SELECT 1 FROM active WHERE id IN open_cards) AS found";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -79,28 +78,6 @@ pub struct ChatProjectMove {
     pub proposal: Option<String>,
     pub requested_at: i64,
     pub scratch: Option<bool>,
-}
-
-impl ChatProjectMove {
-    fn from_json(value: serde_json::Value) -> Result<Self> {
-        #[derive(Deserialize)]
-        struct Stored {
-            name: String,
-            path: String,
-            requested_at: i64,
-            proposal_id: Option<String>,
-            scratch: Option<bool>,
-        }
-        let stored: Stored = serde_json::from_value(value)
-            .context("internal: a chat's pending project move in the store is malformed")?;
-        Ok(Self {
-            name: stored.name,
-            path: stored.path,
-            proposal: stored.proposal_id,
-            requested_at: stored.requested_at,
-            scratch: stored.scratch,
-        })
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -202,16 +179,11 @@ impl Store {
     }
 
     pub fn chat_session_awaiting_input(&self, session_id: &str, busy: bool) -> Result<bool> {
-        #[derive(QueryableByName)]
-        struct Awaiting {
-            #[diesel(sql_type = Bool)]
-            awaiting: bool,
-        }
         Ok(diesel::sql_query(AWAITING_INPUT_SQL)
             .bind::<Text, _>(session_id)
             .bind::<Bool, _>(busy)
-            .get_result::<Awaiting>(&mut *self.conn())?
-            .awaiting)
+            .get_result::<Exists>(&mut *self.conn())?
+            .found)
     }
 
     pub fn list_chat_sessions_by_project(
@@ -238,7 +210,7 @@ impl Store {
         )
         .bind::<Text, _>(harness)
         .bind::<Text, _>(executable)
-        .load::<ChatIdRow>(&mut *self.conn())?
+        .load::<IdRow>(&mut *self.conn())?
         .into_iter()
         .map(|row| row.id)
         .collect())
@@ -326,7 +298,7 @@ impl Store {
              SELECT id FROM chain ORDER BY depth DESC LIMIT 1",
         )
         .bind::<Text, _>(id)
-        .get_result::<ChatIdRow>(&mut *self.conn())?
+        .get_result::<IdRow>(&mut *self.conn())?
         .id)
     }
 
@@ -457,13 +429,8 @@ impl Store {
         filter: &'static str,
         id: Option<&str>,
     ) -> Result<std::collections::HashSet<String>> {
-        #[derive(QueryableByName)]
-        struct Attachment {
-            #[diesel(sql_type = Text)]
-            name: String,
-        }
         let mut query = diesel::sql_query(format!(
-            "SELECT DISTINCT json_extract(p.value, '$.text') AS name
+            "SELECT DISTINCT json_extract(p.value, '$.text') AS id
              FROM chat_messages m, json_each(m.parts_json) p
              WHERE m.role = 'user' AND json_extract(p.value, '$.type') = 'image'
                AND json_extract(p.value, '$.text') IS NOT NULL AND {filter}"
@@ -473,9 +440,9 @@ impl Store {
             query = query.bind::<Text, _>(id);
         }
         Ok(query
-            .load::<Attachment>(&mut *self.conn())?
+            .load::<IdRow>(&mut *self.conn())?
             .into_iter()
-            .map(|attachment| attachment.name)
+            .map(|attachment| attachment.id)
             .collect())
     }
 
@@ -565,7 +532,7 @@ impl Store {
                AND session_id NOT IN (SELECT value FROM json_each(?1))",
         )
         .bind::<Text, _>(serde_json::to_string(chat_ids)?)
-        .load::<ChatIdRow>(&mut *self.conn())?;
+        .load::<IdRow>(&mut *self.conn())?;
         Ok(ids.into_iter().map(|row| row.id).collect())
     }
 
@@ -608,7 +575,7 @@ impl Store {
         )
         .bind::<Text, _>(id)
         .execute(&mut *self.conn())?;
-        upsert_chat_message_with(&mut self.conn(), marker)?;
+        self.upsert_chat_message(marker)?;
         self.update_chat_session(
             id,
             (
@@ -800,13 +767,13 @@ impl Store {
         };
         self.update_chat_session(
             session_id,
-            schema::chat_sessions::project_move.eq(serde_json::json!({
-                "name": name,
-                "path": path,
-                "requested_at": requested_at,
-                "proposal_id": proposal,
-                "scratch": scratch,
-            })),
+            schema::chat_sessions::project_move.eq(serde_json::to_value(ChatProjectMove {
+                name: name.to_string(),
+                path: path.to_string(),
+                proposal: proposal.map(str::to_string),
+                requested_at,
+                scratch,
+            })?),
         )?;
         Ok(requested_at)
     }
@@ -819,8 +786,9 @@ impl Store {
             .first::<Option<serde_json::Value>>(&mut *self.conn())
             .optional()?
             .flatten()
-            .map(ChatProjectMove::from_json)
+            .map(serde_json::from_value)
             .transpose()
+            .context("internal: a chat's pending project move in the store is malformed")
     }
 
     pub fn chat_project_move_sessions(&self) -> Result<Vec<String>> {

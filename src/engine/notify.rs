@@ -157,7 +157,7 @@ impl Engine {
             let store = self.store();
             let tx = store.begin_immediate()?;
             store.set_notify_cursor(run_id, &cursor)?;
-            for chat in store.run_subscribers(run_id)? {
+            for chat in store.run_followers(run_id)? {
                 if !bytes.is_empty()
                     && store.insert_run_notice(run_id, &chat, NOTIFY, &dedupe, &body, now)?
                 {

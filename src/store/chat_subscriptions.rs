@@ -1,7 +1,7 @@
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Nullable, Text};
 
-use super::rows::ChatIdRow;
+use super::rows::{Exists, IdRow};
 use super::{now_ms, schema, Store};
 use crate::error::Result;
 
@@ -168,7 +168,7 @@ impl Store {
         .bind::<Text, _>(&ready.turn_id)
         .bind::<BigInt, _>(ready.subscribed_at)
         .bind::<Nullable<Text>, _>(ready.told_turn_id.as_deref())
-        .load::<ChatIdRow>(&mut *self.conn())?;
+        .load::<IdRow>(&mut *self.conn())?;
         Ok(answers.into_iter().map(|answer| answer.id).collect())
     }
 
@@ -178,11 +178,6 @@ impl Store {
         target: &str,
         event: ToldEvent,
     ) -> Result<Option<String>> {
-        #[derive(QueryableByName)]
-        struct Untold {
-            #[diesel(sql_type = Bool)]
-            untold: bool,
-        }
         let (told, id, newer) = match event {
             ToldEvent::Turn(id) => (
                 "told_turn_id",
@@ -200,13 +195,13 @@ impl Store {
                  SELECT 1 FROM chat_subscriptions
                  WHERE subscriber_session_id = ?1 AND target_session_id = ?2
                    AND {told} IS NOT ?3 {newer}
-             ) AS untold"
+             ) AS found"
         ))
         .bind::<Text, _>(subscriber)
         .bind::<Text, _>(target)
         .bind::<Text, _>(id)
-        .get_result::<Untold>(&mut *self.conn())?
-        .untold;
+        .get_result::<Exists>(&mut *self.conn())?
+        .found;
         if !untold {
             return Ok(None);
         }

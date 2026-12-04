@@ -11,7 +11,7 @@
 - file serving for the editor, previews and artifacts;
 - the run engine ([experiments](experiments.md));
 - remote workspace gateways ([remote](remote.md));
-- background passes: agent detection, model catalogs, cleanup sweeps, indexing older chats.
+- background passes: agent detection, model catalogs, cleanup sweeps.
 
 The same server runs inside the desktop app, headless for the CLI, and as a persistent remote host.
 

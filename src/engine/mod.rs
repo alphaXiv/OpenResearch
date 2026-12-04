@@ -419,7 +419,7 @@ impl Engine {
         let phase = phase_of(&run)?;
         let wanted = reconcile::is_tombstone(phase, &state.contact)
             || (matches!(phase, Phase::Starting | Phase::Running)
-                && self.store().accept_run_cancel(run_id, None)?.is_some());
+                && self.store().accept_run_stop(run_id, None, None)?.is_some());
         let Some(handle) = handle_of(&run) else {
             return Ok(());
         };

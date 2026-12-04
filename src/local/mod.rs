@@ -56,10 +56,6 @@ pub mod vercel;
 use crate::error::{anyhow, Result};
 use crate::store::{now_ms, Store, StoredRun};
 
-pub fn is_terminal(status: &str) -> bool {
-    crate::store::is_terminal_status(status)
-}
-
 pub fn local_run(store: &Store, run_id: &str) -> Result<Option<StoredRun>> {
     match store.get_run(run_id)? {
         Some(run) => Ok(store.get_local_experiment(&run.experiment_id)?.map(|_| run)),

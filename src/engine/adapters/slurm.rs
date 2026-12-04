@@ -128,11 +128,7 @@ impl Slurm {
     }
 
     async fn query(&self, names: Vec<String>) -> Result<Vec<SlurmJob>> {
-        let request = Request::SlurmQueue {
-            names,
-            legacy: Vec::new(),
-        };
-        match self.ssh.request(request).await? {
+        match self.ssh.request(Request::SlurmQueue { names }).await? {
             Response::SlurmQueue { jobs, .. } => Ok(jobs),
             response => bail!("Unexpected Slurm queue reply: {response:?}"),
         }

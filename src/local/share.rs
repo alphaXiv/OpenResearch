@@ -236,7 +236,7 @@ fn stage(
     let runs = store
         .list_runs_by_project(&project.id)?
         .into_iter()
-        .filter(|run| super::is_terminal(&run.status))
+        .filter(|run| crate::store::is_terminal_status(&run.status))
         .map(|run| {
             let log = options.logs
                 && copy_capped(
@@ -813,12 +813,12 @@ fn import_staged(
     for run in manifest
         .runs
         .iter()
-        .filter(|run| super::is_terminal(&run.status))
+        .filter(|run| crate::store::is_terminal_status(&run.status))
     {
         let Some(experiment_id) = experiment_ids.get(run.experiment_id.as_str()) else {
             continue;
         };
-        store.upsert_run(&StoredRun {
+        store.insert_run(&StoredRun {
             id: run_ids[run.id.as_str()].clone(),
             experiment_id: experiment_id.clone(),
             project_id: project.id.clone(),

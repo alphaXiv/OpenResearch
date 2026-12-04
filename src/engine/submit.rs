@@ -288,7 +288,7 @@ impl Engine {
     pub fn abandon(&self, run_id: &str) -> Result<bool> {
         if self
             .store()
-            .accept_run_cancel(run_id, Some("Abandoned."))?
+            .accept_run_stop(run_id, Some("Abandoned."), None)?
             .is_none()
         {
             return Ok(false);

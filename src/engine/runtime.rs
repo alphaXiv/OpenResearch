@@ -17,8 +17,8 @@ use super::clock::Clock;
 use super::handle::ApiAccount;
 use super::transport::{Auth, Config, HostConn, Prompt, Status};
 use super::{
-    handle_of, is_engine_row, Backend, ByteRange, Engine, FileIdent, Handle, LogFile, LogPage,
-    Observation, Phase, WatchedRun,
+    handle_of, Backend, ByteRange, Engine, FileIdent, Handle, LogFile, LogPage, Observation, Phase,
+    WatchedRun,
 };
 use crate::commands::up::api_v2::{Commands, KeptRange};
 use crate::error::{anyhow, bail, Result};
@@ -431,9 +431,6 @@ impl Runtime {
         #[cfg(windows)]
         let mut local_unfinished = false;
         for run in runs {
-            if !is_engine_row(&run) {
-                continue;
-            }
             let key = match self.key(&run) {
                 Ok(key) => key,
                 Err(error) => {
@@ -443,7 +440,8 @@ impl Runtime {
             };
             #[cfg(windows)]
             {
-                local_unfinished |= key == Key::Local && !crate::local::is_terminal(&run.status);
+                local_unfinished |=
+                    key == Key::Local && !crate::store::is_terminal_status(&run.status);
             }
             match handle_of(&run) {
                 Some(handle) => watch
@@ -1533,7 +1531,8 @@ impl Commands for Runtime {
                 }
             }
             let backend = self.backend_for(&Key::of_launch(&submission.launch)?)?;
-            let mut metadata = crate::jobs::BackendDescriptor::parse(r#"{"kind":"engine"}"#)?;
+            let mut metadata =
+                crate::jobs::BackendDescriptor::from_value(&json!({ "kind": "engine" }))?;
             submission.source.apply_to_descriptor(&mut metadata);
             let digest = hex(&Sha256::digest(
                 serde_json::to_vec(&json!([
@@ -1555,7 +1554,6 @@ impl Commands for Runtime {
                 spec_digest: &digest,
                 monitor_config: submission.monitor_config.as_ref(),
                 launch: &submission.launch,
-                telemetry_identity: submission.telemetry_identity.as_ref(),
                 telemetry_report: submission.telemetry_report.as_ref(),
             })?;
             drop(admission);

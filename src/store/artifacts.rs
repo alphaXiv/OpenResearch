@@ -19,14 +19,6 @@ const SIGNAL_TEMP_SETTLE: Duration = Duration::from_secs(60 * 60);
 
 const SLIMMED_RUN_PATHS: [&[&str]; 2] = [&["repo", ".venv"], &["repo", ".cache", "uv"]];
 
-const SUBMISSION_HANDLE: (&str, &str) = ("submission-handles", ".json");
-
-const SUPERVISOR_LOCK: (&str, &str) = ("run-logs", ".supervisor.lock");
-
-pub(super) const CANCEL_LOCK: (&str, &str) = ("run-logs", ".cancel.lock");
-
-const SHARED_SSH_LOCK: (&str, &str) = ("run-logs", ".supervisor.shared-ssh.lock");
-
 const TAIL_LOG: (&str, &str) = ("run-logs", ".tail.log");
 
 const RUN_ARTIFACTS: [(&str, &str); 25] = [
@@ -49,12 +41,12 @@ const RUN_ARTIFACTS: [(&str, &str); 25] = [
     ("run-logs", ".cursor.json"),
     ("run-logs", ".pending.json"),
     ("run-logs", ".cursor.lock"),
-    SHARED_SSH_LOCK,
+    ("run-logs", ".supervisor.shared-ssh.lock"),
     ("run-logs", ".supervisor.log"),
     ("run-logs", ".supervisor.log.1"),
-    CANCEL_LOCK,
-    SUBMISSION_HANDLE,
-    SUPERVISOR_LOCK,
+    ("run-logs", ".cancel.lock"),
+    ("submission-handles", ".json"),
+    ("run-logs", ".supervisor.lock"),
 ];
 
 #[derive(Default)]
@@ -65,7 +57,6 @@ pub(crate) struct OrphanPass {
 
 pub(super) enum OrphanFate {
     Reclaim,
-    Keep { snapshot: Option<String> },
     KeepWithAllSnapshots,
 }
 
@@ -83,17 +74,6 @@ impl Store {
 
     fn run_artifact_path(&self, (root, suffix): (&str, &str), run_id: &str) -> PathBuf {
         self.data_dir.join(root).join(format!("{run_id}{suffix}"))
-    }
-
-    pub(super) fn run_lock_path(&self, artifact: (&str, &str), run_id: &str) -> Result<PathBuf> {
-        if run_id.is_empty()
-            || !run_id
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-        {
-            return Err(anyhow!("Invalid run id: {run_id}"));
-        }
-        Ok(self.run_artifact_path(artifact, run_id))
     }
 
     pub fn recent_log(&self, run_id: &str, bytes: u64) -> Result<String> {
@@ -345,7 +325,6 @@ impl Store {
             match fate {
                 OrphanFate::Reclaim if deleting || deleting_runs.is_none() => reclaimable.push(id),
                 OrphanFate::Reclaim => {}
-                OrphanFate::Keep { snapshot } => retained_snapshots.extend(snapshot),
                 OrphanFate::KeepWithAllSnapshots => retain_all_snapshots = true,
             }
         }
@@ -392,21 +371,6 @@ impl Store {
                 Ok(OrphanFate::KeepWithAllSnapshots)
             }
         };
-        let mut fate = OrphanFate::Reclaim;
-        if !deleting {
-            match std::fs::read_to_string(self.run_artifact_path(SUBMISSION_HANDLE, id)) {
-                Ok(json) => {
-                    let descriptor = crate::jobs::BackendDescriptor::parse(&json)?;
-                    if !matches!(descriptor.kind.as_str(), "local_job" | "tinker_job") {
-                        fate = OrphanFate::Keep {
-                            snapshot: descriptor.source_digest,
-                        };
-                    }
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error.into()),
-            }
-        }
         let dir = self.data_dir.join("local-runs").join(id);
         if dir.exists() && crate::jobs::localbox::orphaned_job_is_running(&dir)? {
             return live("still has running processes");
@@ -420,9 +384,9 @@ impl Store {
             ))
             .get_result(&mut *self.conn())?;
         if !forgetting_kill && crate::engine::locks::held(id) {
-            return live("still has a supervisor");
+            return live("is still held by the orx server");
         }
-        Ok(fate)
+        Ok(OrphanFate::Reclaim)
     }
 
     pub(super) fn cleanup_deleted_run_artifacts(
@@ -433,10 +397,7 @@ impl Store {
         if runs.is_empty() {
             return Ok(());
         }
-        if runs
-            .iter()
-            .any(|run| !crate::local::is_terminal(&run.status))
-        {
+        if runs.iter().any(|run| !is_terminal_status(&run.status)) {
             return Err(anyhow!(
                 "Cannot delete this {noun} while its runs are still in flight."
             ));

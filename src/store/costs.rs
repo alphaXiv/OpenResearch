@@ -151,7 +151,7 @@ impl Store {
         .load::<UnbilledRow>(&mut *self.conn())?;
         Ok(rows
             .into_iter()
-            .filter(|row| crate::local::is_terminal(&row.status))
+            .filter(|row| super::is_terminal_status(&row.status))
             .map(|row| UnbilledRun {
                 id: row.id,
                 app: row.app,
@@ -173,7 +173,7 @@ impl Store {
             .load(&mut *self.conn())?;
         Ok(rows
             .into_iter()
-            .filter(|(_, status)| crate::local::is_terminal(status))
+            .filter(|(_, status)| super::is_terminal_status(status))
             .map(|(id, _)| id)
             .collect())
     }
@@ -214,7 +214,7 @@ impl Store {
         Ok(rows
             .into_iter()
             .map(|row| {
-                let finished = crate::local::is_terminal(&row.status);
+                let finished = super::is_terminal_status(&row.status);
                 BilledRun {
                     id: row.id,
                     backend: row.kind,

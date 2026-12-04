@@ -53,8 +53,8 @@ pub(crate) use open::{is_db_locked, LEGACY_STORE_FILE, STORE_FILE};
 pub use projects::{ComputeDefault, OverleafLink, ProjectSettings, SlurmDefaults};
 pub(crate) use report::{ChatReport, ReportOutcome, ReportTaken};
 pub use runs::{
-    is_terminal_status, public_backend, Contact, EngineRunState, LaunchSpec, NotifyCursor,
-    RunStatus, StopBy, StopContext, StoredRun, SubmissionFence, SubmitterIdentity, SubmittingRun,
+    is_terminal_status, public_backend, Contact, EngineRunState, LaunchSpec, NotifyCursor, StopBy,
+    StopContext, StoredRun, SubmissionFence, SubmitterIdentity, SubmittingRun,
 };
 pub(crate) use runs::{AfterQuit, PendingWork};
 pub use swarm::{

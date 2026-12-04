@@ -1,7 +1,7 @@
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Nullable, Text};
 
-use super::rows::ChatIdRow;
+use super::rows::IdRow;
 use super::{now_ms, schema, StopBy, Store, StoredRun, WATCH_FLAG};
 use crate::error::{anyhow, Result};
 
@@ -83,8 +83,8 @@ const RUN_NOTICE_TURN: &str = "run-notice:";
 
 const FLAG_WAKE_TURN: &str = "flag-wake:";
 
-const PENDING_NOTICE: &str = "n.delivered_at IS NULL AND n.retired_at IS NULL
-    AND (n.kind != 'flag_wake' OR (
+pub(super) const PENDING_NOTICE: &str = "n.delivered_at IS NULL AND n.retired_at IS NULL
+    AND (n.kind != 'watch_flag' OR (
         n.dedupe NOT GLOB 'resume:*'
         AND (n.client_turn_id IS NULL OR n.client_turn_id GLOB 'flag-wake:*')
         AND (EXISTS (
@@ -161,7 +161,7 @@ impl Store {
         let undelivered = n::table
             .filter(n::run_id.eq(run_id))
             .filter(n::chat_session_id.eq(chat))
-            .filter(n::kind.ne("flag_wake"))
+            .filter(n::kind.ne(WATCH_FLAG))
             .filter(n::delivered_at.is_null());
         let tx = self.begin_immediate()?;
         diesel::sql_query(
@@ -248,7 +248,7 @@ impl Store {
              ORDER BY n.chat_session_id"
         ))
         .bind::<BigInt, _>(now_ms())
-        .load::<ChatIdRow>(&mut *self.conn())?;
+        .load::<IdRow>(&mut *self.conn())?;
         Ok(rows.into_iter().map(|row| row.id).collect())
     }
 
@@ -348,9 +348,9 @@ impl Store {
         self.retire_unadmitted_flag_wakes(now)?;
         let next = diesel::sql_query(format!(
             "SELECT is_flag, client_turn_id FROM (
-                 SELECT n.kind = 'flag_wake' AS is_flag, n.client_turn_id, n.created_at, n.id,
+                 SELECT n.kind = 'watch_flag' AS is_flag, n.client_turn_id, n.created_at, n.id,
                         ROW_NUMBER() OVER (
-                            PARTITION BY n.kind = 'flag_wake' ORDER BY n.client_turn_id IS NULL, n.id
+                            PARTITION BY n.kind = 'watch_flag' ORDER BY n.client_turn_id IS NULL, n.id
                         ) AS oldest
                  FROM run_notices n
                  WHERE n.chat_session_id = ?1 AND {PENDING_NOTICE}
@@ -382,7 +382,7 @@ impl Store {
                 diesel::sql_query(format!(
                     "UPDATE run_notices SET client_turn_id = ?2 WHERE id IN (
                          SELECT n.id FROM run_notices n WHERE n.chat_session_id = ?1
-                           AND (n.kind = 'flag_wake') = ?3 AND n.client_turn_id IS NULL
+                           AND (n.kind = 'watch_flag') = ?3 AND n.client_turn_id IS NULL
                            AND {PENDING_NOTICE}
                      )"
                 ))
@@ -415,10 +415,7 @@ impl Store {
             ))
             .load(&mut *self.conn())?;
         let mut uncovered = Vec::with_capacity(notices.len());
-        for mut notice in notices {
-            if is_flag {
-                notice.kind = WATCH_FLAG.to_owned();
-            }
+        for notice in notices {
             if let Some(cause) = notice.incomplete_signal_cause() {
                 if self.acknowledge_covered_signal_notice(&notice, cause)? {
                     continue;

@@ -1,7 +1,6 @@
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Jsonb, Nullable, Text};
 
-use super::rows::ChatIdRow;
 use super::{is_terminal_status, schema, Contact, Store, StoredRun};
 use crate::error::Result;
 
@@ -12,12 +11,19 @@ pub enum RunDismissal {
     Refused(&'static str),
 }
 
+#[derive(QueryableByName)]
 pub struct StoredChatShownRun {
+    #[diesel(sql_type = Text)]
     pub session_id: String,
+    #[diesel(embed)]
     pub run: StoredRun,
+    #[diesel(sql_type = Nullable<Text>)]
     pub experiment_name: Option<String>,
+    #[diesel(sql_type = Text)]
     pub experiment_slug: String,
+    #[diesel(sql_type = BigInt)]
     pub run_no: i64,
+    #[diesel(sql_type = BigInt)]
     pub run_count: i64,
 }
 
@@ -66,34 +72,7 @@ impl Store {
     }
 
     pub fn chat_shown_runs(&self) -> Result<Vec<StoredChatShownRun>> {
-        #[derive(QueryableByName)]
-        struct ShownRunRow {
-            #[diesel(sql_type = Text)]
-            chat: String,
-            #[diesel(sql_type = Nullable<Text>)]
-            experiment_name: Option<String>,
-            #[diesel(sql_type = Text)]
-            experiment_slug: String,
-            #[diesel(sql_type = BigInt)]
-            run_no: i64,
-            #[diesel(sql_type = BigInt)]
-            run_count: i64,
-            #[diesel(embed)]
-            run: StoredRun,
-        }
-
-        let rows = diesel::sql_query(shown_runs_sql()).load::<ShownRunRow>(&mut *self.conn())?;
-        Ok(rows
-            .into_iter()
-            .map(|row| StoredChatShownRun {
-                session_id: row.chat,
-                experiment_name: row.experiment_name,
-                experiment_slug: row.experiment_slug,
-                run_no: row.run_no,
-                run_count: row.run_count,
-                run: row.run,
-            })
-            .collect())
+        Ok(diesel::sql_query(shown_runs_sql()).load(&mut *self.conn())?)
     }
 
     pub fn dismiss_chat_run(&self, session_id: &str, run_id: &str) -> Result<RunDismissal> {
@@ -179,18 +158,6 @@ impl Store {
         .execute(&mut *self.conn())?;
         Ok(())
     }
-
-    pub fn run_subscribers(&self, run_id: &str) -> Result<Vec<String>> {
-        let rows = diesel::sql_query(
-            "SELECT chat_session_id AS id FROM runs WHERE id = ?1 AND chat_session_id IS NOT NULL
-             UNION SELECT chat_session_id FROM chat_runs
-                   WHERE run_id = ?1 AND subscribed_at IS NOT NULL
-             ORDER BY 1",
-        )
-        .bind::<Text, _>(run_id)
-        .load::<ChatIdRow>(&mut *self.conn())?;
-        Ok(rows.into_iter().map(|row| row.id).collect())
-    }
 }
 
 fn shown_runs_sql() -> String {
@@ -249,7 +216,7 @@ fn shown_runs_sql() -> String {
                              9223372036854775807)
              WHERE {kept_in_s}
          )
-         SELECT a.chat, COALESCE(e.title, e.slug) AS experiment_name,
+         SELECT a.chat AS session_id, COALESCE(e.title, e.slug) AS experiment_name,
                 COALESCE(e.slug, r.experiment_id) AS experiment_slug,
                 (SELECT COUNT(*) FROM runs o WHERE o.experiment_id = r.experiment_id
                     AND (o.created_at, o.id) <= (r.created_at, r.id)) AS run_no,

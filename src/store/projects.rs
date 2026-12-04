@@ -3,8 +3,6 @@ use diesel::sql_types::{BigInt, Nullable, Text};
 use serde::{Deserialize, Serialize};
 
 use super::chats::TOP_LEVEL_CHATS;
-use super::collections::queue_remote_cleanups;
-use super::turns::insert_chat_message;
 use super::{
     now_ms, schema, Store, StoredAgentSelection, StoredChatMessage, StoredChatSession, StoredRun,
 };
@@ -165,14 +163,12 @@ impl Store {
                 .values(experiment)
                 .execute(&mut *self.conn())?;
         }
-        diesel::insert_into(schema::runs::table)
-            .values(run)
-            .execute(&mut *self.conn())?;
+        self.insert_run(run)?;
         for session in sessions {
             self.create_chat_session(session)?;
         }
         for message in messages {
-            insert_chat_message(&mut self.conn(), message)?;
+            self.insert_chat_message(message)?;
         }
         tx.commit()?;
         Ok(true)
@@ -251,7 +247,7 @@ impl Store {
         )
         .returning(schema::chat_sessions::id)
         .get_results(&mut *self.conn())?;
-        queue_remote_cleanups(&mut self.conn(), "project_id", id, true)?;
+        self.queue_remote_cleanups("project_id", id, true)?;
         diesel::delete(schema::runs::table.filter(schema::runs::project_id.eq(id)))
             .execute(&mut *self.conn())?;
         diesel::delete(
@@ -419,7 +415,7 @@ impl Store {
         }
         let taken = diesel::sql_query(
             "UPDATE chat_sessions SET project_move = NULL
-             WHERE id = ?1 AND project_move ->> '$.requested_at' = ?2",
+             WHERE id = ?1 AND project_move ->> '$.requestedAt' = ?2",
         )
         .bind::<Text, _>(session_id)
         .bind::<BigInt, _>(requested_at)

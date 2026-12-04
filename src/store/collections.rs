@@ -74,30 +74,6 @@ fn remote_cleanup_eligibility() -> String {
     )
 }
 
-pub(super) fn queue_remote_cleanups(
-    conn: &mut SqliteConnection,
-    column: &'static str,
-    value: &str,
-    deleted: bool,
-) -> Result<()> {
-    let settled = remote_collections_settled("runs.id");
-    diesel::sql_query(format!(
-        "INSERT INTO remote_cleanups (run_id, backend_json, deleted, next_attempt_at)
-         SELECT id, CASE WHEN json_extract(launch_spec, '$.options.container') IS NULL
-             THEN backend_json ELSE jsonb_set(backend_json, '$.sshContainer',
-               json(json_extract(launch_spec, '$.options.container'))) END, ?2, ?3
-         FROM runs WHERE {column} = ?1 AND {REMOTE_RUNS} AND (?2 OR {settled})
-         ON CONFLICT(run_id) DO UPDATE SET backend_json = excluded.backend_json,
-           deleted = MAX(deleted, excluded.deleted), attempts = 0,
-           next_attempt_at = excluded.next_attempt_at"
-    ))
-    .bind::<Text, _>(value)
-    .bind::<Bool, _>(deleted)
-    .bind::<BigInt, _>(now_ms())
-    .execute(conn)?;
-    Ok(())
-}
-
 impl Store {
     pub(crate) fn queue_collections(&self, run_id: &str) -> Result<()> {
         diesel::sql_query(
@@ -276,8 +252,32 @@ impl Store {
             .map(|(attempts, error)| (attempts >= COLLECTION_FAILED_AFTER, error)))
     }
 
+    pub(super) fn queue_remote_cleanups(
+        &self,
+        column: &'static str,
+        value: &str,
+        deleted: bool,
+    ) -> Result<()> {
+        let settled = remote_collections_settled("runs.id");
+        diesel::sql_query(format!(
+            "INSERT INTO remote_cleanups (run_id, backend_json, deleted, next_attempt_at)
+             SELECT id, CASE WHEN json_extract(launch_spec, '$.options.container') IS NULL
+                 THEN backend_json ELSE jsonb_set(backend_json, '$.sshContainer',
+                   json(json_extract(launch_spec, '$.options.container'))) END, ?2, ?3
+             FROM runs WHERE {column} = ?1 AND {REMOTE_RUNS} AND (?2 OR {settled})
+             ON CONFLICT(run_id) DO UPDATE SET backend_json = excluded.backend_json,
+               deleted = MAX(deleted, excluded.deleted), attempts = 0,
+               next_attempt_at = excluded.next_attempt_at"
+        ))
+        .bind::<Text, _>(value)
+        .bind::<Bool, _>(deleted)
+        .bind::<BigInt, _>(now_ms())
+        .execute(&mut *self.conn())?;
+        Ok(())
+    }
+
     pub(crate) fn queue_finished_remote_cleanup(&self, run_id: &str) -> Result<()> {
-        queue_remote_cleanups(&mut self.conn(), "id", run_id, false)
+        self.queue_remote_cleanups("id", run_id, false)
     }
 
     pub(crate) fn due_remote_cleanups(&self, limit: usize) -> Result<Vec<RemoteCleanup>> {

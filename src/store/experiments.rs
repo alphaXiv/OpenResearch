@@ -3,7 +3,6 @@ use diesel::sql_types::{Nullable, Text};
 use serde::Serialize;
 
 use super::artifacts::validate_deleted_runs;
-use super::collections::queue_remote_cleanups;
 use super::{bumped_updated_at, now_ms, schema, Store, StoredRun};
 use crate::error::{anyhow, Result};
 use crate::local::model::LocalExperiment;
@@ -191,7 +190,7 @@ impl Store {
         let runs = self.list_runs_by_experiment(id)?;
         if runs
             .iter()
-            .any(|run| !crate::local::is_terminal(&run.status))
+            .any(|run| !super::is_terminal_status(&run.status))
         {
             return Err(anyhow!(
                 "Cannot delete this experiment while its runs are still in flight."
@@ -205,7 +204,7 @@ impl Store {
         before_rows()?;
         self.cleanup_deleted_run_artifacts(&runs, "experiment")?;
         let tx = self.begin_immediate()?;
-        queue_remote_cleanups(&mut self.conn(), "experiment_id", id, true)?;
+        self.queue_remote_cleanups("experiment_id", id, true)?;
         diesel::delete(schema::runs::table.filter(schema::runs::experiment_id.eq(id)))
             .execute(&mut *self.conn())?;
         diesel::delete(schema::local_experiments::table.find(id)).execute(&mut *self.conn())?;

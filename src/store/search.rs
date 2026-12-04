@@ -4,6 +4,7 @@ use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Nullable, Text};
 use serde::{Deserialize, Serialize};
 
+use super::rows::IdRow;
 use super::Store;
 use crate::error::{anyhow, Result};
 
@@ -137,12 +138,6 @@ struct SearchPart {
     part_id: Option<String>,
     #[diesel(sql_type = Nullable<Text>)]
     spawn_part_id: Option<String>,
-}
-
-#[derive(QueryableByName)]
-struct BranchMessage {
-    #[diesel(sql_type = Text)]
-    id: String,
 }
 
 impl Store {
@@ -301,7 +296,7 @@ impl Store {
                          ) SELECT id FROM branch"
                     )
                     .bind::<Text, _>(&row.session_id)
-                    .load::<BranchMessage>(conn)?
+                    .load::<IdRow>(conn)?
                     .into_iter()
                     .map(|message| message.id)
                     .collect();

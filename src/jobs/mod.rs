@@ -112,10 +112,6 @@ pub struct BackendDescriptor {
 }
 
 impl BackendDescriptor {
-    pub fn parse(json: &str) -> Result<Self> {
-        serde_json::from_str(json).map_err(|e| anyhow!("Unreadable backend descriptor: {e}"))
-    }
-
     pub fn from_value(json: &serde_json::Value) -> Result<Self> {
         Self::deserialize(json).map_err(|e| anyhow!("Unreadable backend descriptor: {e}"))
     }

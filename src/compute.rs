@@ -761,7 +761,6 @@ pub struct Submission {
     pub command: String,
     pub launch: LaunchSpec,
     pub monitor_config: Option<serde_json::Value>,
-    pub telemetry_identity: Option<crate::store::InvocationIdentity>,
     pub telemetry_report: Option<serde_json::Value>,
 }
 
@@ -851,7 +850,7 @@ where
         if let Some(run) = store
             .list_runs_by_experiment(&experiment.id)?
             .into_iter()
-            .find(|run| !crate::local::is_terminal(&run.status))
+            .find(|run| !crate::store::is_terminal_status(&run.status))
         {
             return Err(anyhow!(
                 "Run {} is already in flight for this experiment ({}). Wait for it with \
@@ -877,7 +876,6 @@ where
         command,
         launch,
         monitor_config,
-        telemetry_identity: identity,
         telemetry_report: report,
     })
     .await?;

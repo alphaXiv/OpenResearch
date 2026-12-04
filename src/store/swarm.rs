@@ -5,7 +5,7 @@ use diesel::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::rows::Lossy;
+use super::rows::{IdRow, Lossy};
 use super::schema::{
     chat_sessions, chat_turns, swarm_members, swarm_mentions, swarm_posts, swarm_run_posts, swarms,
 };
@@ -265,12 +265,6 @@ impl From<PostRow> for StoredSwarmPost {
 }
 
 #[derive(QueryableByName)]
-struct SwarmId {
-    #[diesel(sql_type = Text)]
-    swarm_id: String,
-}
-
-#[derive(QueryableByName)]
 struct ProviderCost {
     #[diesel(sql_type = Text)]
     harness: String,
@@ -472,14 +466,14 @@ impl Store {
 
     pub fn swarm_id_of_session(&self, session_id: &str) -> Result<Option<String>> {
         Ok(diesel::sql_query(
-            "SELECT swarm_id FROM swarm_members WHERE session_id = ?1
+            "SELECT swarm_id AS id FROM swarm_members WHERE session_id = ?1
              UNION ALL SELECT id FROM swarms WHERE companion_session_id = ?1
              LIMIT 1",
         )
         .bind::<Text, _>(session_id)
-        .get_result::<SwarmId>(&mut *self.conn())
+        .get_result::<IdRow>(&mut *self.conn())
         .optional()?
-        .map(|row| row.swarm_id))
+        .map(|row| row.id))
     }
 
     pub fn update_swarm_status(

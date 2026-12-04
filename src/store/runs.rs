@@ -2,8 +2,7 @@ use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Jsonb, Nullable, Text};
 use serde::{Deserialize, Serialize};
 
-use super::artifacts::CANCEL_LOCK;
-use super::{now_ms, open_lifecycle_lock_at, schema, InvocationIdentity, NewFlag, Store};
+use super::{now_ms, schema, NewFlag, Store};
 use crate::error::{anyhow, Context, Result};
 
 #[derive(
@@ -42,7 +41,6 @@ pub struct SubmittingRun<'a> {
     pub spec_digest: &'a str,
     pub launch: &'a LaunchSpec,
     pub monitor_config: Option<&'a serde_json::Value>,
-    pub telemetry_identity: Option<&'a InvocationIdentity>,
     pub telemetry_report: Option<&'a serde_json::Value>,
 }
 
@@ -127,63 +125,6 @@ pub struct EngineRunState {
     pub notify_cursor: Option<NotifyCursor>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RunStatus {
-    Starting,
-    Running,
-    Done,
-    Failed,
-    Cancelled,
-    Lost,
-}
-
-impl RunStatus {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Starting => "starting",
-            Self::Running => "running",
-            Self::Done => "done",
-            Self::Failed => "failed",
-            Self::Cancelled => "cancelled",
-            Self::Lost => "lost",
-        }
-    }
-
-    pub fn parse(status: &str) -> Option<Self> {
-        Some(match status {
-            "starting" => Self::Starting,
-            "running" => Self::Running,
-            "done" => Self::Done,
-            "failed" => Self::Failed,
-            "cancelled" => Self::Cancelled,
-            "lost" => Self::Lost,
-            _ => return None,
-        })
-    }
-
-    pub fn is_terminal(self) -> bool {
-        matches!(
-            self,
-            Self::Done | Self::Failed | Self::Cancelled | Self::Lost
-        )
-    }
-
-    fn can_transition_to(self, to: RunStatus) -> bool {
-        use RunStatus::*;
-        match self {
-            Starting => true,
-            Running => matches!(to, Running | Done | Failed | Cancelled | Lost),
-            Done | Failed | Cancelled | Lost => false,
-        }
-    }
-}
-
-impl std::fmt::Display for RunStatus {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum AfterQuit {
@@ -192,15 +133,22 @@ pub(crate) enum AfterQuit {
     NeedsApp,
 }
 
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Serialize, Deserialize, QueryableByName)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PendingAgent {
+    #[diesel(sql_type = Text)]
     pub project_id: String,
+    #[diesel(sql_type = Nullable<Text>)]
     pub project: Option<String>,
+    #[diesel(sql_type = Text)]
     pub session_id: String,
+    #[diesel(sql_type = Nullable<Text>)]
     pub side_parent_id: Option<String>,
+    #[diesel(sql_type = Text)]
     pub harness: String,
+    #[diesel(sql_type = Nullable<Text>)]
     pub title: Option<String>,
+    #[diesel(sql_type = Bool)]
     pub resumes_after_restart: bool,
 }
 
@@ -236,57 +184,11 @@ impl PendingWork {
 }
 
 impl Store {
-    pub fn upsert_run(&self, run: &StoredRun) -> Result<()> {
-        let status = RunStatus::parse(&run.status)
-            .ok_or_else(|| anyhow!("Unknown run status: {}", run.status))?;
-        let tx = self.begin_immediate()?;
+    pub fn insert_run(&self, run: &StoredRun) -> Result<()> {
         diesel::insert_into(schema::runs::table)
             .values(run)
-            .on_conflict(schema::runs::id)
-            .do_update()
-            .set((
-                schema::runs::backend_json.eq(diesel::upsert::excluded(schema::runs::backend_json)),
-                schema::runs::commit_sha.eq(diesel::upsert::excluded(schema::runs::commit_sha)),
-            ))
             .execute(&mut *self.conn())?;
-        if self.update_status(&run.id, status, run.ended_at, run.exit_code)? {
-            diesel::update(schema::runs::table.find(&run.id))
-                .set((
-                    schema::runs::result_markdown.eq(&run.result_markdown),
-                    schema::runs::updated_at.eq(run.updated_at),
-                ))
-                .execute(&mut *self.conn())?;
-        }
-        tx.commit()?;
         Ok(())
-    }
-
-    pub fn update_status(
-        &self,
-        run_id: &str,
-        status: RunStatus,
-        ended_at: Option<i64>,
-        exit_code: Option<i64>,
-    ) -> Result<bool> {
-        let tx = self.begin_immediate()?;
-        let applied = diesel::sql_query(
-            "UPDATE runs SET status = ?2, updated_at = ?3, ended_at = COALESCE(?4, ended_at),
-                             exit_code = COALESCE(?5, exit_code)
-             WHERE id = ?1 AND ((status = 'starting' AND ?6) OR (status = 'running' AND ?7))",
-        )
-        .bind::<Text, _>(run_id)
-        .bind::<Text, _>(status.as_str())
-        .bind::<BigInt, _>(now_ms())
-        .bind::<Nullable<BigInt>, _>(ended_at)
-        .bind::<Nullable<BigInt>, _>(exit_code)
-        .bind::<Bool, _>(RunStatus::Starting.can_transition_to(status))
-        .bind::<Bool, _>(RunStatus::Running.can_transition_to(status))
-        .execute(&mut *self.conn())?;
-        if applied == 1 && status.is_terminal() {
-            self.stage_run_terminal(run_id, status)?;
-        }
-        tx.commit()?;
-        Ok(applied == 1)
     }
 
     pub fn get_run(&self, run_id: &str) -> Result<Option<StoredRun>> {
@@ -310,22 +212,6 @@ impl Store {
 
     pub(crate) fn pending_work(&self, working: &[String]) -> Result<PendingWork> {
         #[derive(QueryableByName)]
-        struct AgentRow {
-            #[diesel(sql_type = Text)]
-            project_id: String,
-            #[diesel(sql_type = Nullable<Text>)]
-            project: Option<String>,
-            #[diesel(sql_type = Text)]
-            session_id: String,
-            #[diesel(sql_type = Nullable<Text>)]
-            side_parent_id: Option<String>,
-            #[diesel(sql_type = Text)]
-            harness: String,
-            #[diesel(sql_type = Nullable<Text>)]
-            title: Option<String>,
-        }
-
-        #[derive(QueryableByName)]
         struct RunWorkRow {
             #[diesel(sql_type = Text)]
             status: String,
@@ -344,32 +230,19 @@ impl Store {
             #[diesel(sql_type = Nullable<Text>)]
             backend: Option<String>,
             #[diesel(sql_type = Bool)]
-            engine_owned: bool,
-            #[diesel(sql_type = Bool)]
             unreported: bool,
         }
 
         let agents = diesel::sql_query(
             "SELECT s.project_id, p.name AS project, s.id AS session_id,
                     s.side_parent_session_id AS side_parent_id, s.harness,
-                    NULLIF(TRIM(s.title), '') AS title
+                    NULLIF(TRIM(s.title), '') AS title, 0 AS resumes_after_restart
              FROM chat_sessions s LEFT JOIN local_projects p ON p.id = s.project_id
              WHERE s.id IN (SELECT value FROM json_each(?1))
              ORDER BY s.updated_at DESC",
         )
         .bind::<Text, _>(serde_json::to_string(working)?)
-        .load::<AgentRow>(&mut *self.conn())?
-        .into_iter()
-        .map(|row| PendingAgent {
-            project_id: row.project_id,
-            project: row.project,
-            session_id: row.session_id,
-            side_parent_id: row.side_parent_id,
-            harness: row.harness,
-            title: row.title,
-            resumes_after_restart: false,
-        })
-        .collect();
+        .load(&mut *self.conn())?;
 
         let rows = diesel::sql_query(
             "SELECT r.status, r.project_id, p.name AS project, r.experiment_id, r.id AS run_id,
@@ -378,9 +251,6 @@ impl Store {
                     COALESCE(json_extract(r.launch_spec, '$.kind'),
                              json_extract(r.backend_json, '$.handle.descriptor.kind'),
                              json_extract(r.backend_json, '$.kind')) AS backend,
-                    r.launch_spec IS NOT NULL
-                        AND json_extract(r.backend_json, '$.handle.type') IS NOT 'Legacy'
-                        AS engine_owned,
                     EXISTS(SELECT 1 FROM run_notices n WHERE n.run_id = r.id
                            AND n.delivered_at IS NULL AND n.retired_at IS NULL) AS unreported
              FROM runs r
@@ -395,12 +265,13 @@ impl Store {
             let backend = row.backend;
             let phase = crate::engine::Phase::parse(&status)
                 .ok_or_else(|| anyhow!("Unknown run status: {status}"))?;
-            let after_quit = match (phase.is_terminal(), backend.as_deref(), row.engine_owned) {
-                (true, _, _) if row.unreported => AfterQuit::Reports,
-                (true, _, _) => continue,
-                (false, Some("local_job" | "tinker_job"), _)
-                | (false, Some("vercel_job" | "openresearch_job"), true) => AfterQuit::NeedsApp,
-                (false, _, _) => AfterQuit::Continues,
+            let after_quit = match (phase.is_terminal(), backend.as_deref()) {
+                (true, _) if row.unreported => AfterQuit::Reports,
+                (true, _) => continue,
+                (false, Some("local_job" | "tinker_job" | "vercel_job" | "openresearch_job")) => {
+                    AfterQuit::NeedsApp
+                }
+                (false, _) => AfterQuit::Continues,
             };
             runs.push(PendingRun {
                 project_id: row.project_id,
@@ -536,28 +407,22 @@ impl Store {
         run_id: &str,
         published: &serde_json::Value,
     ) -> Result<bool> {
-        let tx = self.begin_immediate()?;
-        let mut state = match self.run_monitor_state(run_id)? {
-            Some(serde_json::Value::Object(state)) => state,
-            _ => serde_json::Map::new(),
-        };
-        let rev = state
-            .get("published")
-            .and_then(|pointer| pointer["summary"]["rev"].as_u64())
-            .unwrap_or_default();
-        let predecessor = published["summary"]["rev"]
-            .as_u64()
-            .and_then(|rev| rev.checked_sub(1));
-        if predecessor != Some(rev) {
+        let Some(predecessor) = published["summary"]["rev"]
+            .as_i64()
+            .and_then(|rev| rev.checked_sub(1))
+        else {
             return Ok(false);
-        }
-
-        state.insert("published".into(), published.clone());
-        diesel::update(schema::runs::table.find(run_id))
-            .set(schema::runs::monitor_state.eq(serde_json::Value::Object(state)))
-            .execute(&mut *self.conn())?;
-        tx.commit()?;
-        Ok(true)
+        };
+        Ok(diesel::sql_query(
+            "UPDATE runs SET monitor_state =
+               jsonb_set(COALESCE(monitor_state, jsonb('{}')), '$.published', jsonb(?2))
+             WHERE id = ?1 AND COALESCE(monitor_state ->> '$.published.summary.rev', 0) = ?3",
+        )
+        .bind::<Text, _>(run_id)
+        .bind::<Jsonb, _>(published)
+        .bind::<BigInt, _>(predecessor)
+        .execute(&mut *self.conn())?
+            == 1)
     }
 
     pub fn insert_submitting_run(&self, run: SubmittingRun<'_>) -> Result<()> {
@@ -577,10 +442,6 @@ impl Store {
                 schema::runs::spec_digest.eq(run.spec_digest),
                 schema::runs::launch_spec.eq(serde_json::to_value(run.launch)?),
                 schema::runs::monitor_config_json.eq(run.monitor_config),
-                schema::runs::telemetry_identity.eq(run
-                    .telemetry_identity
-                    .map(serde_json::to_value)
-                    .transpose()?),
                 schema::runs::telemetry_report.eq(run.telemetry_report),
             ))
             .execute(&mut *self.conn())?;
@@ -695,14 +556,37 @@ impl Store {
         attempt: u32,
         fence: &SubmissionFence,
     ) -> Result<bool> {
+        self.write_submission_fence(run_id, attempt, fence, false)
+    }
+
+    pub fn record_submitter(
+        &self,
+        run_id: &str,
+        attempt: u32,
+        fence: &SubmissionFence,
+    ) -> Result<bool> {
+        self.write_submission_fence(run_id, attempt, fence, true)
+    }
+
+    fn write_submission_fence(
+        &self,
+        run_id: &str,
+        attempt: u32,
+        fence: &SubmissionFence,
+        taken: bool,
+    ) -> Result<bool> {
         use schema::runs as r;
         Ok(diesel::update(
             r::table
                 .filter(r::id.eq(run_id))
                 .filter(r::status.eq("submitting"))
                 .filter(r::submission_attempt.eq(i64::from(attempt)))
-                .filter(r::submission_fence.is_null())
-                .filter(r::cancel_accepted_at.is_null()),
+                .filter(r::submission_fence.is_not_null().eq(taken))
+                .filter(
+                    r::submission_fence
+                        .is_not_null()
+                        .or(r::cancel_accepted_at.is_null()),
+                ),
         )
         .set(r::submission_fence.eq(serde_json::to_value(fence)?))
         .execute(&mut *self.conn())?
@@ -776,25 +660,6 @@ impl Store {
         Ok(changed == 1)
     }
 
-    pub fn record_submitter(
-        &self,
-        run_id: &str,
-        attempt: u32,
-        fence: &SubmissionFence,
-    ) -> Result<bool> {
-        use schema::runs as r;
-        Ok(diesel::update(
-            r::table
-                .filter(r::id.eq(run_id))
-                .filter(r::status.eq("submitting"))
-                .filter(r::submission_attempt.eq(i64::from(attempt)))
-                .filter(r::submission_fence.is_not_null()),
-        )
-        .set(r::submission_fence.eq(serde_json::to_value(fence)?))
-        .execute(&mut *self.conn())?
-            == 1)
-    }
-
     pub fn set_engine_phase(
         &self,
         run_id: &str,
@@ -819,30 +684,13 @@ impl Store {
         .bind::<Nullable<BigInt>, _>(started_at)
         .execute(&mut *self.conn())?
             == 1;
-        if let Some(status) = RunStatus::parse(to).filter(|status| changed && status.is_terminal())
-        {
-            self.stage_run_terminal(run_id, status)?;
+        if changed && is_terminal_status(to) {
+            self.stage_run_terminal(run_id, to)?;
         }
         Ok(changed)
     }
 
-    pub fn accept_run_cancel(&self, run_id: &str, reason: Option<&str>) -> Result<Option<i64>> {
-        self.accept_run_stop(run_id, reason, None)
-    }
-
     pub fn accept_run_stop(
-        &self,
-        run_id: &str,
-        reason: Option<&str>,
-        stop: Option<&StopContext>,
-    ) -> Result<Option<i64>> {
-        let path = self.run_lock_path(CANCEL_LOCK, run_id)?;
-        let mut lock = open_lifecycle_lock_at(&path)?;
-        let _guard = lock.write()?;
-        self.accept_run_stop_locked(run_id, reason, stop)
-    }
-
-    pub(super) fn accept_run_stop_locked(
         &self,
         run_id: &str,
         reason: Option<&str>,
@@ -892,10 +740,6 @@ impl Store {
         }
 
         let run_id = &run.id;
-        let mut lock = stop
-            .map(|_| open_lifecycle_lock_at(&self.run_lock_path(CANCEL_LOCK, run_id)?))
-            .transpose()?;
-        let _guard = lock.as_mut().map(fd_lock::RwLock::write).transpose()?;
         let tx = self.begin_immediate()?;
         let contact: Option<Option<serde_json::Value>> = schema::runs::table
             .filter(schema::runs::id.eq(run_id))
@@ -918,19 +762,17 @@ impl Store {
         }
         let now = now_ms();
         let accepted = match stop {
-            Some((reason, stop)) => {
-                self.accept_run_stop_locked(run_id, Some(reason), Some(stop))?
-            }
+            Some((reason, stop)) => self.accept_run_stop(run_id, Some(reason), Some(stop))?,
             None => None,
         };
-        let mut state = match self.run_monitor_state(run_id)? {
-            Some(serde_json::Value::Object(state)) => state,
-            _ => serde_json::Map::new(),
-        };
-        state.insert("ruleState".into(), counts.clone());
-        diesel::update(schema::runs::table.find(run_id))
-            .set(schema::runs::monitor_state.eq(serde_json::Value::Object(state)))
-            .execute(&mut *self.conn())?;
+        diesel::sql_query(
+            "UPDATE runs SET monitor_state =
+               jsonb_set(COALESCE(monitor_state, jsonb('{}')), '$.ruleState', jsonb(?2))
+             WHERE id = ?1",
+        )
+        .bind::<Text, _>(run_id)
+        .bind::<Jsonb, _>(counts)
+        .execute(&mut *self.conn())?;
         self.append_flags(flags, now)?;
         tx.commit()?;
         Ok(accepted)
@@ -1014,5 +856,5 @@ fn serialize_public_backend<S: serde::Serializer>(
 }
 
 pub fn is_terminal_status(status: &str) -> bool {
-    RunStatus::parse(status).is_some_and(RunStatus::is_terminal)
+    crate::engine::Phase::parse(status).is_some_and(crate::engine::Phase::is_terminal)
 }

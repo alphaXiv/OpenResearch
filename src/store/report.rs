@@ -1,3 +1,4 @@
+use super::rows::IdRow;
 use super::schema::{
     chat_report_notes, chat_report_versions, chat_reports, chat_turns, run_notices,
 };
@@ -58,12 +59,6 @@ struct ReportRow {
     version: Option<i64>,
     #[diesel(sql_type = Nullable<Bool>)]
     read: Option<bool>,
-}
-
-#[derive(QueryableByName)]
-struct ChatId {
-    #[diesel(sql_type = Text)]
-    chat_session_id: String,
 }
 
 impl Store {
@@ -212,7 +207,7 @@ impl Store {
         recent: i64,
     ) -> Result<Vec<String>> {
         let rows = diesel::sql_query(
-            "SELECT DISTINCT t.session_id AS chat_session_id FROM chat_turns t JOIN runs r
+            "SELECT DISTINCT t.session_id AS id FROM chat_turns t JOIN runs r
                  ON r.chat_session_id = t.session_id
                  OR r.id IN (SELECT run_id FROM chat_runs s
                              WHERE s.chat_session_id = t.session_id AND s.subscribed_at IS NOT NULL)
@@ -238,8 +233,8 @@ impl Store {
         .bind::<BigInt, _>(now)
         .bind::<BigInt, _>(after)
         .bind::<BigInt, _>(recent)
-        .load::<ChatId>(&mut *self.conn())?;
-        Ok(rows.into_iter().map(|row| row.chat_session_id).collect())
+        .load::<IdRow>(&mut *self.conn())?;
+        Ok(rows.into_iter().map(|row| row.id).collect())
     }
 
     pub(crate) fn due_chat_reports(&self) -> Result<Vec<String>> {
@@ -374,7 +369,7 @@ impl Store {
     ) -> Result<Vec<(String, String)>> {
         Ok(run_notices::table
             .filter(run_notices::chat_session_id.eq(chat))
-            .filter(run_notices::kind.ne("flag_wake"))
+            .filter(run_notices::kind.ne(super::WATCH_FLAG))
             .filter(run_notices::delivered_at.gt(since))
             .order((run_notices::delivered_at.desc(), run_notices::id.desc()))
             .limit(i64::try_from(limit)?)

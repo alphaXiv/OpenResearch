@@ -68,7 +68,7 @@ impl Run {
             started_at,
             exit_code: run.exit_code,
             contact,
-            cancelling: !crate::local::is_terminal(&run.status)
+            cancelling: !crate::store::is_terminal_status(&run.status)
                 && (run.cancel_requested || accepted),
             cancel_error: crate::commands::up::api_v2::cancel_error(&run.id),
             cancel_unconfirmed,

@@ -60,18 +60,20 @@ impl Store {
 
     pub fn upsert_ssh_host_test(&self, t: &SshHostTest) -> Result<()> {
         use schema::hosts as h;
-        let tx = self.begin_immediate()?;
-        self.ensure_host(&t.host)?;
-        diesel::update(h::table.find(&t.host))
-            .set((
-                h::reachable.eq(t.reachable),
-                h::tools_found.eq(t.tools_found),
-                h::missing_tools.eq(serde_json::to_value(&t.missing_tools)?),
-                h::test_error.eq(t.error.as_deref()),
-                h::tested_at.eq(t.tested_at),
-            ))
+        let test = (
+            h::reachable.eq(t.reachable),
+            h::tools_found.eq(t.tools_found),
+            h::missing_tools.eq(serde_json::to_value(&t.missing_tools)?),
+            h::test_error.eq(t.error.as_deref()),
+            h::tested_at.eq(t.tested_at),
+        );
+        diesel::insert_into(h::table)
+            .values((h::alias.eq(&t.host), test.clone()))
+            .on_conflict(h::alias)
+            .do_update()
+            .set(test)
             .execute(&mut *self.conn())?;
-        tx.commit()
+        Ok(())
     }
 
     pub fn list_ssh_host_tests(&self) -> Result<Vec<SshHostTest>> {
@@ -128,12 +130,14 @@ impl Store {
         state: &crate::engine::transport::AuthState,
     ) -> Result<()> {
         use schema::hosts as h;
-        let tx = self.begin_immediate()?;
-        self.ensure_host(alias)?;
-        diesel::update(h::table.find(alias))
-            .set(h::auth.eq(serde_json::to_value(state)?))
+        let auth = h::auth.eq(serde_json::to_value(state)?);
+        diesel::insert_into(h::table)
+            .values((h::alias.eq(alias), auth.clone()))
+            .on_conflict(h::alias)
+            .do_update()
+            .set(auth)
             .execute(&mut *self.conn())?;
-        tx.commit()
+        Ok(())
     }
 
     fn ensure_host(&self, alias: &str) -> Result<()> {

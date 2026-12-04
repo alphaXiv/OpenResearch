@@ -46,15 +46,12 @@ fn reply_deadline(body: &Request) -> Duration {
             | Request::SlurmQueue { .. }
             | Request::PinSource { .. }
             | Request::Cancel { .. }
-            | Request::CancelLegacy { .. }
             | Request::Cleanup { .. } => HOST_WORK,
             Request::Hello { .. }
             | Request::Inspect { .. }
             | Request::ReadLog { .. }
             | Request::ReadSignals { .. }
-            | Request::ConfigureSignals { .. }
-            | Request::SlurmCancelLegacy { .. }
-            | Request::InspectLegacy { .. } => Duration::ZERO,
+            | Request::ConfigureSignals { .. } => Duration::ZERO,
         }
 }
 const CHUNK: usize = 256 * 1024;

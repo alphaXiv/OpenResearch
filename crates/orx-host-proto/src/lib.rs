@@ -60,10 +60,6 @@ pub enum Request {
     Cleanup {
         run: RunId,
     },
-    CancelLegacy {
-        dir: String,
-        container: Option<ContainerRun>,
-    },
     Exec {
         command: String,
         #[serde(with = "bytes")]
@@ -90,14 +86,6 @@ pub enum Request {
     },
     SlurmQueue {
         names: Vec<RunId>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        legacy: Vec<SlurmLegacyRun>,
-    },
-    SlurmCancelLegacy {
-        job: String,
-    },
-    InspectLegacy {
-        dir: String,
     },
 }
 
@@ -138,9 +126,6 @@ pub enum Response {
     Cleanup {
         outcome: CleanupAck,
     },
-    CancelLegacy {
-        outcome: LegacyCancelOutcome,
-    },
     Exec {
         result: ExecResult,
     },
@@ -159,10 +144,6 @@ pub enum Response {
     SlurmQueue {
         jobs: Vec<SlurmJob>,
     },
-    InspectLegacy {
-        inspection: LegacyInspection,
-    },
-    SlurmCancelLegacy,
     Error {
         code: ErrorCode,
         message: String,
@@ -192,15 +173,6 @@ pub enum LogFile {
 pub enum LogTarget {
     Run(RunId),
     Dir(String),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ContainerRun {
-    pub reference: String,
-    pub id: String,
-    pub started_at: String,
-    pub run_dir: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -299,13 +271,6 @@ pub enum CancelAck {
 pub enum CleanupAck {
     Accepted,
     NothingLingering,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum LegacyCancelOutcome {
-    GroupGone,
-    Survivors { pids: Vec<u32> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -426,21 +391,6 @@ pub struct SlurmJob {
     pub job: String,
     pub state: String,
     pub summary: Summary,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SlurmLegacyRun {
-    pub run: RunId,
-    pub job: String,
-    pub dir: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LegacyInspection {
-    pub pid: Option<u32>,
-    pub alive: bool,
-    pub exit_code: Option<i32>,
-    pub receipt_unreadable: bool,
 }
 
 pub fn read_frame<T: DeserializeOwned>(reader: &mut impl Read) -> io::Result<Option<T>> {

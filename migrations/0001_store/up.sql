@@ -240,7 +240,6 @@ CREATE TABLE runs (
     monitor_config_json JSONB BLOB,
     monitor_state       JSONB BLOB,
     stop_context_json   JSONB BLOB,
-    telemetry_identity  JSONB BLOB,
     telemetry_report    JSONB BLOB,
     created_at          BIGINT NOT NULL,
     updated_at          BIGINT NOT NULL,
@@ -283,7 +282,7 @@ CREATE TABLE run_notices (
     delivery_error    TEXT,
     retired_at        BIGINT,
     UNIQUE(run_id, chat_session_id, flag_id, dedupe),
-    CHECK ((kind = 'flag_wake') = (flag_id <> ''))
+    CHECK ((kind = 'watch_flag') = (flag_id <> ''))
 );
 CREATE INDEX idx_run_notices_pending
     ON run_notices(chat_session_id, client_turn_id, id)
@@ -462,12 +461,7 @@ CREATE TABLE ui_state (
     id                        INTEGER PRIMARY KEY NOT NULL CHECK (id = 1),
     onboarding_completed      BOOLEAN NOT NULL DEFAULT 0,
     tour_completed            BOOLEAN NOT NULL DEFAULT 0,
-    preferred_harness         TEXT,
-    preferred_model           TEXT,
-    preferred_service_tier    TEXT,
-    preferred_permission_mode TEXT,
-    preferred_reasoning_level TEXT,
-    preferred_profile         TEXT,
+    preferred_agent           JSONB BLOB,
     workspace_state_json      JSONB BLOB,
     nested_delegation         BOOLEAN NOT NULL DEFAULT 0,
     run_banner                TEXT NOT NULL DEFAULT 'strip',

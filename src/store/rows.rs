@@ -35,7 +35,7 @@ impl From<Lossy<Value>> for Value {
 }
 
 #[derive(QueryableByName)]
-pub(super) struct ChatIdRow {
+pub(super) struct IdRow {
     #[diesel(sql_type = Text)]
     pub(super) id: String,
 }

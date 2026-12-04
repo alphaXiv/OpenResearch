@@ -91,10 +91,6 @@ impl Store {
         })
     }
 
-    pub fn clear_chat_turn_leases(&self) -> Result<()> {
-        self.leases(|leases| leases.turns.clear())
-    }
-
     pub(super) fn drop_chat_turn_leases(&self, chats: &[String]) -> Result<()> {
         self.leases(|leases| leases.turns.retain(|chat, _| !chats.contains(chat)))
     }

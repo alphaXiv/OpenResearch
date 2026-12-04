@@ -5,12 +5,13 @@ use diesel::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::rows::IdRow;
 use super::schema::{
     chat_sessions, chat_turns, chat_usage_executions, chat_usage_samples,
     native_invocation_identities, native_usage_baselines, native_usage_totals, runs,
     telemetry_pending_events,
 };
-use super::{now_ms, RunStatus, Store};
+use super::{now_ms, Store};
 use crate::error::{anyhow, Result};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -208,12 +209,6 @@ fn chat_attribution(
 }
 
 #[derive(QueryableByName)]
-struct SampleRest {
-    #[diesel(sql_type = Text)]
-    rest: String,
-}
-
-#[derive(QueryableByName)]
 struct ExecutionSample {
     #[diesel(sql_type = Nullable<Text>)]
     model: Option<String>,
@@ -233,12 +228,6 @@ struct ReportedModel {
     harness: String,
     #[diesel(sql_type = Text)]
     model: String,
-}
-
-#[derive(QueryableByName)]
-struct UsageTurn {
-    #[diesel(sql_type = Text)]
-    turn_id: String,
 }
 
 #[derive(QueryableByName)]
@@ -362,7 +351,7 @@ impl Store {
         Ok(())
     }
 
-    pub(super) fn stage_run_terminal(&self, run_id: &str, status: RunStatus) -> Result<()> {
+    pub(super) fn stage_run_terminal(&self, run_id: &str, status: &str) -> Result<()> {
         let report: Option<Value> = runs::table
             .find(run_id)
             .select(runs::telemetry_report)
@@ -370,7 +359,7 @@ impl Store {
             .optional()?
             .flatten();
         if let Some(mut payload) = report {
-            payload["events"][0]["properties"]["status"] = serde_json::json!(status.as_str());
+            payload["events"][0]["properties"]["status"] = serde_json::json!(status);
             payload["events"][0]["occurredAt"] =
                 serde_json::json!(crate::telemetry::iso8601_utc(now_ms()));
             let id = payload["events"][0]["eventId"]
@@ -421,15 +410,15 @@ impl Store {
         }
         let ids = format!("{native_scope}:{native_turn}:");
         let rows = diesel::sql_query(
-            "SELECT substr(sample_id, length(?2) + 1) AS rest FROM chat_usage_samples
+            "SELECT substr(sample_id, length(?2) + 1) AS id FROM chat_usage_samples
              WHERE harness = ?1 AND substr(sample_id, 1, length(?2)) = ?2",
         )
         .bind::<Text, _>(harness)
         .bind::<Text, _>(ids)
-        .load::<SampleRest>(&mut *self.conn())?;
+        .load::<IdRow>(&mut *self.conn())?;
         let mut latest: Option<CumulativeBaseline> = None;
         for row in rows {
-            let Some((generation, total)) = row.rest.split_once(':') else {
+            let Some((generation, total)) = row.id.split_once(':') else {
                 continue;
             };
             let recorded = CumulativeBaseline {
@@ -728,40 +717,41 @@ impl Store {
 
     pub(crate) fn finalize_usage_turns(&self, turn_prefix: &str, outcome: &str) -> Result<()> {
         let turns = diesel::sql_query(
-            "SELECT DISTINCT turn_id FROM chat_usage_executions
+            "SELECT DISTINCT turn_id AS id FROM chat_usage_executions
              WHERE outcome IS NULL AND substr(turn_id, 1, length(?1)) = ?1",
         )
         .bind::<Text, _>(turn_prefix)
-        .load::<UsageTurn>(&mut *self.conn())?;
+        .load::<IdRow>(&mut *self.conn())?;
         for turn in turns {
-            self.finalize_turn_usage(&turn.turn_id, outcome)?;
+            self.finalize_turn_usage(&turn.id, outcome)?;
         }
         Ok(())
     }
 
     pub(crate) fn finalize_turn_usage(&self, turn_id: &str, outcome: &str) -> Result<()> {
-        let rows: Vec<(String, String, String)> = chat_usage_executions::table
-            .filter(chat_usage_executions::turn_id.eq(turn_id))
-            .filter(chat_usage_executions::outcome.is_null())
-            .select((
-                chat_usage_executions::execution_id,
-                chat_usage_executions::harness,
-                chat_usage_executions::report_id,
-            ))
-            .load(&mut *self.conn())?;
-        for (execution_id, harness, report_id) in rows {
-            let tx = self.begin_immediate()?;
-            let suppressed: Option<bool> = diesel::update(
-                chat_usage_executions::table
-                    .find(&execution_id)
-                    .filter(chat_usage_executions::outcome.is_null()),
-            )
-            .set(chat_usage_executions::outcome.eq(outcome))
-            .returning(chat_usage_executions::suppressed)
-            .get_result(&mut *self.conn())
-            .optional()?;
-            if suppressed != Some(false) {
-                tx.commit()?;
+        let tx = self.begin_immediate()?;
+        let rows: Vec<(String, String, String, bool)> = diesel::update(
+            chat_usage_executions::table
+                .filter(chat_usage_executions::turn_id.eq(turn_id))
+                .filter(chat_usage_executions::outcome.is_null()),
+        )
+        .set(chat_usage_executions::outcome.eq(outcome))
+        .returning((
+            chat_usage_executions::execution_id,
+            chat_usage_executions::harness,
+            chat_usage_executions::report_id,
+            chat_usage_executions::suppressed,
+        ))
+        .get_results(&mut *self.conn())?;
+        let (delivery, chat): (Option<String>, Option<String>) = chat_turns::table
+            .find(turn_id)
+            .select((chat_turns::delivery_state, chat_turns::session_id))
+            .first::<(String, String)>(&mut *self.conn())
+            .optional()?
+            .unzip();
+        let chat_ref = chat.as_deref().and_then(crate::telemetry::chat_ref);
+        for (execution_id, harness, report_id, suppressed) in rows {
+            if suppressed {
                 continue;
             }
             let samples = diesel::sql_query(
@@ -809,13 +799,6 @@ impl Store {
             if grouped.is_empty() {
                 grouped.insert((None, None, [false; 5]), Vec::new());
             }
-            let (delivery, chat): (Option<String>, Option<String>) = chat_turns::table
-                .find(turn_id)
-                .select((chat_turns::delivery_state, chat_turns::session_id))
-                .first::<(String, String)>(&mut *self.conn())
-                .optional()?
-                .unzip();
-            let chat_ref = chat.as_deref().and_then(crate::telemetry::chat_ref);
             for ((model, provider, _), samples) in grouped {
                 let sum = |field: fn(&TokenUsage) -> Option<u64>| -> Option<u64> {
                     let mut measured = samples
@@ -867,8 +850,8 @@ impl Store {
                     self.stage_telemetry(&id, &payload)?;
                 }
             }
-            tx.commit()?;
         }
+        tx.commit()?;
         Ok(())
     }
 
@@ -952,6 +935,15 @@ impl Store {
         usage: &TokenUsage,
         cost: SampleCost,
     ) -> Result<()> {
+        #[derive(QueryableByName)]
+        struct Written {
+            #[diesel(sql_type = Nullable<Text>)]
+            model: Option<String>,
+            #[diesel(sql_type = Nullable<Text>)]
+            provider: Option<String>,
+            #[diesel(sql_type = Jsonb)]
+            usage_json: Value,
+        }
         usage.validate()?;
         let model = model.filter(|label| valid_model_label(label));
         let provider = provider.filter(|label| valid_model_label(label));
@@ -964,7 +956,8 @@ impl Store {
                  model = COALESCE(excluded.model, model),
                  provider = COALESCE(excluded.provider, provider),
                  usage_json = CASE WHEN ?7 THEN excluded.usage_json ELSE usage_json END,
-                 recorded_at = COALESCE(recorded_at, excluded.recorded_at)",
+                 recorded_at = COALESCE(recorded_at, excluded.recorded_at)
+             RETURNING model, provider, usage_json",
         )
         .bind::<Text, _>(execution_id)
         .bind::<Text, _>(sample_id)
@@ -974,34 +967,33 @@ impl Store {
         .bind::<Jsonb, _>(serde_json::to_value(usage)?)
         .bind::<Bool, _>(usage != &TokenUsage::default())
         .bind::<BigInt, _>(now_ms())
-        .execute(&mut *self.conn())?;
-        if written == 0 {
+        .get_result::<Written>(&mut *self.conn())
+        .optional()?;
+        let Some(written) = written else {
             return Ok(());
-        }
-        let sample = chat_usage_samples::table.find((execution_id, sample_id));
+        };
         let cost = match cost {
             SampleCost::Reported(cost) => Some(cost.clone()),
             SampleCost::Unreported { .. } if reports_own_cost(harness) => None,
             SampleCost::Unreported { one_request } => {
-                let (model, provider, usage): (Option<String>, Option<String>, Value) = sample
-                    .select((
-                        chat_usage_samples::model,
-                        chat_usage_samples::provider,
-                        chat_usage_samples::usage_json,
-                    ))
-                    .first(&mut *self.conn())?;
-                let usage: TokenUsage = serde_json::from_value(usage)?;
-                match model {
+                let usage: TokenUsage = serde_json::from_value(written.usage_json)?;
+                match written.model {
                     Some(model) if usage.total().is_some_and(|total| total > 0) => {
                         crate::local::prices::current().and_then(|list| {
-                            list.price(harness, &model, provider.as_deref(), &usage, one_request)
+                            list.price(
+                                harness,
+                                &model,
+                                written.provider.as_deref(),
+                                &usage,
+                                one_request,
+                            )
                         })
                     }
                     _ => None,
                 }
             }
         };
-        diesel::update(sample)
+        diesel::update(chat_usage_samples::table.find((execution_id, sample_id)))
             .set((
                 chat_usage_samples::cost_micros.eq(cost.as_ref().map(|cost| cost.micros as i64)),
                 chat_usage_samples::cost_currency.eq(cost.as_ref().map(|cost| &cost.currency)),

@@ -1,4 +1,4 @@
-use super::rows::{Exists, Lossy};
+use super::rows::{Exists, IdRow, Lossy};
 use super::schema::{
     chat_sessions, runs, ui_state, watch_auth_refusals, watch_counts, watch_look_runs, watch_looks,
 };
@@ -71,18 +71,6 @@ struct Company {
     look_id: i64,
     #[diesel(sql_type = Nullable<Text>)]
     label: Option<String>,
-}
-
-#[derive(QueryableByName)]
-struct Version {
-    #[diesel(sql_type = Text)]
-    version: String,
-}
-
-#[derive(QueryableByName)]
-struct Follower {
-    #[diesel(sql_type = Text)]
-    chat_session_id: String,
 }
 
 impl Store {
@@ -331,11 +319,11 @@ impl Store {
         Ok(diesel::sql_query(
             "SELECT (SELECT IFNULL(MAX(look_id), 0) || ':' || COUNT(result) FROM watch_look_runs WHERE run_id = ?1)
                     || ':' || (SELECT IFNULL(SUM(lines), 0) || ':' || COUNT(*) FROM watch_counts WHERE run_id = ?1)
-                    AS version",
+                    AS id",
         )
         .bind::<Text, _>(run_id)
-        .get_result::<Version>(&mut *self.conn())?
-        .version)
+        .get_result::<IdRow>(&mut *self.conn())?
+        .id)
     }
 
     pub(crate) fn chat_has_watch_look_since(&self, chat: &str, since: i64) -> Result<bool> {
@@ -509,15 +497,15 @@ impl Store {
 
     pub(crate) fn run_followers(&self, run_id: &str) -> Result<Vec<String>> {
         let rows = diesel::sql_query(
-            "SELECT chat_session_id FROM (
+            "SELECT chat_session_id AS id FROM (
                  SELECT chat_session_id, 0 AS at FROM runs WHERE id = ?1 AND chat_session_id IS NOT NULL
                  UNION ALL SELECT chat_session_id, subscribed_at FROM chat_runs
                      WHERE run_id = ?1 AND subscribed_at IS NOT NULL)
              GROUP BY chat_session_id ORDER BY MIN(at), chat_session_id",
         )
         .bind::<Text, _>(run_id)
-        .load::<Follower>(&mut *self.conn())?;
-        Ok(rows.into_iter().map(|row| row.chat_session_id).collect())
+        .load::<IdRow>(&mut *self.conn())?;
+        Ok(rows.into_iter().map(|row| row.id).collect())
     }
 
     pub(crate) fn run_watch_terminal_done(&self, run_id: &str) -> Result<bool> {

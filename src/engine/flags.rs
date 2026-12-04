@@ -25,12 +25,7 @@ pub(crate) fn new_id() -> String {
 }
 
 fn home(store: &Store, run: &StoredRun) -> Result<Option<StoredChatSession>> {
-    let ids = run
-        .chat_session_id
-        .clone()
-        .into_iter()
-        .chain(store.run_subscribers(&run.id)?);
-    for id in ids {
+    for id in store.run_followers(&run.id)? {
         if let Some(chat) = store.get_chat_session(&id)? {
             return Ok(Some(chat));
         }
@@ -243,7 +238,8 @@ pub(crate) fn carry_cut_flags(
                 } else {
                     wake(&run, flag, false)
                 };
-                store.attach_flag_notice(&run_id, &chat.id, id, &body, client_turn_id, now)?;
+                let dedupe = format!("resume:{client_turn_id}");
+                store.insert_flag_wake(&run_id, &chat.id, id, &dedupe, &body, now)?;
                 bodies.push(body);
             }
         }
@@ -370,7 +366,7 @@ pub(crate) fn open(flags: &[Value]) -> Option<&Value> {
 
 pub(crate) fn wakes(store: &Store, run: &StoredRun, flag: &Value) -> Result<Vec<(String, String)>> {
     let mut wakes = Vec::new();
-    for id in store.run_subscribers(&run.id)? {
+    for id in store.run_followers(&run.id)? {
         if store
             .get_chat_session(&id)?
             .is_some_and(|chat| active(&chat))

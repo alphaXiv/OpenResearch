@@ -682,7 +682,7 @@ async fn wake(
         } else {
             let now = crate::store::now_ms();
             store.subscribe_run(&run.id, session_id, now)?;
-            if !crate::local::is_terminal(&run.status) {
+            if !crate::store::is_terminal_status(&run.status) {
                 "scheduled"
             } else {
                 let body = store.terminal_notice_body(&run)?;
@@ -1021,11 +1021,9 @@ fn plan_choice(
             }
         }
         for (choice, (asked_run, asked_flag)) in choices.iter_mut().zip(&asked) {
-            let home = asked_run
-                .chat_session_id
-                .clone()
+            let home = store
+                .run_followers(&asked_run.id)?
                 .into_iter()
-                .chain(store.run_subscribers(&asked_run.id)?)
                 .find(|chat| {
                     store
                         .get_chat_session(chat)
@@ -1065,19 +1063,10 @@ fn abandon_run(api: &Api, id: &str) -> ApiResult<()> {
             ),
         )
     };
-    let elsewhere = || {
-        ApiError(
-            StatusCode::CONFLICT,
-            format!("OpenResearch isn't watching run {id}, so it can't be abandoned. Cancel it instead: `orx exp cancel --run {id}`."),
-        )
-    };
 
     let run = api.run(id)?;
     if Phase::parse(&run.status).is_some_and(Phase::is_terminal) {
         return Err(ended(&run));
-    }
-    if !crate::engine::is_engine_row(&run) {
-        return Err(elsewhere());
     }
     let contact = api
         .store()
@@ -1091,14 +1080,7 @@ fn abandon_run(api: &Api, id: &str) -> ApiResult<()> {
     }
 
     if !api.engine.abandon(id)? {
-        let run = api.run(id)?;
-        return Err(
-            if Phase::parse(&run.status).is_some_and(Phase::is_terminal) {
-                ended(&run)
-            } else {
-                elsewhere()
-            },
-        );
+        return Err(ended(&api.run(id)?));
     }
     Ok(())
 }
@@ -1876,7 +1858,7 @@ async fn read_log_summary(
         let store = Store::open_at(api.data_dir.clone())?;
         let run = crate::local::resolve::resolve_run(&store, &id)?;
         if let Some(chat) = &caller.chat_session_id {
-            if crate::local::is_terminal(&run.status)
+            if crate::store::is_terminal_status(&run.status)
                 && !store.collection_pending(&run.id, crate::store::CollectionKind::Log)?
             {
                 store.result_read_by_agent(&run.id, chat, crate::store::now_ms())?;

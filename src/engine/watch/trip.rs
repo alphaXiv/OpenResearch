@@ -406,7 +406,7 @@ pub(super) async fn check(store: &std::sync::Mutex<Store>, seen: &mut Seen, run:
             let store = super::lock(store);
             let flag = super::super::flags::new_flag(&store, &run.run, body, true)?;
             let chats = flag.wakes.iter().map(|(chat, _)| chat.clone()).collect();
-            let raised = store.raise_flags(&[flag], now)?;
+            let raised = store.append_flags(&[flag], now)?;
             if raised.first() == Some(&Raise::Raised) {
                 super::super::monitor::advance(&store, &run.run, now)?;
                 crate::commands::up::api_v2::notices_queued(chats);

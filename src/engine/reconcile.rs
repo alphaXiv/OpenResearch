@@ -365,7 +365,7 @@ impl Engine {
             let store = self.store();
             let tx = store.begin_immediate()?;
             let mut chats = Vec::new();
-            for chat in store.run_subscribers(run_id)? {
+            for chat in store.run_followers(run_id)? {
                 if store.insert_run_notice(
                     run_id,
                     &chat,
@@ -544,7 +544,7 @@ impl Engine {
                 .map(|evidence| store.render_terminal_notice(&load(&store, run_id)?.0, evidence))
                 .transpose()?;
             let mut chats = Vec::new();
-            for chat in store.run_subscribers(run_id)? {
+            for chat in store.run_followers(run_id)? {
                 let notice = if let Some(body) = &terminal_body {
                     store.settle_outage_notice(run_id, &chat)?;
                     Some((TERMINAL, body.clone()))

@@ -283,32 +283,6 @@ function installedDataDir() {
   return path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), 'openresearch')
 }
 
-/** A run's detached `orx supervise` keeps writing into the live state, so loading another would move it out from under the run. */
-function refuseWhileRunsAreSupervised() {
-  const runLogs = path.join(env.ORX_DATA_DIR, 'run-logs')
-  const locks = existsSync(runLogs) ? readdirSync(runLogs).filter((name) => name.endsWith('.supervisor.lock')) : []
-  if (!locks.length) return
-
-  if (WINDOWS) {
-    // No lsof: a file another process holds open refuses an open that shares nothing.
-    // libuv's UV_FS_O_EXLOCK, which Node does not export.
-    const exclusive = 0x10000000
-    const held = locks.filter((name) => {
-      try {
-        closeSync(openSync(path.join(runLogs, name), constants.O_RDONLY | exclusive))
-        return false
-      } catch {
-        return true
-      }
-    })
-    if (held.length) throw new Error(`An experiment is still running (a process holds ${held.join(', ')}); cancel it or let it finish, then load again`)
-    return
-  }
-  const holders = spawnSync('lsof', ['-t', ...locks.map((name) => path.join(runLogs, name))], { encoding: 'utf8' })
-  const pids = (holders.stdout ?? '').split('\n').filter(Boolean)
-  if (pids.length) throw new Error(`An experiment is still running (orx supervise, pid ${pids.join(', ')}); cancel it or let it finish, then load again`)
-}
-
 async function replaceLive(seed: Seed) {
   const next = `${LIVE}.next`
   rmSync(next, { recursive: true, force: true })
@@ -634,10 +608,7 @@ function settled() {
 
 async function startup(seed: Seed | null) {
   const started = performance.now()
-  if (seed) {
-    refuseWhileRunsAreSupervised()
-    await replaceLive(seed)
-  }
+  if (seed) await replaceLive(seed)
   const fresh = !existsSync(LIVE)
   for (const dir of [env.ORX_DATA_DIR, env.XDG_CONFIG_HOME, env.ORX_CACHE_DIR]) mkdirSync(dir, { recursive: true })
   await Promise.all([
@@ -676,7 +647,6 @@ async function restart() {
 }
 
 async function load(seed: Seed) {
-  refuseWhileRunsAreSupervised()
   const previousWindow = appWindow
   const previousBackend = backend
   appWindow = null

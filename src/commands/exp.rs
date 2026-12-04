@@ -439,7 +439,7 @@ async fn cancel(exp_id: Option<String>, run: Option<String>, reason: Option<Stri
     let in_flight: Vec<&str> = listing
         .runs
         .iter()
-        .filter(|run| !crate::local::is_terminal(&run.status))
+        .filter(|run| !crate::store::is_terminal_status(&run.status))
         .map(|run| run.id.as_str())
         .collect();
     if in_flight.is_empty() {

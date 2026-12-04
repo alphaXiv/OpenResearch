@@ -9,7 +9,7 @@ use super::open::{
     connect, establish, migrate, read_only_uri, Store, LEGACY_STORE_FILE, STORE_FILE,
 };
 use super::schema::runs;
-use super::{now_ms, TERMINAL};
+use super::{now_ms, StoredRun, TERMINAL};
 use crate::error::{anyhow, bail, Context, Result};
 
 const LAST_LEGACY_VERSION: &str = "0.2.32";
@@ -89,12 +89,6 @@ pub(super) fn prepare(dir: &Path) -> Result<()> {
     cleaned
 }
 
-#[derive(QueryableByName)]
-struct UserVersion {
-    #[diesel(sql_type = BigInt)]
-    user_version: i64,
-}
-
 fn require_last_schema(legacy: &Path, source: &str) -> Result<()> {
     let unread = |error: diesel::result::Error| {
         anyhow!(
@@ -103,10 +97,11 @@ fn require_last_schema(legacy: &Path, source: &str) -> Result<()> {
         )
     };
     let mut conn = establish(source, legacy)?;
-    let version = diesel::sql_query("PRAGMA user_version")
-        .get_result::<UserVersion>(&mut conn)
-        .map_err(unread)?
-        .user_version;
+    let version: i64 = diesel::select(sql::<BigInt>(
+        "(SELECT user_version FROM pragma_user_version)",
+    ))
+    .get_result(&mut conn)
+    .map_err(unread)?;
     let complete: bool = diesel::select(sql::<Bool>(
         "EXISTS (SELECT 1 FROM pragma_table_info('ui_state') WHERE name = 'machine_names')",
     ))
@@ -189,7 +184,7 @@ SELECT s.id, s.project_id, s.harness, s.native_session_id, s.native_fork_at, s.t
     s.active_leaf_id, s.side_parent_session_id, s.side_parent_leaf_id, s.goal,
     d.parent_session_id, d.may_delegate, d.created_at,
     CASE WHEN m.session_id IS NOT NULL THEN jsonb_object('name', m.name, 'path', m.path,
-        'requested_at', m.requested_at, 'proposal_id', m.proposal_id,
+        'requestedAt', m.requested_at, 'proposal', m.proposal_id,
         'scratch', CASE WHEN m.scratch IS NULL THEN NULL WHEN m.scratch THEN json('true')
             ELSE json('false') END) END,
     @json(a.launch_json), @json(a.configuration_json),
@@ -253,7 +248,7 @@ INSERT INTO runs (id, experiment_id, project_id, chat_session_id, status, backen
     commit_sha, result_markdown, cancel_requested, cancel_reason, cancel_unconfirmed,
     cancel_accepted_at, contact, spec_digest, submission_attempt, submission_fence, launch_spec,
     notify_cursor, waiting_reason, price_json, billed_json, monitor_config_json, monitor_state,
-    stop_context_json, telemetry_identity, telemetry_report, created_at, updated_at, started_at,
+    stop_context_json, telemetry_report, created_at, updated_at, started_at,
     ended_at, exit_code)
 SELECT r.id, r.experiment_id, r.project_id, r.chat_session_id, r.status,
     @json(r.backend_json, '{}'), r.command, r.commit_sha, r.result_markdown, r.cancel_requested,
@@ -261,7 +256,7 @@ SELECT r.id, r.experiment_id, r.project_id, r.chat_session_id, r.status,
     r.spec_digest, r.submission_attempt, @json(r.submission_fence), @json(r.launch_spec),
     @json(r.notify_cursor), r.waiting_reason, @json(r.price_json), @json(r.billed_json),
     @json(r.monitor_config_json), @json(m.state_json), @json(r.stop_context_json),
-    @json(t.identity_json), @json(t.report_json), r.created_at, r.updated_at, r.started_at,
+    @json(t.report_json), r.created_at, r.updated_at, r.started_at,
     r.ended_at, r.exit_code
 FROM legacy.runs r
 LEFT JOIN legacy.run_monitor_state m ON m.run_id = r.id
@@ -283,13 +278,13 @@ SELECT id, run_id, chat_session_id, kind, '', dedupe, body, created_at, client_t
     delivered_at, delivery_failures, first_failure_at, next_delivery_at, delivery_error, retired_at
 FROM legacy.run_notices
 WHERE chat_session_id IN (SELECT id FROM chat_sessions) AND run_id IN (SELECT id FROM runs)
-  AND kind <> 'flag_wake'
+  AND kind <> 'watch_flag'
 ORDER BY id;
 
 INSERT INTO run_notices (run_id, chat_session_id, kind, flag_id, dedupe, body, created_at,
     client_turn_id, delivered_at, delivery_failures, first_failure_at, next_delivery_at,
     delivery_error, retired_at)
-SELECT run_id, chat_session_id, 'flag_wake', flag_id, dedupe, body, created_at, client_turn_id,
+SELECT run_id, chat_session_id, 'watch_flag', flag_id, dedupe, body, created_at, client_turn_id,
     delivered_at, delivery_failures, first_failure_at, next_delivery_at, delivery_error, retired_at
 FROM legacy.flag_wakes
 WHERE chat_session_id IN (SELECT id FROM chat_sessions) AND run_id IN (SELECT id FROM runs)
@@ -365,15 +360,17 @@ FROM legacy.chat_usage_samples;
 INSERT INTO usage_limits SELECT harness, profile, reset_at, since FROM legacy.usage_limits;
 INSERT INTO dismissed_announcements SELECT id FROM legacy.dismissed_announcements;
 
-INSERT OR REPLACE INTO ui_state (id, onboarding_completed, tour_completed, preferred_harness,
-    preferred_model, preferred_service_tier, preferred_permission_mode,
-    preferred_reasoning_level, preferred_profile, workspace_state_json, nested_delegation,
+INSERT OR REPLACE INTO ui_state (id, onboarding_completed, tour_completed, preferred_agent,
+    workspace_state_json, nested_delegation,
     run_banner, run_watching, opencode_free_models, opencode_review_model, favorite_models,
     hidden_models, hidden_agents, model_section_order, collapsed_model_sections,
     model_sightings, seen_nudges, status_for_new_chats, machine_icon, machine_names, created_at)
-SELECT 1, onboarding_completed, tour_completed, preferred_harness, preferred_model,
-    preferred_service_tier, preferred_permission_mode, preferred_reasoning_level,
-    preferred_profile, @json(workspace_state_json), nested_delegation, run_banner, run_watching,
+SELECT 1, onboarding_completed, tour_completed,
+    CASE WHEN preferred_harness IS NOT NULL THEN jsonb_object('profile', preferred_profile,
+        'harness', preferred_harness, 'model', preferred_model,
+        'serviceTier', preferred_service_tier, 'permissionMode', preferred_permission_mode,
+        'reasoningLevel', preferred_reasoning_level) END,
+    @json(workspace_state_json), nested_delegation, run_banner, run_watching,
     opencode_free_models, opencode_review_model, @json(favorite_models), @json(hidden_models),
     @json(hidden_agents), @json(model_section_order), @json(collapsed_model_sections),
     @json(model_sightings), @json(seen_nudges), status_for_new_chats, @json(machine_icon),
@@ -468,7 +465,7 @@ fn transfer(dir: &Path, source: &str, importing: &Path) -> Result<Vec<String>> {
     store.conn().batch_execute(&format!(
         "UPDATE runs SET contact = NULL WHERE {LEGACY_RUN}"
     ))?;
-    let lost: Vec<String> = diesel::update(
+    let lost: Vec<StoredRun> = diesel::update(
         runs::table
             .filter(runs::status.eq_any(["submitting", "starting", "running"]))
             .filter(sql::<Bool>(LEGACY_RUN)),
@@ -481,14 +478,11 @@ fn transfer(dir: &Path, source: &str, importing: &Path) -> Result<Vec<String>> {
             .bind::<BigInt, _>(now)
             .sql(")")),
     ))
-    .returning(runs::id)
+    .returning(StoredRun::as_returning())
     .get_results(&mut *store.conn())?;
-    for run_id in lost {
-        let Some(run) = store.get_run(&run_id)? else {
-            continue;
-        };
+    for run in lost {
         let body = store.terminal_notice_body(&run)?;
-        for chat in store.run_subscribers(&run.id)? {
+        for chat in store.run_followers(&run.id)? {
             store.insert_run_notice(&run.id, &chat, TERMINAL, TERMINAL, &body, now)?;
         }
     }

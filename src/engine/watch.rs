@@ -707,12 +707,9 @@ async fn instrumentation(
         {
             return Ok(None);
         }
-        let chat = run
-            .run
-            .chat_session_id
-            .clone()
-            .or(store.run_subscribers(&run.run.id)?.into_iter().next());
-        let Some(chat) = chat else { return Ok(None) };
+        let Some(chat) = store.run_followers(&run.run.id)?.into_iter().next() else {
+            return Ok(None);
+        };
         let raw = store.run_monitor_json(&run.run.experiment_id)?;
         if raw.as_ref().unwrap_or(&Value::Null) != &run.settings {
             return Ok(None);

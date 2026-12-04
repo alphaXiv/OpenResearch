@@ -26,10 +26,10 @@ use crate::commands::up_remote::{self, RemoteSessionStatus};
 use crate::error::{anyhow, Context as _, Result};
 use crate::local;
 use crate::local::chat::ChatHost;
-use crate::local::is_terminal;
 use crate::local::opencode::AgentHost;
 use crate::store::{
-    now_ms, SshHostTest, Store, StoredAgentSelection, StoredChatSession, StoredRun,
+    is_terminal_status, now_ms, SshHostTest, Store, StoredAgentSelection, StoredChatSession,
+    StoredRun,
 };
 use crate::updates;
 use crate::workspace_state::{GlobalWorkspaceState, WorkspaceState};
@@ -3527,7 +3527,7 @@ async fn delete_project_inner(state: AppState, id: String, query: DeleteProjectQ
     let in_flight: Vec<_> = store
         .list_runs_by_project(&id)?
         .into_iter()
-        .filter(|r| !is_terminal(&r.status))
+        .filter(|r| !is_terminal_status(&r.status))
         .collect();
     if !in_flight.is_empty() {
         let mut failures = Vec::new();
@@ -3777,7 +3777,7 @@ async fn delete_experiment(State(state): State<AppState>, Path(id): Path<String>
         let _admission = state.admit_project(&experiment.project_id)?;
         let mut chats = HashSet::new();
         for run in store.list_runs_by_experiment(&experiment.id)? {
-            chats.extend(store.run_subscribers(&run.id)?);
+            chats.extend(store.run_followers(&run.id)?);
         }
         let deleted =
             local::experiments::delete_experiment(&store, &experiment.id).map_err(refused)?;
@@ -4003,7 +4003,7 @@ pub(crate) async fn require_caller_settings(
 async fn get_run(Path(id): Path<String>) -> ApiResult {
     let store = Store::open()?;
     let run = local::resolve::resolve_run(&store, &id)?;
-    if is_terminal(&run.status) {
+    if is_terminal_status(&run.status) {
         if let Err(error) = crate::compute::remove_hf_staging(&run) {
             eprintln!("orx up: could not remove run {id}'s Hugging Face staging folder: {error:#}");
         }
@@ -4057,7 +4057,7 @@ async fn cancel_run(
     reject_if_moving(&state)?;
     let store = Store::open()?;
     let run = local::resolve::resolve_run(&store, &id)?;
-    if is_terminal(&run.status) {
+    if is_terminal_status(&run.status) {
         return Ok(Json(json!({ "ok": true, "alreadyTerminal": true })));
     }
     let (reason, stop) = match req {
@@ -4087,7 +4087,7 @@ struct LogsQuery {
 async fn run_logs(Path(id): Path<String>, Query(q): Query<LogsQuery>) -> ApiResult {
     let store = Store::open()?;
     let run = store.get_run(&id)?.ok_or_else(|| not_found("run"))?;
-    let complete = is_terminal(&run.status)
+    let complete = is_terminal_status(&run.status)
         && !store.collection_pending(&id, crate::store::CollectionKind::Log)?;
     let snapshot = crate::jobs::ssh::service::logs::read(
         &run.id,
@@ -10048,7 +10048,7 @@ async fn publish_sidebar_rows(
             let store = Store::open()?;
             let mut chats = changes.chats;
             for run_id in &changes.runs {
-                chats.extend(store.run_subscribers(run_id)?);
+                chats.extend(store.run_followers(run_id)?);
             }
             let mut climbing: Vec<String> = chats.iter().cloned().collect();
             while let Some(id) = climbing.pop() {
@@ -12110,7 +12110,7 @@ fn collect_events(store: &Store, cursor: &mut EventCursor) -> Result<Vec<Event>>
         let live = cursor
             .runs
             .get(&run_id)
-            .is_some_and(|status| !is_terminal(status));
+            .is_some_and(|status| !is_terminal_status(status));
         if !live && !delta {
             cursor.tailed.remove(&run_id);
         }
@@ -12177,7 +12177,7 @@ fn run_events(
     }
     for run in runs {
         if !cursor.runs.contains_key(&run.id) {
-            let start = if first && is_terminal(&run.status) {
+            let start = if first && is_terminal_status(&run.status) {
                 log_size(&run.id)
             } else {
                 0
@@ -12186,7 +12186,7 @@ fn run_events(
         }
         cursor.runs.insert(run.id.clone(), run.status.clone());
         cursor.tailed.insert(run.id.clone());
-        if crate::engine::is_engine_row(&run) && !is_terminal(&run.status) {
+        if crate::engine::is_engine_row(&run) && !is_terminal_status(&run.status) {
             if !cursor.followed.contains_key(&run.id) {
                 if let Ok(follow) = api_v2::follow_log(&run.id) {
                     cursor.followed.insert(run.id.clone(), follow);

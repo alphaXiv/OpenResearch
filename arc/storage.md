@@ -64,7 +64,7 @@ Locks are advisory file locks; a holder that dies releases its lock with its fil
 | submission (data), one per experiment | submission | one live run per experiment unless forced |
 | native deletion (data) | deleting chats with agent-native history | lookup, purge and row deletion across dashboards |
 
-Narrower locks serialize settings writes, token refreshes and cancel requests beside the state they guard. Update locks belong to [desktop](desktop.md), host locks to [remote](remote.md).
+Narrower locks serialize settings writes and token refreshes beside the state they guard. Update locks belong to [desktop](desktop.md), host locks to [remote](remote.md).
 
 **The lifecycle lock** is held for a command's whole life, and a headless `orx up` stays up while any run is unfinished, so it is held for as long as orx watches a job. A command that only asks the server does not take it: the server it asks holds it, and a command holding it could not start the headless server whose migration needs it exclusively. It has a directory of its own so a sandboxed agent can be granted write access to it and nothing else in config, and its older path is the same file, so old and new binaries contend on one lock. `orx delete` asks an idle headless server to stop before taking it; a server that is busy or not headless it names, and when something else holds the lock it asks the user to close OpenResearch.
 

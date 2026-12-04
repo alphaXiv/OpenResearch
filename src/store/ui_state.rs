@@ -2,6 +2,9 @@ use diesel::prelude::*;
 use diesel::sql_types::Jsonb;
 use serde::{Deserialize, Serialize};
 
+use std::collections::BTreeMap;
+
+use super::rows::Lossy;
 use super::{schema, Store};
 use crate::error::Result;
 use crate::workspace_state::GlobalWorkspaceState;
@@ -41,107 +44,78 @@ impl RunBannerLevel {
     }
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq, Queryable, Selectable)]
+#[diesel(table_name = schema::ui_state, check_for_backend(diesel::sqlite::Sqlite))]
 #[serde(rename_all = "camelCase")]
 pub struct StoredUiState {
     pub onboarding_completed: bool,
     pub tour_completed: bool,
+    #[diesel(deserialize_as = Lossy<Option<StoredAgentSelection>>)]
     pub preferred_agent: Option<StoredAgentSelection>,
+    #[diesel(column_name = workspace_state_json, deserialize_as = Lossy<serde_json::Value>)]
     pub workspace: Option<GlobalWorkspaceState>,
     pub nested_delegation: bool,
     pub opencode_free_models: bool,
     pub opencode_review_model: Option<String>,
+    #[diesel(deserialize_as = Lossy<Vec<String>>)]
     pub favorite_models: Vec<String>,
+    #[diesel(deserialize_as = Lossy<Vec<String>>)]
     pub hidden_models: Vec<String>,
+    #[diesel(deserialize_as = Lossy<Vec<String>>)]
     pub hidden_agents: Vec<String>,
+    #[diesel(deserialize_as = Lossy<Vec<String>>)]
     pub model_section_order: Vec<String>,
+    #[diesel(deserialize_as = Lossy<Vec<String>>)]
     pub collapsed_model_sections: Vec<String>,
     pub model_sightings: Option<serde_json::Value>,
+    #[diesel(deserialize_as = String)]
     pub run_banner: RunBannerLevel,
     pub run_watching: bool,
+    #[diesel(deserialize_as = Lossy<Vec<String>>)]
     pub seen_nudges: Vec<String>,
     pub created_at: Option<i64>,
     pub status_for_new_chats: bool,
     pub machine_icon: Option<serde_json::Value>,
-    pub machine_names: std::collections::BTreeMap<String, String>,
+    #[diesel(deserialize_as = Lossy<BTreeMap<String, String>>)]
+    pub machine_names: BTreeMap<String, String>,
+}
+
+impl From<String> for RunBannerLevel {
+    fn from(level: String) -> Self {
+        Self::parse(&level).unwrap_or(Self::Strip)
+    }
+}
+
+impl From<Lossy<Self>> for Option<StoredAgentSelection> {
+    fn from(json: Lossy<Self>) -> Self {
+        json.0
+    }
+}
+
+impl From<Lossy<serde_json::Value>> for Option<GlobalWorkspaceState> {
+    fn from(json: Lossy<serde_json::Value>) -> Self {
+        GlobalWorkspaceState::from_stored(json.0)
+    }
+}
+
+impl From<Lossy<Self>> for Vec<String> {
+    fn from(json: Lossy<Self>) -> Self {
+        json.0
+    }
+}
+
+impl From<Lossy<Self>> for BTreeMap<String, String> {
+    fn from(json: Lossy<Self>) -> Self {
+        json.0
+    }
 }
 
 impl Store {
     pub fn ui_state(&self) -> Result<StoredUiState> {
-        use schema::ui_state;
-
-        #[derive(Queryable, Selectable)]
-        #[diesel(table_name = ui_state, check_for_backend(diesel::sqlite::Sqlite))]
-        struct UiStateRow {
-            onboarding_completed: bool,
-            tour_completed: bool,
-            preferred_harness: Option<String>,
-            preferred_model: Option<String>,
-            preferred_service_tier: Option<String>,
-            preferred_permission_mode: Option<String>,
-            preferred_reasoning_level: Option<String>,
-            preferred_profile: Option<String>,
-            workspace_state_json: Option<serde_json::Value>,
-            nested_delegation: bool,
-            opencode_free_models: bool,
-            opencode_review_model: Option<String>,
-            favorite_models: Option<serde_json::Value>,
-            hidden_models: Option<serde_json::Value>,
-            hidden_agents: Option<serde_json::Value>,
-            model_section_order: Option<serde_json::Value>,
-            collapsed_model_sections: Option<serde_json::Value>,
-            model_sightings: Option<serde_json::Value>,
-            run_banner: String,
-            run_watching: bool,
-            seen_nudges: Option<serde_json::Value>,
-            created_at: Option<i64>,
-            status_for_new_chats: bool,
-            machine_icon: Option<serde_json::Value>,
-            machine_names: Option<serde_json::Value>,
-        }
-
-        let row = ui_state::table
+        Ok(schema::ui_state::table
             .find(1)
-            .select(UiStateRow::as_select())
-            .first(&mut *self.conn())?;
-        let list = |json: Option<serde_json::Value>| -> Vec<String> {
-            json.and_then(|json| serde_json::from_value(json).ok())
-                .unwrap_or_default()
-        };
-        Ok(StoredUiState {
-            onboarding_completed: row.onboarding_completed,
-            tour_completed: row.tour_completed,
-            preferred_agent: row.preferred_harness.map(|harness| StoredAgentSelection {
-                profile: row.preferred_profile,
-                harness,
-                model: row.preferred_model,
-                service_tier: row.preferred_service_tier,
-                permission_mode: row.preferred_permission_mode,
-                reasoning_level: row.preferred_reasoning_level,
-            }),
-            workspace: row
-                .workspace_state_json
-                .and_then(GlobalWorkspaceState::from_stored),
-            nested_delegation: row.nested_delegation,
-            opencode_free_models: row.opencode_free_models,
-            opencode_review_model: row.opencode_review_model,
-            favorite_models: list(row.favorite_models),
-            hidden_models: list(row.hidden_models),
-            hidden_agents: list(row.hidden_agents),
-            model_section_order: list(row.model_section_order),
-            collapsed_model_sections: list(row.collapsed_model_sections),
-            model_sightings: row.model_sightings,
-            run_banner: RunBannerLevel::parse(&row.run_banner).unwrap_or(RunBannerLevel::Strip),
-            run_watching: row.run_watching,
-            seen_nudges: list(row.seen_nudges),
-            created_at: row.created_at,
-            status_for_new_chats: row.status_for_new_chats,
-            machine_icon: row.machine_icon,
-            machine_names: row
-                .machine_names
-                .and_then(|json| serde_json::from_value(json).ok())
-                .unwrap_or_default(),
-        })
+            .select(StoredUiState::as_select())
+            .first(&mut *self.conn())?)
     }
 
     pub fn dismiss_announcement(&self, id: &str) -> Result<()> {
@@ -224,14 +198,6 @@ impl Store {
     }
 
     pub fn set_preferred_agent(&self, selection: &StoredAgentSelection) -> Result<()> {
-        use schema::ui_state;
-        self.update_ui_state((
-            ui_state::preferred_harness.eq(&selection.harness),
-            ui_state::preferred_model.eq(&selection.model),
-            ui_state::preferred_service_tier.eq(&selection.service_tier),
-            ui_state::preferred_permission_mode.eq(&selection.permission_mode),
-            ui_state::preferred_reasoning_level.eq(&selection.reasoning_level),
-            ui_state::preferred_profile.eq(&selection.profile),
-        ))
+        self.update_ui_state(schema::ui_state::preferred_agent.eq(serde_json::to_value(selection)?))
     }
 }

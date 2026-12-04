@@ -1,7 +1,7 @@
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Jsonb, Nullable, Text};
 
-use super::rows::ChatIdRow;
+use super::rows::IdRow;
 use super::{now_ms, schema, Store};
 use crate::error::{anyhow, Result};
 
@@ -51,7 +51,7 @@ pub enum TurnCheckpointWrite<'a> {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Queryable, QueryableByName, Selectable)]
+#[derive(Debug, Clone, PartialEq, Eq, Queryable, QueryableByName, Selectable, Insertable)]
 #[diesel(table_name = schema::chat_turns, check_for_backend(diesel::sqlite::Sqlite))]
 pub struct StoredChatTurn {
     pub id: String,
@@ -120,7 +120,48 @@ impl Store {
     }
 
     pub fn upsert_chat_message(&self, m: &StoredChatMessage) -> Result<()> {
-        upsert_chat_message_with(&mut self.conn(), m)
+        self.write_chat_message(
+            m,
+            "WHERE EXISTS (SELECT 1 FROM chat_sessions WHERE id = ?2)
+             ON CONFLICT(id) DO UPDATE SET
+                 parts_json = excluded.parts_json,
+                 completed_at = COALESCE(excluded.completed_at, completed_at),
+                 result_native_session_id = COALESCE(
+                     excluded.result_native_session_id, result_native_session_id),
+                 result_native_message_id = COALESCE(
+                     excluded.result_native_message_id, result_native_message_id),
+                 native_harness = COALESCE(excluded.native_harness, native_harness)",
+        )
+    }
+
+    pub(super) fn insert_chat_message(&self, m: &StoredChatMessage) -> Result<()> {
+        self.write_chat_message(m, "")
+    }
+
+    fn write_chat_message(&self, m: &StoredChatMessage, conflict: &str) -> Result<()> {
+        diesel::sql_query(format!(
+            "INSERT INTO chat_messages
+                 (id, session_id, role, parts_json, created_at, parent_id,
+                  base_native_session_id, result_native_session_id, completed_at, native_harness,
+                  result_native_message_id)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
+                     COALESCE(?10, (SELECT harness FROM chat_sessions WHERE id = ?2
+                         AND (?7 IS NOT NULL OR ?8 IS NOT NULL))), ?11
+             {conflict}"
+        ))
+        .bind::<Text, _>(&m.id)
+        .bind::<Text, _>(&m.session_id)
+        .bind::<Text, _>(&m.role)
+        .bind::<Jsonb, _>(&m.parts_json)
+        .bind::<BigInt, _>(m.created_at)
+        .bind::<Nullable<Text>, _>(m.parent_id.as_deref())
+        .bind::<Nullable<Text>, _>(m.base_native_session_id.as_deref())
+        .bind::<Nullable<Text>, _>(m.result_native_session_id.as_deref())
+        .bind::<Nullable<BigInt>, _>(m.completed_at)
+        .bind::<Nullable<Text>, _>(m.native_harness.as_deref())
+        .bind::<Nullable<Text>, _>(m.result_native_message_id.as_deref())
+        .execute(&mut *self.conn())?;
+        Ok(())
     }
 
     pub fn upsert_chat_message_on_branch(&self, m: &StoredChatMessage) -> Result<Option<String>> {
@@ -149,13 +190,10 @@ impl Store {
                 .optional()?
                 .flatten(),
         };
-        upsert_chat_message_with(
-            &mut self.conn(),
-            &StoredChatMessage {
-                parent_id: parent.clone(),
-                ..m.clone()
-            },
-        )?;
+        self.upsert_chat_message(&StoredChatMessage {
+            parent_id: parent.clone(),
+            ..m.clone()
+        })?;
         if known.is_none() {
             self.set_chat_session_active_leaf(&m.session_id, Some(&m.id))?;
         }
@@ -198,7 +236,7 @@ impl Store {
             let exists: bool =
                 diesel::select(diesel::dsl::exists(chat_messages::table.find(&message.id)))
                     .get_result(&mut *self.conn())?;
-            upsert_chat_message_with(&mut self.conn(), message)?;
+            self.upsert_chat_message(message)?;
             if !exists {
                 self.set_chat_session_active_leaf(&message.session_id, Some(&message.id))?;
             }
@@ -237,31 +275,11 @@ impl Store {
             return Ok(ChatTurnAdmission::Conflict);
         }
         if let Some(message) = user_message {
-            insert_chat_message(&mut self.conn(), message)?;
+            self.insert_chat_message(message)?;
             self.set_chat_session_active_leaf(&message.session_id, Some(&message.id))?;
         }
         diesel::insert_into(chat_turns::table)
-            .values((
-                chat_turns::id.eq(&turn.id),
-                chat_turns::session_id.eq(&turn.session_id),
-                chat_turns::user_message_id.eq(turn.user_message_id.as_deref()),
-                chat_turns::assistant_message_id.eq(&turn.assistant_message_id),
-                chat_turns::client_turn_id.eq(&turn.client_turn_id),
-                chat_turns::request_hash.eq(&turn.request_hash),
-                chat_turns::prepared_input.eq(&turn.prepared_input),
-                chat_turns::settings_json.eq(&turn.settings_json),
-                chat_turns::state.eq(&turn.state),
-                chat_turns::delivery_state.eq(&turn.delivery_state),
-                chat_turns::attempt_count.eq(turn.attempt_count),
-                chat_turns::next_retry_at.eq(turn.next_retry_at),
-                chat_turns::error_kind.eq(turn.error_kind.as_deref()),
-                chat_turns::error_message.eq(turn.error_message.as_deref()),
-                chat_turns::recovery_action.eq(turn.recovery_action.as_deref()),
-                chat_turns::recovered_by_turn_id.eq(turn.recovered_by_turn_id.as_deref()),
-                chat_turns::created_at.eq(turn.created_at),
-                chat_turns::updated_at.eq(turn.updated_at),
-                chat_turns::flag_input.eq(turn.flag_input.as_deref()),
-            ))
+            .values(turn)
             .execute(&mut *self.conn())?;
         Ok(ChatTurnAdmission::Inserted)
     }
@@ -632,7 +650,7 @@ impl Store {
         let transaction = self.begin_immediate()?;
         let changed = self.mark_chat_turn_recovered(id, recovered_by)?;
         if changed {
-            upsert_chat_message_with(&mut self.conn(), message)?;
+            self.upsert_chat_message(message)?;
         }
         transaction.commit()?;
         Ok(changed)
@@ -744,7 +762,7 @@ impl Store {
             "UPDATE chat_turns
              SET state = 'failed',
                  error_kind = CASE WHEN {RESTART_RETRY_SQL}
-                     THEN 'server_quit' ELSE 'server_restarted' END,
+                     THEN '{QUIT_ERROR_KIND}' ELSE 'server_restarted' END,
                  restart_retried = restart_retried OR ({RESTART_RETRY_SQL}),
                  error_message = 'OpenResearch restarted before this turn finished.',
                  recovery_action = {RECOVERY_ACTION_SQL},
@@ -755,7 +773,7 @@ impl Store {
         ))
         .bind::<BigInt, _>(now_ms())
         .bind::<Text, _>(serde_json::to_string(&leased)?)
-        .load::<ChatIdRow>(&mut *self.conn())?
+        .load::<IdRow>(&mut *self.conn())?
         .into_iter()
         .map(|row| row.id)
         .collect();
@@ -880,68 +898,5 @@ fn write_turn_checkpoint(
             chat_turns::checkpoint_state.eq(state),
         ))
         .execute(conn)?;
-    Ok(())
-}
-
-pub(super) fn insert_chat_message(
-    conn: &mut SqliteConnection,
-    m: &StoredChatMessage,
-) -> Result<()> {
-    diesel::sql_query(
-        "INSERT INTO chat_messages
-         (id, session_id, role, parts_json, created_at, parent_id,
-          base_native_session_id, result_native_session_id, completed_at, native_harness)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
-                 COALESCE(?10, (SELECT harness FROM chat_sessions WHERE id = ?2
-                     AND (?7 IS NOT NULL OR ?8 IS NOT NULL))))",
-    )
-    .bind::<Text, _>(&m.id)
-    .bind::<Text, _>(&m.session_id)
-    .bind::<Text, _>(&m.role)
-    .bind::<Jsonb, _>(&m.parts_json)
-    .bind::<BigInt, _>(m.created_at)
-    .bind::<Nullable<Text>, _>(m.parent_id.as_deref())
-    .bind::<Nullable<Text>, _>(m.base_native_session_id.as_deref())
-    .bind::<Nullable<Text>, _>(m.result_native_session_id.as_deref())
-    .bind::<Nullable<BigInt>, _>(m.completed_at)
-    .bind::<Nullable<Text>, _>(m.native_harness.as_deref())
-    .execute(conn)?;
-    Ok(())
-}
-
-pub(super) fn upsert_chat_message_with(
-    conn: &mut SqliteConnection,
-    m: &StoredChatMessage,
-) -> Result<()> {
-    diesel::sql_query(
-        "INSERT INTO chat_messages
-                 (id, session_id, role, parts_json, created_at, parent_id,
-                  base_native_session_id, result_native_session_id, completed_at, native_harness,
-                  result_native_message_id)
-             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
-                     COALESCE(?10, (SELECT harness FROM chat_sessions WHERE id = ?2
-                         AND (?7 IS NOT NULL OR ?8 IS NOT NULL))), ?11
-             WHERE EXISTS (SELECT 1 FROM chat_sessions WHERE id = ?2)
-             ON CONFLICT(id) DO UPDATE SET
-                 parts_json = excluded.parts_json,
-                 completed_at = COALESCE(excluded.completed_at, completed_at),
-                 result_native_session_id = COALESCE(
-                     excluded.result_native_session_id, result_native_session_id),
-                 result_native_message_id = COALESCE(
-                     excluded.result_native_message_id, result_native_message_id),
-                 native_harness = COALESCE(excluded.native_harness, native_harness)",
-    )
-    .bind::<Text, _>(&m.id)
-    .bind::<Text, _>(&m.session_id)
-    .bind::<Text, _>(&m.role)
-    .bind::<Jsonb, _>(&m.parts_json)
-    .bind::<BigInt, _>(m.created_at)
-    .bind::<Nullable<Text>, _>(m.parent_id.as_deref())
-    .bind::<Nullable<Text>, _>(m.base_native_session_id.as_deref())
-    .bind::<Nullable<Text>, _>(m.result_native_session_id.as_deref())
-    .bind::<Nullable<BigInt>, _>(m.completed_at)
-    .bind::<Nullable<Text>, _>(m.native_harness.as_deref())
-    .bind::<Nullable<Text>, _>(m.result_native_message_id.as_deref())
-    .execute(conn)?;
     Ok(())
 }
