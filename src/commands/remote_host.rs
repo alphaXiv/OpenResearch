@@ -61,8 +61,6 @@ pub(crate) struct StopPreview {
     pub queued_message_count: usize,
     pub pending_permission_count: usize,
     pub active_run_count: usize,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub active_run_count_error: Option<String>,
     pub attachment_count: usize,
 }
 
@@ -492,20 +490,14 @@ async fn handle_control(
 
 #[cfg(unix)]
 async fn stop_preview(chat: &ChatHost, auth: &RemoteAuth) -> StopPreview {
-    // Read-only: opening for writing queues behind every chat writer, past the control timeout.
-    let (active_run_count, active_run_count_error) =
-        match Store::open_read_only(crate::store::data_dir())
-            .and_then(|store| store.count_active_runs())
-        {
-            Ok(count) => (count, None),
-            Err(error) => (0, Some(format!("{error:#}"))),
-        };
     StopPreview {
         active_turn_count: chat.busy_sessions().await.len(),
         queued_message_count: chat.queued_count(),
         pending_permission_count: chat.pending_permission_count(),
-        active_run_count,
-        active_run_count_error,
+        // Read-only: opening for writing queues behind every chat writer, past the control timeout.
+        active_run_count: Store::open_read_only(crate::store::data_dir())
+            .and_then(|store| store.count_active_runs())
+            .unwrap_or(0),
         attachment_count: auth.attachment_count(),
     }
 }
@@ -922,8 +914,7 @@ fn spawn_detached_host(
     data_dir: &Path,
     args: &[String],
     mode: ServerMode,
-    log_path: &Path,
-) -> Result<(std::process::Child, Option<Readiness>)> {
+) -> Result<(std::process::Child, PathBuf, Option<Readiness>)> {
     #[cfg(unix)]
     if args.iter().any(|arg| arg == "--remote-host") {
         ensure_server_lock_free(data_dir)?;
@@ -946,7 +937,8 @@ fn spawn_detached_host(
         None
     };
     let executable = std::env::current_exe()?;
-    let log = open_runtime_log(log_path)?;
+    let log_path = runtime_path(data_dir, "log")?;
+    let log = open_runtime_log(&log_path)?;
     let mut command = crate::process::command(&executable);
     command
         .args(args)
@@ -1030,12 +1022,12 @@ fn spawn_detached_host(
             let readiness = readiness.map(|(reader, _)| Readiness::Pipe(reader));
             #[cfg(windows)]
             let readiness = readiness.map(|(server, _)| Readiness::Named(server));
-            return Ok((child, readiness));
+            return Ok((child, log_path, readiness));
         }
         Err(error) if matches!(mode, ServerMode::Headless) => return Err(error.into()),
         Err(_) => {}
     }
-    let log = open_runtime_log(log_path)?;
+    let log = open_runtime_log(&log_path)?;
     let child = crate::process::command("nohup")
         .arg(&executable)
         .args(args)
@@ -1044,36 +1036,7 @@ fn spawn_detached_host(
         .stderr(Stdio::from(log))
         .spawn()
         .map_err(|error| anyhow!("Could not start the persistent OpenResearch host: {error}"))?;
-    Ok((child, None))
-}
-
-fn server_exited(
-    server: &str,
-    status: std::process::ExitStatus,
-    log: &Path,
-    logged: u64,
-) -> crate::error::Error {
-    use std::io::{Read as _, Seek as _};
-    let mut written = Vec::new();
-    let said = File::open(log)
-        .and_then(|mut file| {
-            let size = file.metadata()?.len();
-            let from = logged.max(size.saturating_sub(8192));
-            file.seek(std::io::SeekFrom::Start(from))?;
-            file.read_to_end(&mut written)
-        })
-        .map(|_| {
-            String::from_utf8_lossy(&written)
-                .lines()
-                .rev()
-                .find(|line| !line.trim().is_empty())
-                .map_or_else(
-                    || "It wrote nothing to that log before it exited.".to_owned(),
-                    |line| format!("Its last message was: {line}"),
-                )
-        })
-        .unwrap_or_else(|error| format!("The log could not be read: {error}"));
-    anyhow!("{server} exited ({status}). See {}. {said}", log.display())
+    Ok((child, log_path, None))
 }
 
 fn open_runtime_log(path: &Path) -> Result<File> {
@@ -1552,13 +1515,7 @@ where
             if let Some(descriptor) = inspect().await? {
                 return Ok(descriptor);
             }
-            let log = runtime_path(&data_dir, "log")?;
-            let logged = match std::fs::metadata(&log) {
-                Ok(metadata) => metadata.len(),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
-                Err(error) => return Err(anyhow!("Could not read {}: {error}", log.display())),
-            };
-            let (mut child, readiness) = spawn_detached_host(&data_dir, &args, mode, &log)?;
+            let (mut child, log, readiness) = spawn_detached_host(&data_dir, &args, mode)?;
             if let Some(readiness) = readiness {
                 match tokio::time::timeout(timeout, readiness.wait()).await {
                     Ok(Ok(())) => {
@@ -1577,11 +1534,29 @@ where
                             child.try_wait()?
                         };
                         if let Some(status) = status {
-                            return Err(server_exited(
-                                "OpenResearch server",
-                                status,
-                                &log,
-                                logged,
+                            use std::io::{Read as _, Seek as _};
+                            let mut end = Vec::new();
+                            let said = File::open(&log)
+                                .and_then(|mut file| {
+                                    let size = file.metadata()?.len();
+                                    file.seek(std::io::SeekFrom::Start(size.saturating_sub(8192)))?;
+                                    file.read_to_end(&mut end)
+                                })
+                                .map(|_| {
+                                    String::from_utf8_lossy(&end)
+                                        .lines()
+                                        .rev()
+                                        .find(|line| !line.trim().is_empty())
+                                        .map_or_else(String::new, |line| {
+                                            format!(" Its last message was: {line}")
+                                        })
+                                })
+                                .unwrap_or_else(|error| {
+                                    format!(" The log could not be read: {error}")
+                                });
+                            return Err(anyhow!(
+                                "OpenResearch server exited ({status}). See {}.{said}",
+                                log.display()
                             ));
                         }
 
@@ -1607,11 +1582,9 @@ where
                         return Ok(descriptor);
                     }
                     if let Some(status) = child.try_wait()? {
-                        return Err(server_exited(
-                            "The persistent OpenResearch host",
-                            status,
-                            &log,
-                            logged,
+                        return Err(anyhow!(
+                            "The persistent OpenResearch host exited ({status}). See {}.",
+                            log.display()
                         ));
                     }
                     tokio::time::sleep(Duration::from_millis(100)).await;

@@ -1,6 +1,6 @@
 use std::cell::{RefCell, RefMut};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use diesel::connection::{AnsiTransactionManager, SimpleConnection, TransactionManager};
@@ -14,7 +14,7 @@ use diesel_migrations::{embed_migrations, EmbeddedMigrations, MigrationHarness};
 
 use super::data_dir::require_owner;
 use super::{data_dir, import};
-use crate::error::{anyhow, bail, Result};
+use crate::error::{anyhow, bail, Context, Result};
 
 pub(crate) const STORE_FILE: &str = "store.db";
 pub(crate) const IMPORTING_STORE_FILE: &str = "store.db.import";
@@ -59,45 +59,8 @@ impl Drop for Transaction<'_> {
     }
 }
 
-#[derive(Debug)]
-struct Because {
-    failed: String,
-    cause: crate::error::Error,
-}
-
-impl std::fmt::Display for Because {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}: {:#}", self.failed, self.cause)
-    }
-}
-
-impl std::error::Error for Because {}
-
-pub(super) fn because(
-    failed: String,
-    error: impl Into<crate::error::Error>,
-) -> crate::error::Error {
-    Because {
-        failed,
-        cause: error.into(),
-    }
-    .into()
-}
-
-pub(super) fn any_cause(
-    error: &crate::error::Error,
-    matches: &dyn Fn(&(dyn std::error::Error + 'static)) -> bool,
-) -> bool {
-    error
-        .chain()
-        .any(|cause| match cause.downcast_ref::<Because>() {
-            Some(because) => any_cause(&because.cause, matches),
-            None => matches(cause),
-        })
-}
-
 pub(crate) fn is_db_locked(error: &crate::error::Error) -> bool {
-    any_cause(error, &|cause| {
+    error.chain().any(|cause| {
         matches!(
             cause.downcast_ref::<DieselError>(),
             Some(DieselError::DatabaseError(DatabaseErrorKind::Unknown, info))
@@ -107,28 +70,14 @@ pub(crate) fn is_db_locked(error: &crate::error::Error) -> bool {
     })
 }
 
-pub(super) fn path_text(path: &Path) -> Result<&str> {
-    path.to_str().ok_or_else(|| {
-        anyhow!(
-            "orx cannot open {} because its path is not valid UTF-8. Move the folder that \
-                 holds it to a path that is, then start orx with ORX_DATA_DIR set to that folder.",
-            path.display()
-        )
-    })
-}
-
-pub(super) fn exists(path: &Path) -> Result<bool> {
-    path.try_exists()
-        .map_err(|error| because(format!("Could not read {}", path.display()), error))
+fn path_text(path: &Path) -> Result<&str> {
+    path.to_str()
+        .ok_or_else(|| anyhow!("The data directory {} is not valid UTF-8.", path.display()))
 }
 
 pub(super) fn read_only_uri(db: &Path) -> Result<String> {
-    let absolute = crate::paths::absolute(db).map_err(|error| {
-        because(
-            format!("Could not find the full path of {}", db.display()),
-            error,
-        )
-    })?;
+    let absolute = crate::paths::absolute(db)
+        .with_context(|| format!("Could not find the full path of {}", db.display()))?;
     let text = path_text(&absolute)?;
     #[cfg(windows)]
     let text = text.replace('\\', "/");
@@ -140,57 +89,14 @@ pub(super) fn read_only_uri(db: &Path) -> Result<String> {
     Ok(format!("file://{root}{escaped}?mode=ro"))
 }
 
-pub(crate) fn not_a_database(path: &Path, cause: &str) -> Option<crate::error::Error> {
-    if !(cause.contains("not a database") || cause.contains("malformed")) {
-        return None;
-    }
-    let mut aside = path.as_os_str().to_owned();
-    aside.push(".unreadable");
-    let then = match path.parent() {
-        Some(dir) if path.file_name() == Some(STORE_FILE.as_ref()) => format!(
-            "orx then imports {} again if it is still there, or starts empty",
-            dir.join(LEGACY_STORE_FILE).display()
-        ),
-        _ => "orx then starts without it".to_string(),
-    };
-    Some(anyhow!(
-        "{} is not a database orx can read ({cause}). It has not been changed. Replace it with \
-         a backup copy and start orx again, or keep it aside by renaming it to {} and starting \
-         orx again: {then}. Report this message at {}/issues/new so that the cause can be \
-         found.",
-        path.display(),
-        PathBuf::from(aside).display(),
-        crate::updates::REPO_URL
-    ))
-}
-
-pub(crate) fn remove_with_sidecars(path: &Path) -> Result<()> {
-    for suffix in ["", "-wal", "-shm", "-journal"] {
-        let mut file = path.as_os_str().to_owned();
-        file.push(suffix);
-        let file = PathBuf::from(file);
-        match std::fs::remove_file(&file) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(because(
-                    format!("Could not remove {}", file.display()),
-                    error,
-                ))
-            }
-        }
-    }
-    Ok(())
-}
-
 pub(super) fn establish(url: &str, path: &Path) -> Result<SqliteConnection> {
-    let unopened = || format!("Could not open {}", path.display());
-    let mut conn = SqliteConnection::establish(url).map_err(|error| because(unopened(), error))?;
+    let mut conn = SqliteConnection::establish(url)
+        .with_context(|| format!("Could not open {}", path.display()))?;
     conn.batch_execute(&format!(
         "PRAGMA busy_timeout = {}; PRAGMA foreign_keys = ON;",
         BUSY_TIMEOUT.as_millis()
     ))
-    .map_err(|error| because(unopened(), error))?;
+    .with_context(|| format!("Could not open {}", path.display()))?;
     Ok(conn)
 }
 
@@ -202,23 +108,13 @@ pub(super) fn connect(path: &Path) -> Result<SqliteConnection> {
     while let Err(error) = conn.batch_execute("PRAGMA journal_mode = WAL") {
         let remaining = BUSY_TIMEOUT.saturating_sub(opened_at.elapsed());
         let error = crate::error::Error::from(error);
-        if !is_db_locked(&error) {
-            return Err(not_a_database(path, &error.to_string()).unwrap_or_else(|| {
-                because(
-                    format!("Could not prepare the database at {}", path.display()),
-                    error,
-                )
-            }));
-        }
-        if remaining.is_zero() {
-            return Err(because(
+        if remaining.is_zero() || !is_db_locked(&error) {
+            return Err(error).with_context(|| {
                 format!(
-                    "Could not prepare the database at {}, because another program has it \
-                     open. Try again",
+                    "Could not prepare the database at {}. Try again.",
                     path.display()
-                ),
-                error,
-            ));
+                )
+            });
         }
         std::thread::sleep(delay.min(remaining));
         delay = (delay * 2).min(Duration::from_millis(50));
@@ -229,12 +125,10 @@ pub(super) fn connect(path: &Path) -> Result<SqliteConnection> {
 
 fn require_known_migrations(conn: &mut SqliteConnection, path: &Path) -> Result<()> {
     let unread = |error: diesel::result::Error| {
-        not_a_database(path, &error.to_string()).unwrap_or_else(|| {
-            because(
-                format!("Could not read which migrations {} has", path.display()),
-                error,
-            )
-        })
+        anyhow!(
+            "Could not read which migrations {} has: {error}",
+            path.display()
+        )
     };
     let tracked: bool = diesel::select(sql::<Bool>(
         "EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' \
@@ -271,20 +165,13 @@ fn require_known_migrations(conn: &mut SqliteConnection, path: &Path) -> Result<
 
 pub(super) fn migrate(conn: &mut SqliteConnection, path: &Path) -> Result<()> {
     require_known_migrations(conn, path)?;
-    conn.immediate_transaction(|conn| {
-        conn.run_pending_migrations(MIGRATIONS)
-            .map(drop)
-            .map_err(|error| match error.downcast::<DieselError>() {
-                Ok(error) => crate::error::Error::from(*error),
-                Err(error) => crate::error::Error::from_boxed(error),
-            })
-    })
-    .map_err(|error| {
-        because(
-            format!("Could not update the database at {}", path.display()),
-            error,
+    conn.run_pending_migrations(MIGRATIONS).map_err(|error| {
+        anyhow!(
+            "Could not update the database at {}: {error}",
+            path.display()
         )
-    })
+    })?;
+    Ok(())
 }
 
 impl Store {
@@ -314,7 +201,10 @@ impl Store {
     pub(crate) fn open_read_only(dir: PathBuf) -> Result<Self> {
         require_owner()?;
         let db = dir.join(STORE_FILE);
-        if !exists(&db)? {
+        let exists = db
+            .try_exists()
+            .with_context(|| format!("Could not read {}", db.display()))?;
+        if !exists {
             return Self::open_at(dir);
         }
         let mut conn = establish(&read_only_uri(&db)?, &db)?;
@@ -332,7 +222,9 @@ impl Store {
         }
         crate::paths::create_dir_all(&dir.join("run-logs"))?;
         let db = dir.join(STORE_FILE);
-        let mut migrated = MIGRATED.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut migrated = MIGRATED.lock().map_err(|_| {
+            anyhow!("internal: the store's migration guard was poisoned by a panic")
+        })?;
         let fresh = !migrated.contains(&dir);
         if fresh {
             import::prepare(&dir)?;

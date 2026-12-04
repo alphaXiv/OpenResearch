@@ -35,9 +35,7 @@ function stopImpacts(preview: RemoteStopPreview, currentClientAttached: boolean)
       ? m.remote_stop_one_queued_message()
       : m.remote_stop_queued_messages({ count: fmtNumber(preview.queuedMessageCount) }));
   }
-  if (preview.activeRunCountError) {
-    impacts.push(m.remote_stop_experiments_unknown({ error: preview.activeRunCountError }));
-  } else if (preview.activeRunCount > 0) {
+  if (preview.activeRunCount > 0) {
     impacts.push(preview.activeRunCount === 1
       ? m.remote_stop_one_experiment()
       : m.remote_stop_experiments({ count: fmtNumber(preview.activeRunCount) }));

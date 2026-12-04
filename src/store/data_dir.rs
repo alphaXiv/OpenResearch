@@ -79,7 +79,7 @@ pub(crate) fn lifecycle_lock_path_in(config_dir: &Path) -> PathBuf {
     config_dir.join("locks/orx.lifecycle.lock")
 }
 
-pub(super) fn open_lifecycle_lock_at(
+pub(crate) fn open_lifecycle_lock_at(
     path: &std::path::Path,
 ) -> Result<fd_lock::RwLock<std::fs::File>> {
     if let Some(parent) = path.parent() {
@@ -111,17 +111,16 @@ fn acquire_data_dir_lock(path: PathBuf, exclusive: bool) -> Result<DataDirMoveLo
                 let _ = release_rx.recv();
                 Ok(())
             };
-            let locked = || format!("Could not lock {}", path.display());
             if exclusive {
-                let _guard = lock.try_write().with_context(locked)?;
+                let _guard = lock.try_write()?;
                 wait()
             } else {
-                let _guard = lock.try_read().with_context(locked)?;
+                let _guard = lock.try_read()?;
                 wait()
             }
         })();
         if let Err(error) = result {
-            let _ = ready_tx.send(Err(error));
+            let _ = ready_tx.send(Err(error.to_string()));
         }
     });
     match ready_rx.recv() {
@@ -131,7 +130,7 @@ fn acquire_data_dir_lock(path: PathBuf, exclusive: bool) -> Result<DataDirMoveLo
         }),
         Ok(Err(error)) => {
             let _ = thread.join();
-            Err(error)
+            Err(anyhow!(error))
         }
         Err(_) => {
             let _ = thread.join();

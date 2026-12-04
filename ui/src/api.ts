@@ -704,7 +704,6 @@ export interface RemoteStopPreview {
   queuedMessageCount: number;
   pendingPermissionCount: number;
   activeRunCount: number;
-  activeRunCountError: string | null;
   attachmentCount: number;
 }
 
@@ -2639,7 +2638,6 @@ export function createApi(
         queuedMessageCount: preview.queuedMessageCount,
         pendingPermissionCount: preview.pendingPermissionCount,
         activeRunCount: preview.activeRunCount,
-        activeRunCountError: preview.activeRunCountError,
         attachmentCount: preview.attachmentCount,
       },
     });

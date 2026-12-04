@@ -1,9 +1,8 @@
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Nullable, Text};
 
-use super::flags::WATCH_FLAG;
 use super::rows::IdRow;
-use super::{now_ms, schema, Store};
+use super::{now_ms, schema, Store, WATCH_FLAG};
 use crate::error::{anyhow, Result};
 
 pub const TERMINAL: &str = "terminal";

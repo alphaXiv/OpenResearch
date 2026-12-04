@@ -402,7 +402,7 @@ impl Runtime {
         #[cfg(unix)]
         if let Some(home) = crate::config::home_dir() {
             if let Err(error) = crate::jobs::ssh::sharing::retire_legacy(&home) {
-                eprintln!("orx up: could not retire the SSH configuration of orx 0.2.32 or earlier: {error:#}");
+                eprintln!("orx up: could not retire the 0.2.x SSH configuration: {error:#}");
             }
         }
         loop {

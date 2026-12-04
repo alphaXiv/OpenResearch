@@ -143,7 +143,7 @@ impl Store {
             if !self.chat_subscription_claimed(
                 &subscription.subscriber_session_id,
                 &subscription.target_session_id,
-            ) {
+            )? {
                 unclaimed.push(subscription);
             }
         }
@@ -205,7 +205,7 @@ impl Store {
         if !untold {
             return Ok(None);
         }
-        let token = self.claim_chat_subscription_lease(subscriber, target);
+        let token = self.claim_chat_subscription_lease(subscriber, target)?;
         tx.commit()?;
         Ok(token)
     }
@@ -234,7 +234,7 @@ impl Store {
         .bind::<Nullable<Text>, _>(turn)
         .bind::<Nullable<Text>, _>(prompt)
         .execute(&mut *self.conn())?;
-        if !self.release_chat_subscription_lease(subscriber, target, token) {
+        if !self.release_chat_subscription_lease(subscriber, target, token)? {
             return Ok(false);
         }
         tx.commit()?;

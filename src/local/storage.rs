@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use crate::error::{anyhow, Result};
+use crate::error::{anyhow, Context, Result};
 use crate::store::Store;
 
 use super::git;
@@ -294,68 +294,50 @@ fn scan(
             &database,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
         )
-        .map_err(|error| {
-            anyhow!(
-                "Could not open {} to find project folders: {error}",
+        .with_context(|| {
+            format!(
+                "Could not open {} to find project folders",
                 database.display()
             )
         })?;
-        let unread = |what: &str, error: rusqlite::Error| {
-            crate::store::not_a_database(&database, &error.to_string()).unwrap_or_else(|| {
-                anyhow!("Could not read {what} from {}: {error}", database.display())
-            })
-        };
-        let unread_projects = |error: rusqlite::Error| unread("project folders", error);
-        let unread_chats = |error: rusqlite::Error| unread("OpenCode chats", error);
-        let registered: bool = connection
-            .query_row(
-                "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' \
-                 AND name = 'local_projects')",
-                [],
-                |row| row.get(0),
-            )
-            .map_err(unread_projects)?;
-        if registered {
-            let mut projects = connection
-                .prepare("SELECT repo_path FROM local_projects")
-                .map_err(unread_projects)?;
-            for path in projects
-                .query_map([], |row| row.get::<_, String>(0))
-                .map_err(unread_projects)?
-            {
-                let path = path.map_err(unread_projects)?;
-                let old = PathBuf::from(&path);
-                let new = mapped(&old, mappings);
-                if new != old {
-                    result
-                        .projects
-                        .push((path, new.to_string_lossy().into_owned()));
-                }
-                repos.insert(new);
+        let mut projects = connection
+            .prepare("SELECT repo_path FROM local_projects")
+            .map_err(|error| {
+                crate::store::not_a_database(&database, &error.to_string()).unwrap_or_else(|| {
+                    anyhow!(error).context(format!(
+                        "Could not read project folders from {}",
+                        database.display()
+                    ))
+                })
+            })?;
+        for path in projects.query_map([], |row| row.get::<_, String>(0))? {
+            let path = path?;
+            let old = PathBuf::from(&path);
+            let new = mapped(&old, mappings);
+            if new != old {
+                result
+                    .projects
+                    .push((path, new.to_string_lossy().into_owned()));
             }
-            let legacy = super::native_store::opencode_db(super::native_store::NativeStore::Legacy);
-            if legacy != native {
-                let changes = super::native_store::opencode_relocation(&legacy, |path| {
-                    mapped(path, mappings)
-                });
-                if !matches!(changes, Ok(None)) {
-                    let mut sessions = connection.prepare(
+            repos.insert(new);
+        }
+        let legacy = super::native_store::opencode_db(super::native_store::NativeStore::Legacy);
+        if legacy != native {
+            let changes =
+                super::native_store::opencode_relocation(&legacy, |path| mapped(path, mappings));
+            if !matches!(changes, Ok(None)) {
+                let mut sessions = connection.prepare(
                     "SELECT native_session_id FROM chat_sessions WHERE harness = 'opencode' AND native_session_id IS NOT NULL",
-                ).map_err(unread_chats)?;
-                    for id in sessions
-                        .query_map([], |row| row.get::<_, String>(0))
-                        .map_err(unread_chats)?
+                )?;
+                for id in sessions.query_map([], |row| row.get::<_, String>(0))? {
+                    let id = id?;
+                    if !super::native_store::opencode_has_session(&native, &id)?
+                        && super::native_store::opencode_has_session(&legacy, &id).unwrap_or(false)
                     {
-                        let id = id.map_err(unread_chats)?;
-                        if !super::native_store::opencode_has_session(&native, &id)?
-                            && super::native_store::opencode_has_session(&legacy, &id)
-                                .unwrap_or(false)
-                        {
-                            if let Some(changes) = changes? {
-                                result.opencode.push(changes);
-                            }
-                            break;
+                        if let Some(changes) = changes? {
+                            result.opencode.push(changes);
                         }
+                        break;
                     }
                 }
             }

@@ -15,7 +15,6 @@ mod leases;
 mod notices;
 mod open;
 mod projects;
-mod remote_cleanups;
 mod report;
 mod rows;
 mod runs;
@@ -36,23 +35,21 @@ pub(crate) use collections::CollectionKind;
 pub(crate) use costs::{BilledRun, Per, Quote};
 pub(crate) use data_dir::{
     acquire_data_dir_move_lock, acquire_data_dir_read_lock, claim_owner, is_owner,
-    lifecycle_lock_path_in, open_lifecycle_lock, open_lifecycle_lock_in,
+    lifecycle_lock_path_in, open_lifecycle_lock, open_lifecycle_lock_at, open_lifecycle_lock_in,
 };
 pub use data_dir::{data_dir, data_dir_source, default_data_dir, human_bytes, DataDirSource};
 pub(crate) use env::ProjectEnvVar;
 pub(crate) use flags::{
     flag_ask_dedupe, Chosen, FlagChoice, FlagEvent, FlagWake, NewFlag, Raise,
-    FLAG_DELIVERY_UNCONFIRMED,
+    FLAG_DELIVERY_UNCONFIRMED, WATCH_FLAG,
 };
 pub use hosts::SshHostTest;
+pub(crate) use import::{not_a_database, remove_with_sidecars};
 pub(crate) use leases::CHAT_TURN_LEASE_TTL;
 pub use notices::{RunNotice, ATTENTION, NOTIFY, RECOVERED, TERMINAL};
 pub(crate) use notices::{INCOMPLETE_SIGNAL_NOTICE, SIGNAL_AVAILABILITY_PREFIX};
 pub use open::Store;
-pub(crate) use open::{
-    is_db_locked, not_a_database, remove_with_sidecars, IMPORTING_STORE_FILE, LEGACY_STORE_FILE,
-    STORE_FILE,
-};
+pub(crate) use open::{is_db_locked, IMPORTING_STORE_FILE, LEGACY_STORE_FILE, STORE_FILE};
 pub use projects::{ComputeDefault, OverleafLink, ProjectSettings, SlurmDefaults};
 pub(crate) use report::{ChatReport, ReportOutcome, ReportTaken};
 pub use runs::{

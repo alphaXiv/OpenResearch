@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use diesel::connection::SimpleConnection;
 use diesel::dsl::sql;
@@ -6,20 +6,17 @@ use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Nullable, Text};
 
 use super::open::{
-    any_cause, because, connect, establish, exists, is_db_locked, migrate, not_a_database,
-    path_text, read_only_uri, remove_with_sidecars, Store, IMPORTING_STORE_FILE, LEGACY_STORE_FILE,
-    STORE_FILE,
+    connect, establish, is_db_locked, migrate, read_only_uri, Store, LEGACY_STORE_FILE, STORE_FILE,
 };
 use super::schema::runs;
 use super::{now_ms, StoredRun, TERMINAL};
-use crate::error::{anyhow, bail, Result};
+use crate::error::{anyhow, bail, Context, Result};
 
 const LAST_LEGACY_VERSION: &str = "0.2.32";
 const LAST_LEGACY_SCHEMA: i64 = 2;
 const IMPORTED_READER: i64 = 2;
 
-const LEGACY_RUN_LOST: &str =
-    "This run was started by orx 0.2.32 or earlier, and this version of orx \
+const LEGACY_RUN_LOST: &str = "This run was started by orx 0.2.x, and this version of orx \
      cannot check or stop it, so how it ended is unknown. It may still be running and using its \
      machine. Before running the experiment again, ask the user to look on that machine and stop \
      the run there if it is still going.";
@@ -27,107 +24,81 @@ const LEGACY_RUN_LOST: &str =
 const LEGACY_RUN: &str = "(json_extract(backend_json, '$.kind') IS NOT 'engine' \
      OR json_extract(backend_json, '$.handle.type') IS 'Legacy')";
 
+pub(crate) fn remove_with_sidecars(path: &Path) -> Result<()> {
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let mut file = path.as_os_str().to_owned();
+        file.push(suffix);
+        let file = PathBuf::from(file);
+        match std::fs::remove_file(&file) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(error).with_context(|| format!("Could not remove {}", file.display()))
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn prepare(dir: &Path) -> Result<()> {
     let store = dir.join(STORE_FILE);
-    let legacy = dir.join(LEGACY_STORE_FILE);
-    if exists(&store)? {
-        match exists(&legacy).and_then(|found| Ok(found && unimported(&legacy)?)) {
-            Ok(false) => {}
-            Ok(true) => eprintln!(
-                "orx up: {legacy} was not imported, because {store} already exists. orx uses \
-                 {store} and leaves {legacy} unchanged. To import {legacy} instead, move {store} \
-                 out of {} and start orx again.",
-                dir.display(),
-                legacy = legacy.display(),
-                store = store.display()
-            ),
-            Err(error) => eprintln!(
-                "orx up: could not check whether {} was imported into {}: {error:#}",
-                legacy.display(),
-                store.display()
-            ),
-        }
+    if store
+        .try_exists()
+        .with_context(|| format!("Could not read {}", store.display()))?
+    {
         return Ok(());
     }
-    if !exists(&legacy)? {
+    let legacy = dir.join(LEGACY_STORE_FILE);
+    if !legacy
+        .try_exists()
+        .with_context(|| format!("Could not read {}", legacy.display()))?
+    {
         return Ok(());
     }
     let source = read_only_uri(&legacy)?;
-    if !holds_last_schema(&legacy, &source)? {
-        eprintln!(
-            "orx up: {} has no local_projects table, so it is not a database from orx \
-             {LAST_LEGACY_VERSION} or earlier and nothing was imported from it. It has not been \
-             changed.",
-            legacy.display()
-        );
-        return Ok(());
-    }
-    let importing = dir.join(IMPORTING_STORE_FILE);
-    let mut fenced = false;
+    require_last_schema(&legacy, &source)?;
+    let importing = dir.join(super::IMPORTING_STORE_FILE);
     let imported = remove_with_sidecars(&importing)
         .and_then(|()| transfer(dir, &source, &importing))
         .and_then(|report| {
-            fence(&legacy)?;
-            fenced = true;
+            fence(&legacy).with_context(|| {
+                format!(
+                    "Could not mark {} as imported, which keeps orx 0.2.x from writing to it \
+                     after the import",
+                    legacy.display()
+                )
+            })?;
             remove_with_sidecars(&store)?;
-            std::fs::rename(&importing, &store).map_err(|error| {
-                because(
-                    format!(
-                        "Could not move {} to {}",
-                        importing.display(),
-                        store.display()
-                    ),
-                    error,
+            std::fs::rename(&importing, &store).with_context(|| {
+                format!(
+                    "Could not move {} to {}",
+                    importing.display(),
+                    store.display()
                 )
             })?;
             Ok(report)
         })
         .map_err(|error| {
             let legacy = legacy.display();
-            let kept = if fenced {
-                format!(
-                    "{legacy} keeps everything it held: the import only raised its minimum \
-                     reader version, so orx {LAST_LEGACY_VERSION} and earlier no longer open it."
-                )
-            } else {
-                format!("{legacy} is unchanged.")
-            };
-            let failed = format!("Could not import {legacy} into {}. {kept}", store.display());
-            if is_db_locked(&error) {
-                anyhow!(
-                    "{failed} Another program has a database open that the import needs: quit \
-                     any older orx that is still running, then start orx again to retry the \
-                     import. The error was: {error:#}"
-                )
-            } else if any_cause(&error, &read_only) {
-                anyhow!(
-                    "{failed} The import must write to {legacy} so that orx {LAST_LEGACY_VERSION} \
-                     and earlier cannot change it afterwards, and orx may not write to it. Make \
-                     {legacy} and {} writable for your user (on macOS and Linux: `chmod u+w \
-                     {legacy} {}`; on Windows, clear Read-only in the file's Properties), then \
-                     start orx again. The error was: {error:#}",
-                    dir.display(),
-                    dir.display()
-                )
-            } else if retryable(&error) {
-                anyhow!("{failed} Start orx again to retry the import. The error was: {error:#}")
+            let unchanged = format!(
+                "Could not import {legacy} into {}, and {legacy} still holds everything it held.",
+                store.display()
+            );
+            if retryable(&error) {
+                anyhow!("{unchanged} Start orx again to retry the import. The error was: {error:#}")
             } else {
                 anyhow!(
-                    "{failed} Starting orx again will fail the same way. To start orx empty \
-                     and keep the file, move {legacy} out of {} and start orx again. Report \
-                     this message at {}/issues/new, so that a version of orx with a fix can \
-                     import the file. To delete it instead, run `{} delete database` in a \
-                     terminal: it permanently deletes {legacy} and the projects, chats and run \
-                     records in it. An agent cannot run that command and should hand it to the \
-                     user. Project folders are not deleted. The error was: {error:#}",
-                    dir.display(),
-                    crate::updates::REPO_URL,
-                    crate::invocation::orx()
+                    "{unchanged} Starting orx again will fail the same way. Report this message \
+                     with `orx feedback` and keep {legacy}, so that a version of orx with a fix \
+                     can import it. To use orx before then, run `orx delete database`: it \
+                     permanently deletes {legacy} and the projects, chats and run records in it, \
+                     and orx starts empty. Project folders are not deleted. The error was: \
+                     {error:#}"
                 )
             }
         });
     if let Err(error) = remove_with_sidecars(&importing) {
-        eprintln!("orx up: a leftover of the import was not removed: {error}");
+        eprintln!("orx up: a leftover of the import was not removed: {error:#}");
     }
     for line in imported? {
         eprintln!(
@@ -140,105 +111,63 @@ pub(super) fn prepare(dir: &Path) -> Result<()> {
 }
 
 fn fence(legacy: &Path) -> Result<()> {
-    establish(path_text(legacy)?, legacy)?
-        .batch_execute(&format!(
-            "INSERT INTO store_metadata (key, value) \
-             VALUES ('min_reader_version', {IMPORTED_READER}) \
-             ON CONFLICT (key) DO UPDATE SET value = excluded.value"
-        ))
-        .map_err(|error| {
-            because(
-                format!(
-                    "Could not raise the minimum reader version of {}, which keeps orx \
-                     {LAST_LEGACY_VERSION} and earlier from writing to it after the import",
-                    legacy.display()
-                ),
-                error,
-            )
-        })
+    let path = legacy
+        .to_str()
+        .ok_or_else(|| anyhow!("{} is not valid UTF-8", legacy.display()))?;
+    establish(path, legacy)?.batch_execute(&format!(
+        "INSERT INTO store_metadata (key, value) VALUES ('min_reader_version', {IMPORTED_READER}) \
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value"
+    ))?;
+    Ok(())
 }
 
-fn read_only(cause: &(dyn std::error::Error + 'static)) -> bool {
-    cause
-        .downcast_ref::<std::io::Error>()
-        .is_some_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied)
-        || matches!(
-            cause.downcast_ref::<diesel::result::Error>(),
-            Some(diesel::result::Error::DatabaseError(_, info))
-                if info.message().contains("readonly database")
+pub(crate) fn not_a_database(path: &Path, cause: &str) -> Option<crate::error::Error> {
+    (cause.contains("not a database") || cause.contains("malformed")).then(|| {
+        anyhow!(
+            "{} is not a database orx can read ({cause}). It has not been changed. Replace it \
+             with a backup copy and start orx again, or run `orx delete database` to permanently \
+             delete it and start orx empty.",
+            path.display()
         )
-}
-
-fn retryable(error: &crate::error::Error) -> bool {
-    any_cause(error, &|cause| {
-        cause.downcast_ref::<std::io::Error>().is_some()
-            || cause.downcast_ref::<diesel::ConnectionError>().is_some()
-            || matches!(
-                cause.downcast_ref::<diesel::result::Error>(),
-                Some(diesel::result::Error::DatabaseError(_, info))
-                    if ["disk is full", "disk I/O error", "unable to open database file"]
-                        .iter()
-                        .any(|transient| info.message().contains(transient))
-            )
     })
 }
 
-fn unimported(legacy: &Path) -> Result<bool> {
-    let mut conn = establish(&read_only_uri(legacy)?, legacy)?;
-    let unread = |error: diesel::result::Error| {
-        because(format!("Could not read {}", legacy.display()), error)
-    };
-    let (orx, metadata): (bool, bool) = diesel::select((
-        sql::<Bool>(
-            "EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' \
-             AND name = 'local_projects')",
-        ),
-        sql::<Bool>(
-            "EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' \
-             AND name = 'store_metadata')",
-        ),
-    ))
-    .get_result(&mut conn)
-    .map_err(unread)?;
-    if !orx || !metadata {
-        return Ok(orx);
-    }
-    let reader: Option<i64> = diesel::select(sql::<Nullable<BigInt>>(
-        "(SELECT value FROM store_metadata WHERE key = 'min_reader_version')",
-    ))
-    .get_result(&mut conn)
-    .map_err(unread)?;
-    Ok(reader.is_none_or(|reader| reader < IMPORTED_READER))
+fn retryable(error: &crate::error::Error) -> bool {
+    is_db_locked(error)
+        || error.chain().any(|cause| {
+            cause.downcast_ref::<std::io::Error>().is_some()
+                || cause.downcast_ref::<diesel::ConnectionError>().is_some()
+                || matches!(
+                    cause.downcast_ref::<diesel::result::Error>(),
+                    Some(diesel::result::Error::DatabaseError(_, info))
+                        if ["disk is full", "disk I/O error", "unable to open database file"]
+                            .iter()
+                            .any(|transient| info.message().contains(transient))
+                )
+        })
 }
 
-fn holds_last_schema(legacy: &Path, source: &str) -> Result<bool> {
+fn require_last_schema(legacy: &Path, source: &str) -> Result<()> {
     let unread = |error: diesel::result::Error| {
-        not_a_database(legacy, &error.to_string()).unwrap_or_else(|| {
-            because(
-                format!(
-                    "Could not read {}, so it was not imported",
-                    legacy.display()
-                ),
-                error,
+        let text = error.to_string();
+        not_a_database(legacy, &text).unwrap_or_else(|| {
+            anyhow!(
+                "Could not read {}, so it was not imported: {text}",
+                legacy.display()
             )
         })
     };
     let mut conn = establish(source, legacy)?;
-    let (orx, version, complete): (bool, i64, bool) = diesel::select((
-        sql::<Bool>(
-            "EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' \
-             AND name = 'local_projects')",
-        ),
-        sql::<BigInt>("(SELECT user_version FROM pragma_user_version)"),
-        sql::<Bool>(
-            "EXISTS (SELECT 1 FROM pragma_table_info('ui_state') WHERE name = 'machine_names')",
-        ),
+    let version: i64 = diesel::select(sql::<BigInt>(
+        "(SELECT user_version FROM pragma_user_version)",
     ))
     .get_result(&mut conn)
     .map_err(unread)?;
-    if !orx {
-        return Ok(false);
-    }
+    let complete: bool = diesel::select(sql::<Bool>(
+        "EXISTS (SELECT 1 FROM pragma_table_info('ui_state') WHERE name = 'machine_names')",
+    ))
+    .get_result(&mut conn)
+    .map_err(unread)?;
     let reader: Option<i64> = if complete {
         diesel::select(sql::<Nullable<BigInt>>(
             "(SELECT value FROM store_metadata WHERE key = 'min_reader_version')",
@@ -274,7 +203,7 @@ fn holds_last_schema(legacy: &Path, source: &str) -> Result<bool> {
             crate::updates::REPO_URL
         );
     }
-    Ok(true)
+    Ok(())
 }
 
 const TRANSFER_SQL: &str = "
@@ -533,21 +462,7 @@ INSERT INTO swarm_run_posts SELECT swarm_id, run_id, phase, post_id
 FROM legacy.swarm_run_posts WHERE swarm_id IN (SELECT id FROM swarms);
 ";
 
-struct Patterns {
-    json: regex::Regex,
-    legacy_table: regex::Regex,
-    parent: regex::Regex,
-    number: regex::Regex,
-}
-
-impl Patterns {
-    fn counted(&self, rows: i64, what: &str) -> String {
-        let form = if rows == 1 { "$1" } else { "$2" };
-        format!("{rows} {}", self.number.replace_all(what, form))
-    }
-}
-
-fn unreadable_json(conn: &mut SqliteConnection, patterns: &Patterns) -> Result<Vec<String>> {
+fn unreadable_json(conn: &mut SqliteConnection, json: &regex::Regex) -> Result<Vec<String>> {
     let mut report = Vec::new();
     let mut note = |rows: &str, what: &str| -> Result<()> {
         let found: i64 = diesel::select(sql::<BigInt>(&format!(
@@ -555,36 +470,28 @@ fn unreadable_json(conn: &mut SqliteConnection, patterns: &Patterns) -> Result<V
         )))
         .get_result(conn)?;
         if found > 0 {
-            report.push(patterns.counted(found, what));
+            report.push(format!("{found} {what}"));
         }
         Ok(())
     };
     let mut count = |table: &str, column: &str, used: &str| {
-        let a = if column.starts_with(['a', 'e', 'i', 'o', 'u']) {
-            "an"
-        } else {
-            "a"
-        };
         note(
             &format!("{table} WHERE {column} IS NOT NULL AND NOT json_valid({column})"),
-            &format!(
-                "{table} [row has|rows have] {a} {column} that is not valid JSON, and the \
-                 import {used}"
-            ),
+            &format!("{table} rows have a {column} that is not valid JSON, and the import {used}"),
         )
     };
     count(
         "project_moves_in_flight",
         "state_json",
-        "left [that interrupted project move|those interrupted project moves] out",
+        "left those interrupted project moves out",
     )?;
     count(
         "native_invocation_identities",
         "identity_json",
-        "left [that row|those rows] out",
+        "left those rows out",
     )?;
     count("run_monitor_state", "state_json", "left it empty")?;
-    let (json, legacy_table) = (&patterns.json, &patterns.legacy_table);
+    let legacy_table = regex::Regex::new(r"legacy\.(\w+)(?: (\w)\b)?")?;
     for statement in TRANSFER_SQL.split(';') {
         let tables: Vec<(&str, Option<&str>)> = legacy_table
             .captures_iter(statement)
@@ -610,30 +517,34 @@ fn unreadable_json(conn: &mut SqliteConnection, patterns: &Patterns) -> Result<V
     note(
         "run_monitor_state WHERE CASE WHEN json_valid(state_json) \
          THEN json_type(state_json) <> 'object' END",
-        "run_monitor_state [row has|rows have] a state_json that is not a JSON object, and the \
-         import left it empty",
+        "run_monitor_state rows have a state_json that is not a JSON object, and the import \
+         left it empty",
     )?;
     note(
         "flag_wakes WHERE flag_id = ''",
-        "flag_wakes [row has|rows have] an empty flag_id, and the import left \
-         [that row|those rows] out",
+        "flag_wakes rows have an empty flag_id, and the import left those rows out",
     )?;
     note(
         "run_notices WHERE kind = 'watch_flag'",
-        "run_notices [row|rows] of kind watch_flag [carries|carry] no flag_id, and the import \
-         left [that row|those rows] out",
+        "run_notices rows of kind watch_flag carry no flag_id, and the import left those rows out",
     )?;
     Ok(report)
 }
 
-fn orphans(conn: &mut SqliteConnection, patterns: &Patterns) -> Result<Vec<String>> {
+fn orphans(conn: &mut SqliteConnection) -> Result<Vec<String>> {
     let mut report = Vec::new();
+    let legacy_table = regex::Regex::new(r"legacy\.(\w+)(?: (\w)\b)?")?;
+    let parent = regex::Regex::new(r"([\w.]+) IN \(SELECT id FROM (\w+)\)")?;
     for statement in TRANSFER_SQL.split(';') {
-        let tables = patterns.legacy_table.captures_iter(statement);
-        let merged = statement.contains("UNION ALL");
+        if statement.contains("UNION ALL") {
+            continue;
+        }
+        let Some(table) = legacy_table.captures(statement) else {
+            continue;
+        };
         let mut missing = Vec::new();
         let mut parents = Vec::new();
-        for found in patterns.parent.captures_iter(statement) {
+        for found in parent.captures_iter(statement) {
             let (column, parent) = (&found[1], &found[2]);
             missing.push(format!(
                 "({column} IS NOT NULL AND {column} NOT IN (SELECT id FROM main.{parent}))"
@@ -645,24 +556,19 @@ fn orphans(conn: &mut SqliteConnection, patterns: &Patterns) -> Result<Vec<Strin
         if missing.is_empty() {
             continue;
         }
-        for table in tables.take(if merged { usize::MAX } else { 1 }) {
-            let rows: i64 = diesel::select(sql::<BigInt>(&format!(
-                "(SELECT COUNT(*) FROM {} WHERE {})",
-                &table[0],
-                missing.join(" OR ")
-            )))
-            .get_result(conn)?;
-            if rows > 0 {
-                report.push(patterns.counted(
-                    rows,
-                    &format!(
-                        "{} [row refers|rows refer] to {} rows that were not imported, and \
-                         the import left [that row|those rows] out",
-                        &table[1],
-                        parents.join(" or ")
-                    ),
-                ));
-            }
+        let rows: i64 = diesel::select(sql::<BigInt>(&format!(
+            "(SELECT COUNT(*) FROM {} WHERE {})",
+            &table[0],
+            missing.join(" OR ")
+        )))
+        .get_result(conn)?;
+        if rows > 0 {
+            report.push(format!(
+                "{rows} {} rows refer to {} rows that were not imported, and the import left \
+                 those rows out",
+                &table[1],
+                parents.join(" or ")
+            ));
         }
     }
     Ok(report)
@@ -675,28 +581,21 @@ fn transfer(dir: &Path, source: &str, importing: &Path) -> Result<Vec<String>> {
     diesel::sql_query("ATTACH DATABASE ? AS legacy")
         .bind::<Text, _>(source)
         .execute(&mut conn)?;
-    let patterns = Patterns {
-        json: regex::Regex::new(r"@json\(([\w.]+)(?:, ('[^']*'))?\)")?,
-        legacy_table: regex::Regex::new(r"legacy\.(\w+)(?: (\w)\b)?")?,
-        parent: regex::Regex::new(r"([\w.]+) IN \(SELECT id FROM (\w+)\)")?,
-        number: regex::Regex::new(r"\[([^|\]]*)\|([^\]]*)\]")?,
-    };
-    let mut report = unreadable_json(&mut conn, &patterns)?;
-    let transfer_sql = patterns
-        .json
-        .replace_all(TRANSFER_SQL, |found: &regex::Captures| {
-            let column = &found[1];
-            let converted = format!("CASE WHEN json_valid({column}) THEN jsonb({column}) END");
-            match found.get(2) {
-                Some(fallback) => format!("COALESCE({converted}, jsonb({}))", fallback.as_str()),
-                None => converted,
-            }
-        });
+    let json = regex::Regex::new(r"@json\(([\w.]+)(?:, ('[^']*'))?\)")?;
+    let mut report = unreadable_json(&mut conn, &json)?;
+    let transfer_sql = json.replace_all(TRANSFER_SQL, |found: &regex::Captures| {
+        let column = &found[1];
+        let converted = format!("CASE WHEN json_valid({column}) THEN jsonb({column}) END");
+        match found.get(2) {
+            Some(fallback) => format!("COALESCE({converted}, jsonb({}))", fallback.as_str()),
+            None => converted,
+        }
+    });
     let now = now_ms();
     let store = Store::wrap(conn, dir.to_path_buf());
     let tx = store.begin_immediate()?;
     store.conn().batch_execute(&transfer_sql)?;
-    report.extend(orphans(&mut store.conn(), &patterns)?);
+    report.extend(orphans(&mut store.conn())?);
     store.conn().batch_execute(&format!(
         "UPDATE runs SET contact = NULL WHERE {LEGACY_RUN}"
     ))?;
@@ -725,7 +624,8 @@ fn transfer(dir: &Path, source: &str, importing: &Path) -> Result<Vec<String>> {
                 );
                 format!(
                     "[orx] Run `{}` finished with status **{}**.\nReason: {LEGACY_RUN_LOST}\n",
-                    run.id, run.status
+                    run.id,
+                    crate::plane::LABELS["status_lost"]
                 )
             });
         for chat in store.run_followers(&run.id)? {

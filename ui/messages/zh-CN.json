@@ -1686,7 +1686,6 @@
   "remote_stop_queued_messages": "保留 {count} 条排队消息。",
   "remote_stop_one_experiment": "让 1 个已提交实验继续运行。",
   "remote_stop_experiments": "让 {count} 个已提交实验继续运行。",
-  "remote_stop_experiments_unknown": "让所有已提交实验继续运行。OpenResearch 无法统计其数量：{error}",
   "remote_stop_confirm_action": "停止 OpenResearch",
   "ssh_configure_hosts": "配置 SSH 主机…",
   "ssh_config_title": "SSH 配置",

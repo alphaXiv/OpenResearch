@@ -1691,7 +1691,6 @@
   "remote_stop_queued_messages": "إبقاء الرسائل في قائمة الانتظار محفوظة ({count}).",
   "remote_stop_one_experiment": "ترك تجربة مُرسَلة واحدة قيد التشغيل.",
   "remote_stop_experiments": "إبقاء التجارب المُرسَلة قيد التشغيل ({count}).",
-  "remote_stop_experiments_unknown": "إبقاء أي تجارب مُرسَلة قيد التشغيل. تعذّر على OpenResearch عدّها: {error}",
   "remote_stop_confirm_action": "إيقاف OpenResearch",
   "ssh_configure_hosts": "إعداد مضيفات SSH…",
   "ssh_config_title": "إعداد SSH",

@@ -1,5 +1,4 @@
 import { readFileSync, rmSync, statSync } from 'node:fs'
-import path from 'node:path'
 import { test as base, expect, type Page } from '@playwright/test'
 import { startAgentScripts, type Agent } from './agent.ts'
 import { startOrx, type Orx, type Project } from './orx.ts'
@@ -19,7 +18,7 @@ export async function send(page: Page, text: string) {
 const size = (file: string) => statSync(file, { throwIfNoEntry: false })?.size ?? 0
 const since = (file: string, offset: number) => (size(file) ? readFileSync(file).subarray(offset).toString() : '')
 
-export const test = base.extend<{ launchOrx: (options?: { ownBuild?: boolean; appWindow?: boolean; prewarm?: boolean; env?: Record<string, string>; cwd?: string; seed?: (root: string) => void }) => Promise<Orx>; project: Project }, { agent: Agent; runs: Runs; outside: Outside; orx: Orx }>({
+export const test = base.extend<{ launchOrx: (options?: { ownBuild?: boolean; appWindow?: boolean; prewarm?: boolean; seed?: (root: string) => void }) => Promise<Orx>; project: Project }, { agent: Agent; runs: Runs; outside: Outside; orx: Orx }>({
   agent: [
     async ({}, use) => {
       const agent = await startAgentScripts()
@@ -58,27 +57,11 @@ export const test = base.extend<{ launchOrx: (options?: { ownBuild?: boolean; ap
 
   launchOrx: async ({ agent, outside }, use, info) => {
     const launched: Orx[] = []
-    const refused: string[] = []
     await use(async (options) => {
-      let root = ''
-      const seed = (dir: string) => {
-        root = dir
-        options?.seed?.(dir)
-      }
-      try {
-        const orx = await startOrx({ agent, outside, ...options, seed })
-        launched.push(orx)
-        return orx
-      } catch (error) {
-        if (root) refused.push(root)
-        throw error
-      }
+      const orx = await startOrx({ agent, outside, ...options })
+      launched.push(orx)
+      return orx
     })
-    for (const root of refused) {
-      const log = path.join(root, 'orx.log')
-      if (size(log)) await info.attach('refused orx.log', { path: log })
-      if (!process.env.ORX_E2E_KEEP && info.status === info.expectedStatus) rmSync(root, { recursive: true, force: true })
-    }
     for (const orx of launched) {
       await orx.close()
       await info.attach('launched orx.log', { path: orx.log })

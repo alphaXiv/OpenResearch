@@ -4,8 +4,7 @@ use std::time::Duration;
 use diesel::prelude::*;
 use diesel::sql_types::{Bool, Nullable, Text};
 
-use super::data_dir::open_lifecycle_lock_at;
-use super::{is_terminal_status, schema, Store, StoredRun};
+use super::{is_terminal_status, open_lifecycle_lock_at, schema, Store, StoredRun};
 use crate::error::{anyhow, Context, Result};
 
 pub(crate) const RUN_ARTIFACTS_WAIT: Duration = Duration::from_secs(60);
@@ -325,18 +324,16 @@ impl Store {
     pub(super) fn orphan_fate(&self, id: &str, deleting: bool) -> Result<OrphanFate> {
         let live = |reason: &str| {
             if deleting {
-                Err(anyhow!("Run {id} {reason}."))
+                Err(anyhow!(
+                    "Run {id} {reason}; retry the deletion once it stops."
+                ))
             } else {
                 Ok(OrphanFate::KeepWithAllSnapshots)
             }
         };
         let dir = self.data_dir.join("local-runs").join(id);
         if dir.exists() && crate::jobs::localbox::orphaned_job_is_running(&dir)? {
-            return live(&format!(
-                "still has running processes, launched from {}; wait for them to exit or end \
-                 them, then retry the deletion",
-                dir.display()
-            ));
+            return live("still has running processes");
         }
         let forgetting_kill = deleting
             && diesel::select(diesel::dsl::exists(
@@ -347,11 +344,7 @@ impl Store {
             ))
             .get_result(&mut *self.conn())?;
         if !forgetting_kill && crate::engine::locks::held(id) {
-            return live(
-                "is still in use by the orx server's run engine, which is starting it, \
-                 watching it or delivering its result; retry the deletion once the run has \
-                 finished and its result has reached its chat",
-            );
+            return live("is still held by the orx server");
         }
         Ok(OrphanFate::Reclaim)
     }

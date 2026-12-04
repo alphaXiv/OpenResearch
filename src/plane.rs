@@ -88,13 +88,14 @@ impl Run {
             .as_deref()
             .is_none_or(|text| text.trim().is_empty());
         if run.status == "failed" && silent {
-            run.log_error = recent_log(store.data_dir(), &stored.id)
-                .ok()
-                .and_then(|log| {
-                    last_error(&log)
-                        .filter(|line| crate::local::share::find_secret(line).is_none())
-                        .map(str::to_owned)
-                });
+            run.log_error =
+                crate::engine::notify::recent_log(store.data_dir(), &stored.id, 64 * 1024)
+                    .ok()
+                    .and_then(|log| {
+                        last_error(&log)
+                            .filter(|line| crate::local::share::find_secret(line).is_none())
+                            .map(str::to_owned)
+                    });
         }
         Ok(run)
     }
@@ -284,45 +285,6 @@ pub(crate) fn reason_words(text: &str) -> String {
         return if said.is_empty() { code } else { said }.to_owned();
     }
     message
-}
-
-const TERMINAL_LOG_SCAN: u64 = 64 * 1024;
-
-pub(crate) fn recent_log(data_dir: &std::path::Path, run_id: &str) -> Result<String> {
-    use std::io::{Read, Seek, SeekFrom};
-
-    let mut read = Vec::new();
-    let ranges = crate::commands::up::api_v2::kept_ranges(data_dir, run_id)?;
-    let logs = data_dir.join("run-logs");
-    let tail = logs.join(format!("{run_id}.tail.log"));
-    let current = if let Some(range) = ranges.iter().max_by_key(|range| range.offset) {
-        let file = std::fs::File::open(&range.file)?;
-        Ok((file, range.file.clone(), range.len))
-    } else if tail.exists() {
-        let file = std::fs::File::open(&tail)?;
-        let size = file.metadata()?.len();
-        Ok((file, tail, size))
-    } else {
-        crate::jobs::ssh::service::logs::open_current(logs.join(format!("{run_id}.log")))
-    };
-    match current {
-        Ok((mut file, _, size)) => {
-            let start = size.saturating_sub(TERMINAL_LOG_SCAN);
-            file.seek(SeekFrom::Start(start))?;
-            read.resize(usize::try_from(size - start)?, 0);
-            file.read_exact(&mut read)?;
-        }
-        Err(error)
-            if error
-                .downcast_ref::<std::io::Error>()
-                .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) => {}
-        Err(error) => return Err(error),
-    }
-    let first_character = read
-        .iter()
-        .position(|byte| byte & 0xc0 != 0x80)
-        .unwrap_or(read.len());
-    Ok(String::from_utf8_lossy(&read[first_character..]).into_owned())
 }
 
 pub(crate) fn last_error(log: &str) -> Option<&str> {

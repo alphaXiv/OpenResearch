@@ -1,8 +1,8 @@
 use std::io::{self, IsTerminal, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use crate::error::{anyhow, Result};
+use crate::error::{anyhow, Context, Result};
 use crate::{DeleteArgs, DeleteCommand};
 
 const CONFIRM_DATABASE: &str = "DELETE DATABASE";
@@ -26,19 +26,6 @@ pub async fn run(args: DeleteArgs) -> Result<()> {
     )?;
 
     let confirmed_targets = DeleteTargets::resolve(args.command)?;
-    let no_database = matches!(args.command, DeleteCommand::Database | DeleteCommand::All)
-        && confirmed_targets.databases.is_empty();
-    if no_database {
-        println!(
-            "There is no database to delete: {} holds no {} or {}.",
-            crate::store::data_dir().display(),
-            crate::store::STORE_FILE,
-            crate::store::LEGACY_STORE_FILE
-        );
-        if confirmed_targets.executable.is_none() {
-            return Ok(());
-        }
-    }
     confirmed_targets.print();
     confirm(args.command)?;
 
@@ -78,10 +65,7 @@ pub async fn run(args: DeleteArgs) -> Result<()> {
 
     for database in &targets.databases {
         crate::store::remove_with_sidecars(database)?;
-        println!(
-            "✓ Deleted {} and its SQLite sidecars.",
-            targets.describe(database)
-        );
+        println!("✓ Deleted {} and its SQLite sidecars.", database.display());
     }
     if let Some(executable) = &targets.executable {
         std::fs::remove_file(executable)
@@ -251,15 +235,16 @@ impl DeleteTargets {
                 let dir = crate::store::data_dir();
                 let legacy = dir.join(crate::store::LEGACY_STORE_FILE);
                 let importing = dir.join(crate::store::IMPORTING_STORE_FILE);
-                let store = dir.join(crate::store::STORE_FILE);
                 let mut databases = Vec::new();
-                for database in [legacy, importing, store] {
-                    if database.try_exists().map_err(|error| {
-                        anyhow!("Could not read {}: {error}", database.display())
-                    })? {
-                        databases.push(database);
+                for leftover in [legacy, importing] {
+                    if leftover
+                        .try_exists()
+                        .with_context(|| format!("Could not read {}", leftover.display()))?
+                    {
+                        databases.push(leftover);
                     }
                 }
+                databases.push(dir.join(crate::store::STORE_FILE));
                 databases
             } else {
                 Vec::new()
@@ -269,35 +254,10 @@ impl DeleteTargets {
         })
     }
 
-    fn describe(&self, database: &Path) -> String {
-        let named = |path: &Path, file: &str| path.file_name().is_some_and(|name| name == file);
-        let path = database.display();
-        if named(database, crate::store::LEGACY_STORE_FILE) {
-            let imported = self
-                .databases
-                .iter()
-                .any(|other| named(other, crate::store::STORE_FILE));
-            match imported {
-                true => format!(
-                    "{path} (the database orx 0.2.32 or earlier used, already imported into {})",
-                    crate::store::STORE_FILE
-                ),
-                false => format!("{path} (the database orx 0.2.32 or earlier used)"),
-            }
-        } else if named(database, crate::store::IMPORTING_STORE_FILE) {
-            format!(
-                "{path} (an unfinished import from {})",
-                crate::store::LEGACY_STORE_FILE
-            )
-        } else {
-            path.to_string()
-        }
-    }
-
     fn print(&self) {
         println!("This permanently deletes:");
         for database in &self.databases {
-            println!("  Database: {}", self.describe(database));
+            println!("  Database: {}", database.display());
         }
         if !self.databases.is_empty() {
             println!("  External project folders will not be deleted.");

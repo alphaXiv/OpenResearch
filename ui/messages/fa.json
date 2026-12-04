@@ -1686,7 +1686,6 @@
   "remote_stop_queued_messages": "{count} پیام در صف را ذخیره نگه می‌دارد.",
   "remote_stop_one_experiment": "۱ آزمایش ارسال‌شده را در حال اجرا نگه می‌دارد.",
   "remote_stop_experiments": "{count} آزمایش ارسال‌شده را در حال اجرا نگه می‌دارد.",
-  "remote_stop_experiments_unknown": "هر آزمایش ارسال‌شده‌ای را در حال اجرا نگه می‌دارد. OpenResearch نتوانست آن‌ها را بشمارد: {error}",
   "remote_stop_confirm_action": "توقف OpenResearch",
   "ssh_configure_hosts": "پیکربندی میزبان‌های SSH…",
   "ssh_config_title": "پیکربندی SSH",

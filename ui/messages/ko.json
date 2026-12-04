@@ -1692,7 +1692,6 @@
   "remote_stop_queued_messages": "대기 메시지 {count}개를 저장된 상태로 유지합니다.",
   "remote_stop_one_experiment": "제출된 실험 1개는 계속 실행됩니다.",
   "remote_stop_experiments": "제출된 실험 {count}개는 계속 실행됩니다.",
-  "remote_stop_experiments_unknown": "제출된 실험은 모두 계속 실행됩니다. OpenResearch가 개수를 확인하지 못했습니다: {error}",
   "remote_stop_confirm_action": "OpenResearch 중지",
   "ssh_configure_hosts": "SSH 호스트 설정…",
   "ssh_config_title": "SSH 설정",

@@ -5,10 +5,9 @@ keep running while it is closed. No waiting command or live agent session is
 needed to keep runs monitored.
 
 A run launched by orx 0.2 that had not finished when this version first started
-is marked lost: nothing watches it any more, how it ended is unknown, and its
-process may still be running on its machine. Before running the experiment
-again, ask the user to look on that machine and stop the run there if it is
-still going.
+is marked lost: nothing watches it any more, and its process may still be
+running on its machine. Check there, and run the experiment again if its result
+is needed.
 
 Use `orx exp wake <expId>` to subscribe this chat to a run launched elsewhere.
 `orx exp wait` remains available for humans, never to keep an agent waiting.

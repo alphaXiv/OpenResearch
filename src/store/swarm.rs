@@ -190,7 +190,7 @@ pub struct StoredSwarmPost {
     pub created_at: i64,
 }
 
-fn parse_mentions(body: &str, member_names: &[String]) -> Vec<String> {
+pub fn parse_mentions(body: &str, member_names: &[String]) -> Vec<String> {
     let known: std::collections::HashSet<String> = member_names
         .iter()
         .map(|name| name.to_ascii_lowercase())

@@ -1,12 +1,11 @@
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex, PoisonError};
+use std::path::PathBuf;
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use super::data_dir::data_dir_move_lock_path;
-use super::data_dir::open_lifecycle_lock_at;
-use super::Store;
-use crate::error::Result;
+use super::{open_lifecycle_lock_at, Store};
+use crate::error::{anyhow, Result};
 
 pub(crate) const CHAT_TURN_LEASE_TTL: Duration = Duration::from_secs(60);
 const CHAT_SUBSCRIPTION_CLAIM_TTL: Duration = Duration::from_secs(60);
@@ -35,17 +34,15 @@ fn expire_turn_leases(leases: &mut Leases, held: &[String]) {
         .retain(|_, lease| !expired(lease, CHAT_TURN_LEASE_TTL) || held.contains(&lease.token));
 }
 
-fn leases_at<T>(data_dir: &Path, read: impl FnOnce(&mut Leases) -> T) -> T {
-    let mut all = LEASES.lock().unwrap_or_else(PoisonError::into_inner);
-    read(all.entry(data_dir.to_path_buf()).or_default())
-}
-
 impl Store {
-    fn leases<T>(&self, read: impl FnOnce(&mut Leases) -> T) -> T {
-        leases_at(&self.data_dir, read)
+    fn leases<T>(&self, read: impl FnOnce(&mut Leases) -> T) -> Result<T> {
+        let mut all = LEASES
+            .lock()
+            .map_err(|_| anyhow!("internal: the chat lease table was poisoned by a panic"))?;
+        Ok(read(all.entry(self.data_dir.clone()).or_default()))
     }
 
-    pub fn chat_turn_leased(&self, chat_session_id: &str) -> bool {
+    pub fn chat_turn_leased(&self, chat_session_id: &str) -> Result<bool> {
         self.leases(|leases| {
             leases
                 .turns
@@ -54,7 +51,7 @@ impl Store {
         })
     }
 
-    pub(super) fn leased_chats(&self, held: &[String]) -> Vec<String> {
+    pub(crate) fn leased_chats(&self, held: &[String]) -> Result<Vec<String>> {
         self.leases(|leases| {
             expire_turn_leases(leases, held);
             leases.turns.keys().cloned().collect()
@@ -68,7 +65,7 @@ impl Store {
         held: &[String],
     ) -> Result<bool> {
         self.clear_stale_data_dir_move_lease()?;
-        Ok(self.leases(|leases| {
+        self.leases(|leases| {
             expire_turn_leases(leases, held);
             if leases.data_dir_move.is_some() || leases.turns.contains_key(chat_session_id) {
                 return false;
@@ -81,10 +78,10 @@ impl Store {
                 },
             );
             true
-        }))
+        })
     }
 
-    pub fn renew_chat_turn(&self, chat_session_id: &str, token: &str) -> bool {
+    pub fn renew_chat_turn(&self, chat_session_id: &str, token: &str) -> Result<bool> {
         self.leases(|leases| match leases.turns.get_mut(chat_session_id) {
             Some(lease) if lease.token == token => {
                 lease.heartbeat = Instant::now();
@@ -94,12 +91,12 @@ impl Store {
         })
     }
 
-    pub(super) fn drop_chat_turn_leases(&self, chats: &[String]) {
+    pub(super) fn drop_chat_turn_leases(&self, chats: &[String]) -> Result<()> {
         self.leases(|leases| leases.turns.retain(|chat, _| !chats.contains(chat)))
     }
 
-    pub fn release_chat_turn(data_dir: &Path, chat_session_id: &str, token: &str) {
-        leases_at(data_dir, |leases| {
+    pub fn release_chat_turn(&self, chat_session_id: &str, token: &str) -> Result<()> {
+        self.leases(|leases| {
             if leases
                 .turns
                 .get(chat_session_id)
@@ -112,34 +109,31 @@ impl Store {
 
     pub fn claim_data_dir_move(&self, token: &str, held: &[String]) -> Result<bool> {
         self.clear_stale_data_dir_move_lease()?;
-        Ok(self.leases(|leases| {
+        self.leases(|leases| {
             expire_turn_leases(leases, held);
             if leases.data_dir_move.is_some() || !leases.turns.is_empty() {
                 return false;
             }
             leases.data_dir_move = Some(token.to_owned());
             true
-        }))
+        })
     }
 
     fn clear_stale_data_dir_move_lease(&self) -> Result<()> {
-        let Some(token) = self.leases(|leases| leases.data_dir_move.clone()) else {
+        let Some(token) = self.leases(|leases| leases.data_dir_move.clone())? else {
             return Ok(());
         };
         let lock = open_lifecycle_lock_at(&data_dir_move_lock_path())?;
         let released = match lock.try_read() {
-            Ok(_guard) => {
-                Self::release_data_dir_move(&self.data_dir, &token);
-                Ok(())
-            }
+            Ok(_guard) => self.release_data_dir_move(&token),
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(()),
             Err(error) => Err(error.into()),
         };
         released
     }
 
-    pub fn release_data_dir_move(data_dir: &Path, token: &str) {
-        leases_at(data_dir, |leases| {
+    pub fn release_data_dir_move(&self, token: &str) -> Result<()> {
+        self.leases(|leases| {
             if leases.data_dir_move.as_deref() == Some(token) {
                 leases.data_dir_move = None;
             }
@@ -148,10 +142,10 @@ impl Store {
 
     pub(super) fn data_dir_move_claimed(&self) -> Result<bool> {
         self.clear_stale_data_dir_move_lease()?;
-        Ok(self.data_dir_move_lease_exists())
+        self.data_dir_move_lease_exists()
     }
 
-    fn data_dir_move_lease_exists(&self) -> bool {
+    fn data_dir_move_lease_exists(&self) -> Result<bool> {
         self.leases(|leases| leases.data_dir_move.is_some())
     }
 
@@ -166,10 +160,10 @@ impl Store {
             Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
         }
         let hold = crate::file_lock::FileLock::new(hold);
-        Ok((!self.data_dir_move_lease_exists()).then_some(hold))
+        Ok((!self.data_dir_move_lease_exists()?).then_some(hold))
     }
 
-    pub(super) fn chat_subscription_claimed(&self, subscriber: &str, target: &str) -> bool {
+    pub(super) fn chat_subscription_claimed(&self, subscriber: &str, target: &str) -> Result<bool> {
         self.leases(|leases| {
             leases
                 .subscriptions
@@ -182,7 +176,7 @@ impl Store {
         &self,
         subscriber: &str,
         target: &str,
-    ) -> Option<String> {
+    ) -> Result<Option<String>> {
         self.leases(|leases| {
             let key = (subscriber.to_owned(), target.to_owned());
             if leases
@@ -209,7 +203,7 @@ impl Store {
         subscriber: &str,
         target: &str,
         token: &str,
-    ) -> bool {
+    ) -> Result<bool> {
         self.leases(|leases| {
             let key = (subscriber.to_owned(), target.to_owned());
             let held = leases

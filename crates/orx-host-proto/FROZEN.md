@@ -3,8 +3,8 @@
 This is the canonical compatibility contract for the first run-engine release.
 It covers the full lifetime of queued jobs, payloads and lingering cleanup;
 there is no time-based compatibility cutoff. Windows local runs retain their
-existing formats. Nothing watches the supervisors orx 0.2.32 or earlier left
-behind: a run one was still watching is imported as lost. Draft engine formats have no migration
+existing formats. Nothing watches the supervisors 0.2.x left behind: a run one
+was still watching is imported as lost. Draft engine formats have no migration
 or backfill obligation.
 
 ## Evolution
@@ -17,16 +17,11 @@ Required proof fields remain required; `#[serde(default)]` is only for optional
 additions. Unknown object fields are tolerated; unknown variants and malformed
 JSON are uncertainty. Read bytes before parsing so I/O errors retain their type.
 
-Laptops on orx 0.2.32 or earlier never open `store.db`, and the import raises
-the minimum reader version of `orx.db`, which an older orx that checks it, as
-0.2.32 does, then refuses to open. A downgraded laptop therefore never learns of runs a newer one launched.
-Any breaking host-disk change keeps that fence: older readers must not reach
-the runs that use it. Later versions get it from the store: a breaking
-host-disk change ships with a store migration, and an orx that finds a
-migration it does not carry in `store.db` refuses to open it, so it never
-reads the runs that use the new format. A new receipt filename can introduce a
-breaking receipt shape only behind that fence; it cannot replace a
-presence-authority file.
+Older laptops read `orx.db` and never open `store.db`, so a downgraded laptop
+never learns of runs a newer one launched. Any breaking host-disk change keeps
+that fence: older readers must not reach the runs that use it. A new receipt
+filename can introduce a breaking receipt shape only behind that fence; it
+cannot replace a presence-authority file.
 
 After release, exercise the actual shipped reader and wrapper. A new control cannot require an old wrapper to understand it.
 
@@ -51,7 +46,7 @@ After release, exercise the actual shipped reader and wrapper. A new control can
 | Output/staging | Raw append bytes in `log` and `notify`; diagnostics in `wrapper.log`; accepted scripts in `run.sh` / `cancel.sh`; `source.tar`, extracted `repo/` (via a `repo.part.*` directory per attempt, `repo.part` where older serves extracted; the wrapper extracts it under `wrapper.lock` before `started`, where older serves extracted it before spawning the wrapper) and resumable `.part` / `.synced` files keep their meanings. Unknown optional files confer no launch/deletion authority. |
 | Rental duty | Optional owner-only `rental.json` retains the shipped `{rental:{apiUrl,sandboxId,token},directory}` capability-file shape. Native wrappers use their own run directory; `directory` remains for old supervisors. Activate precedes `started`; a separate thread heartbeats every 30 s through payload completion and at most 15 min of collection grace. `final_collected` acknowledges kept output. Release retries without heartbeats; requests carry only `{}`. |
 | Binaries | `bin/orx-host-<sha256>` remains runnable while a pending batch script references it or live supervision/cleanup needs it. A running wrapper keeps its code; updating `serve` never upgrades that wrapper in place. |
-| Native Unix local | Local/Tinker directories use the same host intent, identity, markers, receipt and proof semantics; launch detaches without leaving the engine as parent. Windows directories and those orx 0.2.32 or earlier created remain distinct. |
+| Native Unix local | Local/Tinker directories use the same host intent, identity, markers, receipt and proof semantics; launch detaches without leaving the engine as parent. Windows and actual 0.2.x directories remain distinct. |
 | Windows local | Preserve `windows_job`, `pid`, `pid_script`, `pid_identity` where used, `started`, digest launch file, payload/run scripts and atomic integer `exit_code`. Completion of the direct child does not imply Job Object emptiness. A missing Job Object proves no member remains. |
 
 The wrapper locks before publishing identity; `start.lock` covers its final
@@ -100,7 +95,7 @@ payload endpoint and changes no wrapper receipt or launch digest.
 
 | Surface | Contract |
 |---|---|
-| SQLite / stored JSON | Numbered migrations may reshape the schema, since only the server opens the store; phases `submitting`, `starting`, `running`, `done`, `failed`, `cancelled`, `lost`; Contact NULL means Live, otherwise serialized Unreachable/NeedsAuth/Unreconciled/Stopping. Stopping carries `since` and survivor `count`; the host is derived from the run handle or alias. Preserve Handle (`Ssh`, `Slurm`, `Local`, `Tinker`, `Api{provider, account:{target, context}, ids}`, `Legacy{descriptor}`, `OpenResearch{descriptor}`; OpenResearch owns a rented native wrapper while Legacy keeps the descriptor of a finished run from orx 0.2.32 or earlier; API ids list owned resources, primary first; `vercel_job` ids are `[sandbox_name, process_id]`), LaunchSpec/options, SubmissionFence/SubmitterIdentity, NotifyCursor, subscriptions, notices, collection obligations and queued cleanup meanings. Unknown stored data must be preserved on rewrite or rejected. |
+| SQLite / stored JSON | Numbered migrations may reshape the schema, since only the server opens the store; phases `submitting`, `starting`, `running`, `done`, `failed`, `cancelled`, `lost`; Contact NULL means Live, otherwise serialized Unreachable/NeedsAuth/Unreconciled/Stopping. Stopping carries `since` and survivor `count`; the host is derived from the run handle or alias. Preserve Handle (`Ssh`, `Slurm`, `Local`, `Tinker`, `Api{provider, account:{target, context}, ids}`, `Legacy{descriptor}`, `OpenResearch{descriptor}`; OpenResearch owns a rented native wrapper while Legacy keeps the descriptor of a finished 0.2.x run; API ids list owned resources, primary first; `vercel_job` ids are `[sandbox_name, process_id]`), LaunchSpec/options, SubmissionFence/SubmitterIdentity, NotifyCursor, subscriptions, notices, collection obligations and queued cleanup meanings. Unknown stored data must be preserved on rewrite or rejected. |
 | Tombstone | Terminal phase plus non-Live contact continues recovery/kill without changing the result or sending another terminal notice. A recovered handle attaches to the same fenced attempt. Tombstones do not block idle; latest authoritative empty proof settles contact. A cancelled receipt with survivors encodes `cancelled` + Stopping (kill pending), displayed as Not fully stopped with their count and host. An empty proof encodes `cancelled` + Live, with `cancel_unconfirmed` recording incomplete containment independently of editable result prose (null for confirmed, unreadable PIDs for an incomplete scan, an empty list for uncovered processes); the dashboard localizes its note from that list and displays “Cancelled · couldn't confirm”, while CLI and chat use English. Cancel remains pending throughout the stop window; time alone never ends a run. A cancelled tombstone settles on the latest empty process proof or authoritative scheduler teardown. Only a prior Not fully stopped terminal notice permits the deduped cleanup follow-up; it is an attention notice, never a second terminal notice. |
 | Kept output | `run-logs/<id>.log`, `.tail.log`, `.ranges.json`; resumable `.part` plus collection-marker identity/offset tuples. Preserve KeptRange and FileIdent encodings, byte ranges and EOF meaning. Treat identities as opaque; mismatch resets reading, never validates different bytes. |
 | Discovery | Private server descriptor: `proto:2`, instance, pid/starttime, endpoint and token; authenticated HMAC hello verifies the owner. Live but not-ready/incompatible is distinct from absent. Restart/discovery must not spawn a competitor while the recorded owner remains alive. |

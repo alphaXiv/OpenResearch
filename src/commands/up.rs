@@ -6571,27 +6571,12 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
         release(&state);
         return ApiError(StatusCode::CONFLICT, error.to_string()).into_response();
     }
-    let move_store = match Store::open() {
-        Ok(store) => store,
-        Err(error) => {
-            release(&state);
-            return ApiError(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!(
-                    "Could not open the store, so the data directory was not moved: {error:#}. \
-                     Try again."
-                ),
-            )
-            .into_response();
-        }
-    };
-    let move_lock = match crate::store::acquire_data_dir_move_lock() {
-        Ok(lock) => lock,
-        Err(error)
-            if error
-                .downcast_ref::<std::io::Error>()
-                .is_some_and(|error| error.kind() == std::io::ErrorKind::WouldBlock) =>
-        {
+    let (move_store, move_lock) = match Store::open().and_then(|store| {
+        let lock = crate::store::acquire_data_dir_move_lock()?;
+        Ok((store, lock))
+    }) {
+        Ok(claim) => claim,
+        Err(_) => {
             release(&state);
             return ApiError(
                 StatusCode::CONFLICT,
@@ -6600,33 +6585,10 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
             )
             .into_response();
         }
-        Err(error) => {
-            release(&state);
-            return ApiError(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!(
-                    "Could not take the data-directory move lock, so the data directory was not \
-                     moved: {error:#}. Try again."
-                ),
-            )
-            .into_response();
-        }
     };
-    let move_claimed =
-        match move_store.claim_data_dir_move(&move_token, &state.chat.held_turn_leases()) {
-            Ok(claimed) => claimed,
-            Err(error) => {
-                release(&state);
-                return ApiError(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    format!(
-                        "Could not check for other data-directory moves, so the data directory \
-                         was not moved: {error:#}. Try again."
-                    ),
-                )
-                .into_response();
-            }
-        };
+    let move_claimed = move_store
+        .claim_data_dir_move(&move_token, &state.chat.held_turn_leases())
+        .unwrap_or(false);
     if !move_claimed {
         release(&state);
         return ApiError(
@@ -6636,28 +6598,16 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
         .into_response();
     }
 
-    let release_move_claim =
-        |token: &str| Store::release_data_dir_move(&crate::store::data_dir(), token);
-
-    let busy = state.chat.busy_sessions().await;
-    let active_runs = match tokio::task::spawn_blocking(|| Store::open()?.count_active_runs())
-        .await
-        .unwrap_or_else(|error| Err(anyhow!("store task failed: {error}")))
-    {
-        Ok(count) => count,
-        Err(error) => {
-            release_move_claim(&move_token);
-            release(&state);
-            return ApiError(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!(
-                    "Could not check for active runs, so the data directory was not moved: \
-                     {error:#}. Try again."
-                ),
-            )
-            .into_response();
+    let release_move_claim = |token: &str| {
+        if let Ok(store) = Store::open() {
+            let _ = store.release_data_dir_move(token);
         }
     };
+
+    let busy = state.chat.busy_sessions().await;
+    let active_runs = tokio::task::spawn_blocking(active_run_count)
+        .await
+        .unwrap_or(0);
     let active_operations = state.project_lifecycle.operation_count();
     if !busy.is_empty() || active_runs > 0 || active_operations > 0 {
         release_move_claim(&move_token);
@@ -6788,8 +6738,14 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
                 json!({ "error": format!("move task panicked: {e}") }),
             ),
         }
-        Store::release_data_dir_move(&source_data_dir, &move_token);
-        Store::release_data_dir_move(&crate::store::data_dir(), &move_token);
+        if source_data_dir.exists() {
+            if let Ok(store) = Store::open_at(source_data_dir) {
+                let _ = store.release_data_dir_move(&move_token);
+            }
+        }
+        if let Ok(store) = Store::open() {
+            let _ = store.release_data_dir_move(&move_token);
+        }
         flag.store(false, Ordering::SeqCst);
         if reopen.load(Ordering::SeqCst) {
             restart.notify_one();
@@ -6797,6 +6753,12 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
     });
 
     (StatusCode::ACCEPTED, Json(json!({ "started": true }))).into_response()
+}
+
+fn active_run_count() -> usize {
+    Store::open()
+        .and_then(|s| s.count_active_runs())
+        .unwrap_or(0)
 }
 
 impl AppState {

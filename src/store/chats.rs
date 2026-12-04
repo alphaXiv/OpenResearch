@@ -419,7 +419,7 @@ impl Store {
             .unwrap_or_default();
         diesel::delete(chat_sessions::table.find(id)).execute(&mut *self.conn())?;
         tx.commit()?;
-        self.drop_chat_turn_leases(&[id.to_owned()]);
+        self.drop_chat_turn_leases(&[id.to_owned()])?;
         self.remove_unreferenced_chat_attachments(attachments);
         Ok(())
     }
