@@ -100,6 +100,8 @@ pub(crate) struct Settings {
     pub disabled_lit_sources: Vec<String>,
     #[serde(default)]
     pub auto_update: Option<bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub matched_remotes: Vec<String>,
     /// Raw, so a channel added by a newer orx reads as this build's channel
     /// instead of making the whole file unreadable.
     #[serde(default)]

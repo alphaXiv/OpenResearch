@@ -664,9 +664,9 @@ export type RemoteSessionStatus =
   | "connecting"
   | "needsInstall"
   | "needsUpdate"
+  | "needsLocalUpdate"
   | "applying"
   | "connected"
-  | "updating"
   | "restarting"
   | "reconnecting"
   | "disconnected";
@@ -684,14 +684,12 @@ export interface RemoteSessionInfo {
   status: RemoteSessionStatus;
   version: string | null;
   buildId: string | null;
-  dashboardProtocol: number | null;
   gatewayUrl: string;
   error: string | null;
   repairCommand: string | null;
   installPaths: RemoteInstallPaths | null;
   uiPreferences: { theme: string | null; locale: string | null };
   canStartNewHost: boolean;
-  updateAvailable: boolean;
 }
 
 export type BuildChannel = "production" | "development";
@@ -2582,8 +2580,8 @@ export function createApi(
   const listRemoteHosts = (signal?: AbortSignal) =>
     get<{ hosts: SshHost[] }>("/api/remote/hosts", signal).then((r) => r.hosts);
 
-  const addRemoteHost = (command: string) =>
-    post<{ host: string }>("/api/remote/hosts", { command }).then((r) => r.host);
+  const addRemoteHost = (command: string, keepMatched: boolean) =>
+    post<{ host: string }>("/api/remote/hosts", { command, keepMatched }).then((r) => r.host);
 
   const updateRemoteHost = (host: string, command: string) =>
     writeResponse(`/api/remote/hosts/${encodeURIComponent(host)}`, {

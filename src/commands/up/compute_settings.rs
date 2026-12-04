@@ -1106,8 +1106,22 @@ pub(super) async fn remote_hosts() -> ApiResult {
     blocking_api(|| Ok(Json(json!({ "hosts": list_remote_hosts() })))).await
 }
 
-pub(super) async fn add_remote_host(Json(req): Json<AddSshHostReq>) -> ApiResult {
-    blocking_api(move || add_saved_host(crate::jobs::ssh::hosts::List::Remotes, &req.command)).await
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct AddRemoteHostReq {
+    command: String,
+    keep_matched: bool,
+}
+
+pub(super) async fn add_remote_host(Json(req): Json<AddRemoteHostReq>) -> ApiResult {
+    blocking_api(move || {
+        let added = add_saved_host(crate::jobs::ssh::hosts::List::Remotes, &req.command)?;
+        if let Some(host) = added.get("host").and_then(Value::as_str) {
+            crate::commands::up_remote::set_keeps_matched(host, req.keep_matched)?;
+        }
+        Ok(added)
+    })
+    .await
 }
 
 pub(super) async fn update_remote_host(
@@ -1127,6 +1141,10 @@ pub(super) async fn update_remote_host(
             )? {
                 crate::jobs::ssh::hosts::UpdateOutcome::Updated { changed } => {
                     if changed && block.host != existing {
+                        let keep = crate::telemetry::load_settings()
+                            .is_some_and(|settings| settings.matched_remotes.contains(&existing));
+                        crate::commands::up_remote::set_keeps_matched(&existing, false)?;
+                        crate::commands::up_remote::set_keeps_matched(&block.host, keep)?;
                         let known =
                             list_ssh_hosts()
                                 .into_iter()
@@ -1163,9 +1181,12 @@ pub(super) async fn remove_remote_host(
     Path(host): Path<String>,
 ) -> ApiResult {
     let saved = host.clone();
-    let removed =
-        blocking_api(move || remove_saved_host(crate::jobs::ssh::hosts::List::Remotes, &saved))
-            .await?;
+    let removed = blocking_api(move || {
+        let removed = remove_saved_host(crate::jobs::ssh::hosts::List::Remotes, &saved)?;
+        crate::commands::up_remote::set_keeps_matched(&saved, false)?;
+        Ok(removed)
+    })
+    .await?;
     state.remote_sessions.forget(&host).await?;
     Ok(removed)
 }

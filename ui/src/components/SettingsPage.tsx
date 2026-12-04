@@ -5750,7 +5750,7 @@ function DisconnectedMachineSettings({ host }: { host: string }) {
               <span dir="auto" className="truncate text-base font-medium text-text">{machines.machineName(host)}</span>
               <StatusIndicator
                 tone={needsSetup ? "warning" : state === "connected" ? "success" : state === "disconnected" ? "neutral" : "info"}
-                live={!needsSetup && (state === "connecting" || state === "updating")}
+                live={!needsSetup && state === "connecting"}
                 stale={!needsSetup && state === "disconnected"}
                 className="text-xs text-subtext"
               >
