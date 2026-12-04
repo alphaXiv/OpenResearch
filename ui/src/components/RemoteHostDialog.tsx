@@ -533,7 +533,7 @@ function RemoteHostDialog({
               </label>
             ))}
             {useAgents && !savedAsMachine && (
-              <label className={cn("flex items-start gap-3 border border-transparent px-4 pt-2", busy ? "cursor-default" : "cursor-pointer")}>
+              <label className={cn("flex items-start gap-3 rounded-lg border border-border px-4 py-3", busy ? "cursor-default" : "cursor-pointer hover:bg-surface")}>
                 <input
                   type="checkbox"
                   checked={keepMatched}
