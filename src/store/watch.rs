@@ -59,7 +59,7 @@ const TERMINAL_TRIES: i64 = 2;
 
 pub(crate) type WatchCount = (String, u64, u64, String);
 
-struct Lossy<T>(T);
+pub(crate) struct Lossy<T>(T);
 
 impl<T: serde::de::DeserializeOwned + Default> Queryable<Nullable<Jsonb>, Sqlite> for Lossy<T> {
     type Row = Option<Value>;
