@@ -60,6 +60,13 @@ fails, read the first line of the TeX log starting with `!`, which names the
 problem and the source line, fix the source, and let it build again. Never hand
 back a document that does not compile.
 
+## Publishing on alphaXiv
+
+When the user wants the paper public, run `orx alphaxiv publish <compiled.pdf>`
+(add `--title` or `--new-version-of <paper>` when they gave one). It does not
+publish: it puts a card in this chat where the user fills in the AI disclosure
+and confirms. Never publish through the alphaXiv tools yourself.
+
 ## Read when
 
 - Using an uploaded template: [references/template.md](references/template.md).

@@ -233,19 +233,8 @@ pub async fn call(name: &str, arguments: Option<String>) -> Result<()> {
     }
 
     let request = json!({"jsonrpc":"2.0", "id":1, "method":"tools/call", "params":{"name":name, "arguments":arguments}});
-    let reply = handle(request).await;
-    if let Some(error) = reply.pointer("/error/message").and_then(Value::as_str) {
-        return Err(anyhow!("{error}"));
-    }
-    let text = reply
-        .pointer("/result/content")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|part| part["text"].as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    if reply.pointer("/result/isError") == Some(&json!(true)) {
+    let (text, is_error) = tool_output(&handle(request).await)?;
+    if is_error {
         let hint = if text.contains("Invalid arguments") {
             format!("\n`orx alphaxiv tools {name}` lists its arguments.")
         } else {
@@ -257,6 +246,21 @@ pub async fn call(name: &str, arguments: Option<String>) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn tool_output(reply: &Value) -> Result<(String, bool)> {
+    if let Some(error) = reply.pointer("/error/message").and_then(Value::as_str) {
+        return Err(anyhow!("{error}"));
+    }
+    let text = reply
+        .pointer("/result/content")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|part| part["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    Ok((text, reply.pointer("/result/isError") == Some(&json!(true))))
+}
+
 fn unknown_tool(name: &str) -> anyhow::Error {
     anyhow!("alphaXiv has no tool `{name}` in OpenResearch; `orx alphaxiv tools` lists them.")
 }
@@ -265,7 +269,7 @@ fn tool_error(id: Value, text: &str) -> Value {
     json!({"jsonrpc":"2.0", "id":id, "result":{"isError":true,"content":[{"type":"text","text":text}]}})
 }
 
-async fn forward(message: &Value, signed_in: bool) -> Result<Value> {
+pub(crate) async fn forward(message: &Value, signed_in: bool) -> Result<Value> {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     let client = CLIENT.get_or_init(|| {
         crate::net::remote_client()

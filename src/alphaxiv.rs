@@ -828,3 +828,177 @@ pub async fn print_library(json: bool) -> Result<()> {
     }
     Ok(())
 }
+
+pub const MAX_PUBLISH_PDF_BYTES: u64 = 50 * 1024 * 1024;
+const PDF_UPLOAD_TIMEOUT: Duration = Duration::from_secs(300);
+const PUBLISH_TIMEOUT: Duration = Duration::from_secs(120);
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all(deserialize = "camelCase", serialize = "snake_case"))]
+pub struct Publication {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, rename = "abstract", skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authors: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url_slug: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_version_of: Option<String>,
+    pub ai_disclosure: Value,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PublishStatus {
+    Published,
+    Rejected,
+    InReview,
+    Editing,
+    Errored,
+    Cancelled,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct PublishOutcome {
+    pub status: PublishStatus,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+pub fn read_publishable_pdf(path: &std::path::Path) -> Result<Vec<u8>> {
+    let size = std::fs::metadata(path)
+        .map_err(|e| anyhow!("Could not read {}: {e}", path.display()))?
+        .len();
+    if size > MAX_PUBLISH_PDF_BYTES {
+        return Err(anyhow!(
+            "{} is {}; alphaXiv publishes PDFs of at most {}.",
+            path.display(),
+            crate::store::human_bytes(size),
+            crate::store::human_bytes(MAX_PUBLISH_PDF_BYTES)
+        ));
+    }
+    let bytes =
+        std::fs::read(path).map_err(|e| anyhow!("Could not read {}: {e}", path.display()))?;
+    if !bytes.starts_with(b"%PDF-") {
+        return Err(anyhow!("{} is not a PDF.", path.display()));
+    }
+    Ok(bytes)
+}
+
+async fn upload_pdf(pdf: Vec<u8>) -> Result<String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Uploaded {
+        pdf_id: String,
+    }
+    let api_url = config::alphaxiv_api_url();
+    let response = crate::client::http()
+        .post(format!("{api_url}/papers/v3/submissions/pdf-uploads"))
+        .header("Content-Type", "application/pdf")
+        .timeout(PDF_UPLOAD_TIMEOUT)
+        .body(pdf)
+        .send()
+        .await
+        .map_err(|e| crate::client::transport_error(&api_url, e.without_url()))?;
+    let status = response.status();
+    if !status.is_success() {
+        let text = response.text().await.unwrap_or_default();
+        let message = serde_json::from_str::<Value>(&text)
+            .ok()
+            .and_then(|v| {
+                v.pointer("/error/message")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| format!("alphaXiv didn't accept the PDF ({status})."));
+        return Err(HttpFailure { status, message }.into());
+    }
+    let uploaded: Uploaded = response
+        .json()
+        .await
+        .map_err(|_| anyhow!("alphaXiv returned an unexpected response to the PDF upload."))?;
+    Ok(uploaded.pdf_id)
+}
+
+pub async fn publish(pdf: Vec<u8>, publication: &Publication) -> Result<PublishOutcome> {
+    access(None).await?;
+    let pdf_id = upload_pdf(pdf).await?;
+    let mut arguments = serde_json::to_value(publication)?;
+    arguments["pdf_id"] = pdf_id.into();
+    let request = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "publish_paper", "arguments": arguments},
+    });
+    let reply = tokio::time::timeout(
+        PUBLISH_TIMEOUT,
+        crate::commands::alphaxiv_mcp::forward(&request, true),
+    )
+    .await
+    .map_err(|_| {
+        anyhow!("alphaXiv didn't answer in time. The paper may still be in review; check Publish on alphaXiv before trying again.")
+    })??;
+    let (text, is_error) = crate::commands::alphaxiv_mcp::tool_output(&reply)
+        .map_err(|error| anyhow!("alphaXiv couldn't publish the paper: {error}"))?;
+    if is_error {
+        return Err(HttpFailure {
+            status: reqwest::StatusCode::UNPROCESSABLE_ENTITY,
+            message: text,
+        }
+        .into());
+    }
+    serde_json::from_str(&text)
+        .map_err(|_| anyhow!("alphaXiv returned an unexpected publishing result: {text}"))
+}
+
+pub fn propose_publish(pdf: &std::path::Path) -> Result<()> {
+    let session_id = std::env::var(crate::local::chat::CHAT_SESSION_ENV)
+        .ok()
+        .filter(|id| !id.trim().is_empty())
+        .ok_or_else(|| {
+            anyhow!("orx alphaxiv publish hands the paper to the user in the chat it runs in; run it from that chat.")
+        })?;
+    let store = crate::store::Store::open_for_reading()?;
+    let session = store
+        .get_chat_session(&session_id)?
+        .ok_or_else(|| anyhow!("Chat {session_id} was not found."))?;
+    let project = store
+        .get_local_project(&session.project_id)?
+        .ok_or_else(|| anyhow!("The project of chat {session_id} was not found."))?;
+    let worktree =
+        crate::local::git::existing_session_worktree_path(&store, &project, &session_id)?;
+    let root = crate::paths::canonicalize(&worktree).map_err(|e| {
+        anyhow!(
+            "Could not open this chat's worktree {}: {e}",
+            worktree.display()
+        )
+    })?;
+    let full = crate::paths::canonicalize(pdf)
+        .map_err(|e| anyhow!("Could not open {}: {e}", pdf.display()))?;
+    let relative = full.strip_prefix(&root).map_err(|_| {
+        anyhow!(
+            "{} is outside this chat's worktree {}; save the PDF in the project and run this again.",
+            full.display(),
+            root.display()
+        )
+    })?;
+    read_publishable_pdf(&full)?;
+    let relative = relative
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/");
+    println!("PDF: {relative}");
+    println!(
+        "Offered to publish {relative} on alphaXiv's AI Track. The user reviews the paper and its AI disclosure in this chat \
+         and publishes it; nothing is public until they do. Tell the user it is ready for their review."
+    );
+    Ok(())
+}

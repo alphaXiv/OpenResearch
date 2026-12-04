@@ -34,6 +34,7 @@ import { hasStoredSidebarGrouping, useSidebarGrouping, useWorkingPlace, type Sid
 import { LibraryPicker } from "./LibraryPicker";
 import { ProjectInfoCard } from "./ProjectInfoCard";
 import { PendingProjectMove, ProjectProposalCard, projectLabel, showCreateProject } from "./NoProject";
+import { AlphaXivPublishCard } from "./PublishToAlphaXiv";
 import { mutCreateScratchProject } from "../queries/projects";
 import { mutSetChatLitSources } from "../queries/settings";
 import { sessionNeedsSetup, showRemoteHostDialog } from "./RemoteHostDialog";
@@ -3165,8 +3166,10 @@ const Transcript = memo(({
   }, [visibleMessages, delegates]);
   const proposalsByRow = useMemo(() => new Map(visibleMessages.flatMap((group, row) => {
     const proposals = group.flatMap((message) => message.parts.flatMap((part) => {
-      const proposal = part.type === "tool" ? toolActivity(part).projectProposal : undefined;
-      return proposal ? [{ id: part.id, proposal }] : [];
+      const activity = part.type === "tool" ? toolActivity(part) : undefined;
+      return activity?.projectProposal || activity?.alphaXivPublish
+        ? [{ id: part.id, proposal: activity.projectProposal, publish: activity.alphaXivPublish }]
+        : [];
     }));
     return proposals.length ? [[row, proposals] as const] : [];
   })), [visibleMessages]);
@@ -3500,9 +3503,9 @@ const Transcript = memo(({
           )}
           {proposalsByRow.has(item.index) && (
             <div className="mt-3 flex flex-col gap-2">
-              {proposalsByRow.get(item.index)?.map(({ id, proposal }) => (
-                <ProjectProposalCard key={id} id={id} proposal={proposal} proposedAt={visibleMessages[item.index][0].createdAt} project={project} session={session} />
-              ))}
+              {proposalsByRow.get(item.index)?.map(({ id, proposal, publish }) => proposal
+                ? <ProjectProposalCard key={id} id={id} proposal={proposal} proposedAt={visibleMessages[item.index][0].createdAt} project={project} session={session} />
+                : publish && project && <AlphaXivPublishCard key={id} target={publish} projectId={project.id} sessionId={session?.id} />)}
             </div>
           )}
           </div>

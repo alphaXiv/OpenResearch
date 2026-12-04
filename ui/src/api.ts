@@ -874,6 +874,22 @@ export class AlphaXivNotConnectedError extends Error {}
 export interface AlphaXivFolder { id: string; name: string; parentId: string | null; paperCount: number }
 export interface AlphaXivPaper { paperGroupId: string; title: string; authors: string[]; authorCount: number; url: string }
 export interface AlphaXivPage { papers: AlphaXivPaper[]; nextCursor: string | null }
+export type AiInvolvement = "ai" | "mixed" | "human";
+export const AI_DISCLOSURE_STAGES = ["idea", "literature", "experiments", "analysis", "writing"] as const;
+export type AiDisclosureStage = (typeof AI_DISCLOSURE_STAGES)[number];
+export interface AiTool { model: string; harness: string | null; contribution: string }
+export interface AlphaXivPublication {
+  title?: string;
+  urlSlug?: string;
+  newVersionOf?: string;
+  aiDisclosure: { stages: Record<AiDisclosureStage, AiInvolvement>; tools: AiTool[] };
+}
+export interface AlphaXivPublishOutcome {
+  status: "published" | "rejected" | "in_review" | "editing" | "errored" | "cancelled";
+  url: string | null;
+  reason: string | null;
+  message: string | null;
+}
 export interface OpenResearchSettings {
   loggedIn: boolean;
   apiUrl: string | null;
@@ -2710,6 +2726,15 @@ export function createApi(
   }
   const getAlphaXivMe = (signal?: AbortSignal) => alphaXivGet<{ avatarUrl: string | null }>("/api/alphaxiv/me", signal);
   const getAlphaXivFolders = (signal?: AbortSignal) => alphaXivGet<AlphaXivFolder[]>("/api/alphaxiv/folders", signal);
+  const publishToAlphaXiv = async (projectId: string, path: string, sessionId: string | undefined, publication: AlphaXivPublication) => {
+    const response = await writeResponse(`/api/projects/${encodeURIComponent(projectId)}/alphaxiv/publish`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ path, sessionId, ...publication }),
+    });
+    if (response.status === 401) throw new AlphaXivNotConnectedError();
+    return json<AlphaXivPublishOutcome>(response);
+  };
   const getAlphaXivPapers = (folder: string | null, cursor: string | null, search?: string, signal?: AbortSignal) => {
     const params = new URLSearchParams();
     if (folder) params.set("folder", folder);
@@ -3426,6 +3451,7 @@ export function createApi(
     getOpenResearchAccount,
     getAlphaXivMe,
     getAlphaXivFolders,
+    publishToAlphaXiv,
     getAlphaXivPapers,
     logoutOpenResearch,
     addOpenResearchSshKey,

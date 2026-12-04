@@ -1324,6 +1324,10 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>, reach: up_remote::Re
         .route("/api/alphaxiv/me", get(alphaxiv_me))
         .route("/api/alphaxiv/folders", get(alphaxiv_folders))
         .route("/api/alphaxiv/papers", get(alphaxiv_papers))
+        .route(
+            "/api/projects/{id}/alphaxiv/publish",
+            post(publish_to_alphaxiv),
+        )
         .route("/api/settings/commands/run", get(run_settings_command))
         .route(
             "/api/settings/openresearch/ssh-key",
@@ -5372,12 +5376,21 @@ fn resolve_project_tex(
     path: &str,
     session_id: Option<&str>,
 ) -> std::result::Result<(String, std::path::PathBuf, std::path::PathBuf), ApiError> {
+    resolve_project_file_of_type(id, path, session_id, "tex")
+}
+
+fn resolve_project_file_of_type(
+    id: &str,
+    path: &str,
+    session_id: Option<&str>,
+    extension: &str,
+) -> std::result::Result<(String, std::path::PathBuf, std::path::PathBuf), ApiError> {
     let (rel, rel_path) = validated_project_file_path(path)?;
     if touches_git_dir(&rel_path) {
         return Err(bad_request("cannot read files under .git"));
     }
-    if !rel.to_ascii_lowercase().ends_with(".tex") {
-        return Err(bad_request("not a .tex file"));
+    if !rel.to_ascii_lowercase().ends_with(&format!(".{extension}")) {
+        return Err(bad_request(format!("not a .{extension} file")));
     }
     let store = Store::open()?;
     let project = store
@@ -8363,6 +8376,32 @@ fn alphaxiv_error(error: crate::error::Error) -> ApiError {
         StatusCode::BAD_GATEWAY
     };
     ApiError(status, error.to_string())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PublishToAlphaXivReq {
+    path: String,
+    session_id: Option<String>,
+    #[serde(flatten)]
+    publication: crate::alphaxiv::Publication,
+}
+
+async fn publish_to_alphaxiv(
+    Path(id): Path<String>,
+    Json(req): Json<PublishToAlphaXivReq>,
+) -> ApiResult {
+    let (path, session_id) = (req.path, req.session_id);
+    let pdf = tokio::task::spawn_blocking(move || {
+        let (_, _, full) = resolve_project_file_of_type(&id, &path, session_id.as_deref(), "pdf")?;
+        crate::alphaxiv::read_publishable_pdf(&full).map_err(bad_request)
+    })
+    .await
+    .map_err(|e| ApiError::from(anyhow!("Request worker failed: {e}")))??;
+    crate::alphaxiv::publish(pdf, &req.publication)
+        .await
+        .map(|outcome| Json(json!(outcome)))
+        .map_err(alphaxiv_error)
 }
 
 async fn alphaxiv_me() -> ApiResult {

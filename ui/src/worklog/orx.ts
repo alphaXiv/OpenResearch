@@ -2,6 +2,7 @@ import { autoDir, fmtNumber, ltr } from "../i18n";
 import { loopPaperIds, orxArgsMatch, orxArgv, parseOrxLit, recordedDiscoveryQueries, shellWrapperBody } from "../orxCommand";
 import { m } from "../paraglide/messages.js";
 import { projectProposal, type ProjectProposal } from "../components/NoProject";
+import { alphaXivPublishTarget } from "../components/PublishToAlphaXiv";
 import { extractHeredocs, shellSegments, type ShellSegment } from "./shell";
 import type { ToolActivity } from "./activity";
 
@@ -240,6 +241,16 @@ export function orxShellActivity({ command, commandArgv, output, completed, runI
   }
   const proposal = literatureInputs.map((input) => projectProposal(orxArgv(input))).find(Boolean);
   if (proposal) return proposed(proposal);
+  if (literatureInputs.some((input) => orxArgv(input)?.slice(0, 2).join(" ") === "alphaxiv publish")) {
+    const target = completed ? literatureInputs.map((input) => alphaXivPublishTarget(orxArgv(input), output)).find(Boolean) : undefined;
+    return {
+      kind: "command",
+      icon: "book",
+      label: m.activity_offered_alphaxiv_publish(),
+      progressLabel: m.activity_offering_alphaxiv_publish(),
+      alphaXivPublish: target ?? undefined,
+    };
+  }
   const litCalls = literatureInputs.flatMap((input) => parseOrxLit(input) ?? []);
   const litCall = litCalls.at(0) ?? null;
   const hasNonLiteratureOrx = literatureInputs.some((input) => {

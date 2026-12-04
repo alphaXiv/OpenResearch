@@ -248,6 +248,19 @@ enum AlphaXivCommand {
         /// Its arguments as a JSON object, or `-` to read them from stdin.
         arguments: Option<String>,
     },
+    /// Offer to publish a paper PDF on alphaXiv's AI Track. Run it from a chat: the
+    /// user reviews the paper and its AI disclosure there and publishes it.
+    Publish {
+        /// The paper PDF, inside this chat's worktree (50 MB at most).
+        pdf: std::path::PathBuf,
+        /// A title to suggest; alphaXiv reads one from the PDF otherwise.
+        #[arg(long)]
+        title: Option<String>,
+        /// Publish as a new version of this alphaXiv or arXiv paper (URL or id), one
+        /// the user is an author of.
+        #[arg(long)]
+        new_version_of: Option<String>,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -1730,6 +1743,7 @@ async fn dispatch(command: Command) -> error::Result<()> {
             AlphaXivCommand::Call { name, arguments } => {
                 commands::alphaxiv_mcp::call(&name, arguments).await
             }
+            AlphaXivCommand::Publish { pdf, .. } => alphaxiv::propose_publish(&pdf),
         },
         Command::Projects(args) => commands::projects::run(args).await,
         Command::Orgs(args) => commands::orgs::run(args).await,

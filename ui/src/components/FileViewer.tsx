@@ -50,6 +50,7 @@ import { CsvTable } from "./CsvTable";
 import { FileTypeIcon, isCsvFile, isHtmlFile, isLatexFile, isMarkdownFile } from "./FileTypeIcon";
 import { HtmlPreview } from "./HtmlPreview";
 import { OverleafButton } from "./OverleafPanel";
+import { PublishToAlphaXivButton } from "./PublishToAlphaXiv";
 import { MediaPreview, mediaPreviewKind } from "./MediaPreview";
 import { MediaToolbarSlot } from "./mediaToolbar";
 import { Md } from "./Md";
@@ -614,6 +615,8 @@ export function FileViewer({
             <Download size={14} className={latex.stale ? "text-accent-amber" : undefined} />
           </IconButtonLink>
         )}
+        {liveTex && latex.compiled && <PublishToAlphaXivButton projectId={projectId} sessionId={sessionId} path={latex.compiled.path} />}
+        {mediaKind === "pdf" && source === "repo" && onDisk && <PublishToAlphaXivButton projectId={projectId} sessionId={sessionId} path={path} />}
         {liveTex && <OverleafButton overleaf={overleaf} />}
         {isLatex && onDisk && (
           <IconButton
