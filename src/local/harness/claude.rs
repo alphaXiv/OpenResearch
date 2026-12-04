@@ -604,11 +604,11 @@ pub(crate) async fn external_model_catalog(
 async fn claude_spec_probes(bin: PathBuf, sequence: u64) -> (AuthProbe, bool, Option<Value>) {
     let login_evidence = has_oauth_credentials() || has_api_credential();
     let models = login_evidence.then(|| {
-        super::detect::spawn_timed_probe(
+        tokio::spawn(super::detect::timed_probe(
             "claude-code",
             "models",
             claude_models_response(bin.clone(), None),
-        )
+        ))
     });
     let (auth, ultracode) = super::detect::timed_probe(
         "claude-code",
