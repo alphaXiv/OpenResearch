@@ -1061,6 +1061,7 @@
   "announcement_running_tool": "Bir araç çalıştırılıyor",
   "announcement_tool_completed": "Araç etkinliği tamamlandı",
   "chat_worked_for": "{duration} çalıştı",
+  "chat_director_update": "{time} güncellemesi",
   "chat_work_details": "Çalışma ayrıntıları",
   "chat_work_duration": "{minutes} dk {seconds} sn",
   "chat_working": "Çalışıyor…",

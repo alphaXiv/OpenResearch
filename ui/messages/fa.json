@@ -1029,6 +1029,7 @@
   "announcement_running_tool": "در حال اجرای ابزار",
   "announcement_tool_completed": "فعالیت ابزار کامل شد",
   "chat_worked_for": "به‌مدت {duration} کار کرد",
+  "chat_director_update": "به‌روزرسانی {time}",
   "chat_work_details": "جزئیات کار",
   "chat_work_duration": "{minutes} دقیقه {seconds} ثانیه",
   "chat_working": "در حال کار…",

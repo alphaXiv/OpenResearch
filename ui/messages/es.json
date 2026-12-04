@@ -1035,6 +1035,7 @@
   "announcement_running_tool": "Ejecutando una herramienta",
   "announcement_tool_completed": "Actividad de la herramienta completada",
   "chat_worked_for": "Trabajó durante {duration}",
+  "chat_director_update": "Actualización: {time}",
   "chat_work_details": "Detalles del trabajo",
   "chat_work_duration": "{minutes} min {seconds} s",
   "chat_working": "Trabajando…",
