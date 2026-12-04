@@ -4,7 +4,7 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::config::synced_env_var;
@@ -16,6 +16,7 @@ pub const WRITE_TOKEN: &str = "TRACKIO_WRITE_TOKEN";
 const DIR: &str = "TRACKIO_DIR";
 const LOCAL_REQUIREMENT: &str = "trackio>=0.43,<1";
 
+#[derive(Serialize, Deserialize)]
 pub enum Target {
     Space(String),
     Server(String),
@@ -590,13 +591,13 @@ pub async fn project_runs(
 
 const STATS_POINTS: usize = 2000;
 
-#[derive(Serialize, Clone, Copy, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 pub struct Point {
     pub step: i64,
     pub value: f64,
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct MetricSummary {
     pub name: String,
@@ -609,7 +610,7 @@ pub struct MetricSummary {
     pub series: Vec<Point>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunMetrics {
     pub run: String,
@@ -911,4 +912,26 @@ async fn start_local() -> Result<(LocalChild, String), String> {
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
+}
+
+pub(crate) fn launch_warnings(
+    store: &crate::store::Store,
+    project_id: &str,
+    backend: &str,
+) -> crate::error::Result<Vec<String>> {
+    use crate::error::Context as _;
+    if !crate::compute::backend(backend).is_ok_and(|b| b.capabilities().remote) {
+        return Ok(Vec::new());
+    }
+    let saved = crate::config::saved_project_env(store, project_id)
+        .with_context(|| format!("Couldn't read project {project_id}'s Trackio settings."))?;
+    Ok(match target(&saved) {
+        Target::Server(url) if is_local_only(&url) => vec![format!(
+            "warning: {SERVER_URL} is {url}, which a {backend} run may not reach, so its Trackio metrics may not arrive. Save an address the remote machine can reach."
+        )],
+        Target::Local if used_locally() => vec![format!(
+            "warning: no {SPACE_ID} or {SERVER_URL} is saved, so this {backend} run's Trackio metrics stay on that machine and orx will not show them."
+        )],
+        _ => Vec::new(),
+    })
 }

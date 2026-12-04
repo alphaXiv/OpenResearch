@@ -100,7 +100,7 @@ pub(crate) fn open_lifecycle_lock_at(
     Ok(fd_lock::RwLock::new(file))
 }
 
-pub(super) fn data_dir_move_lock_path() -> PathBuf {
+fn data_dir_move_lock_path() -> PathBuf {
     crate::config::config_dir().join("orx.data-dir-move.lock")
 }
 
@@ -159,6 +159,10 @@ fn acquire_data_dir_lock(path: PathBuf, exclusive: bool) -> Result<DataDirMoveLo
     }
 }
 
+pub(crate) fn acquire_data_dir_move_lock() -> Result<DataDirMoveLock> {
+    acquire_data_dir_lock(data_dir_move_lock_path(), true)
+}
+
 pub(crate) fn acquire_data_dir_read_lock() -> Result<DataDirMoveLock> {
     acquire_data_dir_lock(data_dir_move_lock_path(), false)
 }
@@ -192,10 +196,6 @@ impl Store {
         Ok(claimed == 1)
     }
 
-    pub(crate) fn acquire_data_dir_move_lock(&self) -> Result<DataDirMoveLock> {
-        acquire_data_dir_lock(self.data_dir_move_lock_path.clone(), true)
-    }
-
     pub(super) fn clear_stale_data_dir_move_lease(&self) -> Result<()> {
         let token = self
             .conn
@@ -208,7 +208,7 @@ impl Store {
         let Some(token) = token else {
             return Ok(());
         };
-        let lock = open_lifecycle_lock_at(&self.data_dir_move_lock_path)?;
+        let lock = open_lifecycle_lock_at(&data_dir_move_lock_path())?;
         match lock.try_read() {
             Ok(_guard) => {
                 self.conn.execute(
@@ -247,7 +247,7 @@ impl Store {
         if self.data_dir_move_claimed()? {
             return Ok(None);
         }
-        let hold = open_lifecycle_lock_at(&self.data_dir_move_lock_path)?.into_inner();
+        let hold = open_lifecycle_lock_at(&data_dir_move_lock_path())?.into_inner();
         match hold.try_lock_shared() {
             Ok(()) => {}
             Err(std::fs::TryLockError::WouldBlock) => return Ok(None),

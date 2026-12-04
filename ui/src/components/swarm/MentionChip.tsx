@@ -3,6 +3,7 @@ import { useMemo, type ReactNode } from "react";
 
 import type { SwarmMember } from "../../api";
 import { MentionContext } from "../Md";
+import { YouAvatar } from "./YouMark";
 import { cn } from "../ui/cn";
 import { AgentShapeMark } from "./AgentShapeMark";
 import { asAgentShape, memberToneClasses } from "./swarmConfig";
@@ -58,6 +59,15 @@ export function swarmMention(token: string, membersByName: Map<string, SwarmMemb
   const name = token.slice(1).toLowerCase();
   if (name === "all") {
     return <MentionChip token={token} tone="bg-accent-amber-subtle text-ink-amber" />;
+  }
+  if (name === "operator") {
+    return (
+      <MentionChip
+        token={token}
+        tone="bg-accent-blue-subtle text-accent-blue-strong"
+        mark={<YouAvatar size={10} className="text-current" />}
+      />
+    );
   }
   if (name === "director") {
     return (

@@ -79,13 +79,7 @@ pub(super) async fn create_swarm(
     Path(project_id): Path<String>,
     Json(body): Json<CreateSwarmBody>,
 ) -> ApiResult {
-    reject_if_moving(&state)?;
-    let _admission = state.project_lifecycle.admit(&project_id).ok_or_else(|| {
-        ApiError(
-            StatusCode::CONFLICT,
-            "This project is being deleted.".into(),
-        )
-    })?;
+    let _admission = state.admit_project(&project_id)?;
     let (swarm, _members) = swarm::start_swarm(
         &state.chat,
         &state.swarm_coordinator,

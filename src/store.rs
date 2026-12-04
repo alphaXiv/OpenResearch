@@ -95,59 +95,53 @@ pub(crate) fn is_db_locked(error: &crate::error::Error) -> bool {
         == Some(rusqlite::ErrorCode::DatabaseBusy)
 }
 
+static OWNERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub(crate) struct OwnerClaim(());
+
+impl Drop for OwnerClaim {
+    fn drop(&mut self) {
+        OWNERS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+#[must_use = "the process owns the store only while the claim is held"]
+pub(crate) fn claim_owner() -> OwnerClaim {
+    OWNERS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    OwnerClaim(())
+}
+
+pub(crate) fn is_owner() -> bool {
+    OWNERS.load(std::sync::atomic::Ordering::SeqCst) > 0
+}
+
+fn require_owner() -> Result<()> {
+    if is_owner() {
+        return Ok(());
+    }
+    Err(anyhow!(
+        "internal: only `orx up` opens the store; this command must ask it through the API"
+    ))
+}
+
 pub struct Store {
     conn: Connection,
     data_dir: PathBuf,
-    data_dir_move_lock_path: PathBuf,
 }
 
 impl Store {
     pub fn open() -> Result<Self> {
-        Self::open_at_with_move_lock(data_dir(), data_dir_move_lock_path(), BUSY_TIMEOUT)
-    }
-
-    pub fn open_at(dir: PathBuf) -> Result<Self> {
-        let move_lock_path = dir.join(".orx-data-dir-move.lock");
-        Self::open_at_with_move_lock(dir, move_lock_path, BUSY_TIMEOUT)
-    }
-
-    pub fn open_for_reading() -> Result<Self> {
-        Self::open_for_reading_within(BUSY_TIMEOUT)
-    }
-
-    pub fn open_for_reading_within(busy_timeout: Duration) -> Result<Self> {
-        let dir = data_dir();
-        let db = dir.join("orx.db");
-        let exists = db
-            .try_exists()
-            .with_context(|| format!("Could not read {}", db.display()))?;
-        let writable =
-            || Self::open_at_with_move_lock(data_dir(), data_dir_move_lock_path(), busy_timeout);
-        if !exists {
-            return writable();
-        }
-        let conn = Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
-            .with_context(|| format!("Could not open {}", db.display()))?;
-        if !conn.is_readonly(rusqlite::DatabaseName::Main)? {
-            drop(conn);
-            return writable();
-        }
-        conn.busy_timeout(busy_timeout)?;
-        check_reader_floor(&conn)?;
-        Ok(Self {
-            conn,
-            data_dir: dir,
-            data_dir_move_lock_path: data_dir_move_lock_path(),
-        })
+        Self::open_at(data_dir())
     }
 
     pub(crate) fn open_read_only(dir: PathBuf) -> Result<Self> {
+        require_owner()?;
         let db = dir.join("orx.db");
         let exists = db
             .try_exists()
             .with_context(|| format!("Could not read {}", db.display()))?;
         if !exists {
-            return Self::open_at_with_move_lock(dir, data_dir_move_lock_path(), BUSY_TIMEOUT);
+            return Self::open_at(dir);
         }
         let conn = Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .with_context(|| format!("Could not open {}", db.display()))?;
@@ -156,7 +150,6 @@ impl Store {
         Ok(Self {
             conn,
             data_dir: dir,
-            data_dir_move_lock_path: data_dir_move_lock_path(),
         })
     }
 

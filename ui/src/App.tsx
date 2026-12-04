@@ -2276,9 +2276,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                   onOpenExperiment={openSwarmExperiment}
                   onOpenFile={(path, line, exp, ref, intent) => openChatFile(path, shownSwarm.detail.swarm.sessionId, line, exp, ref, intent)}
                   onOpenRun={openRunLogs}
-                  onOpenRunPage={openRunPage}
                   onOpenDirector={focusDirectorPost}
-                  onOpenSettings={() => selectMainView("agents")}
                 />
               </TabBody>
             ) : activeSwarmTab?.member && projectId ? (

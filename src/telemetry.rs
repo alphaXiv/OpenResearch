@@ -653,15 +653,24 @@ fn is_enabled(cli_flag: bool) -> bool {
 }
 
 pub(crate) fn set_persisted_disabled(disabled: bool) -> std::io::Result<()> {
+    if disabled {
+        let dir = outbox_dir();
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(purge_marker(&dir), [])?;
+    }
     let result = mutate_settings(|s| {
         s.telemetry_disabled = if disabled { Some(true) } else { None };
     });
     if result.is_ok() && disabled {
         cancel_pending();
         remove_queued_product_events();
-        let _ = crate::store::Store::open().and_then(|store| store.purge_pending_telemetry());
+        transfer_pending_events();
     }
     result
+}
+
+fn purge_marker(outbox: &std::path::Path) -> PathBuf {
+    outbox.join("purge-requested")
 }
 
 static NO_TELEMETRY_FLAG: OnceLock<bool> = OnceLock::new();
@@ -884,6 +893,34 @@ pub(crate) fn pending_event_payload(
 }
 
 fn transfer_pending_events() {
+    if !crate::store::is_owner() {
+        return;
+    }
+    let marker = purge_marker(&outbox_dir());
+    let requested = marker.try_exists().unwrap_or(true);
+    if requested || !preference_enabled() {
+        let purged = crate::store::Store::open()
+            .and_then(|store| store.purge_pending_telemetry())
+            .map_err(|error| format!("could not drop queued analytics events after analytics were turned off: {error:#}"))
+            .and_then(|()| {
+                if !requested {
+                    return Ok(());
+                }
+                remove_queued_product_events();
+                match std::fs::remove_file(&marker) {
+                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(format!(
+                        "could not remove {} after dropping queued analytics events: {error}",
+                        marker.display()
+                    )),
+                    _ => Ok(()),
+                }
+            });
+        let failed = purged.is_err();
+        note_purge_failure(purged.err());
+        if failed {
+            return;
+        }
+    }
     if !is_enabled(flag()) {
         return;
     }
@@ -901,6 +938,20 @@ fn transfer_pending_events() {
             let _ = store.acknowledge_pending_telemetry(&id);
         }
     }
+}
+
+fn note_purge_failure(failure: Option<String>) {
+    static LAST: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+    let mut last = LAST
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(failure) = failure
+        .as_ref()
+        .filter(|failure| last.as_ref() != Some(*failure))
+    {
+        eprintln!("orx up: {failure}");
+    }
+    *last = failure;
 }
 
 // Stat each path once: concurrent orx processes delete outbox files mid-sort, and a key

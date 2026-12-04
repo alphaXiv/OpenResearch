@@ -103,11 +103,8 @@ fn migrate_chat_spawns(tx: &rusqlite::Transaction<'_>) -> Result<()> {
 }
 
 impl Store {
-    pub(super) fn open_at_with_move_lock(
-        dir: PathBuf,
-        data_dir_move_lock_path: PathBuf,
-        busy_timeout: Duration,
-    ) -> Result<Self> {
+    pub fn open_at(dir: PathBuf) -> Result<Self> {
+        require_owner()?;
         crate::paths::create_dir_all(&dir)?;
         #[cfg(unix)]
         {
@@ -117,13 +114,13 @@ impl Store {
         crate::paths::create_dir_all(&dir.join("run-logs"))?;
         let conn = Connection::open(dir.join("orx.db"))?;
         let opened_at = std::time::Instant::now();
-        conn.busy_timeout(busy_timeout)?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
         check_reader_floor(&conn)?;
         // WAL conversion can return SQLITE_BUSY without invoking SQLite's busy handler.
-        conn.busy_timeout(busy_timeout.saturating_sub(opened_at.elapsed()))?;
+        conn.busy_timeout(BUSY_TIMEOUT.saturating_sub(opened_at.elapsed()))?;
         let mut delay = Duration::from_millis(1);
         while let Err(error) = conn.pragma_update(None, "journal_mode", "WAL") {
-            let remaining = busy_timeout.saturating_sub(opened_at.elapsed());
+            let remaining = BUSY_TIMEOUT.saturating_sub(opened_at.elapsed());
             if remaining.is_zero()
                 || error.sqlite_error_code() != Some(rusqlite::ErrorCode::DatabaseBusy)
             {
@@ -135,10 +132,10 @@ impl Store {
                 });
             }
             std::thread::sleep(delay.min(remaining));
-            conn.busy_timeout(busy_timeout.saturating_sub(opened_at.elapsed()))?;
+            conn.busy_timeout(BUSY_TIMEOUT.saturating_sub(opened_at.elapsed()))?;
             delay = (delay * 2).min(Duration::from_millis(50));
         }
-        conn.busy_timeout(busy_timeout.saturating_sub(opened_at.elapsed()))?;
+        conn.busy_timeout(BUSY_TIMEOUT.saturating_sub(opened_at.elapsed()))?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         let has_metadata: bool = conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'store_metadata')",
@@ -153,11 +150,10 @@ impl Store {
                 |row| row.get(0),
             )?;
         if set_up {
-            conn.busy_timeout(busy_timeout)?;
+            conn.busy_timeout(BUSY_TIMEOUT)?;
             return Ok(Self {
                 conn,
                 data_dir: dir,
-                data_dir_move_lock_path,
             });
         }
         let schema =
@@ -1058,11 +1054,10 @@ impl Store {
             params![SCHEMA],
         )?;
         schema.commit()?;
-        conn.busy_timeout(busy_timeout)?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
         Ok(Self {
             conn,
             data_dir: dir,
-            data_dir_move_lock_path,
         })
     }
 

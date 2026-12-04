@@ -1,21 +1,29 @@
+use std::collections::HashMap;
+
 use crate::error::Result;
 use crate::output::{format_duration, print_table};
-use crate::plane::resolve_project;
-use crate::store::Store;
+use crate::plane::local_plane::api;
+use crate::plane::Run;
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Listing {
+    runs: Vec<Run>,
+    experiment_titles: HashMap<String, String>,
+    stages: HashMap<String, Vec<orx_signals::Phase>>,
+}
 
 pub async fn run(args: crate::RunsArgs) -> Result<()> {
-    let store = Store::open_for_reading()?;
-    let plane = resolve_project(store, args.project_id.as_deref())?;
-    let listing = plane.list_runs().await?;
-
-    let filtered: Vec<_> = match &args.experiment {
-        Some(exp_id) => listing
-            .runs
-            .into_iter()
-            .filter(|r| &r.experiment_id == exp_id)
-            .collect(),
-        None => listing.runs,
-    };
+    let project = args
+        .project_id
+        .as_deref()
+        .unwrap_or(crate::local::resolve::CURRENT_PROJECT);
+    let mut path = format!("projects/{}/runs?stages=true", urlencoding::encode(project));
+    if let Some(experiment) = &args.experiment {
+        path.push_str(&format!("&experiment={}", urlencoding::encode(experiment)));
+    }
+    let listing: Listing = api(reqwest::Method::GET, &path, None).await?;
+    let filtered = listing.runs;
 
     if filtered.is_empty() {
         println!("No runs found.");
@@ -34,7 +42,7 @@ pub async fn run(args: crate::RunsArgs) -> Result<()> {
                 r.id.clone(),
                 r.display_status().into(),
                 listing
-                    .titles
+                    .experiment_titles
                     .get(&r.experiment_id)
                     .cloned()
                     .unwrap_or_else(|| r.experiment_id.clone()),
@@ -45,9 +53,9 @@ pub async fn run(args: crate::RunsArgs) -> Result<()> {
                 if r.never_started() {
                     "—".to_string()
                 } else {
-                    format_duration(r.duration_secs)
+                    format_duration(r.duration_secs())
                 },
-                r.updated_display.clone(),
+                crate::local::fmt_ago(r.updated_at),
             ]
         })
         .collect();
@@ -64,11 +72,9 @@ pub async fn run(args: crate::RunsArgs) -> Result<()> {
         &rows,
     );
 
-    let store = Store::open_for_reading()?;
     for run in &filtered {
-        if let Some(snapshot) = crate::engine::monitor::checkpoint(&store, &run.id)? {
-            let stages: Vec<String> = snapshot
-                .phases
+        if let Some(phases) = listing.stages.get(&run.id) {
+            let stages: Vec<String> = phases
                 .iter()
                 .map(|phase| {
                     let duration = match (phase.started_at, phase.ended_at) {

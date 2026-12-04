@@ -715,7 +715,7 @@ impl Store {
             .exit_code
             .map(|code| code.to_string())
             .unwrap_or_else(|| "unavailable".into());
-        let view = crate::plane::Run::with_store_state(self, run)?;
+        let view = crate::plane::Run::new(self, run)?;
         let duration = match (view.never_started(), run.ended_at) {
             (true, _) => "none, the run never started".into(),
             (false, Some(_)) => {
