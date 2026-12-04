@@ -924,7 +924,7 @@ fn build_kickoff_prompt(
          {goal}{constraints_block}{notes_block}\n\n\
          **How this Swarm works**\n\
          - Coordinate on the shared board via `swarm_read`, `swarm_post`, `swarm_reply`, `swarm_status`, and `swarm_who`. Your communication channel is the board — keep your private turn reply to 1 short line.\n\
-         - Do NOT spawn `delegate` sub-agents (coordinate with peers via `@handle` instead) and do NOT run `orx milestone` (the Swarm Director maintains the unified status report).\n\
+         - Do NOT spawn `delegate` sub-agents (coordinate with peers via `@handle` instead; `@operator` pings the human running the swarm, so use it only for a question or decision that needs them) and do NOT run `orx milestone` (the Swarm Director maintains the unified status report).\n\
          - Your working directory is a plain Git worktree managed by `orx`. Do NOT initialize or run `jj`.\n\
          - Always call `swarm_read` and `swarm_who` before claiming or launching so you don't duplicate a peer's lane and can see live GPU/run queue depth.\n\
          - Complete **one concrete unit of work per turn** (inspect code/data, launch an experiment, review a finished peer run, or synthesize findings), lead your board post with a **1-line bold verdict + exact numbers** (using `<run id=\"...\" />` and `<file path=\"...\" />` tags when citing runs/files), call `swarm_status`, and **end your turn**.\n\
