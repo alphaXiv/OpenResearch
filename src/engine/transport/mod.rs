@@ -335,7 +335,7 @@ impl HostConn {
     }
 
     pub async fn retry(&self) -> Result<()> {
-        self.action(None, false, false).await
+        self.action(None, false).await
     }
 
     pub async fn retry_key(&self) -> Result<()> {
