@@ -258,10 +258,10 @@ impl Engine {
         run_id: &str,
         accept: impl FnOnce(&crate::store::Store) -> Result<Option<i64>>,
     ) -> Result<bool> {
-        super::locks::hold(run_id);
         if accept(&self.store())?.is_none() {
             return Ok(false);
         }
+        super::locks::hold(run_id);
         self.memory().retries.remove(run_id);
         if let Some(_gate) = self.try_gate(run_id) {
             self.commit(run_id, |phase, state| {
@@ -286,7 +286,6 @@ impl Engine {
     }
 
     pub fn abandon(&self, run_id: &str) -> Result<bool> {
-        super::locks::hold(run_id);
         if self
             .store()
             .accept_run_cancel(run_id, Some("Abandoned."))?
@@ -294,6 +293,7 @@ impl Engine {
         {
             return Ok(false);
         }
+        super::locks::hold(run_id);
         self.memory().retries.remove(run_id);
         let now = self.clock.wall_ms();
         self.commit(run_id, |_, _| Change {
