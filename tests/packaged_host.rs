@@ -31,11 +31,35 @@ fn packaged_orx_bootstraps_host_without_binary_directory() {
             .env_remove("ORX_LOCAL_SESSION")
             .env_remove("ORX_UP_PORT")
             .env_remove("ORX_UP_AUTH_TOKEN")
+            .env_remove("SSH_CONNECTION")
+            .env_remove("SSH_CLIENT")
+            .env_remove("SSH_TTY")
             .arg("--no-telemetry");
         command
     };
-    let initialized = command().args(["projects", "--json"]).output().unwrap();
-    assert!(initialized.status.success(), "{initialized:?}");
+    let up = || {
+        let app = Process::spawn(command().args(["up", "--no-browser", "--port", "0"])).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(45);
+        while !app.stderr().unwrap().contains("orx up: dashboard on") {
+            assert!(
+                Instant::now() < deadline,
+                "orx up did not start: {}",
+                app.stderr().unwrap()
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        app
+    };
+    let stop = |mut app: Process| {
+        let signalled = Command::new("kill")
+            .args(["-TERM", &app.pid().to_string()])
+            .status()
+            .unwrap();
+        assert!(signalled.success(), "{signalled:?}");
+        let stopped = app.wait(Duration::from_secs(30)).unwrap();
+        assert!(stopped.status.success(), "{stopped:?}");
+    };
+    stop(up());
     let db = rusqlite::Connection::open(data.join("orx.db")).unwrap();
     db.execute(
         "INSERT INTO local_projects (id, name, slug, github_owner, github_repo, github_sync_enabled,
@@ -64,9 +88,15 @@ fn packaged_orx_bootstraps_host_without_binary_directory() {
         rusqlite::params![run, descriptor.to_string()],
     )
     .unwrap();
+    drop(db);
+    let db = rusqlite::Connection::open_with_flags(
+        data.join("orx.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
     let bin = server.home().join(".orx/engine/bin");
     assert!(!bin.exists());
-    let _app = Process::spawn(command().args(["up", "--no-browser", "--port", "0"])).unwrap();
+    let app = up();
     let deadline = Instant::now() + Duration::from_secs(45);
     loop {
         let status: String = db
@@ -83,6 +113,8 @@ fn packaged_orx_bootstraps_host_without_binary_directory() {
         );
         std::thread::sleep(Duration::from_millis(100));
     }
+    drop(db);
+    stop(app);
     let uploaded: Vec<_> = fs::read_dir(bin)
         .unwrap()
         .map(|entry| entry.unwrap().path())

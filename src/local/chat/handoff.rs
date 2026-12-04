@@ -289,17 +289,23 @@ pub(crate) fn context(
         .map(|leaf| active_path(&messages, Some(leaf)))
         .unwrap_or_default();
     let seen = since.and_then(|id| path.iter().position(|message| message.id == id));
-    let start = seen.map_or(0, |index| index + 1);
-    let selected: Vec<_> = path[start..]
-        .iter()
-        .copied()
-        .filter(|message| message.role != "user" || Some(message.id.as_str()) != prompt)
-        .collect();
     let prior = if since.is_none() {
         super::effective_bootstrap_context(store, session)?
     } else {
         None
     };
+    let compacted_after = if seen.is_none() && prior.is_some() {
+        path.iter()
+            .rposition(|message| super::is_reseeded_compaction(message))
+    } else {
+        None
+    };
+    let start = seen.or(compacted_after).map_or(0, |index| index + 1);
+    let selected: Vec<_> = path[start..]
+        .iter()
+        .copied()
+        .filter(|message| message.role != "user" || Some(message.id.as_str()) != prompt)
+        .collect();
     if selected.is_empty() && prior.is_none() {
         return Ok(String::new());
     }

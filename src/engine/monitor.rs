@@ -187,7 +187,7 @@ impl Lifecycle {
         }
         Ok(Self {
             phase: Phase::parse(&row.status),
-            contact: run.contact.clone(),
+            contact: run.contact.clone().unwrap_or(Contact::Live),
             started_at: state.as_ref().and_then(|state| state.started_at),
             timeout_ms: backend["timeoutSecs"]
                 .as_i64()
@@ -2159,7 +2159,7 @@ fn check_rules(
 }
 
 pub(crate) fn advance(store: &Store, run: &StoredRun, now: i64) -> Result<Arc<Projection>> {
-    publish(store, run, now, SINK.get()).map(|(projection, _)| projection)
+    publish(store, run, now, SINK.get(), false).map(|(projection, _)| projection)
 }
 
 fn publish(
@@ -2167,13 +2167,14 @@ fn publish(
     run: &StoredRun,
     now: i64,
     sink: Option<&Sink>,
+    wait: bool,
 ) -> Result<(Arc<Projection>, Option<Value>)> {
     let slot = slot(store, &run.id)?;
     let _turn = match slot.turn.try_lock() {
         Ok(turn) => turn,
         Err(std::sync::TryLockError::WouldBlock) => match slot.held()? {
-            Some(held) => return Ok((held.projection.clone(), None)),
-            None => slot.turn.lock_or_recover(),
+            Some(held) if !wait => return Ok((held.projection.clone(), None)),
+            _ => slot.turn.lock_or_recover(),
         },
         Err(std::sync::TryLockError::Poisoned(turn)) => turn.into_inner(),
     };
@@ -2484,7 +2485,9 @@ fn project(
 
 pub(crate) fn monitor(store: &Store, run: &StoredRun) -> Result<(Arc<Projection>, Value)> {
     for _ in 0..3 {
-        let projection = advance(store, run, crate::store::now_ms()).context(MONITOR_UNREAD)?;
+        let projection = publish(store, run, crate::store::now_ms(), SINK.get(), true)
+            .map(|(projection, _)| projection)
+            .context(MONITOR_UNREAD)?;
         if projection.snapshot.is_some() || projection.published.generation.is_empty() {
             let monitor = projection.monitor();
             return Ok((projection, monitor));

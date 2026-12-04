@@ -7,8 +7,10 @@ description: "Plan, configure, and propose a multi-agent Research Swarm. Use whe
 
 A Research Swarm launches a coordinated team of agents, each in its own Git
 worktree, sharing a live board where they claim distinct hypotheses, run
-experiments in parallel, and review each other's finished runs across labs. You
-stay attached as the swarm's **Director** once the user launches it.
+experiments in parallel, and review each other's finished runs across labs. Once
+the user launches the swarm, this chat compacts its planning context and boots a
+fresh **Director** session loaded with `orx-swarm-director` to run the live
+swarm autonomously.
 
 ## Before calling `propose_swarm`
 

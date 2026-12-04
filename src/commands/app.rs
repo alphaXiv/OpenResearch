@@ -273,11 +273,6 @@ pub async fn run() {
     #[cfg(target_os = "linux")]
     install_desktop_entry();
     let _telemetry = crate::telemetry::TelemetrySession::start_app();
-    if let Err(error) = crate::local::storage::prepare().await {
-        eprintln!("OpenResearch storage: {error}");
-        crate::show_error_dialog(&error.to_string());
-        return;
-    }
     #[cfg(target_os = "linux")]
     let media_available = media::available().await;
     let discovered = match crate::commands::remote_host::canonical_data_dir() {

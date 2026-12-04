@@ -1302,15 +1302,27 @@ impl ServerDescriptor {
     pub fn agent_session(port: Option<String>, token: Option<String>) -> Result<Option<Self>> {
         match (port, token) {
             (None, None) => Ok(None),
-            (Some(port), Some(token)) if !token.is_empty() => Ok(Some(Self {
-                instance: String::new(),
-                pid: 0,
-                starttime: 0,
-                port: port.parse()?,
-                version: String::new(),
-                proto: 2,
-                token,
-            })),
+            (Some(port), Some(token)) if !token.is_empty() => {
+                let port = port.parse()?;
+                let version = canonical_data_dir()
+                    .ok()
+                    .and_then(|data_dir| {
+                        std::fs::read(runtime_path(&data_dir, "server.json").ok()?).ok()
+                    })
+                    .and_then(|bytes| serde_json::from_slice::<Self>(&bytes).ok())
+                    .filter(|published| published.port == port)
+                    .map(|published| published.version)
+                    .unwrap_or_default();
+                Ok(Some(Self {
+                    instance: String::new(),
+                    pid: 0,
+                    starttime: 0,
+                    port,
+                    version,
+                    proto: 2,
+                    token,
+                }))
+            }
             _ => Err(anyhow!(
                 "Agent server credentials are incomplete. Restart this agent session."
             )),
@@ -1328,7 +1340,12 @@ impl ServerDescriptor {
             _ => {}
         }
         if let Some(mut file) = READY_PIPE.lock_or_recover().take() {
-            std::io::Write::write_all(&mut file, &[1])?;
+            match std::io::Write::write_all(&mut file, &[1]) {
+                Err(error) if error.kind() != std::io::ErrorKind::BrokenPipe => {
+                    return Err(error.into())
+                }
+                _ => {}
+            }
         }
         Ok(())
     }
@@ -1521,15 +1538,16 @@ where
                             ));
                         }
 
-                        let _ = child.kill();
-                        let _ = child.wait();
                         return match result {
                             Ok(Err(error)) => Err(anyhow!(
-                                "OpenResearch server readiness failed: {error}. See {}.",
+                                "OpenResearch server readiness failed ({error}), but the server (pid {}) is still running. Try again in a moment; see {}.",
+                                child.id(),
                                 log.display()
                             )),
                             _ => Err(anyhow!(
-                                "Timed out starting OpenResearch server. See {}.",
+                                "OpenResearch server (pid {}) is still starting after {} seconds; it may be preparing its data. Try again in a moment; see {}.",
+                                child.id(),
+                                timeout.as_secs(),
                                 log.display()
                             )),
                         };

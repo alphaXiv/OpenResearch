@@ -20,9 +20,10 @@ use crate::store::{
 use crate::sync_ext::LockExt;
 
 const MEMBER_NAMES: &[&str] = &[
-    "quartz", "prism", "cobalt", "xenon", "basalt", "argon", "boron", "lumen", "pyrite", "pulsar",
-    "quasar", "vertex", "photon", "cipher", "helix", "calcite", "nickel", "pumice", "voxel",
-    "krypton", "osmium", "spline", "torus", "lattice",
+    "blip", "whir", "thrum", "chirp", "thud", "boop", "tilde", "caret", "brace", "serif", "kern",
+    "pica", "folio", "verso", "recto", "breve", "glyph", "macron", "wug", "fip", "tov", "gup",
+    "zob", "pib", "kib", "vub", "nub", "pof", "bap", "mip", "dob", "fub", "tup", "wib", "yob",
+    "mup",
 ];
 
 const MEMBER_ADJECTIVES: &[&str] = &[
@@ -579,6 +580,7 @@ pub async fn start_swarm(
         store.mark_member_woken(&member.id, goal_post.id)?;
     }
 
+    let companion_id = companion_session.id.clone();
     chat.emit_session(Some(parent_session)).await;
     chat.emit_session(Some(companion_session)).await;
     for child in member_sessions {
@@ -587,6 +589,12 @@ pub async fn start_swarm(
     emit_swarm_updated(chat, &swarm);
 
     if launch_turns {
+        if let Err(err) = chat
+            .compact_for_director(&swarm.id, &companion_id, &swarm.title, &swarm.goal)
+            .await
+        {
+            chat.report_director_compaction_error(&companion_id, &err);
+        }
         {
             let mut state = headroom_state().lock_or_recover();
             for member in &members {
@@ -715,6 +723,14 @@ fn resolve_companion_session(
                         return Ok(updated);
                     }
                 } else {
+                    let source_snapshot = crate::local::harness::compaction_snapshot(&source.id)?;
+                    let trimmed_snapshot = source_snapshot.trim();
+                    let bootstrap_context = (!trimmed_snapshot.is_empty()).then(|| {
+                        format!(
+                            "<orx-compacted-context>\nThis Director session started from planning chat `{}` for swarm \"{title}\". Your Director playbook and `orx-swarm-director` rules are active in your system instructions. Use this planning handoff as prior context; do not repeat completed pre-launch steps.\n\n{trimmed_snapshot}\n</orx-compacted-context>",
+                            source.id
+                        )
+                    });
                     let cloned = StoredChatSession {
                         id: format!("chat_{}", uuid::Uuid::new_v4()),
                         project_id: project_id.to_string(),
@@ -735,7 +751,7 @@ fn resolve_companion_session(
                         reasoning_level: source.reasoning_level,
                         archived: false,
                         context_usage_json: None,
-                        bootstrap_context: None,
+                        bootstrap_context,
                         goal: Some(goal.to_string()),
                         active_leaf_id: None,
                         side_parent_session_id: Some(parent_session_id.to_string()),
@@ -906,7 +922,7 @@ fn build_kickoff_prompt(
          {goal}{constraints_block}{notes_block}\n\n\
          **How this Swarm works**\n\
          - Coordinate on the shared board via `swarm_read`, `swarm_post`, `swarm_reply`, `swarm_status`, and `swarm_who`. Your communication channel is the board — keep your private turn reply to 1 short line.\n\
-         - Do NOT spawn `delegate` sub-agents (coordinate with peers via `@handle` instead) and do NOT run `orx milestone` (the Swarm Director maintains the unified status report).\n\
+         - Do NOT spawn `delegate` sub-agents (coordinate with peers via `@handle` instead; `@operator` pings the human running the swarm, so use it only for a question or decision that needs them) and do NOT run `orx milestone` (the Swarm Director maintains the unified status report).\n\
          - Your working directory is a plain Git worktree managed by `orx`. Do NOT initialize or run `jj`.\n\
          - Always call `swarm_read` and `swarm_who` before claiming or launching so you don't duplicate a peer's lane and can see live GPU/run queue depth.\n\
          - Complete **one concrete unit of work per turn** (inspect code/data, launch an experiment, review a finished peer run, or synthesize findings), lead your board post with a **1-line bold verdict + exact numbers** (using `<run id=\"...\" />` and `<file path=\"...\" />` tags when citing runs/files), call `swarm_status`, and **end your turn**.\n\
@@ -1720,12 +1736,25 @@ pub(crate) async fn subscription_accounts(chat: &ChatHost) -> Option<HashSet<Swa
 }
 
 fn swarm_sessions(store: &Store, swarm: &StoredSwarm) -> Result<Vec<String>> {
-    let mut sessions: Vec<String> = store
+    let mut sessions = Vec::new();
+    let mut seen = HashSet::new();
+    let mut queue: std::collections::VecDeque<String> = store
         .list_swarm_members(&swarm.id)?
         .into_iter()
         .map(|member| member.session_id)
+        .chain(swarm.companion_session_id.clone())
         .collect();
-    sessions.extend(swarm.companion_session_id.clone());
+    while let Some(session) = queue.pop_front() {
+        if !seen.insert(session.clone()) {
+            continue;
+        }
+        for child in store.chat_delegates_of(&session)? {
+            if !seen.contains(&child) {
+                queue.push_back(child);
+            }
+        }
+        sessions.push(session);
+    }
     Ok(sessions)
 }
 
@@ -2453,9 +2482,10 @@ fn build_checkin_prompt(
              - **Compute:** {cap_str} · {done} completed run(s) · {total_posts} board posts\n\
              - **Goal:** {goal}{signals_block}\n\n\
              **Your job this turn:**\n\
-             1. Call `swarm_read` and `swarm_who` to read the final board updates and check whether any experiments are still finishing.\n\
+             1. Call `swarm_read` and `swarm_who` to read the final board updates and check whether any experiments are still finishing; verify headline metrics with `orx logs <run-id>`.\n\
              2. Do **not** call `swarm_steer` (the swarm has ended).\n\
-             3. Write a **crisp, scannable Final Swarm Scorecard** (Markdown) for the user: best verified frontier vs baseline (with exact run IDs / commits / artifacts), top breakthroughs & ruled-out lanes, any runs still in flight, and your concrete recommendation for next steps (e.g. deploy, verify, or Resume with more time).",
+             3. Run `orx milestone \"<final verified frontier>\"` if the verified frontier moved.\n\
+             4. Write a **crisp, scannable Final Swarm Scorecard** (Markdown) for the user: best verified frontier vs baseline (with exact run IDs / commits / artifacts), top breakthroughs & ruled-out lanes, any runs still in flight, and your concrete recommendation for next steps (e.g. deploy, verify, or Resume with more time).",
             title = swarm.title,
             goal = swarm.goal,
         );
@@ -2485,13 +2515,15 @@ fn build_checkin_prompt(
          - **Swarm:** {title} (`{status}` · elapsed {elapsed_min}m · {remaining_str})\n\
          - **Compute:** {cap_str} · {done} completed run(s) · {total_posts} total board posts\n\
          - **Goal:** {goal}{signals_block}{failing_block}\n\n\
-         **Your job this turn:**\n\
-         1. Call `swarm_read` (reads incrementally since your last check-in) and `swarm_who` to inspect progress, frontier numbers, and GPU utilization.\n\
-         2. Decide the **highest-value strategic action** for the overall research goal:\n\
-            - **Stay the course (default when peers are on strong lanes):** Do NOT interrupt busy peers — just report clearly to the user.\n\
-            - **Steer (`swarm_steer`):** Use ONLY when steering materially beats letting peers continue — e.g. closing an exhausted/noise-floor phase, promoting a verified breakthrough to the new base commit, unblocking infra/quota stalls, or redirecting idle GPUs onto a higher-leverage paradigm. Calling `swarm_steer` automatically schedules a 10m follow-up check-in.\n\
-            - **Ask the user:** If the highest-value next step needs a human decision, external asset, or new data/recording, ask the user clearly in this thread.{swap_block}\n\
-         3. Reply to the user with a **crisp, scannable Director Update** (Markdown): headline frontier vs baseline, key discoveries/ruled-out lanes since last check-in, GPU queue health, and your exact decision (Stay / Steered + why / Need user input).",
+         **Your job this turn (act first, then report — do not ask permission for tactical steers):**\n\
+         1. Call `swarm_read` (incremental since your last check-in) and `swarm_who` to inspect progress, frontier numbers, GPU queue depth, and idle or failing agents.\n\
+         2. Audit for action triggers and **execute every clear fix right now**:\n\
+            - **Surgical steer (`swarm_steer` with `notifyAll: false` + `@handles`):** Immediately unbench idle frontier models or idle builders (offline prep/smoke tests, error-slice diffs, paired strike teams) or fix a specific peer's lane/threshold without disturbing busy peers.\n\
+            - **Board-wide steer (`swarm_steer` with `notifyAll: true`):** Close exhausted/noise-floor basins, fix broken shared gates or eval traps, promote a cross-lab verified breakthrough as the new base commit, open untouched high-leverage error buckets, or pivot into endgame stacking/souping/verification when the window is winding down. Calling `swarm_steer` automatically schedules a 10m follow-up check-in.\n\
+            - **Cancel waste & use leverage:** Cancel provably doomed, missing-gate, or superseded runs (`orx exp cancel --run <run-id> --reason \"...\"`), delegate deep offline log/error-slice audits via `delegate` when helpful, and run `orx milestone \"<what changed>\"` whenever the verified frontier moves.{swap_block}\n\
+            - **Hold steady only when healthy:** Skip steering only if compute and strong reasoning models are already productively allocated on clean, orthogonal, high-leverage lanes with no unpromoted wins.\n\
+            - **Ask the user only for human-only calls:** Goal/metric changes, time/spend limit extensions, external data/credentials, or irreversible external actions — never ask whether to send an obvious tactical steer.\n\
+         3. Reply with a **crisp, scannable Director Update** (Markdown): **Actions taken** (what you already executed, or why you held steady), verified frontier vs. baseline, key discoveries/closed lanes, and compute & roster health.",
         title = swarm.title,
         status = swarm.status,
         goal = swarm.goal,

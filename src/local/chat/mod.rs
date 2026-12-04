@@ -1491,6 +1491,10 @@ pub(super) const COMPACT_SYSTEM_PROMPT: &str = "You are compacting a coding chat
 Summarize the transcript below: what the user is trying to do, the decisions taken and why, the files and commands that matter, \
 what is done, and what is still open. Keep specifics — paths, ids, names, numbers. Write the summary only.";
 
+pub(super) const DIRECTOR_COMPACT_SYSTEM_PROMPT: &str = "You are compacting a research planning chat because a multi-agent Research Swarm just launched and this chat is restarting as the swarm's autonomous Director in a fresh session. \
+Summarize the planning conversation for the incoming Director: the research goal, primary metric, baseline commit and measured numbers, evaluation/guardrail commands, ruled-out dead ends, compute and roster constraints, and any user preferences or hard constraints. \
+Keep exact commit SHAs, run IDs, file paths, thresholds, and numbers. Write the handoff summary only.";
+
 const SHELL_COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 const SHELL_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 const SHELL_STREAM_BYTES: usize = 64 * 1024;
@@ -2051,7 +2055,7 @@ impl ChatHost {
         let (marker, delegator) = {
             let store = Store::open()?;
             let marker =
-                self.publish_compaction_marker(&store, session_id, None, "running", None)?;
+                self.publish_compaction_marker(&store, session_id, None, "running", None, false)?;
             (marker, Self::delegator(&store, session_id))
         };
 
@@ -2077,6 +2081,283 @@ impl ChatHost {
         Ok(marker)
     }
 
+    pub async fn compact_for_director(
+        self: &Arc<Self>,
+        swarm_id: &str,
+        session_id: &str,
+        swarm_title: &str,
+        swarm_goal: &str,
+    ) -> Result<bool> {
+        let Some(guard) = TurnGuard::claim(self, session_id, None).await else {
+            self.defer_director_compaction(
+                swarm_id.to_string(),
+                session_id.to_string(),
+                swarm_title.to_string(),
+                swarm_goal.to_string(),
+            );
+            return Ok(false);
+        };
+        self.compact_for_director_with_guard(guard, session_id, swarm_title, swarm_goal)
+            .await
+    }
+
+    fn defer_director_compaction(
+        self: &Arc<Self>,
+        swarm_id: String,
+        session_id: String,
+        swarm_title: String,
+        swarm_goal: String,
+    ) {
+        let host = self.clone();
+        let mut events = self.subscribe();
+        tokio::spawn(async move {
+            loop {
+                if !host.is_busy(&session_id).await {
+                    let still_attached = match Store::open() {
+                        Ok(store) => match store.get_swarm(&swarm_id) {
+                            Ok(Some(swarm)) => {
+                                swarm.status == "running"
+                                    && swarm.companion_session_id.as_deref()
+                                        == Some(session_id.as_str())
+                            }
+                            Ok(None) => false,
+                            Err(error) => {
+                                eprintln!(
+                                    "orx swarm: could not check swarm {swarm_id} before deferred director compaction: {error:#}"
+                                );
+                                false
+                            }
+                        },
+                        Err(error) => {
+                            eprintln!(
+                                "orx swarm: could not open store for deferred director compaction on {session_id}: {error:#}"
+                            );
+                            false
+                        }
+                    };
+                    if !still_attached {
+                        return;
+                    }
+                    if let Some(guard) = TurnGuard::claim(&host, &session_id, None).await {
+                        if let Err(error) = host
+                            .compact_for_director_with_guard(
+                                guard,
+                                &session_id,
+                                &swarm_title,
+                                &swarm_goal,
+                            )
+                            .await
+                        {
+                            host.report_director_compaction_error(&session_id, &error);
+                        }
+                        return;
+                    }
+                }
+                match events.recv().await {
+                    Ok(("chat.busy", data))
+                        if data["sessionId"].as_str() == Some(session_id.as_str())
+                            && data["busy"] == false => {}
+                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(broadcast::error::RecvError::Closed) => return,
+                }
+            }
+        });
+    }
+
+    pub fn report_director_compaction_error(&self, session_id: &str, error: &anyhow::Error) {
+        eprintln!("orx swarm: director compaction failed for {session_id}: {error:#}");
+        match Store::open() {
+            Ok(store) => {
+                if let Err(pub_err) = self.publish_compaction_marker(
+                    &store,
+                    session_id,
+                    None,
+                    "error",
+                    Some(format!("Could not prepare Director session: {error}")),
+                    false,
+                ) {
+                    eprintln!(
+                        "orx swarm: could not publish director compaction error for {session_id}: {pub_err:#}"
+                    );
+                }
+            }
+            Err(store_err) => {
+                eprintln!(
+                    "orx swarm: could not open store to publish director compaction error for {session_id}: {store_err:#}"
+                );
+            }
+        }
+    }
+
+    async fn compact_for_director_with_guard(
+        self: &Arc<Self>,
+        guard: TurnGuard,
+        session_id: &str,
+        swarm_title: &str,
+        swarm_goal: &str,
+    ) -> Result<bool> {
+        let session = {
+            let store = Store::open()?;
+            match store.get_chat_session(session_id)? {
+                Some(session) => session,
+                None => return Ok(false),
+            }
+        };
+        let snapshot = crate::local::harness::compaction_snapshot(session_id)?;
+        let has_history = !snapshot.trim().is_empty();
+        if !has_history && session.native_session_id.is_none() {
+            return Ok(false);
+        }
+
+        self.end_agents(session_id).await;
+        {
+            let store = Store::open()?;
+            store.set_chat_session_native_id(session_id, None)?;
+            store.clear_chat_session_context_usage(session_id)?;
+        }
+        self.emit(
+            "chat.usage",
+            json!({ "sessionId": session_id, "usage": serde_json::Value::Null }),
+        );
+
+        if !has_history {
+            return Ok(true);
+        }
+
+        let (marker, delegator) = {
+            let store = Store::open()?;
+            let marker =
+                self.publish_compaction_marker(&store, session_id, None, "running", None, false)?;
+            (marker, Self::delegator(&store, session_id))
+        };
+
+        let host = self.clone();
+        let owned_session = session_id.to_string();
+        let owned_marker = marker.clone();
+        let title = swarm_title.to_string();
+        let goal = swarm_goal.to_string();
+        let mut turns = self.turns.lock().await;
+        let handle = tokio::spawn(async move {
+            host.run_director_compaction(
+                owned_session,
+                session,
+                snapshot,
+                title,
+                goal,
+                owned_marker,
+            )
+            .await;
+        });
+        turns.insert(
+            session_id.to_string(),
+            TurnState::Active(ActiveTurn {
+                handle,
+                message_id: marker.id.clone(),
+                turn_id: format!("compact_{}", marker.id),
+            }),
+        );
+        self.emit_busy(session_id, true, delegator);
+        drop(turns);
+        guard.defuse();
+        Ok(true)
+    }
+
+    async fn run_director_compaction(
+        self: Arc<Self>,
+        session_id: String,
+        session: StoredChatSession,
+        snapshot: String,
+        swarm_title: String,
+        swarm_goal: String,
+        marker: WireMessage,
+    ) {
+        let summary = self
+            .director_compaction_summary(&session, &snapshot, &swarm_title, &swarm_goal)
+            .await;
+        if self.owns_compaction(&session_id, &marker.id).await {
+            match Store::open() {
+                Ok(store) => {
+                    let settled = self
+                        .apply_compaction(&store, &session_id, Some(summary))
+                        .and_then(|()| store.set_chat_session_archived(&session_id, false))
+                        .err();
+                    if let Some(error) = &settled {
+                        eprintln!(
+                            "orx swarm: saving director compaction for {session_id}: {error:#}"
+                        );
+                    }
+                    let reseeded = settled.is_none();
+                    let (status, detail) = match settled {
+                        Some(error) => ("error", Some(error.to_string())),
+                        None => ("completed", None),
+                    };
+                    if self.owns_compaction(&session_id, &marker.id).await {
+                        if let Err(error) = self.publish_compaction_marker(
+                            &store,
+                            &session_id,
+                            Some(&marker),
+                            status,
+                            detail,
+                            reseeded,
+                        ) {
+                            eprintln!(
+                                "orx swarm: recording director compaction for {session_id}: {error:#}"
+                            );
+                        }
+                    }
+                }
+                Err(error) => {
+                    eprintln!(
+                        "orx swarm: could not open store to finish director compaction for {session_id}: {error:#}"
+                    );
+                }
+            }
+        }
+        self.finish_turn(&session_id, Some(&marker.id), true).await;
+        self.drain_queue(&session_id).await;
+    }
+
+    async fn director_compaction_summary(
+        &self,
+        session: &StoredChatSession,
+        snapshot: &str,
+        swarm_title: &str,
+        swarm_goal: &str,
+    ) -> String {
+        let summarized = match crate::local::harness::session_harness(&session.harness, &session.id)
+        {
+            Some(harness)
+                if !(harness.id() == "opencode"
+                    && session
+                        .model
+                        .as_deref()
+                        .is_none_or(|model| model.trim().is_empty())) =>
+            {
+                let prompt = format!(
+                    "Swarm title: {swarm_title}\nSwarm goal: {swarm_goal}\n\n<orx-transcript>\n{snapshot}\n</orx-transcript>"
+                );
+                harness
+                    .one_shot(crate::local::harness::OneShot {
+                        profile: session.profile_id.as_deref(),
+                        system: DIRECTOR_COMPACT_SYSTEM_PROMPT,
+                        prompt: &prompt,
+                        quality: crate::local::harness::OneShotQuality::Standard,
+                        model: session.model.as_deref(),
+                        timeout: COMPACT_SUMMARY_TIMEOUT,
+                    })
+                    .await
+                    .ok()
+                    .map(|text| text.trim().to_string())
+                    .filter(|text| !text.is_empty())
+            }
+            _ => None,
+        };
+        let body = summarized.unwrap_or_else(|| snapshot.trim().to_string());
+        format!(
+            "<orx-compacted-context>\nThis planning chat was compacted and restarted as a fresh Director session for swarm \"{swarm_title}\". Your Director playbook and `orx-swarm-director` rules are active in your system instructions. Use this planning handoff as prior context; do not repeat completed pre-launch steps.\n\n{body}\n</orx-compacted-context>"
+        )
+    }
+
     async fn run_compaction(
         self: Arc<Self>,
         session_id: String,
@@ -2089,12 +2370,16 @@ impl ChatHost {
             .await;
         if self.owns_compaction(&session_id, &marker.id).await {
             if let Ok(store) = Store::open() {
-                let settled = match outcome {
-                    Ok(reseed) => self
-                        .apply_compaction(&store, &session_id, reseed)
-                        .and_then(|()| store.set_chat_session_archived(&session_id, false))
-                        .err(),
-                    Err(error) => Some(error),
+                let (reseeded, settled) = match outcome {
+                    Ok(reseed) => {
+                        let was_reseeded = reseed.is_some();
+                        let err = self
+                            .apply_compaction(&store, &session_id, reseed)
+                            .and_then(|()| store.set_chat_session_archived(&session_id, false))
+                            .err();
+                        (was_reseeded && err.is_none(), err)
+                    }
+                    Err(error) => (false, Some(error)),
                 };
                 let (status, detail) = match &settled {
                     Some(error) => ("error", Some(error.to_string())),
@@ -2107,6 +2392,7 @@ impl ChatHost {
                         Some(&marker),
                         status,
                         detail,
+                        reseeded,
                     );
                 }
             }
@@ -2228,9 +2514,14 @@ impl ChatHost {
             let Ok(store) = Store::open() else {
                 return Err(guard);
             };
-            let Ok(marker) =
-                self.publish_compaction_marker(&store, &plan.session_id, None, "running", None)
-            else {
+            let Ok(marker) = self.publish_compaction_marker(
+                &store,
+                &plan.session_id,
+                None,
+                "running",
+                None,
+                false,
+            ) else {
                 return Err(guard);
             };
             (marker, Self::delegator(&store, &plan.session_id))
@@ -2248,6 +2539,7 @@ impl ChatHost {
                     Some(&marker),
                     "error",
                     Some("Compaction stopped".into()),
+                    false,
                 );
             }
             guard.defuse();
@@ -2264,9 +2556,13 @@ impl ChatHost {
                 return;
             }
             if let Ok(store) = Store::open() {
-                let settled = match outcome {
-                    Ok(reseed) => host.apply_compaction(&store, &session_id, reseed).err(),
-                    Err(error) => Some(error),
+                let (reseeded, settled) = match outcome {
+                    Ok(reseed) => {
+                        let was_reseeded = reseed.is_some();
+                        let err = host.apply_compaction(&store, &session_id, reseed).err();
+                        (was_reseeded && err.is_none(), err)
+                    }
+                    Err(error) => (false, Some(error)),
                 };
                 if let Some(error) = &settled {
                     eprintln!("orx up: compacting chat {session_id} before resuming it: {error:#}");
@@ -2282,6 +2578,7 @@ impl ChatHost {
                         Some(&owned_marker),
                         status,
                         detail,
+                        reseeded,
                     ) {
                         eprintln!("orx up: recording chat {session_id}'s compaction: {error:#}");
                     }
@@ -2364,6 +2661,7 @@ impl ChatHost {
         previous: Option<&WireMessage>,
         status: &str,
         error: Option<String>,
+        reseeded: bool,
     ) -> Result<WireMessage> {
         let mut message = match previous {
             Some(previous) => previous.clone(),
@@ -2376,12 +2674,13 @@ impl ChatHost {
                 parent_id: None,
             },
         };
-        message.parts = vec![WirePart::tool(
-            COMPACTED_TOOL,
-            COMPACTED_TOOL,
-            status,
-            error,
-        )];
+        let mut part = WirePart::tool(COMPACTED_TOOL, COMPACTED_TOOL, status, error);
+        if reseeded && status == "completed" {
+            if let Some(state) = part.state.as_mut() {
+                state.input = Some(json!({ "reseeded": true }));
+            }
+        }
+        message.parts = vec![part];
         message.completed_at = (status != "running").then(now_ms);
         let stored = StoredChatMessage {
             id: message.id.clone(),
@@ -10318,21 +10617,42 @@ fn side_chat_context<'a>(
     ))
 }
 
+pub(super) fn is_reseeded_compaction(message: &StoredChatMessage) -> bool {
+    stored_to_wire(message).parts.iter().any(|part| {
+        part.tool.as_deref() == Some(COMPACTED_TOOL)
+            && part.state.as_ref().is_some_and(|state| {
+                state.status == "completed"
+                    && state
+                        .input
+                        .as_ref()
+                        .and_then(|input| input.get("reseeded"))
+                        .and_then(Value::as_bool)
+                        == Some(true)
+            })
+    })
+}
+
 fn effective_bootstrap_context(
     store: &Store,
     session: &StoredChatSession,
 ) -> Result<Option<String>> {
     if let Some(context) = &session.bootstrap_context {
         let messages = store.list_chat_messages(&session.id)?;
-        let compacted = messages.iter().rev().find(|message| {
-            stored_to_wire(message).parts.iter().any(|part| {
-                part.tool.as_deref() == Some(COMPACTED_TOOL)
-                    && part
-                        .state
-                        .as_ref()
-                        .is_some_and(|state| state.status == "completed")
-            })
-        });
+        let compacted = messages
+            .iter()
+            .rev()
+            .find(|message| is_reseeded_compaction(message))
+            .or_else(|| {
+                messages.iter().rev().find(|message| {
+                    stored_to_wire(message).parts.iter().any(|part| {
+                        part.tool.as_deref() == Some(COMPACTED_TOOL)
+                            && part
+                                .state
+                                .as_ref()
+                                .is_some_and(|state| state.status == "completed")
+                    })
+                })
+            });
         let retained = compacted.is_none_or(|compacted| {
             session.active_leaf_id.as_deref().is_some_and(|leaf| {
                 active_path(&messages, Some(leaf))
