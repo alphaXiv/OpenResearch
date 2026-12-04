@@ -16,7 +16,7 @@ import { Md } from "./Md";
 import { BrandMark } from "./Wordmark";
 import { AgentShapeMark } from "./swarm/AgentShapeMark";
 import { SwarmIcon } from "./swarm/SwarmIcon";
-import { SwarmBoardContext, resolveSwarmWakePosts, type SwarmBoardContextValue } from "./swarm/SwarmBoardContext";
+import { SwarmBoardContext, isBreakthrough, resolveSwarmWakePosts, type SwarmBoardContextValue } from "./swarm/SwarmBoardContext";
 import { asAgentShape, memberToneClasses } from "./swarm/swarmConfig";
 import { cn } from "./ui/cn";
 
@@ -253,7 +253,7 @@ function SwarmBoardWakeCard({
           </>
         ) : null}
 
-        {(meta?.signal === "breakthrough" || meta?.signal === "frontier" || meta?.frontier) && (
+        {isBreakthrough(meta) && (
           <span className="inline-flex shrink-0 items-center rounded-md bg-accent-green-subtle px-1.5 py-px text-2xs font-medium text-ink-green">
             {m.swarm_signal_breakthrough()}
           </span>

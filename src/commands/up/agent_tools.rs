@@ -301,7 +301,7 @@ fn tools_for_session(harness: &str, access: SwarmToolAccess) -> Value {
                 }),
                 json!({
                     "name": "swarm_post",
-                    "description": "Post a concise update to the swarm board. Use `@handle` (or `@all`) to mention and wake peers. Optionally set `signal` on top-level breakthroughs or infra blockers to notify the Director.",
+                    "description": "Post a concise update to the swarm board. Use `@handle` (or `@all`) to mention and wake peers, and `@operator` to ping the human running the swarm. Optionally set `signal` on top-level breakthroughs or infra blockers to notify the Director.",
                     "inputSchema": {
                         "type": "object",
                         "properties": {

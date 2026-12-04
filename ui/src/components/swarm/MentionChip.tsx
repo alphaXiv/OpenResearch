@@ -1,4 +1,4 @@
-import { Compass } from "lucide-react";
+import { Compass, User } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 
 import type { SwarmMember } from "../../api";
@@ -58,6 +58,15 @@ export function swarmMention(token: string, membersByName: Map<string, SwarmMemb
   const name = token.slice(1).toLowerCase();
   if (name === "all") {
     return <MentionChip token={token} tone="bg-accent-amber-subtle text-ink-amber" />;
+  }
+  if (name === "operator") {
+    return (
+      <MentionChip
+        token={token}
+        tone="bg-accent-blue-subtle text-accent-blue-strong"
+        mark={<User size={10} className="shrink-0" aria-hidden="true" />}
+      />
+    );
   }
   if (name === "director") {
     return (
