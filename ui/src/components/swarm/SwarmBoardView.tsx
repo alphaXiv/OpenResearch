@@ -9,7 +9,6 @@ import {
   CornerDownLeft,
   Reply,
   Sparkles,
-  User,
   X,
   Zap,
 } from "lucide-react";
@@ -49,6 +48,7 @@ import { AgentShapeMark } from "./AgentShapeMark";
 import { isBreakthrough, mentionsOperator, type SwarmPostJumpTarget } from "./SwarmBoardContext";
 import { asAgentShape, memberModelName, memberToneClasses } from "./swarmConfig";
 import { SwarmIcon } from "./SwarmIcon";
+import { useYouName, YouAvatar } from "./YouMark";
 
 const EMPTY_HARNESSES: Harness[] = [];
 
@@ -109,6 +109,7 @@ export function SwarmBoardView({
   onOpenDirector?: (target?: SwarmPostJumpTarget) => void;
 }) {
   const workspace = useWorkspace();
+  const youName = useYouName();
   const { data: harnesses = EMPTY_HARNESSES } = useQuery(workspace.queries.getHarnessesQuery());
   const { swarm, members, posts } = detail;
 
@@ -508,7 +509,7 @@ export function SwarmBoardView({
       : replyingPost.authorKind === "director"
         ? m.swarm_director()
         : replyingPost.authorKind === "user"
-          ? m.swarm_you()
+          ? youName
           : (membersById.get(replyingPost.authorMemberId ?? "")?.name ?? "agent")
     : "";
 
@@ -930,6 +931,7 @@ const SwarmPostRow = memo(({
   const isSystem = post.authorKind === "system";
   const isDirector = post.authorKind === "director" || post.meta?.kind === "steer";
   const isUser = post.authorKind === "user";
+  const youName = useYouName();
   const tones = memberTone ? memberToneClasses(memberTone) : null;
   const { meta } = post;
 
@@ -999,12 +1001,12 @@ const SwarmPostRow = memo(({
                   className={memberToneClasses(replyMemberTone).toneClass}
                 />
               ) : (
-                <User size={11} className="shrink-0 text-subtext" aria-hidden="true" />
+                <YouAvatar size={11} />
               )}
               {replyAuthorKind !== "system" && (
                 <span className="shrink-0 font-medium text-text">
                   {replyAuthorKind === "user"
-                    ? m.swarm_you()
+                    ? youName
                     : replyAuthorKind === "director"
                       ? m.swarm_director()
                       : `@${replyMemberName ?? "agent"}`}
@@ -1032,8 +1034,8 @@ const SwarmPostRow = memo(({
                 <Compass size={13} aria-hidden="true" />
               </button>
             ) : isUser ? (
-              <span className="flex size-5 items-center justify-center rounded-lg bg-surface text-subtext">
-                <User size={13} aria-hidden="true" />
+              <span className="flex size-5 items-center justify-center rounded-lg bg-surface">
+                <YouAvatar size={20} iconSize={13} />
               </span>
             ) : memberId && memberName && memberShape ? (
               <button
@@ -1123,8 +1125,8 @@ const SwarmPostRow = memo(({
                       </span>
                     </button>
                   ) : (
-                    <span className="font-semibold text-text">
-                      {m.swarm_you()}
+                    <span dir="auto" className="font-semibold text-text">
+                      {youName}
                     </span>
                   )}
                   {isBreakthrough(meta) && (
