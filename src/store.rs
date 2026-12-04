@@ -6177,7 +6177,8 @@ impl Store {
         Ok(diesel::sql_query(
             "INSERT INTO run_notices (run_id, chat_session_id, kind, dedupe, body, created_at)
              SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE NOT EXISTS (
-                SELECT 1 FROM run_notices WHERE run_id = ?1 AND chat_session_id = ?2 AND dedupe = 'chat-done'
+                SELECT 1 FROM run_notices WHERE run_id = ?1 AND chat_session_id = ?2
+                  AND kind <> 'flag_wake' AND dedupe = 'chat-done'
              ) AND EXISTS (SELECT 1 FROM runs WHERE id = ?1)
                AND EXISTS (SELECT 1 FROM chat_sessions WHERE id = ?2)
              ON CONFLICT(run_id, chat_session_id, flag_id, dedupe) DO NOTHING",
@@ -6538,7 +6539,7 @@ impl Store {
         let details = RunNotice::terminal_signal_details(&notice.run_id, cause);
         Ok(diesel::sql_query(
             "UPDATE run_notices AS pending SET delivered_at = ?2, next_delivery_at = NULL
-             WHERE pending.id = ?1 AND pending.delivered_at IS NULL
+             WHERE pending.id = ?1 AND pending.delivered_at IS NULL AND pending.kind <> 'flag_wake'
                AND NOT EXISTS (
                    SELECT 1 FROM chat_turns t WHERE t.session_id = pending.chat_session_id
                      AND t.client_turn_id = pending.client_turn_id
@@ -6547,7 +6548,7 @@ impl Store {
                    SELECT 1 FROM run_notices n JOIN chat_turns t
                      ON t.session_id = n.chat_session_id AND t.client_turn_id = n.client_turn_id
                    WHERE n.run_id = pending.run_id AND n.chat_session_id = pending.chat_session_id
-                     AND n.dedupe = 'terminal' AND t.delivery_state = 'accepted'
+                     AND n.kind <> 'flag_wake' AND n.dedupe = 'terminal' AND t.delivery_state = 'accepted'
                      AND instr(t.prepared_input, ?3) > 0
                )",
         )
