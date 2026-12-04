@@ -59,7 +59,7 @@ Locks are advisory file locks; a holder that dies releases its lock with its fil
 | lifecycle (config) | shared: `orx up` (in the app, its `orx up --app-window` child), commands that touch shared state without asking the server; exclusive: `orx delete`, a storage migration | destroying or relocating shared state while anything runs |
 | engine (`.orx-remote-<hash>.lock`, beside the data directory) | exclusive: each `orx up` for its whole life | one server owns a data directory's runs |
 | run supervisor (`src/engine/locks.rs`) | the engine, while it watches the run | one owner per run |
-| data-directory move (config) | exclusive: a move; shared: file-deleting sweeps, the 0.2.x SSH service | a move starting under them |
+| data-directory move (config) | exclusive: a move; shared: file-deleting sweeps, the SSH service | a move starting under them |
 | managed agents (config) | install, update and removal | shared runtimes and releases |
 | run artifacts (data) | shared: submission; exclusive: deletion, orphan sweeps | a run's files while it is submitted |
 | submission (data), one per experiment | submission | one live run per experiment unless forced |

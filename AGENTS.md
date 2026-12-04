@@ -7,7 +7,7 @@ OpenResearch turns the coding agents a researcher already has (Claude Code, Code
 | `src/commands/` | One module per `orx` command; `up` is the server and its API, `app` the window. |
 | `src/local/` | Projects and Git, chats (`chat/`), agent harnesses (`harness/`), skills, papers. |
 | `src/engine/`, `crates/orx-host*` | The run engine in `orx up` and the `orx-host` binary that runs jobs on hosts. |
-| `src/jobs/`, `src/compute.rs` | Backend clients, SSH config sharing, and the SSH service kept for 0.2.x runs. |
+| `src/jobs/`, `src/compute.rs` | Backend clients, SSH config sharing, and the SSH service. |
 | `src/store.rs` | The SQLite store and its schema. |
 | `src/client.rs`, `src/config.rs` | The openresearch.sh client, credentials, settings paths. |
 | `src/updates*` | Self-update for the CLI and the desktop apps. |
