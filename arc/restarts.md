@@ -6,7 +6,7 @@
 
 - **Runs.** Each run's wrapper owns its payload and records the outcome in receipts; the engine reconnects and catches up ([experiments](experiments.md#the-engine)).
 - **SSH logins.** A ControlMaster with `ControlPersist` on Unix, the detached `orx ssh-service` on Windows ([remote](remote.md#transport-and-the-auth-breaker)).
-- **The store.** Turns, queued messages, notices and leases are rows ([storage](storage.md)).
+- **The store.** Turns, queued messages and notices are rows ([storage](storage.md)); leases live in the server's memory and end with it.
 
 Everything else a server starts is its child and would die with it. The children that hold work are kept instead.
 
@@ -37,7 +37,7 @@ Durable means reflected in the store or in `owner.json`: a transcript flush with
 
 **Each transcript flush commits the assistant message and the turn's checkpoint together:** the keeper, the offset of the last line applied, and the state the harness needs to go on from there. Committed apart, a successor would apply a line twice or skip one.
 
-When a server starts, every turn still running resumes if its keeper is alive and its checkpoint readable: the harness attaches, skips to the checkpoint's offset, restores its state and continues the same turn, without sending the prompt again. Only a server runs turns and a starting one holds the engine lock, so any lease it finds is a dead server's, and a crashed server's turns resume at once too. Anything else, a dead keeper, a missing or unreadable checkpoint, a harness that cannot resume, falls back to [recovery](agents.md#turns-survive-restarts): a failed turn with Continue or Retry, except that a prompt the agent never received is sent again once on its own. Nothing the agent received is replayed.
+When a server starts, every turn still running resumes if its keeper is alive and its checkpoint readable: the harness attaches, skips to the checkpoint's offset, restores its state and continues the same turn, without sending the prompt again. Leases die with the server that held them, so a crashed server's turns resume at once too. Anything else, a dead keeper, a missing or unreadable checkpoint, a harness that cannot resume, falls back to [recovery](agents.md#turns-survive-restarts): a failed turn with Continue or Retry, except that a prompt the agent never received is sent again once on its own. Nothing the agent received is replayed.
 
 - **A side effect is checkpointed after it happens.** An answer written to an agent (an approval, a file read, a terminal result) is followed by a checkpoint. A successor that resumes before it answers the request again, which an agent ignores; one that never answered would leave the agent waiting forever.
 - **Requests in flight survive.** An agent's request that the checkpoint holds unanswered is answered by the successor; an approval reappears as the same card. orx's own requests still awaiting an answer are in the checkpoint too, so their answers are recognized, and a successor numbers new requests where its predecessor's cannot collide.

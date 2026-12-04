@@ -39,7 +39,7 @@ Credentials stack on top: `/api/internal/` needs a token issued to that agent ([
 
 ## API conventions
 
-Errors are JSON with a message the UI can show. The store is synchronous SQLite, so handlers move file walks, Git, archive building and other slow work onto blocking threads. Work a CLI command could race is coordinated through leases and claims in the store ([storage](storage.md)), because an in-memory lock stops at the process boundary.
+Errors are JSON with a message the UI can show. The store is synchronous SQLite, so handlers move file walks, Git, archive building and other slow work onto blocking threads. Work a CLI command could race reaches the server through its API, which coordinates it with leases and claims it keeps in memory ([storage](storage.md)).
 
 **No request waits on the network for long.** WebKit gives up on a response after a minute of silence, and a closed request must not cancel half-done work. Work that waits on the network, such as opening a shared project or publishing a run, runs as an operation: a request with `background=true` answers at once with an id, and the page polls it for progress and the result. Operations live in memory, so a restart loses them and the poll says to try again.
 
