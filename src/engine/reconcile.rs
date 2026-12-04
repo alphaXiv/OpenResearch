@@ -435,7 +435,7 @@ impl Engine {
                         status: phase.as_str().into(),
                         ..run.clone()
                     };
-                    Some(store.terminal_evidence(&prospective)?)
+                    Some(super::notify::terminal_evidence(&store, &prospective)?)
                 } else {
                     None
                 };
@@ -541,7 +541,13 @@ impl Engine {
 
             let terminal_body = evidence
                 .filter(|_| moved && phase.is_terminal())
-                .map(|evidence| store.render_terminal_notice(&load(&store, run_id)?.0, evidence))
+                .map(|evidence| {
+                    super::notify::render_terminal_notice(
+                        &store,
+                        &load(&store, run_id)?.0,
+                        evidence,
+                    )
+                })
                 .transpose()?;
             let mut chats = Vec::new();
             for chat in store.run_followers(run_id)? {

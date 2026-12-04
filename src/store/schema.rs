@@ -318,7 +318,7 @@ diesel::table! {
 }
 
 diesel::table! {
-    run_jobs (run_id, kind) {
+    run_collections (run_id, kind) {
         run_id -> Text,
         kind -> Text,
         done -> Bool,
@@ -572,9 +572,11 @@ diesel::joinable!(chat_runs -> runs (run_id));
 diesel::joinable!(chat_steer_receipts -> chat_sessions (session_id));
 diesel::joinable!(chat_turns -> chat_sessions (session_id));
 diesel::joinable!(host_roots -> hosts (alias));
+diesel::joinable!(local_experiments -> local_projects (project_id));
 diesel::joinable!(native_invocation_identities -> chat_sessions (session_id));
+diesel::joinable!(overleaf_links -> local_projects (project_id));
 diesel::joinable!(project_env_vars -> local_projects (project_id));
-diesel::joinable!(run_jobs -> runs (run_id));
+diesel::joinable!(run_collections -> runs (run_id));
 diesel::joinable!(run_monitor_events -> runs (run_id));
 diesel::joinable!(run_notices -> chat_sessions (chat_session_id));
 diesel::joinable!(run_notices -> runs (run_id));
@@ -614,7 +616,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     project_env_vars,
     project_moves,
     remote_cleanups,
-    run_jobs,
+    run_collections,
     run_monitor_events,
     run_notices,
     runs,

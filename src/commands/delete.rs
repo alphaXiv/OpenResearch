@@ -234,7 +234,7 @@ impl DeleteTargets {
             databases: if delete_database {
                 let dir = crate::store::data_dir();
                 let legacy = dir.join(crate::store::LEGACY_STORE_FILE);
-                let importing = dir.join(format!("{}.import", crate::store::STORE_FILE));
+                let importing = dir.join(crate::store::IMPORTING_STORE_FILE);
                 let mut databases = Vec::new();
                 for leftover in [legacy, importing] {
                     if leftover

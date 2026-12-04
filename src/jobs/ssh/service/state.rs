@@ -20,11 +20,7 @@ pub(super) fn root() -> PathBuf {
 }
 
 pub(super) fn database() -> Result<Connection> {
-    open_database(&root().join("state.sqlite3"))
-}
-
-fn open_database(path: &std::path::Path) -> Result<Connection> {
-    let db = Connection::open(path)?;
+    let db = Connection::open(root().join("state.sqlite3"))?;
     db.busy_timeout(std::time::Duration::from_secs(5))?;
     db.execute_batch(
         "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
@@ -105,11 +101,8 @@ pub(super) fn retry_at(key: &str) -> Result<i64> {
     )?)
 }
 
-pub(super) fn reserve_attempt(key: &str) -> Result<i64> {
-    reserve_in(&mut database()?, key)
-}
-
-fn reserve_in(db: &mut Connection, key: &str) -> Result<i64> {
+pub(super) fn reserve_attempt(key: &str) -> Result<()> {
+    let mut db = database()?;
     let tx = db.transaction()?;
     let failures: u32 = tx.query_row(
         "SELECT failures FROM connections WHERE id = ?1",
@@ -126,7 +119,7 @@ fn reserve_in(db: &mut Connection, key: &str) -> Result<i64> {
         params![key, next],
     )?;
     tx.commit()?;
-    Ok(next)
+    Ok(())
 }
 
 fn delay_seconds(failures: u32) -> u64 {

@@ -11070,7 +11070,7 @@ async fn process_run_notices(
     }
     store.expire_run_notice_batches(now_ms())?;
     store.retire_unadmitted_flag_wakes(now_ms())?;
-    for run in store.retire_unconfirmed_flag_attachments(None, now_ms())? {
+    for run in store.retire_unconfirmed_flag_wakes(None, now_ms())? {
         crate::commands::up::api_v2::flag_changed(run);
     }
     if let Err(error) = crate::engine::flags::follow_up_flags(&store, now_ms()) {

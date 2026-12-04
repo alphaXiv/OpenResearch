@@ -44,11 +44,15 @@ pub(crate) struct RemoteCleanup {
 
 fn unfinished_collections(
     kind: CollectionKind,
-) -> schema::run_jobs::BoxedQuery<'static, diesel::sqlite::Sqlite> {
-    use schema::run_jobs;
-    run_jobs::table
-        .filter(run_jobs::kind.eq(kind.as_str()))
-        .filter(run_jobs::done.eq(false).or(run_jobs::refold.eq(true)))
+) -> schema::run_collections::BoxedQuery<'static, diesel::sqlite::Sqlite> {
+    use schema::run_collections;
+    run_collections::table
+        .filter(run_collections::kind.eq(kind.as_str()))
+        .filter(
+            run_collections::done
+                .eq(false)
+                .or(run_collections::refold.eq(true)),
+        )
         .into_boxed()
 }
 
@@ -60,7 +64,7 @@ fn backoff(retry_ms: i64, max_ms: i64) -> diesel::expression::SqlLiteral<BigInt>
 }
 
 fn remote_collections_settled(run_id: &'static str) -> String {
-    format!("NOT EXISTS (SELECT 1 FROM run_jobs WHERE run_id = {run_id} AND done = 0)")
+    format!("NOT EXISTS (SELECT 1 FROM run_collections WHERE run_id = {run_id} AND done = 0)")
 }
 
 fn remote_cleanup_eligibility() -> String {
@@ -77,7 +81,7 @@ fn remote_cleanup_eligibility() -> String {
 impl Store {
     pub(crate) fn queue_collections(&self, run_id: &str) -> Result<()> {
         diesel::sql_query(
-            "INSERT INTO run_jobs (run_id, kind, next_attempt_at)
+            "INSERT INTO run_collections (run_id, kind, next_attempt_at)
              SELECT id, ?2, ?3 FROM runs WHERE id = ?1
              UNION ALL SELECT id, ?4, 0 FROM runs WHERE id = ?1
              ON CONFLICT(run_id, kind) DO NOTHING",
@@ -92,7 +96,7 @@ impl Store {
 
     pub(crate) fn finish_collection(&self, run_id: &str, kind: CollectionKind) -> Result<()> {
         diesel::sql_query(
-            "INSERT INTO run_jobs (run_id, kind, done, collected)
+            "INSERT INTO run_collections (run_id, kind, done, collected)
              SELECT id, ?2, 1, ?3 FROM runs WHERE id = ?1
              ON CONFLICT(run_id, kind) DO UPDATE
              SET done = 1, collected = excluded.collected, last_error = NULL",
@@ -106,7 +110,7 @@ impl Store {
 
     pub(crate) fn queue_signal_refolds(&self, experiment: &str) -> Result<()> {
         diesel::sql_query(
-            "INSERT INTO run_jobs (run_id, kind, done, refold)
+            "INSERT INTO run_collections (run_id, kind, done, refold)
              SELECT id, ?2, 1, 1 FROM runs WHERE experiment_id = ?1
                AND status IN ('done', 'failed', 'cancelled', 'lost')
                AND json_type(backend_json, '$.jobId') = 'text'
@@ -124,7 +128,7 @@ impl Store {
         run_id: Option<&str>,
     ) -> Result<()> {
         diesel::sql_query(
-            "UPDATE run_jobs SET next_attempt_at = 0
+            "UPDATE run_collections SET next_attempt_at = 0
              WHERE kind = ?1 AND (done = 0 OR refold = 1) AND (?2 IS NULL OR run_id = ?2)",
         )
         .bind::<Text, _>(kind.as_str())
@@ -139,21 +143,22 @@ impl Store {
         kind: CollectionKind,
         error: Option<&str>,
     ) -> Result<bool> {
-        use schema::run_jobs;
-        let attempts: i64 = diesel::update(run_jobs::table.find((run_id, kind.as_str())))
+        use schema::run_collections;
+        let attempts: i64 = diesel::update(run_collections::table.find((run_id, kind.as_str())))
             .set((
-                run_jobs::attempts.eq(run_jobs::attempts + 1),
-                run_jobs::last_error.eq(error),
-                run_jobs::next_attempt_at.eq(backoff(COLLECTION_RETRY_MS, COLLECTION_MAX_RETRY_MS)),
+                run_collections::attempts.eq(run_collections::attempts + 1),
+                run_collections::last_error.eq(error),
+                run_collections::next_attempt_at
+                    .eq(backoff(COLLECTION_RETRY_MS, COLLECTION_MAX_RETRY_MS)),
             ))
-            .returning(run_jobs::attempts)
+            .returning(run_collections::attempts)
             .get_result(&mut *self.conn())?;
         Ok(attempts >= COLLECTION_FAILED_AFTER)
     }
 
     pub(crate) fn collection_pending(&self, run_id: &str, kind: CollectionKind) -> Result<bool> {
         Ok(diesel::select(diesel::dsl::exists(
-            unfinished_collections(kind).filter(schema::run_jobs::run_id.eq(run_id)),
+            unfinished_collections(kind).filter(schema::run_collections::run_id.eq(run_id)),
         ))
         .get_result(&mut *self.conn())?)
     }
@@ -164,14 +169,14 @@ impl Store {
         due: bool,
         limit: i64,
     ) -> Result<Vec<String>> {
-        use schema::run_jobs;
+        use schema::run_collections;
         let mut jobs = unfinished_collections(kind);
         if due {
-            jobs = jobs.filter(run_jobs::next_attempt_at.le(now_ms()));
+            jobs = jobs.filter(run_collections::next_attempt_at.le(now_ms()));
             if kind == CollectionKind::Signal {
                 jobs = jobs.filter(
-                    run_jobs::refold.eq(true).or(diesel::dsl::sql::<Bool>(
-                        "NOT EXISTS (SELECT 1 FROM run_jobs l WHERE l.run_id = run_jobs.run_id
+                    run_collections::refold.eq(true).or(diesel::dsl::sql::<Bool>(
+                        "NOT EXISTS (SELECT 1 FROM run_collections l WHERE l.run_id = run_collections.run_id
                          AND l.done = 0 AND l.collected = 0 AND l.kind = ",
                     )
                     .bind::<Text, _>(CollectionKind::Log.as_str())
@@ -180,22 +185,22 @@ impl Store {
             }
         }
         Ok(jobs
-            .order(run_jobs::next_attempt_at)
+            .order(run_collections::next_attempt_at)
             .limit(limit)
-            .select(run_jobs::run_id)
+            .select(run_collections::run_id)
             .load(&mut *self.conn())?)
     }
 
     pub(crate) fn signal_refold_ready(&self, run: &str) -> Result<bool> {
         use diesel::dsl::{exists, not};
-        use schema::run_jobs;
-        let refold = run_jobs::table
+        use schema::run_collections;
+        let refold = run_collections::table
             .find((run, CollectionKind::Signal.as_str()))
-            .filter(run_jobs::refold.eq(true));
-        let log_due = run_jobs::table
+            .filter(run_collections::refold.eq(true));
+        let log_due = run_collections::table
             .find((run, CollectionKind::Log.as_str()))
-            .filter(run_jobs::done.eq(false))
-            .filter(run_jobs::next_attempt_at.le(now_ms()));
+            .filter(run_collections::done.eq(false))
+            .filter(run_collections::next_attempt_at.le(now_ms()));
         Ok(diesel::select(exists(refold).and(not(exists(log_due))))
             .get_result(&mut *self.conn())?)
     }
@@ -205,48 +210,48 @@ impl Store {
         run: &str,
         config: &orx_signals::Config,
     ) -> Result<()> {
-        use schema::run_jobs;
+        use schema::run_collections;
         let tx = self.begin_immediate()?;
         if self.run_patterns(run)? == *config {
-            diesel::update(run_jobs::table.find((run, CollectionKind::Signal.as_str())))
-                .set(run_jobs::refold.eq(false))
+            diesel::update(run_collections::table.find((run, CollectionKind::Signal.as_str())))
+                .set(run_collections::refold.eq(false))
                 .execute(&mut *self.conn())?;
         }
         tx.commit()
     }
 
     pub(crate) fn signal_collection_retry_at(&self, run_id: &str) -> Result<Option<i64>> {
-        use schema::run_jobs;
+        use schema::run_collections;
         Ok(unfinished_collections(CollectionKind::Signal)
-            .filter(run_jobs::run_id.eq(run_id))
-            .select(run_jobs::next_attempt_at)
+            .filter(run_collections::run_id.eq(run_id))
+            .select(run_collections::next_attempt_at)
             .first(&mut *self.conn())
             .optional()?)
     }
 
     pub(crate) fn log_output_collected(&self, run_id: &str) -> Result<bool> {
-        use schema::run_jobs;
-        Ok(run_jobs::table
+        use schema::run_collections;
+        Ok(run_collections::table
             .find((run_id, CollectionKind::Log.as_str()))
-            .select(run_jobs::collected)
+            .select(run_collections::collected)
             .first(&mut *self.conn())
             .optional()?
             .unwrap_or(false))
     }
 
     pub(crate) fn checkpoint_log_collection(&self, run_id: &str) -> Result<()> {
-        use schema::run_jobs;
-        diesel::update(run_jobs::table.find((run_id, CollectionKind::Log.as_str())))
-            .set(run_jobs::collected.eq(true))
+        use schema::run_collections;
+        diesel::update(run_collections::table.find((run_id, CollectionKind::Log.as_str())))
+            .set(run_collections::collected.eq(true))
             .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub(crate) fn log_collection(&self, run_id: &str) -> Result<Option<(bool, Option<String>)>> {
-        use schema::run_jobs;
+        use schema::run_collections;
         Ok(unfinished_collections(CollectionKind::Log)
-            .filter(run_jobs::run_id.eq(run_id))
-            .select((run_jobs::attempts, run_jobs::last_error))
+            .filter(run_collections::run_id.eq(run_id))
+            .select((run_collections::attempts, run_collections::last_error))
             .first::<(i64, Option<String>)>(&mut *self.conn())
             .optional()?
             .map(|(attempts, error)| (attempts >= COLLECTION_FAILED_AFTER, error)))

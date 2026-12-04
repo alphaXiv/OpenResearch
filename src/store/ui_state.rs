@@ -1,5 +1,4 @@
 use diesel::prelude::*;
-use diesel::sql_types::Jsonb;
 use serde::{Deserialize, Serialize};
 
 use std::collections::BTreeMap;
@@ -36,7 +35,7 @@ impl RunBannerLevel {
         }
     }
 
-    fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Line => "line",
             Self::Strip => "strip",
@@ -78,6 +77,31 @@ pub struct StoredUiState {
     pub machine_icon: Option<serde_json::Value>,
     #[diesel(deserialize_as = Lossy<BTreeMap<String, String>>)]
     pub machine_names: BTreeMap<String, String>,
+}
+
+#[derive(AsChangeset, Default, PartialEq)]
+#[diesel(table_name = schema::ui_state)]
+pub struct UiStateChanges {
+    pub onboarding_completed: Option<bool>,
+    pub tour_completed: Option<bool>,
+    pub preferred_agent: Option<serde_json::Value>,
+    #[diesel(column_name = workspace_state_json)]
+    pub workspace: Option<serde_json::Value>,
+    pub nested_delegation: Option<bool>,
+    pub opencode_free_models: Option<bool>,
+    pub opencode_review_model: Option<Option<String>>,
+    pub favorite_models: Option<serde_json::Value>,
+    pub hidden_models: Option<serde_json::Value>,
+    pub hidden_agents: Option<serde_json::Value>,
+    pub model_section_order: Option<serde_json::Value>,
+    pub collapsed_model_sections: Option<serde_json::Value>,
+    pub model_sightings: Option<serde_json::Value>,
+    pub run_banner: Option<&'static str>,
+    pub run_watching: Option<bool>,
+    pub seen_nudges: Option<serde_json::Value>,
+    pub status_for_new_chats: Option<bool>,
+    pub machine_icon: Option<Option<serde_json::Value>>,
+    pub machine_names: Option<serde_json::Value>,
 }
 
 impl From<String> for RunBannerLevel {
@@ -134,70 +158,13 @@ impl Store {
         )
     }
 
-    fn update_ui_state<V>(&self, changes: V) -> Result<()>
-    where
-        V: AsChangeset<Target = schema::ui_state::table>,
-        diesel::dsl::Update<diesel::dsl::Find<schema::ui_state::table, i64>, V>:
-            diesel::query_builder::AsQuery
-                + diesel::query_dsl::methods::ExecuteDsl<SqliteConnection>,
-    {
+    pub fn update_ui_state(&self, changes: &UiStateChanges) -> Result<()> {
+        if *changes == UiStateChanges::default() {
+            return Ok(());
+        }
         diesel::update(schema::ui_state::table.find(1))
             .set(changes)
             .execute(&mut *self.conn())?;
         Ok(())
-    }
-
-    pub fn set_run_banner(&self, level: RunBannerLevel) -> Result<()> {
-        self.update_ui_state(schema::ui_state::run_banner.eq(level.as_str()))
-    }
-
-    pub fn set_run_watching(&self, on: bool) -> Result<()> {
-        self.update_ui_state(schema::ui_state::run_watching.eq(on))
-    }
-
-    pub fn set_machine_icon(&self, icon: Option<&serde_json::Value>) -> Result<()> {
-        self.update_ui_state(schema::ui_state::machine_icon.eq(icon))
-    }
-
-    pub fn set_status_for_new_chats(&self, on: bool) -> Result<()> {
-        self.update_ui_state(schema::ui_state::status_for_new_chats.eq(on))
-    }
-
-    pub fn set_onboarding_completed(&self, completed: bool) -> Result<()> {
-        self.update_ui_state(schema::ui_state::onboarding_completed.eq(completed))
-    }
-
-    pub fn set_global_workspace_state(&self, workspace: &GlobalWorkspaceState) -> Result<()> {
-        workspace.validate()?;
-        self.update_ui_state(
-            schema::ui_state::workspace_state_json.eq(serde_json::to_value(workspace)?),
-        )
-    }
-
-    pub fn set_tour_completed(&self, completed: bool) -> Result<()> {
-        self.update_ui_state(schema::ui_state::tour_completed.eq(completed))
-    }
-
-    pub fn set_nested_delegation(&self, allowed: bool) -> Result<()> {
-        self.update_ui_state(schema::ui_state::nested_delegation.eq(allowed))
-    }
-
-    pub fn set_ui_json(&self, column: &'static str, value: &impl Serialize) -> Result<()> {
-        diesel::sql_query(format!("UPDATE ui_state SET {column} = ?1 WHERE id = 1"))
-            .bind::<Jsonb, _>(serde_json::to_value(value)?)
-            .execute(&mut *self.conn())?;
-        Ok(())
-    }
-
-    pub fn set_opencode_review_model(&self, model: Option<&str>) -> Result<()> {
-        self.update_ui_state(schema::ui_state::opencode_review_model.eq(model))
-    }
-
-    pub fn set_opencode_free_models(&self, offered: bool) -> Result<()> {
-        self.update_ui_state(schema::ui_state::opencode_free_models.eq(offered))
-    }
-
-    pub fn set_preferred_agent(&self, selection: &StoredAgentSelection) -> Result<()> {
-        self.update_ui_state(schema::ui_state::preferred_agent.eq(serde_json::to_value(selection)?))
     }
 }

@@ -3,6 +3,7 @@ use diesel::sql_types::{BigInt, Nullable, Text};
 use serde::{Deserialize, Serialize};
 
 use super::chats::TOP_LEVEL_CHATS;
+use super::rows::Lossy;
 use super::{
     now_ms, schema, Store, StoredAgentSelection, StoredChatMessage, StoredChatSession, StoredRun,
 };
@@ -238,10 +239,6 @@ impl Store {
                 Some(id),
             )
             .unwrap_or_default();
-        diesel::delete(
-            schema::overleaf_links::table.filter(schema::overleaf_links::project_id.eq(id)),
-        )
-        .execute(&mut *self.conn())?;
         let chats: Vec<String> = diesel::delete(
             schema::chat_sessions::table.filter(schema::chat_sessions::project_id.eq(id)),
         )
@@ -250,10 +247,6 @@ impl Store {
         self.queue_remote_cleanups("project_id", id, true)?;
         diesel::delete(schema::runs::table.filter(schema::runs::project_id.eq(id)))
             .execute(&mut *self.conn())?;
-        diesel::delete(
-            schema::local_experiments::table.filter(schema::local_experiments::project_id.eq(id)),
-        )
-        .execute(&mut *self.conn())?;
         diesel::delete(schema::local_projects::table.find(id)).execute(&mut *self.conn())?;
         tx.commit()?;
         self.drop_chat_turn_leases(&chats)?;
@@ -462,7 +455,7 @@ impl Store {
 
     pub fn overleaf_link(&self, project_id: &str, tex_path: &str) -> Result<Option<OverleafLink>> {
         use schema::overleaf_links as o;
-        let row: Option<(String, String, String, serde_json::Value, String)> = o::table
+        let row: Option<(String, String, String, Lossy<_>, String)> = o::table
             .find((project_id, tex_path))
             .select((
                 o::overleaf_project_id,
@@ -479,7 +472,7 @@ impl Store {
                 host,
                 head,
                 root,
-                baseline: serde_json::from_value(baseline).unwrap_or_default(),
+                baseline: baseline.0,
             },
         ))
     }
@@ -519,6 +512,17 @@ impl Store {
         use schema::overleaf_links as o;
         diesel::delete(o::table.find((project_id, tex_path))).execute(&mut *self.conn())?;
         Ok(())
+    }
+
+    pub(crate) fn relocate_project_paths(&self, paths: &[(String, String)]) -> Result<()> {
+        use schema::local_projects;
+        let tx = self.begin_immediate()?;
+        for (old, new) in paths {
+            diesel::update(local_projects::table.filter(local_projects::repo_path.eq(old)))
+                .set(local_projects::repo_path.eq(new))
+                .execute(&mut *self.conn())?;
+        }
+        tx.commit()
     }
 }
 

@@ -858,7 +858,7 @@ pub(super) async fn ssh_settings() -> ApiResult {
             host["masterRunning"] = json!(host["host"].as_str().map(master_running));
         }
         let tests: HashMap<String, SshHostTest> = Store::open()
-            .and_then(|s| s.list_ssh_host_tests())
+            .and_then(|s| s.host_tests())
             .unwrap_or_else(|e| {
                 eprintln!("orx up: could not load ssh test history: {e}");
                 Vec::new()
@@ -1251,11 +1251,10 @@ pub(super) async fn probe_ssh_host_preflight(host: String) -> SshHostTest {
 
 pub(super) async fn record_ssh_host_test(test: &SshHostTest) {
     let record = test.clone();
-    if let Err(e) =
-        tokio::task::spawn_blocking(move || Store::open()?.upsert_ssh_host_test(&record))
-            .await
-            .map_err(|e| anyhow!("ssh task failed: {e}"))
-            .and_then(|r| r)
+    if let Err(e) = tokio::task::spawn_blocking(move || Store::open()?.save_host_test(&record))
+        .await
+        .map_err(|e| anyhow!("ssh task failed: {e}"))
+        .and_then(|r| r)
     {
         eprintln!("orx up: could not record ssh test for {}: {e}", test.host);
     }

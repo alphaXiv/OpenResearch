@@ -3,7 +3,6 @@ use diesel::sql_types::{BigInt, Bool, Nullable, Text};
 use diesel::sqlite::Sqlite;
 use diesel::OptionalExtension;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use super::rows::{IdRow, Lossy};
 use super::schema::{
@@ -242,7 +241,7 @@ struct PostRow {
     author_member_id: Option<String>,
     reply_to_post_id: Option<i64>,
     body: String,
-    meta_json: Option<Value>,
+    meta_json: Lossy<Option<SwarmPostMeta>>,
     created_at: i64,
 }
 
@@ -255,9 +254,7 @@ impl From<PostRow> for StoredSwarmPost {
             author_member_id: row.author_member_id,
             reply_to_post_id: row.reply_to_post_id,
             body: row.body,
-            meta: row
-                .meta_json
-                .and_then(|raw| serde_json::from_value::<SwarmPostMeta>(raw).ok()),
+            meta: row.meta_json.0,
             mentions: Vec::new(),
             created_at: row.created_at,
         }

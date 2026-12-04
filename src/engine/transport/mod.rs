@@ -170,7 +170,7 @@ impl Auth {
     pub(crate) fn new(store: &Store, alias: &str) -> Result<Arc<Self>> {
         Ok(Arc::new(Self {
             gate: tokio::sync::Mutex::new(()),
-            state: watch::channel(store.engine_host_auth(alias)?).0,
+            state: watch::channel(store.host_auth(alias)?).0,
         }))
     }
 
@@ -184,7 +184,7 @@ impl Auth {
         self.state.send_if_modified(|current| {
             let mut next = current.clone();
             update(&mut next);
-            result = store.save_engine_host_auth(alias, &next);
+            result = store.save_host_auth(alias, &next);
             if result.is_err() && current.blocked.is_some() && next.blocked.is_none() {
                 return false;
             }
@@ -238,7 +238,7 @@ impl HostConn {
         auth: Arc<Auth>,
     ) -> Result<Self> {
         let mut state = store
-            .engine_root(&config.alias, &config.root)?
+            .host_root(&config.alias, &config.root)?
             .unwrap_or_default();
         let class = auth.state.borrow().class;
         if state.status == Status::Connecting && class.is_none() && !managed(&config.alias) {
@@ -266,7 +266,7 @@ impl HostConn {
             state.cause = Some(cause.clone());
             state.next_retry_ms = None;
         }
-        if let Err(error) = store.save_engine_host(&config.alias, &config.root, &state) {
+        if let Err(error) = store.save_host_root(&config.alias, &config.root, &state) {
             eprintln!(
                 "Host {}: could not persist SSH connection state: {error:#}",
                 config.alias
@@ -418,7 +418,7 @@ impl Actor {
     fn save(&self) {
         if let Err(error) =
             self.store
-                .save_engine_host(&self.config.alias, &self.config.root, &self.state)
+                .save_host_root(&self.config.alias, &self.config.root, &self.state)
         {
             eprintln!(
                 "Host {}: could not persist SSH connection state: {error:#}",
@@ -525,7 +525,7 @@ impl Actor {
         }
         self.state.status = Status::Connecting;
         self.store
-            .save_engine_host(&self.config.alias, &self.config.root, &self.state)?;
+            .save_host_root(&self.config.alias, &self.config.root, &self.state)?;
         self.publish.send_replace(self.state.clone());
         let route = match ssh::route(&self.config).await {
             Ok(route) => route,

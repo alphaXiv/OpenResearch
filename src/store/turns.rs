@@ -892,4 +892,15 @@ impl Store {
             .first(&mut *self.conn())
             .optional()?)
     }
+
+    pub(crate) fn chat_turn_running_from(&self, chat: &str, at: i64) -> Result<bool> {
+        use schema::chat_turns;
+        Ok(diesel::select(diesel::dsl::exists(
+            chat_turns::table
+                .filter(chat_turns::session_id.eq(chat))
+                .filter(chat_turns::created_at.le(at))
+                .filter(chat_turns::state.eq_any(["preparing", "retrying", "running"])),
+        ))
+        .get_result(&mut *self.conn())?)
+    }
 }

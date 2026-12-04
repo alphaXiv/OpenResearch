@@ -23,7 +23,7 @@ pub async fn run(args: crate::ExpRunArgs) -> Result<()> {
 pub(crate) fn estimate(mut args: crate::ExpRunArgs) -> Result<String> {
     let store = &Store::open()?;
     let experiment = crate::local::resolve::resolve_experiment(store, &args.exp_id)?;
-    let settings = store.run_monitor_json(&experiment.id)?;
+    let settings = store.experiment_monitor_settings(&experiment.id)?;
     let plan = view::stored_plan(&experiment.id, settings.as_ref())?;
     let project = crate::local::resolve::resolve_project(store, &experiment.project_id)?;
     let command = crate::local::experiments::effective_run_command(

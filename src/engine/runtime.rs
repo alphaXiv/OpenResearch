@@ -549,7 +549,7 @@ impl Runtime {
         for run_id in store.pending_collections(CollectionKind::Log, false, i64::MAX)? {
             needed.extend(store.get_run(&run_id)?.as_ref().and_then(box_of));
         }
-        retired.extend(store.engine_hosts()?.into_iter().map(|(alias, ..)| alias));
+        retired.extend(store.host_roots()?.into_iter().map(|(alias, ..)| alias));
         retired.retain(|alias| super::transport::managed(alias) && !needed.contains(alias));
         drop(store);
         if retired.is_empty() {
@@ -560,7 +560,7 @@ impl Runtime {
         lock(&self.auth).retain(|alias, _| !retired.contains(alias));
         let store = self.store()?;
         for alias in &retired {
-            store.forget_engine_host(alias)?;
+            store.forget_host_state(alias)?;
         }
         Ok(())
     }

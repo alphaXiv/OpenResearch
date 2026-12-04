@@ -5,6 +5,7 @@ use diesel::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::rows::Lossy;
 use super::schema::runs;
 use super::{Cost, LaunchSpec, Store, TokenUsage};
 use crate::error::Result;
@@ -90,9 +91,9 @@ struct BilledRow {
     #[diesel(sql_type = Nullable<BigInt>)]
     ended_at: Option<i64>,
     #[diesel(sql_type = Nullable<Jsonb>)]
-    price_json: Option<Value>,
+    price_json: Lossy<Option<Quote>>,
     #[diesel(sql_type = Nullable<Jsonb>)]
-    billed_json: Option<Value>,
+    billed_json: Lossy<Option<Cost>>,
 }
 
 #[derive(QueryableByName)]
@@ -222,12 +223,8 @@ impl Store {
                     finished,
                     started_at: row.started_at,
                     ended_at: row.ended_at.filter(|_| finished),
-                    quote: row
-                        .price_json
-                        .and_then(|json| serde_json::from_value(json).ok()),
-                    billed: row
-                        .billed_json
-                        .and_then(|json| serde_json::from_value(json).ok()),
+                    quote: row.price_json.0,
+                    billed: row.billed_json.0,
                 }
             })
             .collect())

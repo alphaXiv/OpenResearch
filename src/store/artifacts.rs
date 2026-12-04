@@ -19,8 +19,6 @@ const SIGNAL_TEMP_SETTLE: Duration = Duration::from_secs(60 * 60);
 
 const SLIMMED_RUN_PATHS: [&[&str]; 2] = [&["repo", ".venv"], &["repo", ".cache", "uv"]];
 
-const TAIL_LOG: (&str, &str) = ("run-logs", ".tail.log");
-
 const RUN_ARTIFACTS: [(&str, &str); 25] = [
     ("local-runs", ""),
     ("run-signals", ".json"),
@@ -34,7 +32,7 @@ const RUN_ARTIFACTS: [(&str, &str); 25] = [
     ("run-logs", ".spool.json.part"),
     ("run-logs", ".log.part"),
     ("run-logs", ".log.part.json"),
-    TAIL_LOG,
+    ("run-logs", ".tail.log"),
     ("run-logs", ".tail.log.part"),
     ("run-logs", ".tail.log.part.json"),
     ("run-logs", ".ranges.json"),
@@ -74,44 +72,6 @@ impl Store {
 
     fn run_artifact_path(&self, (root, suffix): (&str, &str), run_id: &str) -> PathBuf {
         self.data_dir.join(root).join(format!("{run_id}{suffix}"))
-    }
-
-    pub fn recent_log(&self, run_id: &str, bytes: u64) -> Result<String> {
-        use std::io::{Read, Seek, SeekFrom};
-
-        let mut read = Vec::new();
-        let ranges = crate::commands::up::api_v2::kept_ranges(&self.data_dir, run_id)?;
-        let tail = self.run_artifact_path(TAIL_LOG, run_id);
-        let current = if let Some(range) = ranges.iter().max_by_key(|range| range.offset) {
-            let file = std::fs::File::open(&range.file)?;
-            Ok((file, range.file.clone(), range.len))
-        } else if tail.exists() {
-            let file = std::fs::File::open(&tail)?;
-            let size = file.metadata()?.len();
-            Ok((file, tail, size))
-        } else {
-            crate::jobs::ssh::service::logs::open_current(
-                self.run_artifact_path(("run-logs", ".log"), run_id),
-            )
-        };
-        match current {
-            Ok((mut file, _, size)) => {
-                let start = size.saturating_sub(bytes);
-                file.seek(SeekFrom::Start(start))?;
-                read.resize(usize::try_from(size - start)?, 0);
-                file.read_exact(&mut read)?;
-            }
-            Err(error)
-                if error
-                    .downcast_ref::<std::io::Error>()
-                    .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) => {}
-            Err(error) => return Err(error),
-        }
-        let first_character = read
-            .iter()
-            .position(|byte| byte & 0xc0 != 0x80)
-            .unwrap_or(read.len());
-        Ok(String::from_utf8_lossy(&read[first_character..]).into_owned())
     }
 
     pub(super) fn validate_run_artifact_roots(&self) -> Result<()> {

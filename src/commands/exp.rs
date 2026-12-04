@@ -842,8 +842,7 @@ fn checked(report: &serde_json::Value) -> String {
         ));
         return lines.join("\n");
     }
-    let active =
-        !crate::engine::Phase::parse(status).is_some_and(crate::engine::Phase::is_terminal);
+    let active = !crate::store::is_terminal_status(status);
     for block in report["tree"]["blocks"].as_array().into_iter().flatten() {
         if let Some(glob) = block["media"].as_str() {
             let last = block["last"].as_u64().unwrap_or_default() as usize;

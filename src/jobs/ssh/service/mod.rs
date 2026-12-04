@@ -369,12 +369,7 @@ pub(crate) async fn reset_existing_backoff(target: &SshTarget) -> Result<()> {
     if !state::root().join("state.sqlite3").try_exists()? {
         return Ok(());
     }
-    let resolved = state::resolve(target).await?;
-    state::database()?.execute(
-        "UPDATE connections SET failures = 0, next_at = 0, last_error = NULL WHERE id = ?1",
-        [resolved.key],
-    )?;
-    Ok(())
+    state::healthy(&state::resolve(target).await?.key)
 }
 
 #[cfg(windows)]

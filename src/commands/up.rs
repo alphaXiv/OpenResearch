@@ -29,7 +29,7 @@ use crate::local::chat::ChatHost;
 use crate::local::opencode::AgentHost;
 use crate::store::{
     is_terminal_status, now_ms, SshHostTest, Store, StoredAgentSelection, StoredChatSession,
-    StoredRun,
+    StoredRun, UiStateChanges,
 };
 use crate::updates;
 use crate::workspace_state::{GlobalWorkspaceState, WorkspaceState};
@@ -2040,18 +2040,21 @@ async fn complete_onboarding(
         }
         let completion = local::demo::complete_onboarding(selection)?;
         let store = Store::open()?;
-        store.set_preferred_agent(&StoredAgentSelection {
-            profile: completion.selection.profile.clone(),
-            harness: completion.selection.harness.clone(),
-            model: completion.selection.model.clone(),
-            service_tier: None,
-            permission_mode: preferred_permission_mode(
-                &completion.selection.harness,
-                completion.selection.permission_mode.clone(),
-            ),
-            reasoning_level: completion.selection.reasoning_level.clone(),
+        store.update_ui_state(&UiStateChanges {
+            preferred_agent: Some(serde_json::to_value(StoredAgentSelection {
+                profile: completion.selection.profile.clone(),
+                harness: completion.selection.harness.clone(),
+                model: completion.selection.model.clone(),
+                service_tier: None,
+                permission_mode: preferred_permission_mode(
+                    &completion.selection.harness,
+                    completion.selection.permission_mode.clone(),
+                ),
+                reasoning_level: completion.selection.reasoning_level.clone(),
+            })?),
+            onboarding_completed: Some(true),
+            ..Default::default()
         })?;
-        store.set_onboarding_completed(true)?;
         Ok(completion)
     })
     .await
@@ -7466,56 +7469,19 @@ async fn set_ui_state(
         ));
     }
     let switched = req.hidden_agents.is_some();
-    let lists = [
-        (
-            "favorite_models",
-            req.favorite_models.take(),
-            500,
-            200,
-            "Favorite models",
-        ),
-        (
-            "hidden_models",
-            req.hidden_models.take(),
-            2000,
-            200,
-            "Hidden models",
-        ),
-        (
-            "hidden_agents",
-            req.hidden_agents.take(),
-            2000,
-            200,
-            "Hidden agents",
-        ),
-        (
-            "model_section_order",
-            req.model_section_order.take(),
-            200,
-            80,
-            "Model sections",
-        ),
-        (
-            "collapsed_model_sections",
-            req.collapsed_model_sections.take(),
-            200,
-            80,
-            "Collapsed sections",
-        ),
-        (
-            "seen_nudges",
-            req.seen_nudges.take(),
-            200,
-            64,
-            "Seen nudges",
-        ),
-    ];
-    for (_, list, entries, chars, name) in &lists {
+    for (list, entries, chars, name) in [
+        (&req.favorite_models, 500, 200, "Favorite models"),
+        (&req.hidden_models, 2000, 200, "Hidden models"),
+        (&req.hidden_agents, 2000, 200, "Hidden agents"),
+        (&req.model_section_order, 200, 80, "Model sections"),
+        (&req.collapsed_model_sections, 200, 80, "Collapsed sections"),
+        (&req.seen_nudges, 200, 64, "Seen nudges"),
+    ] {
         if list.as_ref().is_some_and(|list| {
-            list.len() > *entries
+            list.len() > entries
                 || list
                     .iter()
-                    .any(|item| item.trim().is_empty() || item.len() > *chars)
+                    .any(|item| item.trim().is_empty() || item.len() > chars)
         }) {
             return Err(bad_request(format!(
                 "{name} must be up to {entries} names of up to {chars} characters"
@@ -7537,49 +7503,29 @@ async fn set_ui_state(
             .preferred_agent
             .map(stored_agent_selection)
             .transpose()?;
-        if let Some(completed) = req.tour_completed {
-            store.set_tour_completed(completed)?;
-        }
-        if let Some(selection) = selection {
-            store.set_preferred_agent(&selection)?;
-        }
-        if let Some(allowed) = req.nested_delegation {
-            store.set_nested_delegation(allowed)?;
-        }
-        if let Some(offered) = req.opencode_free_models {
-            store.set_opencode_free_models(offered)?;
-        }
-        if let Some(model) = &review_model {
-            store.set_opencode_review_model(
-                Some(model.as_str()).filter(|model| !model.is_empty()),
-            )?;
-        }
-        for (column, list, ..) in lists {
-            if let Some(list) = list {
-                store.set_ui_json(column, &list)?;
-            }
-        }
-        if let Some(sightings) = &req.model_sightings {
-            store.set_ui_json("model_sightings", sightings)?;
-        }
-        if let Some(workspace) = req.workspace {
-            store.set_global_workspace_state(&workspace)?;
-        }
-        if let Some(level) = run_banner {
-            store.set_run_banner(level)?;
-        }
-        if let Some(on) = req.run_watching {
-            store.set_run_watching(on)?;
-        }
-        if let Some(on) = req.status_for_new_chats {
-            store.set_status_for_new_chats(on)?;
-        }
-        if let Some(icon) = &req.machine_icon {
-            store.set_machine_icon(icon.as_ref())?;
-        }
-        if let Some(names) = &req.machine_names {
-            store.set_ui_json("machine_names", names)?;
-        }
+        let list = |list: Option<Vec<String>>| list.map(serde_json::to_value).transpose();
+        store.update_ui_state(&UiStateChanges {
+            onboarding_completed: None,
+            tour_completed: req.tour_completed,
+            preferred_agent: selection.map(serde_json::to_value).transpose()?,
+            workspace: req.workspace.map(serde_json::to_value).transpose()?,
+            nested_delegation: req.nested_delegation,
+            opencode_free_models: req.opencode_free_models,
+            opencode_review_model: review_model
+                .map(|model| Some(model).filter(|model| !model.is_empty())),
+            favorite_models: list(req.favorite_models)?,
+            hidden_models: list(req.hidden_models)?,
+            hidden_agents: list(req.hidden_agents)?,
+            model_section_order: list(req.model_section_order)?,
+            collapsed_model_sections: list(req.collapsed_model_sections)?,
+            model_sightings: req.model_sightings,
+            run_banner: run_banner.map(crate::store::RunBannerLevel::as_str),
+            run_watching: req.run_watching,
+            seen_nudges: list(req.seen_nudges)?,
+            status_for_new_chats: req.status_for_new_chats,
+            machine_icon: req.machine_icon,
+            machine_names: req.machine_names.map(serde_json::to_value).transpose()?,
+        })?;
         Ok(Json(json!(store.ui_state()?)))
     })
     .await
@@ -12168,7 +12114,7 @@ fn run_events(
     };
     let mut out = Vec::new();
     if event.is_none() {
-        for (alias, root, state) in store.engine_hosts()? {
+        for (alias, root, state) in store.host_roots()? {
             out.push(json_event(
                 "host.updated",
                 &api_v2::host_view(store, &alias, &root, &state)?,

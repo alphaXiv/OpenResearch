@@ -2,7 +2,7 @@ use super::rows::{Exists, IdRow, Lossy};
 use super::schema::{
     chat_sessions, runs, ui_state, watch_auth_refusals, watch_counts, watch_look_runs, watch_looks,
 };
-use super::{NewFlag, Raise, Store, StoredRun};
+use super::{NewFlag, Raise, Store};
 use crate::error::{anyhow, Result};
 use crate::local::harness::OneShotUsage;
 use diesel::prelude::*;
@@ -483,29 +483,6 @@ impl Store {
         .bind::<Text, _>(ident)
         .execute(&mut *self.conn())?;
         Ok(())
-    }
-
-    pub(crate) fn runs_ended_since(&self, since: i64) -> Result<Vec<StoredRun>> {
-        let rows = runs::table
-            .filter(runs::ended_at.ge(since))
-            .order(runs::ended_at.desc())
-            .limit(256)
-            .select(StoredRun::as_select())
-            .load(&mut *self.conn())?;
-        Ok(rows)
-    }
-
-    pub(crate) fn run_followers(&self, run_id: &str) -> Result<Vec<String>> {
-        let rows = diesel::sql_query(
-            "SELECT chat_session_id AS id FROM (
-                 SELECT chat_session_id, 0 AS at FROM runs WHERE id = ?1 AND chat_session_id IS NOT NULL
-                 UNION ALL SELECT chat_session_id, subscribed_at FROM chat_runs
-                     WHERE run_id = ?1 AND subscribed_at IS NOT NULL)
-             GROUP BY chat_session_id ORDER BY MIN(at), chat_session_id",
-        )
-        .bind::<Text, _>(run_id)
-        .load::<IdRow>(&mut *self.conn())?;
-        Ok(rows.into_iter().map(|row| row.id).collect())
     }
 
     pub(crate) fn run_watch_terminal_done(&self, run_id: &str) -> Result<bool> {

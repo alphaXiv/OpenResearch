@@ -361,7 +361,7 @@ pub(crate) fn notices_queued(chats: Vec<String>) {
 }
 
 pub(crate) fn flag_turn_changed(store: &Store, turn_id: &str) {
-    match store.flag_notice_runs_for_turn(turn_id) {
+    match store.flag_wake_runs_for_turn(turn_id) {
         Ok(runs) => runs.into_iter().for_each(flag_changed),
         Err(error) => eprintln!("orx up: could not refresh flags for turn {turn_id}: {error:#}"),
     }
@@ -685,7 +685,7 @@ async fn wake(
             if !crate::store::is_terminal_status(&run.status) {
                 "scheduled"
             } else {
-                let body = store.terminal_notice_body(&run)?;
+                let body = crate::engine::notify::terminal_notice_body(&store, &run)?;
                 let terminal = crate::store::TERMINAL;
                 if store.insert_run_notice(&run.id, session_id, terminal, terminal, &body, now)? {
                     notices_queued(vec![session_id.to_owned()]);
@@ -970,7 +970,7 @@ fn plan_choice(
     if flags::settled(flag) {
         return Err(ApiError(StatusCode::CONFLICT, settled(run, flag)));
     }
-    if choice == "stop" && Phase::parse(&run.status).is_some_and(Phase::is_terminal) {
+    if choice == "stop" && crate::store::is_terminal_status(&run.status) {
         return Err(ApiError(
             StatusCode::CONFLICT,
             format!(
@@ -1065,7 +1065,7 @@ fn abandon_run(api: &Api, id: &str) -> ApiResult<()> {
     };
 
     let run = api.run(id)?;
-    if Phase::parse(&run.status).is_some_and(Phase::is_terminal) {
+    if crate::store::is_terminal_status(&run.status) {
         return Err(ended(&run));
     }
     let contact = api
@@ -1097,7 +1097,7 @@ pub(crate) fn host_view(
     state: &crate::engine::transport::HostState,
 ) -> Result<Value> {
     use crate::engine::transport::{HostClass, Status};
-    let class = store.engine_host_auth(alias)?.class;
+    let class = store.host_auth(alias)?.class;
     Ok(json!({
         "alias": alias, "root": root,
         "status": match state.status { Status::Idle => "idle", Status::Connecting => "connecting", Status::Live => "live", Status::Backoff => "backoff", Status::NeedsAuth => "needs_auth" },
@@ -1113,7 +1113,7 @@ async fn dashboard_pending_work(State(api): State<Arc<Api>>) -> super::ApiResult
 async fn hosts(State(api): State<Arc<Api>>) -> ApiResult<Json<Value>> {
     let store = api.store();
     let hosts: Result<Vec<_>> = store
-        .engine_hosts()?
+        .host_roots()?
         .into_iter()
         .map(|(alias, root, state)| host_view(&store, &alias, &root, &state))
         .collect();
@@ -1129,7 +1129,7 @@ async fn retry_host(
     if states.is_empty() {
         return Err(ApiError(StatusCode::NOT_FOUND, "Host not in use".into()));
     }
-    let key = api.store().engine_host_auth(&alias)?.class == Some(HostClass::Key);
+    let key = api.store().host_auth(&alias)?.class == Some(HostClass::Key);
     if states.iter().any(|(_, state)| {
         !matches!(state.status, Status::Live | Status::Connecting)
             && (state.status == Status::NeedsAuth || !key)
@@ -1150,7 +1150,7 @@ async fn retry_host(
 
 async fn cleanup(State(api): State<Arc<Api>>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     let run = api.run(&id)?;
-    if !Phase::parse(&run.status).is_some_and(Phase::is_terminal) {
+    if !crate::store::is_terminal_status(&run.status) {
         return Err(ApiError(
             StatusCode::CONFLICT,
             "Cleanup requires a finished run".into(),
@@ -1473,7 +1473,7 @@ fn save_view(
     body: ViewBody,
 ) -> std::result::Result<Value, crate::engine::view::Refusal> {
     let store = api.store();
-    let current = crate::engine::view::etag(store.run_monitor_json(id)?.as_ref());
+    let current = crate::engine::view::etag(store.experiment_monitor_settings(id)?.as_ref());
     let source = crate::engine::view::Source {
         file: body.file.as_deref(),
         patterns: body.pattern_file.as_deref(),
@@ -1533,7 +1533,7 @@ async fn edit_chart(
             let run = store
                 .get_run(&id)?
                 .ok_or_else(|| Refusal::Missing(format!("Run {id} not found.")))?;
-            let raw = store.run_monitor_json(&run.experiment_id)?;
+            let raw = store.experiment_monitor_settings(&run.experiment_id)?;
             let matches = match view::stored(raw.as_ref()) {
                 Some(markup) => !body.is_default && markup == body.markup,
                 None if body.is_default => {
@@ -1654,7 +1654,7 @@ async fn inspect_view(api: Arc<Api>, id: String, body: CheckBody, show: bool) ->
         let list = match &given.patterns {
             Some(list) => list.clone(),
             None => {
-                let raw = store.run_monitor_json(&row.experiment_id)?;
+                let raw = store.experiment_monitor_settings(&row.experiment_id)?;
                 json!(
                     crate::engine::view::stored_patterns(&row.experiment_id, raw.as_ref())?
                         .patterns
@@ -1716,7 +1716,7 @@ async fn inspect_view(api: Arc<Api>, id: String, body: CheckBody, show: bool) ->
         if show {
             let run = store.get_run(&id)?
                 .ok_or_else(|| Refusal::Missing(format!("Run {id} not found.")))?;
-            let raw = store.run_monitor_json(&run.experiment_id)?;
+            let raw = store.experiment_monitor_settings(&run.experiment_id)?;
             let (projection, monitor) = crate::engine::monitor::monitor(&store, &run)?;
 
             let kept = if projection.snapshot().is_none() {
@@ -1735,7 +1735,7 @@ async fn inspect_view(api: Arc<Api>, id: String, body: CheckBody, show: bool) ->
                 } else { return true; }
                 false
             });
-            if store.run_monitor_json(&run.experiment_id)? != raw {
+            if store.experiment_monitor_settings(&run.experiment_id)? != raw {
                 return Err(Refusal::Changed(format!("The view changed while reading it. Run `orx exp view show {id}` again.")));
             }
             let text = crate::engine::view::shown(
@@ -1882,7 +1882,7 @@ async fn read_log(
         ));
     }
     let run = api.run(id)?;
-    let terminal = Phase::parse(&run.status).is_some_and(Phase::is_terminal)
+    let terminal = crate::store::is_terminal_status(&run.status)
         && !api
             .store()
             .collection_pending(id, crate::store::CollectionKind::Log)?;
@@ -2038,16 +2038,16 @@ async fn events(
     };
     let completed: HashSet<_> = rows
         .iter()
-        .filter(|run| Phase::parse(&run.status).is_some_and(Phase::is_terminal))
+        .filter(|run| crate::store::is_terminal_status(&run.status))
         .map(|run| run.id.clone())
         .collect();
     let initial = if filter.wait && filter.project.is_some() && filter.experiment.is_none() {
         rows.iter()
-            .all(|run| Phase::parse(&run.status).is_some_and(Phase::is_terminal))
+            .all(|run| crate::store::is_terminal_status(&run.status))
             .then(|| json!({"drained":true}))
     } else if filter.wait {
         rows.first()
-            .filter(|run| Phase::parse(&run.status).is_some_and(Phase::is_terminal))
+            .filter(|run| crate::store::is_terminal_status(&run.status))
             .map(|run| api.view(run))
             .transpose()?
     } else if filter.run.is_some() {
@@ -2143,7 +2143,7 @@ async fn events(
                             filter.rows(api).and_then(|rows| {
                                 rows.iter()
                                     .find(|run| {
-                                        Phase::parse(&run.status).is_some_and(Phase::is_terminal)
+                                        crate::store::is_terminal_status(&run.status)
                                             && !completed.contains(&run.id)
                                     })
                                     .map(|run| api.view(run))
@@ -2157,8 +2157,9 @@ async fn events(
                 match result {
                     Ok(Some(value)) => {
                         let done = filter.wait
-                            && Phase::parse(value["status"].as_str().unwrap_or_default())
-                                .is_some_and(Phase::is_terminal);
+                            && crate::store::is_terminal_status(
+                                value["status"].as_str().unwrap_or_default(),
+                            );
                         return Some((
                             Ok(Event::default().event("run").data(value.to_string())),
                             (subscription, receiver, filter, None, done, completed),

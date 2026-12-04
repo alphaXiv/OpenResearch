@@ -1,4 +1,5 @@
 use diesel::prelude::*;
+use diesel::upsert::excluded;
 use serde::Serialize;
 
 use super::{now_ms, schema, Store};
@@ -32,7 +33,7 @@ impl Store {
             ))
             .on_conflict((host_roots::alias, host_roots::root))
             .do_update()
-            .set(host_roots::sweep_due_at.eq(due_at))
+            .set(host_roots::sweep_due_at.eq(excluded(host_roots::sweep_due_at)))
             .execute(&mut *self.conn())?;
         tx.commit()
     }
@@ -58,25 +59,31 @@ impl Store {
         tx.commit()
     }
 
-    pub fn upsert_ssh_host_test(&self, t: &SshHostTest) -> Result<()> {
+    pub fn save_host_test(&self, t: &SshHostTest) -> Result<()> {
         use schema::hosts as h;
-        let test = (
-            h::reachable.eq(t.reachable),
-            h::tools_found.eq(t.tools_found),
-            h::missing_tools.eq(serde_json::to_value(&t.missing_tools)?),
-            h::test_error.eq(t.error.as_deref()),
-            h::tested_at.eq(t.tested_at),
-        );
         diesel::insert_into(h::table)
-            .values((h::alias.eq(&t.host), test.clone()))
+            .values((
+                h::alias.eq(&t.host),
+                h::reachable.eq(t.reachable),
+                h::tools_found.eq(t.tools_found),
+                h::missing_tools.eq(serde_json::to_value(&t.missing_tools)?),
+                h::test_error.eq(t.error.as_deref()),
+                h::tested_at.eq(t.tested_at),
+            ))
             .on_conflict(h::alias)
             .do_update()
-            .set(test)
+            .set((
+                h::reachable.eq(excluded(h::reachable)),
+                h::tools_found.eq(excluded(h::tools_found)),
+                h::missing_tools.eq(excluded(h::missing_tools)),
+                h::test_error.eq(excluded(h::test_error)),
+                h::tested_at.eq(excluded(h::tested_at)),
+            ))
             .execute(&mut *self.conn())?;
         Ok(())
     }
 
-    pub fn list_ssh_host_tests(&self) -> Result<Vec<SshHostTest>> {
+    pub fn host_tests(&self) -> Result<Vec<SshHostTest>> {
         use schema::hosts as h;
         let rows: Vec<(String, bool, bool, serde_json::Value, Option<String>, i64)> = h::table
             .filter(h::tested_at.is_not_null())
@@ -107,10 +114,7 @@ impl Store {
             .collect()
     }
 
-    pub(crate) fn engine_host_auth(
-        &self,
-        alias: &str,
-    ) -> Result<crate::engine::transport::AuthState> {
+    pub(crate) fn host_auth(&self, alias: &str) -> Result<crate::engine::transport::AuthState> {
         use schema::hosts as h;
         let auth: Option<Option<serde_json::Value>> = h::table
             .find(alias)
@@ -124,18 +128,17 @@ impl Store {
             .unwrap_or_default())
     }
 
-    pub(crate) fn save_engine_host_auth(
+    pub(crate) fn save_host_auth(
         &self,
         alias: &str,
         state: &crate::engine::transport::AuthState,
     ) -> Result<()> {
         use schema::hosts as h;
-        let auth = h::auth.eq(serde_json::to_value(state)?);
         diesel::insert_into(h::table)
-            .values((h::alias.eq(alias), auth.clone()))
+            .values((h::alias.eq(alias), h::auth.eq(serde_json::to_value(state)?)))
             .on_conflict(h::alias)
             .do_update()
-            .set(auth)
+            .set(h::auth.eq(excluded(h::auth)))
             .execute(&mut *self.conn())?;
         Ok(())
     }
@@ -169,9 +172,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn engine_hosts(
-        &self,
-    ) -> Result<Vec<(String, String, crate::engine::transport::HostState)>> {
+    pub fn host_roots(&self) -> Result<Vec<(String, String, crate::engine::transport::HostState)>> {
         use crate::engine::transport::{AuthState, HostState, Status};
         use schema::{host_roots as r, hosts as h};
         let rows: Vec<(String, String, serde_json::Value, Option<serde_json::Value>)> = r::table
@@ -195,7 +196,7 @@ impl Store {
             .collect()
     }
 
-    pub(crate) fn engine_root(
+    pub(crate) fn host_root(
         &self,
         alias: &str,
         root: &str,
@@ -209,14 +210,13 @@ impl Store {
         Ok(state.flatten().map(serde_json::from_value).transpose()?)
     }
 
-    pub fn save_engine_host(
+    pub fn save_host_root(
         &self,
         alias: &str,
         root: &str,
         state: &crate::engine::transport::HostState,
     ) -> Result<()> {
         use crate::engine::transport::Status;
-        use diesel::upsert::excluded;
         use schema::host_roots as r;
         let mut state = state.clone();
         if state.status == Status::NeedsAuth {
@@ -235,7 +235,7 @@ impl Store {
         tx.commit()
     }
 
-    pub(crate) fn forget_engine_host(&self, alias: &str) -> Result<()> {
+    pub(crate) fn forget_host_state(&self, alias: &str) -> Result<()> {
         use schema::{host_roots as r, hosts as h};
         let tx = self.begin_immediate()?;
         diesel::update(r::table.filter(r::alias.eq(alias)))

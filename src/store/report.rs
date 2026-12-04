@@ -1,7 +1,5 @@
 use super::rows::IdRow;
-use super::schema::{
-    chat_report_notes, chat_report_versions, chat_reports, chat_turns, run_notices,
-};
+use super::schema::{chat_report_notes, chat_report_versions, chat_reports, run_notices};
 use super::{Store, StoredRun};
 use crate::error::Result;
 use diesel::prelude::*;
@@ -247,16 +245,6 @@ impl Store {
             )
             .select(chat_reports::chat_session_id)
             .load(&mut *self.conn())?)
-    }
-
-    pub(crate) fn chat_turn_running_from(&self, chat: &str, at: i64) -> Result<bool> {
-        Ok(diesel::select(diesel::dsl::exists(
-            chat_turns::table
-                .filter(chat_turns::session_id.eq(chat))
-                .filter(chat_turns::created_at.le(at))
-                .filter(chat_turns::state.eq_any(["preparing", "retrying", "running"])),
-        ))
-        .get_result(&mut *self.conn())?)
     }
 
     pub(crate) fn finish_chat_report(

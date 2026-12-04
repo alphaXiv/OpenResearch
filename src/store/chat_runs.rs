@@ -1,6 +1,7 @@
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Jsonb, Nullable, Text};
 
+use super::rows::IdRow;
 use super::{is_terminal_status, schema, Contact, Store, StoredRun};
 use crate::error::Result;
 
@@ -158,6 +159,19 @@ impl Store {
         .execute(&mut *self.conn())?;
         Ok(())
     }
+
+    pub(crate) fn run_followers(&self, run_id: &str) -> Result<Vec<String>> {
+        let rows = diesel::sql_query(
+            "SELECT chat_session_id AS id FROM (
+                 SELECT chat_session_id, 0 AS at FROM runs WHERE id = ?1 AND chat_session_id IS NOT NULL
+                 UNION ALL SELECT chat_session_id, subscribed_at FROM chat_runs
+                     WHERE run_id = ?1 AND subscribed_at IS NOT NULL)
+             GROUP BY chat_session_id ORDER BY MIN(at), chat_session_id",
+        )
+        .bind::<Text, _>(run_id)
+        .load::<IdRow>(&mut *self.conn())?;
+        Ok(rows.into_iter().map(|row| row.id).collect())
+    }
 }
 
 fn shown_runs_sql() -> String {
@@ -209,7 +223,9 @@ fn shown_runs_sql() -> String {
              SELECT s.chat, r.id FROM shown s
              JOIN runs o ON o.id = s.run AND o.chat_session_id = s.chat
              JOIN runs r ON r.chat_session_id = s.chat AND r.id != o.id
-                         AND r.created_at >= {launched_o}
+                         AND r.created_at >= (SELECT MAX(t.created_at) FROM chat_turns t
+                                              WHERE t.session_id = s.chat
+                                                AND t.created_at <= o.created_at)
                          AND r.created_at < COALESCE(
                              (SELECT MIN(t.created_at) FROM chat_turns t
                               WHERE t.session_id = s.chat AND t.created_at > o.created_at),
@@ -232,7 +248,6 @@ fn shown_runs_sql() -> String {
          ORDER BY a.chat, r.id",
         kept_in_a = kept("r", "a.chat"),
         kept_in_s = kept("r", "s.chat"),
-        launched_o = launched_in("s.chat", "o"),
     )
 }
 
@@ -257,12 +272,5 @@ fn kept(run: &str, chat: &str) -> String {
                             AND {newer_followed}))",
         followed = followed(run, chat),
         newer_followed = followed("newer", chat),
-    )
-}
-
-fn launched_in(chat: &str, run: &str) -> String {
-    format!(
-        "(SELECT MAX(t.created_at) FROM chat_turns t
-          WHERE t.session_id = {chat} AND t.created_at <= {run}.created_at)"
     )
 }

@@ -17,6 +17,7 @@ use super::{data_dir, import};
 use crate::error::{anyhow, bail, Context, Result};
 
 pub(crate) const STORE_FILE: &str = "store.db";
+pub(crate) const IMPORTING_STORE_FILE: &str = "store.db.import";
 pub(crate) const LEGACY_STORE_FILE: &str = "orx.db";
 const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 
@@ -241,17 +242,6 @@ impl Store {
             store: self,
             open: true,
         })
-    }
-
-    pub(crate) fn relocate_project_paths(&self, paths: &[(String, String)]) -> Result<()> {
-        use super::schema::local_projects;
-        let tx = self.begin_immediate()?;
-        for (old, new) in paths {
-            diesel::update(local_projects::table.filter(local_projects::repo_path.eq(old)))
-                .set(local_projects::repo_path.eq(new))
-                .execute(&mut *self.conn())?;
-        }
-        tx.commit()
     }
 
     pub fn checkpoint(&self) -> Result<()> {

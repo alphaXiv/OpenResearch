@@ -40,16 +40,16 @@ pub(crate) use data_dir::{
 pub use data_dir::{data_dir, data_dir_source, default_data_dir, human_bytes, DataDirSource};
 pub(crate) use env::ProjectEnvVar;
 pub(crate) use flags::{
-    flag_ask_dedupe, Chosen, FlagChoice, FlagEvent, FlagNotice, NewFlag, Raise,
+    flag_ask_dedupe, Chosen, FlagChoice, FlagEvent, FlagWake, NewFlag, Raise,
     FLAG_DELIVERY_UNCONFIRMED, WATCH_FLAG,
 };
 pub use hosts::SshHostTest;
-pub(crate) use import::remove_with_sidecars;
+pub(crate) use import::{not_a_database, remove_with_sidecars};
 pub(crate) use leases::CHAT_TURN_LEASE_TTL;
-pub use notices::{last_error, RunNotice, ATTENTION, NOTIFY, RECOVERED, TERMINAL};
+pub use notices::{RunNotice, ATTENTION, NOTIFY, RECOVERED, TERMINAL};
 pub(crate) use notices::{INCOMPLETE_SIGNAL_NOTICE, SIGNAL_AVAILABILITY_PREFIX};
 pub use open::Store;
-pub(crate) use open::{is_db_locked, LEGACY_STORE_FILE, STORE_FILE};
+pub(crate) use open::{is_db_locked, IMPORTING_STORE_FILE, LEGACY_STORE_FILE, STORE_FILE};
 pub use projects::{ComputeDefault, OverleafLink, ProjectSettings, SlurmDefaults};
 pub(crate) use report::{ChatReport, ReportOutcome, ReportTaken};
 pub use runs::{
@@ -67,15 +67,9 @@ pub use turns::{
     ChatTurnAdmission, StoredChatMessage, StoredChatTurn, StoredQueuedChatMessage,
     StoredTurnCheckpoint, TurnCheckpointWrite,
 };
-pub use ui_state::{RunBannerLevel, StoredAgentSelection, StoredUiState};
+pub use ui_state::{RunBannerLevel, StoredAgentSelection, StoredUiState, UiStateChanges};
 pub(crate) use usage_limits::UsageLimit;
 pub(crate) use watch::{LookResult, WatchCount, WatchLook, WatchLookRun};
-
-use diesel::sql_types::BigInt;
-
-fn bumped_updated_at() -> diesel::expression::SqlLiteral<BigInt> {
-    diesel::dsl::sql(&format!("MAX(updated_at + 1, {})", now_ms()))
-}
 
 pub fn now_ms() -> i64 {
     std::time::SystemTime::now()

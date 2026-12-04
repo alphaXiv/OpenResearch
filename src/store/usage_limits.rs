@@ -1,4 +1,5 @@
 use diesel::prelude::*;
+use diesel::sql_types::{Nullable, Text};
 use diesel::OptionalExtension;
 use serde::Serialize;
 
@@ -6,34 +7,19 @@ use super::schema::{chat_sessions, usage_limits};
 use super::{now_ms, Store};
 use crate::error::Result;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Queryable, Selectable)]
+#[diesel(table_name = usage_limits, check_for_backend(diesel::sqlite::Sqlite))]
 #[serde(rename_all = "camelCase")]
 pub struct UsageLimit {
     pub harness: String,
+    #[diesel(
+        select_expression = diesel::dsl::sql::<Nullable<Text>>("NULLIF(profile, '')"),
+        select_expression_type = diesel::expression::SqlLiteral<Nullable<Text>>,
+    )]
     pub profile: Option<String>,
     pub reset_at: i64,
     #[serde(skip)]
     pub since: i64,
-}
-
-#[derive(Queryable, Selectable)]
-#[diesel(table_name = usage_limits, check_for_backend(diesel::sqlite::Sqlite))]
-struct UsageLimitRow {
-    harness: String,
-    profile: String,
-    reset_at: i64,
-    since: i64,
-}
-
-impl From<UsageLimitRow> for UsageLimit {
-    fn from(row: UsageLimitRow) -> Self {
-        Self {
-            harness: row.harness,
-            profile: (!row.profile.is_empty()).then_some(row.profile),
-            reset_at: row.reset_at,
-            since: row.since,
-        }
-    }
 }
 
 impl Store {
@@ -72,27 +58,24 @@ impl Store {
             limit = limit.filter(usage_limits::reset_at.eq(reset_at));
         }
         Ok(limit
-            .returning(UsageLimitRow::as_returning())
+            .returning(UsageLimit::as_returning())
             .get_result(&mut *self.conn())
-            .optional()?
-            .map(UsageLimit::from))
+            .optional()?)
     }
 
     pub fn usage_limits(&self) -> Result<Vec<UsageLimit>> {
-        let rows = usage_limits::table
+        Ok(usage_limits::table
             .order(usage_limits::reset_at)
-            .select(UsageLimitRow::as_select())
-            .load(&mut *self.conn())?;
-        Ok(rows.into_iter().map(UsageLimit::from).collect())
+            .select(UsageLimit::as_select())
+            .load(&mut *self.conn())?)
     }
 
     pub fn usage_limit(&self, harness: &str, profile: Option<&str>) -> Result<Option<UsageLimit>> {
         Ok(usage_limits::table
             .find((harness, profile.unwrap_or_default()))
-            .select(UsageLimitRow::as_select())
+            .select(UsageLimit::as_select())
             .first(&mut *self.conn())
-            .optional()?
-            .map(UsageLimit::from))
+            .optional()?)
     }
 
     pub fn set_chat_limit_timer_stopped(&self, session_id: &str, stopped: bool) -> Result<()> {

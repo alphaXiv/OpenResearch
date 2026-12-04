@@ -650,10 +650,7 @@ impl Store {
         .bind::<Jsonb, _>(json)
         .bind::<BigInt, _>(now_ms())
         .execute(&mut *self.conn())?;
-        if changed == 1
-            && crate::engine::Phase::parse(&run.status)
-                .is_some_and(crate::engine::Phase::is_terminal)
-        {
+        if changed == 1 && is_terminal_status(&run.status) {
             self.queue_collections(run_id)?;
         }
         tx.commit()?;
@@ -734,7 +731,7 @@ impl Store {
         stop: Option<(&str, &StopContext)>,
         fresh: impl FnOnce(Option<&serde_json::Value>) -> Result<bool>,
     ) -> Result<Option<i64>> {
-        let settings = self.run_monitor_json(&run.experiment_id)?;
+        let settings = self.experiment_monitor_settings(&run.experiment_id)?;
         if !fresh(settings.as_ref())? {
             return Ok(None);
         }
@@ -756,7 +753,7 @@ impl Store {
             .map(serde_json::from_value::<Contact>)
             .transpose()?
             .is_some_and(|contact| contact != Contact::Live)
-            || self.run_monitor_json(&run.experiment_id)? != settings
+            || self.experiment_monitor_settings(&run.experiment_id)? != settings
         {
             return Ok(None);
         }
@@ -792,6 +789,17 @@ impl Store {
             .map_err(|e| anyhow!("Run {run_id}'s record of who stopped it is unreadable: {e}"))?;
         stop.at = at.with_context(|| format!("Run {run_id}'s stop has no acceptance time"))?;
         Ok(Some(stop))
+    }
+
+    pub(crate) fn runs_ended_since(&self, since: i64) -> Result<Vec<StoredRun>> {
+        use schema::runs;
+        let rows = runs::table
+            .filter(runs::ended_at.ge(since))
+            .order(runs::ended_at.desc())
+            .limit(256)
+            .select(StoredRun::as_select())
+            .load(&mut *self.conn())?;
+        Ok(rows)
     }
 }
 

@@ -195,7 +195,7 @@ impl Lifecycle {
             state: state_word,
             retry_at: store.signal_collection_retry_at(&row.id)?,
             slug,
-            settings: store.run_monitor_json(&row.experiment_id)?,
+            settings: store.experiment_monitor_settings(&row.experiment_id)?,
             parent,
             earlier,
             log_error: run.log_error,
@@ -987,7 +987,7 @@ fn evaluate(
     let parent_ended = life
         .parent
         .as_ref()
-        .is_some_and(|p| Phase::parse(&p.status).is_some_and(Phase::is_terminal));
+        .is_some_and(|p| crate::store::is_terminal_status(&p.status));
     let compared = parent.map(|parent| (parent, parent_ended));
     let at_step = versus(&view, snapshot, compared, Compare::Step);
     let at_end = if life.live() {
@@ -2006,7 +2006,7 @@ fn watch(
             }
         }
         let failed = advanced.is_err();
-        let ended = Phase::parse(&run.status).is_some_and(Phase::is_terminal);
+        let ended = crate::store::is_terminal_status(&run.status);
         let agent_work = advanced.as_ref().is_ok_and(|projection| {
             projection.summary["tone"] == "revising"
                 || matches!(

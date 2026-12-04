@@ -20,7 +20,7 @@ DROP TABLE watch_look_runs;
 DROP TABLE watch_looks;
 DROP TABLE watch_counts;
 DROP TABLE run_monitor_events;
-DROP TABLE run_jobs;
+DROP TABLE run_collections;
 DROP TABLE run_notices;
 DROP TABLE chat_runs;
 DROP TABLE runs;

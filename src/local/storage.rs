@@ -302,8 +302,13 @@ fn scan(
         })?;
         let mut projects = connection
             .prepare("SELECT repo_path FROM local_projects")
-            .with_context(|| {
-                format!("Could not read project folders from {}", database.display())
+            .map_err(|error| {
+                crate::store::not_a_database(&database, &error.to_string()).unwrap_or_else(|| {
+                    anyhow!(error).context(format!(
+                        "Could not read project folders from {}",
+                        database.display()
+                    ))
+                })
             })?;
         for path in projects.query_map([], |row| row.get::<_, String>(0))? {
             let path = path?;

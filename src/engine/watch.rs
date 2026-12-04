@@ -476,7 +476,7 @@ impl Now {
         let (projection, body) = super::monitor::monitor(store, run)?;
         let experiment = store.get_local_experiment(&run.experiment_id)?;
         let settings = store
-            .run_monitor_json(&run.experiment_id)?
+            .experiment_monitor_settings(&run.experiment_id)?
             .unwrap_or(Value::Null);
         let looks = store.run_watch_looks(&run.id, JOURNAL)?;
         let weighed = looks
@@ -520,7 +520,7 @@ impl Now {
     }
 
     fn live(&self) -> bool {
-        !Phase::parse(&self.run.status).is_some_and(Phase::is_terminal)
+        !crate::store::is_terminal_status(&self.run.status)
     }
 
     fn answered(&self) -> Option<&(WatchLook, WatchLookRun)> {
@@ -627,7 +627,7 @@ struct Instrumentation {
 
 impl Instrumentation {
     fn queue(self, store: &Store, run: &str, experiment: &str, now: i64) -> Result<Option<String>> {
-        if store.run_monitor_json(experiment)? != self.settings {
+        if store.experiment_monitor_settings(experiment)? != self.settings {
             return Ok(None);
         }
         if store.get_chat_session(&self.chat)?.is_none() {
@@ -664,7 +664,7 @@ async fn instrumentation(
     run: &Now,
     now: i64,
 ) -> Result<Option<Instrumentation>> {
-    let ended = super::Phase::parse(&run.run.status).is_some_and(super::Phase::is_terminal);
+    let ended = crate::store::is_terminal_status(&run.run.status);
     if !ended && (run.run.status != "running" || run.body["availability"]["state"] != "live") {
         return Ok(None);
     }
@@ -710,7 +710,7 @@ async fn instrumentation(
         let Some(chat) = store.run_followers(&run.run.id)?.into_iter().next() else {
             return Ok(None);
         };
-        let raw = store.run_monitor_json(&run.run.experiment_id)?;
+        let raw = store.experiment_monitor_settings(&run.run.experiment_id)?;
         if raw.as_ref().unwrap_or(&Value::Null) != &run.settings {
             return Ok(None);
         }
@@ -962,7 +962,7 @@ async fn pass(state: &mut State) -> Result<()> {
             if never_started(&store, &run)? {
                 continue;
             }
-            let live = !Phase::parse(&run.status).is_some_and(Phase::is_terminal);
+            let live = !crate::store::is_terminal_status(&run.status);
             let found = owner(&store, &run)?;
             for id in store.run_followers(&run.id)? {
                 if let Some(chat) = store
@@ -2019,7 +2019,7 @@ fn chat_min_gap<'a>(store: &Store, runs: impl IntoIterator<Item = &'a StoredRun>
     let mut gap = 0;
     for run in runs {
         let settings = store
-            .run_monitor_json(&run.experiment_id)?
+            .experiment_monitor_settings(&run.experiment_id)?
             .unwrap_or(Value::Null);
         gap = gap.max(gaps(&settings).0);
     }

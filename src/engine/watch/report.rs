@@ -862,8 +862,7 @@ fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Resul
                     .take(MEASURES)
                     .collect();
                 if !measures.is_empty() {
-                    let ended = crate::engine::Phase::parse(&run.status)
-                        .is_some_and(crate::engine::Phase::is_terminal);
+                    let ended = crate::store::is_terminal_status(&run.status);
                     if ended {
                         said["figure"] = json!(true);
                     }

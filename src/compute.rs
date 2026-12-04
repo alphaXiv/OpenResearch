@@ -862,7 +862,7 @@ where
             ));
         }
     }
-    let settings = store.run_monitor_json(&experiment.id)?;
+    let settings = store.experiment_monitor_settings(&experiment.id)?;
     let has_time_limit = launch.options["timeout_seconds"]
         .as_i64()
         .is_some_and(|seconds| seconds > 0);

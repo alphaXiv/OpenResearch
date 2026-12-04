@@ -24,7 +24,7 @@ CREATE TABLE project_moves (
 
 CREATE TABLE local_experiments (
     id                   TEXT PRIMARY KEY NOT NULL,
-    project_id           TEXT NOT NULL,
+    project_id           TEXT NOT NULL REFERENCES local_projects(id) ON DELETE CASCADE,
     parent_experiment_id TEXT,
     slug                 TEXT NOT NULL,
     branch_name          TEXT NOT NULL,
@@ -54,7 +54,7 @@ CREATE TABLE env_var_descriptions (
 );
 
 CREATE TABLE overleaf_links (
-    project_id          TEXT NOT NULL,
+    project_id          TEXT NOT NULL REFERENCES local_projects(id) ON DELETE CASCADE,
     tex_path            TEXT NOT NULL,
     overleaf_project_id TEXT NOT NULL,
     host                TEXT NOT NULL,
@@ -290,7 +290,7 @@ CREATE INDEX idx_run_notices_pending
 CREATE INDEX idx_run_notices_terminal ON run_notices(chat_session_id, delivered_at)
     WHERE kind = 'terminal' AND delivered_at IS NOT NULL;
 
-CREATE TABLE run_jobs (
+CREATE TABLE run_collections (
     run_id          TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
     kind            TEXT NOT NULL CHECK (kind IN ('log', 'signal')),
     done            BOOLEAN NOT NULL DEFAULT 0,

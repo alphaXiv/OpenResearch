@@ -41,7 +41,7 @@ pub(crate) struct FlagEvent {
 }
 
 #[derive(Debug, Clone, QueryableByName)]
-pub(crate) struct FlagNotice {
+pub(crate) struct FlagWake {
     #[diesel(sql_type = BigInt)]
     pub id: i64,
     #[diesel(sql_type = Text)]
@@ -110,29 +110,29 @@ pub(super) fn open_flag(events: &[FlagEvent]) -> Option<&str> {
 impl Store {
     pub(crate) fn retire_unadmitted_flag_wakes(&self, now: i64) -> Result<()> {
         diesel::sql_query(
-            "UPDATE run_notices AS w SET retired_at = ?1, client_turn_id = NULL,
+            "UPDATE run_notices AS n SET retired_at = ?1, client_turn_id = NULL,
                     next_delivery_at = NULL, delivery_error = NULL
-             WHERE w.kind = 'watch_flag' AND delivered_at IS NULL AND retired_at IS NULL
-               AND NOT EXISTS (SELECT 1 FROM chat_turns t WHERE t.session_id = w.chat_session_id
-                               AND t.client_turn_id = w.client_turn_id)
+             WHERE n.kind = 'watch_flag' AND delivered_at IS NULL AND retired_at IS NULL
+               AND NOT EXISTS (SELECT 1 FROM chat_turns t WHERE t.session_id = n.chat_session_id
+                               AND t.client_turn_id = n.client_turn_id)
                AND NOT EXISTS (
-                   SELECT 1 FROM runs r JOIN chat_sessions s ON s.id = w.chat_session_id
-                   WHERE r.id = w.run_id AND r.cancel_requested = 0 AND r.cancel_accepted_at IS NULL
+                   SELECT 1 FROM runs r JOIN chat_sessions s ON s.id = n.chat_session_id
+                   WHERE r.id = n.run_id AND r.cancel_requested = 0 AND r.cancel_accepted_at IS NULL
                      AND r.status <> 'cancelled' AND s.archived = 0
-                     AND NOT EXISTS (SELECT 1 FROM run_notices n WHERE n.run_id = r.id
-                                     AND n.chat_session_id = s.id AND n.dedupe = 'chat-done')
-                     AND CASE WHEN w.dedupe GLOB 'ask:*' THEN (
+                     AND NOT EXISTS (SELECT 1 FROM run_notices d WHERE d.run_id = r.id
+                                     AND d.chat_session_id = s.id AND d.dedupe = 'chat-done')
+                     AND CASE WHEN n.dedupe GLOB 'ask:*' THEN (
                          SELECT json_extract(e.body_json, '$.c') = 'ask'
                              AND json_extract(e.body_json, '$.by') = 'user'
-                             AND w.dedupe = 'ask:' || COALESCE(json_extract(e.body_json, '$.requestId'), '')
+                             AND n.dedupe = 'ask:' || COALESCE(json_extract(e.body_json, '$.requestId'), '')
                          FROM run_monitor_events e WHERE e.run_id = r.id AND e.kind = 'choice'
-                           AND json_extract(e.body_json, '$.flagId') = w.flag_id
+                           AND json_extract(e.body_json, '$.flagId') = n.flag_id
                          ORDER BY e.seq DESC LIMIT 1
                      ) ELSE (r.status NOT IN ('done', 'failed', 'lost')
-                              OR COALESCE(r.ended_at, r.updated_at) < w.created_at)
+                              OR COALESCE(r.ended_at, r.updated_at) < n.created_at)
                          AND NOT EXISTS (SELECT 1 FROM run_monitor_events e
                              WHERE e.run_id = r.id AND e.kind = 'choice'
-                               AND json_extract(e.body_json, '$.flagId') = w.flag_id)
+                               AND json_extract(e.body_json, '$.flagId') = n.flag_id)
                      END
                )",
         )
@@ -152,11 +152,11 @@ impl Store {
         .bind::<Text, _>(turn)
         .execute(&mut *self.conn())?;
         let rows = diesel::sql_query(
-            "SELECT w.id, w.run_id, w.flag_id, w.body,
-                    w.dedupe GLOB 'ask:*' AND r.status IN ('done', 'failed', 'lost') AS ended
-             FROM run_notices w JOIN runs r ON r.id = w.run_id
-             WHERE w.kind = 'watch_flag' AND w.chat_session_id = ?1 AND w.client_turn_id = ?2
-               AND w.delivered_at IS NULL AND w.retired_at IS NULL ORDER BY w.id",
+            "SELECT n.id, n.run_id, n.flag_id, n.body,
+                    n.dedupe GLOB 'ask:*' AND r.status IN ('done', 'failed', 'lost') AS ended
+             FROM run_notices n JOIN runs r ON r.id = n.run_id
+             WHERE n.kind = 'watch_flag' AND n.chat_session_id = ?1 AND n.client_turn_id = ?2
+               AND n.delivered_at IS NULL AND n.retired_at IS NULL ORDER BY n.id",
         )
         .bind::<Text, _>(chat)
         .bind::<Text, _>(turn)
@@ -258,7 +258,7 @@ impl Store {
         .found)
     }
 
-    pub(crate) fn run_flag_notices(&self, run_id: &str) -> Result<Vec<FlagNotice>> {
+    pub(crate) fn run_flag_wakes(&self, run_id: &str) -> Result<Vec<FlagWake>> {
         Ok(diesel::sql_query(
             "SELECT n.chat_session_id, n.dedupe, n.client_turn_id IS NOT NULL AS claimed,
                     n.delivered_at IS NOT NULL AS delivered,
@@ -273,7 +273,7 @@ impl Store {
         .load(&mut *self.conn())?)
     }
 
-    pub(crate) fn flag_notice_runs_for_turn(&self, turn_id: &str) -> Result<Vec<String>> {
+    pub(crate) fn flag_wake_runs_for_turn(&self, turn_id: &str) -> Result<Vec<String>> {
         let rows = diesel::sql_query(
             "SELECT DISTINCT n.run_id AS id FROM chat_turns t
              JOIN run_notices n ON n.chat_session_id = t.session_id AND n.client_turn_id = t.client_turn_id
@@ -323,20 +323,20 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn retire_unconfirmed_flag_attachments(
+    pub(crate) fn retire_unconfirmed_flag_wakes(
         &self,
         chat: Option<&str>,
         now: i64,
     ) -> Result<BTreeSet<String>> {
         let rows = diesel::sql_query(
-            "UPDATE run_notices AS w SET retired_at = ?2, delivery_error = ?3
-             WHERE w.kind = 'watch_flag'
-               AND (w.dedupe GLOB 'resume:*' OR w.client_turn_id NOT GLOB 'flag-wake:*')
-               AND w.delivered_at IS NULL AND w.retired_at IS NULL
-               AND (?1 IS NULL OR w.chat_session_id = ?1)
+            "UPDATE run_notices AS n SET retired_at = ?2, delivery_error = ?3
+             WHERE n.kind = 'watch_flag'
+               AND (n.dedupe GLOB 'resume:*' OR n.client_turn_id NOT GLOB 'flag-wake:*')
+               AND n.delivered_at IS NULL AND n.retired_at IS NULL
+               AND (?1 IS NULL OR n.chat_session_id = ?1)
                AND EXISTS (
                    SELECT 1 FROM chat_turns t
-                   WHERE t.session_id = w.chat_session_id AND t.client_turn_id = w.client_turn_id
+                   WHERE t.session_id = n.chat_session_id AND t.client_turn_id = n.client_turn_id
                      AND t.state = 'completed'
                )
              RETURNING run_id AS id",
@@ -380,7 +380,7 @@ impl Store {
     pub(crate) fn queue_flag_follow_up(
         &self,
         run: &str,
-        latest: &FlagNotice,
+        latest: &FlagWake,
         dedupe: &str,
         body: &str,
         now: i64,
@@ -394,8 +394,8 @@ impl Store {
                     AND n.kind = 'watch_flag' AND n.chat_session_id = s.id AND n.flag_id = ?2
                     AND (n.dedupe IN ('initial', 'remind', 'result') OR n.dedupe GLOB 'resume:*')
                     ORDER BY n.id DESC LIMIT 1)
-                AND NOT EXISTS (SELECT 1 FROM run_notices n WHERE n.run_id = r.id
-                    AND n.chat_session_id = s.id AND n.dedupe = 'chat-done')
+                AND NOT EXISTS (SELECT 1 FROM run_notices d WHERE d.run_id = r.id
+                    AND d.chat_session_id = s.id AND d.dedupe = 'chat-done')
                 AND NOT EXISTS (SELECT 1 FROM run_monitor_events e
                     WHERE e.run_id = r.id AND e.kind = 'choice'
                         AND json_extract(e.body_json, '$.flagId') = ?2)) AS found",
@@ -449,13 +449,13 @@ impl Store {
 
     pub(crate) fn pending_flag_review_runs(&self) -> Result<Vec<String>> {
         let rows = diesel::sql_query(
-            "SELECT DISTINCT w.run_id AS id FROM run_notices w
-             WHERE w.kind = 'watch_flag' AND w.retired_at IS NULL AND (
-                 (w.delivered_at IS NULL AND w.dedupe NOT GLOB 'resume:*'
-                     AND (w.client_turn_id IS NULL OR w.client_turn_id GLOB 'flag-wake:*'))
+            "SELECT DISTINCT n.run_id AS id FROM run_notices n
+             WHERE n.kind = 'watch_flag' AND n.retired_at IS NULL AND (
+                 (n.delivered_at IS NULL AND n.dedupe NOT GLOB 'resume:*'
+                     AND (n.client_turn_id IS NULL OR n.client_turn_id GLOB 'flag-wake:*'))
                  OR EXISTS (
                      SELECT 1 FROM chat_turns t
-                     WHERE t.session_id = w.chat_session_id AND t.client_turn_id = w.client_turn_id
+                     WHERE t.session_id = n.chat_session_id AND t.client_turn_id = n.client_turn_id
                        AND t.state IN ('preparing', 'retrying', 'running')
                  )
              )",

@@ -1,9 +1,9 @@
 use diesel::prelude::*;
-use diesel::sql_types::{Nullable, Text};
+use diesel::sql_types::{BigInt, Nullable, Text};
 use serde::Serialize;
 
 use super::artifacts::validate_deleted_runs;
-use super::{bumped_updated_at, now_ms, schema, Store, StoredRun};
+use super::{now_ms, schema, Store, StoredRun};
 use crate::error::{anyhow, Result};
 use crate::local::model::LocalExperiment;
 
@@ -212,7 +212,10 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn run_monitor_json(&self, experiment: &str) -> Result<Option<serde_json::Value>> {
+    pub(crate) fn experiment_monitor_settings(
+        &self,
+        experiment: &str,
+    ) -> Result<Option<serde_json::Value>> {
         use schema::local_experiments;
         Ok(local_experiments::table
             .find(experiment)
@@ -241,14 +244,14 @@ impl Store {
         }
     }
 
-    pub(crate) fn patch_run_monitor_json(
+    pub(crate) fn patch_experiment_monitor_settings(
         &self,
         experiment: &str,
         expected: &str,
         patch: impl FnOnce(Option<&serde_json::Value>) -> Result<serde_json::Value>,
     ) -> Result<Option<serde_json::Value>> {
         let tx = self.begin_immediate()?;
-        let current = self.run_monitor_json(experiment)?;
+        let current = self.experiment_monitor_settings(experiment)?;
         if crate::engine::view::etag(current.as_ref()) != expected {
             return Ok(None);
         }
@@ -268,4 +271,8 @@ impl Store {
         tx.commit()?;
         Ok(Some(next))
     }
+}
+
+fn bumped_updated_at() -> diesel::expression::SqlLiteral<BigInt> {
+    diesel::dsl::sql(&format!("MAX(updated_at + 1, {})", now_ms()))
 }

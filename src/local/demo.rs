@@ -788,7 +788,7 @@ fn seed_monitor(store: &Store, data_root: &Path, vocab_probe_config: &Value) -> 
             Some(vocab_probe_config),
         ),
     ] {
-        if store.run_monitor_json(experiment)?.is_some() {
+        if store.experiment_monitor_settings(experiment)?.is_some() {
             continue;
         }
         let source = Source {
