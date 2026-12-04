@@ -4804,8 +4804,8 @@ impl Store {
     ) -> Result<Vec<StoredChatTurn>> {
         use schema::chat_turns;
         let now = now_ms();
-        let leased = self.leased_chats(held)?;
         let transaction = self.begin_immediate()?;
+        let leased = self.leased_chats(held)?;
         let newly_reconciled: std::collections::HashSet<String> = chat_turns::table
             .filter(chat_turns::state.eq_any(UNFINISHED_TURN_STATES))
             .filter(chat_turns::session_id.ne_all(&leased))

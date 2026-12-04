@@ -53,5 +53,7 @@ test('projects, chats, runs and an unfinished turn survive the move from orx.db 
   await orx.restart()
   await page.goto(`${orx.url}/projects/88ea9225-75bb-466f-8c9d-6818ffc7ad38/tasks/chat_5fea1b94-19f7-4556-be95-35bd67d5a110`)
   await expect(page.getByText('The loader spends most of its time decoding JPEGs.')).toBeVisible()
+  const search = await (await page.request.get(`${orx.url}/api/search?q=baseline&scope=all`)).json()
+  expect(search.hits.map((hit: { sessionId: string }) => hit.sessionId)).toContain('chat_5fea1b94-19f7-4556-be95-35bd67d5a110')
   expect(digest(legacy)).toBe(seeded)
 })

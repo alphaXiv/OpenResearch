@@ -345,11 +345,6 @@ INSERT INTO swarm_mentions SELECT post_id, swarm_id, target
 FROM legacy.swarm_mentions WHERE post_id IN (SELECT id FROM swarm_posts);
 INSERT INTO swarm_run_posts SELECT swarm_id, run_id, phase, post_id
 FROM legacy.swarm_run_posts WHERE swarm_id IN (SELECT id FROM swarms);
-
-INSERT INTO chat_search (rowid, text)
-SELECT t.message_rowid, t.text FROM chat_search_text t
-JOIN chat_messages m ON m.rowid = t.message_rowid
-WHERE m.role != 'assistant' OR m.completed_at IS NOT NULL;
 ",
         j("p.workspace_state_json"),
         j("p.icon_json"),
