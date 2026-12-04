@@ -161,8 +161,7 @@ impl Store {
             .set((
                 run_jobs::attempts.eq(run_jobs::attempts + 1),
                 run_jobs::last_error.eq(error),
-                run_jobs::next_attempt_at
-                    .eq(backoff(COLLECTION_RETRY_MS, COLLECTION_MAX_RETRY_MS)),
+                run_jobs::next_attempt_at.eq(backoff(COLLECTION_RETRY_MS, COLLECTION_MAX_RETRY_MS)),
             ))
             .returning(run_jobs::attempts)
             .get_result(&mut *self.conn())?;

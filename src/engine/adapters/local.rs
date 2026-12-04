@@ -13,6 +13,7 @@ use super::super::{
 };
 use super::ssh::LaunchOptions;
 use crate::error::{anyhow, bail, Result};
+#[cfg(windows)]
 use crate::jobs::localbox;
 
 #[path = "../../../crates/orx-host/src/log.rs"]
@@ -102,7 +103,7 @@ impl Local {
         return Ok(orx_host::wrapper::cleanup(self.dir(run)?)?);
         #[cfg(windows)]
         {
-            localbox::cancel_job(self.dir(run)?)?;
+            localbox::windows::cancel(self.dir(run)?)?;
             Ok(orx_host_proto::CleanupAck::NothingLingering)
         }
     }
@@ -476,29 +477,26 @@ impl Backend for Local {
             }
             #[cfg(windows)]
             {
-                let job = localbox::inspect_job(dir);
-                let observation = if let Some(code) = job.exit_code {
-                    Observation::Exited {
+                let observation = match localbox::inspect_job(dir) {
+                    localbox::JobState::Exited => Observation::Exited {
                         started_at: None,
                         finished_at: None,
-                        code: Some(code),
+                        code: localbox::exit_code_state(dir),
                         signal: None,
+                    },
+                    localbox::JobState::Died if !localbox::process_group_alive(dir) => {
+                        Observation::Failed {
+                            started_at: None,
+                            finished_at: None,
+                            reason: if matches!(dir.join("log").try_exists(), Ok(false)) {
+                                "The run never started: OpenResearch stopped while launching it."
+                            } else {
+                                "process died without an exit code (killed?)"
+                            }
+                            .into(),
+                        }
                     }
-                } else if job.stage == "ERROR" && !localbox::process_group_alive(dir) {
-                    Observation::Failed {
-                        started_at: None,
-                        finished_at: None,
-                        reason: if matches!(dir.join("log").try_exists(), Ok(false)) {
-                            "The run never started: OpenResearch stopped while launching it."
-                                .into()
-                        } else {
-                            job.message.unwrap_or_else(|| {
-                                "Local process died without an exit code".into()
-                            })
-                        },
-                    }
-                } else {
-                    Observation::Running { started_at: None }
+                    _ => Observation::Running { started_at: None },
                 };
                 result.push((run.id.clone(), observation));
                 let len = |file| fs::metadata(dir.join(file)).map_or(0, |metadata| metadata.len());
@@ -533,7 +531,7 @@ impl Backend for Local {
         #[cfg(windows)]
         {
             let finished = localbox::exit_code_state(&dir).is_some();
-            match tokio::task::spawn_blocking(move || localbox::cancel_job(&dir)).await {
+            match tokio::task::spawn_blocking(move || localbox::windows::cancel(&dir)).await {
                 Ok(Ok(())) if finished => CancelOutcome::Pending,
                 Ok(Ok(())) => CancelOutcome::Verified,
                 Ok(Err(error)) => CancelOutcome::Undelivered {

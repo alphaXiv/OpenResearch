@@ -98,7 +98,7 @@ pub(super) fn open_job(dir: &Path) -> io::Result<OwnedHandle> {
     own(unsafe { OpenJobObjectW(JOB_OBJECT_TERMINATE | JOB_OBJECT_QUERY, 0, wide.as_ptr()) })
 }
 
-pub(super) fn cancel(dir: &Path) -> Result<()> {
+pub(crate) fn cancel(dir: &Path) -> Result<()> {
     if !dir.join("windows_job").try_exists()? {
         let pid = std::fs::read_to_string(dir.join("pid"))?;
         return super::terminate_tree(pid.trim());

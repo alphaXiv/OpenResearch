@@ -200,23 +200,6 @@ pub(crate) fn process_group_alive(dir: &Path) -> bool {
     }
 }
 
-pub fn cancel_job(dir: &Path) -> Result<()> {
-    #[cfg(windows)]
-    {
-        windows::cancel(dir)
-    }
-    #[cfg(not(windows))]
-    {
-        let pid = std::fs::read_to_string(dir.join("pid"))
-            .map_err(|e| anyhow!("Could not read the run's pid: {e}"))?;
-        let pid = pid.trim().to_string();
-        if !run_alive(dir, &pid) {
-            return Ok(());
-        }
-        terminate_group(&pid)
-    }
-}
-
 #[cfg(windows)]
 fn terminate_tree(pid: &str) -> Result<()> {
     // `/T` fails if any descendant already exited, so success is read from the leader's liveness.
@@ -234,30 +217,6 @@ fn terminate_tree(pid: &str) -> Result<()> {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     Err(anyhow!("Could not terminate local process tree {pid}"))
-}
-
-#[cfg(not(windows))]
-fn terminate_group(pid: &str) -> Result<()> {
-    let group = crate::process::command("kill")
-        .args(["-TERM", "--", &format!("-{pid}")])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-    if !group {
-        let process = crate::process::command("kill")
-            .args(["-TERM", pid])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map(|status| status.success())
-            .unwrap_or(false);
-        if !process {
-            return Err(anyhow!("Could not terminate local process group {pid}"));
-        }
-    }
-    Ok(())
 }
 
 #[derive(Debug, Clone, serde::Serialize)]

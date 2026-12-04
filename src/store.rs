@@ -14,8 +14,8 @@ mod swarm;
 mod telemetry;
 mod usage_limits;
 mod watch;
-pub(crate) use collections::CollectionKind;
 use collections::queue_remote_cleanups;
+pub(crate) use collections::CollectionKind;
 pub(crate) use costs::{BilledRun, Per, Quote};
 pub(crate) use env::ProjectEnvVar;
 pub(crate) use flags::{
@@ -773,12 +773,10 @@ enum OrphanFate {
     KeepWithAllSnapshots,
 }
 
-const LOCAL_RUNS: &str = "CASE WHEN json_valid(backend_json, 9) THEN
-    json_extract(backend_json, '$.kind') IN ('local_job', 'tinker_job')
-    OR json_extract(backend_json, '$.handle.type') IN ('Local', 'Tinker') END";
-const REMOTE_RUNS: &str = "CASE WHEN json_valid(backend_json, 9) THEN
-    json_extract(backend_json, '$.kind') IN ('ssh_job', 'slurm_job')
-    OR json_extract(backend_json, '$.handle.type') IN ('Ssh', 'Slurm') END";
+const LOCAL_RUNS: &str = "(json_extract(backend_json, '$.kind') IN ('local_job', 'tinker_job')
+    OR json_extract(backend_json, '$.handle.type') IN ('Local', 'Tinker'))";
+const REMOTE_RUNS: &str = "(json_extract(backend_json, '$.kind') IN ('ssh_job', 'slurm_job')
+    OR json_extract(backend_json, '$.handle.type') IN ('Ssh', 'Slurm'))";
 
 fn remove_attachment(dir: &std::path::Path, file_name: &str) {
     let _ = std::fs::remove_file(crate::local::chat::attachment_path(dir, file_name));
