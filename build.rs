@@ -65,18 +65,6 @@ fn main() {
     embed_host_binaries(channel == "production");
     embed_agent_skills();
     embed_windows_icon();
-    fingerprint_store_schema();
-}
-
-fn fingerprint_store_schema() {
-    let mut digest = Sha256::new();
-    for path in ["src/store.rs", "src/store/search.sql"] {
-        println!("cargo:rerun-if-changed={path}");
-        digest.update(std::fs::read(path).unwrap_or_else(|error| panic!("read {path}: {error}")));
-    }
-    let digest = digest.finalize();
-    let fingerprint = i64::from_le_bytes(digest[..8].try_into().unwrap());
-    println!("cargo:rustc-env=ORX_STORE_SCHEMA={fingerprint}");
 }
 
 fn embed_agent_skills() {
