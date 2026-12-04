@@ -1,5 +1,6 @@
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use crate::error::{anyhow, Result};
 use crate::{DeleteArgs, DeleteCommand};
@@ -29,15 +30,32 @@ pub async fn run(args: DeleteArgs) -> Result<()> {
     confirm(args.command)?;
 
     let mut lifecycle_lock = crate::store::open_lifecycle_lock()?;
-    let _lifecycle_guard = lifecycle_lock.try_write().map_err(|error| {
-        if error.kind() == io::ErrorKind::WouldBlock {
-            anyhow!(
-                "Another OpenResearch process is running. Quit the OpenResearch app, close `orx up` and `orx serve`, and end any active runs before trying again."
-            )
-        } else {
-            anyhow!("Could not lock OpenResearch for deletion: {error}")
+    let free = match lifecycle_lock.try_write() {
+        Ok(_) => true,
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => false,
+        Err(error) => return Err(lock_error(error)),
+    };
+    if !free {
+        if let Some(pid) = stop_idle_server().await? {
+            let deadline = Instant::now() + Duration::from_secs(60);
+            loop {
+                match lifecycle_lock.try_write() {
+                    Ok(_) => break,
+                    Err(error) if error.kind() != io::ErrorKind::WouldBlock => {
+                        return Err(lock_error(error))
+                    }
+                    Err(_) if Instant::now() >= deadline => {
+                        return Err(anyhow!(
+                            "OpenResearch was still running a minute after its background server (process {pid}) agreed to stop. End that process, quit the OpenResearch app, close `orx up` and `orx serve`, then run `orx delete` again."
+                        ))
+                    }
+                    Err(_) => {}
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
         }
-    })?;
+    }
+    let _lifecycle_guard = lifecycle_lock.try_write().map_err(lock_error)?;
     let targets = DeleteTargets::resolve(args.command)?;
     if targets != confirmed_targets {
         return Err(anyhow!(
@@ -62,6 +80,71 @@ pub async fn run(args: DeleteArgs) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn lock_error(error: io::Error) -> crate::error::Error {
+    if error.kind() == io::ErrorKind::WouldBlock {
+        anyhow!(
+            "Another OpenResearch process is running. Quit the OpenResearch app, close `orx up` and `orx serve`, and end any active runs, then run `orx delete` again."
+        )
+    } else {
+        anyhow!("Could not lock OpenResearch for deletion: {error}")
+    }
+}
+
+async fn stop_idle_server() -> Result<Option<u32>> {
+    let data_dir = crate::commands::remote_host::canonical_data_dir()?;
+    let server = match crate::commands::remote_host::ServerDescriptor::live(&data_dir).await {
+        Ok(Some(server)) => server,
+        Ok(None) => return Ok(None),
+        Err(error) => {
+            return Err(anyhow!(
+                "OpenResearch is running, but orx could not reach its server: {error:#}. Quit the OpenResearch app and `orx up`, then run `orx delete` again."
+            ))
+        }
+    };
+    let (pid, port) = (server.pid, server.port);
+    let response = crate::net::loopback_client()
+        .build()?
+        .post(format!(
+            "http://127.0.0.1:{port}/api/headless/stop-if-idle"
+        ))
+        .bearer_auth(&server.token)
+        .timeout(Duration::from_secs(10))
+        .send()
+        .await
+        .map_err(|error| {
+            anyhow!(
+                "Could not ask the OpenResearch server (process {pid}, port {port}) to stop: {error}. Quit it, then run `orx delete` again."
+            )
+        })?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Err(anyhow!(
+            "OpenResearch is running (process {pid}, port {port}). Quit the OpenResearch app or stop that `orx up`, then run `orx delete` again."
+        ));
+    }
+    let status = response.status();
+    let body = response.text().await?;
+    if !status.is_success() {
+        return Err(anyhow!(
+            "The OpenResearch server (process {pid}, port {port}) refused to stop ({status}): {body}. Quit it, then run `orx delete` again."
+        ));
+    }
+    #[derive(serde::Deserialize)]
+    struct Answer {
+        stopping: bool,
+    }
+    let answer: Answer = serde_json::from_str(&body).map_err(|error| {
+        anyhow!(
+            "The OpenResearch server (process {pid}, port {port}) gave an answer orx can't read ({error}): {body}. Quit it, then run `orx delete` again."
+        )
+    })?;
+    if !answer.stopping {
+        return Err(anyhow!(
+            "OpenResearch is running in the background (process {pid}, port {port}) and is still busy with runs, chats or an open dashboard. Let them finish or stop them, close the dashboard, then run `orx delete` again."
+        ));
+    }
+    Ok(Some(pid))
 }
 
 fn agent_session_present() -> bool {

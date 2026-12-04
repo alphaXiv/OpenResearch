@@ -7,7 +7,7 @@ use crate::error::{anyhow, Result};
 use crate::LitSource;
 
 pub async fn run(args: crate::DiscoverArgs) -> Result<()> {
-    let disabled = crate::local::disabled_lit_sources_here()?;
+    let disabled = crate::local::disabled_lit_sources_here().await?;
     let results: Vec<LitHit> = match args.command {
         crate::DiscoverCommand::Keyword(args) => {
             ensure_source_enabled(LitSource::Alphaxiv, &disabled)?;

@@ -157,6 +157,10 @@ fn acquire_data_dir_lock(path: PathBuf, exclusive: bool) -> Result<DataDirMoveLo
     }
 }
 
+pub(crate) fn acquire_data_dir_move_lock() -> Result<DataDirMoveLock> {
+    acquire_data_dir_lock(data_dir_move_lock_path(), true)
+}
+
 pub(crate) fn acquire_data_dir_read_lock() -> Result<DataDirMoveLock> {
     acquire_data_dir_lock(data_dir_move_lock_path(), false)
 }
@@ -996,10 +1000,38 @@ fn check_reader_floor(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+static OWNERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub(crate) struct OwnerClaim(());
+
+impl Drop for OwnerClaim {
+    fn drop(&mut self) {
+        OWNERS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+#[must_use = "the process owns the store only while the claim is held"]
+pub(crate) fn claim_owner() -> OwnerClaim {
+    OWNERS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    OwnerClaim(())
+}
+
+pub(crate) fn is_owner() -> bool {
+    OWNERS.load(std::sync::atomic::Ordering::SeqCst) > 0
+}
+
+fn require_owner() -> Result<()> {
+    if is_owner() {
+        return Ok(());
+    }
+    Err(anyhow!(
+        "internal: only `orx up` opens the store; this command must ask it through the API"
+    ))
+}
+
 pub struct Store {
     conn: Connection,
     data_dir: PathBuf,
-    data_dir_move_lock_path: PathBuf,
 }
 
 impl Store {
@@ -1020,51 +1052,17 @@ impl Store {
     }
 
     pub fn open() -> Result<Self> {
-        Self::open_at_with_move_lock(data_dir(), data_dir_move_lock_path(), BUSY_TIMEOUT)
-    }
-
-    pub fn open_at(dir: PathBuf) -> Result<Self> {
-        let move_lock_path = dir.join(".orx-data-dir-move.lock");
-        Self::open_at_with_move_lock(dir, move_lock_path, BUSY_TIMEOUT)
-    }
-
-    pub fn open_for_reading() -> Result<Self> {
-        Self::open_for_reading_within(BUSY_TIMEOUT)
-    }
-
-    pub fn open_for_reading_within(busy_timeout: Duration) -> Result<Self> {
-        let dir = data_dir();
-        let db = dir.join("orx.db");
-        let exists = db
-            .try_exists()
-            .with_context(|| format!("Could not read {}", db.display()))?;
-        let writable =
-            || Self::open_at_with_move_lock(data_dir(), data_dir_move_lock_path(), busy_timeout);
-        if !exists {
-            return writable();
-        }
-        let conn = Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
-            .with_context(|| format!("Could not open {}", db.display()))?;
-        if !conn.is_readonly(rusqlite::DatabaseName::Main)? {
-            drop(conn);
-            return writable();
-        }
-        conn.busy_timeout(busy_timeout)?;
-        check_reader_floor(&conn)?;
-        Ok(Self {
-            conn,
-            data_dir: dir,
-            data_dir_move_lock_path: data_dir_move_lock_path(),
-        })
+        Self::open_at(data_dir())
     }
 
     pub(crate) fn open_read_only(dir: PathBuf) -> Result<Self> {
+        require_owner()?;
         let db = dir.join("orx.db");
         let exists = db
             .try_exists()
             .with_context(|| format!("Could not read {}", db.display()))?;
         if !exists {
-            return Self::open_at_with_move_lock(dir, data_dir_move_lock_path(), BUSY_TIMEOUT);
+            return Self::open_at(dir);
         }
         let conn = Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .with_context(|| format!("Could not open {}", db.display()))?;
@@ -1073,15 +1071,11 @@ impl Store {
         Ok(Self {
             conn,
             data_dir: dir,
-            data_dir_move_lock_path: data_dir_move_lock_path(),
         })
     }
 
-    fn open_at_with_move_lock(
-        dir: PathBuf,
-        data_dir_move_lock_path: PathBuf,
-        busy_timeout: Duration,
-    ) -> Result<Self> {
+    pub fn open_at(dir: PathBuf) -> Result<Self> {
+        require_owner()?;
         crate::paths::create_dir_all(&dir)?;
         #[cfg(unix)]
         {
@@ -1091,13 +1085,13 @@ impl Store {
         crate::paths::create_dir_all(&dir.join("run-logs"))?;
         let conn = Connection::open(dir.join("orx.db"))?;
         let opened_at = std::time::Instant::now();
-        conn.busy_timeout(busy_timeout)?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
         check_reader_floor(&conn)?;
         // WAL conversion can return SQLITE_BUSY without invoking SQLite's busy handler.
-        conn.busy_timeout(busy_timeout.saturating_sub(opened_at.elapsed()))?;
+        conn.busy_timeout(BUSY_TIMEOUT.saturating_sub(opened_at.elapsed()))?;
         let mut delay = Duration::from_millis(1);
         while let Err(error) = conn.pragma_update(None, "journal_mode", "WAL") {
-            let remaining = busy_timeout.saturating_sub(opened_at.elapsed());
+            let remaining = BUSY_TIMEOUT.saturating_sub(opened_at.elapsed());
             if remaining.is_zero()
                 || error.sqlite_error_code() != Some(rusqlite::ErrorCode::DatabaseBusy)
             {
@@ -1109,10 +1103,10 @@ impl Store {
                 });
             }
             std::thread::sleep(delay.min(remaining));
-            conn.busy_timeout(busy_timeout.saturating_sub(opened_at.elapsed()))?;
+            conn.busy_timeout(BUSY_TIMEOUT.saturating_sub(opened_at.elapsed()))?;
             delay = (delay * 2).min(Duration::from_millis(50));
         }
-        conn.busy_timeout(busy_timeout.saturating_sub(opened_at.elapsed()))?;
+        conn.busy_timeout(BUSY_TIMEOUT.saturating_sub(opened_at.elapsed()))?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         let has_metadata: bool = conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'store_metadata')",
@@ -1127,11 +1121,10 @@ impl Store {
                 |row| row.get(0),
             )?;
         if set_up {
-            conn.busy_timeout(busy_timeout)?;
+            conn.busy_timeout(BUSY_TIMEOUT)?;
             return Ok(Self {
                 conn,
                 data_dir: dir,
-                data_dir_move_lock_path,
             });
         }
         let schema =
@@ -2032,11 +2025,10 @@ impl Store {
             params![SCHEMA],
         )?;
         schema.commit()?;
-        conn.busy_timeout(busy_timeout)?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
         Ok(Self {
             conn,
             data_dir: dir,
-            data_dir_move_lock_path,
         })
     }
 
@@ -2977,10 +2969,6 @@ impl Store {
         Ok(claimed == 1)
     }
 
-    pub(crate) fn acquire_data_dir_move_lock(&self) -> Result<DataDirMoveLock> {
-        acquire_data_dir_lock(self.data_dir_move_lock_path.clone(), true)
-    }
-
     fn clear_stale_data_dir_move_lease(&self) -> Result<()> {
         let token = self
             .conn
@@ -2993,7 +2981,7 @@ impl Store {
         let Some(token) = token else {
             return Ok(());
         };
-        let lock = open_lifecycle_lock_at(&self.data_dir_move_lock_path)?;
+        let lock = open_lifecycle_lock_at(&data_dir_move_lock_path())?;
         match lock.try_read() {
             Ok(_guard) => {
                 self.conn.execute(
@@ -4926,7 +4914,7 @@ impl Store {
         if self.data_dir_move_claimed()? {
             return Ok(None);
         }
-        let hold = open_lifecycle_lock_at(&self.data_dir_move_lock_path)?.into_inner();
+        let hold = open_lifecycle_lock_at(&data_dir_move_lock_path())?.into_inner();
         match hold.try_lock_shared() {
             Ok(()) => {}
             Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
@@ -7745,7 +7733,7 @@ impl Store {
             .exit_code
             .map(|code| code.to_string())
             .unwrap_or_else(|| "unavailable".into());
-        let view = crate::plane::Run::with_store_state(self, run)?;
+        let view = crate::plane::Run::new(self, run)?;
         let duration = match (view.never_started(), run.ended_at) {
             (true, _) => "none, the run never started".into(),
             (false, Some(_)) => {
