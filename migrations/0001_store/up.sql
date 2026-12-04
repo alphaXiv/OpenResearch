@@ -291,7 +291,6 @@ CREATE INDEX idx_run_notices_pending
     WHERE delivered_at IS NULL AND retired_at IS NULL;
 CREATE INDEX idx_run_notices_terminal ON run_notices(chat_session_id, delivered_at)
     WHERE kind = 'terminal' AND delivered_at IS NOT NULL;
-CREATE INDEX idx_run_notices_run ON run_notices(run_id);
 
 CREATE TABLE run_jobs (
     run_id          TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
@@ -530,7 +529,6 @@ CREATE TABLE swarm_members (
     created_at         BIGINT NOT NULL,
     UNIQUE(swarm_id, name)
 );
-CREATE INDEX idx_swarm_members_swarm ON swarm_members(swarm_id, created_at ASC);
 
 CREATE TABLE swarm_posts (
     id               INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
@@ -550,7 +548,6 @@ CREATE TABLE swarm_mentions (
     target   TEXT NOT NULL,
     PRIMARY KEY (post_id, target)
 );
-CREATE INDEX idx_swarm_mentions_target ON swarm_mentions(swarm_id, target, post_id ASC);
 
 CREATE TABLE swarm_run_posts (
     swarm_id TEXT NOT NULL REFERENCES swarms(id) ON DELETE CASCADE,

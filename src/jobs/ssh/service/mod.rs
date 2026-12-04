@@ -388,14 +388,13 @@ pub(crate) async fn execute(
     input: Option<&[u8]>,
 ) -> Result<String> {
     let endpoint = &ensure().await?;
-    let lane = "commands";
     if let Some(input) = input.filter(|input| input.len() > UPLOAD_CHUNK) {
-        return upload_reader(endpoint, target, command, input, lane).await;
+        return upload(endpoint, target, command, input).await;
     }
     let value = exchange(
         endpoint,
         Some(target.clone()),
-        json!({"op":"exec", "command":command, "lane":lane,
+        json!({"op":"exec", "command":command,
         "input":base64::engine::general_purpose::STANDARD.encode(input.unwrap_or_default())}),
     )
     .await?;
@@ -424,37 +423,27 @@ fn output(value: Value) -> Result<String> {
     Ok(String::from_utf8_lossy(&stdout).into_owned())
 }
 
-async fn upload_reader(
+async fn upload(
     endpoint: &Endpoint,
     target: &SshTarget,
     command: &str,
-    mut input: impl tokio::io::AsyncRead + Unpin,
-    lane: &str,
+    input: &[u8],
 ) -> Result<String> {
-    use tokio::io::AsyncReadExt;
-    let start = exchange(
-        endpoint,
-        Some(target.clone()),
-        json!({"op":"upload_start", "lane":lane}),
-    )
-    .await?;
+    let start = exchange(endpoint, Some(target.clone()), json!({"op":"upload_start"})).await?;
     let token = start["token"]
         .as_str()
         .ok_or_else(|| anyhow!("Missing remote upload token"))?;
     let result = async {
-        let mut chunk = vec![0; UPLOAD_CHUNK];
-        loop {
-            let count = input.read(&mut chunk).await?;
-            if count == 0 {break;}
-            exchange(endpoint, Some(target.clone()), json!({"op":"upload_chunk", "lane":lane, "token":token, "data":base64::engine::general_purpose::STANDARD.encode(&chunk[..count])})).await?;
+        for chunk in input.chunks(UPLOAD_CHUNK) {
+            exchange(endpoint, Some(target.clone()), json!({"op":"upload_chunk", "token":token, "data":base64::engine::general_purpose::STANDARD.encode(chunk)})).await?;
         }
-        output(exchange(endpoint, Some(target.clone()), json!({"op":"upload_commit", "lane":lane, "token":token, "command":command})).await?)
+        output(exchange(endpoint, Some(target.clone()), json!({"op":"upload_commit", "token":token, "command":command})).await?)
     }.await;
     if result.is_err() {
         let _ = exchange(
             endpoint,
             Some(target.clone()),
-            json!({"op":"upload_abort", "lane":lane, "token":token}),
+            json!({"op":"upload_abort", "token":token}),
         )
         .await;
     }

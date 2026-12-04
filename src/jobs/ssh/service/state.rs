@@ -1,12 +1,12 @@
 use rusqlite::{params, Connection};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 
 use super::super::SshTarget;
 use crate::error::{anyhow, Result};
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize)]
 pub(super) struct Resolved {
     pub key: String,
     pub target: SshTarget,

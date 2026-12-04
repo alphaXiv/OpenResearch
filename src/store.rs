@@ -1,4 +1,5 @@
 mod acp;
+mod collections;
 mod costs;
 mod env;
 mod flags;
@@ -13,6 +14,8 @@ mod swarm;
 mod telemetry;
 mod usage_limits;
 mod watch;
+pub(crate) use collections::CollectionKind;
+use collections::queue_remote_cleanups;
 pub(crate) use costs::{BilledRun, Per, Quote};
 pub(crate) use env::ProjectEnvVar;
 pub(crate) use flags::{
@@ -770,14 +773,6 @@ enum OrphanFate {
     KeepWithAllSnapshots,
 }
 
-#[derive(Queryable, Selectable)]
-#[diesel(table_name = schema::remote_cleanups, check_for_backend(diesel::sqlite::Sqlite))]
-pub(crate) struct RemoteCleanup {
-    pub run_id: String,
-    pub backend_json: serde_json::Value,
-    pub deleted: bool,
-}
-
 const LOCAL_RUNS: &str = "CASE WHEN json_valid(backend_json, 9) THEN
     json_extract(backend_json, '$.kind') IN ('local_job', 'tinker_job')
     OR json_extract(backend_json, '$.handle.type') IN ('Local', 'Tinker') END";
@@ -821,48 +816,6 @@ fn runs_past_newest(runs: &'static str) -> String {
     )
 }
 
-fn remote_collections_settled(run_id: &'static str) -> String {
-    format!(
-        "NOT EXISTS (SELECT 1 FROM run_jobs WHERE run_id = {run_id}
-                     AND kind IN ('log', 'signal') AND done = 0)"
-    )
-}
-
-fn remote_cleanup_eligibility() -> String {
-    let settled = remote_collections_settled("remote_cleanups.run_id");
-    format!(
-        "NOT EXISTS (SELECT 1 FROM runs WHERE id = run_id AND
-          (contact IS NOT NULL OR status IN ('submitting','starting','running')))
-        AND {settled}
-        AND (deleted = 1 OR run_id IN (SELECT id FROM ({})))",
-        runs_past_newest(REMOTE_RUNS)
-    )
-}
-
-fn queue_remote_cleanups(
-    conn: &mut SqliteConnection,
-    column: &'static str,
-    value: &str,
-    deleted: bool,
-) -> Result<()> {
-    let settled = remote_collections_settled("runs.id");
-    diesel::sql_query(format!(
-        "INSERT INTO remote_cleanups (run_id, backend_json, deleted, next_attempt_at)
-         SELECT id, CASE WHEN json_extract(launch_spec, '$.options.container') IS NULL
-             THEN backend_json ELSE jsonb_set(backend_json, '$.sshContainer',
-               json(json_extract(launch_spec, '$.options.container'))) END, ?2, ?3
-         FROM runs WHERE {column} = ?1 AND {REMOTE_RUNS} AND (?2 OR {settled})
-         ON CONFLICT(run_id) DO UPDATE SET backend_json = excluded.backend_json,
-           deleted = MAX(deleted, excluded.deleted), attempts = 0,
-           next_attempt_at = excluded.next_attempt_at"
-    ))
-    .bind::<Text, _>(value)
-    .bind::<Bool, _>(deleted)
-    .bind::<BigInt, _>(now_ms())
-    .execute(conn)?;
-    Ok(())
-}
-
 fn validate_deleted_runs(runs: &[StoredRun]) -> Result<()> {
     for run in runs {
         if run.id.is_empty()
@@ -877,11 +830,6 @@ fn validate_deleted_runs(runs: &[StoredRun]) -> Result<()> {
     Ok(())
 }
 
-const LOG_COLLECTION_RETRY_MS: i64 = 60 * 1000;
-const LOG_COLLECTION_MAX_RETRY_MS: i64 = 60 * 60 * 1000;
-const LOG_COLLECTION_FAILED_AFTER: i64 = 7;
-const REMOTE_CLEANUP_RETRY_MS: i64 = 5 * 60 * 1000;
-const REMOTE_CLEANUP_MAX_RETRY_MS: i64 = 24 * 60 * 60 * 1000;
 const SOURCE_SWEEP_DELAY_MS: i64 = (crate::jobs::ssh::cleanup::SOURCE_IDLE_MINUTES + 1) * 60 * 1000;
 
 static OWNERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -1007,53 +955,44 @@ impl Store {
         )
     }
 
-    pub fn set_run_banner(&self, level: RunBannerLevel) -> Result<()> {
-        use schema::ui_state;
-        diesel::update(ui_state::table.find(1))
-            .set(ui_state::run_banner.eq(level.as_str()))
+    fn update_ui_state<V>(&self, changes: V) -> Result<()>
+    where
+        V: AsChangeset<Target = schema::ui_state::table>,
+        diesel::dsl::Update<diesel::dsl::Find<schema::ui_state::table, i64>, V>:
+            diesel::query_builder::AsQuery
+                + diesel::query_dsl::methods::ExecuteDsl<SqliteConnection>,
+    {
+        diesel::update(schema::ui_state::table.find(1))
+            .set(changes)
             .execute(&mut *self.conn())?;
         Ok(())
+    }
+
+    pub fn set_run_banner(&self, level: RunBannerLevel) -> Result<()> {
+        self.update_ui_state(schema::ui_state::run_banner.eq(level.as_str()))
     }
 
     pub fn set_run_watching(&self, on: bool) -> Result<()> {
-        use schema::ui_state;
-        diesel::update(ui_state::table.find(1))
-            .set(ui_state::run_watching.eq(on))
-            .execute(&mut *self.conn())?;
-        Ok(())
+        self.update_ui_state(schema::ui_state::run_watching.eq(on))
     }
 
     pub fn set_machine_icon(&self, icon: Option<&serde_json::Value>) -> Result<()> {
-        use schema::ui_state;
-        diesel::update(ui_state::table.find(1))
-            .set(ui_state::machine_icon.eq(icon))
-            .execute(&mut *self.conn())?;
-        Ok(())
+        self.update_ui_state(schema::ui_state::machine_icon.eq(icon))
     }
 
     pub fn set_status_for_new_chats(&self, on: bool) -> Result<()> {
-        use schema::ui_state;
-        diesel::update(ui_state::table.find(1))
-            .set(ui_state::status_for_new_chats.eq(on))
-            .execute(&mut *self.conn())?;
-        Ok(())
+        self.update_ui_state(schema::ui_state::status_for_new_chats.eq(on))
     }
 
     pub fn set_onboarding_completed(&self, completed: bool) -> Result<()> {
-        use schema::ui_state;
-        diesel::update(ui_state::table.find(1))
-            .set(ui_state::onboarding_completed.eq(completed))
-            .execute(&mut *self.conn())?;
-        Ok(())
+        self.update_ui_state(schema::ui_state::onboarding_completed.eq(completed))
     }
 
     pub fn set_global_workspace_state(&self, workspace: &GlobalWorkspaceState) -> Result<()> {
-        use schema::ui_state;
         workspace.validate()?;
-        diesel::update(ui_state::table.find(1))
-            .set(ui_state::workspace_state_json.eq(serde_json::to_value(workspace)?))
-            .execute(&mut *self.conn())?;
-        Ok(())
+        self.update_ui_state(
+            schema::ui_state::workspace_state_json.eq(serde_json::to_value(workspace)?),
+        )
     }
 
     pub fn project_workspace_state(&self, id: &str) -> Result<Option<WorkspaceState>> {
@@ -1136,19 +1075,11 @@ impl Store {
     }
 
     pub fn set_tour_completed(&self, completed: bool) -> Result<()> {
-        use schema::ui_state;
-        diesel::update(ui_state::table.find(1))
-            .set(ui_state::tour_completed.eq(completed))
-            .execute(&mut *self.conn())?;
-        Ok(())
+        self.update_ui_state(schema::ui_state::tour_completed.eq(completed))
     }
 
     pub fn set_nested_delegation(&self, allowed: bool) -> Result<()> {
-        use schema::ui_state;
-        diesel::update(ui_state::table.find(1))
-            .set(ui_state::nested_delegation.eq(allowed))
-            .execute(&mut *self.conn())?;
-        Ok(())
+        self.update_ui_state(schema::ui_state::nested_delegation.eq(allowed))
     }
 
     pub fn set_ui_json(&self, column: &'static str, value: &impl Serialize) -> Result<()> {
@@ -1159,34 +1090,23 @@ impl Store {
     }
 
     pub fn set_opencode_review_model(&self, model: Option<&str>) -> Result<()> {
-        use schema::ui_state;
-        diesel::update(ui_state::table.find(1))
-            .set(ui_state::opencode_review_model.eq(model))
-            .execute(&mut *self.conn())?;
-        Ok(())
+        self.update_ui_state(schema::ui_state::opencode_review_model.eq(model))
     }
 
     pub fn set_opencode_free_models(&self, offered: bool) -> Result<()> {
-        use schema::ui_state;
-        diesel::update(ui_state::table.find(1))
-            .set(ui_state::opencode_free_models.eq(offered))
-            .execute(&mut *self.conn())?;
-        Ok(())
+        self.update_ui_state(schema::ui_state::opencode_free_models.eq(offered))
     }
 
     pub fn set_preferred_agent(&self, selection: &StoredAgentSelection) -> Result<()> {
         use schema::ui_state;
-        diesel::update(ui_state::table.find(1))
-            .set((
-                ui_state::preferred_harness.eq(&selection.harness),
-                ui_state::preferred_model.eq(&selection.model),
-                ui_state::preferred_service_tier.eq(&selection.service_tier),
-                ui_state::preferred_permission_mode.eq(&selection.permission_mode),
-                ui_state::preferred_reasoning_level.eq(&selection.reasoning_level),
-                ui_state::preferred_profile.eq(&selection.profile),
-            ))
-            .execute(&mut *self.conn())?;
-        Ok(())
+        self.update_ui_state((
+            ui_state::preferred_harness.eq(&selection.harness),
+            ui_state::preferred_model.eq(&selection.model),
+            ui_state::preferred_service_tier.eq(&selection.service_tier),
+            ui_state::preferred_permission_mode.eq(&selection.permission_mode),
+            ui_state::preferred_reasoning_level.eq(&selection.reasoning_level),
+            ui_state::preferred_profile.eq(&selection.profile),
+        ))
     }
 
     pub fn upsert_run(&self, run: &StoredRun) -> Result<()> {
@@ -1893,7 +1813,6 @@ impl Store {
         sessions: &[StoredChatSession],
         messages: &[StoredChatMessage],
     ) -> Result<bool> {
-        use schema::chat_sessions;
         let tx = self.begin_immediate()?;
         let inserted = diesel::insert_or_ignore_into(schema::local_projects::table)
             .values(project)
@@ -1911,55 +1830,10 @@ impl Store {
             .values(run)
             .execute(&mut *self.conn())?;
         for session in sessions {
-            diesel::insert_into(chat_sessions::table)
-                .values((
-                    chat_sessions::id.eq(&session.id),
-                    chat_sessions::project_id.eq(&session.project_id),
-                    chat_sessions::harness.eq(&session.harness),
-                    chat_sessions::native_session_id.eq(&session.native_session_id),
-                    chat_sessions::title.eq(&session.title),
-                    chat_sessions::title_source.eq(&session.title_source),
-                    chat_sessions::model.eq(&session.model),
-                    chat_sessions::service_tier.eq(&session.service_tier),
-                    chat_sessions::permission_mode.eq(&session.permission_mode),
-                    chat_sessions::plan_mode.eq(session.plan_mode),
-                    chat_sessions::plan_reset_pending.eq(session.plan_reset_pending),
-                    chat_sessions::reasoning_level.eq(&session.reasoning_level),
-                    chat_sessions::archived.eq(session.archived),
-                    chat_sessions::context_usage_json.eq(&session.context_usage_json),
-                    chat_sessions::bootstrap_context.eq(&session.bootstrap_context),
-                    chat_sessions::active_leaf_id.eq(&session.active_leaf_id),
-                    chat_sessions::created_at.eq(session.created_at),
-                    chat_sessions::updated_at.eq(session.updated_at),
-                    chat_sessions::side_parent_session_id.eq(&session.side_parent_session_id),
-                    chat_sessions::side_parent_leaf_id.eq(&session.side_parent_leaf_id),
-                    chat_sessions::profile_id.eq(&session.profile_id),
-                ))
-                .execute(&mut *self.conn())?;
-            if let Some(state) = self.acp_launch_for_session(session)? {
-                self.save_acp_session_state(&session.id, &state)?;
-            }
+            self.create_chat_session(session)?;
         }
         for message in messages {
-            diesel::sql_query(
-                "INSERT INTO chat_messages (id, session_id, role, parts_json, created_at,
-                                            parent_id, base_native_session_id,
-                                            result_native_session_id, completed_at, native_harness)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
-                         COALESCE(?10, (SELECT harness FROM chat_sessions WHERE id = ?2
-                             AND (?7 IS NOT NULL OR ?8 IS NOT NULL))))",
-            )
-            .bind::<Text, _>(&message.id)
-            .bind::<Text, _>(&message.session_id)
-            .bind::<Text, _>(&message.role)
-            .bind::<Jsonb, _>(&message.parts_json)
-            .bind::<BigInt, _>(message.created_at)
-            .bind::<Nullable<Text>, _>(&message.parent_id)
-            .bind::<Nullable<Text>, _>(&message.base_native_session_id)
-            .bind::<Nullable<Text>, _>(&message.result_native_session_id)
-            .bind::<Nullable<BigInt>, _>(message.completed_at)
-            .bind::<Nullable<Text>, _>(&message.native_harness)
-            .execute(&mut *self.conn())?;
+            insert_chat_message(&mut self.conn(), message)?;
         }
         tx.commit()?;
         Ok(true)
@@ -2416,102 +2290,6 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn queue_collections(&self, run_id: &str) -> Result<()> {
-        diesel::sql_query(
-            "INSERT INTO run_jobs (run_id, kind, next_attempt_at)
-             SELECT id, 'log', ?2 FROM runs WHERE id = ?1
-             UNION ALL SELECT id, 'signal', 0 FROM runs WHERE id = ?1
-             ON CONFLICT(run_id, kind) DO NOTHING",
-        )
-        .bind::<Text, _>(run_id)
-        .bind::<BigInt, _>(now_ms())
-        .execute(&mut *self.conn())?;
-        Ok(())
-    }
-
-    pub(crate) fn finish_collection(&self, run_id: &str, kind: CollectionKind) -> Result<()> {
-        diesel::sql_query(
-            "INSERT INTO run_jobs (run_id, kind, done, collected)
-             SELECT id, ?2, 1, ?2 = 'log' FROM runs WHERE id = ?1
-             ON CONFLICT(run_id, kind) DO UPDATE
-             SET done = 1, collected = excluded.collected, last_error = NULL",
-        )
-        .bind::<Text, _>(run_id)
-        .bind::<Text, _>(kind.as_str())
-        .execute(&mut *self.conn())?;
-        Ok(())
-    }
-
-    pub(crate) fn retry_collections_now(
-        &self,
-        kind: CollectionKind,
-        run_id: Option<&str>,
-    ) -> Result<()> {
-        diesel::sql_query(
-            "UPDATE run_jobs SET next_attempt_at = 0
-             WHERE kind = ?1 AND (done = 0 OR refold = 1) AND (?2 IS NULL OR run_id = ?2)",
-        )
-        .bind::<Text, _>(kind.as_str())
-        .bind::<Nullable<Text>, _>(run_id)
-        .execute(&mut *self.conn())?;
-        Ok(())
-    }
-
-    pub(crate) fn defer_collection(
-        &self,
-        run_id: &str,
-        kind: CollectionKind,
-        error: Option<&str>,
-    ) -> Result<bool> {
-        use schema::run_jobs;
-        let attempts: i64 = diesel::update(run_jobs::table.find((run_id, kind.as_str())))
-            .set((
-                run_jobs::attempts.eq(run_jobs::attempts + 1),
-                run_jobs::last_error.eq(error),
-                run_jobs::next_attempt_at.eq(backoff(
-                    LOG_COLLECTION_RETRY_MS,
-                    LOG_COLLECTION_MAX_RETRY_MS,
-                )),
-            ))
-            .returning(run_jobs::attempts)
-            .get_result(&mut *self.conn())?;
-        Ok(match kind {
-            CollectionKind::Log => attempts == LOG_COLLECTION_FAILED_AFTER,
-            CollectionKind::Signal => attempts >= LOG_COLLECTION_FAILED_AFTER,
-        })
-    }
-
-    pub(crate) fn collection_pending(&self, run_id: &str, kind: CollectionKind) -> Result<bool> {
-        Ok(diesel::select(diesel::dsl::exists(
-            unfinished_collections(kind).filter(schema::run_jobs::run_id.eq(run_id)),
-        ))
-        .get_result(&mut *self.conn())?)
-    }
-
-    pub(crate) fn pending_collections(
-        &self,
-        kind: CollectionKind,
-        due: bool,
-        limit: i64,
-    ) -> Result<Vec<String>> {
-        use schema::run_jobs;
-        let mut jobs = unfinished_collections(kind);
-        if due {
-            jobs = jobs.filter(run_jobs::next_attempt_at.le(now_ms()));
-            if kind == CollectionKind::Signal {
-                jobs = jobs.filter(run_jobs::refold.eq(true).or(diesel::dsl::sql::<Bool>(
-                    "NOT EXISTS (SELECT 1 FROM run_jobs l WHERE l.run_id = run_jobs.run_id
-                     AND l.kind = 'log' AND l.done = 0 AND l.collected = 0)",
-                )));
-            }
-        }
-        Ok(jobs
-            .order(run_jobs::next_attempt_at)
-            .limit(limit)
-            .select(run_jobs::run_id)
-            .load(&mut *self.conn())?)
-    }
-
     pub(crate) fn run_monitor_json(&self, experiment: &str) -> Result<Option<serde_json::Value>> {
         use schema::local_experiments;
         Ok(local_experiments::table
@@ -2563,48 +2341,10 @@ impl Store {
         if !crate::engine::view::stored_patterns(experiment, current.as_ref())
             .is_ok_and(|old| old == desired)
         {
-            diesel::sql_query(
-                "INSERT INTO run_jobs (run_id, kind, done, refold)
-                 SELECT id, 'signal', 1, 1 FROM runs WHERE experiment_id = ?1
-                   AND status IN ('done', 'failed', 'cancelled', 'lost')
-                   AND json_type(backend_json, '$.jobId') = 'text'
-                 ON CONFLICT(run_id, kind) DO UPDATE SET refold = 1, attempts = 0, next_attempt_at = 0",
-            )
-            .bind::<Text, _>(experiment)
-            .execute(&mut *self.conn())?;
+            self.queue_signal_refolds(experiment)?;
         }
         tx.commit()?;
         Ok(Some(next))
-    }
-
-    pub(crate) fn signal_refold_ready(&self, run: &str) -> Result<bool> {
-        use diesel::dsl::{exists, not};
-        use schema::run_jobs;
-        let refold = run_jobs::table
-            .find((run, "signal"))
-            .filter(run_jobs::refold.eq(true));
-        let log_due = run_jobs::table
-            .find((run, "log"))
-            .filter(run_jobs::done.eq(false))
-            .filter(run_jobs::next_attempt_at.le(now_ms()));
-        Ok(diesel::select(exists(refold).and(not(exists(log_due))))
-            .get_result(&mut *self.conn())?)
-    }
-
-    pub(crate) fn finish_signal_refold(
-        &self,
-        run: &str,
-        config: &orx_signals::Config,
-    ) -> Result<()> {
-        use schema::run_jobs;
-        let tx = self.begin_immediate()?;
-        if self.run_patterns(run)? == *config {
-            diesel::update(run_jobs::table.find((run, "signal")))
-                .set(run_jobs::refold.eq(false))
-                .execute(&mut *self.conn())?;
-        }
-        tx.commit()?;
-        Ok(())
     }
 
     pub(crate) fn run_monitor_state(&self, run_id: &str) -> Result<Option<serde_json::Value>> {
@@ -2644,104 +2384,6 @@ impl Store {
             .execute(&mut *self.conn())?;
         tx.commit()?;
         Ok(true)
-    }
-
-    pub(crate) fn signal_collection_retry_at(&self, run_id: &str) -> Result<Option<i64>> {
-        use schema::run_jobs;
-        Ok(unfinished_collections(CollectionKind::Signal)
-            .filter(run_jobs::run_id.eq(run_id))
-            .select(run_jobs::next_attempt_at)
-            .first(&mut *self.conn())
-            .optional()?)
-    }
-
-    pub(crate) fn log_output_collected(&self, run_id: &str) -> Result<bool> {
-        use schema::run_jobs;
-        Ok(run_jobs::table
-            .find((run_id, "log"))
-            .select(run_jobs::collected)
-            .first(&mut *self.conn())
-            .optional()?
-            .unwrap_or(false))
-    }
-
-    pub(crate) fn checkpoint_log_collection(&self, run_id: &str) -> Result<()> {
-        use schema::run_jobs;
-        diesel::update(run_jobs::table.find((run_id, "log")))
-            .set(run_jobs::collected.eq(true))
-            .execute(&mut *self.conn())?;
-        Ok(())
-    }
-
-    pub(crate) fn log_collection(&self, run_id: &str) -> Result<Option<(bool, Option<String>)>> {
-        use schema::run_jobs;
-        Ok(unfinished_collections(CollectionKind::Log)
-            .filter(run_jobs::run_id.eq(run_id))
-            .select((run_jobs::attempts, run_jobs::last_error))
-            .first::<(i64, Option<String>)>(&mut *self.conn())
-            .optional()?
-            .map(|(attempts, error)| (attempts >= LOG_COLLECTION_FAILED_AFTER, error)))
-    }
-
-    pub(crate) fn queue_finished_remote_cleanup(&self, run_id: &str) -> Result<()> {
-        queue_remote_cleanups(&mut self.conn(), "id", run_id, false)
-    }
-
-    pub(crate) fn due_remote_cleanups(&self, limit: usize) -> Result<Vec<RemoteCleanup>> {
-        use schema::remote_cleanups;
-        Ok(remote_cleanups::table
-            .filter(remote_cleanups::next_attempt_at.le(now_ms()))
-            .filter(diesel::dsl::sql::<Bool>(&remote_cleanup_eligibility()))
-            .order(remote_cleanups::next_attempt_at)
-            .limit(limit as i64)
-            .select(RemoteCleanup::as_select())
-            .load(&mut *self.conn())?)
-    }
-
-    pub(crate) fn remote_cleanup_eligible(&self, run_id: &str, deleted: bool) -> Result<bool> {
-        use schema::remote_cleanups;
-        Ok(diesel::select(diesel::dsl::exists(
-            remote_cleanups::table
-                .find(run_id)
-                .filter(remote_cleanups::deleted.eq(deleted))
-                .filter(diesel::dsl::sql::<Bool>(&remote_cleanup_eligibility())),
-        ))
-        .get_result(&mut *self.conn())?)
-    }
-
-    pub(crate) fn finish_remote_cleanup(&self, run_id: &str, deleted: bool) -> Result<()> {
-        use schema::remote_cleanups;
-        diesel::delete(
-            remote_cleanups::table
-                .find(run_id)
-                .filter(remote_cleanups::deleted.eq(deleted)),
-        )
-        .execute(&mut *self.conn())?;
-        Ok(())
-    }
-
-    pub(crate) fn defer_remote_cleanup(
-        &self,
-        run_id: &str,
-        deleted: bool,
-        error: &str,
-    ) -> Result<()> {
-        use schema::remote_cleanups;
-        diesel::update(
-            remote_cleanups::table
-                .find(run_id)
-                .filter(remote_cleanups::deleted.eq(deleted)),
-        )
-        .set((
-            remote_cleanups::attempts.eq(remote_cleanups::attempts + 1),
-            remote_cleanups::last_error.eq(error),
-            remote_cleanups::next_attempt_at.eq(backoff(
-                REMOTE_CLEANUP_RETRY_MS,
-                REMOTE_CLEANUP_MAX_RETRY_MS,
-            )),
-        ))
-        .execute(&mut *self.conn())?;
-        Ok(())
     }
 
     pub(crate) fn schedule_source_sweep(&self, host: &str, root: Option<&str>) -> Result<()> {
@@ -3633,10 +3275,6 @@ impl Store {
     }
 
     pub(crate) fn cleanup_orphaned_chat_attachments(&self) -> Result<bool> {
-        self.cleanup_orphaned_chat_attachments_within(ORPHAN_PASS_BUDGET)
-    }
-
-    fn cleanup_orphaned_chat_attachments_within(&self, budget: Duration) -> Result<bool> {
         let Some(_move_hold) = self.hold_off_data_dir_move()? else {
             return Ok(false);
         };
@@ -3667,7 +3305,7 @@ impl Store {
             }
             let started = *started.get_or_insert_with(std::time::Instant::now);
             remove_attachment(&dir, &name);
-            if started.elapsed() >= budget {
+            if started.elapsed() >= ORPHAN_PASS_BUDGET {
                 return Ok(true);
             }
         }
@@ -4008,25 +3646,7 @@ impl Store {
             return Ok(ChatTurnAdmission::Conflict);
         }
         if let Some(message) = user_message {
-            diesel::sql_query(
-                "INSERT INTO chat_messages
-                 (id, session_id, role, parts_json, created_at, parent_id,
-                  base_native_session_id, result_native_session_id, completed_at, native_harness)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
-                         COALESCE(?10, (SELECT harness FROM chat_sessions WHERE id = ?2
-                             AND (?7 IS NOT NULL OR ?8 IS NOT NULL))))",
-            )
-            .bind::<Text, _>(&message.id)
-            .bind::<Text, _>(&message.session_id)
-            .bind::<Text, _>(&message.role)
-            .bind::<Jsonb, _>(&message.parts_json)
-            .bind::<BigInt, _>(message.created_at)
-            .bind::<Nullable<Text>, _>(message.parent_id.as_deref())
-            .bind::<Nullable<Text>, _>(message.base_native_session_id.as_deref())
-            .bind::<Nullable<Text>, _>(message.result_native_session_id.as_deref())
-            .bind::<Nullable<BigInt>, _>(message.completed_at)
-            .bind::<Nullable<Text>, _>(message.native_harness.as_deref())
-            .execute(&mut *self.conn())?;
+            insert_chat_message(&mut self.conn(), message)?;
             self.set_chat_session_active_leaf(&message.session_id, Some(&message.id))?;
         }
         diesel::insert_into(chat_turns::table)
@@ -5041,6 +4661,29 @@ fn write_turn_checkpoint(
     Ok(())
 }
 
+fn insert_chat_message(conn: &mut SqliteConnection, m: &StoredChatMessage) -> Result<()> {
+    diesel::sql_query(
+        "INSERT INTO chat_messages
+         (id, session_id, role, parts_json, created_at, parent_id,
+          base_native_session_id, result_native_session_id, completed_at, native_harness)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
+                 COALESCE(?10, (SELECT harness FROM chat_sessions WHERE id = ?2
+                     AND (?7 IS NOT NULL OR ?8 IS NOT NULL))))",
+    )
+    .bind::<Text, _>(&m.id)
+    .bind::<Text, _>(&m.session_id)
+    .bind::<Text, _>(&m.role)
+    .bind::<Jsonb, _>(&m.parts_json)
+    .bind::<BigInt, _>(m.created_at)
+    .bind::<Nullable<Text>, _>(m.parent_id.as_deref())
+    .bind::<Nullable<Text>, _>(m.base_native_session_id.as_deref())
+    .bind::<Nullable<Text>, _>(m.result_native_session_id.as_deref())
+    .bind::<Nullable<BigInt>, _>(m.completed_at)
+    .bind::<Nullable<Text>, _>(m.native_harness.as_deref())
+    .execute(conn)?;
+    Ok(())
+}
+
 fn upsert_chat_message_with(conn: &mut SqliteConnection, m: &StoredChatMessage) -> Result<()> {
     diesel::sql_query(
         "INSERT INTO chat_messages
@@ -5724,7 +5367,7 @@ impl Store {
         use schema::chat_turns as t;
         Ok(t::table
             .filter(t::session_id.eq(chat))
-            .filter(t::state.eq_any(["preparing", "retrying", "running"]))
+            .filter(t::state.eq_any(UNFINISHED_TURN_STATES))
             .order(t::created_at.desc())
             .select(t::id)
             .first(&mut *self.conn())
@@ -5984,10 +5627,6 @@ impl Store {
     }
 
     pub fn run_notice_batch(&self, chat_session_id: &str) -> Result<Vec<RunNotice>> {
-        self.run_notice_batch_at(chat_session_id, now_ms())
-    }
-
-    pub fn run_notice_batch_at(&self, chat_session_id: &str, now: i64) -> Result<Vec<RunNotice>> {
         use schema::run_notices as n;
 
         #[derive(QueryableByName)]
@@ -5998,6 +5637,7 @@ impl Store {
             client_turn_id: Option<String>,
         }
 
+        let now = now_ms();
         let tx = self.begin_immediate()?;
         self.expire_run_notice_batches(now)?;
         self.retire_unadmitted_flag_wakes(now)?;
@@ -6527,40 +6167,6 @@ fn project_found(id: &str, changed: usize) -> Result<()> {
         return Err(anyhow!("Project {id} was not found."));
     }
     Ok(())
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CollectionKind {
-    Log,
-    Signal,
-}
-
-impl CollectionKind {
-    pub(crate) const ALL: [Self; 2] = [Self::Log, Self::Signal];
-
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Log => "log",
-            Self::Signal => "signal",
-        }
-    }
-}
-
-fn unfinished_collections(
-    kind: CollectionKind,
-) -> schema::run_jobs::BoxedQuery<'static, diesel::sqlite::Sqlite> {
-    use schema::run_jobs;
-    run_jobs::table
-        .filter(run_jobs::kind.eq(kind.as_str()))
-        .filter(run_jobs::done.eq(false).or(run_jobs::refold.eq(true)))
-        .into_boxed()
-}
-
-fn backoff(retry_ms: i64, max_ms: i64) -> diesel::expression::SqlLiteral<BigInt> {
-    diesel::dsl::sql(&format!(
-        "{} + MIN({retry_ms} * (1 << MIN(attempts, 10)), {max_ms})",
-        now_ms()
-    ))
 }
 
 fn bumped_updated_at() -> diesel::expression::SqlLiteral<BigInt> {

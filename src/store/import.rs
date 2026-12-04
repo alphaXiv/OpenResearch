@@ -20,23 +20,14 @@ const LEGACY_RUN_LOST: &str = "This run was started by orx 0.2.x. This version o
      Its process may still be running on its machine: check there, and run the experiment again \
      with `orx exp run` if you need its result.";
 
-fn sidecars(path: &Path) -> [PathBuf; 4] {
-    let name = path.as_os_str();
-    let with = |suffix: &str| {
-        let mut name = name.to_owned();
-        name.push(suffix);
-        PathBuf::from(name)
-    };
-    [
-        path.to_owned(),
-        with("-wal"),
-        with("-shm"),
-        with("-journal"),
-    ]
-}
+const LEGACY_RUN: &str = "(json_extract(backend_json, '$.kind') IS NOT 'engine' \
+     OR json_extract(backend_json, '$.handle.type') IS 'Legacy')";
 
 pub(crate) fn remove_with_sidecars(path: &Path) -> Result<()> {
-    for file in sidecars(path) {
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let mut file = path.as_os_str().to_owned();
+        file.push(suffix);
+        let file = PathBuf::from(file);
         match std::fs::remove_file(&file) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -269,7 +260,6 @@ SELECT r.id, r.experiment_id, r.project_id, r.chat_session_id, r.status,
 FROM legacy.runs r
 LEFT JOIN legacy.run_monitor_state m ON m.run_id = r.id
 LEFT JOIN legacy.run_telemetry t ON t.run_id = r.id;
-UPDATE runs SET contact = NULL WHERE json_extract(backend_json, '$.kind') IS NOT 'engine';
 
 INSERT INTO chat_runs (chat_session_id, run_id, subscribed_at, dismissed, woken_at)
 SELECT chat_session_id, run_id, MAX(subscribed_at), MAX(dismissed), MAX(woken_at) FROM (
@@ -417,12 +407,13 @@ fn transfer(dir: &Path, source: &str, importing: &Path) -> Result<()> {
     let store = Store::wrap(conn, dir.to_path_buf());
     let tx = store.begin_immediate()?;
     store.conn().batch_execute(&transfer_sql)?;
+    store.conn().batch_execute(&format!(
+        "UPDATE runs SET contact = NULL WHERE {LEGACY_RUN}"
+    ))?;
     let lost: Vec<String> = diesel::update(
         runs::table
             .filter(runs::status.eq_any(["submitting", "starting", "running"]))
-            .filter(sql::<Bool>(
-                "json_extract(backend_json, '$.kind') IS NOT 'engine'",
-            )),
+            .filter(sql::<Bool>(LEGACY_RUN)),
     )
     .set((
         runs::status.eq("lost"),

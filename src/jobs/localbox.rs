@@ -2,11 +2,11 @@ use std::path::{Path, PathBuf};
 
 use crate::error::{anyhow, Result};
 
-#[derive(Debug, Clone)]
-pub struct JobState {
-    pub stage: String,
-    pub message: Option<String>,
-    pub exit_code: Option<i32>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum JobState {
+    Running,
+    Exited,
+    Died,
 }
 
 #[cfg(windows)]
@@ -97,42 +97,22 @@ fn pid_alive(pid: &str) -> bool {
 
 /// The terminal state recorded in exit_code, if any. An empty file is run.sh
 /// mid-write (`>` truncates before the code lands) — not terminal yet.
-pub(crate) fn exit_code_state(dir: &Path) -> Option<JobState> {
+pub(crate) fn exit_code_state(dir: &Path) -> Option<i32> {
     let raw = std::fs::read_to_string(dir.join("exit_code")).ok()?;
     let raw = raw.trim();
-    if raw.is_empty() {
-        return None;
-    }
-    let code: i32 = raw.parse().unwrap_or(-1);
-    Some(if code == 0 {
-        JobState {
-            stage: "COMPLETED".into(),
-            message: None,
-            exit_code: Some(code),
-        }
-    } else {
-        JobState {
-            stage: "ERROR".into(),
-            message: Some(format!("exited with code {code}")),
-            exit_code: Some(code),
-        }
-    })
+    (!raw.is_empty()).then(|| raw.parse().unwrap_or(-1))
 }
 
-pub fn inspect_job(dir: &Path) -> JobState {
-    if let Some(state) = exit_code_state(dir) {
-        return state;
+pub(crate) fn inspect_job(dir: &Path) -> JobState {
+    if exit_code_state(dir).is_some() {
+        return JobState::Exited;
     }
     match std::fs::read_to_string(dir.join("pid")) {
-        Ok(pid) if run_alive(dir, pid.trim()) => JobState {
-            stage: "RUNNING".into(),
-            message: None,
-            exit_code: None,
-        },
+        Ok(pid) if run_alive(dir, pid.trim()) => JobState::Running,
         Ok(_) => {
             for _ in 0..3 {
-                if let Some(state) = exit_code_state(dir) {
-                    return state;
+                if exit_code_state(dir).is_some() {
+                    return JobState::Exited;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
@@ -141,23 +121,11 @@ pub fn inspect_job(dir: &Path) -> JobState {
                 .and_then(|modified| modified.elapsed().map_err(std::io::Error::other))
                 .is_ok_and(|age| age < std::time::Duration::from_secs(1))
             {
-                return JobState {
-                    stage: "RUNNING".into(),
-                    message: None,
-                    exit_code: None,
-                };
+                return JobState::Running;
             }
-            JobState {
-                stage: "ERROR".into(),
-                message: Some("process died without an exit code (killed?)".into()),
-                exit_code: None,
-            }
+            JobState::Died
         }
-        Err(_) => JobState {
-            stage: "RUNNING".into(),
-            message: None,
-            exit_code: None,
-        },
+        Err(_) => JobState::Running,
     }
 }
 
@@ -180,7 +148,7 @@ pub fn orphaned_job_is_running(dir: &Path) -> Result<bool> {
         return Ok(age < LINGERING_GROUP_WINDOW && process_group_alive(dir));
     }
     match std::fs::read_to_string(dir.join("pid")) {
-        Ok(_) => return Ok(inspect_job(dir).stage == "RUNNING"),
+        Ok(_) => return Ok(inspect_job(dir) == JobState::Running),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }

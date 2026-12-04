@@ -813,8 +813,7 @@ impl Store {
                 .select((chat_turns::delivery_state, chat_turns::session_id))
                 .first::<(String, String)>(&mut *self.conn())
                 .optional()?
-                .map(|(delivery, chat)| (Some(delivery), Some(chat)))
-                .unwrap_or_default();
+                .unzip();
             let chat_ref = chat.as_deref().and_then(crate::telemetry::chat_ref);
             for ((model, provider, _), samples) in grouped {
                 let sum = |field: fn(&TokenUsage) -> Option<u64>| -> Option<u64> {

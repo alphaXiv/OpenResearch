@@ -85,10 +85,12 @@ impl Store {
     }
 
     pub fn usage_limit(&self, harness: &str, profile: Option<&str>) -> Result<Option<UsageLimit>> {
-        Ok(self
-            .usage_limits()?
-            .into_iter()
-            .find(|limit| limit.harness == harness && limit.profile.as_deref() == profile))
+        Ok(usage_limits::table
+            .find((harness, profile.unwrap_or_default()))
+            .select(UsageLimitRow::as_select())
+            .first(&mut *self.conn())
+            .optional()?
+            .map(UsageLimit::from))
     }
 
     pub fn set_chat_limit_timer_stopped(&self, session_id: &str, stopped: bool) -> Result<()> {

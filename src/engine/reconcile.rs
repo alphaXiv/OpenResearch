@@ -387,17 +387,9 @@ impl Engine {
     }
 
     pub(super) fn apply_cancel(&self, run: &StoredRun, outcome: CancelOutcome) -> Result<()> {
-        let now = self.clock.wall_ms();
         self.commit(&run.id, |phase, _| match &outcome {
             CancelOutcome::Verified if phase.is_terminal() => Change::contact(Contact::Live),
             CancelOutcome::Verified => Change::terminal(Phase::Cancelled, None),
-            CancelOutcome::Survivors { count } => Change {
-                contact: Some(Contact::Stopping {
-                    since: now,
-                    count: *count,
-                }),
-                ..Change::terminal(Phase::Cancelled, None)
-            },
             CancelOutcome::Undelivered { .. } | CancelOutcome::Pending => Change::default(),
         })
     }

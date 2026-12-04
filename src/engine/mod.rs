@@ -167,7 +167,6 @@ pub enum Recovery {
 #[derive(Debug)]
 pub enum CancelOutcome {
     Verified,
-    Survivors { count: usize },
     Pending,
     Undelivered { detail: String },
 }

@@ -1,8 +1,8 @@
 use std::io::{self, IsTerminal, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use crate::error::{anyhow, Result};
+use crate::error::{anyhow, Context, Result};
 use crate::{DeleteArgs, DeleteCommand};
 
 const CONFIRM_DATABASE: &str = "DELETE DATABASE";
@@ -72,10 +72,13 @@ pub async fn run(args: DeleteArgs) -> Result<()> {
             .map_err(|error| anyhow!("Could not delete {}: {error}", executable.display()))?;
         println!("✓ Deleted the orx CLI at {}.", executable.display());
         if let Some(receipt) = &targets.receipt {
-            if let Err(error) = remove_if_exists(receipt) {
-                eprintln!(
-                    "Warning: the CLI was deleted, but its installer receipt remains: {error}"
-                );
+            match std::fs::remove_file(receipt) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => eprintln!(
+                    "Warning: the CLI was deleted, but its installer receipt remains: Could not delete {}: {error}",
+                    receipt.display()
+                ),
             }
         }
     }
@@ -230,10 +233,15 @@ impl DeleteTargets {
         Ok(Self {
             databases: if delete_database {
                 let dir = crate::store::data_dir();
-                vec![
-                    dir.join(crate::store::LEGACY_STORE_FILE),
-                    dir.join(crate::store::STORE_FILE),
-                ]
+                let legacy = dir.join(crate::store::LEGACY_STORE_FILE);
+                let imported_from = legacy
+                    .try_exists()
+                    .with_context(|| format!("Could not read {}", legacy.display()))?;
+                imported_from
+                    .then_some(legacy)
+                    .into_iter()
+                    .chain([dir.join(crate::store::STORE_FILE)])
+                    .collect()
             } else {
                 Vec::new()
             },
@@ -256,13 +264,5 @@ impl DeleteTargets {
         if let Some(receipt) = &self.receipt {
             println!("  Installer receipt: {}", receipt.display());
         }
-    }
-}
-
-fn remove_if_exists(path: &Path) -> Result<()> {
-    match std::fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(anyhow!("Could not delete {}: {error}", path.display())),
     }
 }

@@ -836,7 +836,8 @@ pub enum OrxKind {
     Answer,
     Question,
     Run,
-    Monitoring,
+    #[serde(other)]
+    Other,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1374,11 +1375,21 @@ fn message_json(m: &WireMessage, session_id: &str) -> Value {
     json!({ "sessionId": session_id, "message": m })
 }
 
+fn stored_parts(m: &StoredChatMessage) -> Vec<WirePart> {
+    Deserialize::deserialize(&m.parts_json).unwrap_or_else(|error| {
+        eprintln!(
+            "orx up: message {} of chat {} has unreadable parts, read as none: {error}",
+            m.id, m.session_id
+        );
+        Vec::new()
+    })
+}
+
 pub(crate) fn stored_to_wire(m: &StoredChatMessage) -> WireMessage {
     let mut message = WireMessage {
         id: m.id.clone(),
         role: m.role.clone(),
-        parts: Deserialize::deserialize(&m.parts_json).unwrap_or_default(),
+        parts: stored_parts(m),
         created_at: m.created_at,
         completed_at: m.completed_at,
         parent_id: m.parent_id.clone(),
@@ -8981,7 +8992,7 @@ fn unresolved_prompt(session_id: &str, prompt_id: &str) -> Result<Option<WirePro
         if msg.role != "assistant" {
             continue;
         }
-        let parts: Vec<WirePart> = Deserialize::deserialize(&msg.parts_json).unwrap_or_default();
+        let parts = stored_parts(msg);
         if let Some(prompt) = parts
             .iter()
             .find(|p| p.id == prompt_id)
@@ -9015,7 +9026,7 @@ fn first_unresolved_permission_id(session_id: &str) -> Result<Option<String>> {
         if msg.role != "assistant" {
             continue;
         }
-        let parts: Vec<WirePart> = Deserialize::deserialize(&msg.parts_json).unwrap_or_default();
+        let parts = stored_parts(&msg);
         if let Some(id) = first_unresolved_permission_in_parts(&parts) {
             return Ok(Some(id));
         }
@@ -9053,8 +9064,7 @@ fn mark_prompt_resolved(
         if msg.role != "assistant" {
             continue;
         }
-        let mut parts: Vec<WirePart> =
-            Deserialize::deserialize(&msg.parts_json).unwrap_or_default();
+        let mut parts = stored_parts(msg);
         if let Some(part) = parts
             .iter_mut()
             .find(|p| p.id == prompt_id && p.prompt.is_some())
@@ -9109,8 +9119,7 @@ fn resolve_stale_prompts(
         if msg.role != "assistant" {
             continue;
         }
-        let mut parts: Vec<WirePart> =
-            Deserialize::deserialize(&msg.parts_json).unwrap_or_default();
+        let mut parts = stored_parts(&msg);
         let changed = resolve_stale_prompts_in_parts(&mut parts, native_only);
         if changed {
             store.upsert_chat_message(&StoredChatMessage {
@@ -10461,8 +10470,7 @@ impl TurnCtx {
         let Some(stored) = stored else {
             return;
         };
-        let persisted: Vec<WirePart> =
-            Deserialize::deserialize(&stored.parts_json).unwrap_or_default();
+        let persisted = stored_parts(stored);
         for part in self.assistant.parts.iter_mut() {
             let Some(prompt) = part.prompt.as_mut() else {
                 continue;

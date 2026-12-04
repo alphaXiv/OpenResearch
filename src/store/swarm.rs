@@ -326,7 +326,7 @@ impl Store {
 
     pub fn get_swarm(&self, swarm_id: &str) -> Result<Option<StoredSwarm>> {
         Ok(swarms::table
-            .filter(swarms::id.eq(swarm_id))
+            .find(swarm_id)
             .select(StoredSwarm::as_select())
             .first(&mut *self.conn())
             .optional()?)
@@ -349,7 +349,7 @@ impl Store {
     }
 
     pub fn set_swarm_companion_session(&self, swarm_id: &str, session_id: &str) -> Result<()> {
-        diesel::update(swarms::table.filter(swarms::id.eq(swarm_id)))
+        diesel::update(swarms::table.find(swarm_id))
             .set((
                 swarms::companion_session_id.eq(session_id),
                 swarms::updated_at.eq(now_ms()),
@@ -361,7 +361,7 @@ impl Store {
     pub fn mark_swarm_companion_read(&self, swarm_id: &str, post_id: i64) -> Result<()> {
         diesel::update(
             swarms::table
-                .filter(swarms::id.eq(swarm_id))
+                .find(swarm_id)
                 .filter(swarms::companion_last_read_post_id.lt(post_id)),
         )
         .set(swarms::companion_last_read_post_id.eq(post_id))
@@ -488,7 +488,7 @@ impl Store {
     ) -> Result<bool> {
         let now = now_ms();
         let changed = if status == "running" {
-            diesel::update(swarms::table.filter(swarms::id.eq(swarm_id)))
+            diesel::update(swarms::table.find(swarm_id))
                 .set((
                     swarms::status.eq("running"),
                     swarms::ended_at.eq(None::<i64>),
@@ -517,14 +517,14 @@ impl Store {
     }
 
     pub fn update_swarm_ends_at(&self, swarm_id: &str, ends_at: Option<i64>) -> Result<bool> {
-        let changed = diesel::update(swarms::table.filter(swarms::id.eq(swarm_id)))
+        let changed = diesel::update(swarms::table.find(swarm_id))
             .set((swarms::ends_at.eq(ends_at), swarms::updated_at.eq(now_ms())))
             .execute(&mut *self.conn())?;
         Ok(changed > 0)
     }
 
     pub fn update_swarm_config(&self, swarm_id: &str, config: &SwarmConfig) -> Result<bool> {
-        let changed = diesel::update(swarms::table.filter(swarms::id.eq(swarm_id)))
+        let changed = diesel::update(swarms::table.find(swarm_id))
             .set((
                 swarms::config_json.eq(serde_json::to_value(config)?),
                 swarms::updated_at.eq(now_ms()),
@@ -536,7 +536,7 @@ impl Store {
     pub fn mark_swarm_user_read(&self, swarm_id: &str, post_id: i64) -> Result<()> {
         diesel::update(
             swarms::table
-                .filter(swarms::id.eq(swarm_id))
+                .find(swarm_id)
                 .filter(swarms::user_last_read_post_id.lt(post_id)),
         )
         .set(swarms::user_last_read_post_id.eq(post_id))
@@ -598,7 +598,7 @@ impl Store {
         } else if author_kind == "user" {
             self.mark_swarm_user_read(swarm_id, post_id)?;
         }
-        diesel::update(swarms::table.filter(swarms::id.eq(swarm_id)))
+        diesel::update(swarms::table.find(swarm_id))
             .set(swarms::updated_at.eq(now))
             .execute(&mut *self.conn())?;
         tx.commit()?;
@@ -696,7 +696,7 @@ impl Store {
     pub fn mark_member_read(&self, member_id: &str, post_id: i64) -> Result<()> {
         diesel::update(
             swarm_members::table
-                .filter(swarm_members::id.eq(member_id))
+                .find(member_id)
                 .filter(swarm_members::last_read_post_id.lt(post_id)),
         )
         .set(swarm_members::last_read_post_id.eq(post_id))
@@ -707,7 +707,7 @@ impl Store {
     pub fn mark_member_woken(&self, member_id: &str, post_id: i64) -> Result<()> {
         diesel::update(
             swarm_members::table
-                .filter(swarm_members::id.eq(member_id))
+                .find(member_id)
                 .filter(swarm_members::last_woken_post_id.lt(post_id)),
         )
         .set(swarm_members::last_woken_post_id.eq(post_id))
@@ -749,14 +749,14 @@ impl Store {
     }
 
     pub fn update_member_status(&self, member_id: &str, status_line: &str) -> Result<()> {
-        diesel::update(swarm_members::table.filter(swarm_members::id.eq(member_id)))
+        diesel::update(swarm_members::table.find(member_id))
             .set(swarm_members::status_line.eq(status_line))
             .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn record_member_review_assignment(&self, member_id: &str) -> Result<()> {
-        diesel::update(swarm_members::table.filter(swarm_members::id.eq(member_id)))
+        diesel::update(swarm_members::table.find(member_id))
             .set((
                 swarm_members::review_count.eq(swarm_members::review_count + 1),
                 swarm_members::last_reviewed_at.eq(now_ms()),
@@ -793,10 +793,7 @@ impl Store {
 
     pub fn has_swarm_run_post(&self, swarm_id: &str, run_id: &str, phase: &str) -> Result<bool> {
         Ok(diesel::select(diesel::dsl::exists(
-            swarm_run_posts::table
-                .filter(swarm_run_posts::swarm_id.eq(swarm_id))
-                .filter(swarm_run_posts::run_id.eq(run_id))
-                .filter(swarm_run_posts::phase.eq(phase)),
+            swarm_run_posts::table.find((swarm_id, run_id, phase)),
         ))
         .get_result(&mut *self.conn())?)
     }

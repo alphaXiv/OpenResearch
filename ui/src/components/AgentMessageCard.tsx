@@ -86,7 +86,7 @@ function SentCard({ part, messageCreatedAt, onOpenFile, onOpenRun }: Props) {
       </div>
     );
   }
-  const { from } = part.orx;
+  const from = part.orx.kind === "other" ? undefined : part.orx.from;
   const text = part.text ?? "";
   const isCurrentSwarm = Boolean(from && from === swarmCtx?.detail.swarm.sessionId);
   const chat = from ? links?.chat(from) : undefined;

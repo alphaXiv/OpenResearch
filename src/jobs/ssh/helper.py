@@ -2,7 +2,6 @@ import base64
 import concurrent.futures
 import json
 import os
-import signal
 import struct
 import subprocess
 import sys
@@ -19,10 +18,8 @@ CHUNK = 256 * 1024
 output_lock = threading.Lock()
 upload_lock = threading.Lock()
 uploads = {}
-lanes = {name: concurrent.futures.ThreadPoolExecutor(max_workers=count)
-         for name, count in (("control", 2), ("logs", 2), ("status", 2), ("commands", 4))}
-slots = {name: threading.BoundedSemaphore(count) for name, count in
-         (("control", 2), ("logs", 32), ("status", 2), ("commands", 4))}
+workers = concurrent.futures.ThreadPoolExecutor(max_workers=4)
+slots = threading.BoundedSemaphore(4)
 
 
 def send(value):
@@ -48,17 +45,11 @@ def encode(data):
     return base64.b64encode(data).decode("ascii")
 
 
-def execute(command, source=None, timeout=None):
+def execute(command, source):
     with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
-        child = subprocess.Popen(command, shell=True, executable="/bin/sh",
-                                 stdin=source or subprocess.DEVNULL,
+        child = subprocess.Popen(command, shell=True, executable="/bin/sh", stdin=source,
                                  stdout=stdout, stderr=stderr, start_new_session=True)
-        try:
-            child.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            os.killpg(child.pid, signal.SIGKILL)
-            child.wait()
-            return {"code": 124, "stdout": "", "stderr": encode(b"Remote command timed out; its outcome may be uncertain.")}
+        child.wait()
         stdout.seek(0)
         stderr.seek(0)
         result = stdout.read(CHUNK + 1)
@@ -77,8 +68,7 @@ def dispatch(request):
         with tempfile.TemporaryFile() as source:
             source.write(data)
             source.seek(0)
-            return execute(request["command"], source,
-                           120 if request.get("lane") in ("control", "status") else None)
+            return execute(request["command"], source)
     if op == "upload_start":
         with upload_lock:
             for expired in [token for token, (_, touched) in uploads.items()
@@ -109,18 +99,17 @@ def dispatch(request):
             file, _ = uploads.pop(request["token"])
         with file:
             file.seek(0)
-            return execute(request["command"], file,
-                           120 if request.get("lane") in ("control", "status") else None)
+            return execute(request["command"], file)
     raise ValueError("Unsupported helper operation")
 
 
-def handle(request, lane):
+def handle(request):
     try:
         send({"id": request["id"], "result": dispatch(request)})
     except Exception as error:
         send({"id": request["id"], "error": str(error)[:4096]})
     finally:
-        slots[lane].release()
+        slots.release()
 
 
 def main():
@@ -136,11 +125,10 @@ def main():
         if op == "ping":
             send({"id": request["id"], "result": {"version": VERSION}})
             continue
-        lane = request.get("lane", "commands")
-        if lane not in slots or not slots[lane].acquire(blocking=False):
+        if not slots.acquire(blocking=False):
             send({"id": request["id"], "error": "Helper request queue is full"})
             continue
-        lanes[lane].submit(handle, request, lane)
+        workers.submit(handle, request)
 
 
 if __name__ == "__main__":

@@ -13,7 +13,7 @@ use crate::error::{anyhow, Context, Result};
 
 pub(crate) const STORE_FILE: &str = "store.db";
 pub(crate) const LEGACY_STORE_FILE: &str = "orx.db";
-pub(super) const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
+const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 
 const MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations");
 

@@ -502,7 +502,8 @@ impl Store {
                         .or(runs::cancel_requested)
                         .or(runs::cancel_accepted_at.is_not_null()),
                 )
-                .first::<bool>(&mut *self.conn())?;
+                .first::<bool>(&mut *self.conn())
+                .with_context(|| format!("Could not read run {} to flag it", flag.run_id))?;
             if stopped {
                 raised.push(Raise::Stopped);
                 continue;
@@ -564,7 +565,10 @@ impl Store {
             let stopping = runs::table
                 .find(&choice.run_id)
                 .select(runs::cancel_requested.or(runs::cancel_accepted_at.is_not_null()))
-                .first::<bool>(&mut *self.conn())?;
+                .first::<bool>(&mut *self.conn())
+                .with_context(|| {
+                    format!("Could not read run {} to record a flag choice", choice.run_id)
+                })?;
             if stopping
                 || events
                     .iter()

@@ -22,7 +22,8 @@ pub(super) struct Session {
     alive: watch::Sender<bool>,
     since: Instant,
     finished: watch::Receiver<bool>,
-    lanes: [Semaphore; 5],
+    commands: Semaphore,
+    pings: Semaphore,
 }
 
 impl Session {
@@ -55,21 +56,17 @@ impl Session {
                 "SSH connection is disconnected; use Connect to authenticate again."
             ));
         }
-        let lane = match request["op"].as_str() {
-            Some("ping") => 4,
-            _ => match request["lane"].as_str() {
-                Some("control") => 0,
-                Some("status") => 2,
-                _ => 3,
-            },
+        let lane = if request["op"] == "ping" {
+            &self.pings
+        } else {
+            &self.commands
         };
-        let _permit = self.lanes[lane].acquire().await?;
+        let _permit = lane.acquire().await?;
         let id = self.sequence.fetch_add(1, Ordering::Relaxed);
         request["id"] = json!(id);
         let (tx, rx) = oneshot::channel();
         self.pending.lock().await.insert(id, tx);
-        let long_running =
-            lane == 3 && matches!(request["op"].as_str(), Some("exec" | "upload_commit"));
+        let long_running = matches!(request["op"].as_str(), Some("exec" | "upload_commit"));
         let response = async {
             self.writer
                 .send(request)
@@ -219,13 +216,8 @@ pub(super) async fn connect(resolved: &state::Resolved) -> Result<Arc<Session>> 
         alive: alive.clone(),
         since: Instant::now(),
         finished,
-        lanes: [
-            Semaphore::new(2),
-            Semaphore::new(32),
-            Semaphore::new(2),
-            Semaphore::new(4),
-            Semaphore::new(1),
-        ],
+        commands: Semaphore::new(4),
+        pings: Semaphore::new(1),
     });
     let writer_alive = alive.clone();
     let mut writer_death = alive.subscribe();
