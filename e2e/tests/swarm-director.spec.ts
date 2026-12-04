@@ -82,9 +82,12 @@ test('starting a swarm compacts the planning chat into a fresh Director session 
       { message: 'Director answers the check-in', timeout: 30_000 },
     )
     .toBe(true)
-  await expect(page.getByText('DIRECTOR_CHECKIN_OK')).toBeHidden()
-  await page.locator('[data-work-toggle]').last().click()
   await expect(page.locator('.turn-work-content').getByText('DIRECTOR_CHECKIN_OK')).toBeVisible()
+
+  agent.script('Manual check-in requested by the user.', [{ say: 'DIRECTOR_SECOND_CHECKIN_OK' }])
+  await api(`/api/swarms/${swarm.id}/checkin`, { action: 'now' })
+  await expect(page.locator('.turn-work-content').getByText('DIRECTOR_SECOND_CHECKIN_OK')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText('DIRECTOR_CHECKIN_OK', { exact: true })).toBeHidden()
 
   const { messages } = await api<{
     messages: { parts: { type?: string; state?: { status?: string; output?: string } }[] }[]
@@ -169,7 +172,5 @@ test('starting a swarm while the planning reply is still running defers the Dire
       { message: 'Director answers the check-in', timeout: 30_000 },
     )
     .toBe(true)
-  await expect(page.getByText('DEFERRED_DIRECTOR_OK')).toBeHidden()
-  await page.locator('[data-work-toggle]').last().click()
   await expect(page.locator('.turn-work-content').getByText('DEFERRED_DIRECTOR_OK')).toBeVisible()
 })
