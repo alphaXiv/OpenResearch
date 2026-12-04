@@ -2321,23 +2321,15 @@ export const Message = memo(({
   let latestResponse = sent.length - 1;
   while (latestResponse > 0 && !startsTurn(sent[latestResponse])) latestResponse--;
   const turns = responseTurns.map((turn) => turn.message);
-  const split = splitResponseParts(turns, predictTextTail, replies);
-  const asking = split.answer.some((part) => part.type === "prompt" && !part.prompt?.resolved);
-  const foldedText = folded && !asking ? split.answer.filter((part) => part.type === "text") : [];
-  const answerTurn = split.answerMessageId ?? message.id;
-  const response = foldedText.length === 0 ? split : {
-    ...split,
-    answer: split.answer.filter((part) => part.type !== "text"),
-    work: split.work.some((turn) => turn.id === answerTurn)
-      ? split.work.map((turn) => (turn.id === answerTurn ? { ...turn, parts: [...turn.parts, ...foldedText] } : turn))
-      : [...split.work, { id: answerTurn, parts: foldedText }],
-  };
+  const response = splitResponseParts(turns, predictTextTail, replies);
+  const asking = response.answer.some((part) => part.type === "prompt" && !part.prompt?.resolved);
+  const foldAnswer = folded && !asking && response.answer.some((part) => partIsVisible(part, activePermissionId));
   const predictingAnswer = predictTextTail && response.answerMessageId === message.id;
-  const copyText = predictingAnswer && !message.completedAt ? "" : responseText({ ...message, parts: split.answer });
+  const copyText = predictingAnswer && !message.completedAt ? "" : responseText({ ...message, parts: response.answer });
   const answerRef = messageRef(response.answerMessageId ?? message.id);
   return (
     <div className="msg-assistant group/turn text-base leading-relaxed text-text min-w-0">
-      {turns.length > 0 && <AssistantTurn messages={turns} response={response} options={{
+      {turns.length > 0 && <AssistantTurn messages={turns} response={response} folded={foldAnswer} options={{
         replies,
         expansionState,
         revealNonce,
@@ -2478,9 +2470,10 @@ function useTurnFigures(messages: ChatMessage[], finished: boolean): string[] {
   }, [artifacts, mentioned, messages, text]);
 }
 
-function AssistantTurn({ messages, response, options }: {
+function AssistantTurn({ messages, response, folded, options }: {
   messages: ChatMessage[];
   response: ReturnType<typeof splitResponseParts>;
+  folded: boolean;
   options: Parameters<typeof renderParts>[1];
 }) {
   const streaming = options.predictTextTail ?? false;
@@ -2502,11 +2495,11 @@ function AssistantTurn({ messages, response, options }: {
   const { artifactUrl } = useWorkspace().api;
   const projectId = useContext(FileScopeContext)?.projectId;
   useEffect(() => {
-    if (!streaming || message.completedAt != null || work.length === 0) return;
+    if (!streaming || message.completedAt != null || (work.length === 0 && !folded)) return;
     const timer = window.setInterval(() => tick((value) => value + 1), 1000);
     return () => window.clearInterval(timer);
-  }, [streaming, message.completedAt, work.length]);
-  if (work.length === 0) return <>{renderParts(answer, answerOptions)}</>;
+  }, [streaming, message.completedAt, work.length, folded]);
+  if (work.length === 0 && !folded) return <>{renderParts(answer, answerOptions)}</>;
   const elapsed = messages.reduce<number | null>((total, turn) => {
     const end = turn.completedAt ?? (streaming && turn.id === message.id ? Date.now() : null);
     return end === null ? total : (total ?? 0) + Math.max(0, end - turn.createdAt);
@@ -2518,6 +2511,18 @@ function AssistantTurn({ messages, response, options }: {
   const receipt = turnReceipt(work.flatMap((turn) => turn.parts), figures.length, options.runExperimentName);
   const sources = finished ? answerSources(answer, turnParts) : [];
   const openFigure = (path: string, intent: TabOpenIntent) => options.onOpenFile?.(`artifacts/${path}`, undefined, undefined, undefined, intent);
+  const answerBlock = (
+    <div className="turn-answer">
+      {renderParts(answer, answerOptions)}
+      {sources.length > 0 && (
+        <SourceStrip
+          papers={sources}
+          discovered={discoveredPapers(turnParts.flatMap((part) => part.type === "tool" && part.state?.output ? [part.state.output] : []))}
+        />
+      )}
+    </div>
+  );
+
   return (
     <>
       <div className="turn-work mb-4">
@@ -2557,19 +2562,12 @@ function AssistantTurn({ messages, response, options }: {
                   expansionKey={`figures:${key}`}
                 />
               )}
+              {hasOpened && folded && answerBlock}
             </div>
           </div>
         </div>
       </div>
-      <div className="turn-answer">
-        {renderParts(answer, answerOptions)}
-        {sources.length > 0 && (
-          <SourceStrip
-            papers={sources}
-            discovered={discoveredPapers(turnParts.flatMap((part) => part.type === "tool" && part.state?.output ? [part.state.output] : []))}
-          />
-        )}
-      </div>
+      {!folded && answerBlock}
     </>
   );
 }
