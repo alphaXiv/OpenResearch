@@ -1828,18 +1828,37 @@ const SWARM_QUESTION_COLS: &str = "id, swarm_id, asker_kind, asker_member_id, au
 fn row_to_question(
     row: &rusqlite::Row<'_>,
 ) -> std::result::Result<StoredSwarmQuestion, rusqlite::Error> {
+    let id: String = row.get(0)?;
     let options_json: Option<String> = row.get(8)?;
-    let options = options_json
-        .as_deref()
-        .and_then(|raw| serde_json::from_str::<Vec<SwarmQuestionOption>>(raw).ok())
-        .unwrap_or_default();
+    let options = match options_json.as_deref() {
+        Some(raw) => serde_json::from_str::<Vec<SwarmQuestionOption>>(raw).map_err(|err| {
+            rusqlite::Error::FromSqlConversionFailure(
+                8,
+                rusqlite::types::Type::Text,
+                Box::new(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("invalid options_json for swarm question `{id}`: {err}"),
+                )),
+            )
+        })?,
+        None => Vec::new(),
+    };
     let answer_options_json: Option<String> = row.get(14)?;
-    let answer_options = answer_options_json
-        .as_deref()
-        .and_then(|raw| serde_json::from_str::<Vec<String>>(raw).ok())
-        .unwrap_or_default();
+    let answer_options = match answer_options_json.as_deref() {
+        Some(raw) => serde_json::from_str::<Vec<String>>(raw).map_err(|err| {
+            rusqlite::Error::FromSqlConversionFailure(
+                14,
+                rusqlite::types::Type::Text,
+                Box::new(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("invalid answer_options_json for swarm question `{id}`: {err}"),
+                )),
+            )
+        })?,
+        None => Vec::new(),
+    };
     Ok(StoredSwarmQuestion {
-        id: row.get(0)?,
+        id,
         swarm_id: row.get(1)?,
         asker_kind: row.get(2)?,
         asker_member_id: row.get(3)?,
