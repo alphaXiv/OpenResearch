@@ -1060,15 +1060,11 @@ fn copy_tree(source: &Path, destination: &Path) -> std::io::Result<()> {
             continue;
         };
         if old.len() != new.len() || old.modified()? != new.modified()? {
-            overwrite_file(&from, &to)?;
+            clear_read_only_attribute(&to)?;
+            std::fs::copy(&from, &to)?;
         }
     }
     Ok(())
-}
-
-fn overwrite_file(from: &Path, to: &Path) -> std::io::Result<()> {
-    clear_read_only_attribute(to)?;
-    std::fs::copy(from, to).map(drop)
 }
 
 #[cfg(unix)]
@@ -1090,7 +1086,8 @@ fn clear_read_only_attribute(path: &Path) -> std::io::Result<()> {
         GetFileAttributesW, SetFileAttributesW, FILE_ATTRIBUTE_READONLY, INVALID_FILE_ATTRIBUTES,
     };
 
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let verbatim = std::fs::canonicalize(path)?;
+    let wide: Vec<u16> = verbatim.as_os_str().encode_wide().chain([0]).collect();
     // SAFETY: `wide` is a NUL-terminated buffer that outlives both calls.
     let attributes = unsafe { GetFileAttributesW(wide.as_ptr()) };
     if attributes == INVALID_FILE_ATTRIBUTES {
@@ -1195,16 +1192,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn copy_tree_refreshes_a_newer_read_only_file() {
+    fn copy_tree_refreshes_a_newer_read_only_file_under_a_long_path() {
         let root = std::env::temp_dir().join(format!("orx-copy-tree-{}", uuid::Uuid::new_v4()));
-        let source = root.join("source");
-        let destination = root.join("destination");
+        let mut source = root.join("source");
+        let mut destination = root.join("destination");
+        for _ in 0..8 {
+            let segment = "a".repeat(40);
+            source.push(&segment);
+            destination.push(&segment);
+        }
         std::fs::create_dir_all(&source).unwrap();
         std::fs::create_dir_all(&destination).unwrap();
         let source_file = source.join("pack.idx");
         let destination_file = destination.join("pack.idx");
-        std::fs::write(&source_file, b"same length").unwrap();
-        std::fs::write(&destination_file, b"same length").unwrap();
+        std::fs::write(&source_file, b"new bytes").unwrap();
+        std::fs::write(&destination_file, b"old bytes").unwrap();
         let newer = std::fs::metadata(&destination_file)
             .unwrap()
             .modified()
@@ -1222,7 +1224,11 @@ mod tests {
 
         copy_tree(&source, &destination).unwrap();
 
-        assert_eq!(std::fs::read(&destination_file).unwrap(), b"same length");
+        assert_eq!(std::fs::read(&destination_file).unwrap(), b"new bytes");
+        assert!(!std::fs::metadata(&destination_file)
+            .unwrap()
+            .permissions()
+            .readonly());
         std::fs::remove_dir_all(&root).ok();
     }
 }
