@@ -594,7 +594,7 @@ fn reconcile_target_file(session_id: &str, message_id: &str) -> Option<WireMessa
             id: message.id.clone(),
             session_id: session_id.to_string(),
             role: message.role.clone(),
-            parts_json: serde_json::to_string(&message.parts).unwrap_or_default(),
+            parts_json: serde_json::to_value(&message.parts).ok()?,
             ..stored.clone()
         })
         .is_err()
@@ -836,7 +836,8 @@ pub enum OrxKind {
     Answer,
     Question,
     Run,
-    Monitoring,
+    #[serde(other)]
+    Other,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1163,7 +1164,7 @@ fn imported_rows(
         rows.push(StoredChatMessage {
             session_id: session_id.to_string(),
             role: message.role.to_string(),
-            parts_json: serde_json::to_string(&[WirePart::text(
+            parts_json: serde_json::to_value(&[WirePart::text(
                 format!("{id}-text"),
                 message.text,
             )])?,
@@ -1181,7 +1182,7 @@ fn imported_rows(
         id: format!("msg_{}", uuid::Uuid::new_v4()),
         session_id: session_id.to_string(),
         role: "assistant".into(),
-        parts_json: serde_json::to_string(&[WirePart::tool(
+        parts_json: serde_json::to_value(&[WirePart::tool(
             IMPORTED_TOOL,
             IMPORTED_TOOL,
             "completed",
@@ -1291,10 +1292,7 @@ pub fn session_json_with(store: Option<&Store>, s: &StoredChatSession, busy: boo
         .as_ref()
         .filter(|_| !pending_handoff)
         .map(|state| &state.configuration);
-    let context_usage = s
-        .context_usage_json
-        .as_deref()
-        .and_then(|j| serde_json::from_str::<Value>(j).ok());
+    let context_usage = s.context_usage_json.clone();
     let native_model = native_configuration.and_then(crate::local::harness::acp::current_model);
     let native_models = native_configuration
         .map(|configuration| {
@@ -1378,11 +1376,21 @@ fn message_json(m: &WireMessage, session_id: &str) -> Value {
     json!({ "sessionId": session_id, "message": m })
 }
 
+fn stored_parts(m: &StoredChatMessage) -> Vec<WirePart> {
+    Deserialize::deserialize(&m.parts_json).unwrap_or_else(|error| {
+        eprintln!(
+            "orx up: message {} of chat {} has unreadable parts, read as none: {error}",
+            m.id, m.session_id
+        );
+        Vec::new()
+    })
+}
+
 pub(crate) fn stored_to_wire(m: &StoredChatMessage) -> WireMessage {
     let mut message = WireMessage {
         id: m.id.clone(),
         role: m.role.clone(),
-        parts: serde_json::from_str(&m.parts_json).unwrap_or_default(),
+        parts: stored_parts(m),
         created_at: m.created_at,
         completed_at: m.completed_at,
         parent_id: m.parent_id.clone(),
@@ -1991,7 +1999,7 @@ impl ChatHost {
             id: format!("msg_{}", uuid::Uuid::new_v4()),
             session_id: session_id.to_string(),
             role: "assistant".into(),
-            parts_json: serde_json::to_string(&[part])?,
+            parts_json: serde_json::to_value(&[part])?,
             created_at: now_ms(),
             completed_at: Some(now_ms()),
             parent_id: session.active_leaf_id.clone(),
@@ -2470,8 +2478,8 @@ impl ChatHost {
         }
         let usage = session
             .context_usage_json
-            .as_deref()
-            .and_then(|json| serde_json::from_str::<ContextUsage>(json).ok())?;
+            .as_ref()
+            .and_then(|json| ContextUsage::deserialize(json).ok())?;
         let crowded = flag_wake
             && usage
                 .context_window
@@ -2686,7 +2694,7 @@ impl ChatHost {
             id: message.id.clone(),
             session_id: session_id.to_string(),
             role: "assistant".into(),
-            parts_json: serde_json::to_string(&message.parts)?,
+            parts_json: serde_json::to_value(&message.parts)?,
             created_at: message.created_at,
             completed_at: message.completed_at,
             parent_id: message.parent_id.clone(),
@@ -2813,7 +2821,7 @@ impl ChatHost {
             id: message.id.clone(),
             session_id: session_id.to_string(),
             role: "user".into(),
-            parts_json: serde_json::to_string(&message.parts)?,
+            parts_json: serde_json::to_value(&message.parts)?,
             created_at: message.created_at,
             completed_at: message.completed_at,
             parent_id: None,
@@ -3202,7 +3210,7 @@ pub(crate) fn legacy_opening_message(
         session_id: session_id.to_string(),
         client_turn_id: id,
         request_hash,
-        payload_json: serde_json::to_string(&payload)?,
+        payload_json: serde_json::to_value(&payload)?,
         created_at,
     })
 }
@@ -3935,7 +3943,7 @@ impl ChatHost {
         let mut restored_queue: HashMap<String, VecDeque<QueuedMessage>> = HashMap::new();
         if let Ok(rows) = Store::open().and_then(|store| store.list_queued_chat_messages()) {
             for row in rows {
-                if let Ok(message) = serde_json::from_str::<QueuedMessage>(&row.payload_json) {
+                if let Ok(message) = QueuedMessage::deserialize(&row.payload_json) {
                     restored_queue
                         .entry(row.session_id)
                         .or_default()
@@ -4252,7 +4260,7 @@ impl ChatHost {
             id: msg.id.clone(),
             session_id: session_id.to_string(),
             role: "assistant".into(),
-            parts_json: serde_json::to_string(&msg.parts)?,
+            parts_json: serde_json::to_value(&msg.parts)?,
             created_at: msg.created_at,
             completed_at: msg.completed_at,
             parent_id: None,
@@ -4318,7 +4326,7 @@ impl ChatHost {
             }
             if updated {
                 let next = StoredChatMessage {
-                    parts_json: serde_json::to_string(&msg.parts)?,
+                    parts_json: serde_json::to_value(&msg.parts)?,
                     ..stored
                 };
                 store.upsert_chat_message(&next)?;
@@ -4341,7 +4349,7 @@ impl ChatHost {
         if shown.session_id != session_id {
             return Err(anyhow!("approval {prompt_id} belongs to another chat"));
         }
-        let parts: Vec<WirePart> = serde_json::from_str(&shown.parts_json)?;
+        let parts: Vec<WirePart> = Deserialize::deserialize(&shown.parts_json)?;
         let Some(prompt) = parts.iter().find_map(|part| part.prompt.as_ref()) else {
             return Err(anyhow!("message msg_{prompt_id} holds no approval"));
         };
@@ -4922,7 +4930,7 @@ impl ChatHost {
         let restored = store
             .list_queued_chat_messages_for_session(session_id)?
             .into_iter()
-            .filter_map(|row| serde_json::from_str::<QueuedMessage>(&row.payload_json).ok())
+            .filter_map(|row| QueuedMessage::deserialize(&row.payload_json).ok())
             .filter(|message| in_flight.as_deref() != Some(message.id.as_str()))
             .filter(|message| !self.steer_pending(session_id, &message.id))
             .collect::<VecDeque<_>>();
@@ -5124,7 +5132,7 @@ impl ChatHost {
             next_retry_at: None,
             agent: None,
         };
-        let payload_json = serde_json::to_string(&queued)?;
+        let payload_json = serde_json::to_value(&queued)?;
         store.insert_queued_chat_message(&StoredQueuedChatMessage {
             id,
             session_id: session_id.to_string(),
@@ -5422,7 +5430,7 @@ impl ChatHost {
                 return Ok(false);
             };
             let attempts = queue[index].dispatch_attempts;
-            store.update_queued_chat_message(item_id, &serde_json::to_string(&reset)?)?;
+            store.update_queued_chat_message(item_id, &serde_json::to_value(&reset)?)?;
             queue[index] = reset;
             attempts
         };
@@ -5693,7 +5701,7 @@ impl ChatHost {
                 session_id: session_id.to_string(),
                 client_turn_id: client_turn_id.clone(),
                 request_hash,
-                payload_json: serde_json::to_string(&message)?,
+                payload_json: serde_json::to_value(&message)?,
                 created_at: ahead_of_queue,
             })?;
             self.refresh_persisted_queue_locked(session_id, &store)?;
@@ -5733,15 +5741,14 @@ impl ChatHost {
             let store = Store::open()?;
             let _mutation = self.queue_persistence.lock().unwrap();
             for row in store.list_queued_chat_messages_for_session(session_id)? {
-                let Ok(mut message) = serde_json::from_str::<QueuedMessage>(&row.payload_json)
-                else {
+                let Ok(mut message) = QueuedMessage::deserialize(&row.payload_json) else {
                     continue;
                 };
                 if row.id == item_id || message.agent.is_some() {
                     continue;
                 }
                 message.overrides = TurnOverrides::default();
-                store.update_queued_chat_message(&row.id, &serde_json::to_string(&message)?)?;
+                store.update_queued_chat_message(&row.id, &serde_json::to_value(&message)?)?;
             }
             self.refresh_persisted_queue_locked(session_id, &store)?;
         }
@@ -5958,7 +5965,7 @@ impl ChatHost {
                         );
                     }
                     if let Ok(store) = Store::open() {
-                        if let Ok(payload) = serde_json::to_string(&item) {
+                        if let Ok(payload) = serde_json::to_value(&item) {
                             let _ = store.update_queued_chat_message(&item.id, &payload);
                         }
                     }
@@ -6341,7 +6348,7 @@ impl ChatHost {
                 ..TurnOverrides::default()
             }
         } else {
-            serde_json::from_str(&turn.settings_json).unwrap_or_default()
+            TurnOverrides::deserialize(&turn.settings_json).unwrap_or_default()
         };
         if !supports_command_plan {
             settings.plan_mode = None;
@@ -6365,7 +6372,7 @@ impl ChatHost {
                 let project = store
                     .get_local_project(&session.project_id)?
                     .ok_or_else(|| anyhow!("project not found"))?;
-                let settings_json = serde_json::to_string(&settings)?;
+                let settings_json = serde_json::to_value(&settings)?;
                 let mut assistant = store
                     .get_chat_message(&turn.assistant_message_id)?
                     .as_ref()
@@ -6388,7 +6395,7 @@ impl ChatHost {
                                 .as_ref()
                                 .is_some_and(|state| state.status == "error"))
                 });
-                let assistant_parts = serde_json::to_string(&assistant.parts)?;
+                let assistant_parts = serde_json::to_value(&assistant.parts)?;
                 let Some(guard) = TurnGuard::claim(self, session_id, None).await else {
                     return Err(anyhow!("session is busy — interrupt it first"));
                 };
@@ -6550,7 +6557,7 @@ impl ChatHost {
                         id: failed_assistant.id.clone(),
                         session_id: session_id.to_string(),
                         role: failed_assistant.role.clone(),
-                        parts_json: serde_json::to_string(&failed_assistant.parts)?,
+                        parts_json: serde_json::to_value(&failed_assistant.parts)?,
                         created_at: failed_assistant.created_at,
                         completed_at: failed_assistant.completed_at,
                         parent_id: failed_assistant.parent_id.clone(),
@@ -6608,11 +6615,11 @@ impl ChatHost {
             .ok_or_else(|| anyhow!("message not found"))?;
         let anchor = turn_anchor(&messages, target)
             .ok_or_else(|| anyhow!("this message is not part of a turn that can be re-sampled"))?;
-        let anchor_parts: Vec<WirePart> = serde_json::from_str(&anchor.parts_json)?;
+        let anchor_parts: Vec<WirePart> = Deserialize::deserialize(&anchor.parts_json)?;
         let text = match &kind {
             ForkKind::Edit(edited) => edited.trim().to_string(),
             ForkKind::Retry => {
-                let steered: Vec<WirePart> = serde_json::from_str(&target.parts_json)?;
+                let steered: Vec<WirePart> = Deserialize::deserialize(&target.parts_json)?;
                 anchor_parts
                     .iter()
                     .filter(|part| part.kind == "text")
@@ -7041,7 +7048,7 @@ impl ChatHost {
                         session_id: session_id.to_string(),
                         client_turn_id: client_turn_id.clone(),
                         request_hash: request_hash.clone(),
-                        payload_json: serde_json::to_string(&queued_message)?,
+                        payload_json: serde_json::to_value(&queued_message)?,
                         created_at: now_ms(),
                     })?;
                     queued
@@ -7136,12 +7143,12 @@ impl ChatHost {
             session.reasoning_level = overrides.reasoning_level.clone();
         }
         if overrides.clear_model && session.model.is_some() {
-            store.set_chat_session_model_value(&session.id, None)?;
+            store.set_chat_session_model(&session.id, None)?;
             session.model = None;
         }
         if let Some(model) = overrides.model.filter(|m| !m.is_empty()) {
             if session.model.as_deref() != Some(model.as_str()) {
-                store.set_chat_session_model(&session.id, &model)?;
+                store.set_chat_session_model(&session.id, Some(&model))?;
                 session.model = Some(model);
             }
         }
@@ -7182,7 +7189,7 @@ impl ChatHost {
                     )
                 })
             });
-            store.set_chat_session_model_value(&session.id, model.as_deref())?;
+            store.set_chat_session_model(&session.id, model.as_deref())?;
             session.model = model;
         }
         if let Some(tier) = overrides.service_tier.filter(|tier| !tier.is_empty()) {
@@ -7375,7 +7382,7 @@ impl ChatHost {
                     id: message.id.clone(),
                     session_id: session.id.clone(),
                     role: message.role.clone(),
-                    parts_json: serde_json::to_string(&message.parts)?,
+                    parts_json: serde_json::to_value(&message.parts)?,
                     created_at: message.created_at,
                     completed_at: message.completed_at,
                     parent_id: message.parent_id.clone(),
@@ -7400,7 +7407,7 @@ impl ChatHost {
             request_hash,
             prepared_input: turn_text.clone(),
             flag_input,
-            settings_json: serde_json::to_string(&TurnOverrides {
+            settings_json: serde_json::to_value(&TurnOverrides {
                 model: session.model.clone(),
                 clear_model: reset_codex_model,
                 service_tier: session.service_tier.clone(),
@@ -7474,15 +7481,10 @@ impl ChatHost {
                 )?;
                 ctx.delivery_state = delivery;
                 ctx.continuation = continuation;
-                let admitted = Store::append_chat_turn(&tx, stored_user.as_ref(), &turn)?;
+                let admitted = store.append_chat_turn(stored_user.as_ref(), &turn)?;
                 if matches!(admitted, ChatTurnAdmission::Inserted) {
                     if let Some(previous) = previous_flag_turn {
-                        Store::reattach_flag_wakes(
-                            &tx,
-                            session_id,
-                            &previous,
-                            &turn.client_turn_id,
-                        )?;
+                        store.reattach_flag_wakes(session_id, &previous, &turn.client_turn_id)?;
                     }
                     tx.commit()?;
                 }
@@ -7715,7 +7717,7 @@ impl ChatHost {
             }
             remove_target_pointer_if_matches(&ctx.session_id, &ctx.assistant.id);
             if let Some(usage) = &ctx.context_usage {
-                if let (Ok(store), Ok(json)) = (Store::open(), serde_json::to_string(usage)) {
+                if let (Ok(store), Ok(json)) = (Store::open(), serde_json::to_value(usage)) {
                     let _ = store.set_chat_session_context_usage(&ctx.session_id, &json);
                 }
             }
@@ -7974,19 +7976,21 @@ impl ChatHost {
                     assistant.completed_at = Some(now_ms());
                     assistant.parts.retain(|part| part.id != "turn-retry");
                     fail_running_compaction(&mut assistant.parts);
-                    let _ = store.upsert_chat_message(&StoredChatMessage {
-                        id: assistant.id.clone(),
-                        session_id: session_id.to_string(),
-                        role: assistant.role.clone(),
-                        parts_json: serde_json::to_string(&assistant.parts).unwrap_or_default(),
-                        created_at: assistant.created_at,
-                        completed_at: assistant.completed_at,
-                        parent_id: assistant.parent_id.clone(),
-                        base_native_session_id: None,
-                        result_native_session_id: None,
-                        result_native_message_id: None,
-                        native_harness: None,
-                    });
+                    if let Ok(parts_json) = serde_json::to_value(&assistant.parts) {
+                        let _ = store.upsert_chat_message(&StoredChatMessage {
+                            id: assistant.id.clone(),
+                            session_id: session_id.to_string(),
+                            role: assistant.role.clone(),
+                            parts_json,
+                            created_at: assistant.created_at,
+                            completed_at: assistant.completed_at,
+                            parent_id: assistant.parent_id.clone(),
+                            base_native_session_id: None,
+                            result_native_session_id: None,
+                            result_native_message_id: None,
+                            native_harness: None,
+                        });
+                    }
                     self.emit("chat.message", message_json(&assistant, session_id));
                 }
             }
@@ -8254,10 +8258,10 @@ impl ChatHost {
             else {
                 return Ok(());
             };
-            let mut item: QueuedMessage = serde_json::from_str(&row.payload_json)?;
+            let mut item = QueuedMessage::deserialize(&row.payload_json)?;
             item.dispatch_error = Some(reason.to_string());
             item.next_retry_at = None;
-            store.update_queued_chat_message(&row.id, &serde_json::to_string(&item)?)?;
+            store.update_queued_chat_message(&row.id, &serde_json::to_value(&item)?)?;
             Ok(())
         });
         match blocked {
@@ -8294,7 +8298,7 @@ impl ChatHost {
                         id: message_id.to_string(),
                         session_id: session_id.to_string(),
                         role: "assistant".into(),
-                        parts_json: "[]".into(),
+                        parts_json: json!([]),
                         created_at: now_ms(),
                         completed_at: Some(now_ms()),
                         parent_id: None,
@@ -8337,7 +8341,7 @@ impl ChatHost {
                 ));
             }
             let updated = StoredChatMessage {
-                parts_json: serde_json::to_string(&message.parts)?,
+                parts_json: serde_json::to_value(&message.parts)?,
                 ..stored
             };
             if existed {
@@ -8380,7 +8384,7 @@ impl ChatHost {
         // Broadcasting one that did not persist is not harmless though — with no
         // parent a live client reads it as a new branch root and blanks the
         // transcript down to the marker.
-        let persisted = match (Store::open(), serde_json::to_string(&msg.parts)) {
+        let persisted = match (Store::open(), serde_json::to_value(&msg.parts)) {
             (Ok(store), Ok(json)) => store
                 .upsert_chat_message_on_branch(&StoredChatMessage {
                     id: msg.id.clone(),
@@ -9083,7 +9087,7 @@ fn unresolved_prompt(session_id: &str, prompt_id: &str) -> Result<Option<WirePro
         if msg.role != "assistant" {
             continue;
         }
-        let parts: Vec<WirePart> = serde_json::from_str(&msg.parts_json).unwrap_or_default();
+        let parts = stored_parts(msg);
         if let Some(prompt) = parts
             .iter()
             .find(|p| p.id == prompt_id)
@@ -9117,7 +9121,7 @@ fn first_unresolved_permission_id(session_id: &str) -> Result<Option<String>> {
         if msg.role != "assistant" {
             continue;
         }
-        let parts: Vec<WirePart> = serde_json::from_str(&msg.parts_json).unwrap_or_default();
+        let parts = stored_parts(&msg);
         if let Some(id) = first_unresolved_permission_in_parts(&parts) {
             return Ok(Some(id));
         }
@@ -9155,7 +9159,7 @@ fn mark_prompt_resolved(
         if msg.role != "assistant" {
             continue;
         }
-        let mut parts: Vec<WirePart> = serde_json::from_str(&msg.parts_json).unwrap_or_default();
+        let mut parts = stored_parts(msg);
         if let Some(part) = parts
             .iter_mut()
             .find(|p| p.id == prompt_id && p.prompt.is_some())
@@ -9167,7 +9171,7 @@ fn mark_prompt_resolved(
                 stamp_resolved(prompt, answer);
             }
             store.upsert_chat_message(&StoredChatMessage {
-                parts_json: serde_json::to_string(&parts)?,
+                parts_json: serde_json::to_value(&parts)?,
                 ..msg.clone()
             })?;
             return Ok(Some(WireMessage {
@@ -9210,11 +9214,11 @@ fn resolve_stale_prompts(
         if msg.role != "assistant" {
             continue;
         }
-        let mut parts: Vec<WirePart> = serde_json::from_str(&msg.parts_json).unwrap_or_default();
+        let mut parts = stored_parts(&msg);
         let changed = resolve_stale_prompts_in_parts(&mut parts, native_only);
         if changed {
             store.upsert_chat_message(&StoredChatMessage {
-                parts_json: serde_json::to_string(&parts)?,
+                parts_json: serde_json::to_value(&parts)?,
                 ..msg.clone()
             })?;
             updated.push(WireMessage {
@@ -9623,7 +9627,7 @@ fn turn_ctx_from_stored(
         native_fork_at: session.native_fork_at.clone(),
         native_message_id: None,
         model: session.model.clone(),
-        reset_codex_model: serde_json::from_str::<TurnOverrides>(&turn.settings_json)
+        reset_codex_model: TurnOverrides::deserialize(&turn.settings_json)
             .is_ok_and(|settings| settings.clear_model),
         service_tier: session.service_tier.clone(),
         permission_mode: session
@@ -9638,8 +9642,8 @@ fn turn_ctx_from_stored(
         assistant,
         context_usage: session
             .context_usage_json
-            .as_deref()
-            .and_then(|json| serde_json::from_str(json).ok()),
+            .as_ref()
+            .and_then(|json| Deserialize::deserialize(json).ok()),
         steering: None,
         last_flush: Instant::now() - FLUSH_INTERVAL,
         deferred_flush: false,
@@ -9949,7 +9953,7 @@ impl TurnCtx {
                 None,
             );
             if self.assistant.parts.is_empty() {
-                if let Ok(parts_json) = serde_json::to_string(&self.assistant.parts) {
+                if let Ok(parts_json) = serde_json::to_value(&self.assistant.parts) {
                     let _ = store.upsert_chat_message(&StoredChatMessage {
                         id: self.assistant.id.clone(),
                         session_id: self.session_id.clone(),
@@ -10166,7 +10170,7 @@ impl TurnCtx {
             let _ = Store::open().and_then(|store| {
                 store.set_chat_session_context_usage(
                     &self.session_id,
-                    &serde_json::to_string(&usage)?,
+                    &serde_json::to_value(&usage)?,
                 )
             });
         }
@@ -10354,10 +10358,10 @@ impl TurnCtx {
         offset: u64,
         state: &impl Serialize,
     ) -> Result<()> {
-        let state_json = serde_json::to_string(&json!({
+        let state_json = json!({
             "ctx": self.ctx_checkpoint(),
             "harness": state,
-        }))?;
+        });
         self.flush_with(crate::store::TurnCheckpointWrite::Set {
             turn_id: &self.turn_id.clone(),
             keep_id: keeper.id(),
@@ -10395,12 +10399,7 @@ impl TurnCtx {
         &mut self,
         checkpoint: &crate::store::StoredTurnCheckpoint,
     ) -> Result<()> {
-        let mut state: Value = serde_json::from_str(&checkpoint.state_json).map_err(|error| {
-            anyhow!(
-                "turn {} has an unreadable checkpoint: {error}",
-                self.turn_id
-            )
-        })?;
+        let mut state = checkpoint.state_json.clone();
         let ctx: CtxCheckpoint = serde_json::from_value(state["ctx"].take()).map_err(|error| {
             anyhow!(
                 "turn {} has an unreadable checkpoint: {error}",
@@ -10495,9 +10494,9 @@ impl TurnCtx {
             if has_prompt {
                 self.adopt_resolved_prompts(stored.as_ref());
             }
-            let parts_json = serde_json::to_string(&self.assistant.parts)?;
+            let parts = serde_json::to_value(&self.assistant.parts)?;
             let snapshot = SavedMessageSnapshot {
-                parts_json: parts_json.clone(),
+                parts_json: parts.to_string(),
                 completed_at: self.assistant.completed_at,
                 result_native_session_id: self.native_session_id.clone(),
                 result_native_message_id: self.native_message_id.clone(),
@@ -10505,7 +10504,7 @@ impl TurnCtx {
             };
             let unchanged = if has_prompt || self.last_saved.is_none() {
                 stored.as_ref().is_some_and(|stored| {
-                    stored.parts_json == snapshot.parts_json
+                    stored.parts_json == parts
                         && stored.completed_at == snapshot.completed_at
                         && stored.result_native_session_id == snapshot.result_native_session_id
                         && stored.result_native_message_id == snapshot.result_native_message_id
@@ -10524,7 +10523,7 @@ impl TurnCtx {
                         id: wire_assistant.id.clone(),
                         session_id: self.session_id.clone(),
                         role: wire_assistant.role.clone(),
-                        parts_json,
+                        parts_json: parts,
                         created_at: wire_assistant.created_at,
                         completed_at: wire_assistant.completed_at,
                         parent_id: None,
@@ -10566,7 +10565,7 @@ impl TurnCtx {
         let Some(stored) = stored else {
             return;
         };
-        let persisted: Vec<WirePart> = serde_json::from_str(&stored.parts_json).unwrap_or_default();
+        let persisted = stored_parts(stored);
         for part in self.assistant.parts.iter_mut() {
             let Some(prompt) = part.prompt.as_mut() else {
                 continue;
@@ -10933,7 +10932,7 @@ fn materialize_unfinished_turns(
             id: message.id.clone(),
             session_id: turn.session_id.clone(),
             role: message.role.clone(),
-            parts_json: serde_json::to_string(&message.parts)?,
+            parts_json: serde_json::to_value(&message.parts)?,
             created_at: message.created_at,
             completed_at: message.completed_at,
             parent_id: message.parent_id.clone(),
@@ -11210,7 +11209,7 @@ async fn process_run_notices(
     }
     store.expire_run_notice_batches(now_ms())?;
     store.retire_unadmitted_flag_wakes(now_ms())?;
-    for run in store.retire_unconfirmed_flag_attachments(None, now_ms())? {
+    for run in store.retire_unconfirmed_flag_wakes(None, now_ms())? {
         crate::commands::up::api_v2::flag_changed(run);
     }
     if let Err(error) = crate::engine::flags::follow_up_flags(&store, now_ms()) {

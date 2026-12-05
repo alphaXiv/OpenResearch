@@ -163,8 +163,6 @@ pub struct SshTarget {
     pub managed_generation: Option<String>,
     #[serde(default)]
     pub auth_agent: Option<String>,
-    #[serde(default)]
-    pub run_id: Option<String>,
     pub extra_opts: Vec<String>,
 }
 
@@ -176,18 +174,12 @@ pub enum HostKeyPolicy {
 }
 
 impl SshTarget {
-    pub fn for_run(mut self, run_id: &str) -> Self {
-        self.run_id = Some(run_id.to_owned());
-        self
-    }
-
     pub fn alias(host: &str) -> Self {
         Self {
             dest: host.to_string(),
             managed_generation: None,
             auth_agent: crate::local::shell_env::var("SSH_AUTH_SOCK")
                 .map(|value| value.to_string_lossy().into_owned()),
-            run_id: None,
             transport: None,
             extra_opts: Vec::new(),
         }
@@ -217,7 +209,6 @@ impl SshTarget {
             managed_generation: None,
             auth_agent: crate::local::shell_env::var("SSH_AUTH_SOCK")
                 .map(|value| value.to_string_lossy().into_owned()),
-            run_id: None,
             transport: None,
         }
     }

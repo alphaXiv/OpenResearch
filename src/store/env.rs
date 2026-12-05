@@ -1,6 +1,11 @@
-use super::*;
+use diesel::prelude::*;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+use super::schema::{env_var_descriptions, project_env_vars};
+use super::{now_ms, Store};
+use crate::error::Result;
+
+#[derive(Debug, Clone, PartialEq, Eq, Queryable, Selectable)]
+#[diesel(table_name = project_env_vars, check_for_backend(diesel::sqlite::Sqlite))]
 pub struct ProjectEnvVar {
     pub key: String,
     pub value: String,
@@ -9,44 +14,43 @@ pub struct ProjectEnvVar {
 
 impl Store {
     pub fn project_env(&self, project_id: &str) -> Result<Vec<ProjectEnvVar>> {
-        let mut statement = self.conn.prepare(
-            "SELECT key, value, description FROM project_env_vars
-             WHERE project_id = ?1 ORDER BY created_at, key",
-        )?;
-        let rows = statement.query_map([project_id], |row| {
-            Ok(ProjectEnvVar {
-                key: row.get(0)?,
-                value: row.get(1)?,
-                description: row.get(2)?,
-            })
-        })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        Ok(project_env_vars::table
+            .filter(project_env_vars::project_id.eq(project_id))
+            .order((project_env_vars::created_at, project_env_vars::key))
+            .select(ProjectEnvVar::as_select())
+            .load(&mut *self.conn())?)
     }
 
     pub fn set_project_env(&self, project_id: &str, key: &str, value: &str) -> Result<()> {
-        self.conn.execute(
-            "INSERT INTO project_env_vars (project_id, key, value, created_at)
-             VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT (project_id, key) DO UPDATE SET value = excluded.value",
-            params![project_id, key, value, now_ms()],
-        )?;
+        diesel::insert_into(project_env_vars::table)
+            .values((
+                project_env_vars::project_id.eq(project_id),
+                project_env_vars::key.eq(key),
+                project_env_vars::value.eq(value),
+                project_env_vars::created_at.eq(now_ms()),
+            ))
+            .on_conflict((project_env_vars::project_id, project_env_vars::key))
+            .do_update()
+            .set(project_env_vars::value.eq(value))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn delete_project_env(&self, project_id: &str, key: &str) -> Result<()> {
-        self.conn.execute(
-            "DELETE FROM project_env_vars WHERE project_id = ?1 AND key = ?2",
-            params![project_id, key],
-        )?;
+        diesel::delete(
+            project_env_vars::table
+                .filter(project_env_vars::project_id.eq(project_id))
+                .filter(project_env_vars::key.eq(key)),
+        )
+        .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn env_descriptions(&self) -> Result<std::collections::HashMap<String, String>> {
-        let mut statement = self
-            .conn
-            .prepare("SELECT key, description FROM env_var_descriptions")?;
-        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let rows: Vec<(String, String)> = env_var_descriptions::table
+            .select((env_var_descriptions::key, env_var_descriptions::description))
+            .load(&mut *self.conn())?;
+        Ok(rows.into_iter().collect())
     }
 
     pub fn describe_env(
@@ -58,38 +62,41 @@ impl Store {
     ) -> Result<()> {
         let description = description.trim();
         let description = (!description.is_empty()).then_some(description);
-        let keep = if only_if_missing {
-            " AND description IS NULL"
-        } else {
-            ""
-        };
         match (project_id, description) {
             (Some(project), _) => {
-                self.conn.execute(
-                    &format!(
-                        "UPDATE project_env_vars SET description = ?3
-                         WHERE project_id = ?1 AND key = ?2{keep}"
-                    ),
-                    params![project, key, description],
-                )?;
+                let rows = project_env_vars::table
+                    .filter(project_env_vars::project_id.eq(project))
+                    .filter(project_env_vars::key.eq(key));
+                let set = project_env_vars::description.eq(description);
+                if only_if_missing {
+                    diesel::update(rows.filter(project_env_vars::description.is_null()))
+                        .set(set)
+                        .execute(&mut *self.conn())?;
+                } else {
+                    diesel::update(rows).set(set).execute(&mut *self.conn())?;
+                }
             }
             (None, Some(description)) => {
-                let update = if only_if_missing {
-                    "NOTHING"
+                let insert = diesel::insert_into(env_var_descriptions::table)
+                    .values((
+                        env_var_descriptions::key.eq(key),
+                        env_var_descriptions::description.eq(description),
+                    ))
+                    .on_conflict(env_var_descriptions::key);
+                if only_if_missing {
+                    insert.do_nothing().execute(&mut *self.conn())?;
                 } else {
-                    "UPDATE SET description = excluded.description"
-                };
-                self.conn.execute(
-                    &format!(
-                        "INSERT INTO env_var_descriptions (key, description) VALUES (?1, ?2)
-                         ON CONFLICT (key) DO {update}"
-                    ),
-                    params![key, description],
-                )?;
+                    insert
+                        .do_update()
+                        .set(env_var_descriptions::description.eq(description))
+                        .execute(&mut *self.conn())?;
+                }
             }
             (None, None) if !only_if_missing => {
-                self.conn
-                    .execute("DELETE FROM env_var_descriptions WHERE key = ?1", [key])?;
+                diesel::delete(
+                    env_var_descriptions::table.filter(env_var_descriptions::key.eq(key)),
+                )
+                .execute(&mut *self.conn())?;
             }
             (None, None) => {}
         }

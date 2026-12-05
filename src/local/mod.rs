@@ -56,10 +56,6 @@ pub mod vercel;
 use crate::error::{anyhow, Result};
 use crate::store::{now_ms, Store, StoredRun};
 
-pub fn is_terminal(status: &str) -> bool {
-    crate::store::is_terminal_status(status)
-}
-
 pub fn local_run(store: &Store, run_id: &str) -> Result<Option<StoredRun>> {
     match store.get_run(run_id)? {
         Some(run) => Ok(store.get_local_experiment(&run.experiment_id)?.map(|_| run)),
@@ -252,7 +248,7 @@ pub fn run_duration_ms(run: &StoredRun, started_at: Option<i64>) -> i64 {
 
 pub fn elapsed_ms(status: &str, start: i64, updated_at: i64, ended_at: Option<i64>) -> i64 {
     let end = ended_at.unwrap_or_else(|| {
-        if crate::engine::Phase::parse(status).is_some_and(crate::engine::Phase::is_terminal) {
+        if crate::store::is_terminal_status(status) {
             updated_at
         } else {
             now_ms()

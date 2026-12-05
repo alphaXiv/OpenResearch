@@ -1,0 +1,318 @@
+--- a/src/store/schema.rs
++++ b/src/store/schema.rs
+@@ -5,7 +5,7 @@
+         id -> Text,
+         session_id -> Text,
+         role -> Text,
+-        parts_json -> Binary,
++        parts_json -> Jsonb,
+         parent_id -> Nullable<Text>,
+         base_native_session_id -> Nullable<Text>,
+         result_native_session_id -> Nullable<Text>,
+@@ -22,7 +22,7 @@
+         session_id -> Text,
+         client_turn_id -> Text,
+         request_hash -> Text,
+-        payload_json -> Binary,
++        payload_json -> Jsonb,
+         created_at -> BigInt,
+     }
+ }
+@@ -85,9 +85,9 @@
+         profile_id -> Nullable<Text>,
+         suggested_project_name -> Nullable<Text>,
+         archived -> Bool,
+-        context_usage_json -> Nullable<Binary>,
++        context_usage_json -> Nullable<Jsonb>,
+         bootstrap_context -> Nullable<Text>,
+-        lit_sources_json -> Nullable<Binary>,
++        lit_sources_json -> Nullable<Jsonb>,
+         active_leaf_id -> Nullable<Text>,
+         side_parent_session_id -> Nullable<Text>,
+         side_parent_leaf_id -> Nullable<Text>,
+@@ -95,10 +95,10 @@
+         delegate_parent_id -> Nullable<Text>,
+         may_delegate -> Nullable<Bool>,
+         delegated_at -> Nullable<BigInt>,
+-        project_move -> Nullable<Binary>,
+-        acp_launch -> Nullable<Binary>,
+-        acp_configuration -> Nullable<Binary>,
+-        watch_model -> Nullable<Binary>,
++        project_move -> Nullable<Jsonb>,
++        acp_launch -> Nullable<Jsonb>,
++        acp_configuration -> Nullable<Jsonb>,
++        watch_model -> Nullable<Jsonb>,
+         limit_timer_stopped_at -> Nullable<BigInt>,
+         created_at -> BigInt,
+         updated_at -> BigInt,
+@@ -135,7 +135,7 @@
+         request_hash -> Text,
+         prepared_input -> Text,
+         flag_input -> Nullable<Text>,
+-        settings_json -> Binary,
++        settings_json -> Jsonb,
+         state -> Text,
+         delivery_state -> Text,
+         attempt_count -> BigInt,
+@@ -147,7 +147,7 @@
+         restart_retried -> Bool,
+         checkpoint_keep_id -> Nullable<Text>,
+         checkpoint_offset -> Nullable<BigInt>,
+-        checkpoint_state -> Nullable<Binary>,
++        checkpoint_state -> Nullable<Jsonb>,
+         created_at -> BigInt,
+         updated_at -> BigInt,
+     }
+@@ -171,7 +171,7 @@
+         harness -> Text,
+         model -> Nullable<Text>,
+         provider -> Nullable<Text>,
+-        usage_json -> Binary,
++        usage_json -> Jsonb,
+         complete -> Bool,
+         cost_micros -> Nullable<BigInt>,
+         cost_currency -> Nullable<Text>,
+@@ -196,7 +196,7 @@
+     host_roots (alias, root) {
+         alias -> Text,
+         root -> Text,
+-        state -> Nullable<Binary>,
++        state -> Nullable<Jsonb>,
+         sweep_due_at -> Nullable<BigInt>,
+     }
+ }
+@@ -204,10 +204,10 @@
+ diesel::table! {
+     hosts (alias) {
+         alias -> Text,
+-        auth -> Nullable<Binary>,
++        auth -> Nullable<Jsonb>,
+         reachable -> Nullable<Bool>,
+         tools_found -> Nullable<Bool>,
+-        missing_tools -> Nullable<Binary>,
++        missing_tools -> Nullable<Jsonb>,
+         test_error -> Nullable<Text>,
+         tested_at -> Nullable<BigInt>,
+     }
+@@ -225,7 +225,7 @@
+         run_command -> Text,
+         chat_session_id -> Nullable<Text>,
+         archived -> Bool,
+-        run_monitor_json -> Nullable<Binary>,
++        run_monitor_json -> Nullable<Jsonb>,
+         created_at -> BigInt,
+         updated_at -> BigInt,
+     }
+@@ -243,9 +243,9 @@
+         repo_path -> Text,
+         run_command -> Nullable<Text>,
+         paper_id -> Nullable<Text>,
+-        workspace_state_json -> Nullable<Binary>,
+-        icon_json -> Nullable<Binary>,
+-        settings_json -> Nullable<Binary>,
++        workspace_state_json -> Nullable<Jsonb>,
++        icon_json -> Nullable<Jsonb>,
++        settings_json -> Nullable<Jsonb>,
+         proposal_id -> Nullable<Text>,
+         created_at -> BigInt,
+         updated_at -> BigInt,
+@@ -256,7 +256,7 @@
+     native_invocation_identities (harness, call_id) {
+         harness -> Text,
+         call_id -> Text,
+-        identity_json -> Binary,
++        identity_json -> Jsonb,
+         session_id -> Nullable<Text>,
+         created_at -> BigInt,
+     }
+@@ -266,7 +266,7 @@
+     native_usage_baselines (execution_id, prefix) {
+         execution_id -> Text,
+         prefix -> Text,
+-        totals_json -> Nullable<Binary>,
++        totals_json -> Nullable<Jsonb>,
+     }
+ }
+ 
+@@ -274,7 +274,7 @@
+     native_usage_totals (harness, native_scope) {
+         harness -> Text,
+         native_scope -> Text,
+-        totals_json -> Binary,
++        totals_json -> Jsonb,
+     }
+ }
+ 
+@@ -285,7 +285,7 @@
+         overleaf_project_id -> Text,
+         host -> Text,
+         head -> Text,
+-        baseline -> Binary,
++        baseline -> Jsonb,
+         root -> Text,
+     }
+ }
+@@ -303,14 +303,14 @@
+ diesel::table! {
+     project_moves (project_id) {
+         project_id -> Text,
+-        state -> Binary,
++        state -> Jsonb,
+     }
+ }
+ 
+ diesel::table! {
+     remote_cleanups (run_id) {
+         run_id -> Text,
+-        backend_json -> Binary,
++        backend_json -> Jsonb,
+         deleted -> Bool,
+         attempts -> BigInt,
+         next_attempt_at -> BigInt,
+@@ -337,7 +337,7 @@
+         seq -> BigInt,
+         kind -> Text,
+         created_at -> BigInt,
+-        body_json -> Binary,
++        body_json -> Jsonb,
+     }
+ }
+ 
+@@ -368,27 +368,27 @@
+         project_id -> Text,
+         chat_session_id -> Nullable<Text>,
+         status -> Text,
+-        backend_json -> Binary,
++        backend_json -> Jsonb,
+         command -> Text,
+         commit_sha -> Nullable<Text>,
+         result_markdown -> Nullable<Text>,
+         cancel_requested -> Bool,
+         cancel_reason -> Nullable<Text>,
+-        cancel_unconfirmed -> Nullable<Binary>,
++        cancel_unconfirmed -> Nullable<Jsonb>,
+         cancel_accepted_at -> Nullable<BigInt>,
+-        contact -> Nullable<Binary>,
++        contact -> Nullable<Jsonb>,
+         spec_digest -> Nullable<Text>,
+         submission_attempt -> BigInt,
+-        submission_fence -> Nullable<Binary>,
+-        launch_spec -> Nullable<Binary>,
+-        notify_cursor -> Nullable<Binary>,
++        submission_fence -> Nullable<Jsonb>,
++        launch_spec -> Nullable<Jsonb>,
++        notify_cursor -> Nullable<Jsonb>,
+         waiting_reason -> Nullable<Text>,
+-        price_json -> Nullable<Binary>,
+-        billed_json -> Nullable<Binary>,
+-        monitor_config_json -> Nullable<Binary>,
+-        monitor_state -> Nullable<Binary>,
+-        stop_context_json -> Nullable<Binary>,
+-        telemetry_report -> Nullable<Binary>,
++        price_json -> Nullable<Jsonb>,
++        billed_json -> Nullable<Jsonb>,
++        monitor_config_json -> Nullable<Jsonb>,
++        monitor_state -> Nullable<Jsonb>,
++        stop_context_json -> Nullable<Jsonb>,
++        telemetry_report -> Nullable<Jsonb>,
+         created_at -> BigInt,
+         updated_at -> BigInt,
+         started_at -> Nullable<BigInt>,
+@@ -433,7 +433,7 @@
+         author_member_id -> Nullable<Text>,
+         reply_to_post_id -> Nullable<BigInt>,
+         body -> Text,
+-        meta_json -> Nullable<Binary>,
++        meta_json -> Nullable<Jsonb>,
+         created_at -> BigInt,
+     }
+ }
+@@ -458,13 +458,13 @@
+         status -> Text,
+         title -> Text,
+         body -> Text,
+-        options_json -> Nullable<Binary>,
++        options_json -> Nullable<Jsonb>,
+         multi_select -> Bool,
+         fallback_action -> Nullable<Text>,
+         director_note -> Nullable<Text>,
+         board_post_id -> Nullable<BigInt>,
+         merged_into_id -> Nullable<Text>,
+-        answer_options_json -> Nullable<Binary>,
++        answer_options_json -> Nullable<Jsonb>,
+         answer_text -> Nullable<Text>,
+         answered_by -> Nullable<Text>,
+         answered_at -> Nullable<BigInt>,
+@@ -491,7 +491,7 @@
+         title -> Text,
+         goal -> Text,
+         status -> Text,
+-        config_json -> Binary,
++        config_json -> Jsonb,
+         user_last_read_post_id -> BigInt,
+         started_at -> BigInt,
+         ends_at -> Nullable<BigInt>,
+@@ -511,7 +511,7 @@
+ diesel::table! {
+     telemetry_pending_events (event_id) {
+         event_id -> Text,
+-        payload_json -> Binary,
++        payload_json -> Jsonb,
+     }
+ }
+ 
+@@ -520,23 +520,23 @@
+         id -> BigInt,
+         onboarding_completed -> Bool,
+         tour_completed -> Bool,
+-        preferred_agent -> Nullable<Binary>,
+-        workspace_state_json -> Nullable<Binary>,
++        preferred_agent -> Nullable<Jsonb>,
++        workspace_state_json -> Nullable<Jsonb>,
+         nested_delegation -> Bool,
+         run_banner -> Text,
+         run_watching -> Bool,
+         opencode_free_models -> Bool,
+         opencode_review_model -> Nullable<Text>,
+-        favorite_models -> Nullable<Binary>,
+-        hidden_models -> Nullable<Binary>,
+-        hidden_agents -> Nullable<Binary>,
+-        model_section_order -> Nullable<Binary>,
+-        collapsed_model_sections -> Nullable<Binary>,
+-        model_sightings -> Nullable<Binary>,
+-        seen_nudges -> Nullable<Binary>,
++        favorite_models -> Nullable<Jsonb>,
++        hidden_models -> Nullable<Jsonb>,
++        hidden_agents -> Nullable<Jsonb>,
++        model_section_order -> Nullable<Jsonb>,
++        collapsed_model_sections -> Nullable<Jsonb>,
++        model_sightings -> Nullable<Jsonb>,
++        seen_nudges -> Nullable<Jsonb>,
+         status_for_new_chats -> Bool,
+-        machine_icon -> Nullable<Binary>,
+-        machine_names -> Nullable<Binary>,
++        machine_icon -> Nullable<Jsonb>,
++        machine_names -> Nullable<Jsonb>,
+         created_at -> Nullable<BigInt>,
+     }
+ }
+@@ -578,8 +578,8 @@
+         template -> Nullable<Text>,
+         text -> Nullable<Text>,
+         whole -> Nullable<Double>,
+-        basis_json -> Nullable<Binary>,
+-        cursor_json -> Nullable<Binary>,
++        basis_json -> Nullable<Jsonb>,
++        cursor_json -> Nullable<Jsonb>,
+     }
+ }
+ 
+@@ -594,7 +594,7 @@
+         done_at -> Nullable<BigInt>,
+         summary_template -> Nullable<Text>,
+         summary_text -> Nullable<Text>,
+-        usage_json -> Nullable<Binary>,
++        usage_json -> Nullable<Jsonb>,
+         error -> Nullable<Text>,
+     }
+ }

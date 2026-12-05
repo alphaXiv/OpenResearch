@@ -26,10 +26,10 @@ use crate::commands::up_remote::{self, RemoteSessionStatus};
 use crate::error::{anyhow, Context as _, Result};
 use crate::local;
 use crate::local::chat::ChatHost;
-use crate::local::is_terminal;
 use crate::local::opencode::AgentHost;
 use crate::store::{
-    now_ms, SshHostTest, Store, StoredAgentSelection, StoredChatSession, StoredRun,
+    is_terminal_status, now_ms, SshHostTest, Store, StoredAgentSelection, StoredChatSession,
+    StoredRun, UiStateChanges,
 };
 use crate::updates;
 use crate::workspace_state::{GlobalWorkspaceState, WorkspaceState};
@@ -155,10 +155,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
     local::chat::set_up_auth_token(token.clone());
     local::chat::delegation::set_agent_key(lineage.agent_key);
     let remote_auth = persistent_host.then(|| RemoteAuth::new(&token));
-    {
-        let store = Store::open()?;
-        store.migrate_run_wakeups()?;
-    }
     let clock: Arc<dyn crate::engine::clock::Clock> =
         Arc::new(crate::engine::clock::SystemClock::new());
     let engine = Arc::new(crate::engine::Engine::new(Store::open()?, clock.clone()));
@@ -283,7 +279,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
     spawn_agent_updates(state.clone());
     model_feed::spawn_refresh(state.clone());
     announcement::spawn_refresh();
-    search::spawn_backfill(state.clone());
     let skip_demo_prewarm = cfg!(debug_assertions)
         && std::env::var_os("ORX_SKIP_DEMO_PREWARM")
             .is_some_and(|value| !value.is_empty() && value != "0");
@@ -1814,8 +1809,7 @@ struct ApiRun {
     #[serde(flatten)]
     run: crate::plane::Run,
     project_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    backend: Option<Value>,
+    backend: Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     command: Option<String>,
     lost_reason: Option<String>,
@@ -2050,18 +2044,21 @@ async fn complete_onboarding(
         }
         let completion = local::demo::complete_onboarding(selection)?;
         let store = Store::open()?;
-        store.set_preferred_agent(&StoredAgentSelection {
-            profile: completion.selection.profile.clone(),
-            harness: completion.selection.harness.clone(),
-            model: completion.selection.model.clone(),
-            service_tier: None,
-            permission_mode: preferred_permission_mode(
-                &completion.selection.harness,
-                completion.selection.permission_mode.clone(),
-            ),
-            reasoning_level: completion.selection.reasoning_level.clone(),
+        store.update_ui_state(&UiStateChanges {
+            preferred_agent: Some(serde_json::to_value(StoredAgentSelection {
+                profile: completion.selection.profile.clone(),
+                harness: completion.selection.harness.clone(),
+                model: completion.selection.model.clone(),
+                service_tier: None,
+                permission_mode: preferred_permission_mode(
+                    &completion.selection.harness,
+                    completion.selection.permission_mode.clone(),
+                ),
+                reasoning_level: completion.selection.reasoning_level.clone(),
+            })?),
+            onboarding_completed: Some(true),
+            ..Default::default()
         })?;
-        store.set_onboarding_completed(true)?;
         Ok(completion)
     })
     .await
@@ -3537,7 +3534,7 @@ async fn delete_project_inner(state: AppState, id: String, query: DeleteProjectQ
     let in_flight: Vec<_> = store
         .list_runs_by_project(&id)?
         .into_iter()
-        .filter(|r| !is_terminal(&r.status))
+        .filter(|r| !is_terminal_status(&r.status))
         .collect();
     if !in_flight.is_empty() {
         let mut failures = Vec::new();
@@ -3803,7 +3800,7 @@ async fn delete_experiment(State(state): State<AppState>, Path(id): Path<String>
         let _admission = state.admit_project(&experiment.project_id)?;
         let mut chats = HashSet::new();
         for run in store.list_runs_by_experiment(&experiment.id)? {
-            chats.extend(store.run_subscribers(&run.id)?);
+            chats.extend(store.run_followers(&run.id)?);
         }
         let deleted =
             local::experiments::delete_experiment(&store, &experiment.id).map_err(refused)?;
@@ -4029,7 +4026,7 @@ pub(crate) async fn require_caller_settings(
 async fn get_run(Path(id): Path<String>) -> ApiResult {
     let store = Store::open()?;
     let run = local::resolve::resolve_run(&store, &id)?;
-    if is_terminal(&run.status) {
+    if is_terminal_status(&run.status) {
         if let Err(error) = crate::compute::remove_hf_staging(&run) {
             eprintln!("orx up: could not remove run {id}'s Hugging Face staging folder: {error:#}");
         }
@@ -4083,7 +4080,7 @@ async fn cancel_run(
     reject_if_moving(&state)?;
     let store = Store::open()?;
     let run = local::resolve::resolve_run(&store, &id)?;
-    if is_terminal(&run.status) {
+    if is_terminal_status(&run.status) {
         return Ok(Json(json!({ "ok": true, "alreadyTerminal": true })));
     }
     let (reason, stop) = match req {
@@ -4113,7 +4110,8 @@ struct LogsQuery {
 async fn run_logs(Path(id): Path<String>, Query(q): Query<LogsQuery>) -> ApiResult {
     let store = Store::open()?;
     let run = store.get_run(&id)?.ok_or_else(|| not_found("run"))?;
-    let complete = is_terminal(&run.status) && !store.log_collection_pending(&id)?;
+    let complete = is_terminal_status(&run.status)
+        && !store.collection_pending(&id, crate::store::CollectionKind::Log)?;
     let snapshot = crate::jobs::ssh::service::logs::read(
         &run.id,
         q.cursor.unwrap_or(0),
@@ -7491,56 +7489,19 @@ async fn set_ui_state(
         ));
     }
     let switched = req.hidden_agents.is_some();
-    let lists = [
-        (
-            "favorite_models",
-            req.favorite_models.take(),
-            500,
-            200,
-            "Favorite models",
-        ),
-        (
-            "hidden_models",
-            req.hidden_models.take(),
-            2000,
-            200,
-            "Hidden models",
-        ),
-        (
-            "hidden_agents",
-            req.hidden_agents.take(),
-            2000,
-            200,
-            "Hidden agents",
-        ),
-        (
-            "model_section_order",
-            req.model_section_order.take(),
-            200,
-            80,
-            "Model sections",
-        ),
-        (
-            "collapsed_model_sections",
-            req.collapsed_model_sections.take(),
-            200,
-            80,
-            "Collapsed sections",
-        ),
-        (
-            "seen_nudges",
-            req.seen_nudges.take(),
-            200,
-            64,
-            "Seen nudges",
-        ),
-    ];
-    for (_, list, entries, chars, name) in &lists {
+    for (list, entries, chars, name) in [
+        (&req.favorite_models, 500, 200, "Favorite models"),
+        (&req.hidden_models, 2000, 200, "Hidden models"),
+        (&req.hidden_agents, 2000, 200, "Hidden agents"),
+        (&req.model_section_order, 200, 80, "Model sections"),
+        (&req.collapsed_model_sections, 200, 80, "Collapsed sections"),
+        (&req.seen_nudges, 200, 64, "Seen nudges"),
+    ] {
         if list.as_ref().is_some_and(|list| {
-            list.len() > *entries
+            list.len() > entries
                 || list
                     .iter()
-                    .any(|item| item.trim().is_empty() || item.len() > *chars)
+                    .any(|item| item.trim().is_empty() || item.len() > chars)
         }) {
             return Err(bad_request(format!(
                 "{name} must be up to {entries} names of up to {chars} characters"
@@ -7562,49 +7523,29 @@ async fn set_ui_state(
             .preferred_agent
             .map(stored_agent_selection)
             .transpose()?;
-        if let Some(completed) = req.tour_completed {
-            store.set_tour_completed(completed)?;
-        }
-        if let Some(selection) = selection {
-            store.set_preferred_agent(&selection)?;
-        }
-        if let Some(allowed) = req.nested_delegation {
-            store.set_nested_delegation(allowed)?;
-        }
-        if let Some(offered) = req.opencode_free_models {
-            store.set_opencode_free_models(offered)?;
-        }
-        if let Some(model) = &review_model {
-            store.set_opencode_review_model(
-                Some(model.as_str()).filter(|model| !model.is_empty()),
-            )?;
-        }
-        for (column, list, ..) in lists {
-            if let Some(list) = list {
-                store.set_ui_json(column, &list)?;
-            }
-        }
-        if let Some(sightings) = &req.model_sightings {
-            store.set_ui_json("model_sightings", sightings)?;
-        }
-        if let Some(workspace) = req.workspace {
-            store.set_global_workspace_state(&workspace)?;
-        }
-        if let Some(level) = run_banner {
-            store.set_run_banner(level)?;
-        }
-        if let Some(on) = req.run_watching {
-            store.set_run_watching(on)?;
-        }
-        if let Some(on) = req.status_for_new_chats {
-            store.set_status_for_new_chats(on)?;
-        }
-        if let Some(icon) = &req.machine_icon {
-            store.set_machine_icon(icon.as_ref())?;
-        }
-        if let Some(names) = &req.machine_names {
-            store.set_ui_json("machine_names", names)?;
-        }
+        let list = |list: Option<Vec<String>>| list.map(serde_json::to_value).transpose();
+        store.update_ui_state(&UiStateChanges {
+            onboarding_completed: None,
+            tour_completed: req.tour_completed,
+            preferred_agent: selection.map(serde_json::to_value).transpose()?,
+            workspace: req.workspace.map(serde_json::to_value).transpose()?,
+            nested_delegation: req.nested_delegation,
+            opencode_free_models: req.opencode_free_models,
+            opencode_review_model: review_model
+                .map(|model| Some(model).filter(|model| !model.is_empty())),
+            favorite_models: list(req.favorite_models)?,
+            hidden_models: list(req.hidden_models)?,
+            hidden_agents: list(req.hidden_agents)?,
+            model_section_order: list(req.model_section_order)?,
+            collapsed_model_sections: list(req.collapsed_model_sections)?,
+            model_sightings: req.model_sightings,
+            run_banner: run_banner.map(crate::store::RunBannerLevel::as_str),
+            run_watching: req.run_watching,
+            seen_nudges: list(req.seen_nudges)?,
+            status_for_new_chats: req.status_for_new_chats,
+            machine_icon: req.machine_icon,
+            machine_names: req.machine_names.map(serde_json::to_value).transpose()?,
+        })?;
         Ok(Json(json!(store.ui_state()?)))
     })
     .await
@@ -10073,7 +10014,7 @@ async fn publish_sidebar_rows(
             let store = Store::open()?;
             let mut chats = changes.chats;
             for run_id in &changes.runs {
-                chats.extend(store.run_subscribers(run_id)?);
+                chats.extend(store.run_followers(run_id)?);
             }
             let mut climbing: Vec<String> = chats.iter().cloned().collect();
             while let Some(id) = climbing.pop() {
@@ -10232,7 +10173,7 @@ async fn chat_shown_runs(Query(query): Query<ChatShownRunsQuery>) -> ApiResult {
 
 async fn dismiss_shown_run(Path((session_id, run_id)): Path<(String, String)>) -> ApiResult {
     blocking_api(move || {
-        let mut store = Store::open()?;
+        let store = Store::open()?;
         if store.get_chat_session(&session_id)?.is_none() {
             return Err(not_found("chat"));
         }
@@ -12135,7 +12076,7 @@ fn collect_events(store: &Store, cursor: &mut EventCursor) -> Result<Vec<Event>>
         let live = cursor
             .runs
             .get(&run_id)
-            .is_some_and(|status| !is_terminal(status));
+            .is_some_and(|status| !is_terminal_status(status));
         if !live && !delta {
             cursor.tailed.remove(&run_id);
         }
@@ -12193,7 +12134,7 @@ fn run_events(
     };
     let mut out = Vec::new();
     if event.is_none() {
-        for (alias, root, state) in store.engine_hosts()? {
+        for (alias, root, state) in store.host_roots()? {
             out.push(json_event(
                 "host.updated",
                 &api_v2::host_view(store, &alias, &root, &state)?,
@@ -12202,7 +12143,7 @@ fn run_events(
     }
     for run in runs {
         if !cursor.runs.contains_key(&run.id) {
-            let start = if first && is_terminal(&run.status) {
+            let start = if first && is_terminal_status(&run.status) {
                 log_size(&run.id)
             } else {
                 0
@@ -12211,7 +12152,7 @@ fn run_events(
         }
         cursor.runs.insert(run.id.clone(), run.status.clone());
         cursor.tailed.insert(run.id.clone());
-        if crate::engine::is_engine_row(&run) && !is_terminal(&run.status) {
+        if crate::engine::is_engine_row(&run) && !is_terminal_status(&run.status) {
             if !cursor.followed.contains_key(&run.id) {
                 if let Ok(follow) = api_v2::follow_log(&run.id) {
                     cursor.followed.insert(run.id.clone(), follow);

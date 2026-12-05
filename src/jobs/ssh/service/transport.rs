@@ -10,17 +10,8 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot, watch, Mutex, Semaphore};
 
-use super::{state, wire, Endpoint};
+use super::{state, wire};
 use crate::error::{anyhow, Result};
-
-#[cfg(windows)]
-struct AskpassBridge(std::path::PathBuf);
-#[cfg(windows)]
-impl Drop for AskpassBridge {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
 
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value>>>>>;
 
@@ -31,7 +22,8 @@ pub(super) struct Session {
     alive: watch::Sender<bool>,
     since: Instant,
     finished: watch::Receiver<bool>,
-    lanes: [Semaphore; 5],
+    commands: Semaphore,
+    pings: Semaphore,
 }
 
 impl Session {
@@ -64,23 +56,17 @@ impl Session {
                 "SSH connection is disconnected; use Connect to authenticate again."
             ));
         }
-        let lane = match request["op"].as_str() {
-            Some("ping") => 4,
-            Some("log") => 1,
-            Some("slurm") => 2,
-            _ => match request["lane"].as_str() {
-                Some("control") => 0,
-                Some("status") => 2,
-                _ => 3,
-            },
+        let lane = if request["op"] == "ping" {
+            &self.pings
+        } else {
+            &self.commands
         };
-        let _permit = self.lanes[lane].acquire().await?;
+        let _permit = lane.acquire().await?;
         let id = self.sequence.fetch_add(1, Ordering::Relaxed);
         request["id"] = json!(id);
         let (tx, rx) = oneshot::channel();
         self.pending.lock().await.insert(id, tx);
-        let long_running =
-            lane == 3 && matches!(request["op"].as_str(), Some("exec" | "upload_commit"));
+        let long_running = matches!(request["op"].as_str(), Some("exec" | "upload_commit"));
         let response = async {
             self.writer
                 .send(request)
@@ -108,13 +94,8 @@ impl Session {
     }
 }
 
-pub(super) async fn connect(
-    resolved: &state::Resolved,
-    interactive: Option<(&Endpoint, &str)>,
-) -> Result<Arc<Session>> {
+pub(super) async fn connect(resolved: &state::Resolved) -> Result<Arc<Session>> {
     state::validate_configuration(resolved).await?;
-    #[cfg(windows)]
-    let mut _bridge = None;
     let mut command = crate::process::tokio_command("ssh");
     command.env("ORX_SSH_PROBE", "1");
     if let Some(agent) = &resolved.target.auth_agent {
@@ -145,29 +126,10 @@ pub(super) async fn connect(
                 );
         }
         #[cfg(windows)]
-        {
-            let (endpoint, attempt) = interactive.ok_or_else(|| {
-                anyhow!(
-                    "SSH disconnected. Use Connect to authenticate; background login is disabled."
-                )
-            })?;
-            let path = state::root().join(format!("auth-{attempt}.json"));
-            crate::local::git::atomic_write_with_mode(
-                &path,
-                &serde_json::to_vec(&json!({"endpoint":endpoint, "attempt":attempt}))?,
-                Some(0o600),
-            )?;
-            _bridge = Some(AskpassBridge(path.clone()));
-            command
-                .args(["-oBatchMode=no", "-oControlPath=none"])
-                .env("SSH_ASKPASS", crate::paths::spawnable_exe()?)
-                .env("SSH_ASKPASS_REQUIRE", "force")
-                .env("DISPLAY", "orx-ssh-connect")
-                .env("ORX_SSH_ASKPASS_ENDPOINT", path);
-        }
+        return Err(anyhow!(
+            "SSH disconnected. Use Connect to authenticate; background login is disabled."
+        ));
     }
-    #[cfg(not(windows))]
-    let _ = interactive;
     let source = include_str!("../helper.py");
     let bootstrap = format!(
         "import sys; exec(compile(sys.stdin.buffer.read({}), '<orx-ssh-helper>', 'exec'))",
@@ -216,28 +178,25 @@ pub(super) async fn connect(
             }
         }
     });
-    let handshake = tokio::time::timeout(
-        Duration::from_secs(if interactive.is_some() { 300 } else { 20 }),
-        async {
-            stdin.write_all(source.as_bytes()).await?;
-            stdin.flush().await?;
-            let mut banner = Vec::new();
-            loop {
-                banner.push(stdout.read_u8().await?);
-                if banner.ends_with(b"__ORX_SSH_HELPER_V1__\n") {
-                    break;
-                }
-                if banner.len() > 16384 {
-                    return Err(anyhow!("SSH startup output exceeds 16 KiB"));
-                }
+    let handshake = tokio::time::timeout(Duration::from_secs(20), async {
+        stdin.write_all(source.as_bytes()).await?;
+        stdin.flush().await?;
+        let mut banner = Vec::new();
+        loop {
+            banner.push(stdout.read_u8().await?);
+            if banner.ends_with(b"__ORX_SSH_HELPER_V1__\n") {
+                break;
             }
-            let hello: Value = wire::read(&mut stdout).await?;
-            if hello["version"] != 1 {
-                return Err(anyhow!("Unsupported SSH helper protocol"));
+            if banner.len() > 16384 {
+                return Err(anyhow!("SSH startup output exceeds 16 KiB"));
             }
-            Ok::<_, crate::error::Error>(())
-        },
-    )
+        }
+        let hello: Value = wire::read(&mut stdout).await?;
+        if hello["version"] != 1 {
+            return Err(anyhow!("Unsupported SSH helper protocol"));
+        }
+        Ok::<_, crate::error::Error>(())
+    })
     .await;
     if !matches!(handshake, Ok(Ok(()))) {
         let _ = child.kill().await;
@@ -257,13 +216,8 @@ pub(super) async fn connect(
         alive: alive.clone(),
         since: Instant::now(),
         finished,
-        lanes: [
-            Semaphore::new(2),
-            Semaphore::new(32),
-            Semaphore::new(2),
-            Semaphore::new(4),
-            Semaphore::new(1),
-        ],
+        commands: Semaphore::new(4),
+        pings: Semaphore::new(1),
     });
     let writer_alive = alive.clone();
     let mut writer_death = alive.subscribe();

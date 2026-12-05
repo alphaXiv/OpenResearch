@@ -274,10 +274,9 @@ impl ApiClient {
                     let original = original_in_flight.get_or_insert_with(|| {
                         rows.iter()
                             .filter(|run| {
-                                !crate::engine::Phase::parse(
+                                !crate::store::is_terminal_status(
                                     run["status"].as_str().unwrap_or_default(),
                                 )
-                                .is_some_and(crate::engine::Phase::is_terminal)
                             })
                             .filter_map(|run| run["id"].as_str().map(str::to_owned))
                             .collect()
@@ -288,10 +287,9 @@ impl ApiClient {
                         }
                         if let Some(run) = rows.iter().find(|run| {
                             run["id"].as_str().is_some_and(|id| original.contains(id))
-                                && crate::engine::Phase::parse(
+                                && crate::store::is_terminal_status(
                                     run["status"].as_str().unwrap_or_default(),
                                 )
-                                .is_some_and(crate::engine::Phase::is_terminal)
                         }) {
                             value = run.clone();
                         } else if first && original.is_empty() {
@@ -312,9 +310,7 @@ impl ApiClient {
                     return Ok(());
                 }
                 let run: Run = serde_json::from_value(value)?;
-                if crate::engine::Phase::parse(&run.status)
-                    .is_some_and(crate::engine::Phase::is_terminal)
-                {
+                if crate::store::is_terminal_status(&run.status) {
                     println!("{} {}", run.id, run.display_status());
                     if let Some(detail) = run.contact_detail() {
                         eprintln!("{detail}");
@@ -509,9 +505,9 @@ impl ApiClient {
             }
             match events.next().await {
                 Some(Ok(event)) => {
-                    finished =
-                        crate::engine::Phase::parse(event["status"].as_str().unwrap_or_default())
-                            .is_some_and(crate::engine::Phase::is_terminal)
+                    finished = crate::store::is_terminal_status(
+                        event["status"].as_str().unwrap_or_default(),
+                    )
                 }
                 Some(Err(error))
                     if !error.chain().any(|cause| {

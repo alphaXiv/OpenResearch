@@ -234,8 +234,8 @@ impl WorkspaceState {
         Ok(())
     }
 
-    pub fn from_stored(json: &str) -> Option<Self> {
-        let state: Self = serde_json::from_str(json).ok()?;
+    pub fn from_stored(json: serde_json::Value) -> Option<Self> {
+        let state: Self = serde_json::from_value(json).ok()?;
         state.validate().ok()?;
         Some(state)
     }
@@ -255,8 +255,8 @@ impl GlobalWorkspaceState {
         Ok(())
     }
 
-    pub fn from_stored(json: &str) -> Option<Self> {
-        let state: Self = serde_json::from_str(json).ok()?;
+    pub fn from_stored(json: serde_json::Value) -> Option<Self> {
+        let state: Self = serde_json::from_value(json).ok()?;
         state.validate().ok()?;
         Some(state)
     }

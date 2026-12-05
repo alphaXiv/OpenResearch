@@ -1534,8 +1534,28 @@ where
                             child.try_wait()?
                         };
                         if let Some(status) = status {
+                            use std::io::{Read as _, Seek as _};
+                            let mut end = Vec::new();
+                            let said = File::open(&log)
+                                .and_then(|mut file| {
+                                    let size = file.metadata()?.len();
+                                    file.seek(std::io::SeekFrom::Start(size.saturating_sub(8192)))?;
+                                    file.read_to_end(&mut end)
+                                })
+                                .map(|_| {
+                                    String::from_utf8_lossy(&end)
+                                        .lines()
+                                        .rev()
+                                        .find(|line| !line.trim().is_empty())
+                                        .map_or_else(String::new, |line| {
+                                            format!(" Its last message was: {line}")
+                                        })
+                                })
+                                .unwrap_or_else(|error| {
+                                    format!(" The log could not be read: {error}")
+                                });
                             return Err(anyhow!(
-                                "OpenResearch server exited ({status}). See {}.",
+                                "OpenResearch server exited ({status}). See {}.{said}",
                                 log.display()
                             ));
                         }

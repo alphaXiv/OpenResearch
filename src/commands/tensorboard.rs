@@ -41,7 +41,7 @@ pub(crate) fn run_dir(run: &StoredRun, launch: Option<&LaunchSpec>) -> Result<Op
         }),
         Some(Handle::Legacy { descriptor }) => legacy_run_dir(&run.id, &descriptor)?,
         None if !crate::engine::is_engine_row(run) => {
-            legacy_run_dir(&run.id, &BackendDescriptor::parse(&run.backend_json)?)?
+            legacy_run_dir(&run.id, &BackendDescriptor::from_value(&run.backend_json)?)?
         }
         _ => None,
     })

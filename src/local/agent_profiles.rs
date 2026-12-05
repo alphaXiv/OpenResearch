@@ -301,7 +301,10 @@ pub fn forget(key: &str) -> Result<()> {
     let before = hidden.len();
     hidden.retain(|hidden| hidden != key);
     if hidden.len() != before {
-        store.set_ui_json("hidden_agents", &hidden)?;
+        store.update_ui_state(&crate::store::UiStateChanges {
+            hidden_agents: Some(serde_json::to_value(hidden)?),
+            ..Default::default()
+        })?;
     }
     Ok(())
 }

@@ -10,9 +10,7 @@ host that accepts your keys or agent never needs Connect. If that attempt needs
 a password, passphrase, or MFA, nothing retries until you run
 `orx compute connect ssh --host lab` (or press Connect), which asks the questions
 and keeps an orx-owned connection. On Unix, its shared master survives
-OpenResearch restarts; on Windows, a run from orx 0.2 still
-watched by its own supervisor needs a separate connection, so Connect may ask
-for MFA twice. A changed host route also waits
+OpenResearch restarts. A changed host route also waits
 for Connect. Network failures back off from 5 seconds up to 15 minutes without
 declaring any run stopped; the chat hears once
 when a host has been unreachable for 10 minutes and again when it returns.

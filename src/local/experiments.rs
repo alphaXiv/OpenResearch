@@ -345,6 +345,7 @@ fn create_experiment_locked(
 
     let now = now_ms();
     let experiment = LocalExperiment {
+        agent_status: "idle".into(),
         id: uuid::Uuid::new_v4().to_string(),
         project_id: project.id.clone(),
         parent_experiment_id: parent.map(|p| p.id.clone()),
@@ -353,7 +354,6 @@ fn create_experiment_locked(
         title,
         description,
         run_command,
-        agent_status: "idle".to_string(),
         created_at: now,
         updated_at: now,
         chat_session_id,

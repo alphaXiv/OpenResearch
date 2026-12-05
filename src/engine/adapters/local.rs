@@ -13,6 +13,7 @@ use super::super::{
 };
 use super::ssh::LaunchOptions;
 use crate::error::{anyhow, bail, Result};
+#[cfg(windows)]
 use crate::jobs::localbox;
 
 #[path = "../../../crates/orx-host/src/log.rs"]
@@ -102,7 +103,7 @@ impl Local {
         return Ok(orx_host::wrapper::cleanup(self.dir(run)?)?);
         #[cfg(windows)]
         {
-            localbox::cancel_job(self.dir(run)?)?;
+            localbox::windows::cancel(self.dir(run)?)?;
             Ok(orx_host_proto::CleanupAck::NothingLingering)
         }
     }
@@ -165,7 +166,8 @@ impl Local {
             let payload = match options.run_sh {
                 Some(script) => script,
                 None => {
-                    let metadata = crate::jobs::BackendDescriptor::parse(&intent.run.backend_json)?;
+                    let metadata =
+                        crate::jobs::BackendDescriptor::from_value(&intent.run.backend_json)?;
                     match metadata.source_path {
                         Some(path) => crate::compute::snapshot_script(
                             &crate::local::bash::bash_path(Path::new(&path)),
@@ -432,7 +434,7 @@ impl Backend for Local {
                 }
             };
             #[cfg(unix)]
-            if !matches!(run.handle, Handle::Legacy { .. }) {
+            {
                 let summary = (|| -> std::io::Result<orx_host_proto::Summary> {
                     let len = |file: &str| match fs::metadata(dir.join(file)) {
                         Ok(metadata) => Ok(metadata.len()),
@@ -472,46 +474,39 @@ impl Backend for Local {
                         },
                     )),
                 }
-                continue;
             }
-            #[cfg(unix)]
-            if orx_host::legacy::inspect(dir)
-                .is_ok_and(|inspection| inspection.pid.is_some() && !inspection.alive)
+            #[cfg(windows)]
             {
-                result.push((run.id.clone(), Observation::Lingering { pids: vec![] }));
-            }
-            let job = localbox::inspect_job(dir);
-            let observation = if let Some(code) = job.exit_code {
-                Observation::Exited {
-                    started_at: None,
-                    finished_at: None,
-                    code: Some(code),
-                    signal: None,
-                }
-            } else if job.stage == "ERROR" && !localbox::process_group_alive(dir) {
-                let never_started =
-                    cfg!(windows) && matches!(dir.join("log").try_exists(), Ok(false));
-                Observation::Failed {
-                    started_at: None,
-                    finished_at: None,
-                    reason: if never_started {
-                        "The run never started: OpenResearch stopped while launching it.".into()
-                    } else {
-                        job.message
-                            .unwrap_or_else(|| "Local process died without an exit code".into())
+                let observation = match localbox::inspect_job(dir) {
+                    localbox::JobState::Exited => Observation::Exited {
+                        started_at: None,
+                        finished_at: None,
+                        code: localbox::exit_code_state(dir),
+                        signal: None,
                     },
+                    localbox::JobState::Died if !localbox::process_group_alive(dir) => {
+                        Observation::Failed {
+                            started_at: None,
+                            finished_at: None,
+                            reason: if matches!(dir.join("log").try_exists(), Ok(false)) {
+                                "The run never started: OpenResearch stopped while launching it."
+                            } else {
+                                "process died without an exit code (killed?)"
+                            }
+                            .into(),
+                        }
+                    }
+                    _ => Observation::Running { started_at: None },
+                };
+                result.push((run.id.clone(), observation));
+                let len = |file| fs::metadata(dir.join(file)).map_or(0, |metadata| metadata.len());
+                let (log, notify) = (len("log"), len("notify"));
+                if log > 0 {
+                    result.push((run.id.clone(), Observation::Log { len: log }));
                 }
-            } else {
-                Observation::Running { started_at: None }
-            };
-            result.push((run.id.clone(), observation));
-            let len = |file| fs::metadata(dir.join(file)).map_or(0, |metadata| metadata.len());
-            let (log, notify) = (len("log"), len("notify"));
-            if log > 0 {
-                result.push((run.id.clone(), Observation::Log { len: log }));
-            }
-            if notify > 0 {
-                result.push((run.id.clone(), Observation::Notify { len: notify }));
+                if notify > 0 {
+                    result.push((run.id.clone(), Observation::Notify { len: notify }));
+                }
             }
         }
         result
@@ -527,81 +522,34 @@ impl Backend for Local {
             }
         };
         #[cfg(unix)]
-        if !matches!(run.handle, Handle::Legacy { .. }) {
-            return match orx_host::wrapper::cancel(&dir) {
-                Ok(_) => CancelOutcome::Pending,
-                Err(error) => CancelOutcome::Undelivered {
-                    detail: format!("Local cancel: {error}"),
-                },
-            };
-        }
-        let finished = localbox::exit_code_state(&dir).is_some();
-        let result = tokio::task::spawn_blocking(move || -> Result<CancelOutcome> {
-            localbox::cancel_job(&dir)?;
-            #[cfg(unix)]
-            {
-                let pid: i32 = fs::read_to_string(dir.join("pid"))?.trim().parse()?;
-                if pid <= 1 {
-                    bail!("Invalid local process group");
-                }
-                for poll in 0..110 {
-                    if !localbox::process_group_alive(&dir) {
-                        return Ok(CancelOutcome::Verified);
-                    }
-                    if poll == 100 {
-                        // The still-existing group retains its id after its leader exits.
-                        // SAFETY: kill only sends a signal; `pid` was checked positive above, so
-                        // `-pid` names that one process group, never a broadcast target.
-                        unsafe {
-                            libc::kill(-pid, libc::SIGKILL);
-                        }
-                    }
-                    std::thread::sleep(Duration::from_millis(100));
-                }
-                let output = crate::process::command("ps")
-                    .args(["-axo", "pgid=,stat="])
-                    .output()?;
-                if !output.status.success() {
-                    bail!("Could not inspect the local process group");
-                }
-                let remaining = String::from_utf8_lossy(&output.stdout)
-                    .lines()
-                    .filter(|line| {
-                        let mut fields = line.split_whitespace();
-                        fields.next().and_then(|group| group.parse::<i32>().ok()) == Some(pid)
-                            && fields.next().is_some_and(|state| !state.starts_with('Z'))
-                    })
-                    .count();
-                Ok(if remaining == 0 {
-                    CancelOutcome::Verified
-                } else {
-                    CancelOutcome::Survivors { count: remaining }
-                })
-            }
-            #[cfg(windows)]
-            Ok(CancelOutcome::Verified)
-        })
-        .await;
-        match result {
-            Ok(Ok(_)) if finished => CancelOutcome::Pending,
-            Ok(Ok(outcome)) => outcome,
-            Ok(Err(error)) => CancelOutcome::Undelivered {
-                detail: format!("Local cancel: {error}"),
-            },
+        match orx_host::wrapper::cancel(&dir) {
+            Ok(_) => CancelOutcome::Pending,
             Err(error) => CancelOutcome::Undelivered {
                 detail: format!("Local cancel: {error}"),
             },
+        }
+        #[cfg(windows)]
+        {
+            let finished = localbox::exit_code_state(&dir).is_some();
+            match tokio::task::spawn_blocking(move || localbox::windows::cancel(&dir)).await {
+                Ok(Ok(())) if finished => CancelOutcome::Pending,
+                Ok(Ok(())) => CancelOutcome::Verified,
+                Ok(Err(error)) => CancelOutcome::Undelivered {
+                    detail: format!("Local cancel: {error}"),
+                },
+                Err(error) => CancelOutcome::Undelivered {
+                    detail: format!("Local cancel: {error}"),
+                },
+            }
         }
     }
 
     async fn cleanup(&self, run: &WatchedRun) -> CancelOutcome {
         let outcome = self.cancel(run).await;
-        if matches!(run.handle, Handle::Legacy { .. })
-            || matches!(
-                outcome,
-                CancelOutcome::Verified | CancelOutcome::Undelivered { .. }
-            )
-        {
+        if matches!(
+            outcome,
+            CancelOutcome::Verified | CancelOutcome::Undelivered { .. }
+        ) {
             return outcome;
         }
         match Local::cleanup(self, run) {

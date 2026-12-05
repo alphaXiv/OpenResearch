@@ -347,14 +347,8 @@ fn count(value: &Value, name: &str) -> Result<u64, String> {
         ))
 }
 
-pub(crate) fn stored(experiment: &str, raw: Option<&str>) -> crate::error::Result<Vec<Rule>> {
-    let Some(raw) = raw else {
-        return Ok(Vec::new());
-    };
-    let settings: Value = serde_json::from_str(raw).map_err(|error| {
-        crate::error::anyhow!("Experiment {experiment}'s run view settings are unreadable: {error}")
-    })?;
-    match settings.get("rules") {
+pub(crate) fn stored(experiment: &str, raw: Option<&Value>) -> crate::error::Result<Vec<Rule>> {
+    match raw.and_then(|settings| settings.get("rules")) {
         None => Ok(Vec::new()),
         Some(rules) => parse(rules).map_err(|why| {
             crate::error::anyhow!(
@@ -366,9 +360,9 @@ pub(crate) fn stored(experiment: &str, raw: Option<&str>) -> crate::error::Resul
 
 pub(crate) fn freeze(
     experiment: &str,
-    settings: Option<&str>,
+    settings: Option<&Value>,
     has_time_limit: bool,
-) -> crate::error::Result<Option<String>> {
+) -> crate::error::Result<Option<Value>> {
     let rules = stored(experiment, settings)?;
     if let Some(rule) = rules
         .iter()
@@ -380,15 +374,13 @@ pub(crate) fn freeze(
         );
     }
     Ok((!rules.is_empty())
-        .then(|| json!({"rules": rules.iter().map(Rule::json).collect::<Vec<_>>()}).to_string()))
+        .then(|| json!({"rules": rules.iter().map(Rule::json).collect::<Vec<_>>()})))
 }
 
-pub(crate) fn frozen(run: &str, config: Option<&str>) -> crate::error::Result<Vec<Rule>> {
+pub(crate) fn frozen(run: &str, config: Option<&Value>) -> crate::error::Result<Vec<Rule>> {
     let Some(config) = config else {
         return Ok(Vec::new());
     };
-    let config: Value = serde_json::from_str(config)
-        .map_err(|error| crate::error::anyhow!("Run {run}'s rules are unreadable: {error}"))?;
     parse(&config["rules"])
         .map_err(|why| crate::error::anyhow!("Run {run}'s rules: {why}. Update orx to check them."))
 }

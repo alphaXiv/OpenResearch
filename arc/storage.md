@@ -1,6 +1,6 @@
 # Where state lives
 
-orx keeps a researcher's work on their own machine. Projects, experiments, runs, chats and transcripts are kept nowhere else ([what leaves the machine](#what-leaves-the-machine) lists what is sent, and when), so the copy on disk is the only one. Many orx processes work with it at once: the dashboard and its run engine, the desktop app, a terminal `orx`, an agent's `orx`, a supervisor an older orx left watching a job.
+orx keeps a researcher's work on their own machine. Projects, experiments, runs, chats and transcripts are kept nowhere else ([what leaves the machine](#what-leaves-the-machine) lists what is sent, and when), so the copy on disk is the only one. Many orx processes work with it at once: the dashboard and its run engine, the desktop app, a terminal `orx`, an agent's `orx`.
 
 ## Three directories
 
@@ -28,17 +28,9 @@ A SQLite database in WAL mode (`src/store.rs`, `src/store/`) is orx's truth for 
 
 **The CLI and the server run the same release version.** A command's request names the client's version, and the server refuses a different one with a message naming which side to update; the client checks the running server's descriptor before it asks. A command's meaning therefore never depends on two releases agreeing on a wire format. The check compares version numbers only, and a canary or a source build shares its number with a release, so it does not catch those built from different code. A request that names no version is not checked, so every route such requests reach only grows: the SSH service another orx version started asking about active runs, `orx delete` asking an idle server to stop, and the calls an agent's `orx mcp` makes for it.
 
-**The schema only grows.** Each `orx up` applies the whole schema when it opens the store, idempotently: missing tables are created, missing columns added, data fixes rerun. The rare backfill that cannot rerun is gated on `user_version` inside the transaction that does it, so a half-applied one never records itself as done. Old binaries still write the same file beside a freshly updated server: a 0.2.x supervisor left watching a job, or an older `orx` CLI that opens the store itself. So:
+**The schema is versioned.** The store is `store.db`, queried through Diesel. Numbered SQL migrations in `migrations/` are compiled into the binary, and each `orx up` applies the ones the file lacks when it first opens it. `src/store/schema.rs` is generated from them by the Diesel CLI (`diesel.toml`), never edited by hand. Since the CLI and the server run the same version and no other process opens the file, a migration may reshape tables, not only add to them. An orx that finds a migration it does not carry in the file refuses to open it and asks for an update, since a newer version may have reshaped what it would read. Foreign keys are on for every connection, and their cascades clean up what a deleted row owned; the run cleanups a host still owes are the exception, kept without one so they outlive the run. JSON fields are stored as JSONB. Chat search is a full-text index in the same database, kept current by triggers.
 
-- a new column needs a default an old binary can live with;
-- a column is never renamed, retyped or given a new meaning;
-- an old binary must be able to keep writing rows a new binary reads.
-
-Retiring a table is the one removal: the open folds any rows still needed into the replacement, then drops it, on every open, since an old binary may recreate it.
-
-**`min_reader_version` is the only fence.** Every open reads it before applying anything and refuses a floor it does not support. A breaking host-disk change raises it (`crates/orx-host-proto/FROZEN.md`). It cannot stop a running or shipped 0.2.x writer, so database changes stay additive while those may exist.
-
-Older binaries write the same rows, which shapes what is derived from them. Chat search is a full-text index in the same database, kept by triggers so writes from older binaries keep it current, which means those triggers must never fail on stored data. A chat pins a concrete model, but a legacy row without one stays NULL on every read; only its next turn records a model ([agents](agents.md#switching-agents)).
+**`orx.db` is imported once.** Versions before the store moved kept it in `orx.db`. The first start without `store.db` reads `orx.db` without writing to it and copies its rows into a new `store.db` built beside it under a temporary name, renamed into place only once the import is complete, so an interrupted import is redone on the next start. The one write to `orx.db` comes after that: its minimum reader version is raised, so a 0.2.x `orx` still on the machine refuses to open it rather than write where nothing reads anymore. An `orx.db` last written by an older 0.2.x is first copied beside it and the copy brought up to date by 0.2.32's own upgrade (`src/store/legacy_upgrade.rs`), because older servers update straight to the latest release; the import then reads the copy, which is removed whether it succeeds or fails. A file that upgrade cannot read is refused with the release to start once, and a newer `orx.db` with the advice to update orx. A run a 0.2.x supervisor was still watching is imported as lost with the reason, since nothing watches it anymore. A chat imported without a pinned model stays NULL on every read; only its next turn records a model ([agents](agents.md#switching-agents)).
 
 **Spend is recorded where it happens,** with the cost its agent reported or a price from a list orx keeps; a sample nothing prices stays unpriced, never zero, and currencies are kept apart, never converted. A run on a backend that bills keeps the price it was quoted at launch ([experiments](experiments.md)).
 
@@ -46,7 +38,7 @@ Older binaries write the same rows, which shapes what is derived from them. Chat
 
 A project is a Git repository anywhere on disk, the user's own or one orx cloned; the store records only its path. orx shells out to `git` rather than embedding a Git library, so every repository stays readable with ordinary tools (`src/local/git.rs`). Each chat works in its own worktree in the data directory, so agents never edit the user's checkout. [Experiments](experiments.md) covers how branches relate.
 
-**A chat without a project gets a scratch project orx keeps for it,** in the data directory's `scratch/`. That location is what marks it: the store has no flag, so an older orx shows it as an ordinary project named "No project", and that name marks it unnamed. Promoting it, or moving a chat into a new project, relocates the repository or worktree while every chat involved is held like a running turn, and keeps ids, chats and artifacts, so links in earlier messages keep working; orx commits nothing on the user's behalf. **A move survives a crash:** it is recorded before it touches a file, and the next start finishes one whose files all arrived and undoes any other. Every writer of a project row names only the columns it changes, and the store refuses a write that points a project back at its scratch folder, which an older orx holding a stale row would otherwise make. A request made during a turn is stored and carried out when it ends (`src/local/projects.rs`, `src/local/chat/project_move.rs`).
+**A chat without a project gets a scratch project orx keeps for it,** in the data directory's `scratch/`. That location is what marks it: the store has no flag, and the name "No project" marks it unnamed. Promoting it, or moving a chat into a new project, relocates the repository or worktree while every chat involved is held like a running turn, and keeps ids, chats and artifacts, so links in earlier messages keep working; orx commits nothing on the user's behalf. **A move survives a crash:** it is recorded before it touches a file, and the next start finishes one whose files all arrived and undoes any other. Every writer of a project row names only the columns it changes. A request made during a turn is stored and carried out when it ends (`src/local/projects.rs`, `src/local/chat/project_move.rs`).
 
 Per-project artifacts are a plain folder (`src/local/files.rs`). The filesystem is their truth: there is no registry and no upload step, and every path the API accepts must resolve inside the folder once symlinks are followed.
 
@@ -64,30 +56,29 @@ Locks are advisory file locks; a holder that dies releases its lock with its fil
 
 | Lock | Held by | Guards |
 | --- | --- | --- |
-| lifecycle (config) | shared: `orx up` (in the app, its `orx up --app-window` child), commands that touch shared state without asking the server, each 0.2.x supervisor; exclusive: `orx delete`, a storage migration | destroying or relocating shared state while anything runs |
+| lifecycle (config) | shared: `orx up` (in the app, its `orx up --app-window` child), commands that touch shared state without asking the server; exclusive: `orx delete`, a storage migration | destroying or relocating shared state while anything runs |
 | engine (`.orx-remote-<hash>.lock`, beside the data directory) | exclusive: each `orx up` for its whole life | one server owns a data directory's runs |
-| run supervisor (`src/engine/locks.rs`) | a 0.2.x supervisor, or the engine once it adopts the run | one owner per run |
-| data-directory move (config) | exclusive: a move; shared: file-deleting sweeps, the 0.2.x SSH service | a move starting under them |
+| data-directory move (config) | exclusive: a move; shared: file-deleting sweeps, the SSH service | a move starting under them |
 | managed agents (config) | install, update and removal | shared runtimes and releases |
 | run artifacts (data) | shared: submission; exclusive: deletion, orphan sweeps | a run's files while it is submitted |
 | submission (data), one per experiment | submission | one live run per experiment unless forced |
 | native deletion (data) | deleting chats with agent-native history | lookup, purge and row deletion across dashboards |
 
-Narrower locks serialize settings writes, token refreshes and cancel requests beside the state they guard. Update locks belong to [desktop](desktop.md), host locks to [remote](remote.md).
+Narrower locks serialize settings writes and token refreshes beside the state they guard. Update locks belong to [desktop](desktop.md), host locks to [remote](remote.md).
 
 **The lifecycle lock** is held for a command's whole life, and a headless `orx up` stays up while any run is unfinished, so it is held for as long as orx watches a job. A command that only asks the server does not take it: the server it asks holds it, and a command holding it could not start the headless server whose migration needs it exclusively. It has a directory of its own so a sandboxed agent can be granted write access to it and nothing else in config, and its older path is the same file, so old and new binaries contend on one lock. `orx delete` asks an idle headless server to stop before taking it; a server that is busy or not headless it names, and when something else holds the lock it asks the user to close OpenResearch.
 
-Leases are rows in the store, each with a way to lapse when its holder dies:
+Leases live in the server's memory, since only it opens the store, and go with it:
 
 - a chat turn lease keeps one live turn per chat, renewed by heartbeat and expired by a TTL;
 - a subscription claim keeps one sweep delivering an update, expired by a TTL;
-- the move lease marks a data-directory move in progress for new turns, sweeps and deletions to check; the next server to find the move lock free clears one whose owner died.
+- the move lease marks a data-directory move in progress for new turns, sweeps and deletions to check; one left behind by a move that ended without releasing it is cleared once the move lock is found free.
 
 ## Moving the data directory
 
 **A move never destroys the old tree before the new one is proven.** Only the dashboard moves it (`src/local/datadir.rs`), and only while nothing is active: it refuses under an environment override or while any turn, run, project operation or project terminal runs, then holds the move lock and lease so none starts.
 
-The tree is renamed on the same filesystem, or copied and verified. Every absolute path recorded inside it is then rewritten (`src/local/storage.rs`), and the move fails if any reference to the old location survives. Only then does the persisted path swap. A copy keeps the old tree and reports it instead of deleting it, because a detached supervisor or a request that resolved the old path just before the swap may still be writing there.
+The tree is renamed on the same filesystem, or copied and verified. Every absolute path recorded inside it is then rewritten (`src/local/storage.rs`), and the move fails if any reference to the old location survives. Only then does the persisted path swap. A copy keeps the old tree and reports it instead of deleting it, because a request that resolved the old path just before the swap may still be writing there.
 
 ## Migrations follow paths
 

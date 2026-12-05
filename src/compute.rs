@@ -290,7 +290,7 @@ pub trait ComputeBackend: Send + Sync {
 }
 
 pub fn remove_hf_staging(run: &StoredRun) -> Result<()> {
-    let descriptor = BackendDescriptor::parse(&run.backend_json)?;
+    let descriptor = BackendDescriptor::from_value(&run.backend_json)?;
     if !matches!(descriptor.kind.as_str(), "hf_job" | "engine") {
         return Ok(());
     }
@@ -760,7 +760,8 @@ pub struct Submission {
     pub source: SourceSnapshot,
     pub command: String,
     pub launch: LaunchSpec,
-    pub monitor_config: Option<String>,
+    pub monitor_config: Option<serde_json::Value>,
+    pub telemetry_report: Option<serde_json::Value>,
 }
 
 pub async fn submit<F, Fut>(args: &crate::ExpRunArgs, insert: F) -> Result<String>
@@ -832,7 +833,8 @@ where
                 ),
             )
         })
-        .flatten();
+        .flatten()
+        .map(|(_, payload)| payload);
 
     let dir = crate::store::data_dir().join("submission-locks");
     std::fs::create_dir_all(&dir)?;
@@ -848,7 +850,7 @@ where
         if let Some(run) = store
             .list_runs_by_experiment(&experiment.id)?
             .into_iter()
-            .find(|run| !crate::local::is_terminal(&run.status))
+            .find(|run| !crate::store::is_terminal_status(&run.status))
         {
             return Err(anyhow!(
                 "Run {} is already in flight for this experiment ({}). Wait for it with \
@@ -860,13 +862,12 @@ where
             ));
         }
     }
-    let settings = store.run_monitor_json(&experiment.id)?;
+    let settings = store.experiment_monitor_settings(&experiment.id)?;
     let has_time_limit = launch.options["timeout_seconds"]
         .as_i64()
         .is_some_and(|seconds| seconds > 0);
     let monitor_config =
-        crate::engine::rules::freeze(&experiment.id, settings.as_deref(), has_time_limit)?;
-    store.reserve_run_telemetry(&run_id, identity.as_ref(), report.as_ref())?;
+        crate::engine::rules::freeze(&experiment.id, settings.as_ref(), has_time_limit)?;
     let branch = experiment.branch_name.clone();
     insert(Submission {
         run_id: run_id.clone(),
@@ -875,6 +876,7 @@ where
         command,
         launch,
         monitor_config,
+        telemetry_report: report,
     })
     .await?;
     if project.github_enabled() {
@@ -938,21 +940,6 @@ fn run_attribution(
         "attribution": attribution,
         "attributionReason": reason,
         "status": "failed",
-    })
-}
-
-pub(crate) fn supervised_ssh_needed(
-    runs: &[StoredRun],
-    host: &str,
-    held: impl Fn(&str) -> bool,
-) -> bool {
-    runs.iter().any(|run| {
-        !crate::local::is_terminal(&run.status)
-            && !held(&run.id)
-            && BackendDescriptor::parse(&run.backend_json).is_ok_and(|descriptor| {
-                matches!(descriptor.kind.as_str(), "ssh_job" | "slurm_job")
-                    && descriptor.namespace.as_deref() == Some(host)
-            })
     })
 }
 

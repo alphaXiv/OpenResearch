@@ -441,6 +441,7 @@ fn seed_at(
         updated_at: ago(seeded_at, 6, 0),
     };
     let experiment = LocalExperiment {
+        agent_status: "idle".into(),
         id: EXPERIMENT_ID.into(),
         project_id: PROJECT_ID.into(),
         parent_experiment_id: None,
@@ -452,13 +453,13 @@ fn seed_at(
                 .into(),
         ),
         run_command: project.run_command.clone().unwrap_or_default(),
-        agent_status: "idle".into(),
         created_at: ago(seeded_at, 240, 0),
         updated_at: ago(seeded_at, 9, 0),
         chat_session_id: Some(SESSION_ID.into()),
         archived: false,
     };
     let lr_probe = LocalExperiment {
+            agent_status: "idle".into(),
             id: LR_PROBE_EXPERIMENT_ID.into(),
             project_id: PROJECT_ID.into(),
             parent_experiment_id: Some(EXPERIMENT_ID.into()),
@@ -470,7 +471,6 @@ fn seed_at(
                     .into(),
             ),
             run_command: format!("{} && uv run --script scripts/demo_probe.py", probe_uv()),
-            agent_status: "idle".into(),
             created_at: ago(seeded_at, 8, 0),
             updated_at: ago(seeded_at, 8, 0),
             chat_session_id: None,
@@ -478,6 +478,7 @@ fn seed_at(
         };
     let vocab_probe_config = probe_config()?;
     let vocab_probe = LocalExperiment {
+            agent_status: "idle".into(),
             id: VOCAB_PROBE_EXPERIMENT_ID.into(),
             project_id: PROJECT_ID.into(),
             parent_experiment_id: Some(EXPERIMENT_ID.into()),
@@ -492,7 +493,6 @@ fn seed_at(
                 "{} && {PROBE_TOK_TRAIN} --vocab-size=8192 && printf '::orx:: %s\\n' '{{\"step\":1}}' && {PROBE_TRAIN}",
                 probe_setup(&vocab_probe_config)
             ),
-            agent_status: "idle".into(),
             created_at: ago(seeded_at, 6, 0),
             updated_at: ago(seeded_at, 6, 0),
             chat_session_id: None,
@@ -504,7 +504,7 @@ fn seed_at(
         experiment_id: EXPERIMENT_ID.into(),
         project_id: PROJECT_ID.into(),
         status: "done".into(),
-        backend_json: json!({ "kind": "local_job", "jobId": "demo:nanochat" }).to_string(),
+        backend_json: json!({ "kind": "local_job", "jobId": "demo:nanochat" }),
         command: project.run_command.clone().unwrap_or_default(),
         created_at: run_ended_at - RUN_LOG_SPAN_MIN * 60_000,
         updated_at: run_ended_at,
@@ -545,7 +545,7 @@ fn seed_at(
         id: USER_MESSAGE_ID.into(),
         session_id: SESSION_ID.into(),
         role: "user".into(),
-        parts_json: serde_json::to_string(&vec![WirePart::text("user-prompt", USER_PROMPT)])?,
+        parts_json: serde_json::to_value(vec![WirePart::text("user-prompt", USER_PROMPT)])?,
         created_at: ago(seeded_at, 239, 50),
         completed_at: None,
         parent_id: None,
@@ -558,7 +558,7 @@ fn seed_at(
         id: ASSISTANT_MESSAGE_ID.into(),
         session_id: SESSION_ID.into(),
         role: "assistant".into(),
-        parts_json: serde_json::to_string(&assistant_parts(&selection.harness))?,
+        parts_json: serde_json::to_value(assistant_parts(&selection.harness))?,
         created_at: ago(seeded_at, 9, 30),
         completed_at: None,
         parent_id: Some(USER_MESSAGE_ID.into()),
@@ -596,7 +596,7 @@ fn seed_at(
         id: FIGURE_USER_MESSAGE_ID.into(),
         session_id: FIGURE_SESSION_ID.into(),
         role: "user".into(),
-        parts_json: serde_json::to_string(&vec![WirePart::text(
+        parts_json: serde_json::to_value(vec![WirePart::text(
             "figure-user-prompt",
             FIGURE_USER_PROMPT,
         )])?,
@@ -612,7 +612,7 @@ fn seed_at(
         id: FIGURE_ASSISTANT_MESSAGE_ID.into(),
         session_id: FIGURE_SESSION_ID.into(),
         role: "assistant".into(),
-        parts_json: serde_json::to_string(&figure_assistant_parts(&selection.harness))?,
+        parts_json: serde_json::to_value(figure_assistant_parts(&selection.harness))?,
         created_at: ago(seeded_at, 69, 40),
         completed_at: None,
         parent_id: Some(FIGURE_USER_MESSAGE_ID.into()),
@@ -650,7 +650,7 @@ fn seed_at(
         id: LITERATURE_USER_MESSAGE_ID.into(),
         session_id: LITERATURE_SESSION_ID.into(),
         role: "user".into(),
-        parts_json: serde_json::to_string(&vec![WirePart::text(
+        parts_json: serde_json::to_value(vec![WirePart::text(
             "literature-user-prompt",
             LITERATURE_USER_PROMPT,
         )])?,
@@ -666,7 +666,7 @@ fn seed_at(
         id: LITERATURE_ASSISTANT_MESSAGE_ID.into(),
         session_id: LITERATURE_SESSION_ID.into(),
         role: "assistant".into(),
-        parts_json: serde_json::to_string(&literature_assistant_parts(&selection.harness))?,
+        parts_json: serde_json::to_value(literature_assistant_parts(&selection.harness))?,
         created_at: ago(seeded_at, 94, 40),
         completed_at: None,
         parent_id: Some(LITERATURE_USER_MESSAGE_ID.into()),
@@ -788,7 +788,7 @@ fn seed_monitor(store: &Store, data_root: &Path, vocab_probe_config: &Value) -> 
             Some(vocab_probe_config),
         ),
     ] {
-        if store.run_monitor_json(experiment)?.is_some() {
+        if store.experiment_monitor_settings(experiment)?.is_some() {
             continue;
         }
         let source = Source {

@@ -68,7 +68,7 @@ impl Run {
             started_at,
             exit_code: run.exit_code,
             contact,
-            cancelling: !crate::local::is_terminal(&run.status)
+            cancelling: !crate::store::is_terminal_status(&run.status)
                 && (run.cancel_requested || accepted),
             cancel_error: crate::commands::up::api_v2::cancel_error(&run.id),
             cancel_unconfirmed,
@@ -88,14 +88,14 @@ impl Run {
             .as_deref()
             .is_none_or(|text| text.trim().is_empty());
         if run.status == "failed" && silent {
-            run.log_error = store
-                .recent_log(&stored.id, 64 * 1024)
-                .ok()
-                .and_then(|log| {
-                    crate::store::last_error(&log)
-                        .filter(|line| crate::local::share::find_secret(line).is_none())
-                        .map(str::to_owned)
-                });
+            run.log_error =
+                crate::engine::notify::recent_log(store.data_dir(), &stored.id, 64 * 1024)
+                    .ok()
+                    .and_then(|log| {
+                        last_error(&log)
+                            .filter(|line| crate::local::share::find_secret(line).is_none())
+                            .map(str::to_owned)
+                    });
         }
         Ok(run)
     }
@@ -174,8 +174,7 @@ impl Run {
 
     pub fn next_step(&self) -> Option<String> {
         use crate::store::Contact;
-        if crate::engine::Phase::parse(&self.status).is_some_and(crate::engine::Phase::is_terminal)
-        {
+        if crate::store::is_terminal_status(&self.status) {
             return None;
         }
         let abandon = format!("if the job is gone for good, `orx exp abandon {}`", self.id);
@@ -286,6 +285,37 @@ pub(crate) fn reason_words(text: &str) -> String {
         return if said.is_empty() { code } else { said }.to_owned();
     }
     message
+}
+
+pub(crate) fn last_error(log: &str) -> Option<&str> {
+    let lines: Vec<&str> = log
+        .lines()
+        .map(str::trim_end)
+        .filter(|line| !line.trim_start().starts_with("::orx::"))
+        .collect();
+    let traceback = lines
+        .iter()
+        .rposition(|line| line.starts_with("Traceback (most recent call last)"));
+    if let Some(at) = traceback {
+        let exception = lines[at + 1..]
+            .iter()
+            .find(|line| !line.is_empty() && !line.starts_with(char::is_whitespace));
+        if exception.is_some() {
+            return exception.copied();
+        }
+    }
+    const NAMES: [&str; 6] = [
+        "error",
+        "exception",
+        "fatal",
+        "panicked",
+        "killed",
+        "segmentation fault",
+    ];
+    lines.iter().rev().copied().find(|line| {
+        let lower = line.to_lowercase();
+        NAMES.iter().any(|name| lower.contains(name))
+    })
 }
 
 pub(crate) mod checkout_hint;

@@ -1886,7 +1886,7 @@ function SshSection() {
             const engine = engineByAlias.get(h.host);
             const engineShown = !connecting && engine !== undefined && ENGINE_HOST_SHOWN.has(engine.status)
               && !(engine.status === "live" && executionTest) ? engine : null;
-            const keyHost = engine?.class === "key" && !engine.connectRequired;
+            const keyHost = engine?.class === "key";
             const keyAction = !keyHost || engineShown?.status === "needs_auth" ? null : engineShown?.status === "backoff" ? "retry" : "test";
             const open = expandedHosts[h.host] ?? false;
             const hasTerminal = connecting || Boolean(connectionError);

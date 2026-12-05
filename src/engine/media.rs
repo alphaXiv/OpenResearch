@@ -143,11 +143,7 @@ pub(super) fn backend(store: &Store, run: &StoredRun) -> Result<String> {
         .filter(|_| super::is_engine_row(run));
     let launch = state.as_ref().and_then(|state| state.launch.as_ref());
     let descriptor = crate::store::public_backend(&run.backend_json, launch);
-    Ok(descriptor
-        .as_ref()
-        .and_then(|backend| backend["kind"].as_str())
-        .unwrap_or_default()
-        .to_owned())
+    Ok(descriptor["kind"].as_str().unwrap_or_default().to_owned())
 }
 
 pub(super) fn project(store: &Store, run: &StoredRun, backend: &str, view: &Value) -> Value {

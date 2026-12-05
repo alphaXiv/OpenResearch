@@ -33,6 +33,7 @@ export async function startOutside() {
   })
   server.on('connect', (request, socket) => {
     requests.push({ service: 'refused', method: 'CONNECT', target: request.url! })
+    socket.on('error', () => socket.destroy())
     socket.end('HTTP/1.1 403 Forbidden\r\n\r\n')
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))

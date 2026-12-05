@@ -68,10 +68,6 @@ pub struct BackendDescriptor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssh_container: Option<ssh::ContainerRun>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub monitoring_error: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub cancellation_accepted: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rental_lease: Option<rental::Rental>,
     pub kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -116,8 +112,8 @@ pub struct BackendDescriptor {
 }
 
 impl BackendDescriptor {
-    pub fn parse(json: &str) -> Result<Self> {
-        serde_json::from_str(json).map_err(|e| anyhow!("Unreadable backend descriptor: {e}"))
+    pub fn from_value(json: &serde_json::Value) -> Result<Self> {
+        Self::deserialize(json).map_err(|e| anyhow!("Unreadable backend descriptor: {e}"))
     }
 
     pub fn k8s_ref(&self) -> Result<(&str, &str)> {

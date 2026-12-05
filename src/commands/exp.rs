@@ -8,7 +8,6 @@ use crate::error::{anyhow, Result};
 use crate::local::model::LocalExperiment;
 use crate::plane::local_plane::{api, ApiClient};
 use crate::plane::Run;
-use crate::store::Store;
 use crate::{ExpCommand, ViewCommand};
 
 pub async fn run(args: crate::ExpArgs) -> Result<()> {
@@ -361,9 +360,6 @@ async fn status(exp_id: &str, scheduler: bool, run_id: Option<&str>, json: bool)
                     if backend.job_id.is_some() {
                         println!("  {}", crate::local::slurm::status_resources(&backend));
                     }
-                    if let Some(error) = backend.monitoring_error.as_deref() {
-                        println!("  {error}");
-                    }
                     let scheduler = &status.scheduler;
                     if let Some(details) = scheduler.get("details") {
                         println!("  scheduler: {details}");
@@ -394,15 +390,6 @@ async fn status(exp_id: &str, scheduler: bool, run_id: Option<&str>, json: bool)
             {
                 println!("  run {}: {detail}", run.id);
             }
-        }
-        if !matches!(run.status.as_str(), "starting" | "running") {
-            continue;
-        }
-        if let Some(error) = backend(row)
-            .ok()
-            .and_then(|backend| backend.monitoring_error)
-        {
-            println!("  older live run {}: {error}", run.id);
         }
     }
     if let Some(text) = monitor["statusText"].as_str() {
@@ -452,7 +439,7 @@ async fn cancel(exp_id: Option<String>, run: Option<String>, reason: Option<Stri
     let in_flight: Vec<&str> = listing
         .runs
         .iter()
-        .filter(|run| !crate::local::is_terminal(&run.status))
+        .filter(|run| !crate::store::is_terminal_status(&run.status))
         .map(|run| run.id.as_str())
         .collect();
     if in_flight.is_empty() {
@@ -855,8 +842,7 @@ fn checked(report: &serde_json::Value) -> String {
         ));
         return lines.join("\n");
     }
-    let active =
-        !crate::engine::Phase::parse(status).is_some_and(crate::engine::Phase::is_terminal);
+    let active = !crate::store::is_terminal_status(status);
     for block in report["tree"]["blocks"].as_array().into_iter().flatten() {
         if let Some(glob) = block["media"].as_str() {
             let last = block["last"].as_u64().unwrap_or_default() as usize;
@@ -1002,23 +988,4 @@ pub(crate) fn exp_cancel_stop(
         ..crate::store::StopContext::by(by)
     };
     Ok((words, stop))
-}
-
-pub(crate) fn request_legacy_run_cancel(store: &Store, run_id: &str, reason: &str) -> Result<()> {
-    let lock_path =
-        crate::store::log_path(&crate::store::data_dir(), run_id).with_extension("cancel.lock");
-    let lock_file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(lock_path)?;
-    let mut cancel_lock = fd_lock::RwLock::new(lock_file);
-    let _cancel_guard = cancel_lock.write()?;
-    store.get_run(run_id)?.ok_or_else(|| {
-        crate::local::resolve::not_found(format!(
-            "Run {run_id} was not found. `orx runs` lists their ids."
-        ))
-    })?;
-    store.request_cancel(run_id, reason)?;
-    Ok(())
 }

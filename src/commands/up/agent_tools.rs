@@ -1533,7 +1533,6 @@ async fn chats(state: &AppState, caller: &StoredChatSession, args: &Value) -> Re
         (_, Some(query), _) => {
             let mut seen = HashSet::new();
             let mut cursor = None;
-            let mut indexing = false;
             while lines.len() <= limit {
                 let request: SearchRequest = serde_json::from_value(
                     json!({ "q": query, "scope": "all", "limit": 100, "cursor": cursor }),
@@ -1542,7 +1541,6 @@ async fn chats(state: &AppState, caller: &StoredChatSession, args: &Value) -> Re
                 if page.requires_longer_query {
                     bail!("Search with at least one word of 3 or more characters.");
                 }
-                indexing |= page.indexing;
                 for hit in page.hits {
                     if !seen.insert(hit.session_id.clone()) {
                         continue;
@@ -1559,11 +1557,7 @@ async fn chats(state: &AppState, caller: &StoredChatSession, args: &Value) -> Re
                     break;
                 }
             }
-            if indexing {
-                "Chats matching, newest first. Older chats are still being indexed, so some may be missing:".to_string()
-            } else {
-                "Chats matching, newest first:".to_string()
-            }
+            "Chats matching, newest first:".to_string()
         }
         (None, None, relation) => {
             let of = chat(&store, optional_text(args, "of").unwrap_or(&caller.id))?;

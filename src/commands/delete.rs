@@ -1,8 +1,8 @@
 use std::io::{self, IsTerminal, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use crate::error::{anyhow, Result};
+use crate::error::{anyhow, Context, Result};
 use crate::{DeleteArgs, DeleteCommand};
 
 const CONFIRM_DATABASE: &str = "DELETE DATABASE";
@@ -63,8 +63,8 @@ pub async fn run(args: DeleteArgs) -> Result<()> {
         ));
     }
 
-    if let Some(database) = &targets.database {
-        remove_database(database)?;
+    for database in &targets.databases {
+        crate::store::remove_with_sidecars(database)?;
         println!("✓ Deleted {} and its SQLite sidecars.", database.display());
     }
     if let Some(executable) = &targets.executable {
@@ -72,10 +72,13 @@ pub async fn run(args: DeleteArgs) -> Result<()> {
             .map_err(|error| anyhow!("Could not delete {}: {error}", executable.display()))?;
         println!("✓ Deleted the orx CLI at {}.", executable.display());
         if let Some(receipt) = &targets.receipt {
-            if let Err(error) = remove_if_exists(receipt) {
-                eprintln!(
-                    "Warning: the CLI was deleted, but its installer receipt remains: {error}"
-                );
+            match std::fs::remove_file(receipt) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => eprintln!(
+                    "Warning: the CLI was deleted, but its installer receipt remains: Could not delete {}: {error}",
+                    receipt.display()
+                ),
             }
         }
     }
@@ -185,7 +188,7 @@ fn confirm(command: DeleteCommand) -> Result<()> {
 
 #[derive(Debug, PartialEq, Eq)]
 struct DeleteTargets {
-    database: Option<PathBuf>,
+    databases: Vec<PathBuf>,
     executable: Option<PathBuf>,
     receipt: Option<PathBuf>,
 }
@@ -228,7 +231,24 @@ impl DeleteTargets {
             None => None,
         };
         Ok(Self {
-            database: delete_database.then(|| crate::store::data_dir().join("orx.db")),
+            databases: if delete_database {
+                let dir = crate::store::data_dir();
+                let legacy = dir.join(crate::store::LEGACY_STORE_FILE);
+                let importing = dir.join(crate::store::IMPORTING_STORE_FILE);
+                let mut databases = Vec::new();
+                for leftover in [legacy, importing] {
+                    if leftover
+                        .try_exists()
+                        .with_context(|| format!("Could not read {}", leftover.display()))?
+                    {
+                        databases.push(leftover);
+                    }
+                }
+                databases.push(dir.join(crate::store::STORE_FILE));
+                databases
+            } else {
+                Vec::new()
+            },
             executable,
             receipt,
         })
@@ -236,8 +256,10 @@ impl DeleteTargets {
 
     fn print(&self) {
         println!("This permanently deletes:");
-        if let Some(database) = &self.database {
+        for database in &self.databases {
             println!("  Database: {}", database.display());
+        }
+        if !self.databases.is_empty() {
             println!("  External project folders will not be deleted.");
         }
         if let Some(executable) = &self.executable {
@@ -246,21 +268,5 @@ impl DeleteTargets {
         if let Some(receipt) = &self.receipt {
             println!("  Installer receipt: {}", receipt.display());
         }
-    }
-}
-
-fn remove_database(database: &Path) -> Result<()> {
-    remove_if_exists(database)?;
-    remove_if_exists(&database.with_extension("db-wal"))?;
-    remove_if_exists(&database.with_extension("db-shm"))?;
-    remove_if_exists(&database.with_extension("db-journal"))?;
-    Ok(())
-}
-
-fn remove_if_exists(path: &Path) -> Result<()> {
-    match std::fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(anyhow!("Could not delete {}: {error}", path.display())),
     }
 }

@@ -319,7 +319,6 @@ export interface EngineHost {
   root: string;
   status: HostStatus;
   class: "key" | "interactive" | null;
-  connectRequired: boolean;
   sinceMs: number;
   nextRetryMs: number | null;
   cause: string | null;
@@ -1648,7 +1647,7 @@ export interface ChatPart {
 }
 
 export interface OrxSource {
-  kind: "task" | "message" | "answer" | "question" | "run" | "monitoring";
+  kind: "task" | "message" | "answer" | "question" | "run" | "other";
   from?: string;
   status?: string;
   postIds?: number[];
@@ -1845,7 +1844,6 @@ export interface ChatSearchHit {
 export interface ChatSearchPage {
   hits: ChatSearchHit[];
   cursor: string | null;
-  indexing: boolean;
   requiresLongerQuery: boolean;
 }
 export interface SidebarChatCursor { updatedAt: number; id: string }

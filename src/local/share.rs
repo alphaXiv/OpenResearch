@@ -212,7 +212,7 @@ fn stage(
             .into_iter()
             .map(|message| {
                 Ok(SharedMessage {
-                    parts: serde_json::from_str(&message.parts_json)?,
+                    parts: message.parts_json,
                     id: message.id,
                     parent_id: message.parent_id,
                     role: message.role,
@@ -236,7 +236,7 @@ fn stage(
     let runs = store
         .list_runs_by_project(&project.id)?
         .into_iter()
-        .filter(|run| super::is_terminal(&run.status))
+        .filter(|run| crate::store::is_terminal_status(&run.status))
         .map(|run| {
             let log = options.logs
                 && copy_capped(
@@ -264,7 +264,7 @@ fn stage(
                     }
                 }
             }
-            let backend = crate::jobs::BackendDescriptor::parse(&run.backend_json).ok();
+            let backend = crate::jobs::BackendDescriptor::from_value(&run.backend_json).ok();
             Ok(SharedRun {
                 backend: backend.as_ref().map(|b| b.kind.clone()),
                 flavor: backend.and_then(|b| b.flavor),
@@ -790,6 +790,7 @@ fn import_staged(
     }
     for experiment in &manifest.experiments {
         store.create_local_experiment(&LocalExperiment {
+            agent_status: "idle".into(),
             id: experiment_ids[experiment.id.as_str()].clone(),
             project_id: project.id.clone(),
             parent_experiment_id: experiment
@@ -802,7 +803,6 @@ fn import_staged(
             title: experiment.title.clone(),
             description: experiment.description.clone(),
             run_command: experiment.run_command.clone(),
-            agent_status: "idle".into(),
             created_at: experiment.created_at,
             updated_at: experiment.updated_at,
             chat_session_id: chat(&experiment.chat_id),
@@ -813,18 +813,17 @@ fn import_staged(
     for run in manifest
         .runs
         .iter()
-        .filter(|run| super::is_terminal(&run.status))
+        .filter(|run| crate::store::is_terminal_status(&run.status))
     {
         let Some(experiment_id) = experiment_ids.get(run.experiment_id.as_str()) else {
             continue;
         };
-        store.upsert_run(&StoredRun {
+        store.insert_run(&StoredRun {
             id: run_ids[run.id.as_str()].clone(),
             experiment_id: experiment_id.clone(),
             project_id: project.id.clone(),
             status: run.status.clone(),
-            backend_json: serde_json::json!({ "kind": "imported", "flavor": run.flavor })
-                .to_string(),
+            backend_json: serde_json::json!({ "kind": "imported", "flavor": run.flavor }),
             command: run.command.clone(),
             created_at: run.created_at,
             updated_at: run.ended_at.unwrap_or(now),
@@ -912,9 +911,8 @@ fn shared_session(
                     }
                 }
             }
-            let mut parts = serde_json::to_string(&parts)?;
             if let Some((from, to)) = artifact_links {
-                parts = parts.replace(from.as_str(), to);
+                parts = serde_json::from_str(&parts.to_string().replace(from.as_str(), to))?;
             }
             Ok(StoredChatMessage {
                 id: message_ids[message.id.as_str()].1.clone(),

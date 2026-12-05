@@ -19,6 +19,7 @@ Claude.local.md
 /orx.db
 /orx.db-wal
 /orx.db-shm
+/store.db*
 
 # This repo uses pnpm; ignore an accidental npm lockfile
 ui/package-lock.json

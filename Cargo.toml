@@ -97,6 +97,8 @@ glob = "0.3"
 # bundled: compiles SQLite from source so the static musl builds link cleanly
 # (same reasoning as rustls above — no system library dependency).
 rusqlite = { version = "0.32", features = ["bundled", "backup"] }
+diesel = { version = "2.4", default-features = false, features = ["sqlite", "serde_json", "64-column-tables", "returning_clauses_for_sqlite_3_35"] }
+diesel_migrations = { version = "2.4", default-features = false, features = ["sqlite"] }
 urlencoding = "2"
 # Parses openresearch: links (src/commands/app.rs); already in the tree via reqwest.
 url = "2"

@@ -5,8 +5,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 use crate::error::{anyhow, Result};
-use crate::local::is_terminal;
 use crate::plane::local_plane::ApiClient;
+use crate::store::is_terminal_status;
 use serde::Deserialize as _;
 
 pub async fn run(args: crate::ServeArgs) -> Result<()> {
@@ -209,7 +209,7 @@ async fn serve_events(stream: &mut TcpStream) -> Result<()> {
             } = Listed::deserialize(run)?;
             known.insert(id.clone(), (status.clone(), updated_at));
             let snapshot = crate::jobs::ssh::service::logs::read(&id, 0, 0, None)?;
-            let start = if is_terminal(&status) {
+            let start = if is_terminal_status(&status) {
                 snapshot.size
             } else {
                 0

@@ -26,8 +26,6 @@ export function runNoticeCopy(notice: RunNotice, nextRetryMs: number | null, pro
   const authLead = provider === "k8s_job" ? m.run_notice_cluster_auth() : provider ? m.run_notice_provider_auth() : null;
   const host = (name: string | null) => ltr(name ?? m.run_notice_the_host());
   switch (notice.kind) {
-    case "monitoring":
-      return { lead: notice.error, detail: null, tone: "warning" };
     case "unreachable": {
       const lead = m.run_notice_unreachable({ host: host(notice.host), time: figure(fmtClock(notice.since)) });
       const retry = nextRetryMs === null ? "" : ` ${m.run_notice_retry_at({ time: ltr(fmtClock(nextRetryMs)) })}`;
@@ -173,7 +171,7 @@ export function RunContactNotice({ run, className }: { run: NoticeRun; className
   return (
     <div className={cn("run-contact-notice flex flex-col gap-1.5 text-sm", className)}>
       <div role="status" className="min-w-0">
-        <p className={cn("m-0 wrap-anywhere", contact.notice.kind !== "monitoring" && "font-medium", TONES[contact.tone])}>{contact.lead}</p>
+        <p className={cn("m-0 wrap-anywhere font-medium", TONES[contact.tone])}>{contact.lead}</p>
         <RunContactDetails contact={contact} />
         {contact.error && <p role="alert" className="m-0 mt-0.5 text-xs text-accent-red wrap-anywhere">{contact.error}</p>}
       </div>

@@ -1329,7 +1329,7 @@ pub struct DeleteArgs {
 
 #[derive(Subcommand, Debug, Clone, Copy)]
 pub enum DeleteCommand {
-    /// Delete only orx.db and its SQLite sidecars. Project folders are untouched.
+    /// Delete only the database (store.db, and the orx.db older versions used) and their SQLite sidecars. Project folders are untouched.
     #[command(alias = "db")]
     Database,
     /// Delete the running orx executable and its matching installer receipt.
@@ -1390,12 +1390,6 @@ async fn run_cli() {
     }
     if std::env::var_os("ORX_ENGINE_ASKPASS").is_some() {
         if engine::transport::askpass::relay().await.is_err() {
-            std::process::exit(1);
-        }
-        return;
-    }
-    if std::env::var_os("ORX_SSH_ASKPASS_ENDPOINT").is_some() {
-        if jobs::ssh::service::askpass().await.is_err() {
             std::process::exit(1);
         }
         return;

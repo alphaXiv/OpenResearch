@@ -29,7 +29,7 @@ async function freePort() {
   return port
 }
 
-export async function startOrx({ agent, outside, claude, env: extra = {}, ownBuild, appWindow, prewarm }: { agent: Agent; outside: Outside; claude?: string; env?: Record<string, string>; ownBuild?: boolean; appWindow?: boolean; prewarm?: boolean }) {
+export async function startOrx({ agent, outside, claude, env: extra = {}, ownBuild, appWindow, prewarm, seed }: { agent: Agent; outside: Outside; claude?: string; env?: Record<string, string>; ownBuild?: boolean; appWindow?: boolean; prewarm?: boolean; seed?: (root: string) => void }) {
   // Short and outside the checkout: orx keeps Unix sockets under its data directory.
   const root = realpathSync(mkdtempSync('/tmp/orx-e2e-'))
   const home = path.join(root, 'home')
@@ -101,6 +101,7 @@ export async function startOrx({ agent, outside, claude, env: extra = {}, ownBui
     await exited
   }
 
+  seed?.(root)
   await start()
   const url = `http://127.0.0.1:${port}`
 
