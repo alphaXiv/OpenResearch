@@ -51,7 +51,7 @@ A starting server reads each live keeper's `owner.json` and gives the child back
 
 ## The gap between servers
 
-**An agent's call to orx waits out a restart.** `orx mcp` and the `orx` CLI retry a refused or dropped connection for as long as a restart takes, then fail with the reason. A call orx may already have acted on is retried only when repeating it is safe; an approval is posted again by its tool call and finds its card.
+**An agent's call to orx waits out a restart.** `orx mcp` and the `orx` CLI retry a refused or dropped connection for as long as a restart takes, then fail with the reason. If the server comes back as another version, the waiting command stops and asks to be run again, since orx and the server must match. A call orx may already have acted on is retried only when repeating it is safe; an approval is posted again by its tool call and finds its card.
 
 A starting server accepts agents' calls only once it has adopted their children and turns, so a call never meets a server that has not yet heard of its chat.
 
@@ -65,4 +65,4 @@ A project terminal has an id the page chose and keeps in its tab, and lives in a
 
 ## Remote machines
 
-**A persistent host restarts the same way.** Updating a remote installs the laptop's build beside the running host and asks it to restart into it; its keepers carry its agents, turns and terminals across, and it keeps its instance name, so the laptop reattaches to the same host rather than offering a new one ([remote](remote.md#the-persistent-host)). A laptop's restart never touches its hosts: its gateways reattach to the sessions it had open. A host keeps its build until the user updates it, since every laptop from dashboard protocol 8 on drives it ([remote](remote.md#two-versions-at-once)).
+**A persistent host restarts the same way.** Updating a remote installs the laptop's build beside the running host and asks it to restart into it; its keepers carry its agents, turns and terminals across, and it keeps its instance name, so the laptop reattaches to the same host rather than offering a new one ([remote](remote.md#the-persistent-host)). A laptop's restart never touches its hosts: its gateways reattach to the sessions it had open. A host keeps its build until a laptop updates it, and a host the user agreed to keep matched is updated along with the laptop ([remote](remote.md#one-version-on-both-ends)).

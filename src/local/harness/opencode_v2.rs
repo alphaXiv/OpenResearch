@@ -1159,7 +1159,8 @@ async fn prompts(
         surfaced.insert(id.to_owned());
     }
     let forms = get(endpoint, &format!("{path}/form")).await?;
-    let is_swarm_member = crate::local::swarm::is_swarm_member_session(&ctx.session_id)?;
+    let is_swarm_member = forms["data"].as_array().is_some_and(|f| !f.is_empty())
+        && crate::local::swarm::is_swarm_member_session(&ctx.session_id)?;
     for form in forms["data"].as_array().into_iter().flatten() {
         let Some(id) = form["id"].as_str() else {
             continue;

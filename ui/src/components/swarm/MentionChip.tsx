@@ -1,8 +1,9 @@
-import { Compass, User } from "lucide-react";
+import { Compass } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 
 import type { SwarmMember } from "../../api";
 import { MentionContext } from "../Md";
+import { YouAvatar } from "./YouMark";
 import { cn } from "../ui/cn";
 import { AgentShapeMark } from "./AgentShapeMark";
 import { asAgentShape, memberToneClasses } from "./swarmConfig";
@@ -64,7 +65,7 @@ export function swarmMention(token: string, membersByName: Map<string, SwarmMemb
       <MentionChip
         token={token}
         tone="bg-accent-blue-subtle text-accent-blue-strong"
-        mark={<User size={10} className="shrink-0" aria-hidden="true" />}
+        mark={<YouAvatar size={10} className="text-current" />}
       />
     );
   }

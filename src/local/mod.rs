@@ -152,7 +152,7 @@ pub fn compute_default(store: &Store, project_id: &str) -> Result<Option<Compute
 }
 
 pub fn experiment_project_settings(exp_id: &str) -> Result<crate::store::ProjectSettings> {
-    let store = Store::open_for_reading()?;
+    let store = Store::open()?;
     match store.get_local_experiment(exp_id)? {
         Some(experiment) => store.project_settings(&experiment.project_id),
         None => Ok(Default::default()),
@@ -178,15 +178,19 @@ pub fn disabled_lit_sources(
     Ok(project.unwrap_or_else(crate::config::disabled_lit_sources))
 }
 
-pub fn disabled_lit_sources_here() -> Result<Vec<String>> {
-    let store = Store::open_for_reading()?;
-    let project = resolve::current_project(&store)?;
-    let chat = crate::local::chat::launching_chat_session();
-    disabled_lit_sources(
-        &store,
-        chat.as_deref(),
-        project.as_ref().map(|project| project.id.as_str()),
+pub async fn disabled_lit_sources_here() -> Result<Vec<String>> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Effective {
+        disabled_lit_sources: Vec<String>,
+    }
+    let effective: Effective = crate::plane::local_plane::api(
+        reqwest::Method::GET,
+        "settings/lit-sources/effective",
+        None,
     )
+    .await?;
+    Ok(effective.disabled_lit_sources)
 }
 
 fn resolve_compute_default(
@@ -238,13 +242,21 @@ pub fn fmt_ago(ms: i64) -> String {
 }
 
 pub fn run_duration_ms(run: &StoredRun, started_at: Option<i64>) -> i64 {
-    let end = run.ended_at.unwrap_or_else(|| {
-        if crate::engine::Phase::parse(&run.status).is_some_and(crate::engine::Phase::is_terminal) {
-            run.updated_at
+    elapsed_ms(
+        &run.status,
+        started_at.unwrap_or(run.created_at),
+        run.updated_at,
+        run.ended_at,
+    )
+}
+
+pub fn elapsed_ms(status: &str, start: i64, updated_at: i64, ended_at: Option<i64>) -> i64 {
+    let end = ended_at.unwrap_or_else(|| {
+        if crate::engine::Phase::parse(status).is_some_and(crate::engine::Phase::is_terminal) {
+            updated_at
         } else {
             now_ms()
         }
     });
-    end.saturating_sub(started_at.unwrap_or(run.created_at))
-        .max(0)
+    end.saturating_sub(start).max(0)
 }

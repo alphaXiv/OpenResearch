@@ -32,7 +32,7 @@ test('swarm members ask non-blocking questions with short IDs, self-dismiss, ded
   const e2eHarness = harnesses.find((h) => h.defaultModel === 'e2e')
   if (!e2eHarness) throw new Error('E2E ACP harness not found')
 
-  agent.script('You are **@quartz**', [
+  agent.script('You are **@blip**', [
     {
       run: [
         'orx swarm ask',
@@ -54,12 +54,12 @@ test('swarm members ask non-blocking questions with short IDs, self-dismiss, ded
       ].join(' '),
     },
     { run: 'orx swarm post "Continuing cluster lane while waiting for triage."' },
-    { hold: 'quartz-asked' },
+    { hold: 'blip-asked' },
     { say: 'Queued question and kept working.' },
   ])
 
-  agent.script('You are **@prism**', [
-    { hold: 'prism-wait' },
+  agent.script('You are **@whir**', [
+    { hold: 'whir-wait' },
     {
       run: [
         'OUT=$(orx swarm ask',
@@ -94,7 +94,7 @@ test('swarm members ask non-blocking questions with short IDs, self-dismiss, ded
         '"Want me to build and install two-model MLX final decode or single-model 4-beam MLX?"',
       ].join(' '),
     },
-    { say: 'Escalated @quartz and queued the decode choice for you.' },
+    { say: 'Escalated @blip and queued the decode choice for you.' },
   ])
 
   agent.script('How loud does the fan get on low priority?', [
@@ -125,9 +125,9 @@ test('swarm members ask non-blocking questions with short IDs, self-dismiss, ded
     launchTurns: true,
   })
 
-  await agent.reached('quartz-asked')
-  agent.release('quartz-asked')
-  agent.release('prism-wait')
+  await agent.reached('blip-asked')
+  agent.release('blip-asked')
+  agent.release('whir-wait')
 
   await expect
     .poll(async () => {
@@ -161,14 +161,14 @@ test('swarm members ask non-blocking questions with short IDs, self-dismiss, ded
 
   await api(`/api/swarms/${detail.swarm.id}/checkin`, { action: 'now' })
 
-  await test.step('escalated and Director questions surface in the integrated composer with Ask Director and Submit to Swarm', async () => {
+  await test.step('escalated and Director questions surface in the integrated composer with Ask Director and Submit to swarm', async () => {
     const chip = page.getByRole('button', { name: '2 questions waiting' })
     await expect(chip).toBeVisible({ timeout: 30_000 })
     await expect(chip).toHaveAttribute('aria-pressed', 'true')
 
     const firstQuestion = page.getByRole('group', { name: /Cluster is 8\/8 saturated/ })
     await expect(firstQuestion).toBeVisible()
-    await expect(firstQuestion.getByRole('button', { name: /quartz/ })).toBeVisible()
+    await expect(firstQuestion.getByRole('button', { name: /blip/ })).toBeVisible()
     await expect(firstQuestion).toContainText('q1')
     await expect(firstQuestion).toContainText('+1 waiting')
     await expect(firstQuestion).toContainText('1/2')
@@ -176,12 +176,12 @@ test('swarm members ask non-blocking questions with short IDs, self-dismiss, ded
     await expect(firstQuestion).toContainText('Running cluster baseline lane meanwhile')
 
     await expect(page.getByRole('button', { name: 'Back' })).toBeHidden()
-    const submitToSwarm = page.getByRole('button', { name: 'Submit to Swarm', exact: true })
+    const submitToSwarm = page.getByRole('button', { name: 'Submit to swarm', exact: true })
     const askDirector = page.getByRole('button', { name: 'Ask Director', exact: true })
     await expect(submitToSwarm).toBeDisabled()
     await expect(askDirector).toBeDisabled()
 
-    const composer = page.getByRole('textbox', { name: 'Or discuss or directly answer the question.' })
+    const composer = page.getByRole('textbox', { name: 'Write an answer, or discuss it with the Director.' })
     await composer.fill('How loud does the fan get on low priority?')
     await expect(submitToSwarm).toBeEnabled()
     await expect(askDirector).toBeEnabled()
@@ -231,5 +231,92 @@ test('swarm members ask non-blocking questions with short IDs, self-dismiss, ded
         )
       }, { timeout: 30_000 })
       .toBe(true)
+  })
+})
+
+test('a dismissed question wakes its asker, and a question asked while check-ins are paused goes straight to the operator', async ({ page, project, orx, agent }) => {
+  const api = async <T = unknown>(route: string, body?: object): Promise<T> => {
+    const response = await fetch(`${orx.url}${route}`, {
+      method: body ? 'POST' : 'GET',
+      headers: { 'content-type': 'application/json', origin: orx.url },
+      body: body && JSON.stringify(body),
+    })
+    if (!response.ok) throw new Error(`${route}: ${response.status} ${await response.text()}`)
+    return (await response.json()) as T
+  }
+
+  const { harnesses } = await api<{ harnesses: { id: string; defaultModel?: string }[] }>('/api/harnesses')
+  const e2eHarness = harnesses.find((h) => h.defaultModel === 'e2e')
+  if (!e2eHarness) throw new Error('E2E ACP harness not found')
+
+  agent.script('You are **@blip**', [
+    { run: 'orx swarm ask --title "Which eval split?" "Should the sweep use the dev or the test split?"' },
+    { say: 'Queued question and kept working.' },
+  ])
+  agent.script('Director dismissed your question', [
+    { run: 'orx swarm post "Saw the dismissal, using the dev split."' },
+    { hold: 'blip-second' },
+    { run: 'orx swarm ask --title "Is the full sweep approved?" "May I launch the full sweep on the cluster?"' },
+    { say: 'Queued the second question.' },
+  ])
+  agent.script('Swarm Director Check-in', [
+    {
+      run: [
+        'QID=$(orx swarm questions --audience director | sed -n \'s/^- `\\(q[0-9][0-9]*\\)`.*/\\1/p\' | head -n1)',
+        '&& test -n "$QID"',
+        '&& orx swarm triage "$QID" --action dismiss --note "Use the dev split."',
+      ].join(' '),
+    },
+    { say: 'Dismissed the split question.' },
+  ])
+
+  const detail = await api<SwarmDetailResponse>(`/api/projects/${project.id}/swarms`, {
+    title: 'Dismissal Swarm',
+    goal: 'Check that a dismissed question reaches the member who asked it.',
+    config: { agents: [{ harness: e2eHarness.id, model: 'e2e', count: 1 }], maxConcurrentRuns: 2 },
+    launchTurns: true,
+  })
+
+  await expect
+    .poll(async () => {
+      const current = await api<SwarmDetailResponse>(`/api/swarms/${detail.swarm.id}`)
+      return current.questions.some((q) => q.title === 'Which eval split?' && q.status === 'open' && q.audience === 'director')
+    }, { timeout: 30_000 })
+    .toBe(true)
+
+  await api(`/api/swarms/${detail.swarm.id}/checkin`, { action: 'now' })
+
+  await test.step('the asker is woken with the Director\'s note', async () => {
+    await expect
+      .poll(async () => {
+        const current = await api<SwarmDetailResponse>(`/api/swarms/${detail.swarm.id}`)
+        const dismissed = current.questions.find((q) => q.title === 'Which eval split?')
+        return (
+          dismissed?.status === 'dismissed'
+          && dismissed.answerText === 'Use the dev split.'
+          && current.posts.some((p) => p.body.includes('Saw the dismissal, using the dev split.'))
+        )
+      }, { timeout: 30_000 })
+      .toBe(true)
+  })
+
+  await test.step('with check-ins paused a member question lands in the operator queue', async () => {
+    await api(`/api/swarms/${detail.swarm.id}/checkin`, { action: 'pause' })
+    await agent.reached('blip-second')
+    agent.release('blip-second')
+
+    await expect
+      .poll(async () => {
+        const current = await api<SwarmDetailResponse>(`/api/swarms/${detail.swarm.id}`)
+        const dismissed = current.questions.find((q) => q.title === 'Which eval split?')
+        return (
+          typeof dismissed?.answerDeliveredAt === 'number'
+          && current.questions.some((q) => q.title === 'Is the full sweep approved?' && q.status === 'open' && q.audience === 'operator')
+        )
+      }, { timeout: 30_000 })
+      .toBe(true)
+
+    await page.goto(`${orx.url}/projects/${project.id}/tasks/${detail.swarm.sessionId}`)
+    await expect(page.getByRole('button', { name: '1 question waiting' })).toBeVisible({ timeout: 30_000 })
   })
 })

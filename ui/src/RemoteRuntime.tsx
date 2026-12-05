@@ -32,7 +32,7 @@ const REMOTE_FAVICON =
 
 export const RuntimeContext = createContext<RuntimeInfo | null>(null);
 
-export const usable = (status: RemoteSessionStatus) => status === "connected" || status === "updating";
+export const usable = (status: RemoteSessionStatus) => status === "connected";
 
 function workspaceKey(runtime: RuntimeInfo): string {
   return runtime.kind === "local" ? "local" : `${runtime.session.id}:${runtime.session.installPaths?.database ?? ""}`;
@@ -243,6 +243,7 @@ export function RemoteSetupBody({
   const installing = session.status === "applying" || busy;
   const needsInstall = session.status === "needsInstall";
   const needsUpdate = session.status === "needsUpdate";
+  const needsLocalUpdate = session.status === "needsLocalUpdate";
   const showInstallPaths = paths && needsInstall;
   const working = ["connecting", "applying", "reconnecting", "restarting"].includes(session.status);
   const showSshTerminal = session.status === "disconnected" &&
@@ -255,6 +256,8 @@ export function RemoteSetupBody({
     ? m.remote_install_title()
     : needsUpdate
       ? m.remote_update_title()
+      : needsLocalUpdate
+        ? m.remote_local_update_title()
       : session.status === "applying"
         ? m.remote_applying_title({ host: name })
         : session.status === "restarting"
@@ -436,6 +439,18 @@ export function RemoteSetupBody({
               {m.remote_stop_host()}
             </Button>
           )}
+        </div>
+      )}
+      {needsLocalUpdate && (
+        <div className="mt-5 flex justify-end gap-2 border-t border-border-variant pt-5">
+          {secondaryAction}
+          <Button disabled={busy} onClick={disconnect}>
+            {m.remote_disconnect()}
+          </Button>
+          <Button variant="primary" disabled={busy} onClick={() => reconnect()}>
+            {busy ? <Spinner /> : null}
+            {m.remote_check_again()}
+          </Button>
         </div>
       )}
       {needsInstall && session.error && (

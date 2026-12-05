@@ -431,7 +431,7 @@ fn tools_for_session(harness: &str, access: SwarmToolAccess) -> Value {
                         "type": "object",
                         "properties": {
                             "body": { "type": "string", "description": "Concise, actionable steering directive citing exact commits, run IDs, thresholds, and `@handle` assignments." },
-                            "reason": { "type": "string", "description": "Optional short 1-line summary shown on the steer card header (e.g. 'Unbenching @quartz+@cobalt on >30s clips; lowering soup gate to <=124')." },
+                            "reason": { "type": "string", "description": "Optional short 1-line summary shown on the steer card header (e.g. 'Unbenching @blip+@whir on >30s clips; lowering soup gate to <=124')." },
                             "notifyAll": { "type": "boolean", "description": "Default true for whole-swarm phase pivots/base-commit updates; set false to wake only the `@handles` named in `body` without interrupting busy peers." }
                         },
                         "required": ["body"]
@@ -1258,9 +1258,8 @@ async fn delegate(state: &AppState, caller: &StoredChatSession, args: &Value) ->
         });
     }
     let _admission = state
-        .project_lifecycle
-        .admit(&caller.project_id)
-        .ok_or_else(|| anyhow!("This project is being deleted."))?;
+        .admit_project(&caller.project_id)
+        .map_err(|error| anyhow!(error.1))?;
     let permission = delegation::delegate_permission(caller, &route.harness)?;
     let title = optional_text(args, "title").map(str::to_string);
     let child = delegation::delegate_session(

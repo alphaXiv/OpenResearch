@@ -2,27 +2,32 @@ use std::fmt::Write as _;
 
 use crate::error::{anyhow, Result};
 use crate::local::trackio::{self, MetricSummary, Point, RunMetrics};
-use crate::store::Store;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct Answer {
+    pub runs: Vec<RunReport>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct RunReport {
+    pub report: RunMetrics,
+    pub target: trackio::Target,
+}
 
 pub async fn run(args: crate::MetricsArgs) -> Result<()> {
-    let store = Store::open_for_reading()?;
-    let local = std::sync::Arc::new(trackio::LocalServer::default());
+    let request = serde_json::json!({
+        "runs": args.run_ids,
+        "metrics": args.metrics,
+        "points": args.points,
+    });
+    let answer: Answer =
+        crate::plane::local_plane::api(reqwest::Method::POST, "trackio/metrics", Some(&request))
+            .await?;
     let mut reports = Vec::new();
     let mut text = Vec::new();
-    for id in &args.run_ids {
-        let run = crate::local::resolve::resolve_run(&store, id)?;
-        let project = store.get_local_project(&run.project_id)?.ok_or_else(|| {
-            anyhow!(
-                "Run {}'s project is no longer in the orx store at {}.",
-                run.id,
-                store.data_dir().display()
-            )
-        })?;
-        let tracker = trackio::project_for(&store, project)?;
-        let report =
-            trackio::run_metrics(&local, &tracker, run.id, &args.metrics, args.points).await;
+    for RunReport { report, target } in answer.runs {
         if !args.json {
-            text.push(render(&report, &tracker.target));
+            text.push(render(&report, &target));
         }
         reports.push(report);
     }

@@ -32,9 +32,10 @@ pub fn is_swarm_member_session(session_id: &str) -> Result<bool> {
 }
 
 const MEMBER_NAMES: &[&str] = &[
-    "quartz", "prism", "cobalt", "xenon", "basalt", "argon", "boron", "lumen", "pyrite", "pulsar",
-    "quasar", "vertex", "photon", "cipher", "helix", "calcite", "nickel", "pumice", "voxel",
-    "krypton", "osmium", "spline", "torus", "lattice",
+    "blip", "whir", "thrum", "chirp", "thud", "boop", "tilde", "caret", "brace", "serif", "kern",
+    "pica", "folio", "verso", "recto", "breve", "glyph", "macron", "wug", "fip", "tov", "gup",
+    "zob", "pib", "kib", "vub", "nub", "pof", "bap", "mip", "dob", "fub", "tup", "wib", "yob",
+    "mup",
 ];
 
 const MEMBER_ADJECTIVES: &[&str] = &[
@@ -702,6 +703,11 @@ pub async fn start_swarm(
         coordinator.notify();
     }
 
+    crate::telemetry::capture_swarm_started(
+        members.len() as u64,
+        members.iter().map(|member| member.harness.as_str()),
+        swarm.config.compute_backend.as_deref(),
+    );
     Ok((swarm, members))
 }
 
@@ -1019,6 +1025,17 @@ pub async fn propose_swarm_setup(
     let updated_existing = chat
         .upsert_open_card(session_id, &prompt_id, prompt)
         .await?;
+    if !updated_existing {
+        crate::telemetry::capture_swarm_proposed(
+            normalized.agents.iter().map(|a| u64::from(a.count)).sum(),
+            normalized
+                .agents
+                .iter()
+                .filter(|a| a.count > 0)
+                .map(|a| a.harness.as_str()),
+            normalized.compute_backend.as_deref(),
+        );
+    }
 
     let mut summary = Vec::new();
     if !normalized.agents.is_empty() {
@@ -1526,14 +1543,23 @@ pub fn mcp_swarm_steer(
 }
 
 fn pull_checkin_for_signal(store: &Store, swarm: StoredSwarm, signal: &str) -> StoredSwarm {
-    if swarm.status != "running" || swarm.checkin_paused {
-        return swarm;
-    }
     let (delay_ms, cooldown_ms) = if signal == "breakthrough" {
         (FRONTIER_WAKE_DELAY_MS, FRONTIER_WAKE_COOLDOWN_MS)
     } else {
         (BLOCKER_WAKE_DELAY_MS, BLOCKER_WAKE_COOLDOWN_MS)
     };
+    pull_checkin_earlier(store, swarm, delay_ms, cooldown_ms)
+}
+
+fn pull_checkin_earlier(
+    store: &Store,
+    swarm: StoredSwarm,
+    delay_ms: i64,
+    cooldown_ms: i64,
+) -> StoredSwarm {
+    if swarm.status != "running" || swarm.checkin_paused {
+        return swarm;
+    }
     let earliest = swarm
         .last_checkin_at
         .map(|last| last.saturating_add(cooldown_ms))
@@ -1542,13 +1568,19 @@ fn pull_checkin_for_signal(store: &Store, swarm: StoredSwarm, signal: &str) -> S
     let interval = swarm
         .checkin_interval_ms
         .unwrap_or(DEFAULT_CHECKIN_INTERVAL_MS);
-    if store
-        .pull_swarm_checkin_earlier(&swarm.id, interval, desired)
-        .unwrap_or(false)
-    {
-        if let Ok(fresh) = require_swarm(store, &swarm.id) {
-            return fresh;
-        }
+    match store.pull_swarm_checkin_earlier(&swarm.id, interval, desired) {
+        Ok(true) => match require_swarm(store, &swarm.id) {
+            Ok(fresh) => return fresh,
+            Err(err) => eprintln!(
+                "orx swarm: could not reload {} after a wake: {err}",
+                swarm.id
+            ),
+        },
+        Ok(false) => {}
+        Err(err) => eprintln!(
+            "orx swarm: could not pull the check-in earlier for {}: {err}",
+            swarm.id
+        ),
     }
     swarm
 }
@@ -2138,6 +2170,8 @@ pub struct SwarmLimitChange {
     pub clear_compute_spend_limit: bool,
 }
 
+pub(crate) const ARCHIVED_REASON: &str = "Swarm archived.";
+
 pub async fn control_swarm(
     chat: &Arc<ChatHost>,
     coordinator: &SwarmCoordinatorHandle,
@@ -2147,7 +2181,7 @@ pub async fn control_swarm(
     limits: &SwarmLimitChange,
 ) -> Result<StoredSwarm> {
     let _dispatch_guard = swarm_dispatch_lock().lock().await;
-    control_swarm_inner(chat, coordinator, swarm_id, action, reason, limits).await
+    control_swarm_inner(chat, coordinator, swarm_id, action, reason, limits, None).await
 }
 
 async fn control_swarm_inner(
@@ -2157,6 +2191,7 @@ async fn control_swarm_inner(
     action: &str,
     reason: Option<&str>,
     limits: &SwarmLimitChange,
+    limit_reached: Option<&str>,
 ) -> Result<StoredSwarm> {
     let SwarmLimitChange {
         extend_ms,
@@ -2264,6 +2299,15 @@ async fn control_swarm_inner(
                 "Swarm stopped by operator."
             });
             if store.end_swarm_and_dismiss_questions(swarm_id, next_status, msg)? {
+                crate::telemetry::capture_swarm_ended(
+                    limit_reached.unwrap_or(if reason == Some(ARCHIVED_REASON) {
+                        "archived"
+                    } else {
+                        "stopped"
+                    }),
+                    now_ms().saturating_sub(swarm.started_at),
+                    members.len(),
+                );
                 should_interrupt = true;
                 if action == "complete" {
                     completed_msg = Some(msg.to_string());
@@ -2306,14 +2350,20 @@ async fn control_swarm_inner(
                 }
                 if director_sub_pending {
                     if q.answered_by.as_deref() == Some("director") {
-                        let _ = Store::open().and_then(|s| {
+                        if let Err(err) = Store::open().and_then(|s| {
                             s.mark_question_subscriber_delivered(
                                 swarm_id,
                                 &q.id,
                                 DIRECTOR_SUBSCRIBER_ID,
                             )
-                        });
-                        director_sub_pending = false;
+                        }) {
+                            eprintln!(
+                                "orx swarm: could not mark director subscription for {} delivered on stop: {err}",
+                                q.id
+                            );
+                        } else {
+                            director_sub_pending = false;
+                        }
                     } else if let Err(err) =
                         deliver_director_question_answer(chat, &updated, q, true).await
                     {
@@ -2351,13 +2401,14 @@ async fn control_swarm_inner(
                     summary: Some(note.clone()),
                     ..Default::default()
                 };
-                let _ = Store::open().and_then(|s| {
+                if let Err(err) = Store::open().and_then(|s| {
                     s.create_swarm_post(swarm_id, "system", None, None, &note, Some(&meta))
-                });
+                }) {
+                    eprintln!(
+                        "orx swarm: could not post the held-answer note for {swarm_id}: {err}"
+                    );
+                }
             }
-            let updated = Store::open()
-                .and_then(|s| require_swarm(&s, swarm_id))
-                .unwrap_or(updated);
             emit_swarm_updated(chat, &updated);
             if let Some(reason_msg) = completed_msg {
                 if let Err(err) =
@@ -2969,6 +3020,7 @@ pub(crate) async fn coordinator_sweep(
                     "complete",
                     Some("Time limit reached."),
                     &SwarmLimitChange::default(),
+                    Some("time_limit"),
                 )
                 .await
                 {
@@ -3024,6 +3076,7 @@ pub(crate) async fn coordinator_sweep(
                     "complete",
                     Some(&reason),
                     &SwarmLimitChange::default(),
+                    Some("spend_limit"),
                 )
                 .await
                 {
@@ -3395,6 +3448,13 @@ pub(crate) async fn coordinator_sweep(
     for swarm in ended_with_director_answers {
         let pending_director: Vec<(StoredSwarmQuestion, bool, bool)> = {
             let store = Store::open()?;
+            let companion_exists = match swarm.companion_session_id.as_deref() {
+                Some(id) => store.get_chat_session(id)?.is_some(),
+                None => false,
+            };
+            if swarm.stop_reason.as_deref() == Some(ARCHIVED_REASON) || !companion_exists {
+                continue;
+            }
             let questions = store.list_undelivered_answered_questions(&swarm.id)?;
             let mut items = Vec::new();
             for q in questions {
@@ -3418,13 +3478,11 @@ pub(crate) async fn coordinator_sweep(
             }
             if director_sub {
                 if q.answered_by.as_deref() == Some("director") {
-                    let _ = Store::open().and_then(|s| {
-                        s.mark_question_subscriber_delivered(
-                            &swarm.id,
-                            &q.id,
-                            DIRECTOR_SUBSCRIBER_ID,
-                        )
-                    });
+                    Store::open()?.mark_question_subscriber_delivered(
+                        &swarm.id,
+                        &q.id,
+                        DIRECTOR_SUBSCRIBER_ID,
+                    )?;
                 } else if let Err(err) =
                     deliver_director_question_answer(chat, &swarm, &q, true).await
                 {
@@ -3655,29 +3713,19 @@ fn format_question_asker(
         .unwrap_or_else(|| "member".to_string())
 }
 
-fn pull_checkin_for_question(store: &Store, swarm: StoredSwarm) -> StoredSwarm {
-    if swarm.status != "running" || swarm.checkin_paused {
-        return swarm;
+fn swarm_for_caller(
+    store: &Store,
+    session_id: &str,
+) -> Result<Option<(StoredSwarm, Option<StoredSwarmMember>)>> {
+    if let Some(member) = store.get_swarm_member_by_session(session_id)? {
+        let swarm = require_swarm(store, &member.swarm_id)?;
+        return Ok(Some((swarm, Some(member))));
     }
-    let earliest = swarm
-        .last_checkin_at
-        .map(|last| last.saturating_add(QUESTION_WAKE_COOLDOWN_MS))
-        .unwrap_or(0);
-    let desired = now_ms()
-        .saturating_add(QUESTION_WAKE_DELAY_MS)
-        .max(earliest);
-    let interval = swarm
-        .checkin_interval_ms
-        .unwrap_or(DEFAULT_CHECKIN_INTERVAL_MS);
-    if store
-        .pull_swarm_checkin_earlier(&swarm.id, interval, desired)
-        .unwrap_or(false)
-    {
-        if let Ok(fresh) = require_swarm(store, &swarm.id) {
-            return fresh;
-        }
-    }
-    swarm
+    let swarm = match store.get_swarm_by_companion_session(session_id)? {
+        Some(swarm) => Some(swarm),
+        None => store.get_swarm_by_session(session_id)?,
+    };
+    Ok(swarm.map(|swarm| (swarm, None)))
 }
 
 fn parse_question_options(raw: Option<&Value>) -> Result<Vec<SwarmQuestionOption>> {
@@ -3844,30 +3892,19 @@ pub fn mcp_swarm_ask(
         });
 
     let store = Store::open()?;
-    let (swarm, asker_kind, asker_member_id, asker_name, audience) =
-        if let Some(member) = store.get_swarm_member_by_session(caller_session_id)? {
-            let swarm = require_swarm(&store, &member.swarm_id)?;
-            (
-                swarm,
-                "member".to_string(),
-                Some(member.id),
-                Some(member.name),
-                "director".to_string(),
-            )
-        } else if let Some(swarm) = store
-            .get_swarm_by_companion_session(caller_session_id)?
-            .or_else(|| store.get_swarm_by_session(caller_session_id).ok().flatten())
-        {
-            (
-                swarm,
-                "director".to_string(),
-                None,
-                None,
-                "operator".to_string(),
-            )
-        } else {
-            bail!("Only a swarm member or the swarm's Director can call `swarm_ask`.");
-        };
+    let (swarm, member) = swarm_for_caller(&store, caller_session_id)?.ok_or_else(|| {
+        anyhow!("Only a swarm member or the swarm's Director can call `swarm_ask`.")
+    })?;
+    let (asker_kind, asker_member_id, asker_name) = match member {
+        Some(member) => ("member".to_string(), Some(member.id), Some(member.name)),
+        None => ("director".to_string(), None, None),
+    };
+    let audience = if asker_kind == "member" && !swarm.checkin_paused {
+        "director"
+    } else {
+        "operator"
+    }
+    .to_string();
     if swarm.status != "running" {
         bail!(
             "Cannot queue a swarm question while this swarm is {}.",
@@ -3904,13 +3941,18 @@ pub fn mcp_swarm_ask(
         created_at: now,
         updated_at: now,
     };
-    let (qid, _, existing_open) = store.create_swarm_question(&question, asker_name)?;
+    let (qid, existing_open) = store.create_swarm_question(&question, asker_name)?;
     let similar = find_similar_open_questions(&existing_open, &title, body);
 
     let updated_swarm = if audience == "operator" {
         swarm
     } else {
-        pull_checkin_for_question(&store, swarm)
+        pull_checkin_earlier(
+            &store,
+            swarm,
+            QUESTION_WAKE_DELAY_MS,
+            QUESTION_WAKE_COOLDOWN_MS,
+        )
     };
 
     emit_swarm_updated(chat, &updated_swarm);
@@ -3977,23 +4019,15 @@ pub fn mcp_swarm_question_dedupe(
     }
 
     let store = Store::open()?;
-    let (swarm, caller_member_id) =
-        if let Some(member) = store.get_swarm_member_by_session(caller_session_id)? {
-            (require_swarm(&store, &member.swarm_id)?, Some(member.id))
-        } else if let Some(swarm) = store
-            .get_swarm_by_companion_session(caller_session_id)?
-            .or_else(|| store.get_swarm_by_session(caller_session_id).ok().flatten())
-        {
-            (swarm, None)
-        } else {
-            bail!("Only a swarm member or the swarm's Director can call `swarm_question_dedupe`.");
-        };
+    let (swarm, caller_member) = swarm_for_caller(&store, caller_session_id)?.ok_or_else(|| {
+        anyhow!("Only a swarm member or the swarm's Director can call `swarm_question_dedupe`.")
+    })?;
 
     let canonical = store.dedupe_swarm_question(
         &swarm.id,
         &duplicate_id,
         &existing_id,
-        caller_member_id.as_deref(),
+        caller_member.as_ref().map(|m| m.id.as_str()),
     )?;
     emit_swarm_updated(chat, &swarm);
     coordinator.notify();
@@ -4021,11 +4055,19 @@ pub fn mcp_swarm_questions(caller_session_id: &str, args: &Value) -> Result<Stri
         .and_then(Value::as_str)
         .map(str::trim)
         .unwrap_or("open");
+    if !matches!(status_filter, "open" | "answered" | "dismissed" | "all") {
+        bail!("Invalid `status` `{status_filter}`: expected `open`, `answered`, `dismissed`, or `all`.");
+    }
     let audience_filter = args
         .get("audience")
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|s| matches!(*s, "director" | "operator"));
+        .filter(|s| !s.is_empty());
+    if let Some(audience) = audience_filter {
+        if !matches!(audience, "director" | "operator") {
+            bail!("Invalid `audience` `{audience}`: expected `director` or `operator`.");
+        }
+    }
 
     let members = store.list_swarm_members(&swarm.id)?;
     let by_id: HashMap<&str, &StoredSwarmMember> =
@@ -4109,19 +4151,13 @@ pub fn mcp_swarm_question_dismiss(
         .filter(|s| !s.is_empty());
 
     let store = Store::open()?;
-    let (swarm, caller_member, dismissed_by) =
-        if let Some(member) = store.get_swarm_member_by_session(caller_session_id)? {
-            let swarm = require_swarm(&store, &member.swarm_id)?;
-            let label = format!("@{}", member.name);
-            (swarm, Some(member), label)
-        } else if let Some(swarm) = store
-            .get_swarm_by_companion_session(caller_session_id)?
-            .or_else(|| store.get_swarm_by_session(caller_session_id).ok().flatten())
-        {
-            (swarm, None, "director".to_string())
-        } else {
-            bail!("Only a swarm member or the swarm's Director can call `swarm_question_dismiss`.");
-        };
+    let (swarm, caller_member) = swarm_for_caller(&store, caller_session_id)?.ok_or_else(|| {
+        anyhow!("Only a swarm member or the swarm's Director can call `swarm_question_dismiss`.")
+    })?;
+    let dismissed_by = match &caller_member {
+        Some(member) => format!("@{}", member.name),
+        None => "director".to_string(),
+    };
 
     let question = store
         .get_swarm_question(&swarm.id, &question_id)?
@@ -4129,12 +4165,19 @@ pub fn mcp_swarm_question_dismiss(
     if question.status != "open" {
         bail!("Question `{question_id}` is already {}.", question.status);
     }
-    if let Some(member) = caller_member {
+    if let Some(member) = &caller_member {
         if question.asker_member_id.as_deref() != Some(member.id.as_str()) {
             bail!("Only the member who asked `{question_id}` or the Director can dismiss it.");
         }
     }
-    let changed = store.dismiss_swarm_question(&swarm.id, &question_id, note, &dismissed_by)?;
+    let asker_already_knows = caller_member.is_some() || question.asker_kind == "director";
+    let changed = store.dismiss_swarm_question(
+        &swarm.id,
+        &question_id,
+        note,
+        &dismissed_by,
+        asker_already_knows,
+    )?;
     if !changed {
         bail!("Question `{question_id}` was already resolved.");
     }
@@ -4161,10 +4204,10 @@ pub fn mcp_swarm_triage_question(
         .ok_or_else(|| anyhow!("`action` is required (`answer`, `escalate`, or `dismiss`)."))?;
 
     let store = Store::open()?;
-    let swarm = store
-        .get_swarm_by_companion_session(caller_session_id)?
-        .or_else(|| store.get_swarm_by_session(caller_session_id).ok().flatten())
-        .ok_or_else(|| anyhow!("Only the swarm's Director can call `swarm_triage_question`."))?;
+    let swarm = match swarm_for_caller(&store, caller_session_id)? {
+        Some((swarm, None)) => swarm,
+        _ => bail!("Only the swarm's Director can call `swarm_triage_question`."),
+    };
     let question = store
         .get_swarm_question(&swarm.id, &question_id)?
         .ok_or_else(|| anyhow!("Question `{question_id}` was not found in this swarm."))?;
@@ -4255,8 +4298,13 @@ pub fn mcp_swarm_triage_question(
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
-            let changed =
-                store.dismiss_swarm_question(&swarm.id, &question_id, note, "director")?;
+            let changed = store.dismiss_swarm_question(
+                &swarm.id,
+                &question_id,
+                note,
+                "director",
+                question.asker_kind == "director",
+            )?;
             if !changed {
                 bail!("Question `{question_id}` was already resolved.");
             }
@@ -4364,15 +4412,32 @@ pub async fn answer_question_as_operator(
         .any(|id| id == DIRECTOR_SUBSCRIBER_ID);
     drop(store);
 
-    if is_director_asker {
-        let _ = deliver_director_question_answer(chat, &swarm, &updated, false).await;
-    } else if has_director_sub {
-        let _ = deliver_director_question_answer(chat, &swarm, &updated, true).await;
+    if is_director_asker || has_director_sub {
+        if let Err(err) =
+            deliver_director_question_answer(chat, &swarm, &updated, !is_director_asker).await
+        {
+            eprintln!(
+                "orx swarm: could not deliver operator answer for {question_id} to the Director: {err}"
+            );
+        }
     }
 
     emit_swarm_updated(chat, &swarm);
     coordinator.notify();
     Ok(updated)
+}
+
+fn question_resolution(q: &StoredSwarmQuestion) -> (String, &'static str, &'static str) {
+    let responder = match q.answered_by.as_deref() {
+        Some("director") => "Director".to_string(),
+        Some("operator") | None => "Operator".to_string(),
+        Some(other) => other.to_string(),
+    };
+    if q.status == "dismissed" {
+        (responder, "dismissed", "note")
+    } else {
+        (responder, "answered", "answer")
+    }
 }
 
 fn format_answer_summary(q: &StoredSwarmQuestion) -> String {
@@ -4398,24 +4463,29 @@ async fn deliver_director_question_answer(
 ) -> Result<()> {
     let (_, companion_id) = ensure_companion_session(chat, &swarm.id).await?;
     let answer_summary = format_answer_summary(q);
-    let responder = match q.answered_by.as_deref() {
-        Some("director") => "Director",
-        _ => "Operator",
-    };
+    let (responder, verb, label) = question_resolution(q);
     let heading = if as_subscriber {
-        format!("{responder} answered a swarm question you subscribed to")
+        format!("{responder} {verb} a swarm question you subscribed to")
     } else {
-        format!("{responder} answered your swarm question")
+        format!("{responder} {verb} your swarm question")
+    };
+    let guidance = if verb == "dismissed" {
+        "The question is closed and will not be answered. Steer the swarm via `swarm_steer` if that changes anything, and reply briefly to the user."
+    } else {
+        "Act on this answer (or steer the swarm via `swarm_steer` if needed) and reply briefly to the user."
     };
     let prompt = format!(
         "{ORX_MESSAGE_PREFIX}**{heading}** (`{}`)\n\n\
          **Question:** {}\n{}\n\n\
-         **{responder}'s answer:**\n{answer_summary}\n\n\
-         Act on this answer (or steer the swarm via `swarm_steer` if needed) and reply briefly to the user.",
+         **{responder}'s {label}:**\n{answer_summary}\n\n\
+         {guidance}",
         q.id, q.title, q.body
     );
     let display = OrxDisplay {
-        text: format!("Answered question \"{}\": {answer_summary}", q.title),
+        text: format!(
+            "{responder} {verb} question \"{}\": {answer_summary}",
+            q.title
+        ),
         source: OrxSource {
             kind: OrxKind::Message,
             from: Some(swarm.session_id.clone()),
@@ -4469,9 +4539,11 @@ async fn deliver_answered_questions(
     };
     for (q, pending_subs) in pending {
         let answer_summary = format_answer_summary(&q);
-        let responder = match q.answered_by.as_deref() {
-            Some("director") => "Director",
-            _ => "Operator",
+        let (responder, verb, label) = question_resolution(&q);
+        let guidance = if verb == "dismissed" {
+            "The question is closed and will not be answered. Keep going on your fallback lane, post a brief update with `swarm_post` if it changes your plan, and end your turn."
+        } else {
+            "Call `swarm_read` if you need board context, act on this answer, post a brief update with `swarm_post`, and end your turn."
         };
         if q.answer_delivered_at.is_none() {
             if q.asker_kind == "director" {
@@ -4491,14 +4563,14 @@ async fn deliver_answered_questions(
                     && !woken_member_ids.contains(&member.id)
                 {
                     let wake_text = format!(
-                        "{ORX_MESSAGE_PREFIX}**{responder} answered your question** (`{}`)\n\n\
+                        "{ORX_MESSAGE_PREFIX}**{responder} {verb} your question** (`{}`)\n\n\
                          **Question:** {}\n{}\n\n\
-                         **{responder}'s answer:**\n{answer_summary}\n\n\
-                         Call `swarm_read` if you need board context, act on this answer, post a brief update with `swarm_post`, and end your turn.",
+                         **{responder}'s {label}:**\n{answer_summary}\n\n\
+                         {guidance}",
                         q.id, q.title, q.body
                     );
                     let display = OrxDisplay {
-                        text: format!("{responder} answered \"{}\": {answer_summary}", q.title),
+                        text: format!("{responder} {verb} \"{}\": {answer_summary}", q.title),
                         source: OrxSource {
                             kind: OrxKind::Message,
                             from: Some(swarm.session_id.clone()),
@@ -4568,15 +4640,15 @@ async fn deliver_answered_questions(
                 continue;
             }
             let wake_text = format!(
-                "{ORX_MESSAGE_PREFIX}**{responder} answered a question you subscribed to** (`{}`)\n\n\
+                "{ORX_MESSAGE_PREFIX}**{responder} {verb} a question you subscribed to** (`{}`)\n\n\
                  **Question:** {}\n{}\n\n\
-                 **{responder}'s answer:**\n{answer_summary}\n\n\
-                 Call `swarm_read` if you need board context, act on this answer if relevant, post a brief update with `swarm_post`, and end your turn.",
+                 **{responder}'s {label}:**\n{answer_summary}\n\n\
+                 {guidance}",
                 q.id, q.title, q.body
             );
             let display = OrxDisplay {
                 text: format!(
-                    "{responder} answered subscribed question \"{}\": {answer_summary}",
+                    "{responder} {verb} subscribed question \"{}\": {answer_summary}",
                     q.title
                 ),
                 source: OrxSource {

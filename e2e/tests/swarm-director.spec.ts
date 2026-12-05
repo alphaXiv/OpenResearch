@@ -26,7 +26,7 @@ test('starting a swarm compacts the planning chat into a fresh Director session 
   const acp = harnesses.find((h) => h.id.startsWith('acp:'))
   expect(acp?.defaultModel).toBeTruthy()
 
-  agent.script('You are **@quartz** in an OpenResearch Swarm', [{ say: 'Joined swarm lane.' }])
+  agent.script('You are **@blip** in an OpenResearch Swarm', [{ say: 'Joined swarm lane.' }])
   agent.script(
     /<orx-compacted-context>[\s\S]*Baseline abc123 verified[\s\S]*<\/orx-compacted-context>[\s\S]*Conversation \(oldest first\):\s*<\/orx-handoff>[\s\S]*act first, then report — do not ask permission for tactical steers/,
     [
@@ -71,7 +71,23 @@ test('starting a swarm compacts the planning chat into a fresh Director session 
     .toBe(true)
 
   await api(`/api/swarms/${swarm.id}/checkin`, { action: 'now' })
-  await expect(page.getByText('DIRECTOR_CHECKIN_OK')).toBeVisible({ timeout: 30_000 })
+  await expect
+    .poll(
+      async () => {
+        const { messages } = await api<{ messages: { completedAt?: number | null; parts: { text?: string }[] }[] }>(
+          `/api/chat/sessions/${planningSessionId}/messages`,
+        )
+        return messages.some((m) => m.completedAt != null && m.parts.some((p) => p.text?.includes('DIRECTOR_CHECKIN_OK')))
+      },
+      { message: 'Director answers the check-in', timeout: 30_000 },
+    )
+    .toBe(true)
+  await expect(page.locator('.turn-work-content').getByText('DIRECTOR_CHECKIN_OK')).toBeVisible()
+
+  agent.script('Manual check-in requested by the user.', [{ say: 'DIRECTOR_SECOND_CHECKIN_OK' }])
+  await api(`/api/swarms/${swarm.id}/checkin`, { action: 'now' })
+  await expect(page.locator('.turn-work-content').getByText('DIRECTOR_SECOND_CHECKIN_OK')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText('DIRECTOR_CHECKIN_OK', { exact: true })).toBeHidden()
 
   const { messages } = await api<{
     messages: { parts: { type?: string; state?: { status?: string; output?: string } }[] }[]
@@ -110,7 +126,7 @@ test('starting a swarm while the planning reply is still running defers the Dire
   const acp = harnesses.find((h) => h.id.startsWith('acp:'))
   expect(acp?.defaultModel).toBeTruthy()
 
-  agent.script('You are **@quartz** in an OpenResearch Swarm', [{ say: 'Joined swarm lane.' }])
+  agent.script('You are **@blip** in an OpenResearch Swarm', [{ say: 'Joined swarm lane.' }])
   agent.script(
     /<orx-compacted-context>[\s\S]*Ready whenever you click Start\.[\s\S]*<\/orx-compacted-context>[\s\S]*act first, then report — do not ask permission for tactical steers/,
     [{ say: 'DEFERRED_DIRECTOR_OK' }],
@@ -145,5 +161,16 @@ test('starting a swarm while the planning reply is still running defers the Dire
     .toBe(true)
 
   await api(`/api/swarms/${swarm.id}/checkin`, { action: 'now' })
-  await expect(page.getByText('DEFERRED_DIRECTOR_OK')).toBeVisible({ timeout: 30_000 })
+  await expect
+    .poll(
+      async () => {
+        const { messages } = await api<{ messages: { completedAt?: number | null; parts: { text?: string }[] }[] }>(
+          `/api/chat/sessions/${planningSessionId}/messages`,
+        )
+        return messages.some((m) => m.completedAt != null && m.parts.some((p) => p.text?.includes('DEFERRED_DIRECTOR_OK')))
+      },
+      { message: 'Director answers the check-in', timeout: 30_000 },
+    )
+    .toBe(true)
+  await expect(page.locator('.turn-work-content').getByText('DEFERRED_DIRECTOR_OK')).toBeVisible()
 })

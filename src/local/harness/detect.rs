@@ -508,94 +508,6 @@ pub(crate) fn detect_timing() -> bool {
     std::env::var_os("ORX_DETECT_TIMING").is_some()
 }
 
-tokio::task_local! {
-    static DETECT_TIMINGS: std::sync::Arc<std::sync::Mutex<Vec<ProbeTiming>>>;
-}
-
-pub(crate) type ProbeTimingSink = std::sync::Arc<std::sync::Mutex<Vec<ProbeTiming>>>;
-
-pub(crate) fn probe_timing_scope<F>(
-    sink: ProbeTimingSink,
-    fut: F,
-) -> impl Future<Output = F::Output> + Send
-where
-    F: Future + Send,
-{
-    DETECT_TIMINGS.scope(sink, fut)
-}
-
-pub(crate) fn spawn_timed_probe<F>(
-    harness: &'static str,
-    probe: &'static str,
-    fut: F,
-) -> tokio::task::JoinHandle<F::Output>
-where
-    F: Future + Send + 'static,
-    F::Output: Send + 'static,
-{
-    let fut = timed_probe(harness, probe, fut);
-    match DETECT_TIMINGS.try_with(std::clone::Clone::clone) {
-        Ok(sink) => tokio::spawn(DETECT_TIMINGS.scope(sink, fut)),
-        Err(_) => tokio::spawn(fut),
-    }
-}
-
-pub(crate) struct ProbeTiming {
-    pub(crate) harness: &'static str,
-    pub(crate) probe: &'static str,
-    pub(crate) ms: u64,
-}
-
-const MAX_PROBE_TIMINGS: usize = 64;
-
-pub(crate) fn record_probe_timing(harness: &'static str, probe: &'static str, ms: u64) {
-    let Ok(sink) = DETECT_TIMINGS.try_with(std::clone::Clone::clone) else {
-        return;
-    };
-    let Ok(mut timings) = sink.lock() else {
-        return;
-    };
-    if timings.len() < MAX_PROBE_TIMINGS {
-        timings.push(ProbeTiming { harness, probe, ms });
-    }
-}
-
-struct ProbeTimingGuard {
-    harness: &'static str,
-    probe: &'static str,
-    start: std::time::Instant,
-    sink: Option<ProbeTimingSink>,
-}
-
-impl ProbeTimingGuard {
-    fn new(harness: &'static str, probe: &'static str) -> Self {
-        Self {
-            harness,
-            probe,
-            start: std::time::Instant::now(),
-            sink: DETECT_TIMINGS.try_with(std::clone::Clone::clone).ok(),
-        }
-    }
-}
-
-impl Drop for ProbeTimingGuard {
-    fn drop(&mut self) {
-        let Some(sink) = &self.sink else {
-            return;
-        };
-        let Ok(mut timings) = sink.lock() else {
-            return;
-        };
-        if timings.len() < MAX_PROBE_TIMINGS {
-            timings.push(ProbeTiming {
-                harness: self.harness,
-                probe: self.probe,
-                ms: self.start.elapsed().as_millis() as u64,
-            });
-        }
-    }
-}
-
 pub(crate) async fn timed_probe<T>(
     harness: &'static str,
     probe: &'static str,
@@ -603,12 +515,12 @@ pub(crate) async fn timed_probe<T>(
 ) -> T {
     let timing = detect_timing();
     let start_ms = timing.then(|| detect_epoch().elapsed().as_millis());
-    let guard = ProbeTimingGuard::new(harness, probe);
+    let start = std::time::Instant::now();
     let out = fut.await;
     if timing {
         eprintln!(
             "orx detect: probe {harness} {probe} took {}ms (start {}ms)",
-            guard.start.elapsed().as_millis(),
+            start.elapsed().as_millis(),
             start_ms.unwrap_or(0),
         );
     }

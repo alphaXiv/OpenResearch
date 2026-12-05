@@ -142,27 +142,17 @@ export function SwarmDock({
     [activeRunModels, activeRunNamed, now, trackerOpen],
   );
 
-  const activeRunsByMember = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const item of shownRuns) {
-      if (ENDED_RUN.includes(item.run.status)) continue;
-      const owner = membersBySession.get(item.sessionId);
-      if (owner) counts.set(owner.id, (counts.get(owner.id) ?? 0) + 1);
-    }
-    return counts;
-  }, [shownRuns, membersBySession]);
-
   const { workingCount, experimentingCount, idleCount } = useMemo(() => {
     let working = 0;
     let experimenting = 0;
     let idle = 0;
     for (const member of members) {
       if (member.busy) working += 1;
-      else if ((activeRunsByMember.get(member.id) ?? 0) > 0) experimenting += 1;
+      else if (member.activeRuns > 0) experimenting += 1;
       else idle += 1;
     }
     return { workingCount: working, experimentingCount: experimenting, idleCount: idle };
-  }, [members, activeRunsByMember]);
+  }, [members]);
 
   const rosterBreakdown = [
     workingCount > 0 ? m.swarm_working_count({ count: workingCount }) : null,
@@ -399,7 +389,7 @@ export function SwarmDock({
                     const tones = memberToneClasses(member.tone);
                     const state = member.failing
                       ? "failing"
-                      : member.busy ? "working" : (activeRunsByMember.get(member.id) ?? 0) > 0 ? "experimenting" : "idle";
+                      : member.busy ? "working" : member.activeRuns > 0 ? "experimenting" : "idle";
                     const stateLabel = {
                       failing: m.swarm_state_failing(),
                       working: m.swarm_state_working(),

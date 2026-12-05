@@ -338,11 +338,11 @@ pub(super) const SWARM_SCHEMA_SQL: &str = "
     );
     CREATE INDEX IF NOT EXISTS idx_swarm_question_subscribers_pending
         ON swarm_question_subscribers(swarm_id, delivered_at);
-    CREATE TRIGGER IF NOT EXISTS delete_swarm_questions_on_session_delete
-    AFTER DELETE ON chat_sessions
+    CREATE TRIGGER IF NOT EXISTS delete_swarm_questions_on_swarm_delete
+    AFTER DELETE ON swarms
     BEGIN
-        DELETE FROM swarm_question_subscribers WHERE swarm_id IN (SELECT id FROM swarms WHERE session_id = OLD.id);
-        DELETE FROM swarm_questions WHERE swarm_id IN (SELECT id FROM swarms WHERE session_id = OLD.id);
+        DELETE FROM swarm_question_subscribers WHERE swarm_id = OLD.id;
+        DELETE FROM swarm_questions WHERE swarm_id = OLD.id;
     END;
 ";
 
@@ -412,7 +412,7 @@ fn row_to_swarm(row: &rusqlite::Row<'_>) -> std::result::Result<StoredSwarm, rus
         checkin_paused: row.get::<_, Option<i64>>(17)?.unwrap_or(0) != 0,
         next_checkin_at: row.get(18)?,
         last_checkin_at: row.get(19)?,
-        open_operator_questions: row.get::<_, i64>(20).unwrap_or(0).max(0) as usize,
+        open_operator_questions: row.get::<_, i64>(20)?.max(0) as usize,
     })
 }
 
@@ -1156,16 +1156,11 @@ impl Store {
         &self,
         question: &StoredSwarmQuestion,
         board_post_asker_name: Option<String>,
-    ) -> Result<(String, Option<i64>, Vec<StoredSwarmQuestion>)> {
+    ) -> Result<(String, Vec<StoredSwarmQuestion>)> {
         let options_json = if question.options.is_empty() {
             None
         } else {
             Some(serde_json::to_string(&question.options)?)
-        };
-        let answer_options_json = if question.answer_options.is_empty() {
-            None
-        } else {
-            Some(serde_json::to_string(&question.answer_options)?)
         };
         let tx = rusqlite::Transaction::new_unchecked(
             &self.conn,
@@ -1196,20 +1191,16 @@ impl Store {
             let rows = stmt.query_map([&question.swarm_id], row_to_question)?;
             rows.collect::<std::result::Result<Vec<_>, _>>()?
         };
-        let id = if question.id.trim().is_empty() {
-            let next_num: i64 = tx.query_row(
-                "SELECT COALESCE(MAX(CAST(SUBSTR(id, 2) AS INTEGER)), 0) + 1
-                 FROM swarm_questions
-                 WHERE id GLOB 'q[0-9]*'",
-                [],
-                |row| row.get(0),
-            )?;
-            format!("q{next_num}")
-        } else {
-            question.id.clone()
-        };
-        let mut board_post_id = question.board_post_id;
-        if question.audience == "operator" && board_post_id.is_none() {
+        let next_num: i64 = tx.query_row(
+            "SELECT COALESCE(MAX(CAST(SUBSTR(id, 2) AS INTEGER)), 0) + 1
+             FROM swarm_questions
+             WHERE id GLOB 'q[0-9]*'",
+            [],
+            |row| row.get(0),
+        )?;
+        let id = format!("q{next_num}");
+        let mut board_post_id = None;
+        if question.audience == "operator" {
             let meta = SwarmPostMeta {
                 kind: "question".into(),
                 summary: Some(question.title.clone()),
@@ -1231,14 +1222,10 @@ impl Store {
         tx.execute(
             "INSERT INTO swarm_questions (
                 id, swarm_id, asker_kind, asker_member_id, audience, status, title, body,
-                options_json, multi_select, fallback_action, director_note, board_post_id,
-                merged_into_id, answer_options_json, answer_text, answered_by, answered_at,
-                answer_delivered_at, created_at, updated_at
+                options_json, multi_select, fallback_action, board_post_id, created_at, updated_at
             ) VALUES (
                 ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
-                ?9, ?10, ?11, ?12, ?13,
-                ?14, ?15, ?16, ?17, ?18,
-                ?19, ?20, ?21
+                ?9, ?10, ?11, ?12, ?13, ?14
             )",
             params![
                 id,
@@ -1246,20 +1233,13 @@ impl Store {
                 question.asker_kind,
                 question.asker_member_id,
                 question.audience,
-                question.status,
+                "open",
                 question.title,
                 question.body,
                 options_json,
                 if question.multi_select { 1i64 } else { 0i64 },
                 question.fallback_action,
-                question.director_note,
                 board_post_id,
-                question.merged_into_id,
-                answer_options_json,
-                question.answer_text,
-                question.answered_by,
-                question.answered_at,
-                question.answer_delivered_at,
                 question.created_at,
                 question.updated_at,
             ],
@@ -1269,7 +1249,7 @@ impl Store {
             params![question.swarm_id, question.updated_at],
         )?;
         tx.commit()?;
-        Ok((id, board_post_id, existing_open))
+        Ok((id, existing_open))
     }
 
     pub fn get_swarm_question(
@@ -1386,6 +1366,7 @@ impl Store {
         question_id: &str,
         note: Option<&str>,
         dismissed_by: &str,
+        asker_already_knows: bool,
     ) -> Result<bool> {
         let now = now_ms();
         let tx = rusqlite::Transaction::new_unchecked(
@@ -1398,10 +1379,17 @@ impl Store {
                  answer_text = COALESCE(?3, answer_text),
                  answered_by = ?4,
                  answered_at = ?5,
-                 answer_delivered_at = ?5,
+                 answer_delivered_at = CASE WHEN ?6 THEN ?5 END,
                  updated_at = ?5
              WHERE swarm_id = ?1 AND id = ?2 AND status = 'open'",
-            params![swarm_id, question_id, note, dismissed_by, now],
+            params![
+                swarm_id,
+                question_id,
+                note,
+                dismissed_by,
+                now,
+                asker_already_knows
+            ],
         )?;
         if changed > 0 {
             tx.execute(
@@ -1522,70 +1510,26 @@ impl Store {
             )?;
             board_post_id = Some(tx.last_insert_rowid());
         }
-        let changed = match (options_json, multi_select) {
-            (Some(opts), Some(ms)) => tx.execute(
-                "UPDATE swarm_questions
-                 SET audience = 'operator',
-                     director_note = COALESCE(?3, director_note),
-                     options_json = ?4,
-                     multi_select = ?5,
-                     board_post_id = COALESCE(board_post_id, ?6),
-                     updated_at = ?7
-                 WHERE swarm_id = ?1 AND id = ?2 AND status = 'open' AND audience = 'director'",
-                params![
-                    swarm_id,
-                    question_id,
-                    director_note,
-                    opts,
-                    if ms { 1i64 } else { 0i64 },
-                    board_post_id,
-                    now
-                ],
-            )?,
-            (Some(opts), None) => tx.execute(
-                "UPDATE swarm_questions
-                 SET audience = 'operator',
-                     director_note = COALESCE(?3, director_note),
-                     options_json = ?4,
-                     board_post_id = COALESCE(board_post_id, ?5),
-                     updated_at = ?6
-                 WHERE swarm_id = ?1 AND id = ?2 AND status = 'open' AND audience = 'director'",
-                params![
-                    swarm_id,
-                    question_id,
-                    director_note,
-                    opts,
-                    board_post_id,
-                    now
-                ],
-            )?,
-            (None, Some(ms)) => tx.execute(
-                "UPDATE swarm_questions
-                 SET audience = 'operator',
-                     director_note = COALESCE(?3, director_note),
-                     multi_select = ?4,
-                     board_post_id = COALESCE(board_post_id, ?5),
-                     updated_at = ?6
-                 WHERE swarm_id = ?1 AND id = ?2 AND status = 'open' AND audience = 'director'",
-                params![
-                    swarm_id,
-                    question_id,
-                    director_note,
-                    if ms { 1i64 } else { 0i64 },
-                    board_post_id,
-                    now
-                ],
-            )?,
-            (None, None) => tx.execute(
-                "UPDATE swarm_questions
-                 SET audience = 'operator',
-                     director_note = COALESCE(?3, director_note),
-                     board_post_id = COALESCE(board_post_id, ?4),
-                     updated_at = ?5
-                 WHERE swarm_id = ?1 AND id = ?2 AND status = 'open' AND audience = 'director'",
-                params![swarm_id, question_id, director_note, board_post_id, now],
-            )?,
-        };
+        let changed = tx.execute(
+            "UPDATE swarm_questions
+             SET audience = 'operator',
+                 director_note = COALESCE(?3, director_note),
+                 options_json = CASE WHEN ?4 THEN ?5 ELSE options_json END,
+                 multi_select = COALESCE(?6, multi_select),
+                 board_post_id = COALESCE(board_post_id, ?7),
+                 updated_at = ?8
+             WHERE swarm_id = ?1 AND id = ?2 AND status = 'open' AND audience = 'director'",
+            params![
+                swarm_id,
+                question_id,
+                director_note,
+                options_json.is_some(),
+                options_json.flatten(),
+                multi_select.map(i64::from),
+                board_post_id,
+                now
+            ],
+        )?;
         if changed > 0 {
             tx.execute(
                 "UPDATE swarms SET updated_at = ?2 WHERE id = ?1",
@@ -1701,7 +1645,7 @@ impl Store {
         if let Some(sub_id) = caller_member_id {
             to_subscribe.push(sub_id.to_string());
         }
-        let delivered_at: Option<i64> = None;
+        let delivered_at = (canonical.status == "answered").then_some(now);
         for recipient_id in to_subscribe {
             if recipient_id == DIRECTOR_SUBSCRIBER_ID && canonical.asker_kind == "director" {
                 continue;
@@ -1731,7 +1675,7 @@ impl Store {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT {SWARM_QUESTION_COLS} FROM swarm_questions q
              WHERE q.swarm_id = ?1
-               AND q.status = 'answered'
+               AND (q.status = 'answered' OR (q.status = 'dismissed' AND q.merged_into_id IS NULL))
                AND (
                    q.answer_delivered_at IS NULL
                    OR EXISTS (
@@ -1768,7 +1712,7 @@ impl Store {
         self.conn.execute(
             "UPDATE swarm_questions
              SET answer_delivered_at = COALESCE(answer_delivered_at, ?3)
-             WHERE swarm_id = ?1 AND id = ?2 AND status = 'answered'",
+             WHERE swarm_id = ?1 AND id = ?2 AND status != 'open'",
             params![swarm_id, question_id, now],
         )?;
         Ok(())

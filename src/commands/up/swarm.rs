@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -88,13 +88,7 @@ pub(super) async fn create_swarm(
     Path(project_id): Path<String>,
     Json(body): Json<CreateSwarmBody>,
 ) -> ApiResult {
-    reject_if_moving(&state)?;
-    let _admission = state.project_lifecycle.admit(&project_id).ok_or_else(|| {
-        ApiError(
-            StatusCode::CONFLICT,
-            "This project is being deleted.".into(),
-        )
-    })?;
+    let _admission = state.admit_project(&project_id)?;
     let (swarm, _members) = swarm::start_swarm(
         &state.chat,
         &state.swarm_coordinator,
@@ -186,6 +180,7 @@ pub(super) async fn control_swarm(
     )
     .await
     .map_err(|err| ApiError(StatusCode::BAD_REQUEST, err.to_string()))?;
+    crate::telemetry::capture_swarm_control(&body.action);
     let detail = build_swarm_detail(&state, &updated).await?;
     Ok(Json(detail))
 }
@@ -205,6 +200,15 @@ pub(super) async fn control_swarm_checkin(
     )
     .await
     .map_err(|err| ApiError(StatusCode::BAD_REQUEST, err.to_string()))?;
+    if let Some(action) = match body.action.as_str() {
+        "now" => Some("checkin_now"),
+        "pause" => Some("checkin_pause"),
+        "resume" => Some("checkin_resume"),
+        "set_interval" => Some("checkin_interval"),
+        _ => None,
+    } {
+        crate::telemetry::capture_swarm_control(action);
+    }
     let detail = build_swarm_detail(&state, &updated).await?;
     Ok(Json(detail))
 }
@@ -341,14 +345,21 @@ async fn build_swarm_detail(state: &AppState, swarm: &StoredSwarm) -> crate::err
         member_rows.push(row);
     }
 
+    let mut listed = HashSet::new();
     let shown_runs: Vec<Value> = store
         .chat_shown_runs()?
         .into_iter()
         .filter(|item| member_session_ids.contains(&item.session_id))
+        .filter(|item| listed.insert(item.run.id.clone()))
         .filter_map(|item| {
             let run = ApiRun::new(&store, &item.run).ok()?;
+            let session_id = item
+                .run
+                .chat_session_id
+                .filter(|owner| member_session_ids.contains(owner))
+                .unwrap_or(item.session_id);
             Some(json!({
-                "sessionId": item.session_id,
+                "sessionId": session_id,
                 "run": run,
                 "experimentName": item.experiment_name,
                 "experimentSlug": item.experiment_slug,

@@ -40,13 +40,11 @@ const CHECKBOX = "m-0 size-4 shrink-0 cursor-pointer accent-primary focus-visibl
 
 export function remoteConnection(status: RemoteSessionStatus) {
   if (status === "connected") return { state: "connected", label: m.remote_machine_connected() } as const;
-  if (status === "updating") return { state: "updating", label: m.remote_machine_updating() } as const;
   if (status === "connecting" || status === "reconnecting" || status === "applying" || status === "restarting") return { state: "connecting", label: m.remote_machine_connecting() } as const;
   return { state: "disconnected", label: m.remote_machine_disconnected() } as const;
 }
 
-const canUpdate = (session: RemoteSessionInfo) =>
-  session.updateAvailable && (session.status === "connected" || session.status === "needsUpdate");
+const canUpdate = (session: RemoteSessionInfo) => session.status === "needsUpdate";
 
 function SessionStatus({ status, needsSetup = false }: { status: RemoteSessionStatus; needsSetup?: boolean }) {
   if (needsSetup) {
@@ -60,7 +58,7 @@ function SessionStatus({ status, needsSetup = false }: { status: RemoteSessionSt
   return (
     <StatusIndicator
       tone={state === "connected" ? "success" : state === "disconnected" ? "neutral" : "info"}
-      live={state === "connecting" || state === "updating"}
+      live={state === "connecting"}
       stale={state === "disconnected"}
       className="shrink-0 text-xs font-normal text-subtext"
     >
@@ -271,12 +269,8 @@ function CornerConnectionMenu({ runtime, corner }: { runtime: RuntimeInfo; corne
   const { current, live } = useMachineState(runtime);
   const machine = autoDir(label);
   const offline = !corner && (current?.state === "disconnected" || !live);
-  const session = runtime.kind === "ssh"
-    ? machines.sessions.find((entry) => entry.id === runtime.session.id) ?? runtime.session
-    : null;
-  const outdated = session !== null && session.status === "connected" && session.updateAvailable;
   const status = offline ? m.remote_machine_disconnected()
-    : current?.state === "connected" ? outdated ? m.remote_machine_update_available() : null
+    : current?.state === "connected" ? null
       : current?.label;
   const caption = offline ? null : status;
   const triggerName = status
@@ -351,7 +345,7 @@ function CornerConnectionMenu({ runtime, corner }: { runtime: RuntimeInfo; corne
               className={`flex min-w-0 items-center border text-start transition-[background,border-color] duration-120 ease-standard focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus focus-visible:outline-offset-2 ${triggerShape} ${triggerTone}`}
             >
               {offline ? <CloudOff size={16} className="shrink-0" aria-hidden="true" />
-                : current?.state === "connecting" || current?.state === "updating" ? <Spinner className={`${corner ? "size-3.5" : "size-4"} border-accent-blue-border border-t-accent-blue-strong`} />
+                : current?.state === "connecting" ? <Spinner className={`${corner ? "size-3.5" : "size-4"} border-accent-blue-border border-t-accent-blue-strong`} />
                   : current?.state === "disconnected" ? <Unplug size={corner ? 14 : 16} className="shrink-0" aria-hidden="true" />
                     : runtime.kind === "ssh"
                       ? <MachineIcon workspace={workspace} host={label} size="xs" fallback={<RemoteIcon size={corner ? 14 : 16} className="shrink-0" />} />
@@ -409,7 +403,7 @@ export function WorkspaceConnection({
   const anyConnecting = connectingHosts.size > 0 || visibleRemotes.some((session) => {
     if (!session) return false;
     const { state } = remoteConnection(session.status);
-    return state === "connecting" || state === "updating";
+    return state === "connecting";
   });
   const anyUpdate = visibleRemotes.some((session) => session !== null && canUpdate(session));
   const setupCount = visibleRemotes.filter(sessionNeedsSetup).length;
