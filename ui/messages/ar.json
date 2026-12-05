@@ -3126,5 +3126,19 @@
   "compute_catalog_cloud": "السحابة",
   "remote_setup_action": "إعداد…",
   "remote_machine_needs_setup": "يحتاج إلى إعداد",
-  "remote_back_to_local": "العودة إلى المحلي"
+  "remote_back_to_local": "العودة إلى المحلي",
+  "swarm_questions_tab": "الأسئلة",
+  "swarm_questions_count_one": "أسئلة بانتظار الرد: {count}",
+  "swarm_questions_count_other": "أسئلة بانتظار الرد: {count}",
+  "swarm_question_subscribers_one": "+{count} بانتظار الرد",
+  "swarm_question_subscribers_other": "+{count} بانتظار الرد",
+  "swarm_question_meanwhile": "في الأثناء:",
+  "swarm_question_answer": "إجابة",
+  "swarm_question_status_open": "مفتوح",
+  "swarm_question_status_answered": "تمت الإجابة",
+  "swarm_question_status_dismissed": "تم التجاهل",
+  "swarm_question_composer_placeholder": "اكتب إجابة، أو ناقشها مع الموجّه.",
+  "swarm_question_submit_to_swarm": "إرسال إلى السرب",
+  "swarm_question_ask_director": "اسأل الموجّه",
+  "swarm_question_paused_hint": "استأنف السرب لإرسال إجابة."
 }

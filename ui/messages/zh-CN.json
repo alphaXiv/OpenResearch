@@ -3126,5 +3126,19 @@
   "compute_catalog_cloud": "云端",
   "remote_setup_action": "设置…",
   "remote_machine_needs_setup": "需要设置",
-  "remote_back_to_local": "返回本地"
+  "remote_back_to_local": "返回本地",
+  "swarm_questions_tab": "问题",
+  "swarm_questions_count_one": "{count} 个待回答问题",
+  "swarm_questions_count_other": "{count} 个待回答问题",
+  "swarm_question_subscribers_one": "+{count} 个关注中",
+  "swarm_question_subscribers_other": "+{count} 个关注中",
+  "swarm_question_meanwhile": "同时进行:",
+  "swarm_question_answer": "回答",
+  "swarm_question_status_open": "待回答",
+  "swarm_question_status_answered": "已回答",
+  "swarm_question_status_dismissed": "已忽略",
+  "swarm_question_composer_placeholder": "输入回答，或与总监讨论。",
+  "swarm_question_submit_to_swarm": "提交给集群",
+  "swarm_question_ask_director": "询问总监",
+  "swarm_question_paused_hint": "恢复集群后才能提交回答。"
 }

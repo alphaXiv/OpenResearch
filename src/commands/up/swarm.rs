@@ -68,6 +68,15 @@ pub(super) struct CheckinControlBody {
     interval_ms: Option<i64>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct AnswerQuestionBody {
+    #[serde(default)]
+    answers: Vec<String>,
+    #[serde(default)]
+    note: Option<String>,
+}
+
 pub(super) async fn list_project_swarms(Path(project_id): Path<String>) -> ApiResult {
     let store = Store::open()?;
     let swarms = store.list_project_swarms(&project_id)?;
@@ -241,10 +250,39 @@ pub(super) async fn switch_member_agent(
     Ok(Json(build_swarm_detail(&state, &updated).await?))
 }
 
+pub(super) async fn answer_swarm_question(
+    State(state): State<AppState>,
+    Path((swarm_id, question_id)): Path<(String, String)>,
+    Json(body): Json<AnswerQuestionBody>,
+) -> ApiResult {
+    reject_if_moving(&state)?;
+    let question = swarm::answer_question_as_operator(
+        &state.chat,
+        &state.swarm_coordinator,
+        &swarm_id,
+        &question_id,
+        &body.answers,
+        body.note.as_deref(),
+    )
+    .await
+    .map_err(map_question_resolve_error)?;
+    Ok(Json(json!({ "question": question })))
+}
+
+fn map_question_resolve_error(err: swarm::QuestionResolveError) -> ApiError {
+    match err {
+        swarm::QuestionResolveError::NotFound(msg) => ApiError(StatusCode::NOT_FOUND, msg),
+        swarm::QuestionResolveError::AlreadyResolved(msg) => ApiError(StatusCode::CONFLICT, msg),
+        swarm::QuestionResolveError::BadRequest(msg) => ApiError(StatusCode::BAD_REQUEST, msg),
+        swarm::QuestionResolveError::Internal(err) => ApiError::from(err),
+    }
+}
+
 async fn build_swarm_detail(state: &AppState, swarm: &StoredSwarm) -> crate::error::Result<Value> {
     let store = Store::open()?;
     let members = store.list_swarm_members(&swarm.id)?;
     let posts = store.list_recent_swarm_posts(&swarm.id, 5_000)?;
+    let questions = store.list_swarm_questions(&swarm.id)?;
     let member_session_ids = swarm::swarm_member_session_ids(&members);
 
     let project_runs = store.list_runs_by_project(&swarm.project_id)?;
@@ -335,6 +373,7 @@ async fn build_swarm_detail(state: &AppState, swarm: &StoredSwarm) -> crate::err
         "swarm": swarm,
         "members": member_rows,
         "posts": posts,
+        "questions": questions,
         "spentUsd": spend.agents_usd,
         "spend": {
             "agentsUsd": spend.agents_usd,

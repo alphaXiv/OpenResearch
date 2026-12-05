@@ -28,6 +28,70 @@ pub async fn run(args: crate::SwarmArgs) -> Result<()> {
         ),
         SwarmCommand::Status { status } => ("swarm_status", json!({ "status": status.join(" ") })),
         SwarmCommand::Who => ("swarm_who", json!({})),
+        SwarmCommand::Ask {
+            title,
+            options,
+            multi_select,
+            fallback,
+            question,
+        } => (
+            "swarm_ask",
+            json!({
+                "title": title,
+                "question": question.join(" "),
+                "options": options,
+                "multiSelect": multi_select,
+                "fallback": fallback,
+            }),
+        ),
+        SwarmCommand::Dedupe {
+            duplicate_id,
+            existing_id,
+        } => (
+            "swarm_question_dedupe",
+            json!({
+                "duplicateId": duplicate_id,
+                "existingId": existing_id,
+            }),
+        ),
+        SwarmCommand::Dismiss { question_id, note } => (
+            "swarm_question_dismiss",
+            json!({
+                "questionId": question_id,
+                "note": note,
+            }),
+        ),
+        SwarmCommand::Questions { status, audience } => (
+            "swarm_questions",
+            json!({
+                "status": status,
+                "audience": audience,
+            }),
+        ),
+        SwarmCommand::Triage {
+            question_id,
+            action,
+            answers,
+            note,
+            director_note,
+            options,
+            multi_select,
+        } => {
+            let mut body = json!({
+                "questionId": question_id,
+                "action": action,
+                "answers": answers,
+                "note": note,
+                "directorNote": director_note,
+            });
+            if !options.is_empty() {
+                body["options"] = json!(options);
+            }
+            if let Some(ms) = multi_select {
+                body["multiSelect"] = json!(ms);
+            }
+            ("swarm_triage_question", body)
+        }
     };
     let output = call_mcp(tool, params, |name| std::env::var(name).ok()).await?;
     println!("{output}");

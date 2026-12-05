@@ -219,6 +219,7 @@ function buildOptimisticSwarmDetail(
       createdAt: now,
       updatedAt: now,
       companionSessionId: sourceSessionId,
+      openOperatorQuestions: 0,
     },
     members,
     posts: [

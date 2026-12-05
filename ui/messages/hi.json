@@ -3126,5 +3126,19 @@
   "compute_catalog_cloud": "क्लाउड",
   "remote_setup_action": "सेटअप करें…",
   "remote_machine_needs_setup": "सेटअप आवश्यक",
-  "remote_back_to_local": "लोकल पर लौटें"
+  "remote_back_to_local": "लोकल पर लौटें",
+  "swarm_questions_tab": "प्रश्न",
+  "swarm_questions_count_one": "{count} प्रश्न प्रतीक्षारत",
+  "swarm_questions_count_other": "{count} प्रश्न प्रतीक्षारत",
+  "swarm_question_subscribers_one": "+{count} प्रतीक्षारत",
+  "swarm_question_subscribers_other": "+{count} प्रतीक्षारत",
+  "swarm_question_meanwhile": "इस बीच:",
+  "swarm_question_answer": "उत्तर दें",
+  "swarm_question_status_open": "खुला",
+  "swarm_question_status_answered": "उत्तर दिया गया",
+  "swarm_question_status_dismissed": "खारिज",
+  "swarm_question_composer_placeholder": "उत्तर लिखें, या Director से इस पर चर्चा करें।",
+  "swarm_question_submit_to_swarm": "स्वॉर्म को भेजें",
+  "swarm_question_ask_director": "Director से पूछें",
+  "swarm_question_paused_hint": "उत्तर भेजने के लिए स्वॉर्म फिर से शुरू करें।"
 }

@@ -3126,5 +3126,19 @@
   "compute_catalog_cloud": "ابر",
   "remote_setup_action": "راه‌اندازی…",
   "remote_machine_needs_setup": "نیاز به راه‌اندازی",
-  "remote_back_to_local": "بازگشت به محلی"
+  "remote_back_to_local": "بازگشت به محلی",
+  "swarm_questions_tab": "پرسش‌ها",
+  "swarm_questions_count_one": "{count} پرسش در انتظار پاسخ",
+  "swarm_questions_count_other": "{count} پرسش در انتظار پاسخ",
+  "swarm_question_subscribers_one": "+{count} در انتظار",
+  "swarm_question_subscribers_other": "+{count} در انتظار",
+  "swarm_question_meanwhile": "در این میان:",
+  "swarm_question_answer": "پاسخ",
+  "swarm_question_status_open": "باز",
+  "swarm_question_status_answered": "پاسخ داده شد",
+  "swarm_question_status_dismissed": "رد شد",
+  "swarm_question_composer_placeholder": "پاسخی بنویسید یا درباره‌اش با Director گفتگو کنید.",
+  "swarm_question_submit_to_swarm": "ارسال به گروه",
+  "swarm_question_ask_director": "پرسش از Director",
+  "swarm_question_paused_hint": "برای ارسال پاسخ، گروه را از سر بگیرید."
 }

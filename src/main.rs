@@ -1042,6 +1042,84 @@ pub enum SwarmCommand {
     },
     /// Show all swarm members and their current state.
     Who,
+    /// Ask a non-blocking question (routed to the Director, or directly to the operator from the Director).
+    Ask {
+        /// Short 1-line summary of the question.
+        #[arg(long)]
+        title: Option<String>,
+        /// Optional multiple-choice option (repeatable).
+        #[arg(long = "option")]
+        options: Vec<String>,
+        /// Allow selecting multiple options.
+        #[arg(long)]
+        multi_select: bool,
+        /// What productive work you will continue doing while waiting.
+        #[arg(long)]
+        fallback: Option<String>,
+        #[arg(required = true, num_args = 1..)]
+        question: Vec<String>,
+    },
+    /// Merge a duplicate question into an existing one and subscribe to its answer.
+    Dedupe {
+        duplicate_id: String,
+        existing_id: String,
+    },
+    /// Dismiss an open question you asked (or any open question as the Director).
+    Dismiss {
+        question_id: String,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// List open (or all) non-blocking swarm questions.
+    Questions {
+        /// Which questions to list. Defaults to `open`.
+        #[arg(long, value_enum)]
+        status: Option<SwarmQuestionStatus>,
+        /// Only questions waiting on this audience.
+        #[arg(long, value_enum)]
+        audience: Option<SwarmQuestionAudience>,
+    },
+    /// Triage a member question as the Director (`answer`, `escalate`, or `dismiss`).
+    Triage {
+        question_id: String,
+        #[arg(long, value_enum)]
+        action: SwarmTriageAction,
+        #[arg(long = "answer")]
+        answers: Vec<String>,
+        #[arg(long)]
+        note: Option<String>,
+        #[arg(long)]
+        director_note: Option<String>,
+        #[arg(long = "option")]
+        options: Vec<String>,
+        /// Escalate as multi-select; pass `false` to clear it.
+        #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+        multi_select: Option<bool>,
+    },
+}
+
+#[derive(ValueEnum, Clone, Copy, Debug, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SwarmQuestionStatus {
+    Open,
+    Answered,
+    Dismissed,
+    All,
+}
+
+#[derive(ValueEnum, Clone, Copy, Debug, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SwarmQuestionAudience {
+    Director,
+    Operator,
+}
+
+#[derive(ValueEnum, Clone, Copy, Debug, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SwarmTriageAction {
+    Answer,
+    Escalate,
+    Dismiss,
 }
 
 #[derive(Args, Debug)]

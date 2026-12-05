@@ -16,8 +16,8 @@ pub(crate) use flags::{
 };
 pub(crate) use report::{ChatReport, ReportOutcome, ReportTaken};
 pub use swarm::{
-    StoredSwarm, StoredSwarmMember, StoredSwarmPost, SwarmAgentConfig, SwarmConfig, SwarmPostMeta,
-    SwarmProvider,
+    StoredSwarm, StoredSwarmMember, StoredSwarmPost, StoredSwarmQuestion, SwarmAgentConfig,
+    SwarmConfig, SwarmPostMeta, SwarmProvider, SwarmQuestionOption, DIRECTOR_SUBSCRIBER_ID,
 };
 pub(crate) use telemetry::{Cost, InvocationIdentity, SampleCost, TokenUsage};
 pub(crate) use usage_limits::UsageLimit;
