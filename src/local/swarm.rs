@@ -3913,12 +3913,6 @@ pub fn mcp_swarm_ask(
         Some(member) => ("member".to_string(), Some(member.id), Some(member.name)),
         None => ("director".to_string(), None, None),
     };
-    let audience = if asker_kind == "member" && !swarm.checkin_paused {
-        "director"
-    } else {
-        "operator"
-    }
-    .to_string();
     if swarm.status != "running" {
         bail!(
             "Cannot queue a swarm question while this swarm is {}.",
@@ -3936,7 +3930,7 @@ pub fn mcp_swarm_ask(
         swarm_id: swarm.id.clone(),
         asker_kind,
         asker_member_id,
-        audience: audience.clone(),
+        audience: String::new(),
         status: "open".to_string(),
         title: title.clone(),
         body: body.to_string(),
@@ -3955,7 +3949,7 @@ pub fn mcp_swarm_ask(
         created_at: now,
         updated_at: now,
     };
-    let (qid, existing_open) = store.create_swarm_question(&question, asker_name)?;
+    let (qid, audience, existing_open) = store.create_swarm_question(&question, asker_name)?;
     let similar = find_similar_open_questions(&existing_open, &title, body);
 
     let updated_swarm = if audience == "operator" {

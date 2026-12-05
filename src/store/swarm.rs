@@ -1156,7 +1156,7 @@ impl Store {
         &self,
         question: &StoredSwarmQuestion,
         board_post_asker_name: Option<String>,
-    ) -> Result<(String, Vec<StoredSwarmQuestion>)> {
+    ) -> Result<(String, String, Vec<StoredSwarmQuestion>)> {
         let options_json = if question.options.is_empty() {
             None
         } else {
@@ -1166,22 +1166,27 @@ impl Store {
             &self.conn,
             rusqlite::TransactionBehavior::Immediate,
         )?;
-        let swarm_status: Option<String> = tx
+        let swarm_row: Option<(String, i64)> = tx
             .query_row(
-                "SELECT status FROM swarms WHERE id = ?1",
+                "SELECT status, COALESCE(checkin_paused, 0) FROM swarms WHERE id = ?1",
                 [&question.swarm_id],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
-        match swarm_status.as_deref() {
-            Some("running") => {}
-            Some(other) => {
-                crate::error::bail!("Cannot queue a swarm question while this swarm is {other}.");
+        let checkin_paused = match swarm_row {
+            Some((status, paused)) if status == "running" => paused != 0,
+            Some((status, _)) => {
+                crate::error::bail!("Cannot queue a swarm question while this swarm is {status}.");
             }
             None => {
                 crate::error::bail!("Swarm was not found.");
             }
-        }
+        };
+        let audience = if question.asker_kind == "member" && !checkin_paused {
+            "director"
+        } else {
+            "operator"
+        };
         let existing_open: Vec<StoredSwarmQuestion> = {
             let mut stmt = tx.prepare(&format!(
                 "SELECT {SWARM_QUESTION_COLS} FROM swarm_questions
@@ -1200,7 +1205,7 @@ impl Store {
         )?;
         let id = format!("q{next_num}");
         let mut board_post_id = None;
-        if question.audience == "operator" {
+        if audience == "operator" {
             let meta = SwarmPostMeta {
                 kind: "question".into(),
                 summary: Some(question.title.clone()),
@@ -1232,7 +1237,7 @@ impl Store {
                 question.swarm_id,
                 question.asker_kind,
                 question.asker_member_id,
-                question.audience,
+                audience,
                 "open",
                 question.title,
                 question.body,
@@ -1249,7 +1254,7 @@ impl Store {
             params![question.swarm_id, question.updated_at],
         )?;
         tx.commit()?;
-        Ok((id, existing_open))
+        Ok((id, audience.to_string(), existing_open))
     }
 
     pub fn get_swarm_question(
