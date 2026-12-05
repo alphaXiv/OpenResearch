@@ -105,10 +105,10 @@ test('projects, chats, runs and an unfinished turn survive the move from orx.db 
 
 for (const [title, seed, refusal] of [
   [
-    'an orx.db older than 0.2.32 is refused and left alone',
-    (root: string) => seedLegacyStore(root, 'PRAGMA user_version = 1;'),
+    'an orx.db older than 0.2.32 that its upgrade cannot read is refused and left alone',
+    (root: string) => seedLegacyStore(root, 'PRAGMA user_version = 1; DROP TABLE ui_state; CREATE VIEW ui_state AS SELECT 1 AS id;'),
     (legacy: string) =>
-      `${legacy} was last updated by an orx older than 0.2.32 (schema version 1), and this version of orx imports only what orx 0.2.32 writes (schema version 2). Install orx 0.2.32 from https://github.com/alphaXiv/OpenResearch/releases/tag/v0.2.32, start it once so it updates ${legacy}, then install this version again and start it. ${legacy} has not been changed.`,
+      `${legacy} was last updated by an orx older than 0.2.32, and this version of orx could not update a copy of it for the import: Could not update ${legacy}.upgrade the way orx 0.2.32 does: Could not apply database update ALTER TABLE ui_state ADD COLUMN preferred_service_tier TEXT: Cannot add a column to a view: Error code 1: SQL error or missing database. Install orx 0.2.32 from https://github.com/alphaXiv/OpenResearch/releases/tag/v0.2.32, start it once so it updates ${legacy}, then install this version again and start it. ${legacy} has not been changed.`,
   ],
   [
     'an orx.db newer than 0.2.32 is refused and left alone',
@@ -132,6 +132,7 @@ for (const [title, seed, refusal] of [
     await expect.poll(() => readFileSync(path.join(root, 'orx.log'), 'utf8').trimEnd().split('\n').at(-1)).toBe(refusal(legacy))
     expect(digest(legacy)).toBe(seeded)
     expect(existsSync(path.join(data, 'store.db'))).toBe(false)
+    expect(existsSync(`${legacy}.upgrade`)).toBe(false)
     rmSync(root, { recursive: true, force: true })
   })
 }

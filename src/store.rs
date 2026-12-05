@@ -12,6 +12,7 @@ mod flags;
 mod hosts;
 mod import;
 mod leases;
+mod legacy_upgrade;
 mod notices;
 mod open;
 mod projects;

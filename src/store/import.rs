@@ -9,12 +9,13 @@ use super::open::{
     connect, establish, is_db_locked, migrate, read_only_uri, Store, LEGACY_STORE_FILE, STORE_FILE,
 };
 use super::schema::runs;
-use super::{now_ms, StoredRun, TERMINAL};
+use super::{now_ms, StoredRun, ATTENTION, RECOVERED, TERMINAL};
 use crate::error::{anyhow, bail, Context, Result};
 
 const LAST_LEGACY_VERSION: &str = "0.2.32";
 const LAST_LEGACY_SCHEMA: i64 = 2;
 const IMPORTED_READER: i64 = 2;
+const UPGRADING_FILE: &str = "orx.db.upgrade";
 
 const LEGACY_RUN_LOST: &str = "This run was started by orx 0.2.x, and this version of orx \
      cannot check or stop it, so how it ended is unknown. It may still be running and using its \
@@ -56,8 +57,41 @@ pub(super) fn prepare(dir: &Path) -> Result<()> {
         return Ok(());
     }
     let source = read_only_uri(&legacy)?;
-    require_last_schema(&legacy, &source)?;
+    let older = require_known_schema(&legacy, &source)?;
     let importing = dir.join(super::IMPORTING_STORE_FILE);
+    let upgrading = dir.join(UPGRADING_FILE);
+    let leftovers = || {
+        for leftover in [&importing, &upgrading] {
+            if let Err(error) = remove_with_sidecars(leftover) {
+                eprintln!("orx up: a leftover of the import was not removed: {error:#}");
+            }
+        }
+    };
+    let source = match older {
+        false => source,
+        true => match upgrade(&legacy, &source, &upgrading) {
+            Ok(source) => source,
+            Err(error) => {
+                leftovers();
+                let path = legacy.display();
+                if retryable(&error) {
+                    bail!(
+                        "Could not update a copy of {path} for the import, and {path} has not \
+                         been changed. Start orx again to retry. The error was: {error:#}"
+                    );
+                }
+                bail!(
+                    "{path} was last updated by an orx older than {LAST_LEGACY_VERSION}, and \
+                     this version of orx could not update a copy of it for the import: \
+                     {error:#}. Install orx {LAST_LEGACY_VERSION} from \
+                     {}/releases/tag/v{LAST_LEGACY_VERSION}, start it once so it updates \
+                     {path}, then install this version again and start it. {path} has not been \
+                     changed.",
+                    crate::updates::REPO_URL
+                );
+            }
+        },
+    };
     let imported = remove_with_sidecars(&importing)
         .and_then(|()| transfer(dir, &source, &importing))
         .and_then(|report| {
@@ -97,9 +131,7 @@ pub(super) fn prepare(dir: &Path) -> Result<()> {
                 )
             }
         });
-    if let Err(error) = remove_with_sidecars(&importing) {
-        eprintln!("orx up: a leftover of the import was not removed: {error:#}");
-    }
+    leftovers();
     for line in imported? {
         eprintln!(
             "orx up: imported {}, where {line}. {} still holds those rows as they were.",
@@ -147,7 +179,39 @@ fn retryable(error: &crate::error::Error) -> bool {
         })
 }
 
-fn require_last_schema(legacy: &Path, source: &str) -> Result<()> {
+fn upgrade(legacy: &Path, source: &str, upgrading: &Path) -> Result<String> {
+    let copy = crate::paths::absolute(upgrading)
+        .with_context(|| format!("Could not find the full path of {}", upgrading.display()))?;
+    let copy = copy
+        .to_str()
+        .ok_or_else(|| anyhow!("{} is not valid UTF-8", upgrading.display()))?
+        .replace('\'', "''");
+    establish(source, legacy)?
+        .batch_execute(&format!("VACUUM INTO '{copy}'"))
+        .with_context(|| {
+            format!(
+                "Could not copy {} to {}",
+                legacy.display(),
+                upgrading.display()
+            )
+        })?;
+    super::legacy_upgrade::upgrade(upgrading).with_context(|| {
+        format!(
+            "Could not update {} the way orx {LAST_LEGACY_VERSION} does",
+            upgrading.display()
+        )
+    })?;
+    let source = read_only_uri(upgrading)?;
+    if require_known_schema(upgrading, &source)? {
+        bail!(
+            "{} is still older than orx {LAST_LEGACY_VERSION} after the update",
+            upgrading.display()
+        );
+    }
+    Ok(source)
+}
+
+fn require_known_schema(legacy: &Path, source: &str) -> Result<bool> {
     let unread = |error: diesel::result::Error| {
         let text = error.to_string();
         not_a_database(legacy, &text).unwrap_or_else(|| {
@@ -178,6 +242,18 @@ fn require_last_schema(legacy: &Path, source: &str) -> Result<()> {
         None
     };
     let path = legacy.display();
+    let orx: bool = diesel::select(sql::<Bool>(
+        "EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'local_projects')",
+    ))
+    .get_result(&mut conn)
+    .map_err(unread)?;
+    if !orx {
+        bail!(
+            "{path} has no local_projects table, so it is not a database orx wrote, and nothing \
+             was imported from it. It has not been changed. Move it out of the data directory, \
+             then start orx again."
+        );
+    }
     if version > LAST_LEGACY_SCHEMA || reader.is_some_and(|reader| reader > IMPORTED_READER) {
         bail!(
             "{path} was written by an orx newer than {LAST_LEGACY_VERSION} (schema version \
@@ -187,23 +263,7 @@ fn require_last_schema(legacy: &Path, source: &str) -> Result<()> {
             reader.unwrap_or(1)
         );
     }
-    if version < LAST_LEGACY_SCHEMA || !complete {
-        let missing = if complete {
-            ""
-        } else {
-            ", without the ui_state.machine_names column"
-        };
-        bail!(
-            "{path} was last updated by an orx older than {LAST_LEGACY_VERSION} (schema version \
-             {version}{missing}), and this version of orx imports only what orx \
-             {LAST_LEGACY_VERSION} writes (schema version {LAST_LEGACY_SCHEMA}). Install orx \
-             {LAST_LEGACY_VERSION} from {}/releases/tag/v{LAST_LEGACY_VERSION}, start it once so \
-             it updates {path}, then install this version again and start it. {path} has not \
-             been changed.",
-            crate::updates::REPO_URL
-        );
-    }
-    Ok(())
+    Ok(version < LAST_LEGACY_SCHEMA || !complete)
 }
 
 const TRANSFER_SQL: &str = "
@@ -333,7 +393,11 @@ SELECT chat_session_id, run_id, MAX(subscribed_at), MAX(dismissed), MAX(woken_at
     SELECT chat_session_id, run_id, created_at AS subscribed_at, 0 AS dismissed, NULL AS woken_at
     FROM legacy.run_subscriptions
     UNION ALL SELECT chat_session_id, run_id, NULL, 1, NULL FROM legacy.run_dismissals
-    UNION ALL SELECT chat_session_id, run_id, NULL, 0, requested_at FROM legacy.chat_run_wakeups
+    UNION ALL SELECT w.chat_session_id, w.run_id,
+        CASE WHEN w.engine_migrated = 0 AND w.state IN ('pending', 'claimed')
+            AND r.status NOT IN ('done', 'failed', 'cancelled', 'lost') THEN w.requested_at END,
+        0, w.requested_at
+    FROM legacy.chat_run_wakeups w LEFT JOIN legacy.runs r ON r.id = w.run_id
 ) WHERE chat_session_id IN (SELECT id FROM chat_sessions) AND run_id IN (SELECT id FROM runs)
 GROUP BY chat_session_id, run_id;
 
@@ -531,6 +595,99 @@ fn unreadable_json(conn: &mut SqliteConnection, json: &regex::Regex) -> Result<V
     Ok(report)
 }
 
+#[derive(QueryableByName)]
+struct Wakeup {
+    #[diesel(sql_type = Text)]
+    run_id: String,
+    #[diesel(sql_type = Text)]
+    chat_session_id: String,
+    #[diesel(sql_type = Text)]
+    state: String,
+    #[diesel(sql_type = Text)]
+    status: String,
+    #[diesel(sql_type = BigInt)]
+    requested_at: i64,
+    #[diesel(sql_type = Nullable<BigInt>)]
+    delivered_at: Option<i64>,
+    #[diesel(sql_type = Bool)]
+    monitoring_alerted: bool,
+}
+
+fn migrate_run_wakeups(store: &Store) -> Result<()> {
+    let wakeups: Vec<Wakeup> = diesel::sql_query(
+        "SELECT w.run_id, w.chat_session_id, w.state, r.status, w.requested_at, w.delivered_at,
+            w.monitoring_alerted
+         FROM legacy.chat_run_wakeups w JOIN legacy.runs r ON r.id = w.run_id
+         WHERE w.engine_migrated = 0 AND w.run_id IN (SELECT id FROM main.runs)
+           AND w.chat_session_id IN (SELECT id FROM main.chat_sessions)
+         ORDER BY w.run_id, w.chat_session_id",
+    )
+    .load(&mut *store.conn())?;
+    let delivered = |run_id: &str, chat: &str, dedupe: &str, at: i64| -> Result<()> {
+        diesel::sql_query(
+            "UPDATE run_notices SET delivered_at = ?4
+             WHERE run_id = ?1 AND chat_session_id = ?2 AND dedupe = ?3",
+        )
+        .bind::<Text, _>(run_id)
+        .bind::<Text, _>(chat)
+        .bind::<Text, _>(dedupe)
+        .bind::<BigInt, _>(at)
+        .execute(&mut *store.conn())?;
+        Ok(())
+    };
+    for wakeup in wakeups {
+        let (run_id, chat) = (&wakeup.run_id, &wakeup.chat_session_id);
+        let at = wakeup.delivered_at.unwrap_or(wakeup.requested_at);
+        if matches!(wakeup.state.as_str(), "pending" | "claimed")
+            && matches!(wakeup.status.as_str(), "done" | "failed" | "lost")
+        {
+            let Some(run) = store.get_run(run_id)? else {
+                continue;
+            };
+            let body =
+                crate::engine::notify::terminal_notice_body(store, &run).unwrap_or_else(|error| {
+                    eprintln!(
+                        "orx up: could not read the log and signals of run {}, so its chats are \
+                         told only how it ended: {error:#}",
+                        run.id
+                    );
+                    format!(
+                        "[orx] Run `{}` finished with status **{}**.\n",
+                        run.id,
+                        crate::plane::LABELS[format!("status_{}", run.status).as_str()]
+                    )
+                });
+            store.insert_run_notice(
+                run_id,
+                chat,
+                TERMINAL,
+                TERMINAL,
+                &body,
+                wakeup.requested_at,
+            )?;
+        } else if wakeup.state == "delivered" {
+            store.insert_run_notice(run_id, chat, TERMINAL, TERMINAL, "", wakeup.requested_at)?;
+            delivered(run_id, chat, TERMINAL, at)?;
+        }
+        if wakeup.monitoring_alerted {
+            let generation: i64 = diesel::select(
+                sql::<BigInt>("(SELECT COUNT(*) FROM run_notices WHERE run_id = ")
+                    .bind::<Text, _>(run_id)
+                    .sql(" AND chat_session_id = ")
+                    .bind::<Text, _>(chat)
+                    .sql(" AND kind = ")
+                    .bind::<Text, _>(RECOVERED)
+                    .sql(")"),
+            )
+            .get_result(&mut *store.conn())?;
+            let dedupe = format!("{ATTENTION}:{generation}");
+            store.insert_run_notice(run_id, chat, ATTENTION, &dedupe, "", wakeup.requested_at)?;
+            delivered(run_id, chat, &dedupe, at)?;
+        }
+    }
+    Ok(())
+}
+
 fn orphans(conn: &mut SqliteConnection) -> Result<Vec<String>> {
     let mut report = Vec::new();
     let legacy_table = regex::Regex::new(r"legacy\.(\w+)(?: (\w)\b)?")?;
@@ -632,6 +789,7 @@ fn transfer(dir: &Path, source: &str, importing: &Path) -> Result<Vec<String>> {
             store.insert_run_notice(&run.id, &chat, TERMINAL, TERMINAL, &body, now)?;
         }
     }
+    migrate_run_wakeups(&store)?;
     tx.commit()?;
     let mut conn = store.into_conn();
     conn.batch_execute("DETACH DATABASE legacy; PRAGMA foreign_keys = ON;")?;
