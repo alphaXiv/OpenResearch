@@ -10,44 +10,49 @@ async function projectsOf(page: Page, orx: { url: string }) {
   return projects as { id: string; name: string }[]
 }
 
-test('a new project becomes the project its agent proposes', async ({ page, project, agent, orx }) => {
+test('a new project is saved from the button under the composer, with a suggested name', async ({ page, project, agent, orx }) => {
   const folder = path.join(orx.root, 'kept', 'tokenizer-probes')
   agent.script('Jot down some ideas.', [
     { run: `printf 'ideas\\n' > notes.md && printf 'draft\\n' > draft.md && git add notes.md && ${commit} 'Add notes'` },
     { say: 'Wrote notes.md.' },
   ])
-  agent.script('Keep this as a project.', [
-    { run: `orx project create --name 'Tokenizer probes' --path '${folder}'` },
-    { say: 'Proposed the project.' },
-  ])
+  agent.answerOneShot('Name the research project', 'Tokenizer Probes')
   await page.addInitScript(() => localStorage.setItem('sidebar-grouping', 'projects'))
   await project.open(page)
 
   await test.step('the composer starts a new project that asks for a description', async () => {
+    const created: string[] = []
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && request.url().endsWith('/api/projects/scratch')) created.push(request.url())
+    })
     await page.getByRole('button', { name: /^e2e-/, expanded: false }).click()
     await page.getByRole('dialog', { name: 'Projects' }).getByRole('button', { name: 'New project' }).click()
     await expect(page.getByRole('textbox', { name: 'Project name (optional)' })).toBeVisible()
+    expect(created).toEqual([])
     await expect(composer(page)).toBeFocused()
     await expect(composer(page)).toHaveAccessibleName(/^Describe your project goal/)
     await send(page, 'Jot down some ideas.')
     await expect(page.getByText('Wrote notes.md.', { exact: true })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Choose folder' })).toBeVisible()
+    expect(created).toHaveLength(1)
     const chat = page.getByRole('complementary').getByRole('button', { name: /^Jot down some ideas\./ })
     await expect(chat).toBeVisible()
     await expect(chat.getByRole('img', { name: 'New project' })).toBeVisible()
   })
 
-  await test.step("the agent's proposal moves the chat's work into the new project", async () => {
-    await send(page, 'Keep this as a project.')
-    await expect(page.getByText('Proposed the project.', { exact: true })).toBeVisible()
-    await page.getByRole('button', { name: 'Review…' }).click()
+  await test.step('the title model suggests a name, and saving moves the chat into the project', async () => {
+    const [{ id: projectId }] = (await projectsOf(page, orx)).filter((candidate) => candidate.name === 'No project')
+    await expect.poll(async () => {
+      const { sessions } = await (await page.request.get(`${orx.url}/api/chat/sessions?projectId=${projectId}`)).json()
+      return sessions[0]?.suggestedProjectName
+    }).toBe('Tokenizer Probes')
+    await page.getByRole('button', { name: 'Save project' }).click()
     const dialog = page.getByRole('dialog')
-    await expect(dialog.getByRole('textbox', { name: 'Project name' })).toHaveValue('Tokenizer probes')
-    await expect(dialog.getByRole('textbox', { name: 'Project location' })).toHaveValue(folder)
+    await expect(dialog.getByRole('textbox', { name: 'Project name' })).toHaveValue('Tokenizer Probes')
+    await dialog.getByRole('textbox', { name: 'Project location' }).fill(folder)
     await dialog.getByRole('button', { name: 'Create project' }).click()
     await expect(dialog).toBeHidden()
-    await expect(page.getByText('Created', { exact: true })).toBeVisible()
-    await expect(page.getByRole('complementary').getByText('Tokenizer probes', { exact: true })).toBeVisible()
+    await expect(page.getByRole('complementary').getByText('Tokenizer Probes', { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Save project' })).toBeHidden()
     expect(readFileSync(path.join(folder, 'notes.md'), 'utf8')).toBe('ideas\n')
     expect(existsSync(path.join(folder, 'draft.md'))).toBe(false)
   })
@@ -76,6 +81,21 @@ test('naming a new project makes it a project of its own, which outlives its las
   expect((await projectsOf(page, orx)).map((candidate) => candidate.name)).toContain('Tokenizer probes')
   await expect(composer(page)).toHaveAccessibleName(/^Describe what to try next/)
   await expect(page.getByRole('textbox', { name: 'Project name (optional)' })).toBeHidden()
+})
+
+test('starting a regular chat leaves the new project draft', async ({ page, project, agent, orx }) => {
+  agent.script('Stay in this project.', [{ say: 'Staying.' }])
+  await project.open(page)
+  await page.getByRole('button', { name: /^e2e-/, expanded: false }).click()
+  await page.getByRole('dialog', { name: 'Projects' }).getByRole('button', { name: 'New project' }).click()
+  await expect(page.getByRole('textbox', { name: 'Project name (optional)' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'New Chat' }).first().click()
+  await expect(page.getByRole('textbox', { name: 'Project name (optional)' })).toBeHidden()
+
+  await send(page, 'Stay in this project.')
+  await expect(page.getByText('Staying.', { exact: true })).toBeVisible()
+  expect((await projectsOf(page, orx)).map((candidate) => candidate.name)).not.toContain('No project')
 })
 
 test('switching projects keeps the new chat in place while the project loads', async ({ page, project, orx }) => {

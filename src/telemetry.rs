@@ -100,6 +100,8 @@ pub(crate) struct Settings {
     pub disabled_lit_sources: Vec<String>,
     #[serde(default)]
     pub auto_update: Option<bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub matched_remotes: Vec<String>,
     /// Raw, so a channel added by a newer orx reads as this build's channel
     /// instead of making the whole file unreadable.
     #[serde(default)]
@@ -1315,6 +1317,94 @@ pub(crate) fn capture_pane_opened(pane: &str) {
     capture("pane_opened", json!({ "pane": pane }));
 }
 
+pub(crate) const SWARM_CONTROL_ACTIONS: [&str; 8] = [
+    "pause",
+    "resume",
+    "limits",
+    "stop",
+    "checkin_now",
+    "checkin_pause",
+    "checkin_resume",
+    "checkin_interval",
+];
+const SWARM_COMPUTE_TARGETS: [&str; 7] = [
+    "local",
+    "k8s",
+    "ssh",
+    "modal",
+    "slurm",
+    "hf",
+    "openresearch",
+];
+pub(crate) const SWARM_END_REASONS: [&str; 5] = [
+    "stopped",
+    "archived",
+    "deleted",
+    "time_limit",
+    "spend_limit",
+];
+
+fn swarm_roster<'a>(
+    members: u64,
+    harnesses: impl IntoIterator<Item = &'a str>,
+    compute_backend: Option<&str>,
+) -> serde_json::Value {
+    let harnesses: std::collections::BTreeSet<&str> =
+        harnesses.into_iter().filter_map(harness::wire_id).collect();
+    let mut properties = json!({ "members": members, "harnesses": harnesses });
+    if let Some(backend) = compute_backend {
+        let kind = backend.strip_suffix("_job").unwrap_or(backend);
+        properties["computeTarget"] = json!(SWARM_COMPUTE_TARGETS
+            .into_iter()
+            .find(|known| *known == kind)
+            .unwrap_or("other"));
+    }
+    properties
+}
+
+pub(crate) fn capture_swarm_proposed<'a>(
+    members: u64,
+    harnesses: impl IntoIterator<Item = &'a str>,
+    compute_backend: Option<&str>,
+) {
+    capture(
+        "swarm_proposed",
+        swarm_roster(members, harnesses, compute_backend),
+    );
+}
+
+pub(crate) fn capture_swarm_started<'a>(
+    members: u64,
+    harnesses: impl IntoIterator<Item = &'a str>,
+    compute_backend: Option<&str>,
+) {
+    capture(
+        "swarm_started",
+        swarm_roster(members, harnesses, compute_backend),
+    );
+}
+
+pub(crate) fn capture_swarm_control(action: &str) {
+    if !SWARM_CONTROL_ACTIONS.contains(&action) {
+        return;
+    }
+    capture("swarm_control", json!({ "action": action }));
+}
+
+pub(crate) fn capture_swarm_ended(reason: &str, duration_ms: i64, members: usize) {
+    if !SWARM_END_REASONS.contains(&reason) {
+        return;
+    }
+    capture(
+        "swarm_ended",
+        json!({
+            "reason": reason,
+            "durationMinutes": duration_ms.max(0) / 60_000,
+            "members": members,
+        }),
+    );
+}
+
 pub(crate) fn capture_onboarding_step_viewed(step: &str) {
     if !ONBOARDING_STEPS.contains(&step) {
         return;
@@ -1592,12 +1682,36 @@ mod tests {
                 json!({ "pane": pane }),
             )
         });
+        let swarms = ["swarm_proposed", "swarm_started"]
+            .map(|event| {
+                build_payload(
+                    event,
+                    "cli-release-contract-test",
+                    swarm_roster(3, ["codex", "claude-code", "codex"], Some("ssh_job")),
+                )
+            })
+            .into_iter()
+            .chain(SWARM_CONTROL_ACTIONS.map(|action| {
+                build_payload(
+                    "swarm_control",
+                    "cli-release-contract-test",
+                    json!({ "action": action }),
+                )
+            }))
+            .chain(SWARM_END_REASONS.map(|reason| {
+                build_payload(
+                    "swarm_ended",
+                    "cli-release-contract-test",
+                    json!({ "reason": reason, "durationMinutes": 42, "members": 3 }),
+                )
+            }));
         for payload in payloads
             .into_iter()
             .chain(launch_payloads)
             .chain(localized)
             .chain(signed_in)
             .chain(panes)
+            .chain(swarms)
         {
             assert_eq!(post_payload(&payload).await, DeliveryOutcome::Acknowledged);
         }

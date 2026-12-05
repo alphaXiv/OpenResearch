@@ -67,7 +67,6 @@ export interface Project {
   runCommand?: string | null;
   paperId?: string | null;
   icon?: ProjectIcon;
-  proposal?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -665,9 +664,9 @@ export type RemoteSessionStatus =
   | "connecting"
   | "needsInstall"
   | "needsUpdate"
+  | "needsLocalUpdate"
   | "applying"
   | "connected"
-  | "updating"
   | "restarting"
   | "reconnecting"
   | "disconnected";
@@ -685,14 +684,12 @@ export interface RemoteSessionInfo {
   status: RemoteSessionStatus;
   version: string | null;
   buildId: string | null;
-  dashboardProtocol: number | null;
   gatewayUrl: string;
   error: string | null;
   repairCommand: string | null;
   installPaths: RemoteInstallPaths | null;
   uiPreferences: { theme: string | null; locale: string | null };
   canStartNewHost: boolean;
-  updateAvailable: boolean;
 }
 
 export type BuildChannel = "production" | "development";
@@ -1726,7 +1723,8 @@ export interface ChatSession {
   awaitingInput?: boolean;
   id: string;
   projectId: string;
-  pendingProject?: { name: string; path: string; proposal?: string | null; requestedAt?: number } | null;
+  pendingProject?: { name: string; path: string; requestedAt?: number } | null;
+  suggestedProjectName?: string | null;
   harness: HarnessId;
   profile?: string | null;
   harnessName?: string | null;
@@ -2231,7 +2229,7 @@ export function createApi(
   const createScratchProject = () =>
     post<{ project: Project }>("/api/projects/scratch", {}).then((r) => r.project);
 
-  const moveChatToProject = (sessionId: string, body: { name: string; path: string; project?: string; scratch?: boolean; proposal?: string }) =>
+  const moveChatToProject = (sessionId: string, body: { name: string; path: string; project?: string; scratch?: boolean }) =>
     post<{ pending: true } | { pending: false; project: Project }>(`/api/chat/sessions/${sessionId}/project`, body);
 
   const cancelChatProjectMove = (sessionId: string, requestedAt?: number) =>
@@ -2584,8 +2582,8 @@ export function createApi(
   const listRemoteHosts = (signal?: AbortSignal) =>
     get<{ hosts: SshHost[] }>("/api/remote/hosts", signal).then((r) => r.hosts);
 
-  const addRemoteHost = (command: string) =>
-    post<{ host: string }>("/api/remote/hosts", { command }).then((r) => r.host);
+  const addRemoteHost = (command: string, keepMatched: boolean) =>
+    post<{ host: string }>("/api/remote/hosts", { command, keepMatched }).then((r) => r.host);
 
   const updateRemoteHost = (host: string, command: string) =>
     writeResponse(`/api/remote/hosts/${encodeURIComponent(host)}`, {

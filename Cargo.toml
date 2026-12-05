@@ -101,7 +101,7 @@ urlencoding = "2"
 # Parses openresearch: links (src/commands/app.rs); already in the tree via reqwest.
 url = "2"
 httpdate = "1"
-uuid = { version = "1", features = ["v4"] }
+uuid = { version = "1", features = ["v4", "v5"] }
 semver = "1"
 fd-lock = "4"
 # Splits a pasted `ssh …` command (src/jobs/ssh/hosts.rs); already in the tree via portable-pty.

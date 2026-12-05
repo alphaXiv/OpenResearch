@@ -71,7 +71,23 @@ test('starting a swarm compacts the planning chat into a fresh Director session 
     .toBe(true)
 
   await api(`/api/swarms/${swarm.id}/checkin`, { action: 'now' })
-  await expect(page.getByText('DIRECTOR_CHECKIN_OK')).toBeVisible({ timeout: 30_000 })
+  await expect
+    .poll(
+      async () => {
+        const { messages } = await api<{ messages: { completedAt?: number | null; parts: { text?: string }[] }[] }>(
+          `/api/chat/sessions/${planningSessionId}/messages`,
+        )
+        return messages.some((m) => m.completedAt != null && m.parts.some((p) => p.text?.includes('DIRECTOR_CHECKIN_OK')))
+      },
+      { message: 'Director answers the check-in', timeout: 30_000 },
+    )
+    .toBe(true)
+  await expect(page.locator('.turn-work-content').getByText('DIRECTOR_CHECKIN_OK')).toBeVisible()
+
+  agent.script('Manual check-in requested by the user.', [{ say: 'DIRECTOR_SECOND_CHECKIN_OK' }])
+  await api(`/api/swarms/${swarm.id}/checkin`, { action: 'now' })
+  await expect(page.locator('.turn-work-content').getByText('DIRECTOR_SECOND_CHECKIN_OK')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText('DIRECTOR_CHECKIN_OK', { exact: true })).toBeHidden()
 
   const { messages } = await api<{
     messages: { parts: { type?: string; state?: { status?: string; output?: string } }[] }[]
@@ -145,5 +161,16 @@ test('starting a swarm while the planning reply is still running defers the Dire
     .toBe(true)
 
   await api(`/api/swarms/${swarm.id}/checkin`, { action: 'now' })
-  await expect(page.getByText('DEFERRED_DIRECTOR_OK')).toBeVisible({ timeout: 30_000 })
+  await expect
+    .poll(
+      async () => {
+        const { messages } = await api<{ messages: { completedAt?: number | null; parts: { text?: string }[] }[] }>(
+          `/api/chat/sessions/${planningSessionId}/messages`,
+        )
+        return messages.some((m) => m.completedAt != null && m.parts.some((p) => p.text?.includes('DEFERRED_DIRECTOR_OK')))
+      },
+      { message: 'Director answers the check-in', timeout: 30_000 },
+    )
+    .toBe(true)
+  await expect(page.locator('.turn-work-content').getByText('DEFERRED_DIRECTOR_OK')).toBeVisible()
 })

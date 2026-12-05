@@ -165,11 +165,9 @@ fn plural(count: usize, singular: &str, plural: &str) -> String {
 fn project_state_md(project: &LocalProject, state: &ProjectState) -> String {
     if project.is_scratch() {
         return "This chat has **no project** yet: OpenResearch keeps its repository in a \
-                temporary folder of its own, and deleting the chat deletes it. When the work \
-                is worth keeping, or the user asks to make it a project, run \
-                `orx project create --name \"<name>\"` (add `--path <folder>` for a folder \
-                other than `~/OpenResearch/<name>`). The user reviews the name and folder in \
-                the chat and creates it; the repository then moves there with your commits, \
+                temporary folder of its own, and deleting the chat deletes it. The user \
+                decides when the work is worth keeping and saves it as a project from the \
+                chat; the repository then moves to the folder they choose with your commits, \
                 and this chat continues in that project with its worktree as it was."
             .to_string();
     }

@@ -1,10 +1,10 @@
 import { useContext, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { FolderPlus, X } from "lucide-react";
+import { X } from "lucide-react";
 
 import type { ChatSession, Project } from "../api";
 import type { DialogContentProps } from "../dialog";
-import { autoDir, ltr } from "../i18n";
+import { autoDir } from "../i18n";
 import { m } from "../paraglide/messages.js";
 import { mutMoveChatToProject } from "../queries/projects";
 import { useWorkspace, type Workspace } from "../workspace";
@@ -12,32 +12,18 @@ import { WorkspaceDomContext } from "../WorkspaceDom";
 import { defaultProjectPath, useDebouncedValue } from "./NewProjectForm";
 import { Button, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, IconButton, Input, Spinner, Tooltip, showAlert } from "./ui";
 
-export type ProjectProposal = { name: string; path: string };
-
 export const projectLabel = (project: Pick<Project, "name" | "unnamed">) => project.unnamed ? m.projects_home_new_project() : project.name;
 
-export function projectProposal(argv: readonly string[] | null): ProjectProposal | null {
-  if (argv?.[0] !== "project" || argv[1] !== "create") return null;
-  const flag = (name: string) => {
-    const index = argv.findIndex((token) => token === name || token.startsWith(`${name}=`));
-    if (index < 0) return undefined;
-    return argv[index].startsWith(`${name}=`) ? argv[index].slice(name.length + 1) : argv[index + 1];
-  };
-  const name = flag("--name")?.trim();
-  if (!name) return null;
-  return { name, path: flag("--path")?.trim() || defaultProjectPath(name) };
-}
-
-function CreateProjectDialog({ confirm, cancel, cancelable, isDisabled, isPending, errorMessage, initial, title, description }: DialogContentProps<ProjectProposal> & {
-  initial?: Partial<ProjectProposal>;
+function CreateProjectDialog({ confirm, cancel, cancelable, isDisabled, isPending, errorMessage, initialName, title, description }: DialogContentProps<{ name: string; path: string }> & {
+  initialName?: string;
   title: string;
   description: string;
 }) {
   const { id: elementId } = useContext(WorkspaceDomContext);
   const { getProjectPathStatusQuery } = useWorkspace().queries;
 
-  const [name, setName] = useState(initial?.name ?? "");
-  const [typedPath, setTypedPath] = useState(initial?.path ?? null);
+  const [name, setName] = useState(initialName ?? "");
+  const [typedPath, setTypedPath] = useState<string | null>(null);
   const path = typedPath ?? defaultProjectPath(name);
 
   const checkedPath = useDebouncedValue(path.trim(), 200);
@@ -87,16 +73,16 @@ function CreateProjectDialog({ confirm, cancel, cancelable, isDisabled, isPendin
   );
 }
 
-export function showCreateProject(workspace: Workspace, project: Project, session: Pick<ChatSession, "id">, proposal?: ProjectProposal & { id: string }) {
+export function showCreateProject(workspace: Workspace, project: Project, session: Pick<ChatSession, "id" | "suggestedProjectName">) {
   workspace.dialogs.showCustomDialog({
     component: CreateProjectDialog,
     props: {
-      initial: proposal ?? (project.scratch && !project.unnamed ? { name: project.name } : undefined),
+      initialName: !project.scratch ? undefined : project.unnamed ? session.suggestedProjectName ?? undefined : project.name,
       title: project.scratch ? m.create_project_title() : m.create_project_move_title(),
       description: project.scratch ? m.create_project_folder_description() : m.create_project_split_description({ project: autoDir(project.name) }),
     },
     onConfirm: async ({ name, path }) => {
-      await mutMoveChatToProject.runAsHeadlessPromise(workspace, session.id, { name, path, project: project.id, scratch: project.scratch, proposal: proposal?.id ?? "" }, {});
+      await mutMoveChatToProject.runAsHeadlessPromise(workspace, session.id, { name, path, project: project.id, scratch: project.scratch }, {});
     },
     onCancel: "close",
   });
@@ -115,31 +101,5 @@ export function PendingProjectMove({ session }: { session: ChatSession }) {
         </IconButton>
       </Tooltip>
     </span>
-  );
-}
-
-export function ProjectProposalCard({ id, proposal, proposedAt, project, session }: {
-  id: string;
-  proposal: ProjectProposal;
-  proposedAt: number;
-  project: Project | undefined;
-  session: ChatSession | undefined;
-}) {
-  const workspace = useWorkspace();
-  const madeSince = project && !project.scratch && project.createdAt >= proposedAt;
-  const created = madeSince && (project.proposal == null || project.proposal === id);
-  const pending = session?.pendingProject;
-  const waiting = pending && (pending.proposal == null || pending.proposal === id);
-  return (
-    <div className="flex w-full items-start gap-3 rounded-lg border border-border bg-background px-3 py-2.5">
-      <span className="flex h-6 shrink-0 items-center text-subtext"><FolderPlus size={16} aria-hidden="true" /></span>
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="truncate text-base font-medium text-text">{autoDir(created ? project.name : proposal.name)}</span>
-        <span className="truncate text-sm text-subtext" dir="ltr">{ltr(created ? project.path : proposal.path)}</span>
-      </span>
-      {madeSince ? <span className="flex h-6 shrink-0 items-center text-sm text-subtext">{created ? m.create_project_created() : m.create_project_not_created()}</span>
-        : waiting ? <PendingProjectMove session={session} />
-          : project && session && <Button size="small" className="shrink-0" onClick={() => showCreateProject(workspace, project, session, { ...proposal, id })}>{m.create_project_review()}</Button>}
-    </div>
   );
 }

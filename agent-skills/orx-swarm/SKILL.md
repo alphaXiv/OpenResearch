@@ -12,6 +12,19 @@ the user launches the swarm, this chat compacts its planning context and boots a
 fresh **Director** session loaded with `orx-swarm-director` to run the live
 swarm autonomously.
 
+## Ask before you prepare
+
+Preparing a swarm reads the tree, may build and commit a baseline harness, and
+checks models and compute. Unless the user asked for a swarm or ran `/swarm`,
+first ask whether they want one, and do none of the preparation below until
+they say yes. Ask with your question tool, which shows the user a card (if you
+have none, ask in one message and end your turn). Say what makes a swarm worth
+it for this work, say that nothing starts until they click **Start swarm**, and
+offer **Set up a swarm** and **Keep going here**.
+
+On **Keep going here**, carry on with the tree yourself and do not offer again
+unless the user raises it or the work changes materially.
+
 ## Before calling `propose_swarm`
 
 1. **Ground in the project.** Read the experiment tree (`orx project view`),

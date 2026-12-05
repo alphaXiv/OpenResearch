@@ -48,7 +48,7 @@ export const test = base.extend<{ launchOrx: (options?: { ownBuild?: boolean; ap
       const orx = await startOrx({ agent, outside })
       await orx.onboard()
       await use(orx)
-      await orx.stop()
+      await orx.close()
       if (!process.env.ORX_E2E_KEEP) rmSync(orx.root, { recursive: true, force: true })
     },
     { scope: 'worker', timeout: 60_000 },
@@ -63,7 +63,7 @@ export const test = base.extend<{ launchOrx: (options?: { ownBuild?: boolean; ap
       return orx
     })
     for (const orx of launched) {
-      await orx.stop()
+      await orx.close()
       await info.attach('launched orx.log', { path: orx.log })
       if (size(orx.agentLog)) await info.attach('launched agent.log', { path: orx.agentLog })
       if (!process.env.ORX_E2E_KEEP && info.status === info.expectedStatus) rmSync(orx.root, { recursive: true, force: true })

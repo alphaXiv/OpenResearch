@@ -827,6 +827,27 @@ impl Store {
         Ok(n > 0)
     }
 
+    pub fn suggested_project_name(&self, id: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT suggested_project_name FROM chat_sessions WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
+    pub fn set_suggested_project_name(&self, id: &str, name: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE chat_sessions SET suggested_project_name = ?2 \
+             WHERE id = ?1 AND suggested_project_name IS NULL",
+            params![id, name],
+        )?;
+        Ok(())
+    }
+
     pub fn touch_chat_session(&self, id: &str) -> Result<()> {
         self.conn.execute(
             "UPDATE chat_sessions SET updated_at = ?2 WHERE id = ?1",

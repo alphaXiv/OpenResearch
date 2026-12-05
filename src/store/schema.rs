@@ -724,6 +724,7 @@ impl Store {
             "ALTER TABLE ui_state ADD COLUMN opencode_free_models INTEGER NOT NULL DEFAULT 1",
             "ALTER TABLE ui_state ADD COLUMN opencode_review_model TEXT",
             "ALTER TABLE chat_sessions ADD COLUMN profile_id TEXT",
+            "ALTER TABLE chat_sessions ADD COLUMN suggested_project_name TEXT",
             "ALTER TABLE ui_state ADD COLUMN preferred_profile TEXT",
             "ALTER TABLE ui_state ADD COLUMN favorite_models TEXT",
             "ALTER TABLE ui_state ADD COLUMN hidden_models TEXT",

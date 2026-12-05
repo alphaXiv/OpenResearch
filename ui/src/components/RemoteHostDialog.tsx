@@ -3,7 +3,7 @@ import { WorkspaceDomContext } from "../WorkspaceDom";
 import { useMachines } from "../machineSelection";
 import { useWorkspace, WorkspaceContext, type Workspace } from "../workspace";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, CircleArrowUp, Server, Trash2, X } from "lucide-react";
+import { ArrowLeft, Server, Trash2, X } from "lucide-react";
 
 import type { RemoteSessionInfo, RuntimeInfo, SshHost, SshPreflight } from "../api";
 import { createDialogs, type DialogContentProps } from "../dialog";
@@ -48,7 +48,7 @@ export function sshAddress(host: SshHost): string | null {
 
 export function sessionNeedsSetup(session: RemoteSessionInfo | null): boolean {
   if (!session) return false;
-  if (session.status === "needsInstall" || session.status === "needsUpdate") return true;
+  if (session.status === "needsInstall" || session.status === "needsUpdate" || session.status === "needsLocalUpdate") return true;
   return session.status === "disconnected" && !session.canStartNewHost && (session.error !== null || session.repairCommand !== null);
 }
 
@@ -69,13 +69,7 @@ type ComputeCheck =
 function hostRowStatus(session: RemoteSessionInfo | null) {
   if (!session) return null;
   if (session.status === "connected") {
-    if (session.updateAvailable) {
-      return { tone: "info" as const, live: false, stale: false, label: m.remote_machine_update_available() };
-    }
     return { tone: "success" as const, live: false, stale: false, label: m.remote_machine_connected() };
-  }
-  if (session.status === "updating") {
-    return { tone: "info" as const, live: true, stale: false, label: m.remote_machine_updating() };
   }
   if (["connecting", "reconnecting", "applying", "restarting"].includes(session.status)) {
     return { tone: "info" as const, live: true, stale: false, label: m.remote_machine_connecting() };
@@ -168,13 +162,14 @@ function RemoteHostDialog({
   const [step, setStep] = useState<Step>(() => {
     if (!initialHost) return "host";
     const existing = sessions.find((entry) => entry.host === initialHost);
-    return existing && usable(existing.status) && !existing.updateAvailable ? "agents" : "connect";
+    return existing && usable(existing.status) ? "agents" : "connect";
   });
   const [selectedHost, setSelectedHost] = useState<string | null>(initialHost ?? null);
   const [typed, setTyped] = useState<string | null>(null);
   const [viaUse, setViaUse] = useState(false);
   const [useAgents, setUseAgents] = useState(!forCompute);
   const [useCompute, setUseCompute] = useState(forCompute);
+  const [keepMatched, setKeepMatched] = useState(true);
   const [agentsWereAdded, setAgentsWereAdded] = useState<boolean | null>(null);
   const [computeCheck, setComputeCheck] = useState<ComputeCheck | null>(null);
   const [command, setCommand] = useState("");
@@ -268,7 +263,7 @@ function RemoteHostDialog({
     setSelectedHost(host);
     const existing = sessionByHost.get(host) ?? null;
     setLatestSession(existing);
-    if (existing && usable(existing.status) && !existing.updateAvailable && machines.machines.some((entry) => entry.id === existing.id)) {
+    if (existing && usable(existing.status) && machines.machines.some((entry) => entry.id === existing.id)) {
       setStep("agents");
       return;
     }
@@ -308,7 +303,7 @@ function RemoteHostDialog({
     try {
       let host = selectedHost;
       if (useAgents && !savedAsMachine) {
-        host = await mutAddRemoteHost.runAsHeadlessPromise(owner, input, {});
+        host = await mutAddRemoteHost.runAsHeadlessPromise(owner, { command: input, keepMatched }, {});
         setOnboarding(true);
       }
       if (useCompute && !savedForCompute) {
@@ -467,7 +462,7 @@ function RemoteHostDialog({
                     return (
                       <li key={host.host} className="group flex items-center gap-1 ps-1">
                         {session && machine && usable(session.status) ? (
-                          <MachineIconButton key={`${session.version} ${session.buildId}`} workspace={machine.workspace} owner={owner} session={session} host={name} size="md" fallback={serverTile} />
+                          <MachineIconButton key={`${session.version} ${session.buildId}`} workspace={machine.workspace} host={name} size="md" fallback={serverTile} />
                         ) : (
                           <Tooltip content={m.remote_icon_connect_first()} className="shrink-0">{serverTile}</Tooltip>
                         )}
@@ -537,6 +532,21 @@ function RemoteHostDialog({
                 </span>
               </label>
             ))}
+            {useAgents && !savedAsMachine && (
+              <label className={cn("flex items-start gap-3 rounded-lg border border-border px-4 py-3", busy ? "cursor-default" : "cursor-pointer hover:bg-surface")}>
+                <input
+                  type="checkbox"
+                  checked={keepMatched}
+                  disabled={busy}
+                  onChange={(event) => setKeepMatched(event.target.checked)}
+                  className="mt-0.75 size-4 shrink-0 cursor-pointer accent-primary disabled:cursor-default"
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-medium text-text">{m.remote_keep_matched()}</span>
+                  <span className="mt-0.5 block text-sm text-subtext">{m.remote_keep_matched_detail()}</span>
+                </span>
+              </label>
+            )}
             {addError && <p role="alert" className="mt-3 mb-0 text-sm text-accent-red">{addError}</p>}
           </div>
         )}
@@ -639,8 +649,6 @@ function RemoteHostDialog({
                 <MachineIconButton
                   key={`${liveSession.version} ${liveSession.buildId}`}
                   workspace={remoteMachine.workspace}
-                  owner={owner}
-                  session={liveSession}
                   host={machines.machineName(selectedHost)}
                   size="lg"
                   fallback={<AgentIconTile icon={BRAND_ICON} brand={(size) => <Server size={size} aria-hidden="true" />} size="lg" />}
@@ -651,12 +659,6 @@ function RemoteHostDialog({
                     <StatusIndicator tone="success" className="text-xs text-subtext">
                       {m.remote_machine_connected()}
                     </StatusIndicator>
-                    {liveSession.updateAvailable && (
-                      <span className="inline-flex items-center gap-1 text-xs text-accent-blue">
-                        <CircleArrowUp size={12} aria-hidden="true" />
-                        {m.remote_machine_update_available()}
-                      </span>
-                    )}
                   </div>
                   <p className="mt-0.5 mb-0 truncate text-xs text-subtext" dir="ltr">
                     {address}
