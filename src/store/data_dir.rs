@@ -1,0 +1,259 @@
+use super::*;
+
+pub fn data_dir() -> PathBuf {
+    if let Some(dir) = data_dir_override() {
+        return dir;
+    }
+    if let Some(dir) = crate::config::settings_data_dir() {
+        return dir;
+    }
+    xdg_default_data_dir()
+}
+
+fn data_dir_override() -> Option<PathBuf> {
+    crate::config::env_path("ORX_DATA_DIR")
+}
+
+fn xdg_default_data_dir() -> PathBuf {
+    let base = crate::config::env_path("XDG_DATA_HOME").unwrap_or_else(|| {
+        crate::config::home_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join(".local")
+            .join("share")
+    });
+    base.join("openresearch")
+}
+
+pub fn default_data_dir() -> PathBuf {
+    if let Some(dir) = data_dir_override() {
+        return dir;
+    }
+    xdg_default_data_dir()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DataDirSource {
+    Env,
+    Config,
+    Xdg,
+    Default,
+}
+
+pub fn data_dir_source() -> DataDirSource {
+    if data_dir_override().is_some() {
+        return DataDirSource::Env;
+    }
+    if crate::config::settings_data_dir().is_some() {
+        return DataDirSource::Config;
+    }
+    if crate::config::env_path("XDG_DATA_HOME").is_some() {
+        return DataDirSource::Xdg;
+    }
+    DataDirSource::Default
+}
+
+pub(crate) fn open_lifecycle_lock() -> Result<fd_lock::RwLock<std::fs::File>> {
+    open_lifecycle_lock_in(&crate::config::config_dir())
+}
+
+/// The legacy `orx.lifecycle.lock` stays a hard link to this lock, so binaries that know only
+/// that path contend on the same file.
+pub(crate) fn open_lifecycle_lock_in(config_dir: &Path) -> Result<fd_lock::RwLock<std::fs::File>> {
+    let path = lifecycle_lock_path_in(config_dir);
+    let legacy = config_dir.join("orx.lifecycle.lock");
+    if !path.exists() {
+        drop(open_lifecycle_lock_at(&legacy)?);
+        if std::fs::create_dir_all(path.parent().unwrap()).is_err() {
+            return open_lifecycle_lock_at(&legacy);
+        }
+        match std::fs::hard_link(&legacy, &path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(_) => return open_lifecycle_lock_at(&legacy),
+        }
+    }
+    if !same_file::is_same_file(&legacy, &path)? {
+        return Err(anyhow!(
+            "Lifecycle lock paths differ; refusing to run without a shared lock"
+        ));
+    }
+    open_lifecycle_lock_at(&path)
+}
+
+pub(crate) fn lifecycle_lock_path_in(config_dir: &Path) -> PathBuf {
+    config_dir.join("locks/orx.lifecycle.lock")
+}
+
+pub(crate) fn open_lifecycle_lock_at(
+    path: &std::path::Path,
+) -> Result<fd_lock::RwLock<std::fs::File>> {
+    if let Some(parent) = path.parent() {
+        crate::paths::create_dir_all(parent)?;
+    }
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)
+        .with_context(|| format!("Could not open {}", path.display()))?;
+    Ok(fd_lock::RwLock::new(file))
+}
+
+fn data_dir_move_lock_path() -> PathBuf {
+    crate::config::config_dir().join("orx.data-dir-move.lock")
+}
+
+pub(crate) struct DataDirMoveLock {
+    release: Option<std::sync::mpsc::Sender<()>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for DataDirMoveLock {
+    fn drop(&mut self) {
+        self.release.take();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn acquire_data_dir_lock(path: PathBuf, exclusive: bool) -> Result<DataDirMoveLock> {
+    let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let thread = std::thread::spawn(move || {
+        let result = (|| -> Result<()> {
+            let mut lock = open_lifecycle_lock_at(&path)?;
+            let wait = || -> Result<()> {
+                ready_tx
+                    .send(Ok(()))
+                    .map_err(|_| anyhow!("data-directory move lock receiver closed"))?;
+                let _ = release_rx.recv();
+                Ok(())
+            };
+            if exclusive {
+                let _guard = lock.try_write()?;
+                wait()
+            } else {
+                let _guard = lock.try_read()?;
+                wait()
+            }
+        })();
+        if let Err(error) = result {
+            let _ = ready_tx.send(Err(error.to_string()));
+        }
+    });
+    match ready_rx.recv() {
+        Ok(Ok(())) => Ok(DataDirMoveLock {
+            release: Some(release_tx),
+            thread: Some(thread),
+        }),
+        Ok(Err(error)) => {
+            let _ = thread.join();
+            Err(anyhow!(error))
+        }
+        Err(_) => {
+            let _ = thread.join();
+            Err(anyhow!("data-directory move lock thread exited"))
+        }
+    }
+}
+
+pub(crate) fn acquire_data_dir_move_lock() -> Result<DataDirMoveLock> {
+    acquire_data_dir_lock(data_dir_move_lock_path(), true)
+}
+
+pub(crate) fn acquire_data_dir_read_lock() -> Result<DataDirMoveLock> {
+    acquire_data_dir_lock(data_dir_move_lock_path(), false)
+}
+
+impl Store {
+    pub(crate) fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
+
+    pub(crate) fn relocate_project_paths(&self, paths: &[(String, String)]) -> Result<()> {
+        let tx = self.begin()?;
+        for (old, new) in paths {
+            tx.execute(
+                "UPDATE local_projects SET repo_path = ?2 WHERE repo_path = ?1",
+                params![old, new],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn claim_data_dir_move(&self, token: &str, held: &[String]) -> Result<bool> {
+        expire_turn_leases(&self.conn, held)?;
+        self.clear_stale_data_dir_move_lease()?;
+        let claimed = self.conn.execute(
+            "INSERT OR IGNORE INTO data_dir_move_lease (id, claim_token, heartbeat_at)
+             SELECT 1, ?1, ?2
+             WHERE NOT EXISTS (SELECT 1 FROM chat_turn_leases)",
+            params![token, now_ms()],
+        )?;
+        Ok(claimed == 1)
+    }
+
+    pub(super) fn clear_stale_data_dir_move_lease(&self) -> Result<()> {
+        let token = self
+            .conn
+            .query_row(
+                "SELECT claim_token FROM data_dir_move_lease WHERE id = 1",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?;
+        let Some(token) = token else {
+            return Ok(());
+        };
+        let lock = open_lifecycle_lock_at(&data_dir_move_lock_path())?;
+        match lock.try_read() {
+            Ok(_guard) => {
+                self.conn.execute(
+                    "DELETE FROM data_dir_move_lease WHERE id = 1 AND claim_token = ?1",
+                    params![token],
+                )?;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(error) => return Err(error.into()),
+        }
+        Ok(())
+    }
+
+    pub fn release_data_dir_move(&self, token: &str) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM data_dir_move_lease WHERE id = 1 AND claim_token = ?1",
+            params![token],
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn data_dir_move_claimed(&self) -> Result<bool> {
+        self.clear_stale_data_dir_move_lease()?;
+        self.data_dir_move_lease_exists()
+    }
+
+    fn data_dir_move_lease_exists(&self) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM data_dir_move_lease WHERE id = 1)",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub(super) fn hold_off_data_dir_move(&self) -> Result<Option<crate::file_lock::FileLock>> {
+        if self.data_dir_move_claimed()? {
+            return Ok(None);
+        }
+        let hold = open_lifecycle_lock_at(&data_dir_move_lock_path())?.into_inner();
+        match hold.try_lock_shared() {
+            Ok(()) => {}
+            Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
+            Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
+        }
+        let hold = crate::file_lock::FileLock::new(hold);
+        Ok((!self.data_dir_move_lease_exists()?).then_some(hold))
+    }
+}
