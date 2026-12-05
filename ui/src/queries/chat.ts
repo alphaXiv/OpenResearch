@@ -46,6 +46,12 @@ export function createChatQueries(
     staleTime: 0,
   });
 
+  const getChatSessionQuery = (sessionId: string) => queryOptions({
+    queryKey: workspaceKey("getChatSession", sessionId),
+    queryFn: () => api.getChatSession(sessionId),
+    staleTime: 30_000,
+  });
+
   const listAllChatSessionsQuery = () => queryOptions({
     queryKey: workspaceKey("listAllChatSessions"),
     queryFn: async ({ signal }) =>
@@ -222,6 +228,7 @@ export function createChatQueries(
     getSessionExperimentsQuery,
     listNativeChatsQuery,
     listAllChatSessionsQuery,
+    getChatSessionQuery,
     chatSearchQuery,
     getChatMessagesQuery,
     refreshChatMessages,

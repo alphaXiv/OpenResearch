@@ -1,6 +1,6 @@
 import type { AlphaXivFolder, ChatPart } from "../api";
 import { isParentUpdate } from "../chatRendering";
-import type { ProjectProposal } from "../components/NoProject";
+import type { ProjectMoveProposal, ProjectProposal } from "../components/NoProject";
 import { autoDir, fmtNumber, ltr } from "../i18n";
 import type { OrxLitCall } from "../orxCommand";
 import { m } from "../paraglide/messages.js";
@@ -42,6 +42,7 @@ export interface ToolActivity {
   aside?: boolean;
   guide?: boolean;
   projectProposal?: ProjectProposal;
+  projectMoveProposal?: ProjectMoveProposal;
 }
 
 export function inputString(input: Record<string, unknown>, ...keys: string[]): string | null {

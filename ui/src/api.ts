@@ -1724,7 +1724,7 @@ export interface ChatSession {
   awaitingInput?: boolean;
   id: string;
   projectId: string;
-  pendingProject?: { name: string; path: string; proposal?: string | null; requestedAt?: number } | null;
+  pendingProject?: { name: string; path: string; proposal?: string | null; requestedAt?: number; target?: string | null } | null;
   harness: HarnessId;
   profile?: string | null;
   harnessName?: string | null;
@@ -2231,6 +2231,9 @@ export function createApi(
 
   const moveChatToProject = (sessionId: string, body: { name: string; path: string; project?: string; scratch?: boolean; proposal?: string }) =>
     post<{ pending: true } | { pending: false; project: Project }>(`/api/chat/sessions/${sessionId}/project`, body);
+
+  const joinChatProject = (sessionId: string, body: { target: string; project?: string; scratch?: boolean; proposal?: string }) =>
+    post<{ pending: true } | { pending: false; project: Project; renamed: { from: string; to: string }[] }>(`/api/chat/sessions/${sessionId}/join`, body);
 
   const cancelChatProjectMove = (sessionId: string, requestedAt?: number) =>
     writeResponse(`/api/chat/sessions/${sessionId}/project${requestedAt == null ? "" : `?requestedAt=${requestedAt}`}`, { method: "DELETE" }).then(async (r) => {
@@ -3308,6 +3311,7 @@ export function createApi(
     updateProject,
     createScratchProject,
     moveChatToProject,
+    joinChatProject,
     cancelChatProjectMove,
     prewarmStarterPrompts,
     getProjectStarterPrompts,

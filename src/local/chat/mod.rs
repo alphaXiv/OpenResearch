@@ -1311,6 +1311,7 @@ pub fn session_json_with(store: Option<&Store>, s: &StoredChatSession, busy: boo
                 "path": waiting.path,
                 "proposal": waiting.proposal,
                 "requestedAt": waiting.requested_at,
+                "target": waiting.target,
             })
         });
     let swarm_id = store.and_then(|store| {

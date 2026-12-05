@@ -1651,6 +1651,7 @@ impl Store {
             "ALTER TABLE local_projects ADD COLUMN proposal_id TEXT",
             "ALTER TABLE chat_project_moves ADD COLUMN proposal_id TEXT",
             "ALTER TABLE chat_project_moves ADD COLUMN scratch INTEGER",
+            "ALTER TABLE chat_project_moves ADD COLUMN target_project_id TEXT",
             "ALTER TABLE local_experiments ADD COLUMN chat_session_id TEXT",
             "ALTER TABLE local_experiments ADD COLUMN archived INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE local_experiments ADD COLUMN run_monitor_json TEXT",
@@ -4760,6 +4761,7 @@ impl Store {
         path: &str,
         proposal: Option<&str>,
         scratch: Option<bool>,
+        target: Option<&str>,
     ) -> Result<i64> {
         use std::sync::atomic::{AtomicI64, Ordering};
         static LAST: AtomicI64 = AtomicI64::new(0);
@@ -4774,9 +4776,9 @@ impl Store {
             }
         };
         self.conn.execute(
-            "INSERT OR REPLACE INTO chat_project_moves (session_id, name, path, requested_at, proposal_id, scratch)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![session_id, name, path, requested_at, proposal, scratch],
+            "INSERT OR REPLACE INTO chat_project_moves (session_id, name, path, requested_at, proposal_id, scratch, target_project_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![session_id, name, path, requested_at, proposal, scratch, target],
         )?;
         Ok(requested_at)
     }
@@ -4796,11 +4798,15 @@ impl Store {
     }
 
     fn project_move_cols(&self) -> Result<&'static str> {
-        Ok(if self.has_column("chat_project_moves", "scratch")? {
-            "proposal_id, requested_at, scratch"
-        } else {
-            "NULL, requested_at, NULL"
-        })
+        Ok(
+            if self.has_column("chat_project_moves", "target_project_id")? {
+                "proposal_id, requested_at, scratch, target_project_id"
+            } else if self.has_column("chat_project_moves", "scratch")? {
+                "proposal_id, requested_at, scratch, NULL"
+            } else {
+                "NULL, requested_at, NULL, NULL"
+            },
+        )
     }
 
     pub fn chat_project_move_sessions(&self) -> Result<Vec<String>> {
@@ -4818,7 +4824,7 @@ impl Store {
     ) -> Result<Option<ChatProjectMove>> {
         let mut stmt = self.conn.prepare(
             "DELETE FROM chat_project_moves WHERE session_id = ?1 AND (?2 IS NULL OR requested_at = ?2)
-             RETURNING name, path, proposal_id, requested_at, scratch",
+             RETURNING name, path, proposal_id, requested_at, scratch, target_project_id",
         )?;
         let rows = stmt
             .query_map(params![session_id, requested_at], ChatProjectMove::from_row)?
@@ -4833,12 +4839,14 @@ impl Store {
     ) -> Result<()> {
         let tx = self.begin_immediate()?;
         insert_local_project(&tx, p)?;
-        for id in session_ids {
-            tx.execute(
-                "UPDATE chat_sessions SET project_id = ?2 WHERE id = ?1",
-                params![id, p.id],
-            )?;
-        }
+        move_chats(&tx, &p.id, session_ids)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn move_chats_to_project(&self, project_id: &str, session_ids: &[String]) -> Result<()> {
+        let tx = self.begin_immediate()?;
+        move_chats(&tx, project_id, session_ids)?;
         tx.commit()?;
         Ok(())
     }
@@ -6314,6 +6322,7 @@ pub struct ChatProjectMove {
     pub proposal: Option<String>,
     pub requested_at: i64,
     pub scratch: Option<bool>,
+    pub target: Option<String>,
 }
 
 impl ChatProjectMove {
@@ -6324,8 +6333,23 @@ impl ChatProjectMove {
             proposal: row.get(2)?,
             requested_at: row.get(3)?,
             scratch: row.get(4)?,
+            target: row.get(5)?,
         })
     }
+}
+
+fn move_chats(
+    tx: &rusqlite::Transaction<'_>,
+    project_id: &str,
+    session_ids: &[String],
+) -> Result<()> {
+    for id in session_ids {
+        tx.execute(
+            "UPDATE chat_sessions SET project_id = ?2 WHERE id = ?1",
+            params![id, project_id],
+        )?;
+    }
+    Ok(())
 }
 
 pub struct StoredChatShownRun {

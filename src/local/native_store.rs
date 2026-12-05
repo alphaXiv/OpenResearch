@@ -1091,10 +1091,16 @@ pub(crate) fn create_symlink(source: &Path, destination: &Path) -> std::io::Resu
 }
 
 pub(crate) fn copy_symlink(source: &Path, destination: &Path) -> std::io::Result<()> {
-    let target = std::fs::read_link(source)?;
-    #[cfg(unix)]
-    return std::os::unix::fs::symlink(target, destination);
-    #[cfg(windows)]
+    link_like(source, &std::fs::read_link(source)?, destination)
+}
+
+#[cfg(unix)]
+pub(crate) fn link_like(_: &Path, target: &Path, destination: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, destination)
+}
+
+#[cfg(windows)]
+pub(crate) fn link_like(source: &Path, target: &Path, destination: &Path) -> std::io::Result<()> {
     if source.metadata()?.is_dir() {
         std::os::windows::fs::symlink_dir(target, destination)
     } else {

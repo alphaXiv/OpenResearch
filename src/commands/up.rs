@@ -25,6 +25,7 @@ use crate::commands::remote_host::{DashboardLock, HostDescriptor, RemoteAuth};
 use crate::commands::up_remote::{self, RemoteSessionStatus};
 use crate::error::{anyhow, Context as _, Result};
 use crate::local;
+use crate::local::chat::project_move::ProjectHold;
 use crate::local::chat::ChatHost;
 use crate::local::is_terminal;
 use crate::local::opencode::AgentHost;
@@ -238,10 +239,13 @@ pub async fn run(args: UpArgs) -> Result<()> {
         let moving = state.data_dir_move_in_progress.clone();
         state
             .chat
-            .set_project_change_guard(Box::new(move |project| {
-                let change = lifecycle.begin_delete(project)?;
+            .set_project_change_guard(Box::new(move |project, hold| {
+                let change: Box<dyn Send> = match hold {
+                    ProjectHold::Change => Box::new(lifecycle.begin_delete(project)?),
+                    ProjectHold::Receive => Box::new(lifecycle.admit(project).ok()?),
+                };
                 let moving = moving.load(Ordering::SeqCst);
-                (!moving).then(|| Box::new(change) as Box<dyn Send>)
+                (!moving).then_some(change)
             }));
     }
     let recovered = tokio::task::spawn_blocking(|| match Store::open() {
@@ -1504,6 +1508,7 @@ fn router(
             "/api/chat/sessions/{id}/project",
             post(move_chat_to_project).delete(cancel_chat_project_move),
         )
+        .route("/api/chat/sessions/{id}/join", post(join_chat_project))
         .route(
             "/api/chat/sessions/{id}/compact",
             post(compact_chat_session),
@@ -2655,10 +2660,48 @@ async fn move_chat_to_project(
         )
         .await
         .map_err(bad_request)?;
-    Ok(Json(match moved {
-        Some(project) => json!({ "project": project_json(&project), "pending": false }),
+    Ok(Json(moved_json(moved)))
+}
+
+#[derive(Deserialize)]
+struct JoinProjectReq {
+    target: String,
+    project: Option<String>,
+    scratch: Option<bool>,
+    proposal: Option<String>,
+}
+
+async fn join_chat_project(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<JoinProjectReq>,
+) -> ApiResult {
+    reject_if_moving(&state)?;
+    let moved = state
+        .chat
+        .move_to_existing_project(
+            &id,
+            &req.target,
+            req.project.as_deref().zip(req.scratch),
+            req.proposal.as_deref(),
+        )
+        .await
+        .map_err(bad_request)?;
+    Ok(Json(moved_json(moved)))
+}
+
+fn moved_json(moved: Option<local::projects::Moved>) -> Value {
+    match moved {
+        Some(moved) => json!({
+            "project": project_json(&moved.project),
+            "pending": false,
+            "renamed": moved.renamed.iter().map(|(from, to)| json!({
+                "from": from.to_string_lossy(),
+                "to": to.to_string_lossy(),
+            })).collect::<Vec<_>>(),
+        }),
         None => json!({ "pending": true }),
-    }))
+    }
 }
 
 #[derive(Deserialize)]

@@ -33,7 +33,7 @@ import { ComposerProjectPicker, type MachineProjectGroup } from "./ComposerProje
 import { hasStoredSidebarGrouping, useSidebarGrouping, useWorkingPlace, type SidebarGrouping, type WorkingPlace } from "../sidebarPrefs";
 import { LibraryPicker } from "./LibraryPicker";
 import { ProjectInfoCard } from "./ProjectInfoCard";
-import { PendingProjectMove, ProjectProposalCard, projectLabel, showCreateProject } from "./NoProject";
+import { PendingProjectMove, ProjectMoveCard, ProjectProposalCard, joinTargets, projectLabel, showCreateProject, showJoinProject, type ProjectMoveProposal, type ProjectProposal } from "./NoProject";
 import { mutCreateScratchProject } from "../queries/projects";
 import { mutSetChatLitSources } from "../queries/settings";
 import { sessionNeedsSetup, showRemoteHostDialog } from "./RemoteHostDialog";
@@ -3228,9 +3228,10 @@ const Transcript = memo(({
     return rows;
   }, [visibleMessages, delegates]);
   const proposalsByRow = useMemo(() => new Map(visibleMessages.flatMap((group, row) => {
-    const proposals = group.flatMap((message) => message.parts.flatMap((part) => {
-      const proposal = part.type === "tool" ? toolActivity(part).projectProposal : undefined;
-      return proposal ? [{ id: part.id, proposal }] : [];
+    const proposals = group.flatMap((message) => message.parts.flatMap((part): Array<{ id: string; proposal: ProjectProposal } | { id: string; move: ProjectMoveProposal }> => {
+      if (part.type !== "tool") return [];
+      const { projectProposal: proposal, projectMoveProposal: move } = toolActivity(part);
+      return proposal ? [{ id: part.id, proposal }] : move ? [{ id: part.id, move }] : [];
     }));
     return proposals.length ? [[row, proposals] as const] : [];
   })), [visibleMessages]);
@@ -3570,9 +3571,9 @@ const Transcript = memo(({
           )}
           {proposalsByRow.has(item.index) && (
             <div className="mt-3 flex flex-col gap-2">
-              {proposalsByRow.get(item.index)?.map(({ id, proposal }) => (
-                <ProjectProposalCard key={id} id={id} proposal={proposal} proposedAt={visibleMessages[item.index][0].createdAt} project={project} session={session} />
-              ))}
+              {proposalsByRow.get(item.index)?.map((row) => "move" in row
+                ? <ProjectMoveCard key={row.id} id={row.id} proposal={row.move} session={session} />
+                : <ProjectProposalCard key={row.id} id={row.id} proposal={row.proposal} proposedAt={visibleMessages[item.index][0].createdAt} project={project} session={session} />)}
             </div>
           )}
           </div>
@@ -3777,6 +3778,7 @@ function SessionRow({
   onSetArchived,
   onMarkBelowDone,
   onMoveToProject,
+  onJoinProject,
   onDelete,
   onProjectSettings,
   onOpenExperiment,
@@ -3803,6 +3805,7 @@ function SessionRow({
   onSetArchived: (archived: boolean) => void;
   onMarkBelowDone?: () => void;
   onMoveToProject?: { label: string; run: () => void };
+  onJoinProject?: () => void;
   onDelete: () => void;
   onProjectSettings: () => void;
   onOpenExperiment: (projectId: string, experimentId: string) => void;
@@ -4317,6 +4320,7 @@ function SessionRow({
           onSetArchived={() => onSetArchived(!session.archived)}
           onMarkBelowDone={onMarkBelowDone}
           onMoveToProject={onMoveToProject}
+          onJoinProject={onJoinProject && { from: project.id, run: onJoinProject }}
           onProjectSettings={project.unnamed ? undefined : onProjectSettings}
           onTurnOnStatus={statusOff ? () => mutSetChatReportEnabled.run(workspace, session.id, true) : undefined}
           onDelete={onDelete}
@@ -4327,7 +4331,14 @@ function SessionRow({
   );
 }
 
-function SessionMenu({ at, label, archiveLabel, onClose, onRename, onSetArchived, onMarkBelowDone, onMoveToProject, onProjectSettings, onTurnOnStatus, onDelete }: {
+function JoinProjectItem({ item, from, run }: { item: React.ReactElement; from: string; run: () => void }) {
+  const { listProjectsQuery } = useWorkspace().queries;
+  const { data: projects = [] } = useQuery(listProjectsQuery());
+  if (!joinTargets(projects, from).length) return null;
+  return <Menu.Item nativeButton render={item} onClick={run}>{m.move_project_menu()}</Menu.Item>;
+}
+
+function SessionMenu({ at, label, archiveLabel, onClose, onRename, onSetArchived, onMarkBelowDone, onMoveToProject, onJoinProject, onProjectSettings, onTurnOnStatus, onDelete }: {
   at: { x: number; y: number };
   label: string;
   archiveLabel: string;
@@ -4336,6 +4347,7 @@ function SessionMenu({ at, label, archiveLabel, onClose, onRename, onSetArchived
   onSetArchived: () => void;
   onMarkBelowDone?: () => void;
   onMoveToProject?: { label: string; run: () => void };
+  onJoinProject?: { from: string; run: () => void };
   onProjectSettings?: () => void;
   onTurnOnStatus?: () => void;
   onDelete: () => void;
@@ -4364,6 +4376,7 @@ function SessionMenu({ at, label, archiveLabel, onClose, onRename, onSetArchived
               <Menu.Item nativeButton render={item} onClick={onSetArchived}>{archiveLabel}</Menu.Item>
               {onMarkBelowDone && <Menu.Item nativeButton render={item} onClick={onMarkBelowDone}>{m.chat_inbox_mark_below_done()}</Menu.Item>}
               {onMoveToProject && <Menu.Item nativeButton render={item} onClick={onMoveToProject.run}>{onMoveToProject.label}</Menu.Item>}
+              {onJoinProject && <JoinProjectItem item={item} {...onJoinProject} />}
               {onProjectSettings && <Menu.Item nativeButton render={item} onClick={onProjectSettings}>{m.sidebar_project_settings()}</Menu.Item>}
               {onTurnOnStatus && <Menu.Item nativeButton render={item} onClick={onTurnOnStatus}>{m.status_report_turn_on()}</Menu.Item>}
               <Menu.Separator className="my-1 border-t border-border" />
@@ -4390,6 +4403,7 @@ interface SidebarActions {
   markBelowDone: (session: ChatSession, machine: string | null) => void;
   markIdleDone: () => Promise<void>;
   moveToProject: (session: ChatSession, project: Project, machine: string | null) => void;
+  joinProject: (session: ChatSession, project: Project, machine: string | null) => void;
   remove: (session: ChatSession, machine: string | null) => void;
 }
 
@@ -4460,7 +4474,7 @@ const SidebarSessionRow = memo(({
   markBelowDone,
   machine,
   ...row
-}: Omit<React.ComponentProps<typeof SessionRow>, "onOpen" | "onOpenExperiment" | "onRename" | "onSetArchived" | "onMarkBelowDone" | "onMoveToProject" | "onDelete" | "onProjectSettings" | "unread" | "modelName" | "harnessLogo"> & {
+}: Omit<React.ComponentProps<typeof SessionRow>, "onOpen" | "onOpenExperiment" | "onRename" | "onSetArchived" | "onMarkBelowDone" | "onMoveToProject" | "onJoinProject" | "onDelete" | "onProjectSettings" | "unread" | "modelName" | "harnessLogo"> & {
   actions: React.RefObject<SidebarActions>;
   project: Project;
   markBelowDone: boolean;
@@ -4492,6 +4506,7 @@ const SidebarSessionRow = memo(({
         label: project.scratch ? m.create_project_menu() : m.create_project_move_menu(),
         run: () => actions.current.moveToProject(session, project, machine),
       }}
+      onJoinProject={session.pendingProject ? undefined : () => actions.current.joinProject(session, project, machine)}
       onDelete={() => actions.current.remove(session, machine)}
       onProjectSettings={() => actions.current.openChatProjectSettings(project, machine)}
     />
@@ -7544,6 +7559,11 @@ export function ChatPanel({
       const target = sidebarMachine(machine);
       if (target) showOn(target.id, taskLocation(project.id, s.id));
       showCreateProject(target?.workspace ?? workspace, project, s);
+    },
+    joinProject: (s, project, machine) => {
+      const target = sidebarMachine(machine);
+      if (target) showOn(target.id, taskLocation(project.id, s.id));
+      showJoinProject(target?.workspace ?? workspace, project, s);
     },
     remove: (s, machine) => removeSession(s, sidebarMachine(machine)),
   };

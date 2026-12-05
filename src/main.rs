@@ -333,6 +333,18 @@ pub enum ProjectCommand {
         path: Option<String>,
     },
 
+    /// From a chat: propose moving a chat, with the delegates below it, into an
+    /// existing project. The user reviews it in the chat; moving it carries the
+    /// chat's worktree and artifacts there, and the chat continues in that project.
+    Move {
+        /// The project to move into, by its id from `orx projects`.
+        #[arg(long)]
+        project: String,
+        /// The chat to move (default: the chat this runs in).
+        #[arg(long)]
+        chat: Option<String>,
+    },
+
     /// Delete a project's published openresearch.sh link and its file.
     Unpublish {
         /// Project id from `orx projects`; defaults to the chat's or the current folder's project.

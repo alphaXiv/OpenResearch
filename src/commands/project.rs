@@ -175,6 +175,7 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
             Ok(())
         }
         ProjectCommand::Create { name, path } => propose(&name, path.as_deref()).await,
+        ProjectCommand::Move { project, chat } => propose_move(&project, chat.as_deref()).await,
         ProjectCommand::Unpublish { project_id } => {
             let Found { project } = api(Method::GET, &route(project_id, ""), None).await?;
             let creds = signed_in().await?;
@@ -281,10 +282,17 @@ fn print_skipped(skipped: &[String]) {
     }
 }
 
-async fn propose(name: &str, path: Option<&str>) -> Result<()> {
-    let chat = crate::local::chat::launching_chat_session().ok_or_else(|| {
-        anyhow!("orx project create makes the chat it runs in a project of its own; run it from that chat.")
-    })?;
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChatProject {
+    id: String,
+    name: String,
+    path: String,
+    baseline_branch: String,
+    scratch: bool,
+}
+
+async fn chat_project(client: &ApiClient, chat: &str) -> Result<ChatProject> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Session {
@@ -294,19 +302,10 @@ async fn propose(name: &str, path: Option<&str>) -> Result<()> {
     struct Chat {
         session: Session,
     }
-    #[derive(Deserialize)]
-    struct Scratch {
-        scratch: bool,
-    }
-    #[derive(Deserialize)]
-    struct Project {
-        project: Scratch,
-    }
-    let client = ApiClient::discover().await?;
     let response = client
         .request(
             Method::GET,
-            &format!("chat/sessions/{}", urlencoding::encode(&chat)),
+            &format!("chat/sessions/{}", urlencoding::encode(chat)),
         )
         .send()
         .await
@@ -318,13 +317,61 @@ async fn propose(name: &str, path: Option<&str>) -> Result<()> {
         return Err(refused(response).await);
     }
     let Chat { session } = response.json().await?;
-    let Project { project } = client
+    project(client, &session.project_id).await
+}
+
+async fn project(client: &ApiClient, id: &str) -> Result<ChatProject> {
+    #[derive(Deserialize)]
+    struct Found {
+        project: ChatProject,
+    }
+    let Found { project } = client
         .call(
             Method::GET,
-            &format!("projects/{}", urlencoding::encode(&session.project_id)),
+            &format!("projects/{}", urlencoding::encode(id)),
             None,
         )
         .await?;
+    Ok(project)
+}
+
+async fn propose_move(project_id: &str, chat: Option<&str>) -> Result<()> {
+    let caller = crate::local::chat::launching_chat_session().ok_or_else(|| {
+        anyhow!("orx project move asks the user in the chat it runs in; run it from a chat.")
+    })?;
+    let chat = chat.map(str::trim).unwrap_or(&caller);
+    let client = ApiClient::discover().await?;
+    let current = chat_project(&client, chat).await?;
+    let target = project(&client, project_id.trim()).await?;
+    if target.scratch {
+        return Err(anyhow!(
+            "{} is a chat without a project, which can't be moved into. `orx projects` lists projects.",
+            target.id
+        ));
+    }
+    if current.id == target.id {
+        return Err(anyhow!("That chat is already in \"{}\".", target.name));
+    }
+    let which = if chat == caller {
+        "this chat".to_string()
+    } else {
+        format!("chat {chat}")
+    };
+    println!(
+        "Proposed moving {which} into the project \"{}\", at {}. The user reviews it in this chat and moves it; \
+         then the chats it delegated to come along, its worktree keeps every file and commit on a history of its own beside the project's {} branch, \
+         and its artifacts are copied into the project's. If it is mid-task when they do, the move waits for its turn to end and it is told when it happened. \
+         Tell the user the proposal is ready for their review.",
+        target.name, target.path, target.baseline_branch
+    );
+    Ok(())
+}
+
+async fn propose(name: &str, path: Option<&str>) -> Result<()> {
+    let chat = crate::local::chat::launching_chat_session().ok_or_else(|| {
+        anyhow!("orx project create makes the chat it runs in a project of its own; run it from that chat.")
+    })?;
+    let project = chat_project(&ApiClient::discover().await?, &chat).await?;
     let moves = if project.scratch {
         "the repository moves there with your commits"
     } else {

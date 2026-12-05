@@ -58,6 +58,7 @@ export function QueryEvents() {
     listChatShownRunsQuery,
     getRunMonitorQuery,
     getChatReportQuery,
+    getChatSessionQuery,
     refreshHarnesses,
     refreshHarness,
     getHarnessesQuery,
@@ -228,11 +229,15 @@ export function QueryEvents() {
         refreshSwarm(false);
       }
       if (event.type === "session" && !deletedSessionIds.has(event.session.id)) {
+        queryClient.setQueryData(getChatSessionQuery(event.session.id).queryKey, (old) => old === undefined ? undefined : event.session);
+        let moved = false;
         for (const [key, rows] of queryClient.getQueriesData<ChatSession[]>({ queryKey: [...scope, "listChatSessions"] })) {
           if (key[3] !== event.session.projectId && rows?.some((row) => row.id === event.session.id)) {
             queryClient.setQueryData(key, rows.filter((row) => row.id !== event.session.id));
+            moved = true;
           }
         }
+        if (moved) invalidateFamilies(["listProjects"], scope);
         queryClient.setQueryData(listChatSessionsQuery(event.session.projectId).queryKey, (rows) => {
           if (!rows) return undefined;
           const old = rows.find((row) => row.id === event.session.id);
@@ -264,6 +269,6 @@ export function QueryEvents() {
       queryClient.setQueryData(getUpdateStatusQuery().queryKey, status);
     });
     return () => { clearTimeout(activityTimer); clearTimeout(sidebarTimer); clearTimeout(swarmTimer); offActivity(); offMove(); offChat(); offAuth(); offCatalog(); offUpdate(); };
-  }, [scope, getChatReportQuery, listChatSessionsQuery, refreshHarnesses, onProjectActivityEvent, getHarnessesQuery, refreshHarness, getUpdateStatusQuery, invalidateFamilies, deletedSessionIds, dispatchChat, unread, removeSession, isCurrentScope, queryClient, onHarnessAuth, onDataDirMove, onUpdateStatus, onHarnessCatalog, listChatShownRunsQuery, onChatEvent]);
+  }, [scope, getChatReportQuery, getChatSessionQuery, listChatSessionsQuery, refreshHarnesses, onProjectActivityEvent, getHarnessesQuery, refreshHarness, getUpdateStatusQuery, invalidateFamilies, deletedSessionIds, dispatchChat, unread, removeSession, isCurrentScope, queryClient, onHarnessAuth, onDataDirMove, onUpdateStatus, onHarnessCatalog, listChatShownRunsQuery, onChatEvent]);
   return null;
 }
