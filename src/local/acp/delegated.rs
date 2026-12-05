@@ -108,8 +108,10 @@ impl Delegated {
     }
 
     pub fn set_agent(&self, name: &str) {
-        self.shell_commands
-            .store(matches!(name, "affogato" | "grok"), Ordering::Relaxed);
+        self.shell_commands.store(
+            matches!(name, "affogato" | "grok" | "kiro-cli"),
+            Ordering::Relaxed,
+        );
     }
 
     pub fn set_session(&mut self, session_id: &str, harness: &str, port: Option<u16>) {
