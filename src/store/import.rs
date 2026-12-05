@@ -132,12 +132,14 @@ pub(super) fn prepare(dir: &Path) -> Result<()> {
             }
         });
     leftovers();
-    for line in imported? {
+    for note in imported? {
         eprintln!(
-            "orx up: imported {}, where {line}. {} still holds those rows as they were.",
+            "orx up: imported {}, but {}. {} keeps the originals.",
             legacy.display(),
+            note.plain,
             legacy.display()
         );
+        eprintln!("orx up: import detail: {}.", note.detail);
     }
     Ok(())
 }
@@ -540,21 +542,109 @@ INSERT INTO swarm_run_posts SELECT swarm_id, run_id, phase, post_id
 FROM legacy.swarm_run_posts WHERE swarm_id IN (SELECT id FROM swarms);
 ";
 
-fn unreadable_json(conn: &mut SqliteConnection, json: &regex::Regex) -> Result<Vec<String>> {
+struct Note {
+    plain: String,
+    detail: String,
+}
+
+fn records(table: &str, count: i64) -> String {
+    let (one, many) = match table {
+        "acp_sessions" => ("agent session", "agent sessions"),
+        "chat_delegates" => ("chat delegation", "chat delegations"),
+        "chat_limit_timer_stops" => ("usage-limit pause", "usage-limit pauses"),
+        "chat_messages" => ("message", "messages"),
+        "chat_project_moves" => ("chat move", "chat moves"),
+        "chat_queued_messages" => ("queued message", "queued messages"),
+        "chat_report_notes" => ("report note", "report notes"),
+        "chat_report_versions" => ("report version", "report versions"),
+        "chat_reports" => ("report", "reports"),
+        "chat_sessions" => ("chat", "chats"),
+        "chat_steer_receipts" => ("steering message", "steering messages"),
+        "chat_subscriptions" => (
+            "chat following another chat",
+            "chats following another chat",
+        ),
+        "chat_turn_checkpoints" => ("turn checkpoint", "turn checkpoints"),
+        "chat_turns" => ("agent turn", "agent turns"),
+        "chat_watch_models" => ("watch setting", "watch settings"),
+        "dismissed_announcements" => ("dismissed announcement", "dismissed announcements"),
+        "env_var_descriptions" | "project_env_vars" => {
+            ("environment variable", "environment variables")
+        }
+        "flag_wakes" => ("run flag alert", "run flag alerts"),
+        "local_experiments" => ("experiment", "experiments"),
+        "local_projects" => ("project", "projects"),
+        "overleaf_links" => ("Overleaf link", "Overleaf links"),
+        "project_moves_in_flight" => ("unfinished project move", "unfinished project moves"),
+        "remote_cleanups" => ("remote cleanup", "remote cleanups"),
+        "run_dismissals" => ("dismissed run", "dismissed runs"),
+        "run_notices" | "chat_run_wakeups" => ("run notification", "run notifications"),
+        "run_subscriptions" => ("chat following a run", "chats following a run"),
+        "run_telemetry" => ("run detail record", "run detail records"),
+        "runs" => ("run", "runs"),
+        "swarm_members" => ("swarm member", "swarm members"),
+        "swarm_mentions" => ("swarm mention", "swarm mentions"),
+        "swarm_posts" => ("swarm post", "swarm posts"),
+        "swarm_run_posts" => ("swarm run post", "swarm run posts"),
+        "swarms" => ("swarm", "swarms"),
+        "telemetry_pending_events" => ("unsent telemetry event", "unsent telemetry events"),
+        "ui_state" => ("app setting", "app settings"),
+        "usage_limits" => ("usage limit", "usage limits"),
+        "chat_usage_executions"
+        | "chat_usage_samples"
+        | "native_usage_baselines"
+        | "native_usage_totals"
+        | "native_invocation_identities" => ("usage record", "usage records"),
+        "engine_host_auth" | "engine_hosts" | "ssh_host_tests" | "remote_source_sweeps" => {
+            ("machine record", "machine records")
+        }
+        "log_collections" | "signal_collections" => ("run log record", "run log records"),
+        "run_monitor_events" | "run_monitor_state" => {
+            ("run monitoring record", "run monitoring records")
+        }
+        table if table.starts_with("watch_") => ("run watch record", "run watch records"),
+        _ => ("saved record", "saved records"),
+    };
+    format!("{count} {}", if count == 1 { one } else { many })
+}
+
+fn was(count: i64) -> &'static str {
+    if count == 1 {
+        "was"
+    } else {
+        "were"
+    }
+}
+
+fn unreadable_json(conn: &mut SqliteConnection, json: &regex::Regex) -> Result<Vec<Note>> {
     let mut report = Vec::new();
-    let mut note = |rows: &str, what: &str| -> Result<()> {
+    const UNREADABLE: &str = "{records} could not be read and {was} not carried over";
+    const RESET: &str =
+        "{records} had details that could not be read, and those details were reset";
+    let mut note = |table: &str, filter: &str, plain: &str, what: &str| -> Result<()> {
         let found: i64 = diesel::select(sql::<BigInt>(&format!(
-            "(SELECT COUNT(*) FROM legacy.{rows})"
+            "(SELECT COUNT(*) FROM legacy.{table} WHERE {filter})"
         )))
         .get_result(conn)?;
         if found > 0 {
-            report.push(format!("{found} {what}"));
+            report.push(Note {
+                plain: plain
+                    .replace("{records}", &records(table, found))
+                    .replace("{was}", was(found)),
+                detail: format!("{found} {what}"),
+            });
         }
         Ok(())
     };
     let mut count = |table: &str, column: &str, used: &str| {
         note(
-            &format!("{table} WHERE {column} IS NOT NULL AND NOT json_valid({column})"),
+            table,
+            &format!("{column} IS NOT NULL AND NOT json_valid({column})"),
+            if used.starts_with("left those") {
+                UNREADABLE
+            } else {
+                RESET
+            },
             &format!("{table} rows have a {column} that is not valid JSON, and the import {used}"),
         )
     };
@@ -593,17 +683,22 @@ fn unreadable_json(conn: &mut SqliteConnection, json: &regex::Regex) -> Result<V
         }
     }
     note(
-        "run_monitor_state WHERE CASE WHEN json_valid(state_json) \
-         THEN json_type(state_json) <> 'object' END",
+        "run_monitor_state",
+        "CASE WHEN json_valid(state_json) THEN json_type(state_json) <> 'object' END",
+        RESET,
         "run_monitor_state rows have a state_json that is not a JSON object, and the import \
          left it empty",
     )?;
     note(
-        "flag_wakes WHERE flag_id = ''",
+        "flag_wakes",
+        "flag_id = ''",
+        "{records} that named no flag {was} not carried over",
         "flag_wakes rows have an empty flag_id, and the import left those rows out",
     )?;
     note(
-        "run_notices WHERE kind = 'watch_flag'",
+        "run_notices",
+        "kind = 'watch_flag'",
+        "{records} about a flag that named no flag {was} not carried over",
         "run_notices rows of kind watch_flag carry no flag_id, and the import left those rows out",
     )?;
     Ok(report)
@@ -702,7 +797,7 @@ fn migrate_run_wakeups(store: &Store) -> Result<()> {
     Ok(())
 }
 
-fn orphans(conn: &mut SqliteConnection) -> Result<Vec<String>> {
+fn orphans(conn: &mut SqliteConnection) -> Result<Vec<Note>> {
     let mut report = Vec::new();
     let legacy_table = regex::Regex::new(r"legacy\.(\w+)(?: (\w)\b)?")?;
     let parent = regex::Regex::new(r"([\w.]+) IN \(SELECT id FROM (\w+)\)")?;
@@ -734,18 +829,30 @@ fn orphans(conn: &mut SqliteConnection) -> Result<Vec<String>> {
         )))
         .get_result(conn)?;
         if rows > 0 {
-            report.push(format!(
-                "{rows} {} rows refer to {} rows that were not imported, and the import left \
-                 those rows out",
-                &table[1],
-                parents.join(" or ")
-            ));
+            let gone: Vec<String> = parents
+                .iter()
+                .map(|parent| records(parent, 1).trim_start_matches("1 ").to_owned())
+                .collect();
+            report.push(Note {
+                plain: format!(
+                    "{} whose {} no longer exists {} not carried over",
+                    records(&table[1], rows),
+                    gone.join(" or "),
+                    was(rows)
+                ),
+                detail: format!(
+                    "{rows} {} rows refer to {} rows that were not imported, and the import left \
+                     those rows out",
+                    &table[1],
+                    parents.join(" or ")
+                ),
+            });
         }
     }
     Ok(report)
 }
 
-fn transfer(dir: &Path, source: &str, importing: &Path) -> Result<Vec<String>> {
+fn transfer(dir: &Path, source: &str, importing: &Path) -> Result<Vec<Note>> {
     let mut conn = connect(importing)?;
     migrate(&mut conn, importing)?;
     conn.batch_execute("PRAGMA foreign_keys = OFF")?;

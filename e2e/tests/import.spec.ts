@@ -188,15 +188,30 @@ test('an import replaces a leftover store.db.import and reports the legacy rows 
   })
   const legacy = path.join(orx.data, 'orx.db')
   const log = readFileSync(path.join(orx.root, 'orx.log'), 'utf8')
-  for (const reported of [
-    '1 chat_messages rows have a parts_json that is not valid JSON, and the import used [] in its place',
-    '1 native_invocation_identities rows have a identity_json that is not valid JSON, and the import left those rows out',
-    '1 run_monitor_state rows have a state_json that is not a JSON object, and the import left it empty',
-    '1 project_env_vars rows refer to local_projects rows that were not imported, and the import left those rows out',
-    '1 flag_wakes rows have an empty flag_id, and the import left those rows out',
-    '1 run_notices rows of kind watch_flag carry no flag_id, and the import left those rows out',
+  for (const [plain, detail] of [
+    [
+      '1 message had details that could not be read, and those details were reset',
+      '1 chat_messages rows have a parts_json that is not valid JSON, and the import used [] in its place',
+    ],
+    [
+      '1 usage record could not be read and was not carried over',
+      '1 native_invocation_identities rows have a identity_json that is not valid JSON, and the import left those rows out',
+    ],
+    [
+      '1 run monitoring record had details that could not be read, and those details were reset',
+      '1 run_monitor_state rows have a state_json that is not a JSON object, and the import left it empty',
+    ],
+    [
+      '1 environment variable whose project no longer exists was not carried over',
+      '1 project_env_vars rows refer to local_projects rows that were not imported, and the import left those rows out',
+    ],
+    ['1 run flag alert that named no flag was not carried over', '1 flag_wakes rows have an empty flag_id, and the import left those rows out'],
+    [
+      '1 run notification about a flag that named no flag was not carried over',
+      '1 run_notices rows of kind watch_flag carry no flag_id, and the import left those rows out',
+    ],
   ])
-    expect(log).toContain(`orx up: imported ${legacy}, where ${reported}. ${legacy} still holds those rows as they were.`)
+    expect(log).toContain(`orx up: imported ${legacy}, but ${plain}. ${legacy} keeps the originals.\norx up: import detail: ${detail}.\n`)
   expect(existsSync(path.join(orx.data, 'store.db.import'))).toBe(false)
   await page.goto(orx.url + clusterChat)
   await expect(page.getByText('I will ask before running the cluster sweep again.')).toBeVisible()
