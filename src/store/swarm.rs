@@ -1645,8 +1645,10 @@ impl Store {
         if let Some(sub_id) = caller_member_id {
             to_subscribe.push(sub_id.to_string());
         }
-        let delivered_at = (canonical.status == "answered").then_some(now);
+        let caller_id = caller_member_id.unwrap_or(DIRECTOR_SUBSCRIBER_ID);
         for recipient_id in to_subscribe {
+            let delivered_at =
+                (canonical.status == "answered" && recipient_id == caller_id).then_some(now);
             if recipient_id == DIRECTOR_SUBSCRIBER_ID && canonical.asker_kind == "director" {
                 continue;
             }

@@ -2933,6 +2933,22 @@ pub async fn control_swarm_checkin(
         }
         "pause" => {
             store.update_swarm_checkin(swarm_id, Some(current_interval), true, None, None)?;
+            let members = store.list_swarm_members(swarm_id)?;
+            for question in store.list_open_swarm_questions(swarm_id, Some("director"))? {
+                let asker_name = question
+                    .asker_member_id
+                    .as_deref()
+                    .and_then(|id| members.iter().find(|m| m.id == id))
+                    .map(|m| m.name.clone());
+                store.escalate_swarm_question(
+                    swarm_id,
+                    &question.id,
+                    Some("Director check-ins are paused."),
+                    None,
+                    None,
+                    asker_name,
+                )?;
+            }
         }
         "resume" => {
             store.update_swarm_checkin(
@@ -3448,11 +3464,9 @@ pub(crate) async fn coordinator_sweep(
     for swarm in ended_with_director_answers {
         let pending_director: Vec<(StoredSwarmQuestion, bool, bool)> = {
             let store = Store::open()?;
-            let companion_exists = match swarm.companion_session_id.as_deref() {
-                Some(id) => store.get_chat_session(id)?.is_some(),
-                None => false,
-            };
-            if swarm.stop_reason.as_deref() == Some(ARCHIVED_REASON) || !companion_exists {
+            if swarm.stop_reason.as_deref() == Some(ARCHIVED_REASON)
+                || !director_chat_exists(&store, &swarm)?
+            {
                 continue;
             }
             let questions = store.list_undelivered_answered_questions(&swarm.id)?;
@@ -4455,12 +4469,26 @@ fn format_answer_summary(q: &StoredSwarmQuestion) -> String {
     }
 }
 
+fn director_chat_exists(store: &Store, swarm: &StoredSwarm) -> Result<bool> {
+    match swarm.companion_session_id.as_deref() {
+        Some(id) => Ok(store.get_chat_session(id)?.is_some()),
+        None => Ok(false),
+    }
+}
+
 async fn deliver_director_question_answer(
     chat: &Arc<ChatHost>,
     swarm: &StoredSwarm,
     q: &StoredSwarmQuestion,
     as_subscriber: bool,
 ) -> Result<()> {
+    if swarm.status != "running" && !director_chat_exists(&Store::open()?, swarm)? {
+        bail!(
+            "The Director chat for this {} swarm no longer exists, so its answer for `{}` was not delivered.",
+            swarm.status,
+            q.id
+        );
+    }
     let (_, companion_id) = ensure_companion_session(chat, &swarm.id).await?;
     let answer_summary = format_answer_summary(q);
     let (responder, verb, label) = question_resolution(q);

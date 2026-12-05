@@ -234,7 +234,7 @@ test('swarm members ask non-blocking questions with short IDs, self-dismiss, ded
   })
 })
 
-test('a dismissed question wakes its asker, and a question asked while check-ins are paused goes straight to the operator', async ({ page, project, orx, agent }) => {
+test('a dismissed question wakes its asker, and pausing check-ins sends member questions to the operator', async ({ page, project, orx, agent }) => {
   const api = async <T = unknown>(route: string, body?: object): Promise<T> => {
     const response = await fetch(`${orx.url}${route}`, {
       method: body ? 'POST' : 'GET',
@@ -255,6 +255,7 @@ test('a dismissed question wakes its asker, and a question asked while check-ins
   ])
   agent.script('Director dismissed your question', [
     { run: 'orx swarm post "Saw the dismissal, using the dev split."' },
+    { run: 'orx swarm ask --title "Which seed?" "Should the sweep fix the seed to 0?"' },
     { hold: 'blip-second' },
     { run: 'orx swarm ask --title "Is the full sweep approved?" "May I launch the full sweep on the cluster?"' },
     { say: 'Queued the second question.' },
@@ -300,7 +301,13 @@ test('a dismissed question wakes its asker, and a question asked while check-ins
       .toBe(true)
   })
 
-  await test.step('with check-ins paused a member question lands in the operator queue', async () => {
+  await test.step('pausing check-ins moves open questions to the operator and later ones go straight there', async () => {
+    await expect
+      .poll(async () => {
+        const current = await api<SwarmDetailResponse>(`/api/swarms/${detail.swarm.id}`)
+        return current.questions.some((q) => q.title === 'Which seed?' && q.status === 'open' && q.audience === 'director')
+      }, { timeout: 30_000 })
+      .toBe(true)
     await api(`/api/swarms/${detail.swarm.id}/checkin`, { action: 'pause' })
     await agent.reached('blip-second')
     agent.release('blip-second')
@@ -309,14 +316,89 @@ test('a dismissed question wakes its asker, and a question asked while check-ins
       .poll(async () => {
         const current = await api<SwarmDetailResponse>(`/api/swarms/${detail.swarm.id}`)
         const dismissed = current.questions.find((q) => q.title === 'Which eval split?')
+        const operatorTitles = current.questions.filter((q) => q.status === 'open' && q.audience === 'operator').map((q) => q.title).sort()
         return (
           typeof dismissed?.answerDeliveredAt === 'number'
-          && current.questions.some((q) => q.title === 'Is the full sweep approved?' && q.status === 'open' && q.audience === 'operator')
+          && operatorTitles.join('|') === 'Is the full sweep approved?|Which seed?'
         )
       }, { timeout: 30_000 })
       .toBe(true)
 
     await page.goto(`${orx.url}/projects/${project.id}/tasks/${detail.swarm.sessionId}`)
-    await expect(page.getByRole('button', { name: '1 question waiting' })).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByRole('button', { name: '2 questions waiting' })).toBeVisible({ timeout: 30_000 })
   })
+})
+
+test('merging a member question into an answered one still delivers the answer to that member', async ({ project, orx, agent }) => {
+  const api = async <T = unknown>(route: string, body?: object): Promise<T> => {
+    const response = await fetch(`${orx.url}${route}`, {
+      method: body ? 'POST' : 'GET',
+      headers: { 'content-type': 'application/json', origin: orx.url },
+      body: body && JSON.stringify(body),
+    })
+    if (!response.ok) throw new Error(`${route}: ${response.status} ${await response.text()}`)
+    return (await response.json()) as T
+  }
+
+  const { harnesses } = await api<{ harnesses: { id: string; defaultModel?: string }[] }>('/api/harnesses')
+  const e2eHarness = harnesses.find((h) => h.defaultModel === 'e2e')
+  if (!e2eHarness) throw new Error('E2E ACP harness not found')
+
+  agent.script('You are **@blip**', [
+    { hold: 'blip-go' },
+    { run: 'orx swarm ask --title "Which GPU pool?" "Which GPU pool should the sweep use?"' },
+    { say: 'Queued question and kept working.' },
+  ])
+  agent.script('You are **@whir**', [
+    { hold: 'whir-go' },
+    { run: 'orx swarm ask --title "GPU pool for the sweep?" "Where should the sweep run?"' },
+    { say: 'Queued question and kept working.' },
+  ])
+  agent.script('Operator answered your question', [{ say: 'Using the answered pool.' }])
+  agent.script('Swarm Director Check-in', [
+    {
+      run: [
+        'OLD=$(orx swarm questions --status answered | sed -n \'s/^- `\\(q[0-9][0-9]*\\)`.*/\\1/p\' | head -n1)',
+        '&& NEW=$(orx swarm questions --status open | sed -n \'s/^- `\\(q[0-9][0-9]*\\)`.*/\\1/p\' | head -n1)',
+        '&& test -n "$OLD" && test -n "$NEW"',
+        '&& orx swarm dedupe "$NEW" "$OLD"',
+      ].join(' '),
+    },
+    { say: 'Merged the duplicate.' },
+  ])
+  agent.script('Operator answered a question you subscribed to', [
+    { run: 'orx swarm post "Got the merged answer."' },
+    { say: 'Noted the merged answer.' },
+  ])
+
+  const detail = await api<SwarmDetailResponse>(`/api/projects/${project.id}/swarms`, {
+    title: 'Merge Swarm',
+    goal: 'Check that a merged question still delivers its answer.',
+    config: { agents: [{ harness: e2eHarness.id, model: 'e2e', count: 2 }], maxConcurrentRuns: 2 },
+    launchTurns: true,
+  })
+  const questionByTitle = async (title: string) =>
+    (await api<SwarmDetailResponse>(`/api/swarms/${detail.swarm.id}`)).questions.find((q) => q.title === title)
+
+  await api(`/api/swarms/${detail.swarm.id}/checkin`, { action: 'pause' })
+  await agent.reached('blip-go')
+  agent.release('blip-go')
+  await expect.poll(async () => (await questionByTitle('Which GPU pool?'))?.audience, { timeout: 30_000 }).toBe('operator')
+
+  const first = await questionByTitle('Which GPU pool?')
+  await api(`/api/swarms/${detail.swarm.id}/questions/${first?.id}/answer`, { note: 'Use the A100 pool.' })
+
+  await agent.reached('whir-go')
+  agent.release('whir-go')
+  await expect.poll(async () => (await questionByTitle('GPU pool for the sweep?'))?.status, { timeout: 30_000 }).toBe('open')
+
+  await api(`/api/swarms/${detail.swarm.id}/checkin`, { action: 'now' })
+
+  await expect
+    .poll(async () => {
+      const current = await api<SwarmDetailResponse>(`/api/swarms/${detail.swarm.id}`)
+      const merged = current.questions.find((q) => q.title === 'GPU pool for the sweep?')
+      return merged?.status === 'dismissed' && current.posts.some((p) => p.body.includes('Got the merged answer.'))
+    }, { timeout: 30_000 })
+    .toBe(true)
 })
