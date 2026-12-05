@@ -177,6 +177,18 @@ fn retryable(error: &crate::error::Error) -> bool {
                             .iter()
                             .any(|transient| info.message().contains(transient))
                 )
+                || matches!(
+                    cause
+                        .downcast_ref::<rusqlite::Error>()
+                        .and_then(rusqlite::Error::sqlite_error_code),
+                    Some(
+                        rusqlite::ErrorCode::DiskFull
+                            | rusqlite::ErrorCode::SystemIoFailure
+                            | rusqlite::ErrorCode::CannotOpen
+                            | rusqlite::ErrorCode::DatabaseBusy
+                            | rusqlite::ErrorCode::DatabaseLocked
+                    )
+                )
         })
 }
 
@@ -187,6 +199,7 @@ fn upgrade(legacy: &Path, source: &str, upgrading: &Path) -> Result<String> {
         .to_str()
         .ok_or_else(|| anyhow!("{} is not valid UTF-8", upgrading.display()))?
         .replace('\'', "''");
+    remove_with_sidecars(upgrading)?;
     establish(source, legacy)?
         .batch_execute(&format!("VACUUM INTO '{copy}'"))
         .with_context(|| {

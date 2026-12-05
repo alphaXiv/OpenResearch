@@ -114,13 +114,14 @@ test('projects, chats, runs and an unfinished turn survive the move from orx.db 
 })
 
 for (const version of ['0.2.30', '0.2.19']) {
-  test(`an orx.db last written by ${version} is upgraded on a copy and imported with nothing lost`, async ({ launchOrx }) => {
+  test(`an orx.db last written by ${version} is upgraded on a fresh copy and imported with nothing lost`, async ({ launchOrx }) => {
     let seeded = ''
     let before = {}
     const orx = await launchOrx({
       seed: (root) => {
         seedLegacyStore(root, '', version)
         const legacy = path.join(dataDir(root), 'orx.db')
+        writeFileSync(`${legacy}.upgrade`, 'An interrupted import left this behind.')
         seeded = contents(legacy, 'store_metadata')
         before = counts(legacy).counted
       },
