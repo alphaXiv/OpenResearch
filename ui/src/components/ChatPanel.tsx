@@ -33,8 +33,8 @@ import { ComposerProjectPicker, type MachineProjectGroup } from "./ComposerProje
 import { hasStoredSidebarGrouping, useSidebarGrouping, useWorkingPlace, type SidebarGrouping, type WorkingPlace } from "../sidebarPrefs";
 import { LibraryPicker } from "./LibraryPicker";
 import { ProjectInfoCard } from "./ProjectInfoCard";
-import { PendingProjectMove, ProjectProposalCard, projectLabel, showCreateProject } from "./NoProject";
-import { mutCreateScratchProject } from "../queries/projects";
+import { PendingProjectMove, projectLabel, showCreateProject } from "./NoProject";
+import { mutCreateScratchProject, mutUpdateProject } from "../queries/projects";
 import { mutSetChatLitSources } from "../queries/settings";
 import { sessionNeedsSetup, showRemoteHostDialog } from "./RemoteHostDialog";
 import { MachineIcon, useMachineUiState } from "./RemoteIcon";
@@ -3130,8 +3130,6 @@ const Transcript = memo(({
   skills,
   delegates,
   onOpenDelegate,
-  project,
-  session,
   focusedMessageId,
   focusedPartId,
   focusNonce,
@@ -3167,8 +3165,6 @@ const Transcript = memo(({
   skills?: SkillInfo[];
   delegates: DelegateRow[];
   onOpenDelegate?: (sessionId: string) => void;
-  project?: Project;
-  session?: ChatSession;
   focusedMessageId?: string | null;
   focusedPartId?: string;
   focusNonce?: number;
@@ -3227,13 +3223,6 @@ const Transcript = memo(({
     }
     return rows;
   }, [visibleMessages, delegates]);
-  const proposalsByRow = useMemo(() => new Map(visibleMessages.flatMap((group, row) => {
-    const proposals = group.flatMap((message) => message.parts.flatMap((part) => {
-      const proposal = part.type === "tool" ? toolActivity(part).projectProposal : undefined;
-      return proposal ? [{ id: part.id, proposal }] : [];
-    }));
-    return proposals.length ? [[row, proposals] as const] : [];
-  })), [visibleMessages]);
   const positions = useMemo(() => {
     const bearers = visibleMessages.filter(
       (group) => group[0].role === "user" && !group[0].id.startsWith(LOCAL_PREFIX),
@@ -3565,13 +3554,6 @@ const Transcript = memo(({
             <div className="mt-3 flex flex-col gap-2">
               {delegatesByRow.get(item.index)?.map(({ session, status }) => (
                 <DelegateCard key={session.id} session={session} status={status} onOpen={onOpenDelegate} />
-              ))}
-            </div>
-          )}
-          {proposalsByRow.has(item.index) && (
-            <div className="mt-3 flex flex-col gap-2">
-              {proposalsByRow.get(item.index)?.map(({ id, proposal }) => (
-                <ProjectProposalCard key={id} id={id} proposal={proposal} proposedAt={visibleMessages[item.index][0].createdAt} project={project} session={session} />
               ))}
             </div>
           )}
@@ -4146,7 +4128,7 @@ function SessionRow({
         {flagMark}
         {!editing && <span className="session-logo shrink-0 text-xs tabular-nums text-muted">{timeAgo(session.updatedAt)}</span>}
         {!editing && (
-          <Tooltip content={m.chat_inbox_restore()} className="session-done-btn -my-1 -me-1 shrink-0">
+          <Tooltip interactive content={m.chat_inbox_restore()} className="session-done-btn -my-1 -me-1 shrink-0">
             <button
               className="inline-flex size-6 items-center justify-center rounded-sm text-subtext hover:bg-panel hover:text-text"
               aria-label={m.chat_inbox_restore()}
@@ -6014,6 +5996,7 @@ export function ChatPanel({
   const hasLitReviewSkill = /(^|\s)\/lit-review(?=\s|$)/i.test(draft);
   const bareLitReview = /^\s*\/lit-review\s*$/i.test(draft);
   const activeSession = openSession;
+  const savesProject = !embedded && Boolean(activeSession?.pendingProject || currentProject?.scratch);
   const ancestors = embedded || !onOpenDelegate ? [] : delegateAncestors(sessions, activeSession);
   const steeringDelegate = Boolean(activeSession?.delegate?.notifies) && (draft.trim() !== ""
     || messages.some((message) => message.parts.some((part) =>
@@ -6172,11 +6155,12 @@ export function ChatPanel({
   const starterHarness = composerSelection?.harness ?? null;
   const starterModel = composerSelection?.model ?? null;
   const historyError = !historyQuery.data ? historyQuery.error : null;
-  const starterVisible = mainView === "chat" && !embedded && !threadMounted && !contentLoading && !contentError && !historyLoading && !historyError && !currentProject?.scratch;
-  const newProjectId = useRef<string | undefined>(undefined);
-  if (currentProject?.unnamed) newProjectId.current = currentProject.id;
-  else if (activeId || newProjectId.current !== currentProject?.id) newProjectId.current = undefined;
-  const draftProject = !embedded && !activeId && !launching && currentProject?.scratch && newProjectId.current === currentProject.id && (sessionsLoaded ? sessions.length === 0 : currentProject.unnamed) ? currentProject : undefined;
+  const [newProject, setNewProject] = useState<{ projectId: string; name: string } | null>(null);
+  useEffect(() => {
+    setNewProject((current) => current?.projectId === projectId && !activeId ? current : null);
+  }, [projectId, activeId]);
+  const newProjectDraft = !embedded && !activeId && !launching && newProject?.projectId === projectId ? newProject : null;
+  const starterVisible = mainView === "chat" && !embedded && !threadMounted && !contentLoading && !contentError && !historyLoading && !historyError && !currentProject?.scratch && !newProjectDraft;
   const starterQuery = useQuery({
     ...getProjectStarterPromptsQuery(projectId, starterHarness ?? "claude-code", starterModel, getLocale(), composerSelection?.profile ?? null),
     enabled: starterVisible && starterHarness !== null,
@@ -6648,9 +6632,10 @@ export function ChatPanel({
   async function openNewSession(selection: ModelSelection, planMode: boolean | undefined, launchMessage?: ChatMessage) {
     const scope = composerScopeRef.current;
     const visit = projectVisitRef.current;
+    const created = newProjectDraft ? await mutCreateScratchProject.runAsHeadlessPromise(workspace, {}) : null;
     const session = sideParentSessionId
       ? await mutOpenSideChat.runAsHeadlessPromise(workspace, sideParentSessionId, selection, {})
-      : await mutCreateChatSession.runAsHeadlessPromise(workspace, projectId, selection.harness, {
+      : await mutCreateChatSession.runAsHeadlessPromise(workspace, created?.id ?? projectId, selection.harness, {
         profile: selection.profile,
         model: selection.model,
         serviceTier: selection.serviceTier,
@@ -6659,6 +6644,11 @@ export function ChatPanel({
         reasoningLevel: selection.reasoningLevel,
         disabledLitSources: draftLitSources ?? undefined,
       }, {});
+    const name = newProjectDraft?.name.trim();
+    if (created && name) {
+      await mutUpdateProject.runAsHeadlessPromise(workspace, session.projectId, { name }, {})
+        .catch((error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error"));
+    }
     setLitDraft({ projectId, disabled: null });
     if (sideParentSessionId && draftLitSources !== null) {
       await mutSetChatLitSources.runAsHeadlessPromise(workspace, session.id, draftLitSources, {});
@@ -7016,26 +7006,25 @@ export function ChatPanel({
   }
 
   const startProjectTask = useCallback(() => {
+    setNewProject(null);
     setSessionFilter("active");
     requestNewChatFocus(projectId);
     onActiveSessionChange(null);
   }, [onActiveSessionChange, projectId, requestNewChatFocus]);
-  const startScratchChat = useCallback(async () => {
-    try {
-      const project = await mutCreateScratchProject.runAsHeadlessPromise(workspace, {});
-      setSessionFilter("active");
-      requestNewChatFocus(project.id);
-      onActiveSessionChange(null, { projectId: project.id });
-    } catch (error) {
-      showAlert(error instanceof Error ? error.message : String(error), "error");
-    }
-  }, [onActiveSessionChange, workspace, requestNewChatFocus]);
+  const startNewProject = useCallback(() => {
+    startProjectTask();
+    setNewProject({ projectId, name: "" });
+  }, [projectId, startProjectTask]);
   const startChatIn = useCallback((target: string) => {
-    if (sidebarProjects.find((project) => project.id === target)?.unnamed) return void startScratchChat();
+    if (sidebarProjects.find((project) => project.id === target)?.unnamed) {
+      startNewProject();
+      return;
+    }
+    setNewProject(null);
     setSessionFilter("active");
     requestNewChatFocus(target);
     onActiveSessionChange(null, { projectId: target });
-  }, [onActiveSessionChange, sidebarProjects, startScratchChat, requestNewChatFocus]);
+  }, [onActiveSessionChange, sidebarProjects, startNewProject, requestNewChatFocus]);
   const startNewTask = useCallback(async () => {
     if (filteredProject) {
       startChatIn(filteredProject.id);
@@ -7502,7 +7491,7 @@ export function ChatPanel({
         }
         return;
       }
-      if (project.unnamed) void startScratchChat();
+      if (project.unnamed) startNewProject();
       else if (project.id === projectId) startProjectTask();
       else void navigate({ to: "/projects/$projectId/tasks/new", params: { projectId: project.id } });
     },
@@ -7765,7 +7754,7 @@ export function ChatPanel({
         </div>
         <div className="rail-section-actions flex shrink-0 items-center gap-1">
           {sidebarGrouping === "projects" && <Tooltip interactive content={m.projects_home_new_project()} className="rounded-sm">
-            <IconButton size="small" className="text-subtext" aria-label={m.projects_home_new_project()} onClick={() => void startScratchChat()}>
+            <IconButton size="small" className="text-subtext" aria-label={m.projects_home_new_project()} onClick={startNewProject}>
               <FolderPlus size={16} className="text-subtext" />
             </IconButton>
           </Tooltip>}
@@ -7957,16 +7946,11 @@ export function ChatPanel({
                   />
                 </PaperTitle>
               ) : busy ? <Spinner /> : null}
-              {activeSession.pendingProject ? <PendingProjectMove session={activeSession} />
-                : currentProject?.scratch && !embedded ? (
-                  <Button size="small" className="shrink-0 font-normal" onClick={() => showCreateProject(workspace, currentProject, activeSession)}>
-                    <FolderPlus size={14} />{m.create_project_button()}
-                  </Button>
-                ) : <>
-                  <span className="min-w-0 truncate rounded-md border border-border bg-surface px-2.5 py-0.5 text-sm font-normal text-subtext" title={projectName}>
-                    {projectName}
-                  </span>
-                </>}
+              {savesProject ? null : activeSession.pendingProject ? <PendingProjectMove session={activeSession} /> : (
+                <span className="min-w-0 truncate rounded-md border border-border bg-surface px-2.5 py-0.5 text-sm font-normal text-subtext" title={projectName}>
+                  {projectName}
+                </span>
+              )}
             </>}
           </div>
           {embedded && activeSession && !hideDelete && (
@@ -8159,8 +8143,6 @@ export function ChatPanel({
                   skills={transcriptSkills}
                   delegates={delegates}
                   onOpenDelegate={onOpenDelegate}
-                  project={currentProject}
-                  session={activeSession}
                   focusedMessageId={focusedMessage?.sessionId === activeId ? focusedMessage.messageId : null}
                   focusedPartId={focusedMessage?.spawnPartId ?? focusedMessage?.partId}
                   focusNonce={focusedMessage?.nonce}
@@ -8443,14 +8425,16 @@ export function ChatPanel({
                 activity={projectActivity}
                 projectId={projectId}
                 projectName={projectName}
-                draftProject={draftProject}
+                draftName={newProjectDraft?.name}
+                onDraftNameChange={(name) => setNewProject({ projectId, name })}
                 machineGroups={machineGroups}
                 currentMachineId={currentMachineId}
-                onNewProject={() => void startScratchChat()}
+                onNewProject={startNewProject}
                 onImport={() => onImportProject(draft)}
                 onOpenSettings={(project) => sidebarActions.current.openProjectSettings(project, null)}
                 onOpenMachineProjectSettings={(machineId, project) => showOn(machineId, projectSettingsLocation(project.id))}
                 onSelect={(id) => {
+                  setNewProject(null);
                   requestNewChatFocus(id);
                   if (id !== projectId) void navigate({ to: "/projects/$projectId/tasks/new", params: { projectId: id } });
                 }}
@@ -8486,6 +8470,15 @@ export function ChatPanel({
               />
             );
           })()}
+          {savesProject && activeSession && currentProject && !launching && (
+            <div className="relative mb-2 flex w-fit max-w-full items-center gap-1.5">
+              {activeSession.pendingProject ? <PendingProjectMove session={activeSession} /> : (
+                <Button className="gap-2 font-normal" onClick={() => showCreateProject(workspace, currentProject, activeSession)}>
+                  <FolderPlus size={14} aria-hidden="true" />{m.create_project_save()}
+                </Button>
+              )}
+            </div>
+          )}
           <RemoteConnectionStrip />
           {agentName && (
             <LimitBanner
@@ -8658,7 +8651,7 @@ export function ChatPanel({
                         ? composerSignIn
                           ? m.add_agent_sign_in_title({ name: autoDir(agentName ?? activeHarness?.name ?? "") })
                           : m.chat_harness_unavailable({ harness: ltr(harnessLabel(composerSelection.harness, activeHarness?.name)) })
-                        : draftProject
+                        : newProjectDraft
                           ? m.chat_new_project_placeholder()
                           : activeId
                             ? m.chat_followup_placeholder()

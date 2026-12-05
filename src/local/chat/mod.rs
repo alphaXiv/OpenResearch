@@ -1337,6 +1337,7 @@ pub fn session_json_with(store: Option<&Store>, s: &StoredChatSession, busy: boo
         "nativeModels": native_models,
         "title": s.title,
         "titleSource": s.title_source,
+        "suggestedProjectName": store.and_then(|store| store.suggested_project_name(&s.id).ok().flatten()),
         "model": native_model.or(s.model.as_deref().filter(|m| crate::local::harness::concrete_model(m))),
         "serviceTier": s.service_tier,
         "permissionMode": crate::local::harness::effective_permission_id(
@@ -7798,6 +7799,7 @@ impl ChatHost {
             next
         };
         self.start_slot_holder(session_id, next).await;
+        self.spawn_project_name_suggestion(session_id);
         if next == SlotHolder::None
             && self
                 .project_moves_waiting
@@ -8812,7 +8814,11 @@ impl ChatHost {
                 return;
             };
             let Some(title) = harness
-                .generate_title(&first_message, model.as_deref(), profile.as_deref())
+                .generate_name(
+                    &crate::local::harness::title::title_prompt(&first_message),
+                    model.as_deref(),
+                    profile.as_deref(),
+                )
                 .await
             else {
                 return;
@@ -8822,6 +8828,34 @@ impl ChatHost {
                 store.set_chat_session_title_if_placeholder(&session_id, &title),
                 Ok(true)
             ) {
+                return;
+            }
+            let session = store.get_chat_session(&session_id).ok().flatten();
+            host.emit_session(session).await;
+        });
+    }
+
+    fn spawn_project_name_suggestion(self: &Arc<Self>, session_id: &str) {
+        let host = self.clone();
+        let session_id = session_id.to_string();
+        tokio::spawn(async move {
+            let Some((harness_id, model, profile, conversation)) = project_name_input(&session_id)
+            else {
+                return;
+            };
+            let Some(harness) = crate::local::harness::chat_harness(&harness_id) else {
+                return;
+            };
+            let prompt = crate::local::harness::title::project_name_prompt(&conversation);
+            let Some(name) = harness
+                .generate_name(&prompt, model.as_deref(), profile.as_deref())
+                .await
+            else {
+                return;
+            };
+            let Ok(store) = Store::open() else { return };
+            if let Err(error) = store.set_suggested_project_name(&session_id, &name) {
+                eprintln!("orx up: could not save the project name suggested for chat {session_id}: {error}");
                 return;
             }
             let session = store.get_chat_session(&session_id).ok().flatten();
@@ -10617,6 +10651,50 @@ fn branch_tip<'a>(
         tip = child;
     }
     tip
+}
+
+/// The agent and the first two turns of a chat in a new project that has no
+/// name yet, or `None` once the chat is past its second turn or its project is
+/// named.
+fn project_name_input(
+    session_id: &str,
+) -> Option<(String, Option<String>, Option<String>, String)> {
+    const MESSAGE_CAP: usize = 600;
+    let store = Store::open().ok()?;
+    let session = store.get_chat_session(session_id).ok().flatten()?;
+    if session.side_parent_session_id.is_some() {
+        return None;
+    }
+    let project = store
+        .get_local_project(&session.project_id)
+        .ok()
+        .flatten()?;
+    if !project.is_unnamed_scratch() || store.suggested_project_name(session_id).ok()?.is_some() {
+        return None;
+    }
+    let messages = store.list_chat_messages(session_id).ok()?;
+    let path = active_path(&messages, session.active_leaf_id.as_deref());
+    let turns = path.iter().filter(|message| message.role == "user").count();
+    if turns == 0 || turns > 2 {
+        return None;
+    }
+    let conversation: Vec<String> = path
+        .iter()
+        .filter(|message| matches!(message.role.as_str(), "user" | "assistant"))
+        .filter_map(|message| {
+            let text: String = delegation::message_text(message)
+                .chars()
+                .take(MESSAGE_CAP)
+                .collect();
+            (!text.is_empty()).then(|| format!("{}: {text}", message.role))
+        })
+        .collect();
+    Some((
+        session.harness,
+        session.model,
+        session.profile_id,
+        conversation.join("\n\n"),
+    ))
 }
 
 pub(crate) fn active_path<'a>(

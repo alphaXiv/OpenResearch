@@ -67,7 +67,6 @@ export interface Project {
   runCommand?: string | null;
   paperId?: string | null;
   icon?: ProjectIcon;
-  proposal?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -1724,7 +1723,8 @@ export interface ChatSession {
   awaitingInput?: boolean;
   id: string;
   projectId: string;
-  pendingProject?: { name: string; path: string; proposal?: string | null; requestedAt?: number } | null;
+  pendingProject?: { name: string; path: string; requestedAt?: number } | null;
+  suggestedProjectName?: string | null;
   harness: HarnessId;
   profile?: string | null;
   harnessName?: string | null;
@@ -2229,7 +2229,7 @@ export function createApi(
   const createScratchProject = () =>
     post<{ project: Project }>("/api/projects/scratch", {}).then((r) => r.project);
 
-  const moveChatToProject = (sessionId: string, body: { name: string; path: string; project?: string; scratch?: boolean; proposal?: string }) =>
+  const moveChatToProject = (sessionId: string, body: { name: string; path: string; project?: string; scratch?: boolean }) =>
     post<{ pending: true } | { pending: false; project: Project }>(`/api/chat/sessions/${sessionId}/project`, body);
 
   const cancelChatProjectMove = (sessionId: string, requestedAt?: number) =>
