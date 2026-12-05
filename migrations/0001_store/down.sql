@@ -1,3 +1,5 @@
+DROP TABLE swarm_question_subscribers;
+DROP TABLE swarm_questions;
 DROP TABLE swarm_run_posts;
 DROP TABLE swarm_mentions;
 DROP TABLE swarm_posts;

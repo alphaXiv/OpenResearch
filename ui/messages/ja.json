@@ -3124,5 +3124,19 @@
   "compute_catalog_cloud": "クラウド",
   "remote_setup_action": "セットアップ…",
   "remote_machine_needs_setup": "要セットアップ",
-  "remote_back_to_local": "ローカルに戻る"
+  "remote_back_to_local": "ローカルに戻る",
+  "swarm_questions_tab": "質問",
+  "swarm_questions_count_one": "回答待ちの質問: {count}",
+  "swarm_questions_count_other": "回答待ちの質問: {count}",
+  "swarm_question_subscribers_one": "+{count}人が待機中",
+  "swarm_question_subscribers_other": "+{count}人が待機中",
+  "swarm_question_meanwhile": "待機中の作業:",
+  "swarm_question_answer": "回答",
+  "swarm_question_status_open": "未回答",
+  "swarm_question_status_answered": "回答済み",
+  "swarm_question_status_dismissed": "却下済み",
+  "swarm_question_composer_placeholder": "回答を書くか、ディレクターと相談してください。",
+  "swarm_question_submit_to_swarm": "スウォームに送信",
+  "swarm_question_ask_director": "ディレクターに質問",
+  "swarm_question_paused_hint": "回答を送信するにはスウォームを再開してください。"
 }

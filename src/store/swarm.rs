@@ -1,15 +1,16 @@
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Bool, Nullable, Text};
+use diesel::sql_types::{BigInt, Bool, Jsonb, Nullable, Text};
 use diesel::sqlite::Sqlite;
 use diesel::OptionalExtension;
 use serde::{Deserialize, Serialize};
 
 use super::rows::{IdRow, Lossy};
 use super::schema::{
-    chat_sessions, chat_turns, swarm_members, swarm_mentions, swarm_posts, swarm_run_posts, swarms,
+    chat_sessions, chat_turns, swarm_members, swarm_mentions, swarm_posts,
+    swarm_question_subscribers, swarm_questions, swarm_run_posts, swarms,
 };
 use super::{now_ms, Cost, Store};
-use crate::error::Result;
+use crate::error::{Context, Result};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -78,6 +79,9 @@ impl From<Lossy<Self>> for SwarmConfig {
     }
 }
 
+const OPEN_OPERATOR_QUESTIONS: &str = "(SELECT COUNT(*) FROM swarm_questions q \
+     WHERE q.swarm_id = swarms.id AND q.status = 'open' AND q.audience = 'operator')";
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Queryable, Selectable)]
 #[diesel(table_name = swarms, check_for_backend(Sqlite))]
 #[serde(rename_all = "camelCase")]
@@ -109,6 +113,10 @@ pub struct StoredSwarm {
     pub next_checkin_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_checkin_at: Option<i64>,
+    #[serde(default)]
+    #[diesel(select_expression = diesel::dsl::sql::<BigInt>(OPEN_OPERATOR_QUESTIONS))]
+    #[diesel(select_expression_type = diesel::expression::SqlLiteral<BigInt>)]
+    pub open_operator_questions: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, QueryableByName, Insertable)]
@@ -166,6 +174,56 @@ pub struct SwarmPostMeta {
     pub provider: Option<SwarmProvider>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resets_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SwarmQuestionOption {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredSwarmQuestion {
+    pub id: String,
+    pub swarm_id: String,
+    pub asker_kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asker_member_id: Option<String>,
+    pub audience: String,
+    pub status: String,
+    pub title: String,
+    pub body: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<SwarmQuestionOption>,
+    #[serde(default)]
+    pub multi_select: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_action: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub director_note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub board_post_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merged_into_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subscriber_member_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answer_options: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answered_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answered_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer_delivered_at: Option<i64>,
+    pub created_at: i64,
+    pub updated_at: i64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, Hash)]
@@ -435,6 +493,36 @@ impl Store {
             .filter(
                 diesel::dsl::sql::<Bool>("COALESCE(ended_at, updated_at) >= ")
                     .bind::<BigInt, _>(since_ms),
+            )
+            .order(swarms::updated_at.desc())
+            .select(StoredSwarm::as_select())
+            .load(&mut *self.conn())?)
+    }
+
+    pub fn list_ended_swarms_with_undelivered_director_answers(&self) -> Result<Vec<StoredSwarm>> {
+        Ok(swarms::table
+            .filter(swarms::status.ne("running"))
+            .filter(
+                diesel::dsl::sql::<Bool>(
+                    "EXISTS (
+                        SELECT 1 FROM swarm_questions q
+                        WHERE q.swarm_id = swarms.id
+                          AND q.status = 'answered'
+                          AND (
+                              (q.asker_kind = 'director' AND q.answer_delivered_at IS NULL)
+                              OR EXISTS (
+                                  SELECT 1 FROM swarm_question_subscribers s
+                                  WHERE s.question_id = q.id
+                                    AND s.member_id = ",
+                )
+                .bind::<Text, _>(DIRECTOR_SUBSCRIBER_ID)
+                .sql(
+                    "
+                                    AND s.delivered_at IS NULL
+                              )
+                          )
+                    )",
+                ),
             )
             .order(swarms::updated_at.desc())
             .select(StoredSwarm::as_select())
@@ -855,5 +943,661 @@ impl Store {
                 )
             })
             .collect())
+    }
+
+    pub fn create_swarm_question(
+        &self,
+        question: &StoredSwarmQuestion,
+        board_post_asker_name: Option<String>,
+    ) -> Result<(String, String, Vec<StoredSwarmQuestion>)> {
+        let options_json = (!question.options.is_empty())
+            .then(|| serde_json::to_value(&question.options))
+            .transpose()?;
+        let tx = self.begin_immediate()?;
+        let swarm: Option<(String, bool)> = swarms::table
+            .find(&question.swarm_id)
+            .select((swarms::status, swarms::checkin_paused))
+            .first(&mut *self.conn())
+            .optional()?;
+        let checkin_paused = match swarm {
+            Some((status, paused)) if status == "running" => paused,
+            Some((status, _)) => {
+                crate::error::bail!("Cannot queue a swarm question while this swarm is {status}.");
+            }
+            None => {
+                crate::error::bail!("Swarm was not found.");
+            }
+        };
+        let audience = if question.asker_kind == "member" && !checkin_paused {
+            "director"
+        } else {
+            "operator"
+        };
+        let existing_open = self.questions(
+            swarm_questions::table
+                .filter(swarm_questions::swarm_id.eq(&question.swarm_id))
+                .filter(swarm_questions::status.eq("open"))
+                .into_boxed(),
+        )?;
+        let next_num: i64 = diesel::select(diesel::dsl::sql::<BigInt>(
+            "(SELECT COALESCE(MAX(CAST(SUBSTR(id, 2) AS INTEGER)), 0) + 1
+              FROM swarm_questions
+              WHERE id GLOB 'q[0-9]*')",
+        ))
+        .get_result(&mut *self.conn())?;
+        let id = format!("q{next_num}");
+        let board_post_id = if audience == "operator" {
+            Some(self.insert_question_post(
+                &question.swarm_id,
+                &id,
+                &question.title,
+                question.asker_member_id.clone(),
+                board_post_asker_name,
+                question.created_at,
+            )?)
+        } else {
+            None
+        };
+        diesel::insert_into(swarm_questions::table)
+            .values((
+                swarm_questions::id.eq(&id),
+                swarm_questions::swarm_id.eq(&question.swarm_id),
+                swarm_questions::asker_kind.eq(&question.asker_kind),
+                swarm_questions::asker_member_id.eq(&question.asker_member_id),
+                swarm_questions::audience.eq(audience),
+                swarm_questions::status.eq("open"),
+                swarm_questions::title.eq(&question.title),
+                swarm_questions::body.eq(&question.body),
+                swarm_questions::options_json.eq(options_json),
+                swarm_questions::multi_select.eq(question.multi_select),
+                swarm_questions::fallback_action.eq(&question.fallback_action),
+                swarm_questions::board_post_id.eq(board_post_id),
+                swarm_questions::created_at.eq(question.created_at),
+                swarm_questions::updated_at.eq(question.updated_at),
+            ))
+            .execute(&mut *self.conn())?;
+        self.touch_swarm(&question.swarm_id, question.updated_at)?;
+        tx.commit()?;
+        Ok((id, audience.to_string(), existing_open))
+    }
+
+    pub fn get_swarm_question(
+        &self,
+        swarm_id: &str,
+        question_id: &str,
+    ) -> Result<Option<StoredSwarmQuestion>> {
+        let mut question = self.question(swarm_id, question_id)?;
+        if let Some(ref mut item) = question {
+            self.attach_swarm_question_subscribers(swarm_id, std::slice::from_mut(item))?;
+        }
+        Ok(question)
+    }
+
+    pub fn list_swarm_questions(&self, swarm_id: &str) -> Result<Vec<StoredSwarmQuestion>> {
+        let mut questions = self.questions(
+            swarm_questions::table
+                .filter(swarm_questions::swarm_id.eq(swarm_id))
+                .into_boxed(),
+        )?;
+        self.attach_swarm_question_subscribers(swarm_id, &mut questions)?;
+        Ok(questions)
+    }
+
+    pub fn list_open_swarm_questions(
+        &self,
+        swarm_id: &str,
+        audience: Option<&str>,
+    ) -> Result<Vec<StoredSwarmQuestion>> {
+        let mut query = swarm_questions::table
+            .filter(swarm_questions::swarm_id.eq(swarm_id))
+            .filter(swarm_questions::status.eq("open"))
+            .into_boxed();
+        if let Some(audience) = audience {
+            query = query.filter(swarm_questions::audience.eq(audience));
+        }
+        let mut questions = self.questions(query)?;
+        self.attach_swarm_question_subscribers(swarm_id, &mut questions)?;
+        Ok(questions)
+    }
+
+    pub fn answer_swarm_question(
+        &self,
+        swarm_id: &str,
+        question_id: &str,
+        expected_audience: &str,
+        answer_options: &[String],
+        answer_text: Option<&str>,
+        answered_by: &str,
+    ) -> Result<bool> {
+        let now = now_ms();
+        let options_json = (!answer_options.is_empty())
+            .then(|| serde_json::to_value(answer_options))
+            .transpose()?;
+        let tx = self.begin_immediate()?;
+        let status: Option<String> = swarms::table
+            .find(swarm_id)
+            .select(swarms::status)
+            .first(&mut *self.conn())
+            .optional()?;
+        if status.as_deref() != Some("running") {
+            tx.commit()?;
+            return Ok(false);
+        }
+        let changed = diesel::update(
+            swarm_questions::table
+                .filter(swarm_questions::swarm_id.eq(swarm_id))
+                .filter(swarm_questions::id.eq(question_id))
+                .filter(swarm_questions::status.eq("open"))
+                .filter(swarm_questions::audience.eq(expected_audience)),
+        )
+        .set((
+            swarm_questions::status.eq("answered"),
+            swarm_questions::answer_options_json.eq(options_json),
+            swarm_questions::answer_text.eq(answer_text),
+            swarm_questions::answered_by.eq(answered_by),
+            swarm_questions::answered_at.eq(now),
+            swarm_questions::updated_at.eq(now),
+        ))
+        .execute(&mut *self.conn())?;
+        if changed > 0 {
+            self.touch_swarm(swarm_id, now)?;
+        }
+        tx.commit()?;
+        Ok(changed > 0)
+    }
+
+    pub fn dismiss_swarm_question(
+        &self,
+        swarm_id: &str,
+        question_id: &str,
+        note: Option<&str>,
+        dismissed_by: &str,
+        asker_already_knows: bool,
+    ) -> Result<bool> {
+        let now = now_ms();
+        let tx = self.begin_immediate()?;
+        let changed = diesel::sql_query(
+            "UPDATE swarm_questions
+             SET status = 'dismissed',
+                 answer_text = COALESCE(?3, answer_text),
+                 answered_by = ?4,
+                 answered_at = ?5,
+                 answer_delivered_at = ?6,
+                 updated_at = ?5
+             WHERE swarm_id = ?1 AND id = ?2 AND status = 'open'",
+        )
+        .bind::<Text, _>(swarm_id)
+        .bind::<Text, _>(question_id)
+        .bind::<Nullable<Text>, _>(note)
+        .bind::<Text, _>(dismissed_by)
+        .bind::<BigInt, _>(now)
+        .bind::<Nullable<BigInt>, _>(asker_already_knows.then_some(now))
+        .execute(&mut *self.conn())?;
+        if changed > 0 {
+            self.touch_swarm(swarm_id, now)?;
+        }
+        tx.commit()?;
+        Ok(changed > 0)
+    }
+
+    pub fn end_swarm_and_dismiss_questions(
+        &self,
+        swarm_id: &str,
+        next_status: &str,
+        reason: &str,
+    ) -> Result<bool> {
+        let now = now_ms();
+        let tx = self.begin_immediate()?;
+        let changed = diesel::update(
+            swarms::table
+                .find(swarm_id)
+                .filter(swarms::status.eq_any(["running", "paused"])),
+        )
+        .set((
+            swarms::status.eq(next_status),
+            swarms::ended_at.eq(now),
+            swarms::stop_reason.eq(reason),
+            swarms::updated_at.eq(now),
+        ))
+        .execute(&mut *self.conn())?;
+        if changed == 0 {
+            tx.commit()?;
+            return Ok(false);
+        }
+        diesel::sql_query(
+            "UPDATE swarm_questions
+             SET status = 'dismissed',
+                 answer_text = COALESCE(answer_text, ?2),
+                 answered_by = 'system',
+                 answered_at = ?3,
+                 answer_delivered_at = ?3,
+                 updated_at = ?3
+             WHERE swarm_id = ?1 AND status = 'open'",
+        )
+        .bind::<Text, _>(swarm_id)
+        .bind::<Text, _>(reason)
+        .bind::<BigInt, _>(now)
+        .execute(&mut *self.conn())?;
+        let meta = SwarmPostMeta {
+            kind: "lifecycle".into(),
+            status: Some(next_status.into()),
+            summary: Some(reason.into()),
+            ..Default::default()
+        };
+        diesel::insert_into(swarm_posts::table)
+            .values((
+                swarm_posts::swarm_id.eq(swarm_id),
+                swarm_posts::author_kind.eq("system"),
+                swarm_posts::body.eq(reason),
+                swarm_posts::meta_json.eq(serde_json::to_value(&meta)?),
+                swarm_posts::created_at.eq(now),
+            ))
+            .execute(&mut *self.conn())?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    pub fn escalate_swarm_question(
+        &self,
+        swarm_id: &str,
+        question_id: &str,
+        director_note: Option<&str>,
+        options: Option<&[SwarmQuestionOption]>,
+        multi_select: Option<bool>,
+        asker_name: Option<String>,
+    ) -> Result<bool> {
+        let now = now_ms();
+        let options_json = options
+            .map(|items| {
+                (!items.is_empty())
+                    .then(|| serde_json::to_value(items))
+                    .transpose()
+            })
+            .transpose()?;
+        let tx = self.begin_immediate()?;
+        let Some(existing) = self
+            .question(swarm_id, question_id)?
+            .filter(|question| question.status == "open" && question.audience == "director")
+        else {
+            tx.commit()?;
+            return Ok(false);
+        };
+        let board_post_id = match existing.board_post_id {
+            Some(post) => post,
+            None => self.insert_question_post(
+                swarm_id,
+                &existing.id,
+                &existing.title,
+                existing.asker_member_id.clone(),
+                asker_name,
+                now,
+            )?,
+        };
+        let changed = diesel::sql_query(
+            "UPDATE swarm_questions
+             SET audience = 'operator',
+                 director_note = COALESCE(?3, director_note),
+                 options_json = CASE WHEN ?4 THEN ?5 ELSE options_json END,
+                 multi_select = COALESCE(?6, multi_select),
+                 board_post_id = COALESCE(board_post_id, ?7),
+                 updated_at = ?8
+             WHERE swarm_id = ?1 AND id = ?2 AND status = 'open' AND audience = 'director'",
+        )
+        .bind::<Text, _>(swarm_id)
+        .bind::<Text, _>(question_id)
+        .bind::<Nullable<Text>, _>(director_note)
+        .bind::<Bool, _>(options_json.is_some())
+        .bind::<Nullable<Jsonb>, _>(options_json.flatten())
+        .bind::<Nullable<Bool>, _>(multi_select)
+        .bind::<BigInt, _>(board_post_id)
+        .bind::<BigInt, _>(now)
+        .execute(&mut *self.conn())?;
+        if changed > 0 {
+            self.touch_swarm(swarm_id, now)?;
+        }
+        tx.commit()?;
+        Ok(changed > 0)
+    }
+
+    pub fn dedupe_swarm_question(
+        &self,
+        swarm_id: &str,
+        duplicate_id: &str,
+        existing_id: &str,
+        caller_member_id: Option<&str>,
+    ) -> Result<StoredSwarmQuestion> {
+        let now = now_ms();
+        let tx = self.begin_immediate()?;
+        let dup = self.question(swarm_id, duplicate_id)?.ok_or_else(|| {
+            crate::error::anyhow!("Question `{duplicate_id}` was not found in this swarm.")
+        })?;
+        if dup.status != "open" {
+            crate::error::bail!("Question `{duplicate_id}` is already {}.", dup.status);
+        }
+        if let Some(member_id) = caller_member_id {
+            if dup.asker_member_id.as_deref() != Some(member_id) {
+                crate::error::bail!(
+                    "Only the member who asked `{duplicate_id}` or the Director can dedupe it."
+                );
+            }
+        }
+        let mut canonical = self.question(swarm_id, existing_id)?.ok_or_else(|| {
+            crate::error::anyhow!("Question `{existing_id}` was not found in this swarm.")
+        })?;
+        for _ in 0..8 {
+            let Some(next_id) = canonical.merged_into_id.clone() else {
+                break;
+            };
+            match self.question(swarm_id, &next_id)? {
+                Some(next) => canonical = next,
+                None => break,
+            }
+        }
+        if canonical.id == dup.id {
+            crate::error::bail!("Cannot merge a question into itself.");
+        }
+        if canonical.status == "dismissed" {
+            crate::error::bail!("Existing question `{}` was dismissed.", canonical.id);
+        }
+
+        let dup_subs: Vec<String> = swarm_question_subscribers::table
+            .filter(swarm_question_subscribers::question_id.eq(&dup.id))
+            .order((
+                swarm_question_subscribers::created_at.asc(),
+                swarm_question_subscribers::member_id.asc(),
+            ))
+            .select(swarm_question_subscribers::member_id)
+            .load(&mut *self.conn())?;
+
+        diesel::update(
+            swarm_questions::table
+                .filter(swarm_questions::swarm_id.eq(swarm_id))
+                .filter(swarm_questions::id.eq(&dup.id))
+                .filter(swarm_questions::status.eq("open")),
+        )
+        .set((
+            swarm_questions::status.eq("dismissed"),
+            swarm_questions::merged_into_id.eq(&canonical.id),
+            swarm_questions::answer_delivered_at.eq(now),
+            swarm_questions::updated_at.eq(now),
+        ))
+        .execute(&mut *self.conn())?;
+        diesel::delete(
+            swarm_question_subscribers::table
+                .filter(swarm_question_subscribers::question_id.eq(&dup.id)),
+        )
+        .execute(&mut *self.conn())?;
+
+        let mut to_subscribe = dup_subs;
+        if dup.asker_kind == "director" {
+            to_subscribe.push(DIRECTOR_SUBSCRIBER_ID.to_string());
+        } else if let Some(asker_id) = dup.asker_member_id {
+            to_subscribe.push(asker_id);
+        }
+        if let Some(sub_id) = caller_member_id {
+            to_subscribe.push(sub_id.to_string());
+        }
+        let caller_id = caller_member_id.unwrap_or(DIRECTOR_SUBSCRIBER_ID);
+        for recipient_id in to_subscribe {
+            let delivered_at =
+                (canonical.status == "answered" && recipient_id == caller_id).then_some(now);
+            if recipient_id == DIRECTOR_SUBSCRIBER_ID && canonical.asker_kind == "director" {
+                continue;
+            }
+            if canonical.asker_member_id.as_deref() == Some(recipient_id.as_str()) {
+                continue;
+            }
+            diesel::insert_into(swarm_question_subscribers::table)
+                .values((
+                    swarm_question_subscribers::question_id.eq(&canonical.id),
+                    swarm_question_subscribers::swarm_id.eq(swarm_id),
+                    swarm_question_subscribers::member_id.eq(&recipient_id),
+                    swarm_question_subscribers::delivered_at.eq(delivered_at),
+                    swarm_question_subscribers::created_at.eq(now),
+                ))
+                .on_conflict_do_nothing()
+                .execute(&mut *self.conn())?;
+        }
+        self.touch_swarm(swarm_id, now)?;
+        tx.commit()?;
+        Ok(canonical)
+    }
+
+    pub fn list_undelivered_answered_questions(
+        &self,
+        swarm_id: &str,
+    ) -> Result<Vec<StoredSwarmQuestion>> {
+        let rows: Vec<QuestionRow> = diesel::sql_query(
+            "SELECT * FROM swarm_questions q
+             WHERE q.swarm_id = ?1
+               AND (q.status = 'answered' OR (q.status = 'dismissed' AND q.merged_into_id IS NULL))
+               AND (
+                   q.answer_delivered_at IS NULL
+                   OR EXISTS (
+                       SELECT 1 FROM swarm_question_subscribers s
+                       WHERE s.question_id = q.id AND s.delivered_at IS NULL
+                   )
+               )
+             ORDER BY q.answered_at ASC, q.id ASC",
+        )
+        .bind::<Text, _>(swarm_id)
+        .load(&mut *self.conn())?;
+        let mut questions = rows
+            .into_iter()
+            .map(QuestionRow::into_question)
+            .collect::<Result<Vec<_>>>()?;
+        self.attach_swarm_question_subscribers(swarm_id, &mut questions)?;
+        Ok(questions)
+    }
+
+    pub fn list_undelivered_question_subscribers(
+        &self,
+        swarm_id: &str,
+        question_id: &str,
+    ) -> Result<Vec<String>> {
+        Ok(swarm_question_subscribers::table
+            .filter(swarm_question_subscribers::swarm_id.eq(swarm_id))
+            .filter(swarm_question_subscribers::question_id.eq(question_id))
+            .filter(swarm_question_subscribers::delivered_at.is_null())
+            .order((
+                swarm_question_subscribers::created_at.asc(),
+                swarm_question_subscribers::member_id.asc(),
+            ))
+            .select(swarm_question_subscribers::member_id)
+            .load(&mut *self.conn())?)
+    }
+
+    pub fn mark_question_answer_delivered(&self, swarm_id: &str, question_id: &str) -> Result<()> {
+        diesel::update(
+            swarm_questions::table
+                .filter(swarm_questions::swarm_id.eq(swarm_id))
+                .filter(swarm_questions::id.eq(question_id))
+                .filter(swarm_questions::status.ne("open"))
+                .filter(swarm_questions::answer_delivered_at.is_null()),
+        )
+        .set(swarm_questions::answer_delivered_at.eq(now_ms()))
+        .execute(&mut *self.conn())?;
+        Ok(())
+    }
+
+    pub fn mark_question_subscriber_delivered(
+        &self,
+        swarm_id: &str,
+        question_id: &str,
+        member_id: &str,
+    ) -> Result<()> {
+        diesel::update(
+            swarm_question_subscribers::table
+                .filter(swarm_question_subscribers::swarm_id.eq(swarm_id))
+                .filter(swarm_question_subscribers::question_id.eq(question_id))
+                .filter(swarm_question_subscribers::member_id.eq(member_id))
+                .filter(swarm_question_subscribers::delivered_at.is_null()),
+        )
+        .set(swarm_question_subscribers::delivered_at.eq(now_ms()))
+        .execute(&mut *self.conn())?;
+        Ok(())
+    }
+
+    fn attach_swarm_question_subscribers(
+        &self,
+        swarm_id: &str,
+        questions: &mut [StoredSwarmQuestion],
+    ) -> Result<()> {
+        if questions.is_empty() {
+            return Ok(());
+        }
+        let rows: Vec<(String, String)> = swarm_question_subscribers::table
+            .filter(swarm_question_subscribers::swarm_id.eq(swarm_id))
+            .filter(swarm_question_subscribers::member_id.ne(DIRECTOR_SUBSCRIBER_ID))
+            .order((
+                swarm_question_subscribers::created_at.asc(),
+                swarm_question_subscribers::member_id.asc(),
+            ))
+            .select((
+                swarm_question_subscribers::question_id,
+                swarm_question_subscribers::member_id,
+            ))
+            .load(&mut *self.conn())?;
+        let mut by_q: std::collections::HashMap<String, Vec<String>> =
+            std::collections::HashMap::new();
+        for (qid, mid) in rows {
+            by_q.entry(qid).or_default().push(mid);
+        }
+        for q in questions {
+            if let Some(subs) = by_q.remove(&q.id) {
+                q.subscriber_member_ids = subs;
+            }
+        }
+        Ok(())
+    }
+
+    fn question(&self, swarm_id: &str, question_id: &str) -> Result<Option<StoredSwarmQuestion>> {
+        swarm_questions::table
+            .filter(swarm_questions::swarm_id.eq(swarm_id))
+            .filter(swarm_questions::id.eq(question_id))
+            .select(QuestionRow::as_select())
+            .first(&mut *self.conn())
+            .optional()?
+            .map(QuestionRow::into_question)
+            .transpose()
+    }
+
+    fn questions(
+        &self,
+        query: swarm_questions::BoxedQuery<'_, Sqlite>,
+    ) -> Result<Vec<StoredSwarmQuestion>> {
+        query
+            .order((swarm_questions::created_at.asc(), swarm_questions::id.asc()))
+            .select(QuestionRow::as_select())
+            .load(&mut *self.conn())?
+            .into_iter()
+            .map(QuestionRow::into_question)
+            .collect()
+    }
+
+    fn insert_question_post(
+        &self,
+        swarm_id: &str,
+        question_id: &str,
+        title: &str,
+        owner_member_id: Option<String>,
+        owner_name: Option<String>,
+        created_at: i64,
+    ) -> Result<i64> {
+        let meta = SwarmPostMeta {
+            kind: "question".into(),
+            summary: Some(title.to_owned()),
+            owner_member_id,
+            owner_name,
+            question_id: Some(question_id.to_owned()),
+            ..Default::default()
+        };
+        Ok(diesel::insert_into(swarm_posts::table)
+            .values((
+                swarm_posts::swarm_id.eq(swarm_id),
+                swarm_posts::author_kind.eq("system"),
+                swarm_posts::body.eq(format!("[QUESTION] {title}")),
+                swarm_posts::meta_json.eq(serde_json::to_value(&meta)?),
+                swarm_posts::created_at.eq(created_at),
+            ))
+            .returning(swarm_posts::id)
+            .get_result(&mut *self.conn())?)
+    }
+
+    fn touch_swarm(&self, swarm_id: &str, now: i64) -> Result<()> {
+        diesel::update(swarms::table.find(swarm_id))
+            .set(swarms::updated_at.eq(now))
+            .execute(&mut *self.conn())?;
+        Ok(())
+    }
+}
+
+pub const DIRECTOR_SUBSCRIBER_ID: &str = "__director__";
+
+#[derive(Queryable, QueryableByName, Selectable)]
+#[diesel(table_name = swarm_questions, check_for_backend(Sqlite))]
+struct QuestionRow {
+    id: String,
+    swarm_id: String,
+    asker_kind: String,
+    asker_member_id: Option<String>,
+    audience: String,
+    status: String,
+    title: String,
+    body: String,
+    options_json: Option<serde_json::Value>,
+    multi_select: bool,
+    fallback_action: Option<String>,
+    director_note: Option<String>,
+    board_post_id: Option<i64>,
+    merged_into_id: Option<String>,
+    answer_options_json: Option<serde_json::Value>,
+    answer_text: Option<String>,
+    answered_by: Option<String>,
+    answered_at: Option<i64>,
+    answer_delivered_at: Option<i64>,
+    created_at: i64,
+    updated_at: i64,
+}
+
+impl QuestionRow {
+    fn into_question(self) -> Result<StoredSwarmQuestion> {
+        let id = self.id;
+        let options = self
+            .options_json
+            .map(serde_json::from_value)
+            .transpose()
+            .with_context(|| format!("Swarm question `{id}` has unreadable options_json"))?
+            .unwrap_or_default();
+        let answer_options = self
+            .answer_options_json
+            .map(serde_json::from_value)
+            .transpose()
+            .with_context(|| format!("Swarm question `{id}` has unreadable answer_options_json"))?
+            .unwrap_or_default();
+        Ok(StoredSwarmQuestion {
+            id,
+            swarm_id: self.swarm_id,
+            asker_kind: self.asker_kind,
+            asker_member_id: self.asker_member_id,
+            audience: self.audience,
+            status: self.status,
+            title: self.title,
+            body: self.body,
+            options,
+            multi_select: self.multi_select,
+            fallback_action: self.fallback_action,
+            director_note: self.director_note,
+            board_post_id: self.board_post_id,
+            merged_into_id: self.merged_into_id,
+            subscriber_member_ids: Vec::new(),
+            answer_options,
+            answer_text: self.answer_text,
+            answered_by: self.answered_by,
+            answered_at: self.answered_at,
+            answer_delivered_at: self.answer_delivered_at,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+        })
     }
 }

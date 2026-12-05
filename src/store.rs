@@ -59,8 +59,8 @@ pub use runs::{
 };
 pub(crate) use runs::{AfterQuit, PendingWork};
 pub use swarm::{
-    StoredSwarm, StoredSwarmMember, StoredSwarmPost, SwarmAgentConfig, SwarmConfig, SwarmPostMeta,
-    SwarmProvider,
+    StoredSwarm, StoredSwarmMember, StoredSwarmPost, StoredSwarmQuestion, SwarmAgentConfig,
+    SwarmConfig, SwarmPostMeta, SwarmProvider, SwarmQuestionOption, DIRECTOR_SUBSCRIBER_ID,
 };
 pub(crate) use telemetry::{Cost, InvocationIdentity, SampleCost, TokenUsage};
 pub(crate) use turns::QUIT_ERROR_KIND;

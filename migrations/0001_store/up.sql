@@ -552,4 +552,41 @@ CREATE TABLE swarm_run_posts (
     PRIMARY KEY (swarm_id, run_id, phase)
 );
 
+CREATE TABLE swarm_questions (
+    id                  TEXT PRIMARY KEY NOT NULL,
+    swarm_id            TEXT NOT NULL REFERENCES swarms(id) ON DELETE CASCADE,
+    asker_kind          TEXT NOT NULL,
+    asker_member_id     TEXT,
+    audience            TEXT NOT NULL,
+    status              TEXT NOT NULL DEFAULT 'open',
+    title               TEXT NOT NULL,
+    body                TEXT NOT NULL,
+    options_json        JSONB BLOB,
+    multi_select        BOOLEAN NOT NULL DEFAULT 0,
+    fallback_action     TEXT,
+    director_note       TEXT,
+    board_post_id       BIGINT,
+    merged_into_id      TEXT,
+    answer_options_json JSONB BLOB,
+    answer_text         TEXT,
+    answered_by         TEXT,
+    answered_at         BIGINT,
+    answer_delivered_at BIGINT,
+    created_at          BIGINT NOT NULL,
+    updated_at          BIGINT NOT NULL
+);
+CREATE INDEX idx_swarm_questions_swarm
+    ON swarm_questions(swarm_id, status, audience, created_at ASC);
+
+CREATE TABLE swarm_question_subscribers (
+    question_id  TEXT NOT NULL REFERENCES swarm_questions(id) ON DELETE CASCADE,
+    swarm_id     TEXT NOT NULL REFERENCES swarms(id) ON DELETE CASCADE,
+    member_id    TEXT NOT NULL,
+    delivered_at BIGINT,
+    created_at   BIGINT NOT NULL,
+    PRIMARY KEY (question_id, member_id)
+);
+CREATE INDEX idx_swarm_question_subscribers_pending
+    ON swarm_question_subscribers(swarm_id, delivered_at);
+
 INSERT INTO ui_state (id, created_at) VALUES (1, CAST(unixepoch('subsec') * 1000 AS INTEGER));

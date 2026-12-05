@@ -3124,5 +3124,19 @@
   "compute_catalog_cloud": "클라우드",
   "remote_setup_action": "설정…",
   "remote_machine_needs_setup": "설정 필요",
-  "remote_back_to_local": "로컬로 돌아가기"
+  "remote_back_to_local": "로컬로 돌아가기",
+  "swarm_questions_tab": "질문",
+  "swarm_questions_count_one": "대기 중인 질문 {count}개",
+  "swarm_questions_count_other": "대기 중인 질문 {count}개",
+  "swarm_question_subscribers_one": "+{count}명 대기 중",
+  "swarm_question_subscribers_other": "+{count}명 대기 중",
+  "swarm_question_meanwhile": "대기 중 작업:",
+  "swarm_question_answer": "답변",
+  "swarm_question_status_open": "열림",
+  "swarm_question_status_answered": "답변됨",
+  "swarm_question_status_dismissed": "무시됨",
+  "swarm_question_composer_placeholder": "답변을 작성하거나 디렉터와 논의하세요.",
+  "swarm_question_submit_to_swarm": "스웜에 제출",
+  "swarm_question_ask_director": "디렉터에게 질문",
+  "swarm_question_paused_hint": "답변을 제출하려면 스웜을 재개하세요."
 }

@@ -227,7 +227,23 @@
          created_at -> BigInt,
      }
  }
-@@ -455,7 +455,7 @@
+@@ -458,13 +458,13 @@
+         status -> Text,
+         title -> Text,
+         body -> Text,
+-        options_json -> Nullable<Binary>,
++        options_json -> Nullable<Jsonb>,
+         multi_select -> Bool,
+         fallback_action -> Nullable<Text>,
+         director_note -> Nullable<Text>,
+         board_post_id -> Nullable<BigInt>,
+         merged_into_id -> Nullable<Text>,
+-        answer_options_json -> Nullable<Binary>,
++        answer_options_json -> Nullable<Jsonb>,
+         answer_text -> Nullable<Text>,
+         answered_by -> Nullable<Text>,
+         answered_at -> Nullable<BigInt>,
+@@ -491,7 +491,7 @@
          title -> Text,
          goal -> Text,
          status -> Text,
@@ -236,7 +252,7 @@
          user_last_read_post_id -> BigInt,
          started_at -> BigInt,
          ends_at -> Nullable<BigInt>,
-@@ -475,7 +475,7 @@
+@@ -511,7 +511,7 @@
  diesel::table! {
      telemetry_pending_events (event_id) {
          event_id -> Text,
@@ -245,7 +261,7 @@
      }
  }
  
-@@ -484,23 +484,23 @@
+@@ -520,23 +520,23 @@
          id -> BigInt,
          onboarding_completed -> Bool,
          tour_completed -> Bool,
@@ -280,7 +296,7 @@
          created_at -> Nullable<BigInt>,
      }
  }
-@@ -542,8 +542,8 @@
+@@ -578,8 +578,8 @@
          template -> Nullable<Text>,
          text -> Nullable<Text>,
          whole -> Nullable<Double>,
@@ -291,7 +307,7 @@
      }
  }
  
-@@ -558,7 +558,7 @@
+@@ -594,7 +594,7 @@
          done_at -> Nullable<BigInt>,
          summary_template -> Nullable<Text>,
          summary_text -> Nullable<Text>,

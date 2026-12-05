@@ -1159,10 +1159,29 @@ async fn prompts(
         surfaced.insert(id.to_owned());
     }
     let forms = get(endpoint, &format!("{path}/form")).await?;
+    let is_swarm_member = forms["data"].as_array().is_some_and(|f| !f.is_empty())
+        && crate::local::swarm::is_swarm_member_session(&ctx.session_id)?;
     for form in forms["data"].as_array().into_iter().flatten() {
         let Some(id) = form["id"].as_str() else {
             continue;
         };
+        if is_swarm_member {
+            if surfaced.contains(id) {
+                continue;
+            }
+            if !endpoint.legacy_v2_api {
+                endpoint
+                    .client
+                    .delete(format!("{}{path}/form/{id}", endpoint.base_url))
+                    .send()
+                    .await?
+                    .error_for_status()?;
+            } else {
+                post(endpoint, &format!("{path}/form/{id}/cancel"), &json!({})).await?;
+            }
+            surfaced.insert(id.to_owned());
+            continue;
+        }
         let fields = form["fields"]
             .as_array()
             .ok_or_else(|| anyhow!("OpenCode V2 form has no fields"))?;

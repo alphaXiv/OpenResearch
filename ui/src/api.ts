@@ -1439,6 +1439,7 @@ export interface Swarm {
   checkinPaused?: boolean;
   nextCheckinAt?: number | null;
   lastCheckinAt?: number | null;
+  openOperatorQuestions: number;
 }
 
 export interface SwarmMember {
@@ -1478,6 +1479,37 @@ export interface SwarmPostMeta {
   frontier?: boolean;
   signal?: "breakthrough" | "frontier" | "blocker" | "director" | string;
   status?: string;
+  questionId?: string;
+}
+
+export interface SwarmQuestionOption {
+  label: string;
+  description?: string | null;
+}
+
+export interface SwarmQuestion {
+  id: string;
+  swarmId: string;
+  askerKind: "member" | "director" | string;
+  askerMemberId?: string | null;
+  audience: "operator" | "director" | string;
+  status: "open" | "answered" | "dismissed" | string;
+  title: string;
+  body: string;
+  options?: SwarmQuestionOption[];
+  multiSelect?: boolean;
+  fallbackAction?: string | null;
+  directorNote?: string | null;
+  boardPostId?: number | null;
+  mergedIntoId?: string | null;
+  subscriberMemberIds?: string[];
+  answerOptions?: string[];
+  answerText?: string | null;
+  answeredBy?: "operator" | "director" | string | null;
+  answeredAt?: number | null;
+  answerDeliveredAt?: number | null;
+  createdAt: number;
+  updatedAt: number;
 }
 
 export interface SwarmPost {
@@ -1564,6 +1596,7 @@ export interface SwarmDetail {
   swarm: Swarm;
   members: SwarmMember[];
   posts: SwarmPost[];
+  questions?: SwarmQuestion[];
   spentUsd: number | null;
   spend?: SwarmSpend;
   shownRuns: ChatShownRun[];
@@ -3270,6 +3303,16 @@ export function createApi(
       ...(intervalMs !== undefined ? { intervalMs } : {}),
     });
 
+  const answerSwarmQuestion = (
+    swarmId: string,
+    questionId: string,
+    body: { answers?: string[]; note?: string },
+  ) =>
+    post<{ question: SwarmQuestion }>(
+      `/api/swarms/${encodeURIComponent(swarmId)}/questions/${encodeURIComponent(questionId)}/answer`,
+      body,
+    ).then((r) => r.question);
+
   const getSystemMetrics = () =>
     get<SystemMetrics>("/api/system/metrics");
 
@@ -3550,6 +3593,7 @@ export function createApi(
     controlSwarm,
     switchSwarmMemberAgent,
     controlSwarmCheckin,
+    answerSwarmQuestion,
     getSystemMetrics,
     getComputeGpus,
   };

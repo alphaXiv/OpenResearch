@@ -439,6 +439,42 @@ diesel::table! {
 }
 
 diesel::table! {
+    swarm_question_subscribers (question_id, member_id) {
+        question_id -> Text,
+        swarm_id -> Text,
+        member_id -> Text,
+        delivered_at -> Nullable<BigInt>,
+        created_at -> BigInt,
+    }
+}
+
+diesel::table! {
+    swarm_questions (id) {
+        id -> Text,
+        swarm_id -> Text,
+        asker_kind -> Text,
+        asker_member_id -> Nullable<Text>,
+        audience -> Text,
+        status -> Text,
+        title -> Text,
+        body -> Text,
+        options_json -> Nullable<Jsonb>,
+        multi_select -> Bool,
+        fallback_action -> Nullable<Text>,
+        director_note -> Nullable<Text>,
+        board_post_id -> Nullable<BigInt>,
+        merged_into_id -> Nullable<Text>,
+        answer_options_json -> Nullable<Jsonb>,
+        answer_text -> Nullable<Text>,
+        answered_by -> Nullable<Text>,
+        answered_at -> Nullable<BigInt>,
+        answer_delivered_at -> Nullable<BigInt>,
+        created_at -> BigInt,
+        updated_at -> BigInt,
+    }
+}
+
+diesel::table! {
     swarm_run_posts (swarm_id, run_id, phase) {
         swarm_id -> Text,
         run_id -> Text,
@@ -584,6 +620,9 @@ diesel::joinable!(run_notices -> runs (run_id));
 diesel::joinable!(swarm_members -> swarms (swarm_id));
 diesel::joinable!(swarm_mentions -> swarm_posts (post_id));
 diesel::joinable!(swarm_posts -> swarms (swarm_id));
+diesel::joinable!(swarm_question_subscribers -> swarm_questions (question_id));
+diesel::joinable!(swarm_question_subscribers -> swarms (swarm_id));
+diesel::joinable!(swarm_questions -> swarms (swarm_id));
 diesel::joinable!(swarm_run_posts -> swarms (swarm_id));
 diesel::joinable!(swarms -> chat_sessions (session_id));
 diesel::joinable!(watch_counts -> runs (run_id));
@@ -624,6 +663,8 @@ diesel::allow_tables_to_appear_in_same_query!(
     swarm_members,
     swarm_mentions,
     swarm_posts,
+    swarm_question_subscribers,
+    swarm_questions,
     swarm_run_posts,
     swarms,
     telemetry_pending_events,
